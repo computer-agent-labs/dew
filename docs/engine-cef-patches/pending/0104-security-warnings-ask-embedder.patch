@@ -1,0 +1,270 @@
+diff --git a/components/security_interstitials/content/security_interstitial_tab_helper.h b/components/security_interstitials/content/security_interstitial_tab_helper.h
+--- a/components/security_interstitials/content/security_interstitial_tab_helper.h
++++ b/components/security_interstitials/content/security_interstitial_tab_helper.h
+@@ -12,6 +12,7 @@
+ #include "content/public/browser/render_frame_host_receiver_set.h"
+ #include "content/public/browser/web_contents_observer.h"
+ #include "content/public/browser/web_contents_user_data.h"
++#include "url/gurl.h"
+ 
+ namespace content {
+ class NavigationHandle;
+@@ -178,6 +179,45 @@
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
+ };
+ 
++// Dew (patch 0104): security warnings ask the embedder. While a hook is set,
++// a warning Chrome shows as an interstitial for a whole page (a form on a
++// secure page sent to an insecure address, a lookalike site) calls it before
++// the navigation is cancelled, and the page commits blank with
++// ERR_BLOCKED_BY_CLIENT, under the embedder's own warning, instead of Chrome's
++// interstitial. Chrome's blocking page is still associated with the page, so
++// DewSecurityWarningCommand runs Chrome's own buttons. Chrome's safety tip
++// bubble for a site that looks like another (chrome/browser/lookalikes/) isn't
++// shown either. UI thread. The embedder's exports are in
++// cef/libcef/browser/browser_host_base.cc.
++enum class DewSecurityWarning {
++  kInsecureForm = 1,
++  kLookalike = 2,
++};
++// |url|: the address the page commits at (the failed URL). |warned_url|: the
++// address the warning is about (a lookalike's can be an earlier address in the
++// redirect chain). |suggested_url|: the site Chrome suggests instead, or empty.
++using DewSecurityWarningHook = void (*)(content::WebContents* contents,
++                                        DewSecurityWarning warning,
++                                        const GURL& url,
++                                        const GURL& warned_url,
++                                        const GURL& suggested_url);
++void DewSetSecurityWarningHook(DewSecurityWarningHook hook);
++bool DewSecurityWarningsHooked();
++void DewSecurityWarningShown(content::WebContents* contents,
++                             DewSecurityWarning warning,
++                             const GURL& url,
++                             const GURL& warned_url,
++                             const GURL& suggested_url);
++// Sends |command| (CMD_PROCEED or CMD_DONT_PROCEED) to the warning the main
++// frame of |contents| shows at |url|, as the warning page's own buttons do: an
++// insecure form's proceed sends it, a lookalike's lets the site through until
++// the profile goes and loads it, a lookalike's don't-proceed opens the
++// suggested site. False, doing nothing, when the main frame shows no warning
++// at |url|.
++bool DewSecurityWarningCommand(content::WebContents* contents,
++                               const GURL& url,
++                               int command);
++
+ }  // namespace security_interstitials
+ 
+ #endif  // COMPONENTS_SECURITY_INTERSTITIALS_CONTENT_SECURITY_INTERSTITIAL_TAB_HELPER_H_
+diff --git a/components/security_interstitials/content/security_interstitial_tab_helper.cc b/components/security_interstitials/content/security_interstitial_tab_helper.cc
+--- a/components/security_interstitials/content/security_interstitial_tab_helper.cc
++++ b/components/security_interstitials/content/security_interstitial_tab_helper.cc
+@@ -10,6 +10,8 @@
+ #include "components/security_interstitials/core/controller_client.h"
+ #include "content/public/browser/frame_tree_node_id.h"
+ #include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
+ 
+ namespace {
+ 
+@@ -360,5 +362,52 @@
+ #endif
+ 
+ WEB_CONTENTS_USER_DATA_KEY_IMPL(SecurityInterstitialTabHelper);
++
++// Dew (patch 0104): security warnings ask the embedder
++// (security_interstitial_tab_helper.h).
++namespace {
++
++DewSecurityWarningHook g_dew_security_warning_hook = nullptr;
++
++}  // namespace
++
++void DewSetSecurityWarningHook(DewSecurityWarningHook hook) {
++  g_dew_security_warning_hook = hook;
++}
+ 
++bool DewSecurityWarningsHooked() {
++  return g_dew_security_warning_hook != nullptr;
++}
++
++void DewSecurityWarningShown(content::WebContents* contents,
++                             DewSecurityWarning warning,
++                             const GURL& url,
++                             const GURL& warned_url,
++                             const GURL& suggested_url) {
++  if (g_dew_security_warning_hook) {
++    g_dew_security_warning_hook(contents, warning, url, warned_url,
++                                suggested_url);
++  }
++}
++
++bool DewSecurityWarningCommand(content::WebContents* contents,
++                               const GURL& url,
++                               int command) {
++  if (!contents || !url.is_valid() ||
++      (command != CMD_PROCEED && command != CMD_DONT_PROCEED) ||
++      contents->GetLastCommittedURL() != url) {
++    return false;
++  }
++  auto* tab_helper = SecurityInterstitialTabHelper::FromWebContents(contents);
++  SecurityInterstitialPage* page =
++      tab_helper ? tab_helper->GetBlockingPageForFrame(
++                       contents->GetPrimaryMainFrame()->GetFrameTreeNodeId())
++                 : nullptr;
++  if (!page) {
++    return false;
++  }
++  page->CommandReceived(base::NumberToString(command));
++  return true;
++}
++
+ }  //  namespace security_interstitials
+diff --git a/components/security_interstitials/content/insecure_form_navigation_throttle.cc b/components/security_interstitials/content/insecure_form_navigation_throttle.cc
+--- a/components/security_interstitials/content/insecure_form_navigation_throttle.cc
++++ b/components/security_interstitials/content/insecure_form_navigation_throttle.cc
+@@ -167,6 +167,12 @@
+       blocking_page_factory_->CreateInsecureFormBlockingPage(contents,
+                                                              handle->GetURL());
+   std::string interstitial_html = blocking_page->GetHTMLContents();
++  // Dew (patch 0104): the embedder shows its own warning over a blank page.
++  if (DewSecurityWarningsHooked()) {
++    DewSecurityWarningShown(contents, DewSecurityWarning::kInsecureForm,
++                            handle->GetURL(), handle->GetURL(), GURL());
++    interstitial_html = "<html></html>";
++  }
+   SecurityInterstitialTabHelper::AssociateBlockingPage(
+       handle, std::move(blocking_page));
+   if (!tab_storage) {
+diff --git a/chrome/browser/lookalikes/lookalike_url_navigation_throttle.cc b/chrome/browser/lookalikes/lookalike_url_navigation_throttle.cc
+--- a/chrome/browser/lookalikes/lookalike_url_navigation_throttle.cc
++++ b/chrome/browser/lookalikes/lookalike_url_navigation_throttle.cc
+@@ -302,6 +302,13 @@
+ 
+   std::optional<std::string> error_page_contents =
+       blocking_page->GetHTMLContents();
++  // Dew (patch 0104): the embedder shows its own warning over a blank page.
++  if (security_interstitials::DewSecurityWarningsHooked()) {
++    security_interstitials::DewSecurityWarningShown(
++        web_contents, security_interstitials::DewSecurityWarning::kLookalike,
++        handle->GetURL(), lookalike_domain, safe_domain);
++    error_page_contents = "<html></html>";
++  }
+ 
+   security_interstitials::SecurityInterstitialTabHelper::AssociateBlockingPage(
+       handle, std::move(blocking_page));
+diff --git a/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc b/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc
+--- a/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc
++++ b/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/lookalikes/safety_tip_ui.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/lookalikes/core/lookalike_url_util.h"
++#include "components/security_interstitials/content/security_interstitial_tab_helper.h"
+ #include "components/security_state/core/security_state.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
+@@ -233,6 +234,14 @@
+     return;
+   }
+ 
++  // Dew (patch 0104): no safety tip bubble while the embedder shows the
++  // security warnings (security_interstitial_tab_helper.h).
++  if (security_interstitials::DewSecurityWarningsHooked()) {
++    FinalizeSafetyTipCheckWhenTipNotShown(record_ukm_if_tip_not_shown, result,
++                                          navigation_source_id);
++    return;
++  }
++
+   // Log a console message if it's the first time we're going to open the Safety
+   // Tip. (Otherwise, we'd print the message each time the tab became visible.)
+   if (!called_from_visibility_check) {
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -1895,6 +1895,85 @@
+   return 1;
+ }
+ 
++// Dew (patch 0104): security warnings ask the app. While the app has a hook,
++// an insecure form's and a lookalike site's warnings are the app's, over a
++// blank page, and Chrome shows no safety tip bubble (the declarations are in
++// components/security_interstitials/content/security_interstitial_tab_helper.h).
++// The app looks these up with dlsym (UI thread only).
++namespace security_interstitials {
++// Defined in
++// components/security_interstitials/content/security_interstitial_tab_helper.cc.
++enum class DewSecurityWarning;
++using DewSecurityWarningHook = void (*)(content::WebContents* contents,
++                                        DewSecurityWarning warning,
++                                        const GURL& url,
++                                        const GURL& warned_url,
++                                        const GURL& suggested_url);
++void DewSetSecurityWarningHook(DewSecurityWarningHook hook);
++bool DewSecurityWarningCommand(content::WebContents* contents,
++                               const GURL& url,
++                               int command);
++}  // namespace security_interstitials
++
++using DewSecurityWarningAppHook = void (*)(int browser_id,
++                                           int warning,
++                                           const char* url,
++                                           const char* warned_url,
++                                           const char* suggested_url);
++
++namespace {
++
++DewSecurityWarningAppHook g_dew_security_warning_app_hook = nullptr;
++
++void DewSecurityWarningForApp(
++    content::WebContents* contents,
++    security_interstitials::DewSecurityWarning warning,
++    const GURL& url,
++    const GURL& warned_url,
++    const GURL& suggested_url) {
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  if (g_dew_security_warning_app_hook && browser) {
++    g_dew_security_warning_app_hook(
++        browser->GetIdentifier(), static_cast<int>(warning),
++        url.spec().c_str(), warned_url.spec().c_str(),
++        suggested_url.is_valid() ? suggested_url.spec().c_str() : "");
++  }
++}
++
++}  // namespace
++
++// |hook| runs, on the UI thread, when Chrome would show a security warning
++// as an interstitial in the page |browser_id|, before the page's load error
++// (ERR_BLOCKED_BY_CLIENT on a blank page): |warning| 1 for a form on a secure
++// page sent to an insecure address, 2 for a lookalike site; |url| the address
++// the page fails at, |warned_url| the address the warning is about, and
++// |suggested_url| the site Chrome suggests instead ("" when none). While it's
++// set, Chrome shows none of these warnings, and no safety tip bubble. Null
++// takes it away.
++extern "C" __attribute__((visibility("default"))) void
++dew_set_security_warning_hook_v1(DewSecurityWarningAppHook hook) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return;
++  }
++  g_dew_security_warning_app_hook = hook;
++  security_interstitials::DewSetSecurityWarningHook(
++      hook ? &DewSecurityWarningForApp : nullptr);
++}
++
++// Chrome's own buttons for the warning the page |browser_id| shows at |url|
++// (the hook's |url|): |command| 1 is proceed (an insecure form is sent; a
++// lookalike site is let through until its profile goes, and loads), 0 is
++// don't proceed (a lookalike's opens the suggested site). False for an
++// unknown browser or a page that no longer shows that warning.
++extern "C" __attribute__((visibility("default"))) bool
++dew_security_warning_command_v1(int browser_id, const char* url, int command) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  return contents && url &&
++         security_interstitials::DewSecurityWarningCommand(contents, GURL(url),
++                                                          command);
++}
++
+ // Dew (patch 0087): a page asked about leaving before Dew closes it, moves it to
+ // other cookies or ends it otherwise. Dew closes pages with
+ // CloseBrowser(force_close=true), which skips beforeunload, and

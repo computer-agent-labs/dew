@@ -20,7 +20,20 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+- `0104-security-warnings-ask-embedder.patch`: Chrome's full-page security warnings for a form sent from a secure page
+  to an insecure address and for a lookalike site ask the embedder, and Chrome's safety tip bubble never shows. Where
+  the insecure-form and lookalike throttles turn a page away with their warning, they call the hook set with
+  `dew_set_security_warning_hook_v1` (browser id, the warning: 1 insecure form, 2 lookalike, the URL, the warned URL,
+  and for a lookalike the site it looks like when there is one) and commit an empty page instead of Chrome's, so no
+  Chrome title reaches the tab. The warning page itself is still made and kept by the tab helper, so
+  `dew_security_warning_command_v1(browser id, url, command)` answers it with Chrome's own commands (1 proceed, 0 don't
+  proceed) while it is the page's: Send anyway resubmits the form this once; Continue to site lets the lookalike
+  through until the browser quits (the profile's own allowlist, its own for an off-the-record profile); don't proceed
+  opens the suggested site in its place. While the hook is set the safety tip observer finishes its check without the
+  bubble. One concern, three Chromium files and the tab helper plus CEF's exports: an embedder showing security
+  warnings its own way. Without the exports each warning is the app's plain error card over Chrome's page.
+
+`0026-COVERAGE.md` stays here, which code links to.
 
 On 2026-12-18: 0098 (the floating video window is a non-activating panel, `DewNativeWidgetMacNSPanel`), 0100 (the
 floating video window's controls stay up under the pointer), 0102 (Task Manager names extension processes and loads a
