@@ -106,6 +106,8 @@ enum E2EBackground {
     var alpha: CGFloat
     let ignoresMouse: Bool
     var deadline: DispatchTime?
+    /// Its restore poll is running (`restoreWhenOnTestDesktop`); it stops while the window is ordered out.
+    var restoring = false
 
     init(_ window: NSWindow) {
       alpha = window.alphaValue
@@ -205,20 +207,89 @@ enum E2EBackground {
     spacesOf = { number in
       ((copySpaces(connection, 0x7, [NSNumber(value: number)] as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
     }
+    spacesOfAll = { numbers in
+      ((copySpaces(connection, 0x7, numbers.map { NSNumber(value: $0) } as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
+    }
     move = { window in
       let number = window.windowNumber
       guard number > 0 else { return }
       moveFn(connection, [NSNumber(value: number)] as CFArray, targetDesktop(window) ?? space)
       moved.insert(number)
+      note(window, "move")
+      if enabled { movedAt[number] = Date().timeIntervalSince1970 }   // a dev copy logs nothing
     }
     installWindowHooks()
+    if enabled {
+      for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+          nonisolated(unsafe) let window = note.object as? NSWindow   // posted on the main queue, read there
+          MainActor.assumeIsolated {
+            guard let window else { return }
+            let f = window.frame
+            E2EBackground.note(window, "frame \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))x\(Int(f.height))")
+          }
+        }
+      }
+    }
     // Invariant, every 50 ms: no visible window of this process on any desktop but the test desktop. Catches windows
     // ordered in by paths that bypass the hooks, and any window AppKit / the window server put back elsewhere.
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
-        for w in NSApp.windows { sweep(w) }
+        sweepAll()
       }
     }
+  }
+
+  // MARK: Escapes (diagnostics)
+
+  nonisolated(unsafe) private static var spacesOfAll: (([Int]) -> [UInt64])?
+  /// When each window was last moved to the test desktop, and the last few things done to it (`note`), for the log.
+  nonisolated(unsafe) private static var movedAt: [Int: Double] = [:]
+  nonisolated(unsafe) private static var recent: [Int: [String]] = [:]
+  /// Windows of this process the window server has on screen (a desktop a screen shows), since when.
+  nonisolated(unsafe) private static var onScreen: [Int: Double] = [:]
+  nonisolated(unsafe) private static var sweepTicks = 0
+  nonisolated(unsafe) private static var sweepNanos: [UInt64] = []
+  nonisolated(unsafe) private static var listNanos: [UInt64] = []
+
+  @MainActor fileprivate static func note(_ window: NSWindow, _ what: String) {
+    let number = window.windowNumber
+    guard enabled, number > 0 else { return }
+    recent[number] = (recent[number] ?? []).suffix(4) + [String(format: "%.3f ", Date().timeIntervalSince1970) + what]
+  }
+
+  private static func since(_ start: Double?, _ now: Double) -> String {
+    start.map { String(format: "%.0f ms", ($0 > now ? 0 : now - $0) * 1000) } ?? "never"
+  }
+
+  /// Once a second: logs each window of this process the window server has on screen (the test desktop is never shown,
+  /// so any such window is on someone's screen), with what was last done to it. A check apart from the sweep's own.
+  @MainActor private static func watchEscapes() {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let start = DispatchTime.now().uptimeNanoseconds
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    var shown: [Int: [String: Any]] = [:]
+    for info in list where (info[kCGWindowOwnerPID as String] as? Int32) == pid {
+      if let number = info[kCGWindowNumber as String] as? Int { shown[number] = info }
+    }
+    listNanos.append(DispatchTime.now().uptimeNanoseconds - start)
+    let now = Date().timeIntervalSince1970
+    for (number, info) in shown where onScreen[number] == nil {
+      onScreen[number] = now
+      let window = NSApp.window(withWindowNumber: number)
+      log("escape: on screen layer=\(info[kCGWindowLayer as String] as? Int ?? -1) \(window.map(describe) ?? "#\(number) (no NSWindow)") "
+          + "moved \(since(movedAt[number], now)) ago; recent: \(recent[number] ?? [])")
+    }
+    for (number, start) in onScreen where shown[number] == nil {
+      onScreen[number] = nil
+      log("escape over: #\(number) after at most \(since(start, now))")
+    }
+  }
+
+  private static func costs(_ nanos: [UInt64]) -> String {
+    let us = nanos.map { Double($0) / 1000 }.sorted()
+    guard let max = us.last else { return "none" }
+    return String(format: "avg %.0f µs, p95 %.0f µs, max %.0f µs", us.reduce(0, +) / Double(us.count), us[us.count * 95 / 100], max)
   }
 
   /// A window moved onto a screen with a hidden desktop of its own (`useDesktop(_:for:)`) lands on that screen's shown
@@ -227,29 +298,79 @@ enum E2EBackground {
     for name in [NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification] {
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
         nonisolated(unsafe) let window = note.object as? NSWindow   // posted on the main queue, read there
-        MainActor.assumeIsolated { window.map(sweep) }
+        MainActor.assumeIsolated {
+          window.map { sweep($0, movedAreHome: false, active: devCopy ? activeSpace?() : nil) }
+        }
       }
     }
   }
 
-  /// One window of the sweep: a visible one off the desktop it belongs on is hidden, moved there, and shown once it's there.
-  @MainActor private static func sweep(_ w: NSWindow) {
-    guard w.isVisible, w.windowNumber > 0 else { return }
+  /// The sweep, every 50 ms. The windows already moved are checked with the window server in one call for each
+  /// desktop they belong on (the test desktop, or a screen's own: `useDesktop(_:for:)`), and one by one only when that
+  /// finds any of them elsewhere. Transparent ones too: the window server can put a moved window back on the desktop in
+  /// front (the engine's ghost, once attached to its window, did), and nothing in the window shows it. Nothing is
+  /// checked while a dev copy's person is on its desktop: nothing is held then.
+  @MainActor private static func sweepAll() {
     let active = devCopy ? activeSpace?() : nil
-    if hidden.object(forKey: w) != nil {  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
+    let windows = NSApp.windows.filter { $0.isVisible && $0.windowNumber > 0 }
+    var settled: [UInt64: [Int]] = [:]
+    if let spaceID, !(devCopy && active == spaceID) {
+      for w in windows where moved.contains(w.windowNumber) && hidden.object(forKey: w) == nil {
+        settled[targetDesktop(w) ?? spaceID, default: []].append(w.windowNumber)
+      }
+    }
+    let start = DispatchTime.now().uptimeNanoseconds
+    var home = Set<Int>()
+    for (desktop, numbers) in settled {
+      let spaces = spacesOfAll?(numbers) ?? []
+      if !spaces.isEmpty && spaces.allSatisfy({ $0 == desktop }) { home.formUnion(numbers) }
+    }
+    if enabled { sweepNanos.append(DispatchTime.now().uptimeNanoseconds - start) }   // a dev copy logs nothing
+    for w in windows { sweep(w, movedAreHome: home.contains(w.windowNumber), active: active) }
+    sweepTicks += 1
+    guard enabled else { return }
+    if sweepTicks % 20 == 0 { watchEscapes() }
+    if sweepTicks % 200 == 0 {
+      let count = settled.values.map(\.count).reduce(0, +)
+      log("sweep cost over 10 s: the moved windows' desktops (\(home.count) of \(count) home now, "
+          + "\(settled.count) call(s) a tick): \(costs(sweepNanos)); "
+          + "the window list, once a second: \(costs(listNanos))")
+      sweepNanos.removeAll()
+      listNanos.removeAll()
+    }
+  }
+
+  /// One window of the sweep: a visible one off the desktop it belongs on is hidden, moved there, and shown once it's
+  /// there. `movedAreHome`: the window server has this moved window where it belongs.
+  @MainActor private static func sweep(_ w: NSWindow, movedAreHome: Bool, active: UInt64?) {
+    guard w.isVisible, w.windowNumber > 0 else { return }
+    if let saved = hidden.object(forKey: w) {  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
       if !holds(w, active: active) { release(w, "sweep: no longer held") }  // the person came to a dev copy's desktop
+      else if !saved.restoring, !ordering.contains(ObjectIdentifier(w)) {
+        // Ordered out while held, which stops its restore, then shown again without an order-in of its own (a child
+        // window shown with its parent): moved, and its restore started again. Not while it's being shown
+        // (`showOnTestDesktop`, whose order-in can post a move that runs this): that starts its restore itself.
+        log("sweep: a held window is shown again → move \(describe(w))")
+        move?(w)
+        restoreWhenOnTestDesktop(w, attempt: 0)
+      }
       return
     }
     if !holds(w, active: active) { return }  // a dev copy's menu, or anything while its desktop is in use
-    if moved.contains(w.windowNumber) && w.alphaValue == 0 { return }  // transparent and already moved
+    let wasMoved = moved.contains(w.windowNumber)
+    if wasMoved && movedAreHome { return }
     if onTestDesktop(w) { moved.insert(w.windowNumber); return }
+    if wasMoved {
+      log("sweep: a moved window is off the test desktop → \(w.alphaValue == 0 ? "move" : "hide+move") \(describe(w)); "
+          + "recent: \(recent[w.windowNumber] ?? [])")
+    }
     if w.alphaValue == 0 {
       // Transparent windows (the engine's ghost / Chrome windows) are moved too: windows Chrome attaches to them
       // (e.g. the extension install dialog) open on their parent's desktop.
       move?(w)
       return
     }
-    log("sweep: visible off the test desktop → hide+move \(describe(w))")
+    if !wasMoved { log("sweep: visible off the test desktop → hide+move \(describe(w))") }
     hide(w)
     move?(w)
     restoreWhenOnTestDesktop(w, attempt: 0)
@@ -270,7 +391,8 @@ enum E2EBackground {
     return pairs.map { swizzle($0.0, with: $0.1) }.allSatisfy { $0 }
   }
 
-  fileprivate static func orderedOut(_ window: NSWindow) {
+  @MainActor fileprivate static func orderedOut(_ window: NSWindow) {
+    note(window, "out")
     moved.remove(window.windowNumber)
   }
 
@@ -326,8 +448,8 @@ enum E2EBackground {
 
   /// Orders `window` in fully transparent and click-through, commits that (a window only reaches the window server
   /// when the transaction is flushed — before that it has no Space to move), moves it to the test desktop, and makes
-  /// it visible again only once the window server reports it on that desktop.
-  @MainActor fileprivate static func showOnTestDesktop(_ window: NSWindow, _ orderIn: () -> Void) {
+  /// it visible again only once the window server reports it on that desktop. `again`: even if it was moved already.
+  @MainActor fileprivate static func showOnTestDesktop(_ window: NSWindow, again: Bool = false, _ orderIn: () -> Void) {
     let id = ObjectIdentifier(window)
     if let display = E2EHiddenDisplay.current, !ordering.contains(id) {
       ordering.insert(id)
@@ -341,7 +463,9 @@ enum E2EBackground {
       revealOnHiddenDisplay(window, display: display, deadline: deadline)
       return
     }
-    guard let move, !ordering.contains(id), !moved.contains(window.windowNumber), holds(window, active: devCopy ? activeSpace?() : nil) else {
+    guard let move, !ordering.contains(id), again || !moved.contains(window.windowNumber),
+          holds(window, active: devCopy ? activeSpace?() : nil) else {
+      note(window, "order in, passed on")
       return orderIn()
     }
     ordering.insert(id)
@@ -389,14 +513,18 @@ enum E2EBackground {
     guard let saved = hidden.object(forKey: window) else { return }
     if window.windowNumber > 0, onTestDesktop(window) {
       moved.insert(window.windowNumber)
+      note(window, "restored")
       return release(window, "restore (attempt \(attempt)) alpha→\(saved.alpha)")
     }
     // A dev copy's window no longer held: the person came to its desktop, or it's on every desktop (`DesktopHold`).
     if !holds(window, active: devCopy ? activeSpace?() : nil) { return release(window, "restore: no longer held") }
     if attempt % 10 == 9 { move?(window) }
+    saved.restoring = true
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak window] in
       MainActor.assumeIsolated {
-        guard let window, window.isVisible else { return }  // ordered out meanwhile: the next order-in handles it
+        guard let window else { return }
+        // Ordered out meanwhile: the next order-in, or the sweep once it's shown again, starts it again.
+        guard window.isVisible else { hidden.object(forKey: window)?.restoring = false; return }
         restoreWhenOnTestDesktop(window, attempt: attempt + 1)
       }
     }
@@ -457,8 +585,13 @@ extension NSWindow {
     // macOS's own completion list under a text field (SafariPlatformSupport) adds a nil child: passed on as it is (taken
     // as non-optional, describing it crashed the app mid-test).
     guard let child else { return e2eBackground_addChildWindow(nil, ordered: place) }
-    // The child is ordered in with its parent: keep it invisible until it is on the test desktop too.
-    E2EBackground.showOnTestDesktop(child) { e2eBackground_addChildWindow(child, ordered: place) }
+    E2EBackground.note(child, "attached to #\(windowNumber)")
+    E2EBackground.note(self, "child #\(child.windowNumber) attached")
+    // The child is ordered in with its parent: keep it invisible until it is on the test desktop too. Moved there again
+    // if it was already, when the parent is shown: attaching a window that's on the test desktop to a shown window puts
+    // it on the desktop in front (the engine orders a page's ghost in, then attaches it to its window). Attached to a
+    // window not shown yet, it's left as it is: the sweep checks it once the parent shows.
+    E2EBackground.showOnTestDesktop(child, again: isVisible) { e2eBackground_addChildWindow(child, ordered: place) }
   }
 
   @MainActor @objc fileprivate func e2eBackground_setAlphaValue(_ alpha: CGFloat) {
@@ -466,7 +599,7 @@ extension NSWindow {
     e2eBackground_setAlphaValue(alpha)
   }
 
-  @objc fileprivate func e2eBackground_orderOut(_ sender: Any?) {
+  @MainActor @objc fileprivate func e2eBackground_orderOut(_ sender: Any?) {
     E2EBackground.orderedOut(self)
     e2eBackground_orderOut(sender)
   }
