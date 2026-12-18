@@ -256,6 +256,7 @@ final class MainWindow: StaysClosedWindow {
         guard let main = window as? MainWindow else { return false }
         if main.holdsDragRegions {
           main.dragRegionsStale = true
+          if main.isShellMoving { MainWindow.staleInMotion.add(main) }
           main.flushDragRegionsUnderPointer()
           return true
         }
@@ -346,6 +347,7 @@ final class MainWindow: StaysClosedWindow {
     pointerFlushDue = false
     guard dragRegionsStale else { return }
     dragRegionsStale = false
+    Self.staleInMotion.remove(self)
     if holdsDragRegions { pointerFlushedAt = CACurrentMediaTime() }
     Self.timedDragRegionReset(self)
   }
@@ -380,10 +382,18 @@ final class MainWindow: StaysClosedWindow {
     scheduleDragRegionFlush()
   }
 
-  /// The pointer moved: regions a layout left stale while it was elsewhere are rebuilt once it's over the band.
-  func notePointerMoved() {
-    if dragRegionsStale { flushDragRegionsUnderPointer() }
+  /// The pointer moved: regions a layout left stale during a motion while it was elsewhere are rebuilt once it's over
+  /// that window's band. Every such window hears it, not only the one the event names: with another of Dew's windows
+  /// key, the moves go to that one, and the window under the pointer would keep the regions from before its motion.
+  static func notePointerMoved() {
+    guard staleInMotion.count > 0 else { return }
+    for window in staleInMotion.allObjects {
+      if window.dragRegionsStale, window.isShellMoving { window.flushDragRegionsUnderPointer() } else { staleInMotion.remove(window) }
+    }
   }
+
+  /// The windows whose drag regions a layout left stale during a motion (`notePointerMoved`).
+  private static let staleInMotion = NSHashTable<MainWindow>.weakObjects()
 
   private static let pointerFlushInterval: CFTimeInterval = 0.1
   private static let dragRegionsPointerHold = ProcessInfo.processInfo.arguments.contains("--drag-regions-pointer-hold")
