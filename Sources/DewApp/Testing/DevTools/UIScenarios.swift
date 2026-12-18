@@ -1538,16 +1538,17 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(300))
         }
       case .flaggeddownload, .flaggeddownloaddark:
-        // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows.
+        // Safe Browsing flags two downloads (Chrome holds them): the warning toasts and the downloads view rows. The
+        // second finishes well after the first, so its toast is the front card every run (finished together, either was).
         app.preferences.colorScheme = self == .flaggeddownloaddark ? .dark : .light
         app.updatePalette()
         await UIScenarios.clearDownloads(app)
         let mock = app.engine.underlying as? MockBrowserEngine
         mock?.simulateDownload(filename: "Setup Assistant.command", duration: .milliseconds(300), flagged: .dangerous)
-        mock?.simulateDownload(filename: "invoice-0042.pkg", duration: .milliseconds(300), flagged: .uncommon)
+        mock?.simulateDownload(filename: "invoice-0042.pkg", duration: .milliseconds(800), flagged: .uncommon)
         app.rightPanel.sideViewType = .downloadManager
         app.rightPanel.showing = true
-        try? await Task.sleep(for: .seconds(1))
+        try? await Task.sleep(for: .seconds(1.5))
       case .sidehome, .sidehomedark:
         // The right panel's home: its rows' shortcuts in text key caps.
         if self == .sidehomedark {
