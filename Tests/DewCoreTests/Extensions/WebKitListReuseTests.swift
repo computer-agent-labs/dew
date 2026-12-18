@@ -40,14 +40,15 @@ final class WebKitListReuseTests: XCTestCase {
     }
   }
 
-  func testTheRecordIsKeptInTheCloneUntilCleared() throws {
-    let clone = FileManager.default.temporaryDirectory.appending(path: "WebKitListReuseTests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: clone, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: clone) }
-    XCTAssertNil(WebKitListReuse.read(in: clone))
-    WebKitListReuse.write(recorded(), in: clone)
-    XCTAssertEqual(WebKitListReuse.read(in: clone), recorded())
-    WebKitListReuse.clear(in: clone)
-    XCTAssertNil(WebKitListReuse.read(in: clone))
+  func testTheRecordIsKeptUntilCleared() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "WebKitListReuseTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: WebKitListReuse.fileName + "-id")
+    XCTAssertNil(WebKitListReuse.read(at: file))
+    WebKitListReuse.write(recorded(), at: file)
+    XCTAssertEqual(WebKitListReuse.read(at: file), recorded())
+    WebKitListReuse.clear(at: file)
+    XCTAssertNil(WebKitListReuse.read(at: file))
   }
 }

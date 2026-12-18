@@ -1081,7 +1081,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         // Its rules: a block, 10,000 others (each apply a compile of some seconds), and last an allowlist (rule 2) that
         // pauses the sites it names: a pause and its resume each take rule 2 out and put it back last, so the resume's
         // rules are the ones from before the pause, in the same order.
-        let allow = { (sites: [String]) in "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: [\(sites.map { "'\($0)'" }.joined(separator: ", "))], resourceTypes: ['main_frame'] } }" }
+        // Pages and frames, as AdBlock's pause: one WebKit compiles (a pause of pages alone Dew applies itself, with none).
+        let allow = { (sites: [String]) in "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: [\(sites.map { "'\($0)'" }.joined(separator: ", "))], resourceTypes: ['main_frame', 'sub_frame'] } }" }
         let setAllow = { (sites: [String]) in "(chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2], addRules: [\(allow(sites))] }), true)" }
         var mark = lines().count
         // A content script it registers (as Chrome gives it back: its world named), left registered by every later apply
@@ -1197,7 +1198,8 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         // Its rules: a block, 10,000 others, and last an allowlist (rule 2) that
         // pauses the sites it names: a pause and its resume each take rule 2 out and put it back last, so the resume's
         // rules are the ones from before the pause, in the same order.
-        let allow = { (sites: [String]) in "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: [\(sites.map { "'\($0)'" }.joined(separator: ", "))], resourceTypes: ['main_frame'] } }" }
+        // Pages and frames, as AdBlock's pause: one WebKit compiles (a pause of pages alone Dew applies itself, with none).
+        let allow = { (sites: [String]) in "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: [\(sites.map { "'\($0)'" }.joined(separator: ", "))], resourceTypes: ['main_frame', 'sub_frame'] } }" }
         let setAllow = { (sites: [String]) in "(chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2], addRules: [\(allow(sites))] }), true)" }
         // A content script it registers (as Chrome gives it back: its world named), left registered by every later apply
         // (WebKit puts a script registered again into every open page).
@@ -1269,6 +1271,230 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let settled = "open \(await meets(open)); new \(try await blocks())"
         ctx.log("REPAUSE|after WebKit's compiles landed: \(settled)")
         ctx.expectEqual(settled, "open goes; new goes", "once WebKit's compiles land, the site stays paused")
+      }
+
+      s.test("relay: a site pause of pages alone is Dew's own: the site's open and new WebKit pages go at once and WebKit compiles nothing; a later compile of the extension takes the pause into it (none of the site's requests blocked across it); a look-alike allow rule (one path of a site) isn't one; the resume of a pause compiled in blocks again at once and compiles once; a pause and resume never compiled in compile nothing",
+             timeout: 900, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appending(path: "e2e-held-pause-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        ctx.onCleanup { try? fm.removeItem(at: folder) }
+        // A static list of 20,000 rules, as a blocker has: a change WebKit compiles takes seconds, so one is seen.
+        try JSONSerialization.data(withJSONObject: ["manifest_version": 3, "name": "Dew held pause probe", "version": "1.0",
+                                                    "permissions": ["declarativeNetRequest"], "host_permissions": ["<all_urls>"],
+                                                    "declarative_net_request": ["rule_resources": [["id": "list", "enabled": true, "path": "rules.json"]]],
+                                                    "action": ["default_popup": "popup.html"], "background": ["service_worker": "bg.js"]] as [String: Any])
+          .write(to: folder.appending(path: "manifest.json"))
+        try JSONSerialization.data(withJSONObject: (0..<20_000).map { i -> [String: Any] in
+          ["id": i + 1, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "||heldpause\(i).example^", "domainType": "thirdParty"]]
+        }).write(to: folder.appending(path: "rules.json"))
+        try Data("chrome.runtime.onInstalled.addListener(() => {});".utf8).write(to: folder.appending(path: "bg.js"))
+        try Data("<!doctype html><meta charset=utf-8><p>held pause probe</p>".utf8).write(to: folder.appending(path: "popup.html"))
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "held-pause-first"])
+        // The site by a host name (an address like 127.0.0.1 isn't one a pause names): the fixture server as `localhost`;
+        // its pages at 127.0.0.1 are another site.
+        let port = try ctx.unwrap(try ctx.fixture("/").port, "the fixture port")
+        let site = "localhost"
+        DRMRouteMatcher.e2eHosts.insert("\(site):\(port)")
+        let onSite = { (n: String) in URL(string: "http://\(site):\(port)/extension-matrix/light.html?n=\(n)")! }
+        let host = try await Self.host(ctx, app)
+        let extensions = ctx.engine.extensions
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        let id = try await extensions.loadUnpacked(at: folder)
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the probe in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
+        try await ctx.waitUntil("its relay connected", timeout: 60) { host.connectedRelays.contains(id) }
+        let lines = { host.relayConnects.filter { $0.contains(id) }.map { $0.replacingOccurrences(of: id, with: "") } }
+        try await ctx.waitUntil("Dew lists the probe", timeout: 30) { system.model.info(id) != nil }
+        @MainActor func openPopup() async throws -> any BrowserHandle {
+          if system.popup?.extensionID != id { system.togglePopup(id) }
+          try await ctx.waitUntil("the probe's popup", timeout: 30) { system.popup?.extensionID == id && system.popup?.handle != nil }
+          let popup = try ctx.unwrap(system.popup?.handle, "the popup")
+          try await ctx.waitUntil("the popup's chrome", timeout: 30) { (try? await ctx.js(popup, "!!(window.chrome && chrome.declarativeNetRequest)"))?.truthy == true }
+          return popup
+        }
+        /// A change to its dynamic rules from its popup, until its state is sent: the answers before it.
+        @MainActor func send(_ update: String, _ label: String) async throws -> Int {
+          let popup = try await openPopup()
+          let sent = lines().filter { $0.contains("sent a state") }.count
+          let answers = host.relayAnswerHistory[id]?.count ?? 0
+          _ = try await ctx.js(popup, "(chrome.declarativeNetRequest.updateDynamicRules(\(update)), true)")
+          try await ctx.waitUntil("\(label) sent", timeout: 60, poll: 0.05) { lines().filter { $0.contains("sent a state") }.count > sent }
+          if system.popup?.extensionID == id { system.closePopup() }
+          return answers
+        }
+        /// Until the relay answered the state after `answers` (5 minutes at most): its report, and whether WebKit compiled
+        /// meanwhile: a rules call of the relay's. `host.compiling` spans every rules step, a no-op apply's too, so it says
+        /// the relay was busy, not that WebKit compiled.
+        @MainActor func settle(_ answers: Int) async -> (report: [String: Any], compiled: Bool) {
+          let calls = { lines().filter { $0.contains("step rules call") }.count }
+          let before = calls()
+          _ = await WebKitExtensionMatrixE2ESuites.poll(300) {
+            !host.compiling.contains(id)
+              && (host.relayAnswerHistory[id] ?? []).dropFirst(answers).contains { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }
+          }
+          let report = (host.relayAnswerHistory[id] ?? []).dropFirst(answers).last { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }?["report"] as? [String: Any] ?? [:]
+          return (report, calls() > before)
+        }
+        let noCompile = { (r: (report: [String: Any], compiled: Bool)) -> Bool in
+          !r.compiled && (r.report["ruleCalls"] as? NSNumber)?.intValue == 0
+        }
+        let summary = { (r: (report: [String: Any], compiled: Bool)) -> String in
+          "compiled \(r.compiled), rule calls \(r.report["ruleCalls"] ?? "-"), skipped \(r.report["skipped"] ?? "-"), dynamic \(r.report["dynamicRules"] ?? "-")"
+        }
+        let pause = "{ id: 2, priority: 2, action: { type: 'allowAllRequests' }, condition: { requestDomains: ['\(site)'], resourceTypes: ['main_frame'] } }"
+        let block = "{ id: 1, priority: 1, action: { type: 'block' }, condition: { urlFilter: 'dew-pause=1', resourceTypes: ['xmlhttprequest'] } }"
+        var answers = try await send("{ addRules: [\(block)] }", "its block rule")
+        _ = await settle(answers)
+        @MainActor func meets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, "fetch('/index.html?dew-pause=1&t=' + Math.random(), { cache: 'no-store' }).then(() => 'goes', () => 'blocked')"))?.string ?? "-"
+        }
+        @MainActor func fresh(_ n: String) async throws -> String {
+          await meets(try await WebKitExtensionMatrixE2ESuites.open(ctx, app, d, w, "/", at: onSite("held-\(n)-\(UUID().uuidString.prefix(4))")).1)
+        }
+        /// Whether `page` meets `want` within 3 s (at once), and when it first did: ms after the call, watched up to 30 s
+        /// (nil: not by then).
+        @MainActor func turns(_ page: any BrowserHandle, to want: String) async -> (atOnce: Bool, ms: Int?) {
+          let start = Date()
+          var at: Int?
+          _ = await WebKitExtensionMatrixE2ESuites.poll(30) {
+            guard await meets(page) == want else { return false }
+            at = Int(Date().timeIntervalSince(start) * 1000)
+            return true
+          }
+          return ((at ?? .max) <= 3000, at)
+        }
+        let (_, open) = try await WebKitExtensionMatrixE2ESuites.open(ctx, app, d, w, "/", at: onSite("held-open"))
+        let (_, elsewhere) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "held-elsewhere"])
+        ctx.expectEqual(open.pageEngine, .webkit, "the site's page: WebKit")
+        let before = "open \(await meets(open)), elsewhere \(await meets(elsewhere))"
+        ctx.expectEqual(before, "open blocked, elsewhere blocked", "before the pause, its block rule reaches both sites' WebKit pages")
+
+        // The pause: Dew's own, at once.
+        answers = try await send("{ removeRuleIds: [2], addRules: [\(pause)] }", "the pause")
+        let pausedOpen = await WebKitExtensionMatrixE2ESuites.poll(3) { await meets(open) == "goes" }
+        let paused = "open \(pausedOpen ? "goes" : "blocked"); new \(try await fresh("new")); elsewhere \(await meets(elsewhere))"
+        let pauseAnswer = await settle(answers)
+        ctx.log("HELD-PAUSE|the pause: \(paused)|held \(host.heldPauses[id] ?? [])|\(summary(pauseAnswer))|copies \(host.copyLog.filter { $0.contains(id) }.suffix(4).map { $0.replacingOccurrences(of: id, with: "") })")
+        ctx.expectEqual(paused, "open goes; new goes; elsewhere blocked", "the pause: the site's open and new pages go at once, another site's keep blocking")
+        ctx.expectEqual(host.heldPauses[id] ?? [], [site], "Dew holds the site paused")
+        ctx.expect(noCompile(pauseAnswer), "the pause: WebKit compiles nothing", summary(pauseAnswer))
+
+        /// Requests from the site's open page every 10 ms or so while `during` runs: how many, how many blocked, and the
+        /// span from the first blocked to the last (ms; 0 when none).
+        @MainActor func watch(_ during: () async throws -> Void) async rethrows -> (of: Int, blocked: Int, spanMs: Int, changes: [String]) {
+          _ = try? await ctx.js(open, """
+            (window.__dewWatch = { of: 0, blocked: 0, first: -1, last: -1, on: true }, (async () => { while (window.__dewWatch.on) {
+              const t = performance.now();
+              const r = await fetch('/index.html?dew-pause=1&t=' + Math.random(), { cache: 'no-store' }).then(() => 'goes', () => 'blocked');
+              const w = window.__dewWatch; w.of++;
+              if (r !== w.state) { (w.changes = w.changes || []).push(Math.round(t) + ' ' + r); w.state = r; }
+              if (r === 'blocked') { w.blocked++; if (w.first < 0) w.first = t; w.last = performance.now(); }
+              await new Promise((x) => setTimeout(x, 10)); } })(), true)
+            """)
+          try await during()
+          let r = (try? await ctx.js(open, "(window.__dewWatch.on = false, JSON.stringify(window.__dewWatch))"))?.string ?? "{}"
+          let w = (try? JSONSerialization.jsonObject(with: Data(r.utf8))) as? [String: Any] ?? [:]
+          let number = { (key: String) in (w[key] as? NSNumber)?.doubleValue ?? -1 }
+          return (Int(number("of")), Int(number("blocked")), number("first") < 0 ? 0 : Int(number("last") - number("first")), w["changes"] as? [String] ?? [])
+        }
+        /// The open page's clock (ms), for marks against its requests' changes.
+        @MainActor func now() async -> String {
+          ((try? await ctx.js(open, "Math.round(performance.now())"))?.double).map { "\(Int($0))" } ?? "?"
+        }
+
+        // A later change WebKit compiles (it puts the list back on every page as it lands): the site stays paused, and
+        // no request of the site's open page is blocked meanwhile.
+        var later: (report: [String: Any], compiled: Bool) = ([:], false)
+        let laterWatch = try await watch {
+          answers = try await send("{ addRules: [{ id: 5, priority: 1, action: { type: 'block' }, condition: { urlFilter: 'dew-later=1', resourceTypes: ['xmlhttprequest'] } }] }", "a later change")
+          later = await settle(answers)
+          await ctx.sleep(1)
+        }
+        ctx.log("HELD-PAUSE-WINDOW|across a later compile of the extension: \(laterWatch.blocked) of \(laterWatch.of) requests from the paused site's open page blocked, over \(laterWatch.spanMs) ms")
+        let afterLater = "open \(await meets(open)); new \(try await fresh("later")); elsewhere \(await meets(elsewhere))"
+        ctx.log("HELD-PAUSE|after a later compile: \(afterLater)|\(summary(later))|copies \(host.copyLog.filter { $0.contains(id) }.suffix(4).map { $0.replacingOccurrences(of: id, with: "") })")
+        ctx.expect(later.compiled || ((later.report["ruleCalls"] as? NSNumber)?.intValue ?? 0) > 0, "the later change compiled (else this checked nothing)", summary(later))
+        ctx.expectEqual(afterLater, "open goes; new goes; elsewhere blocked", "after a later compile of the extension, the site stays paused")
+        ctx.expect(laterWatch.blocked == 0, "no request of the paused site's open page blocked across the later compile", "\(laterWatch.blocked) of \(laterWatch.of) over \(laterWatch.spanMs) ms")
+        // A compile that ran anyway took the held pause with it: in WebKit's list from then on.
+        ctx.expectEqual(host.compiledPauseSites(id), [site], "the later compile took the held pause into WebKit's list")
+
+        // Turned off and on: its clone is made again, so its load compiles its list (as a launch does after an update).
+        // The held pause comes back from its file, and the open page's requests are watched throughout.
+        let workspace = app.currentWorkspaceID
+        var marks: [String] = []
+        let copiesBefore = host.copyLog.count
+        let loadWatch = try await watch {
+          marks.append("off \(await now())")
+          system.model.move(id, to: .disabled, from: workspace)
+          await system.model.syncChromeEnabledState(for: workspace)
+          try await ctx.waitUntil("the probe off in WebKit", timeout: 60, poll: 0.05) { host.statuses.first { $0.id == id }?.loaded != true }
+          marks.append("unloaded \(await now())")
+          system.model.move(id, to: .global, from: workspace)
+          await system.model.syncChromeEnabledState(for: workspace)
+          try await ctx.waitUntil("the probe back in WebKit", timeout: 60, poll: 0.05) { host.statuses.first { $0.id == id }?.loaded == true }
+          marks.append("loaded \(await now())")
+          await ctx.sleep(12)
+        }
+        let loadCompiled = host.loadCompiling.contains(id) || host.copyLog.dropFirst(copiesBefore).contains { $0.contains(id) && $0.contains("load compile landed") }
+        let afterLoad = "open \(await meets(open)); new \(try await fresh("reloaded")); elsewhere \(await meets(elsewhere))"
+        ctx.log("HELD-PAUSE-WINDOW|across turning it off and on (Dew counted its load as \(loadCompiled ? "compiling" : "reusing its list")): \(loadWatch.blocked) of \(loadWatch.of) requests from the paused site's open page blocked, over \(loadWatch.spanMs) ms|marks \(marks)|changes \(loadWatch.changes.prefix(20))|then \(afterLoad)|held \(host.heldPauses[id] ?? [])|copies \(host.copyLog.dropFirst(copiesBefore).filter { $0.contains(id) }.prefix(16).map { $0.replacingOccurrences(of: id, with: "") })")
+        ctx.expectEqual(host.heldPauses[id] ?? [], [site], "turned off and on, it still holds the site paused")
+        ctx.expectEqual(afterLoad, "open goes; new goes; elsewhere blocked", "turned off and on, the site stays paused")
+        // WebKit puts the list back with no word to Dew; the first request it blocks there is the word (Dew takes it off).
+        ctx.expect(loadWatch.blocked <= 1, "at most one request of the paused site's open page blocked across turning it off and on (the one that tells Dew)", "\(loadWatch.blocked) of \(loadWatch.of) over \(loadWatch.spanMs) ms")
+
+        // A look-alike: an allow for every request of one path of 127.0.0.1's. Not a whole-site pause: WebKit compiles
+        // it, and once it lands that site's other pages keep blocking.
+        answers = try await send("{ addRules: [{ id: 3, priority: 2, action: { type: 'allowAllRequests' }, condition: { urlFilter: '||127.0.0.1/extension-matrix/look-alike^', resourceTypes: ['main_frame'] } }] }", "the look-alike")
+        // While WebKit compiles it, 127.0.0.1's page keeps its list (no pause taken for it).
+        let duringLookAlike = await meets(elsewhere)
+        let lookAlikeCompiling = host.compiling.contains(id)
+        let lookAlike = await settle(answers)
+        ctx.log("HELD-PAUSE|the look-alike sent (\(lookAlikeCompiling ? "compiling" : "not compiling yet")): elsewhere \(duringLookAlike)")
+        ctx.expectEqual(duringLookAlike, "blocked", "the look-alike as it's sent: 127.0.0.1's page keeps blocking")
+        await ctx.sleep(1)
+        let (_, elsewhereNew) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "held-elsewhere-new"])
+        let afterLookAlike = "elsewhere \(await meets(elsewhere)); new elsewhere \(await meets(elsewhereNew)); open \(await meets(open))"
+        ctx.log("HELD-PAUSE|the look-alike landed: \(afterLookAlike)|held \(host.heldPauses[id] ?? [])|\(summary(lookAlike))")
+        ctx.expect(lookAlike.compiled || ((lookAlike.report["ruleCalls"] as? NSNumber)?.intValue ?? 0) > 0, "WebKit compiled the look-alike", summary(lookAlike))
+        ctx.expectEqual(host.heldPauses[id] ?? [], [site], "the look-alike isn't held: only the site")
+        ctx.expectEqual(afterLookAlike, "elsewhere blocked; new elsewhere blocked; open goes", "the look-alike's site keeps blocking on its other pages, the paused site stays paused")
+
+        // The resume of a pause compiled in: its rule leaves WebKit's list (one compile, the look-alike's removal in it);
+        // the site's pages get the list from before the pause at once, until it lands.
+        answers = try await send("{ removeRuleIds: [2, 3] }", "the resume")
+        let resumedOpen = await turns(open, to: "blocked")
+        let resumed = "open \(resumedOpen.atOnce ? "blocked" : "goes"); new \(try await fresh("resumed"))"
+        let resumeAnswer = await settle(answers)
+        await ctx.sleep(1)
+        let resumeLanded = "open \(await meets(open)); new \(try await fresh("resumed-landed"))"
+        ctx.log("HELD-PAUSE|the resume of a pause compiled in: \(resumed)|open blocked after \(resumedOpen.ms.map { "\($0) ms" } ?? "over 30 s")|landed: \(resumeLanded)|held \(host.heldPauses[id] ?? []), compiled in \(host.compiledPauseSites(id))|\(summary(resumeAnswer))")
+        ctx.expectEqual(resumed, "open blocked; new blocked", "the resume: the site's open and new pages block again at once")
+        ctx.expect(host.heldPauses[id] == nil && host.compiledPauseSites(id).isEmpty, "nothing held or compiled in after the resume")
+        let resumeCalls = (resumeAnswer.report["ruleCalls"] as? NSNumber)?.intValue ?? 0
+        ctx.expect(resumeCalls >= 1 && resumeCalls <= 2, "the resume of a pause compiled in: one compile (a busy retry at most)", summary(resumeAnswer))
+        ctx.expectEqual(resumeLanded, "open blocked; new blocked", "the resume's compile landed: the site's open and new pages block")
+
+        // A pause and its resume that no compile ran with: neither compiles, both at once.
+        answers = try await send("{ addRules: [\(pause)] }", "the pause again")
+        let againOpen = await WebKitExtensionMatrixE2ESuites.poll(3) { await meets(open) == "goes" }
+        let again = "open \(againOpen ? "goes" : "blocked"); new \(try await fresh("again"))"
+        let againAnswer = await settle(answers)
+        answers = try await send("{ removeRuleIds: [2] }", "its resume")
+        let freeOpen = await turns(open, to: "blocked")
+        let free = "open \(freeOpen.atOnce ? "blocked" : "goes"); new \(try await fresh("free"))"
+        let freeAnswer = await settle(answers)
+        ctx.log("HELD-PAUSE|a pause never compiled in: \(again)|\(summary(againAnswer))|its resume: \(free)|open blocked after \(freeOpen.ms.map { "\($0) ms" } ?? "over 30 s")|\(summary(freeAnswer))|compiled in \(host.compiledPauseSites(id))")
+        ctx.expectEqual(again, "open goes; new goes", "paused again alone: the site's pages go at once")
+        ctx.expect(noCompile(againAnswer), "paused again alone: WebKit compiles nothing", summary(againAnswer))
+        ctx.expectEqual(free, "open blocked; new blocked", "the resume of a pause never compiled in: the site's pages block again at once")
+        ctx.expect(noCompile(freeAnswer), "the resume of a pause never compiled in: WebKit compiles nothing", summary(freeAnswer))
       }
 
       s.test("an extension without rulesets (content scripts only) doesn't count as compiling: no load-compile wait, no file watch, and new WebKit pages get no copies of it (others the profile has loaded are logged)",
@@ -1624,7 +1850,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         await follow("relaunched", since: lines, answers: answers)
         // Dew's record of what WebKit holds, from another WebKit (a macOS update): not trusted at the next load, so the same
         // state's dynamic rules are applied, not left as WebKit held them.
-        let recordURL = try ctx.unwrap(host.cloneFolder(of: id), "its clone").appending(path: WebKitExtensionHost.relayAppliedFileName)
+        let recordURL = host.appliedFile(id)
         var record = try ctx.unwrap((try? JSONSerialization.jsonObject(with: Data(contentsOf: recordURL))) as? [String: Any], "its record")
         let recordedWebKit = record["webkit"] as? String ?? "-"
         record["webkit"] = "another WebKit"
@@ -1682,26 +1908,58 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         let given = set.give(to: controller)
         ctx.log("COPY-FALLBACK|refresh from a cut-short file: \(refreshed), copies \(set.copies.count), given to a page \(given)")
         ctx.expect(!refreshed && set.copies.isEmpty && given.isEmpty, "no copy from a file that doesn't open, nothing given")
-        // A copy and a list kept from before a pause are off disk once their extension goes (uninstalled or turned off:
-        // unloaded), and every one once its profile's extension data goes.
+        // A copy is off disk once its extension goes (uninstalled or turned off: unloaded); a list kept from before a pause
+        // stays for its next load, which takes it back only when compiled from the same (its stamp), and goes with the
+        // extension's data. Every one goes once its profile's extension data goes.
         let kept = WebKitRuleListCopies(folder: copies)
         let keptBase = try ctx.unwrap(URL(string: "chrome-extension://dew-kept/"), "a base")
         let copyFile = copies.appending(path: "ContentRuleList-dew-kept"), beforeFile = copies.appending(path: "before-pause/ContentRuleList-dew-kept")
         _ = await kept.refresh("dew-kept", from: good, baseURL: keptBase)
-        await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase)
+        await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase, stamp: "one")
         kept.dropBeforePause("dew-kept")
         ctx.expect(!fm.fileExists(atPath: beforeFile.path) && fm.fileExists(atPath: copyFile.path),
                    "no pause in force any more: the list from before it is off disk, the copy stays", "")
         for round in ["unloaded", "profile removed"] {
           _ = await kept.refresh("dew-kept", from: good, baseURL: keptBase)
-          await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase)
+          await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase, stamp: "one")
           ctx.expect(kept.hasBeforePause("dew-kept") && fm.fileExists(atPath: copyFile.path) && fm.fileExists(atPath: beforeFile.path),
                      "\(round): the copy and the list from before a pause are kept on disk", "")
-          if round == "unloaded" { kept.forget("dew-kept") } else { kept.removeAll() }
-          ctx.expect(!kept.hasBeforePause("dew-kept") && !fm.fileExists(atPath: copyFile.path) && !fm.fileExists(atPath: beforeFile.path),
-                     "\(round): both are off disk", "")
+          if round == "unloaded" {
+            kept.forget("dew-kept")
+            ctx.expect(!kept.hasBeforePause("dew-kept") && !fm.fileExists(atPath: copyFile.path) && fm.fileExists(atPath: beforeFile.path),
+                       "unloaded: the copy is off disk, the list from before a pause kept for its next load", "")
+            let same = await kept.restoreBeforePause("dew-kept", baseURL: keptBase, stamp: "one")
+            ctx.expect(same && kept.hasBeforePause("dew-kept"), "its next load, compiled from the same: the list from before a pause back", "")
+            kept.forget("dew-kept")
+            let other = await kept.restoreBeforePause("dew-kept", baseURL: keptBase, stamp: "two")
+            ctx.expect(!other && !kept.hasBeforePause("dew-kept") && !fm.fileExists(atPath: beforeFile.path),
+                       "its next load, compiled from something else (updated): the list from before a pause goes", "")
+            await kept.keepBeforePause("dew-kept", from: good, baseURL: keptBase, stamp: "one")
+            kept.forget("dew-kept")
+            _ = await kept.refresh("dew-kept", from: good, baseURL: keptBase)
+            kept.removeFiles { $0 == "dew-kept" }
+            ctx.expect(!fm.fileExists(atPath: beforeFile.path) && !fm.fileExists(atPath: copyFile.path) && !kept.hasFiles("dew-kept"),
+                       "its data removed (uninstalled, while Dew was closed too): the copy and the list from before a pause are off disk", "")
+          } else {
+            kept.removeAll()
+            ctx.expect(!kept.hasBeforePause("dew-kept") && !fm.fileExists(atPath: copyFile.path) && !fm.fileExists(atPath: beforeFile.path),
+                       "\(round): both are off disk", "")
+          }
         }
         ctx.expect(!fm.fileExists(atPath: copies.path), "profile removed: the copies' folder is gone", "")
+        // In the host's folder, beside its clones: the clone prune after each sync leaves it (a list kept from before a
+        // pause is there for the next launch) and takes the clones no host loads.
+        let profile = root.appending(path: "profile", directoryHint: .isDirectory)
+        let hosted = WebKitRuleListCopies(folder: profile.appending(path: WebKitRuleListCopies.folderName(UUID()), directoryHint: .isDirectory))
+        let unused = profile.appending(path: String(repeating: "a", count: 32), directoryHint: .isDirectory).appending(path: "1.0", directoryHint: .isDirectory)
+        try fm.createDirectory(at: unused, withIntermediateDirectories: true)
+        await hosted.keepBeforePause("dew-pruned", from: good, baseURL: keptBase, stamp: "one")
+        WebKitExtensionClone.prune(keeping: [], root: profile)
+        hosted.forget("dew-pruned")
+        let afterPrune = await hosted.restoreBeforePause("dew-pruned", baseURL: keptBase, stamp: "one")
+        ctx.log("COPY-FALLBACK|after the clone prune: \(hosted.beforePauseOnDisk("dew-pruned")), restored \(afterPrune), an unused clone \(fm.fileExists(atPath: unused.path) ? "kept" : "gone")")
+        ctx.expect(afterPrune, "the clone prune leaves a list kept from before a pause for the next load", hosted.beforePauseOnDisk("dew-pruned"))
+        ctx.expect(!fm.fileExists(atPath: unused.path), "the clone prune still takes a clone no host loads", "")
       }
 
       s.test("a rule that swaps a page's script for the extension's own stand-in (as uBlock Origin Lite's do) works on a WebKit page as on a Chromium page, a dynamic-URL stand-in too",

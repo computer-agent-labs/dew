@@ -1,0 +1,30 @@
+<!doctype html>
+<html data-fixture="extension-matrix.pause-framer">
+<head><meta charset="utf-8"><title>A page framing another site</title></head>
+<body>
+<p>It frames the address in its <code>src</code> parameter, and asks that frame to fetch (<code>dewAsk</code>).</p>
+<iframe id="frame" style="width:400px;height:200px"></iframe>
+<script>
+const frame = document.getElementById('frame');
+frame.src = new URLSearchParams(location.search).get('src') || 'about:blank';
+window.__dewAnswers = {};
+addEventListener('message', (event) => {
+  if (!event.data) return;
+  if (event.data.dewFrameReady) window.__dewFrameReady = true;
+  if (event.data.dewFetched) window.__dewAnswers[event.data.n] = event.data.dewFetched;
+});
+window.dewAsk = (url) => new Promise((resolve) => {
+  const n = String(Math.random());
+  frame.contentWindow.postMessage({ dewFetch: url, n }, '*');
+  const started = Date.now();
+  const tick = () => {
+    if (window.__dewAnswers[n]) resolve(window.__dewAnswers[n]);
+    else if (Date.now() - started > 8000) resolve('no answer');
+    else setTimeout(tick, 50);
+  };
+  tick();
+});
+window.__ready = true;
+</script>
+</body>
+</html>

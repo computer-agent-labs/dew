@@ -349,7 +349,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     decisions.allowHttp(host: host, profile: profile)
     if let warning = certificateWarningURL { repeatWarningLoad(warning, item: warningHistoryItem) } else { load(url) }
   }
-  func stopLoading() { webView.stopLoading() }
+  func stopLoading() {
+    webView.stopLoading()
+    // A navigation stopped before it started (macOS 15's WebKit then reports no end of it): a held pause's switch as the
+    // page it shows has it.
+    if #available(macOS 15.4, *), !webView.isLoading { extensionHost(of: webView)?.pageNavigationEnded(self, committed: false) }
+  }
 
   // MARK: Showing
 
@@ -1129,11 +1134,14 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     }
   }
 
-  /// A content rule list acted on one of this page's requests (WebKit's private delegate call): kept for a check that
-  /// asks (`WebKitExtensionHost.recordsListActions`).
+  /// A content rule list acted on one of this page's requests (WebKit's private delegate call): an extension's list on a
+  /// site Dew holds paused for it comes off at once (WebKit put it back with no word to Dew, as it loaded the extension).
   @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
   func _webView(_ webView: WKWebView, contentRuleListWithIdentifier identifier: String, performedAction action: NSObject, forURL url: URL) {
-    if #available(macOS 15.4, *) { extensionHost(of: webView)?.noteListAction(action, list: identifier, url: url) }
+    if #available(macOS 15.4, *), let host = extensionHost(of: webView) {
+      host.noteListAction(action, list: identifier, url: url)
+      host.listActed(on: self, identifier: identifier)
+    }
   }
 
   /// The extension host whose controller this page's WebKit view runs, if any.

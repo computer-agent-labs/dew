@@ -257,7 +257,12 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           if rulesBefore { ctx.expectEqual(refusedCalls, 0, "\(count) pages: no call refused for a single rule") }
           // The pre-check runs on every apply: a few hundred ms at most (asking WebKit about each regex in parallel).
           ctx.expect(checkMs >= 0 && checkMs <= 500, "\(count) pages: the regex check took 500 ms or less", "\(checkMs) ms")
-          ctx.expect(calls >= 1 && calls <= 4 + max(0, refusedCalls), "\(count) pages: one call per kind (a busy retry at most), and one per rule refused", "\(calls), refused \(refusedCalls)")
+          // The apply that first had its rules: one call per kind. Where that was the install's, the pause's apply calls
+          // WebKit for no rule: its site pause is Dew's own (held, not compiled) and its other rules were there already.
+          let firstRules = rulesBefore ? reports.first { (r: [String: Any]) -> Bool in r["regexAsks"] != nil } ?? report : report
+          let firstCalls = number(firstRules, "ruleCalls"), firstRefused = number(firstRules, "refusedCalls")
+          ctx.expect(firstCalls >= 1 && firstCalls <= 4 + firstRefused, "\(count) pages: one call per kind (a busy retry at most), and one per rule refused", "\(firstCalls), refused \(firstRefused)")
+          if rulesBefore { ctx.expectEqual(calls, 0, "\(count) pages: the pause's apply calls WebKit for no rule (the pause is Dew's own)") }
           try await ctx.engine.extensions.uninstall(id)
           await ctx.engine.extensions.refresh()
           try await ctx.waitUntil("it gone from WebKit", timeout: 60) { host.statuses.first { $0.id == id } == nil }
@@ -1457,18 +1462,28 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         let fresh = try await sitePage("new")
         let freshNow = await meets(fresh)
         let elsewhereNow = await meets(elsewhere)
-        // A navigation to the site that doesn't happen: a tab of its own on another site starts one to the site's port 1
-        // (nothing answers there, so it can't commit) and it's stopped as soon as Dew took AdBlock's list off for it. The
-        // tab stays where it was and gets AdBlock's list back.
-        let (_, stopper) = try await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-at-once-stopped"])
-        let offBefore = host.copyLog.filter { $0.contains("list off a page loading a site it's pausing") }.count
-        stopper.load(try ctx.unwrap(URL(string: "https://\(site):1/?dew-n=stopped"), "the site"))
-        let tookOff = await Self.poll(10) { host.copyLog.filter { $0.contains("list off a page loading a site it's pausing") }.count > offBefore }
-        stopper.stopLoading()
-        await ctx.sleep(1.5)
-        let stayed = stopper.state.url?.host != site
-        let stoppedNow = await meets(stopper)
-        ctx.log("PAUSE-AT-ONCE|a navigation to the site stopped before it committed: list taken off \(tookOff), stayed \(stayed), then \(stoppedNow)|\(host.copyLog.filter { $0.contains("list back") }.suffix(2))")
+        // A navigation to the site that doesn't happen: a tab of its own on another site starts one to a port of the site
+        // nothing answers on (so it can't commit) and it's stopped as soon as Dew took AdBlock's list off for it. The tab
+        // stays where it was and gets AdBlock's list back. Where the port refuses at once, the load fails before the stop
+        // and Dew's error card shows the site's address (the list rightly off there): checked nothing, so another tab and
+        // port, up to three.
+        // Either switch: a held pause's (its pages part, Dew's) or a compile's.
+        let offLine = { (line: String) in line.contains("list off a page loading a site it's pausing") || line.contains("list off a page loading a site held paused") }
+        var (tookOff, stayed, stoppedNow, tries) = (false, false, "-", [String]())
+        for port in [1, 81, 8081] where !(tookOff && stayed) {
+          let (_, stopper) = try await Self.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "pause-at-once-stopped-\(port)"])
+          let offBefore = host.copyLog.filter(offLine).count
+          stopper.load(try ctx.unwrap(URL(string: "https://\(site):\(port)/?dew-n=stopped"), "the site"))
+          tookOff = await Self.poll(10) { host.copyLog.filter(offLine).count > offBefore }
+          stopper.stopLoading()
+          await ctx.sleep(1.5)
+          stayed = stopper.state.url?.host != site
+          stoppedNow = await meets(stopper)
+          // Where it ended: Dew's error card (the load's error, on the site's address) or the page it was on.
+          let card = stopper.state.lastError.map { "error card \($0.description) on \($0.failedURL?.host == site ? "the site" : "elsewhere")" } ?? "no error card"
+          tries.append("port \(port): list taken off \(tookOff), stayed \(stayed) (\(card), loading \(stopper.state.isLoading)), then \(stoppedNow)")
+        }
+        ctx.log("PAUSE-AT-ONCE|a navigation to the site stopped before it committed: \(tries.joined(separator: "; "))|\(host.copyLog.filter { $0.contains("list back") || $0.contains("ended uncommitted") }.suffix(4))")
         ctx.expect(tookOff && stayed, "the navigation was stopped after Dew took the list off and before it committed (else this checked nothing)")
         ctx.expectEqual(stoppedNow, "adsense blocked, other blocked", "a tab whose navigation to the site was stopped gets AdBlock's list back")
         // Pages that arrive at the site by a navigation: the tab on another site, and a new tab that opens on a page of
@@ -1552,6 +1567,214 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(resumedPages, "new adsense blocked, other blocked; open reloaded adsense blocked, other blocked", "after the resume lands, the site blocks again")
       }
 
+      s.test("live: uBlock Origin Lite's pause on a site is Dew's own on WebKit pages: its open and new pages and a tab that goes there go at once and WebKit compiles nothing, other sites keep blocking, and the resume blocks again at once with no compile (requests each page makes; counts only)",
+             timeout: 1200, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-held-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, "uBlock Origin Lite")
+        try await ctx.waitUntil("it in WebKit", timeout: 120) { host.statuses.first { $0.id == id }?.loaded == true }
+        // The site: the fixture server as `localhost` (its pages at 127.0.0.1 are another site).
+        let port = try ctx.unwrap(try ctx.fixture("/").port, "the fixture port")
+        let site = "localhost"
+        DRMRouteMatcher.e2eHosts.insert("\(site):\(port)")
+        let onSite = { (n: String) in URL(string: "http://\(site):\(port)/extension-matrix/light.html?n=\(n)")! }
+        @MainActor func level(_ hostname: String, _ level: Int) async -> String {
+          await Self.runInPopup(ctx, system, id, "return JSON.stringify(await chrome.runtime.sendMessage({ what: 'setFilteringMode', hostname: '\(hostname)', level: \(level) }));")
+        }
+        /// Until its relay answered a state after `answers` and nothing compiles (5 minutes at most): the last answer's
+        /// report, and whether WebKit was seen compiling meanwhile.
+        @MainActor func settle(_ answers: Int) async -> (report: [String: Any], compiled: Bool) {
+          var compiled = false
+          _ = await Self.poll(300) {
+            if host.compiling.contains(id) { compiled = true }
+            return !host.compiling.contains(id)
+              && (host.relayAnswerHistory[id] ?? []).dropFirst(answers).contains { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }
+          }
+          let report = (host.relayAnswerHistory[id] ?? []).dropFirst(answers).last { ($0["report"] as? [String: Any])?["superseded"] as? Bool != true }?["report"] as? [String: Any] ?? [:]
+          return (report, compiled)
+        }
+        let summary = { (r: (report: [String: Any], compiled: Bool)) -> String in
+          "compiled \(r.compiled), rule calls \(r.report["ruleCalls"] ?? "-"), skipped \(r.report["skipped"] ?? "-"), dynamic \(r.report["dynamicRules"] ?? "-"), session \(r.report["sessionRules"] ?? "-")"
+        }
+        // Its first rules come with its first filtering change (uBO Lite sets its dynamic and session rules then, when its
+        // worker starts): a pause and resume elsewhere first, which compiles them.
+        var answers = host.relayAnswerHistory[id]?.count ?? 0
+        _ = await level("warm-up.example", 0)
+        _ = await settle(answers)
+        answers = host.relayAnswerHistory[id]?.count ?? 0
+        _ = await level("warm-up.example", 2)
+        _ = await settle(answers)
+        await ctx.sleep(3)
+        /// What a page's own request to an ad host meets (uBO Lite stops it unless the site is paused): "goes" only when it
+        /// reached the network (a resource entry under its address). uBO Lite redirects a fetch there to a stand-in of its
+        /// own where the engine takes its redirects (Chrome, macOS 27), which resolves the fetch with no entry, and blocks
+        /// it where its block rule wins (macOS 15): both are "blocked".
+        @MainActor func meets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, """
+            (async () => { const u = 'https://pagead2.googlesyndication.com/pagead/gen_204?dew=' + Math.random();
+              try { await fetch(u, { mode: 'no-cors', cache: 'no-store' }); } catch (e) { return 'blocked'; }
+              await new Promise((r) => setTimeout(r, 200));
+              return performance.getEntriesByName(u).length ? 'goes' : 'blocked'; })()
+            """))?.string ?? "no answer"
+        }
+        @MainActor func fresh(_ n: String) async throws -> String {
+          await meets(try await Self.open(ctx, app, d, w, "/", at: onSite("ubol-held-\(n)-\(UUID().uuidString.prefix(4))")).1)
+        }
+        // Its install's compile of its rulesets landed (WebKit pages block nothing of them before).
+        let compileWait = Date()
+        _ = await Self.poll(600) { !host.loadCompiling.contains(id) }
+        ctx.log("UBOL-HELD|its install's compile landed after \(Int(Date().timeIntervalSince(compileWait))) s more")
+        let (_, elsewhere) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-held-elsewhere"])
+        let (_, wanderer) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-held-wanderer"])
+        let (_, open) = try await Self.open(ctx, app, d, w, "/", at: onSite("ubol-held-open"))
+        let before = "open \(await meets(open)); elsewhere \(await meets(elsewhere))"
+        // The same address as a script (uBO Lite's rules for it can differ by request type, or swap in a stand-in).
+        let asScript = (try? await ctx.js(elsewhere, """
+          new Promise((done) => { const s = document.createElement('script');
+            s.src = 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?dew=' + Math.random();
+            s.onload = () => done('loaded, ' + (performance.getEntriesByName(s.src)[0]?.transferSize ?? 'no entry') + ' bytes over the network');
+            s.onerror = () => done('blocked'); document.head.appendChild(s); setTimeout(() => done('no answer'), 10000); })
+          """))?.string ?? "-"
+        ctx.log("UBOL-HELD|before the pause: \(before)|the ad script as a script elsewhere: \(asScript)")
+        ctx.expectEqual(before, "open blocked; elsewhere blocked", "before the pause, uBO Lite blocks on both sites' WebKit pages")
+
+        answers = host.relayAnswerHistory[id]?.count ?? 0
+        let started = Date()
+        let set = await level(site, 0)
+        let openPaused = await Self.poll(3) { await meets(open) == "goes" }
+        let tookOpen = Date().timeIntervalSince(started)
+        wanderer.load(onSite("ubol-held-wanderer"))
+        try await ctx.waitUntil("the tab went to the site", timeout: 30) { wanderer.state.url?.host == site && !wanderer.state.isLoading }
+        let paused = "open \(openPaused ? "goes" : "blocked"); new \(try await fresh("new")); a tab that went there \(await meets(wanderer)); elsewhere \(await meets(elsewhere))"
+        let pauseAnswer = await settle(answers)
+        ctx.log("UBOL-HELD|the pause (\(set)): \(paused)|open page in \(String(format: "%.2f", tookOpen)) s|held \(host.heldPauses[id] ?? [])|\(summary(pauseAnswer))")
+        ctx.expectEqual(paused, "open goes; new goes; a tab that went there goes; elsewhere blocked", "the pause: at once on the site's pages, not elsewhere")
+        ctx.expect((host.heldPauses[id] ?? []).contains(site), "Dew holds the site paused", "\(host.heldPauses[id] ?? [])")
+        // WebKit compiles only for a rule call. `compiled` is the relay seen in its rules steps, which run (comparing, with
+        // no call) on every state: with many pages open they last long enough to be seen.
+        ctx.expect((pauseAnswer.report["ruleCalls"] as? NSNumber)?.intValue == 0, "the pause: WebKit compiles nothing", summary(pauseAnswer))
+
+        answers = host.relayAnswerHistory[id]?.count ?? 0
+        let resumed = await level(site, 2)
+        let openResumed = await Self.poll(3) { await meets(open) == "blocked" }
+        let resumedPages = "open \(openResumed ? "blocked" : "goes"); new \(try await fresh("resumed")); a tab there \(await meets(wanderer))"
+        let resumeAnswer = await settle(answers)
+        ctx.log("UBOL-HELD|the resume (\(resumed)): \(resumedPages)|held \(host.heldPauses[id] ?? [])|\(summary(resumeAnswer))|copies \(host.copyLog.filter { $0.contains(id) }.suffix(6).map { $0.replacingOccurrences(of: id, with: "") })")
+        ctx.expectEqual(resumedPages, "open blocked; new blocked; a tab there blocked", "the resume: the site's pages block again at once")
+        ctx.expect(!(host.heldPauses[id] ?? []).contains(site), "the site no longer held")
+        ctx.expect((resumeAnswer.report["ruleCalls"] as? NSNumber)?.intValue == 0, "the resume: WebKit compiles nothing", summary(resumeAnswer))
+      }
+
+      s.test("live: AdBlock's pause on a site covers its frames in other sites' pages too: WebKit compiles it, and once that lands the site's frame in another site's WebKit page is unblocked, as in Chrome, while its own pages went at once; the resume blocks the frame again once it lands (requests each frame makes; counts only)",
+             timeout: 1800, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "adblock-frame-first"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        try await ctx.waitUntil("it in WebKit", timeout: 120) { host.statuses.first { $0.id == adblock }?.loaded == true }
+        let started = Date()
+        while Date().timeIntervalSince(started) < 600 {
+          await ctx.sleep(2)
+          let dynamic = (host.relayAnswerHistory[adblock] ?? []).contains { ((($0["report"] as? [String: Any])?["dynamicRules"] as? NSNumber)?.intValue ?? 0) > 0 }
+          if dynamic, !host.compiling.contains(adblock), host.listCopies.copies[adblock] != nil { break }
+        }
+        await ctx.sleep(10)
+        let port = try ctx.unwrap(try ctx.fixture("/").port, "the fixture port")
+        let site = "localhost"
+        DRMRouteMatcher.e2eHosts.insert("\(site):\(port)")
+        let ad = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+        @MainActor func meets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, "fetch('\(ad)?dew=' + Math.random(), { mode: 'no-cors', cache: 'no-store' }).then(() => 'goes', () => 'blocked')"))?.string ?? "no answer"
+        }
+        /// What the site's frame in the other site's page meets.
+        @MainActor func frameMeets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, "dewAsk('\(ad)')"))?.string ?? "no answer"
+        }
+        let frameSource = "http://\(site):\(port)/extension-matrix/pause-frame.html"
+        let (_, framer) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/pause-framer.html", query: ["src": frameSource])
+        try await ctx.waitUntil("the site's frame", timeout: 30) { (try? await ctx.js(framer, "!!window.__dewFrameReady"))?.truthy == true }
+        let (openTab, open) = try await Self.open(ctx, app, d, w, "/", at: try ctx.unwrap(URL(string: "http://\(site):\(port)/extension-matrix/light.html?n=adblock-frame-open"), "the site"))
+        let before = "page \(await meets(open)); frame elsewhere \(await frameMeets(framer)); the other site's own \(await meets(framer))"
+        ctx.expectEqual(before, "page blocked; frame elsewhere blocked; the other site's own blocked", "before the pause, AdBlock blocks the site's page and its frame elsewhere")
+        let calls = try ctx.unwrap(Self.pauseCalls[adblock], "AdBlock's pause calls")
+        let answers = host.relayAnswerHistory[adblock]?.count ?? 0
+        let paused = await Self.runInPopup(ctx, system, adblock, "const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); const host = new URL(tab.url).hostname; \(calls.pause)")
+        let landed = { (after: Int) in (host.relayAnswerHistory[adblock]?.count ?? 0) > after && !host.compiling.contains(adblock) }
+        let pageAtOnce = await Self.poll(3) { await meets(open) == "goes" }
+        let frameAtOnce = await frameMeets(framer)
+        let compilingThen = !landed(answers)
+        ctx.log("ADBLOCK-FRAME|paused (\(paused)), \(compilingThen ? "compiling" : "landed"): the site's page \(pageAtOnce ? "goes" : "blocked"); its frame elsewhere \(frameAtOnce) (Chrome: goes; Dew's switch covers pages only, the compile the frame)|held \(host.heldPauses[adblock] ?? [])")
+        ctx.expect(pageAtOnce, "at once: the site's page goes")
+        // Its rule goes to WebKit as two: the pages' part Dew holds, the frames' part WebKit compiles (scoped to the frame).
+        ctx.expectEqual(host.heldPauses[adblock] ?? [], [site], "the pause's pages part is held: Dew's switch, no wait for the compile")
+        try await ctx.waitUntil("the pause's compile", timeout: 600, poll: 1) { landed(answers) }
+        await ctx.sleep(2)
+        let afterLanding = "page \(await meets(open)); frame elsewhere \(await frameMeets(framer)); the other site's own \(await meets(framer))"
+        // A frame of the site loaded after the landing (allowAllRequests is decided as a frame loads in Chrome).
+        let (_, framerAfter) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/pause-framer.html", query: ["src": frameSource, "n": "after"])
+        try await ctx.waitUntil("the site's new frame", timeout: 30) { (try? await ctx.js(framerAfter, "!!window.__dewFrameReady"))?.truthy == true }
+        let newFrame = "a frame loaded after it \(await frameMeets(framerAfter)); that page's own \(await meets(framerAfter))"
+        ctx.log("ADBLOCK-FRAME|the pause landed: \(afterLanding); \(newFrame)")
+        // The site's frame open since before the pause goes too, where Chrome keeps it blocked until it loads again: WebKit
+        // decides a frame's allowAllRequests by the frame's address at each request, not once as the frame loads (no rule
+        // shape says "loaded before"). It matches the site's open page, which Dew's switch unblocks at once as well. The
+        // other site's own requests stay blocked, as in Chrome.
+        ctx.expectEqual(afterLanding, "page goes; frame elsewhere goes; the other site's own blocked", "once WebKit's compile lands: the site's frame open since before the pause goes too, like its open page; the other site's own requests still block")
+        ctx.expectEqual(newFrame, "a frame loaded after it goes; that page's own blocked", "once WebKit's compile lands: a frame of the site loaded after it goes, as in Chrome")
+        // AdBlock's resume is for the active tab's site: the site's page in front again (the new frame's page was).
+        await d.e2eSelectTab(id: openTab.id.uuidString)
+        let resumeAnswers = host.relayAnswerHistory[adblock]?.count ?? 0
+        let resumed = await Self.runInPopup(ctx, system, adblock, "const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); \(calls.resume)")
+        try await ctx.waitUntil("the resume's compile", timeout: 600, poll: 1) { landed(resumeAnswers) }
+        await ctx.sleep(2)
+        let afterResume = "page \(await meets(open)); frame elsewhere \(await frameMeets(framer))"
+        ctx.log("ADBLOCK-FRAME|resumed (\(resumed)), landed: \(afterResume)")
+        ctx.expectEqual(afterResume, "page blocked; frame elsewhere blocked", "after the resume lands, the site's page and its frame elsewhere block again")
+      }
+
+      s.test("live: AdBlock's pause on a site in Chromium, for what the WebKit test expects: the site's frame in another site's page, loaded before the pause and after it (requests each frame makes; counts only)",
+             timeout: 900, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: false)
+        let adblock = "gighmmpiobklfepjocnamgkkbiglidom"
+        let system = try ctx.unwrap(app.extensions, "the extensions system")
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, adblock, "AdBlock")
+        await ctx.sleep(20)
+        let port = try ctx.unwrap(try ctx.fixture("/").port, "the fixture port")
+        let site = "localhost"
+        let ad = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"
+        @MainActor func meets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, "fetch('\(ad)?dew=' + Math.random(), { mode: 'no-cors', cache: 'no-store' }).then(() => 'goes', () => 'blocked')"))?.string ?? "no answer"
+        }
+        @MainActor func frameMeets(_ page: any BrowserHandle) async -> String {
+          (try? await ctx.js(page, "dewAsk('\(ad)')"))?.string ?? "no answer"
+        }
+        let frameSource = "http://\(site):\(port)/extension-matrix/pause-frame.html"
+        let (_, framer) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/pause-framer.html", query: ["src": frameSource])
+        try await ctx.waitUntil("the site's frame", timeout: 30) { (try? await ctx.js(framer, "!!window.__dewFrameReady"))?.truthy == true }
+        let (openTab, open) = try await Self.open(ctx, app, d, w, "/", at: try ctx.unwrap(URL(string: "http://\(site):\(port)/extension-matrix/light.html?n=adblock-chromium-open"), "the site"))
+        ctx.expectEqual(open.pageEngine, .chromium, "the site's page is on Chromium")
+        let before = "page \(await meets(open)); frame elsewhere \(await frameMeets(framer)); the other site's own \(await meets(framer))"
+        let calls = try ctx.unwrap(Self.pauseCalls[adblock], "AdBlock's pause calls")
+        let paused = await Self.runInPopup(ctx, system, adblock, "const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); const host = new URL(tab.url).hostname; \(calls.pause)")
+        await ctx.sleep(5)
+        let after = "page \(await meets(open)); frame elsewhere (loaded before) \(await frameMeets(framer)); the other site's own \(await meets(framer))"
+        let (_, framerAfter) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/pause-framer.html", query: ["src": frameSource, "n": "after"])
+        try await ctx.waitUntil("the site's new frame", timeout: 30) { (try? await ctx.js(framerAfter, "!!window.__dewFrameReady"))?.truthy == true }
+        let newFrame = "a frame loaded after \(await frameMeets(framerAfter)); that page's own \(await meets(framerAfter))"
+        ctx.log("ADBLOCK-CHROMIUM|before: \(before)|paused (\(paused)): \(after); \(newFrame)")
+        await d.e2eSelectTab(id: openTab.id.uuidString)
+        _ = await Self.runInPopup(ctx, system, adblock, "const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }); \(calls.resume)")
+        ctx.expectEqual(before, "page blocked; frame elsewhere blocked; the other site's own blocked", "before the pause, AdBlock blocks the site's page and its frame elsewhere")
+      }
       s.test("live: a second blocker installed while the first's rules first compile: whether its rules apply on WebKit pages (AdBlock, then uBlock Origin Lite during AdBlock's first apply; the first then removed, the ad fixture's two ad scripts counted)",
              timeout: 2400, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

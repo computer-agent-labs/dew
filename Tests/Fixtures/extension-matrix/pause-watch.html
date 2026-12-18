@@ -1,0 +1,23 @@
+<!doctype html>
+<html data-fixture="extension-matrix.pause-watch">
+<head><meta charset="utf-8"><title>A page that times its own requests</title></head>
+<body>
+<p>From its first moment it requests an address every 10 ms and notes each time the answer changes between going and
+being blocked, so a page restored at launch shows what its requests met before a test could look. Each blocked
+request's start time is kept too (the first 20000), for a split against a moment the test knows.</p>
+<script>
+window.__dewWatch = { started: Date.now(), of: 0, blocked: 0, first: 0, last: 0, state: '', changes: [], blockedAt: [] };
+(async () => {
+  for (;;) {
+    const t = Date.now();
+    const r = await fetch('/index.html?dew-pause=1&t=' + Math.random(), { cache: 'no-store' }).then(() => 'goes', () => 'blocked');
+    const w = window.__dewWatch; w.of++;
+    if (r !== w.state) { if (w.changes.length < 50) w.changes.push([t, r]); w.state = r; }
+    if (r === 'blocked') { w.blocked++; if (!w.first) w.first = t; w.last = Date.now(); if (w.blockedAt.length < 20000) w.blockedAt.push(t); }
+    await new Promise((x) => setTimeout(x, 10));
+  }
+})();
+window.__ready = true;
+</script>
+</body>
+</html>

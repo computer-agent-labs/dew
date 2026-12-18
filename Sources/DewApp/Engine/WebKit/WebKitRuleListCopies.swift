@@ -63,14 +63,41 @@ final class WebKitRuleListCopies {
     return true
   }
 
-  /// Extension `id` unloaded (uninstalled or turned off): its copy and its list from before a pause go, from memory and
-  /// from disk (WebKit's unload takes them off the pages that have them).
+  /// Extension `id` unloaded (uninstalled or turned off): its copy and its list from before a pause go from memory, and
+  /// its copy from disk (WebKit's unload takes them off the pages that have them). Its list from before a pause stays on
+  /// disk for its next load (`restoreBeforePause`) while WebKit's list has pauses compiled in; its data's removal
+  /// (`removeFiles`) takes it.
   func forget(_ id: String) {
     generation += 1
     copies[id] = nil
     beforePause[id] = nil
     remove(folder.appendingPathComponent("ContentRuleList-\(id)"))
-    remove(beforePauseFolder.appendingPathComponent("ContentRuleList-\(id)"))
+  }
+
+  /// The copies and the lists from before a pause of the extensions `matches` names, from memory and disk (their WebKit data went,
+  /// one uninstalled while Dew was closed included: nothing unloads it).
+  func removeFiles(where matches: (String) -> Bool) {
+    // Gone from memory too (an unloaded one has nothing there): a later refresh writes its file again. Only then is a
+    // keep under way dropped (a sync's call that matches nothing in memory leaves other extensions' keeps alone).
+    let inMemory = copies.keys.filter(matches) + beforePause.keys.filter(matches)
+    if !inMemory.isEmpty {
+      generation += 1
+      for id in inMemory { copies[id] = nil; beforePause[id] = nil }
+    }
+    for place in [folder, beforePauseFolder] {
+      let names = (try? FileManager.default.contentsOfDirectory(atPath: place.path)) ?? []
+      for name in names where name.hasPrefix("ContentRuleList-") {
+        let id = String(name.dropFirst("ContentRuleList-".count)).replacingOccurrences(of: ".stamp", with: "")
+        if matches(id) { remove(place.appendingPathComponent(name)) }
+      }
+    }
+  }
+
+  /// Whether extension `id` has a copy or a list from before a pause on disk.
+  func hasFiles(_ id: String) -> Bool {
+    let fm = FileManager.default
+    return fm.fileExists(atPath: folder.appendingPathComponent("ContentRuleList-\(id)").path)
+      || fm.fileExists(atPath: beforePauseFolder.appendingPathComponent("ContentRuleList-\(id)").path) || fm.fileExists(atPath: stampFile(id).path)
   }
 
   /// Every copy goes, from memory and disk (its profile's extension data was removed).
@@ -97,7 +124,9 @@ final class WebKitRuleListCopies {
   /// Keeps extension `id`'s list from `file` as its list before a pause, unless one is kept already, and only while
   /// `stillWanted` (its load is the one that paused): an extension unloaded, or its profile's data removed, while the
   /// file was read leaves nothing kept behind, in memory or on disk.
-  func keepBeforePause(_ id: String, from file: URL, baseURL: URL, stillWanted: @MainActor () -> Bool = { true }) async {
+  /// `stamp`: what the list was compiled from (the clone and WebKit), kept beside it: a later load takes the list back only
+  /// for the same (`restoreBeforePause`).
+  func keepBeforePause(_ id: String, from file: URL, baseURL: URL, stamp: String, stillWanted: @MainActor () -> Bool = { true }) async {
     let started = generation
     guard Self.available, beforePause[id] == nil, let modified = await Self.modificationDate(file),
           generation == started, stillWanted(), beforePause[id] == nil else { return }
@@ -108,6 +137,48 @@ final class WebKitRuleListCopies {
       return
     }
     beforePause[id] = Copy(list: list, baseURL: baseURL, modified: modified)
+    try? Data(stamp.utf8).write(to: stampFile(id), options: .atomic)
+  }
+
+  private func stampFile(_ id: String) -> URL { beforePauseFolder.appendingPathComponent("ContentRuleList-\(id).stamp") }
+
+  /// Extension `id`'s list from before its pauses as an earlier load kept it, opened again (its pauses compiled into
+  /// WebKit's list still, a resume of one gives it at once): only when it was compiled from `stamp`, else it goes.
+  func restoreBeforePause(_ id: String, baseURL: URL, stamp: String) async -> Bool {
+    guard Self.available else { return false }
+    if beforePause[id] != nil { return true }
+    let started = generation
+    let file = beforePauseFolder.appendingPathComponent("ContentRuleList-\(id)")
+    let kept = await Task.detached(priority: .userInitiated) { [stampFile = stampFile(id)] in
+      (try? String(contentsOf: stampFile, encoding: .utf8)).map { ($0, Self.fileDate(file)) }
+    }.value
+    var list: WKContentRuleList?
+    if kept?.0 == stamp, kept?.1 != nil, let store = WKContentRuleListStore(url: beforePauseFolder) {
+      list = try? await store.contentRuleList(forIdentifier: id)
+    }
+    guard let kept, kept.0 == stamp, let modified = kept.1, let list, generation == started, beforePause[id] == nil else {
+      restoreMiss[id] = kept == nil ? "no stamp" : kept?.0 != stamp ? "another stamp" : kept?.1 == nil ? "no list file"
+        : list == nil ? "the list didn't open" : "superseded"
+      if beforePause[id] == nil, generation == started { dropBeforePause(id) }
+      return beforePause[id] != nil
+    }
+    restoreMiss[id] = nil
+    beforePause[id] = Copy(list: list, baseURL: baseURL, modified: modified)
+    return true
+  }
+
+  /// Why extension `id`'s last `restoreBeforePause` found nothing (its trace says).
+  private(set) var restoreMiss: [String: String] = [:]
+
+  /// Extension `id`'s list from before its pauses on disk: its list file and its stamp, each there or not.
+  func beforePauseOnDisk(_ id: String) -> String {
+    let fm = FileManager.default
+    let list = fm.fileExists(atPath: beforePauseFolder.appendingPathComponent("ContentRuleList-\(id)").path)
+    return "list \(list ? "there" : "gone"), stamp \(fm.fileExists(atPath: stampFile(id).path) ? "there" : "gone")"
+  }
+
+  nonisolated private static func fileDate(_ file: URL) -> Date? {
+    (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
   }
 
   func hasBeforePause(_ id: String) -> Bool { beforePause[id] != nil }
@@ -125,6 +196,7 @@ final class WebKitRuleListCopies {
   func dropBeforePause(_ id: String) {
     beforePause[id] = nil
     remove(beforePauseFolder.appendingPathComponent("ContentRuleList-\(id)"))
+    remove(stampFile(id))
   }
 
   /// The copies of `ids` (all when nil) put on `controller`, except those in `except`: the extensions whose copy it gave.

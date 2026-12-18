@@ -10,9 +10,10 @@ import Foundation
 /// besides WebKit's own store (`Inputs`), and at the load compares it with what's there now.
 ///
 /// The record goes when a state is sent and comes back only once that state applied, so a quit in the middle (a call
-/// still compiling) leaves none, and the load counts as compiling.
+/// still compiling) leaves none, and the load counts as compiling. It's kept beside the extension's clones, not in one:
+/// a clone goes when the extension is turned off, while WebKit's store and its list stay.
 public enum WebKitListReuse {
-  /// The record's file name, in the clone.
+  /// The record's file name (with the extension's id after it), beside the clones.
   public static let fileName = ".dew-list-inputs"
 
   /// What the next load's rule list depends on besides the rules WebKit stores itself.
@@ -51,20 +52,20 @@ public enum WebKitListReuse {
     return recorded.webkit == current.webkit && recorded.clone == current.clone && recorded.disabled == current.disabled
   }
 
-  /// The record in `clone`, if it reads.
-  public static func read(in clone: URL) -> Inputs? {
-    guard let data = try? Data(contentsOf: clone.appending(path: fileName)) else { return nil }
+  /// The record at `file`, if it reads.
+  public static func read(at file: URL) -> Inputs? {
+    guard let data = try? Data(contentsOf: file) else { return nil }
     return try? JSONDecoder().decode(Inputs.self, from: data)
   }
 
-  /// `inputs` as the record in `clone`.
-  public static func write(_ inputs: Inputs, in clone: URL) {
+  /// `inputs` as the record at `file`.
+  public static func write(_ inputs: Inputs, at file: URL) {
     guard let data = try? JSONEncoder().encode(inputs) else { return }
-    try? data.write(to: clone.appending(path: fileName), options: .atomic)
+    try? data.write(to: file, options: .atomic)
   }
 
-  /// No record in `clone` (a state is on its way, or WebKit's store went).
-  public static func clear(in clone: URL) {
-    try? FileManager.default.removeItem(at: clone.appending(path: fileName))
+  /// No record at `file` (a state is on its way, or WebKit's store went).
+  public static func clear(at file: URL) {
+    try? FileManager.default.removeItem(at: file)
   }
 }
