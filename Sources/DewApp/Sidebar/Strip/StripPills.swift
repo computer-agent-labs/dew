@@ -1243,7 +1243,9 @@ final class StripPills: NSView {
     } else {
       drag.sideLabel = label.map { space.convert($0, from: content) }
       drag.sideBoundaryX = sideBoundary
-      drag.reportStripFrames(out, slot: slotFrame, viewport: space.convert(bounds, from: self), scrollX: visible.minX)
+      drag.reportStripFrames(out, slot: slotFrame, viewport: space.convert(bounds, from: self), scrollX: visible.minX,
+                             slotFor: StripDrag.SlotMark(before: shown.slotBefore, after: shown.slotAfter,
+                                                         inPinned: shown.slotInPinned))
       reportAnchor()
     }
   }

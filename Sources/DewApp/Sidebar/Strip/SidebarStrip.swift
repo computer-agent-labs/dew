@@ -622,8 +622,8 @@ final class StripRow: NSView, WindowMoveHolding {
   private var landing: StripLandingFlight?
   /// The strip's + lit while what's carried is over it and it takes it (`StripDrag.overMainCreate`).
   private let createOutline = DropOutline()
-  /// What the drag showed as its place the last time (`Destination`): a new one ticks.
-  private var shownDestination: (lifted: UUID?, at: Destination) = (nil, Destination())
+  /// What the drag showed as its place the last time (`StripDrag.place`): a new one ticks.
+  private var shownDestination: (lifted: UUID?, at: StripDrag.Place) = (nil, StripDrag.Place())
   private var dragObservation: StateObservation?
   private var feedbackObservation: StateObservation?
   /// With no favorite yet, while a page they can take is dragged from the strip, the favorites' place (after the chip)
@@ -995,51 +995,14 @@ final class StripRow: NSView, WindowMoveHolding {
   /// Where a release would drop what's carried, as the strip shows it: the slot's place, the pill or row held lit, a
   /// drop area. Two sides of one gap are one place (the slot stands in one gap). (A favorite's place in the well ticks in
   /// the drag itself: `StripDrag.trackFavoriteWell`.)
-  private struct Destination: Equatable {
-    var row: StripDrag.RowKind?
-    var slotBefore: UUID?
-    var slotAfter: UUID?
-    var slotIndented = false
-    var slotDivider: UUID?
-    var slotAfterDivider = false
-    var heldPage: UUID?
-    var pageChoice: StripPageDropChoice?
-    var heldFolder: UUID?
-    var slotFolder: UUID?
-    var pin = false
-    var favorites = false
-    var sideCell = false
-    var mainCell = false
-    var mainCreate = false
-  }
-
   private struct DestinationKey: Equatable {
     var lifted: UUID?
-    var at = Destination()
+    var at = StripDrag.Place()
   }
 
   private func destinationKey() -> DestinationKey {
     guard drag.isDragging, let lifted = drag.lifted else { return DestinationKey() }
-    var at = Destination()
-    // An idle slot (`StripDrag.slotIdle`) only keeps its room: no place.
-    if !drag.slotIdle {
-      at.row = drag.slotRow
-      at.slotBefore = drag.slotBefore
-      at.slotAfter = drag.slotAfter
-    }
-    at.slotIndented = drag.slotIndented
-    at.slotDivider = drag.slotDivider
-    at.slotAfterDivider = drag.slotAfterDivider
-    at.heldPage = drag.pageDropOffer?.pageID ?? drag.heldPage?.id
-    at.pageChoice = drag.pageDropOffer?.selected
-    at.heldFolder = drag.heldFolder?.id
-    at.slotFolder = drag.slotFolder?.id
-    at.pin = drag.overPin
-    at.favorites = drag.overFavorites
-    at.sideCell = drag.overSideCell
-    at.mainCell = drag.overMainCell
-    at.mainCreate = drag.overMainCreate
-    return DestinationKey(lifted: lifted.entry.id, at: at)
+    return DestinationKey(lifted: lifted.entry.id, at: drag.place)
   }
 
   /// A tick for each new place, as the column's drags tick (`TabDragSession.move(to:)`'s new slot, a row lit or let go
@@ -1050,7 +1013,7 @@ final class StripRow: NSView, WindowMoveHolding {
     let was = shownDestination
     shownDestination = (now.lifted, now.at)
     showCreateTarget(now.at.mainCreate)
-    guard now.lifted != nil, now.lifted == was.lifted, now.at != was.at, now.at != Destination() else { return }
+    guard now.lifted != nil, now.lifted == was.lifted, now.at != was.at, now.at != StripDrag.Place() else { return }
 #if DEW_E2E
     StripFeedbackProbe.haptics += 1
 #endif
