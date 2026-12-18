@@ -1259,7 +1259,8 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   /// A site's question (a permission, the camera) is its document's: Chromium drops it when another document commits
-  /// (a reload, a link) or the browser goes, and its card goes then too (it stayed, its Allow answering nothing).
+  /// (a reload, a link), its process ends or the browser goes, and its card goes then too (it stayed, its Allow
+  /// answering nothing).
   func testAPagesQuestionsEndWithTheDocumentThatAsked() async {
     let tab = openTab("https://asks.test/")
     let other = openTab("https://quiet.test/")
@@ -1272,8 +1273,10 @@ final class TabRuntimeTests: XCTestCase {
     browser.load(URL(string: "https://asks.test/next")!)
     await nextTurn()
     XCTAssertEqual(host.questionsEnded, [tab.id, tab.id], "a link")
+    browser.simulateCrash()
+    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id, tab.id], "its process ended")
     runtime.unload(tab)
-    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id, tab.id], "its browser closed")
+    XCTAssertEqual(host.questionsEnded, [tab.id, tab.id, tab.id, tab.id], "its browser closed")
     XCTAssertFalse(host.questionsEnded.contains(other.id), "not another page's")
   }
 

@@ -474,18 +474,24 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
       dialog.respond(accept: false, text: nil)
     }
     dialogs.removeAll()
-    downloadQuestion?.respond(.dismiss, remember: false)
-    let waiting = waitingPrompts.values
-    waitingPrompts.removeAll()
-    for answerNo in waiting { answerNo() }
-    for question in notificationQuestions { question.respond(.dismiss, remember: false) }
-    notificationQuestions.removeAll()
+    answerWaitingQuestions()
     WebKitNotifications.shared.pageClosed(self)
     view.removeFromSuperview()
     engine?.pageClosed(self)
     delegate?.browserDidClose(self)
     // Asked before leaving and gone first: it leaves.
     answerLeaveAsk(true)
+  }
+
+  /// The page's questions still waiting (a site's permission, the camera, a file chooser, a sign-in, notifications,
+  /// more downloads) answered no: its document is gone (closed, or its process ended).
+  private func answerWaitingQuestions() {
+    downloadQuestion?.respond(.dismiss, remember: false)
+    let waiting = waitingPrompts.values
+    waitingPrompts.removeAll()
+    for answerNo in waiting { answerNo() }
+    for question in notificationQuestions { question.respond(.dismiss, remember: false) }
+    notificationQuestions.removeAll()
   }
 
   // MARK: Notifications (`WebKitNotifications`)
@@ -1161,6 +1167,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
       dialog.onEngineCancel?()
       dialog.respond(accept: dialog.kind == .beforeUnload, text: nil)
     }
+    // Its other questions too: nothing goes on to macOS's camera prompt or a download from a page that's gone.
+    answerWaitingQuestions()
     personInteracted = false
     var s = state
     s.isCrashed = true
@@ -1168,7 +1176,15 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     editableFrames.removeAll()
     focusFrames.removeAll()
     s.isEditableFocused = false
-    set(s, [.crash, .loading, .focus])
+    // Its sound, video and player went with its process (as a Chromium page's when its renderer goes).
+    s.hasVideo = false
+    s.hasProtectedVideo = false
+    s.isAudible = false
+    s.isInPictureInPicture = false
+    sessions.reset()
+    sessionFrames.removeAll()
+    s.mediaSession = nil
+    set(s, [.crash, .loading, .focus, .media, .audio, .mediaSession])
     delegate?.browser(self, renderProcessTerminated: "crashed")
   }
 }

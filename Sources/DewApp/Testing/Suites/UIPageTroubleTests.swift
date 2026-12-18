@@ -458,6 +458,126 @@ extension UISuites {
       ctx.expect(cards.current == nil, "no other card of the page's shows over it")
     }
 
+    s.test("trouble: a page's questions go with its process on both engines: its location and sign-in cards answered no, its file panel closed, its sound and player gone",
+           timeout: 300, requires: web) { ctx in
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      try ctx.forgetSitePermissions([.geolocation])
+      ctx.onCleanup { try? ctx.forgetSitePermissions([.geolocation]) }
+      let crashStart = Date().addingTimeInterval(-1)
+      ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
+      ctx.onCleanup { app.cards.dismissAllInWindow() }
+      @MainActor func panels() -> [NSOpenPanel] { NSApp.windows.compactMap { $0 as? NSOpenPanel }.filter(\.isVisible) }
+      ctx.onCleanup { panels().forEach { $0.cancel(nil) } }
+      let fixtures = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let chooser = "(() => { const i = document.createElement('input'); i.type = 'file'; document.body.appendChild(i); i.click(); return true })()"
+
+      for engine in [PageEngine.webkit, .chromium] {
+        let tag = engine.rawValue
+        @MainActor func page(_ path: String, _ query: [String: String] = [:]) async throws -> (BrowserTab, any BrowserHandle) {
+          let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, path, query: query, alt: engine == .chromium)
+          try await ctx.waitUntil("\(tag): the page shows", timeout: 20) {
+            !b.state.isLoading && !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view
+          }
+          ctx.expect(b.pageEngine == engine, "\(tag): a \(tag) page", b.pageEngine.rawValue)
+          return (tab, b)
+        }
+        @MainActor func killPage(_ tab: BrowserTab, _ b: any BrowserHandle) async throws {
+          let pid = try ctx.unwrap(EngineSuites.pageProcessID(b), "\(tag): the page's process")
+          kill(pid, SIGKILL)
+          try await ctx.waitUntil("\(tag): the crash card shows", timeout: 10) {
+            if case .crashed = tab.liveState.trouble { return true } else { return false }
+          }
+          await ctx.sleep(0.6)
+        }
+        /// The page's window with the file panel over it (a window capture alone leaves the panel out).
+        @MainActor func captureWithPanels(_ name: String) {
+          let ids = (panels().map(\.windowNumber) + [w.windowNumber]).map { CGWindowID($0) }
+          if let image = WebKitRoutingE2ESuites.ownWindowsImage(ids), let png = E2ECapture.pngData(image) {
+            _ = ctx.attach(png, name: "\(name).png", allowedWhenPrivate: true)
+          }
+        }
+
+        // A site's question and a sign-in asked while it waits: both cards up, then the process ends.
+        do {
+          let (tab, b) = try await page("/nav/a.html")
+          let cards = PageCards.presenter(for: tab.id)
+          @MainActor func location() -> ModalPresenter.Modal? {
+            cards.all.first { if case .permission(let r, _) = $0 { r.kinds.contains(.geolocation) } else { false } }
+          }
+          @MainActor func signIn() -> (any HTTPAuthRequest)? {
+            for modal in cards.all { if case .httpAuth(let r) = modal { return r } }
+            return nil
+          }
+          let site = fixtures.url("/", alt: engine == .chromium)
+          let setting = ctx.engine.contentSetting(.geolocation, origin: site, profile: .shared)
+          _ = try await ctx.js(b, "(setTimeout(() => navigator.geolocation.getCurrentPosition(() => {}, () => {}), 0), true)", userGesture: true)
+          try await ctx.waitUntil("\(tag): its location card shows", timeout: 15) { location() != nil }
+          let auth = fixtures.url("/auth/basic", ["user": "dew", "pass": "os", "page": "crash-\(tag)"], alt: engine == .chromium)
+          b.load(auth)
+          try await ctx.waitUntil("\(tag): its sign-in card shows", timeout: 15) { signIn() != nil }
+          let asked = try ctx.unwrap(signIn(), "\(tag): the sign-in")
+          await ctx.sleep(0.6)
+          ctx.capture(w, "cards-\(tag)-before-crash")
+          try await killPage(tab, b)
+          ctx.expect(location() == nil, "\(tag): its location card went with its process")
+          ctx.expect(signIn() == nil, "\(tag): its sign-in card went with its process")
+          ctx.expect((asked as? KeychainHTTPAuthRequest)?.responded == true,
+                     "\(tag): the sign-in, with Dew Keychain beside it, answered (Cancel)", String(describing: type(of: asked)))
+          // The sign-in's navigation doesn't go on to its server's 401 page once answered: the crash card stays.
+          var left: String?
+          for _ in 0..<30 where left == nil {
+            if case .crashed = tab.liveState.trouble {} else { left = "the crash card went" }
+            if b.state.documentURL?.path == auth.path { left = "the sign-in's page committed" }
+            await ctx.sleep(0.1)
+          }
+          ctx.expect(left == nil, "\(tag): the crash card stays 3 s after the sign-in is answered", left ?? "")
+          ctx.capture(w, "cards-\(tag)-crashed")
+          ctx.expect(ctx.engine.contentSetting(.geolocation, origin: site, profile: .shared) == setting,
+                     "\(tag): nothing kept for the site", "\(setting) before")
+        }
+
+        // The file panel: it goes with its document (another page, then the crash), and the page asks again after the first.
+        do {
+          let (tab, b) = try await page("/nav/a.html")
+          _ = try await ctx.js(b, chooser, userGesture: true)
+          try await ctx.waitUntil("\(tag): its file panel shows", timeout: 20) { !panels().isEmpty }
+          let next = fixtures.url("/nav/b.html", alt: engine == .chromium)
+          b.load(next)
+          try await ctx.waitUntil("\(tag): the file panel goes with its document", timeout: 15) {
+            panels().isEmpty && b.state.url?.path == next.path && !b.state.isLoading
+          }
+          try await ctx.waitForJS(b, "document.readyState === 'complete'", timeout: 10)
+          _ = try await ctx.js(b, chooser, userGesture: true)
+          try await ctx.waitUntil("\(tag): the next page's chooser shows the panel (the first was answered)", timeout: 20) { !panels().isEmpty }
+          await ctx.sleep(1)
+          captureWithPanels("file-panel-\(tag)-before-crash")
+          try await killPage(tab, b)
+          let gone = await ctx.poll(timeout: 5) { panels().isEmpty }
+          captureWithPanels("file-panel-\(tag)-crashed")
+          ctx.expect(gone, "\(tag): its file panel went with its process")
+        }
+
+        // Its sound and player: playing, then the process ends.
+        do {
+          var query = ["page": "crash-media-\(tag)", "mode": "video"]
+          if engine == .webkit { query["src"] = "mp4" }
+          let (tab, b) = try await page("/media/session.html", query)
+          try await ctx.waitForJS(b, "document.readyState === 'complete'", timeout: 15)
+          _ = try await ctx.js(b, "document.getElementById('play').click(), true", userGesture: true)
+          try await ctx.waitUntil("\(tag): it plays, with sound", timeout: 15) {
+            b.state.mediaSession?.isPlaying == true && tab.liveState.isAudible
+          }
+          await ctx.sleep(1)
+          ctx.capture(w, "media-\(tag)-before-crash")
+          try await killPage(tab, b)
+          ctx.capture(w, "media-\(tag)-crashed")
+          ctx.expect(!tab.liveState.isAudible, "\(tag): its row's sound went with its process")
+          ctx.expect(b.state.mediaSession == nil && tab.liveState.mediaSession == nil, "\(tag): its player went too")
+          ctx.expect(!b.state.hasVideo && !tab.liveState.hasVideo, "\(tag): and its video")
+        }
+      }
+    }
+
     s.test("trouble: a page that crashed while hidden reloads in place when shown, keeping Back; a freed page is never shown as crashed",
            timeout: 150, requires: web) { ctx in
       let (d, w) = try await ctx.shell()

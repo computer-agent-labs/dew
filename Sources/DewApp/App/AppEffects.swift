@@ -250,7 +250,7 @@ final class ModalPresenter {
   }
 
   /// A site's question (a permission, the camera or microphone, a device, files, a passkey, opening another app, a fill
-  /// picked in its field's list), asked
+  /// picked in its field's list, a sign-in box), asked
   /// by a page with no pop-up of its up (a pop-up's questions are its opener's: they stay with the pop-up): it goes with
   /// the document that asked (`endPageQuestions()`), and a running job's page's goes back to the needs-you list when the
   /// page leaves the screen (`NeedsYou.holdQuestions(of:from:)`). Opening another app is one too: a card left
@@ -258,7 +258,9 @@ final class ModalPresenter {
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
     // A fill's card goes with its page too: over the next page it would fill nothing (`FillAsk`).
-    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey, .fillAsk: break
+    // A sign-in box too: credentials typed over the next document (or a crashed page) would go nowhere, and a Log In
+    // there would be offered for saving (`KeychainHTTPAuthRequest`); ended, it's answered Cancel, which notes nothing.
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey, .fillAsk, .httpAuth: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
@@ -1322,12 +1324,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// The page's site permission and camera questions go with the document that asked (a reload, a link, its browser
-  /// closed): Chromium no longer waits on them, and a card left up answered nothing. Not while a pop-up of the page is up
-  /// (`ModalPresenter.endPageQuestions`: its questions are the pop-up's).
+  /// closed, its process ended): Chromium no longer waits on them, and a card left up answered nothing. Not while a
+  /// pop-up of the page is up (`ModalPresenter.endPageQuestions`: its questions are the pop-up's). Its file panel goes
+  /// too, answered no file.
   func pageQuestionsEnded(of tab: BrowserTab) {
     // A held question first, wherever it is now (the list, or its page's window): Dew's uncounted no.
     needsYou.pageEnded(tab.id)
     PageCards.existingPresenter(for: tab.id)?.endPageQuestions()
+    Self.filePanels.removeValue(forKey: tab.id)?.cancel(nil)
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?, asking browser: (any BrowserHandle)? = nil) {
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }
@@ -1372,27 +1376,35 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     ask(.passkey(passkey), for: tab, asking: browser)
   }
 
+  /// The file panel each page's chooser shows, by page: it goes with the page's document (`pageQuestionsEnded`), as its
+  /// cards do. A pop-up's isn't kept (no page of its own here).
+  private static var filePanels: [UUID: NSSavePanel] = [:]
+
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) {
     // Never a file panel for a page the person isn't looking at: it would put their files a click away from a site a worker
     // is on.
     if let tab, turnedDownForJob(tab, "file picker") { fileChooser.respond(urls: nil); return }
+    let panel: NSSavePanel
     switch fileChooser.mode {
     case .save:
-      let panel = NSSavePanel()
-      panel.title = fileChooser.title
+      panel = NSSavePanel()
       panel.nameFieldStringValue = (fileChooser.defaultPath as NSString).lastPathComponent
-      panel.begin { response in
-        MainActor.assumeIsolated { fileChooser.respond(urls: response == .OK ? panel.url.map { [$0] } : nil) }
-      }
     default:
-      let panel = NSOpenPanel()
-      panel.title = fileChooser.title
-      panel.canChooseDirectories = fileChooser.mode == .openFolder
-      panel.canChooseFiles = fileChooser.mode != .openFolder
-      panel.allowsMultipleSelection = fileChooser.mode == .openMultiple
-      panel.level = .floating
-      panel.begin { response in
-        MainActor.assumeIsolated { fileChooser.respond(urls: response == .OK ? panel.urls : nil) }
+      let open = NSOpenPanel()
+      open.canChooseDirectories = fileChooser.mode == .openFolder
+      open.canChooseFiles = fileChooser.mode != .openFolder
+      open.allowsMultipleSelection = fileChooser.mode == .openMultiple
+      open.level = .floating
+      panel = open
+    }
+    panel.title = fileChooser.title
+    let tabID = tab?.id
+    if let tabID { Self.filePanels[tabID] = panel }
+    panel.begin { response in
+      MainActor.assumeIsolated {
+        if let tabID, Self.filePanels[tabID] === panel { Self.filePanels[tabID] = nil }
+        let urls = (panel as? NSOpenPanel)?.urls ?? panel.url.map { [$0] }
+        fileChooser.respond(urls: response == .OK ? urls : nil)
       }
     }
   }

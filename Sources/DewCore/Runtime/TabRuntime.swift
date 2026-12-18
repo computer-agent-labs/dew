@@ -79,7 +79,8 @@ public protocol TabRuntimeHost: AnyObject {
   /// A click on a page in a mini-window took it to `clicked` (`TabLiveState.miniWindowClickedURL`).
   func miniWindowPageDidNavigate(_ tab: BrowserTab, clicked: URL)
   /// The page's document that asked its questions (a site permission, the camera) is gone: another document committed
-  /// (a reload, a link), or its browser closed or was freed. Its questions go, answered as a click beside them is.
+  /// (a reload, a link), its browser closed or was freed, or its process ended. Its questions go, answered as a click
+  /// beside them is.
   func pageQuestionsEnded(of tab: BrowserTab)
   /// An engine-driven activation or foreground foreign tab (`Target.activateTarget`, `window.focus()`, `Target.createTarget`)
   /// already hopped off the engine callback; flush displayed tabs now instead of waiting another turn or hitting burst debounce.
@@ -4632,6 +4633,8 @@ public final class TabRuntime {
     // it loads again when shown, with its history. The engine doesn't report it either (`DewBrowser`).
     guard !tab.liveState.isDiscarded else { return }
     tab.liveState.isCrashed = true
+    // Its questions went with its document: a card left up over the crash card would answer nothing.
+    host?.pageQuestionsEnded(of: tab)
     hangSpells[tab.id] = nil
     hangRequests[tab.id] = nil
     let askedReload = hangReloads.remove(tab.id) != nil
