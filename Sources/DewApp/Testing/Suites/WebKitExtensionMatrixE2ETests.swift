@@ -236,8 +236,18 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           try await ctx.engine.extensions.uninstall(id)
           await ctx.engine.extensions.refresh()
           try await ctx.waitUntil("it gone from WebKit", timeout: 60) { host.statuses.first { $0.id == id } == nil }
-          // Its WebKit data (compiled rules, the relay's refusal memory) goes once it's unloaded.
-          try await ctx.waitUntil("its WebKit data gone", timeout: 30) { !host.hasStoredData(id) }
+          // Its WebKit data (compiled rules, the relay's refusal memory) goes once it's unloaded. Still there: what's in
+          // it (file names and sizes), to tell a slow removal from one written again.
+          if !(await WebKitExtensionMatrixE2ESuites.poll(30) { !host.hasStoredData(id) }) {
+            let folder = host.storedDataFolder(id)
+            let names = folder.flatMap { FileManager.default.enumerator(at: $0, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) }?
+              .compactMap { $0 as? URL }.map { (u: URL) -> String in
+                let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                return "\(u.lastPathComponent) \(v?.fileSize ?? -1) B \(v?.contentModificationDate.map { String(format: "%.0f s ago", -$0.timeIntervalSinceNow) } ?? "-")"
+              } ?? []
+            ctx.log("UBOL-DATA-LEFT|\(count) pages|\(names.joined(separator: " / "))")
+            ctx.expect(false, "\(count) pages: its WebKit data gone within 30 s of the uninstall", "\(names.count) files left")
+          }
         }
       }
 
