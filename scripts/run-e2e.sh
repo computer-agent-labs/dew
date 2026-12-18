@@ -32,6 +32,9 @@
 #                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
 #                   microphone Never kept in a separate-cookies workspace's profile only), then media-merge-verify
 #                   (that workspace's page shown: the Never is the site's row)
+#                   webkit-blocker-relaunch = two launches on one profile: webkit-blocker-relaunch-seed (uBlock Origin
+#                   Lite installed, blocking on a WebKit page), then webkit-blocker-relaunch-back (it blocks again, and a
+#                   pause and resume of a site take effect at once)
 #                   engine-guard = three launches on one profile, all with --engine-data-guard: engine-guard-write
 #                   (a fresh root starts and Engine.json holds this build's Chromium, written before Chromium's first
 #                   file), engine-guard-kill (a fresh root again, SIGKILLed the moment Engine.json appears; judged by
@@ -207,6 +210,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASES=("webkit-held-pause-seed:1" "webkit-held-pause-restored:0")
       PHASE_EXTRA=(webkit-held-pause-seed "--e2e-drm-routes=localhost,127.0.0.1"
                    webkit-held-pause-restored "--e2e-drm-routes=localhost,127.0.0.1") ;;
+    webkit-blocker-relaunch) PHASES=("webkit-blocker-relaunch-seed:1" "webkit-blocker-relaunch-back:0") ;;   # WebKitBlockerRelaunchE2ESuites
     extension-pages-relaunch)   # ExtensionPagesRelaunchE2ESuites, with Tips on
       PHASES=("extension-pages-held:1" "extension-pages-back:0")
       PHASE_EXTRA=(extension-pages-held "--hints" extension-pages-back "--hints") ;;
