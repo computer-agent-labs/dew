@@ -128,6 +128,11 @@ final class StripDrag {
   private(set) var slotAfter: UUID?
   /// The row the slot shows in (it stays there while the pointer is over a pill's middle).
   private(set) var slotRow: RowKind?
+  /// Nothing is the place where the pointer is on the strip (a drop area, the Pinned section's line, between places):
+  /// the slot keeps its room where it stood, undrawn, as the column keeps a dragged row in its slot over its Pin box.
+  /// The row closing up moved the pills under the pointer, which then read the place again, the row opened, and the
+  /// place went and came back at every move.
+  private(set) var slotIdle = false
   /// The pill handed to the sidebar's page drag (pulled into the page): nothing here until it's let go.
   var handedOff = false
   /// The page drag didn't take it (`DragController.beginTabDrag` refused the page): not offered again this drag.
@@ -772,13 +777,14 @@ final class StripDrag {
       sectionTarget.prepare(session, in: workspace)
       placement = nil
       scheduleHold(nil)
-      return setTarget(nil, in: nil)
+      // (+ keeps the slot by itself, where the page will be: `StripPills.readShown`.)
+      return setTarget(nil, in: nil, keepsRoom: sectionTarget != .create(.main))
     }
     if onFavorites || onSide || (!keepingPickup && !inDrawer && !inStrip && !onPageOffer) {
       leftHome = true
-      return clearPlacement(session)
+      return clearPlacement(session, keepsRoom: true)
     }
-    if onStickyPin || onRule { return clearPlacement(session) }
+    if onStickyPin || onRule { return clearPlacement(session, keepsRoom: true) }
     // A target is a gap number in one row: moving to the other row starts afresh, never reusing it there.
     let hitRow: RowKind = inDrawer ? .drawer : .strip
     let rowChanged = row != hitRow
@@ -801,24 +807,27 @@ final class StripDrag {
                          drawer: inDrawer ? open : nil, library: app.library)
     }
     leftHome = true
-    if onMain || inPinCell { return clearPlacement(session) }
+    if onMain || inPinCell { return clearPlacement(session, keepsRoom: true) }
     var hover = PageHover()
     let next = project(at: pointer, current: current, strip: strip, sameRow: !rowChanged,
                        stationaryRelease: stationaryRelease, hover: &hover,
                        session: session, in: workspace, app: app)
-    guard next != nil || hover.offer != nil else { return clearPlacement(session, keepSpring: springFolder != nil) }
+    guard next != nil || hover.offer != nil else {
+      return clearPlacement(session, keepSpring: springFolder != nil, keepsRoom: true)
+    }
     placement = next
     let projectedRow = row == .drawer && session.leavesFolder ? RowKind.strip : row
     setTarget(next?.target, in: projectedRow == .strip ? strip : current, shownIn: projectedRow,
               divider: projectedRow == .drawer ? next?.divider : nil, afterDivider: next?.afterDivider == true, hover: hover)
   }
 
-  private func clearPlacement(_ session: TabDragSession, keepSpring: Bool = false) {
+  /// No place where the pointer is. `keepsRoom`: on the strip, the slot keeps its room (`slotIdle`).
+  private func clearPlacement(_ session: TabDragSession, keepSpring: Bool = false, keepsRoom: Bool = false) {
     placement = nil
     session.leaveTargets()
     _ = session.updateFolderExit(left: nil)
     if !keepSpring { scheduleHold(nil) }
-    setTarget(nil, in: nil)
+    setTarget(nil, in: nil, keepsRoom: keepsRoom)
   }
 
   private func projectHome(_ home: Int?, current: SidebarStripRow, strip: SidebarStripRow, session: TabDragSession,
@@ -1121,7 +1130,11 @@ final class StripDrag {
     let along = frames.filter { !$0.value.isEmpty && isExposed($0.value) }.mapValues { drawer ? $0.minY...$0.maxY : $0.minX...$0.maxX }
     let viewport: ClosedRange<CGFloat>? = drawer ? drawerViewport.map { $0.minY...$0.maxY } : (pillsRect.minX...pillsRect.maxX)
     let edges = drawer ? drawerScrollEdges : stripScrollEdges
-    let hit = current.target(x: CGFloat(distance), frames: along, slot: nil, current: nil,
+    // The slot's room counts as its place's (`SidebarStripRow.target`), while it stands in this row.
+    let slotAlong = sameRow && slotRow == row ? slot.flatMap { isExposed($0) && !$0.isEmpty ? $0 : nil }
+      .map { drawer ? $0.minY...$0.maxY : $0.minX...$0.maxX } : nil
+    let slotPlace = slotAlong != nil ? slotGap(in: current).map(StripTarget.gap) : nil
+    let hit = current.target(x: CGFloat(distance), frames: along, slot: slotAlong, current: slotPlace,
                              dragged: lifted.dragged, ruleX: drawer ? nil : pinnedRuleX,
                              sideLabelX: drawer ? nil : (sideBoundaryX ?? sideLabel?.minX), viewport: viewport,
                              canScrollBefore: edges.before, canScrollAfter: edges.after)
@@ -1169,7 +1182,8 @@ final class StripDrag {
   }
 
   private func setTarget(_ next: StripTarget?, in row: SidebarStripRow?, shownIn: RowKind? = nil,
-                         divider: UUID? = nil, afterDivider: Bool = false, hover: PageHover = PageHover()) {
+                         divider: UUID? = nil, afterDivider: Bool = false, hover: PageHover = PageHover(),
+                         keepsRoom: Bool = false) {
     pageHold = hover.pending
 #if DEW_E2E
     StripPillDragProbe.target = next.map { "\($0)" } ?? ""
@@ -1203,14 +1217,16 @@ final class StripDrag {
       }
     }
     let holding = offer != nil || (next != nil && carriedSession?.holdsRow == true)
-    if next == nil, !hover.freezesSlot { before = nil; after = nil; shown = nil }
-    var inPinned = hover.freezesSlot && !rowChanged && slotInPinned
+    // On the strip with no place, the slot keeps its room where it stood (`slotIdle`).
+    let idle = next == nil && offer == nil && !hover.freezesSlot && keepsRoom && !rowChanged && shown == .strip
+    if next == nil, !hover.freezesSlot, !idle { before = nil; after = nil; shown = nil }
+    var inPinned = (hover.freezesSlot || idle) && !rowChanged && slotInPinned
     if !hover.freezesSlot, case .gap(let gap) = next, destinationRow == .strip, let row { inPinned = row.pinnedGaps.contains(gap) }
     let indented = shown != nil && carriedSession?.landsAsSubTab == true
     let drawerDropAreaLit = shown == .drawer && placement?.folder != nil
     guard next != target || offer != pageDropOffer || before != slotBefore || after != slotAfter || shown != slotRow || inPinned != slotInPinned
           || holding != holdReady || indented != slotIndented || divider != slotDivider || afterDivider != slotAfterDivider
-          || drawerDropAreaLit != overDrawerDropArea || hover.freezesSlot != freezesPillSlot
+          || drawerDropAreaLit != overDrawerDropArea || hover.freezesSlot != freezesPillSlot || idle != slotIdle
     else { return }
 #if DEW_E2E
     StripPillDragProbe.holdReady = holding
@@ -1230,6 +1246,7 @@ final class StripDrag {
       slotAfter = after
       slotRow = shown
       slotInPinned = inPinned
+      slotIdle = idle
     }
   }
 
@@ -1636,6 +1653,7 @@ final class StripDrag {
     slotAfter = nil
     slotRow = nil
     slotInPinned = false
+    slotIdle = false
     overPinCell = false
   }
 

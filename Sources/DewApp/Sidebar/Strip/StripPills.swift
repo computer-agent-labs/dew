@@ -486,6 +486,8 @@ final class StripPills: NSView {
         s.holdsRow = shown.holdsRow
       } else if drag.slotRow == kind {
         s.slotShown = true
+        // Idle, it keeps its room, undrawn: nothing is the place (`StripDrag.slotIdle`).
+        s.slotUndrawn = drag.slotIdle
         s.slotIndented = drag.slotIndented
         s.slotBefore = drag.slotBefore
         s.slotAfter = drag.slotAfter
