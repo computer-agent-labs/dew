@@ -1881,13 +1881,18 @@ final class TitlePill: NSView {
       if button.superview !== navHost { navHost.addSubview(button) }
       if separate && s.hasBackForward {
         placeAbove(button)
-        if !button.isShown { button.appear(animation: nil) }
+        if !button.isShown {
+          button.layer?.mask = nil
+          button.appear(animation: nil)
+        }
       } else if shownNow {
         if anyNav { left += gap }
         let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
         if !button.isShown {
           LayerMotion.set(button, frame: frame, animation: nil)
           button.appear(animation: nil)
+          // Uncovered on this move (a new cut), else whole at once: no cut left from a move still under way.
+          button.layer?.mask = nil
           if foldsSlide { wiping.append(button) }
         } else {
           put(button, frame)
@@ -1912,6 +1917,7 @@ final class TitlePill: NSView {
       reload.ink = nil
       reload.accent = s.accent
       placeAbove(reload)
+      if !reload.isShown { reload.layer?.mask = nil }
       reload.show(true, animation: nil)
     } else if showLeadingReload {
       if anyNav { left += gap }
@@ -1919,6 +1925,7 @@ final class TitlePill: NSView {
       reload.accent = s.accent
       let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
       let arriving = !reload.isShown || reload.frame.isEmpty
+      if arriving { reload.layer?.mask = nil }
       reload.show(true, animation: nil)
       if arriving { LayerMotion.set(reload, frame: frame, animation: nil) } else { put(reload, frame) }
       if arriving, foldsSlide { wiping.append(reload) }
@@ -2031,7 +2038,8 @@ final class TitlePill: NSView {
       return FoldMotion.turnedBack(view, shown: rightShown(key, fixed: fixed))
     }) : []
     // A "…" coming or going with the buttons folding into it or coming out of it: it stands at its place, whole, and the
-    // title's trailing edge uncovers or covers it as the title passes, so it's never drawn over the title.
+    // edges beside it that stay (the title's trailing edge, when no button stays before it) uncover or cover it as they
+    // pass, so it's never drawn over the title or under a button that slides over its place (`foldCuts`).
     let dotsStill = layoutMotion != nil && !hideAddress
       && ((laidRightFrames[.overflow] == nil && wanted.contains(.overflow) && !folding.isEmpty)
         || (laidRightFrames[.overflow] != nil && !wanted.contains(.overflow) && !unfolding.isEmpty))
@@ -2096,11 +2104,13 @@ final class TitlePill: NSView {
         project.ink = ink
         project.accent = s.accent
         let arriving = !project.isShown || project.frame.isEmpty
-        // Its words and dot fade out or in on the row's move, as one change (`setLabel`); arriving, it shows as it is.
+        // Its words and dot are covered or uncovered on the row's move, as one change (`setLabel`); arriving, it shows as
+        // it is.
         project.setLabel(step.project == .icon ? s.project?.iconOnly : s.project, animation: arriving ? nil : layoutMotion)
         project.errors = s.projectErrors
         projectWidth = buttonWidth
         if arriving, !turnedBack.contains(.project) { LayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
+        if arriving, !unfolding.contains(.project) { project.layer?.mask = nil }
         if arriving { fadeProject(in: true, animation: foldFade(.project)) }
         project.needsLayout = true
         continue
@@ -2122,6 +2132,7 @@ final class TitlePill: NSView {
         continue
       } else if let own = fixed[button] {
         let arriving = !own.isShown
+        if arriving, !unfolding.contains(button) { own.layer?.mask = nil }
         own.show(true, animation: own.frame.isEmpty && !laidButtons ? nil : foldFade(button))
         if arriving, !turnedBack.contains(button) { LayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
         view = own
@@ -2141,6 +2152,9 @@ final class TitlePill: NSView {
         }
         if let pillButton = made as? PillIconButton {
           let arriving = !pillButton.isShown || made.frame.isEmpty
+          // Not uncovered on this move: whole, with no cut left from a fold still under way (the "…" standing still gets
+          // its own below, `foldCuts`).
+          if arriving, !unfolding.contains(button) { made.layer?.mask = nil }
           pillButton.show(true, animation: made.frame.isEmpty && !laidButtons ? nil : foldFade(button))
           if arriving, !turnedBack.contains(button) { LayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
         } else {
@@ -2156,16 +2170,17 @@ final class TitlePill: NSView {
       }
     }
     laidButtons = true
-    // Each button folding or unfolding on this move: the edges beside it in the row that stay (where they show now, and
-    // where they go), cut once the title is placed (its end is the edge before it when nothing else is).
+    // Each button folding or unfolding on this move, and a "…" standing still as it comes or goes (`dotsStill`): the edges
+    // beside it in the row that stay (where they show now, and where they go), cut once the title is placed (its end is
+    // the edge before it when nothing else is).
     var foldCuts: [(layer: CALayer, frame: CGRect, going: Bool, left: (from: CGFloat, to: CGFloat)?, right: (from: CGFloat, to: CGFloat)?)] = []
     if layoutMotion != nil, !folding.isEmpty || !unfolding.isEmpty {
       let stayers = Set(laidRightFrames.keys).intersection(laidNow.keys).filter { !$0.isSpace }
       func shownNow(_ key: PillButton) -> CGRect {
         rightView(key, fixed: fixed)?.layer?.presentation()?.frame ?? laidRightFrames[key] ?? .zero
       }
-      for key in folding.union(unfolding) {
-        let going = folding.contains(key)
+      for key in folding.union(unfolding).union(dotsStill ? [.overflow] : []) {
+        let going = key == .overflow ? !wanted.contains(.overflow) : folding.contains(key)
         let side = going ? laidRightFrames : laidNow
         guard let at = side[key], let layer = rightView(key, fixed: fixed)?.layer else { continue }
         let others = stayers.subtracting([key])
@@ -2175,8 +2190,6 @@ final class TitlePill: NSView {
                          after.map { (shownNow($0).minX, laidNow[$0]!.minX) }))
       }
     }
-    // A "…" standing still as it comes or goes (`dotsStill`), cut by the title's trailing edge once it's placed.
-    let dotsCut: NSView? = dotsStill ? ownViews[.overflow] : nil
     laidRightFrames = laidNow
     // What this row's "…" lists now, for the next layout's buttons coming out of it.
     let foldedKeys = (fold?.folded ?? []).compactMap(PillButton.init(item:))
@@ -2348,9 +2361,6 @@ final class TitlePill: NSView {
     if let motion = layoutMotion {
       for cut in foldCuts {
         Self.cutByEdges(cut.layer, frame: cut.frame, left: cut.left ?? titleEnd, right: cut.right, going: cut.going, motion: motion)
-      }
-      if let dots = dotsCut, let layer = dots.layer {
-        Self.cutByEdges(layer, frame: dots.frame, left: titleEnd, right: nil, going: !wanted.contains(.overflow), motion: motion)
       }
     }
     if !wiping.isEmpty {
@@ -2543,12 +2553,17 @@ final class TitlePill: NSView {
 
   /// The page's marker at `frame`, a few points after the title. Coming in on the layout's move, it stands at its place
   /// from the start, whole, and the title's trailing edge (`titleEnd`, where it shows now and where it goes) uncovers it
-  /// as it passes, so it's never drawn over the title's words; shown already, it moves with the title. Without a move
+  /// as it passes, so it's never drawn over the title's words. Shown already, it moves with the title on the title's
+  /// curve, Reduce Motion or not (the title still moves under it, on the Back and Forward spring). Coming without a move
   /// (or under Reduce Motion), at once.
   private func placeMarker(_ frame: CGRect, titleEnd: (from: CGFloat, to: CGFloat)?) {
     let arriving = focusIndicator.isHidden || markerLeaving
     markerLeaving = false
     markerToken &+= 1
+    if !arriving, let motion = layoutMotion, AnimationPolicy.app.enabled {
+      LayerMotion.set(focusIndicator, frame: frame, animation: motion)
+      return
+    }
     guard let motion = FoldMotion.slides(layoutMotion) else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -2556,10 +2571,6 @@ final class TitlePill: NSView {
       LayerMotion.set(focusIndicator, frame: frame, animation: nil)
       focusIndicator.isHidden = false
       CATransaction.commit()
-      return
-    }
-    guard arriving else {
-      LayerMotion.set(focusIndicator, frame: frame, animation: motion)
       return
     }
     CATransaction.begin()

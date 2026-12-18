@@ -949,6 +949,8 @@ extension UISuites {
       var covered: [String: Int] = [:]
       /// Whether the project button drew its dot in any sample.
       var dotSeen = false
+      /// Moves where the "…" came or went while copy link stayed in the row (slides across its place).
+      var dotsBesideStayer = 0
       /// Every check of one move: nothing that comes, goes or is covered fades; what's part way covered is counted; what
       /// stands after the title is never drawn over it, and the words never under the errors count; the marker stands
       /// still in its row while it's covered or uncovered.
@@ -957,6 +959,7 @@ extension UISuites {
         var overTitle: [String] = []
         var underCount: [String] = []
         var atIcon: [String] = []
+        var overDots: [String] = []
         var partly: [String: Int] = [:]
         var markerX: Set<Int> = []
         for s in samples {
@@ -982,6 +985,14 @@ extension UISuites {
               atIcon.append("at \(at) s: \(key) drawn \(part.shownMinX)-\(part.shownMaxX), the button \(button.maxX - button.minX) pt wide")
             }
           }
+          // A "…" standing still as it comes or goes is cut by what stays beside it: never drawn where a button is.
+          if let dots = s.items["\u{2026}"], dots.opacity > 0.05, dots.shownMaxX - dots.shownMinX > 0.5 {
+            for key in ["copy link", "project"] {
+              guard let other = s.items[key], other.opacity > 0.05, other.shownMaxX - other.shownMinX > 0.5 else { continue }
+              let overlap = min(dots.shownMaxX, other.shownMaxX) - max(dots.shownMinX, other.shownMinX)
+              if overlap > 0.5 { overDots.append("at \(at) s: the \u{2026} drawn \(dots.shownMinX)-\(dots.shownMaxX), \(key) \(other.shownMinX)-\(other.shownMaxX)") }
+            }
+          }
           if let count = s.items["errors"], count.opacity > 0.05 {
             for key in ["words", "dot"] {
               guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
@@ -994,6 +1005,12 @@ extension UISuites {
         ctx.expect(underCount.isEmpty, "\(name): the words and dot never show under the errors count", underCount.prefix(4).joined(separator: "; "))
         ctx.expect(atIcon.isEmpty, "\(name): the words and dot are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
         ctx.expect(markerX.count <= 1, "\(name): the marker stands still in its row while it's covered or uncovered", "\(markerX.count) places")
+        ctx.expect(overDots.isEmpty, "\(name): the \u{2026} is never drawn where a button beside it is", overDots.prefix(4).joined(separator: "; "))
+        if let first = samples.first, let last = samples.last, (first.items["\u{2026}"] == nil) != (last.items["\u{2026}"] == nil),
+           first.items["copy link"] != nil, last.items["copy link"] != nil {
+          dotsBesideStayer += 1
+          ctx.log("\(name): the \u{2026} \(last.items["\u{2026}"] == nil ? "goes" : "comes") while copy link stays")
+        }
         ctx.log("\(name): part way covered: \(partly.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
         for (key, n) in partly where n >= 2 { covered[key, default: 0] += 1 }
       }
@@ -1119,6 +1136,31 @@ extension UISuites {
                  "the project's words (and dot, when it has one) show part way covered as they go and come", "\(covered), dot \(dotSeen ? "drawn" : "never drawn")")
       ctx.expect((covered["marker"] ?? 0) >= 1, "the page's marker shows part way covered or uncovered by the title's end", "\(covered)")
 
+      // Under Reduce Motion the row's folds go at once, but the title still moves as Back comes or goes (on the Back and
+      // Forward spring): a marker already showing moves with it, never left apart from it or drawn over its words.
+      let savedReduce = Motion.reduceMotionOverride
+      Motion.reduceMotionOverride = true
+      ctx.onCleanup { Motion.reduceMotionOverride = savedReduce }
+      let marker = try ctx.unwrap(mainPill().flatMap { field("focusIndicator", of: $0) as? CALayer }, "the main row's marker")
+      try ctx.require(!marker.isHidden, "the page's marker shows in the main row with the side page open")
+      let notes = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
+      for back in [true, false] {
+        let name = "reduce motion, Back \(back ? "comes" : "goes")"
+        let moving = try await sampled(name) {
+          if back { app.runtime.navigate(mainTab, to: notes) } else { app.runtime.goBack(mainTab) }
+        }
+        try await ctx.waitUntil("\(name): the page can go back: \(back)", timeout: 10) { mainTab.liveState.canGoBack == back }
+        await ctx.sleep(0.4)
+        checkMove(moving, name)
+        let gaps = moving.compactMap { s in s.items["marker"].flatMap { m in s.titleMaxX.map { m.minX - $0 } } }
+        let spread = (gaps.max() ?? 0) - (gaps.min() ?? 0)
+        ctx.log("\(name): the marker \(gaps.count) samples, its gap after the title \(String(format: "%.1f", gaps.min() ?? 0))-\(String(format: "%.1f", gaps.max() ?? 0)) pt")
+        try ctx.require(gaps.count > 10, "\(name): the marker is sampled", "\(gaps.count)")
+        ctx.expect(spread <= 1.5, "\(name): the marker moves with the title", "its gap after the title varies \(String(format: "%.1f", spread)) pt")
+        settled(name)
+      }
+      Motion.reduceMotionOverride = savedReduce
+
       // The panel's home in a narrow window: the project button goes into the row's "…" and comes back out of it.
       app.toggleSplitScreen()
       try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
@@ -1146,6 +1188,7 @@ extension UISuites {
       try ctx.require(homeFolds, "the panel's home folds the project button into the row's \u{2026} in a narrow window")
       // The edge crosses its icon in about a frame's time: seen part way on one move of the two is enough.
       ctx.expect((covered["project"] ?? 0) >= 1, "the project button shows part way covered going into the \u{2026} or coming out", "\(covered)")
+      ctx.expect(dotsBesideStayer >= 1, "the \u{2026} comes or goes on the panel's home while copy link stays beside it", "\(dotsBesideStayer) moves")
     }
   }
 
