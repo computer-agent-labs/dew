@@ -1,19 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// A pairing with Apple's Passwords helper: the session's TID and the key the pairing made. Kept in memory only: the
-/// helper itself keeps it only while it runs (`ApplePasswordsTransport.run`), so a pairing never outlives Dew.
-public struct ApplePasswordsSession: Equatable, Sendable {
-  /// The session's id, which every message carries.
-  public let tid: String
-  /// K from the pairing: its first 16 bytes are the AES-GCM key.
-  public let key: Data
-
-  public init(tid: String, key: Data) {
-    self.tid = tid
-    self.key = key
-  }
-
+/// The pairing's encryption (`ApplePasswordsSession.swift` has the pairing itself, which the keeper holds too).
+extension ApplePasswordsSession {
   /// A message for the helper: AES-GCM, a fresh 16-byte IV after the ciphertext and its tag (the layout the helper's
   /// own extension sends).
   func seal(_ plaintext: Data) throws -> Data {
@@ -32,7 +21,7 @@ public struct ApplePasswordsSession: Equatable, Sendable {
     return try AES.GCM.open(box, using: symmetricKey)
   }
 
-  private var symmetricKey: SymmetricKey { SymmetricKey(data: key.prefix(16)) }
+  fileprivate var symmetricKey: SymmetricKey { SymmetricKey(data: key.prefix(16)) }
 }
 
 /// Apple Passwords, read and written through Apple's Passwords helper in the protocol its iCloud Passwords extension

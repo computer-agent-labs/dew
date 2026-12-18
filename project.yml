@@ -312,6 +312,9 @@ targets:
       # The `dew` command line tool, copied to Contents/Helpers by scripts/embed-cef.sh.
       - target: DewCLI
         embed: false
+      # Apple Passwords' keeper, `Dew Passwords`, copied to Contents/Helpers by scripts/embed-cef.sh.
+      - target: DewPasswords
+        embed: false
       # The Dock tile plug-in, copied to Contents/PlugIns by scripts/embed-cef.sh.
       - target: DewDockTile
         embed: false
@@ -483,6 +486,26 @@ targets:
         PRODUCT_NAME: dew
         PRODUCT_MODULE_NAME: DewCLI
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.dew
+        SKIP_INSTALL: YES
+
+  # `Dew Passwords`: Apple Passwords' keeper (ApplePasswordsKeeperProcess), the process that holds the pairing past Dew's
+  # quit. Its own executable so Activity Monitor lists it under its own name, not as a second Dew. Built from the keeper's
+  # files alone (Foundation and Security), none of the rest of Dew.
+  DewPasswords:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/DewPasswords
+      - path: Sources/DewCore/Passwords/ApplePasswords/ApplePasswordsSession.swift
+      - path: Sources/DewCore/Passwords/ApplePasswords/ApplePasswordsHelper.swift
+      - path: Sources/DewCore/Passwords/ApplePasswords/ApplePasswordsKeeper.swift
+      - path: Sources/DewCore/Passwords/ApplePasswords/ApplePasswordsKeeperProcess.swift
+    settings:
+      base:
+        PRODUCT_NAME: Dew Passwords
+        PRODUCT_MODULE_NAME: DewPasswords
+        # Only the build's own signature: scripts/embed-cef.sh signs the copy in the app as the app's id and `.passwords`.
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.passwords
         SKIP_INSTALL: YES
 
   DewCoreTests:

@@ -207,10 +207,11 @@ final class PasswordsSystem {
   /// Apple Passwords stays the real Passwords app.
   private static var keepsNoPairings: Bool { TestLaunch.isE2E() }
 
-  /// Where Apple Passwords' pairing is kept past Dew's quit ("Stay connected"): a keeper started from Dew's own
-  /// executable, listening in the person's temporary folder.
+  /// Where Apple Passwords' pairing is kept past Dew's quit ("Stay connected"): a keeper, `Dew Passwords` in Dew's
+  /// bundle, listening in the person's temporary folder. None in a build without it: Dew keeps the helper itself.
   private static var keeperProcess: ApplePasswordsKeeperProcess? {
-    guard let executable = Bundle.main.executableURL, let id = Bundle.main.bundleIdentifier else { return nil }
+    let executable = ApplePasswordsKeeperProcess.executable(inApp: Bundle.main.bundleURL)
+    guard FileManager.default.isExecutableFile(atPath: executable.path), let id = Bundle.main.bundleIdentifier else { return nil }
     return ApplePasswordsKeeperProcess(executable: executable, socketPath: ApplePasswordsKeeperProcess.socketPath(bundleID: id))
   }
 
