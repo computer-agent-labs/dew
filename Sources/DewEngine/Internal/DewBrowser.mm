@@ -6710,6 +6710,10 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 }
 
 - (void)onRenderProcessTerminated:(int)status {
+  // A dialog the page was waiting on goes with its renderer: answered cancel and taken down, a question about leaving
+  // it too (stay, so what was waiting on it doesn't go), as Chrome's own dialogs are then. CEF doesn't reset the
+  // dialog state on a renderer end, so this does.
+  [self cancelPendingJSDialog];
   if (_discarded) {
     // Freed in place: no document to lose (the renderer it shared with another page went); it loads again when shown.
     Log("browser %ld: renderer gone while freed in place (status %d): not a crash", (long)_handleIdentifier, status);

@@ -429,6 +429,35 @@ extension UISuites {
       ctx.expect(tab.liveState.canGoForward, "Forward goes back to the crashed page's address")
     }
 
+    s.test("trouble: a WebKit page whose process ends while its alert shows loses the alert and shows the crash card",
+           requires: web) { ctx in
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let tree = try await ctx.workspace(d, "Crashed alert", tree: [("crash", [])], urls: [try ctx.fixture("/dialogs/")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: tree.ws) }
+      ctx.onCleanup { app.cards.dismissAllInWindow() }
+      let tab = try ctx.unwrap(UUID(uuidString: tree["crash"]).flatMap(app.findTab), "page")
+      let b = try await WebKitRoutingE2ESuites.shown(ctx, app, d, w, tree["crash"])
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
+      let pid = try ctx.unwrap(EngineSuites.pageProcessID(b), "the page's web content process")
+      let cards = PageCards.presenter(for: tab.id)
+      @MainActor func alertShows() -> Bool {
+        if case .jsDialog? = cards.current { return true }
+        return false
+      }
+      // Later than this script's own answer, which the alert would otherwise hold up.
+      _ = try await ctx.js(b, "(setTimeout(function () { document.getElementById('alert').click(); }, 200), true)")
+      try await ctx.waitUntil("its alert shows", timeout: 5) { alertShows() }
+      await ctx.sleep(0.4)
+      await captureBoth(ctx, app, w, "webkit-alert")
+
+      kill(pid, SIGKILL)
+      try await ctx.waitUntil("the crash card shows", timeout: 10) { tab.liveState.trouble == .crashed(again: false) }
+      await ctx.sleep(0.6)
+      await captureBoth(ctx, app, w, "webkit-alert-crashed")
+      ctx.expect(!alertShows(), "its alert went with its process")
+      ctx.expect(cards.current == nil, "no other card of the page's shows over it")
+    }
+
     s.test("trouble: a page that crashed while hidden reloads in place when shown, keeping Back; a freed page is never shown as crashed",
            timeout: 150, requires: web) { ctx in
       let (d, w) = try await ctx.shell()

@@ -1227,7 +1227,8 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(br.probe.dialogs.count, asked, "nothing asked")
       }
 
-      s.test("dialogs: a dialog still up when its page goes to another site, or closes, is answered cancel and taken down", requires: web) { ctx in
+      s.test("dialogs: a dialog still up when its page goes to another site, closes, or loses its process (either engine), is answered cancel and taken down",
+             requires: web) { ctx in
         let cancels = Count()
         let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
         br.probe.holdsDialogs = true
@@ -1254,6 +1255,34 @@ final class EngineSuites: E2ESuiteProvider {
         closing.handle.close(force: true)
         try await ctx.waitUntil("closed", timeout: 8) { closing.probe.closed == 1 }
         try await ctx.waitUntil("taken down when the page closed", timeout: 5) { cancels.n == 2 }
+
+        // Its process ends while the page waits on it (killed, as a crash would): the page shows as crashed.
+        let crashStart = Date().addingTimeInterval(-1)
+        ctx.onCleanup { ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25)) }
+        for engine in [PageEngine.chromium, .webkit] {
+          let br = engine == .webkit ? try await WebKitPromptsE2ESuites.webKitPage(ctx, "/dialogs/")
+            : try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
+          br.probe.holdsDialogs = true
+          let pid = try ctx.unwrap(Self.pageProcessID(br.handle), "\(engine) page's process")
+          // Later than this script's own answer, which a WebKit page's dialog would otherwise hold up.
+          _ = try await ctx.js(br.handle, "(setTimeout(function () { document.getElementById('prompt').click(); }, 200), true)")
+          try await ctx.waitUntil("\(engine): prompt() is up", timeout: 5) { br.probe.heldDialogs.count == 1 }
+          let held = br.probe.heldDialogs[0]
+          let before = cancels.n
+          held.onEngineCancel = { cancels.n += 1 }
+          kill(pid, SIGKILL)
+          try await ctx.waitUntil("\(engine): the page shows as crashed", timeout: 10) {
+            br.state.isCrashed && !br.probe.renderTerminations.isEmpty
+          }
+          let gone = await ctx.poll(timeout: 5) { cancels.n == before + 1 }
+          ctx.expect(gone, "\(engine): taken down when its process ended")
+          held.respond(accept: true, text: "late")
+          if gone { ctx.expectEqual(cancels.n, before + 1, "\(engine): an answer after that changes nothing") }
+          let a = try ctx.fixture("/nav/a.html")
+          br.handle.load(a)
+          try await ctx.waitForLoad(br, url: a)
+          ctx.expect(!br.state.isCrashed, "\(engine): it loads again")
+        }
       }
 
       // MARK: Sandbox
@@ -2607,6 +2636,16 @@ final class EngineSuites: E2ESuiteProvider {
       EngineSuites.addDiscardTests(s, web: web.union([.foreground]))   // kept: never run in a background sweep (needs Chromium patch 0009)
 
     }]
+  }
+
+  /// The page's own process: a Chromium page's main renderer; a WebKit page's web content process (WebKit's private
+  /// `_webProcessIdentifier`, which only tests read).
+  @MainActor static func pageProcessID(_ handle: any BrowserHandle) -> Int32? {
+    guard let webKit = handle as? WebKitBrowserHandle else { return handle.mainRendererProcessID }
+    let selector = NSSelectorFromString("_webProcessIdentifier")
+    guard webKit.webView.responds(to: selector), let imp = webKit.webView.method(for: selector) else { return nil }
+    let pid = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> Int32).self)(webKit.webView, selector)
+    return pid > 0 ? pid : nil
   }
 }
 

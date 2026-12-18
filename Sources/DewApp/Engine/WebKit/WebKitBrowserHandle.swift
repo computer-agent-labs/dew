@@ -1048,9 +1048,13 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     // A question about leaving it goes with its document: the page left by itself.
     answerLeaveAsk(true)
-    for dialog in dialogs where dialog.kind == .beforeUnload {
+    // Its dialogs go with its process, taken down and answered cancel, as a Chromium page's when its renderer goes; a
+    // question about leaving it, leave.
+    let pending = dialogs
+    dialogs.removeAll()
+    for dialog in pending where !dialog.isAnswered {
       dialog.onEngineCancel?()
-      dialog.respond(accept: true, text: nil)
+      dialog.respond(accept: dialog.kind == .beforeUnload, text: nil)
     }
     personInteracted = false
     var s = state
