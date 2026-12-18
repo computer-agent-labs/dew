@@ -235,6 +235,9 @@ final class PixelKitSuites: E2ESuiteProvider {
           stand.kind = nil
           spot.removeFromSuperview()
         }
+        // One password every run (a random one differs in every capture of the generator).
+        PasswordGeneratorView.nextForTests = "q7K!m2Rx"
+        ctx.onCleanup { PasswordGeneratorView.nextForTests = nil }
         for look in PixelKit.looks {
           k.app.colorScheme = look.scheme
           await ctx.sleep(0.8)

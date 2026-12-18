@@ -1722,8 +1722,12 @@ final class PasswordGeneratorView: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The password the card shows, in place of a random one, so a capture of it pairs from run to run; read only in
+  /// automated runs.
+  static var nextForTests: String?
+
   private func regenerate() {
-    generated = generator.generate()
+    generated = (AppDelegate.isAutomatedRun ? Self.nextForTests : nil) ?? generator.generate()
     lengthLabel.stringValue = "Password length: \(generator.length)"
     output.stringValue = generated ?? ""
     needsLayout = true
