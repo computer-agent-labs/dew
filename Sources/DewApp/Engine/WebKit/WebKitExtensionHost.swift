@@ -544,6 +544,8 @@ final class WebKitExtensionHost: NSObject {
   private(set) var relayAnswers: [String: [String: Any]] = [:]
   /// Each relay's answers in order, the last 200 (a test's look: how long each took).
   private(set) var relayAnswerHistory: [String: [[String: Any]]] = [:]
+  /// A test's switch: every relay's asks of WebKit about a regex fail (each rule then goes to WebKit to judge).
+  var testFailRegexAsks = false
   /// The last state on its way to a relay (each waits for the one before).
   private var relaySends: Task<Void, Never>?
   /// The read in flight for each extension (one at a time, so a later read never loses to an earlier one), and those
@@ -651,6 +653,7 @@ final class WebKitExtensionHost: NSObject {
       if self.firstInstalls.contains(id) { state["firstInstall"] = true }
       if let waits = Self.testBusyWaits { state["busyWaits"] = waits }
       if let fails = Self.testFailCalls { state["failCalls"] = fails }
+      if self.testFailRegexAsks { state["failRegexAsks"] = true }
       state["seq"] = self.nextStateSeq
       self.nextStateSeq += 1
       self.notePause(id, state)
@@ -689,8 +692,7 @@ final class WebKitExtensionHost: NSObject {
   /// The WebKit the record (`relayAppliedFileName`) was made with, as the relay's refusal memory keeps its user agent: a
   /// record from another WebKit isn't trusted (a macOS update can take rules the old one left out, at its cap), so the
   /// next state applies in full once.
-  nonisolated static let webKitVersion: String = Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String
-    ?? ProcessInfo.processInfo.operatingSystemVersionString
+  nonisolated static var webKitVersion: String { WebKitExtensionShim.webKitBuild }
 
   /// The inputs of a load's rule list in `clone` (`WebKitListReuse`) besides WebKit's own store, with `sessionRules`.
   static func listInputs(of clone: URL, sessionRules: Int?) -> WebKitListReuse.Inputs {

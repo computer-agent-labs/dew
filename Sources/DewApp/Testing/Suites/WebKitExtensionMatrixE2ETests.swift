@@ -224,20 +224,46 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
           let firstFound = reports.first { (r: [String: Any]) -> Bool in number(r, "regexUnsupported") > 0 || number(r, "knownRefused") > 0 }
           let known = firstFound.map { (r: [String: Any]) -> Int in number(r, "knownRefused") } ?? 0
           ctx.log("UBOL-FIRST-RULES|\(count) pages|pause \(set)|landed \(landed) after \(String(format: "%.1f", took)) s|applied \(answer?["applied"] ?? "-")|calls \(calls), refused \(refusedCalls), regexes left out \(leftOut)|sent dynamic \(report["dynamicRules"] ?? "-"), session \(report["sessionRules"] ?? "-")|regex check \(checkMs) ms|known refused \(known)|install's applies \(reports.count), left out \(leftOut) in all")
+          // Each apply's regex check: its time, and how many regexes it asked WebKit about against how many it remembered
+          // (WebKit's answers are kept: an apply after the first asks only about regexes new to it).
+          let checks = reports.map { (r: [String: Any]) -> String in
+            let asks = r["regexAsks"] as? [String: Any] ?? [:]
+            return "\(number(r, "regexCheckMs")) ms, asked \((asks["asked"] as? NSNumber)?.intValue ?? -1), remembered \((asks["remembered"] as? NSNumber)?.intValue ?? -1), failed \((asks["failed"] as? NSNumber)?.intValue ?? -1)"
+          }
+          let failedAsks = reports.reduce(0) { (sum: Int, r: [String: Any]) -> Int in sum + (((r["regexAsks"] as? [String: Any])?["failed"] as? NSNumber)?.intValue ?? 0) }
+          ctx.expectEqual(failedAsks, 0, "\(count) pages: every regex ask of WebKit's got an answer")
+          ctx.log("UBOL-REGEX-CHECKS|\(count) pages|\(checks.joined(separator: " / "))")
+          // The WebKit build the relay keeps its memories for: this system's, as Dew reads it (a macOS update changes it).
+          let relayBuild = (report["refusedMemory"] as? [String: Any])?["webkit"] as? String
+          ctx.log("UBOL-WEBKIT-BUILD|\(count) pages|macOS \(ProcessInfo.processInfo.operatingSystemVersionString)|Dew \(WebKitExtensionShim.webKitBuild)|relay \(relayBuild ?? "-")")
+          ctx.expect(relayBuild == WebKitExtensionShim.webKitBuild && !WebKitExtensionShim.webKitBuild.isEmpty,
+                     "\(count) pages: the relay keeps its memories for this WebKit's build", relayBuild ?? "none")
+          let pauseAsks = (report["regexAsks"] as? [String: Any]).flatMap { ($0["asked"] as? NSNumber)?.intValue } ?? -1
+          // uBO Lite sets its dynamic and session rules at its install or, when its worker starts later, only with the
+          // pause: then the pause's apply is the first with them, and asks (and has the refused calls WebKit's checks
+          // don't cover, such as a redirect to a non-HTTP address).
+          let history = host.relayAnswerHistory[id] ?? []
+          let rulesBefore = history.count >= answersBefore && history[min(answersAtInstall, answersBefore)..<answersBefore].contains { (a: [String: Any]) -> Bool in
+            (a["report"] as? [String: Any])?["regexAsks"] != nil }
+          ctx.log("UBOL-FIRST-RULES|\(count) pages|rules already in an apply before the pause: \(rulesBefore)")
+          if rulesBefore {
+            ctx.expectEqual(pauseAsks, 0, "\(count) pages: the pause's apply asked WebKit about no regex (its answers were kept from the install's)")
+          }
           // Each round a fresh install: its WebKit data (the refusal memory with it) went with the uninstall before, so
           // every regex it can't take is found up front again.
           ctx.expect(leftOut > 0, "\(count) pages: its rules had regexes WebKit can't take, found up front (else this checked nothing)", "left out \(leftOut), known \(known)")
           ctx.expectEqual(known, 0, "\(count) pages: no refusal known from before its first apply with rules (its WebKit data went with the last uninstall)")
           ctx.expect(landed && answer?["applied"] as? Bool == true && took <= 40, "\(count) pages: its first rules applied within 40 s (two compiles, about 25 s, and the check)", String(format: "%.1f s", took))
-          ctx.expectEqual(refusedCalls, 0, "\(count) pages: no call refused for a single rule")
+          if rulesBefore { ctx.expectEqual(refusedCalls, 0, "\(count) pages: no call refused for a single rule") }
           // The pre-check runs on every apply: a few hundred ms at most (asking WebKit about each regex in parallel).
           ctx.expect(checkMs >= 0 && checkMs <= 500, "\(count) pages: the regex check took 500 ms or less", "\(checkMs) ms")
-          ctx.expect(calls >= 1 && calls <= 4, "\(count) pages: one call per kind (a busy retry at most)", "\(calls)")
+          ctx.expect(calls >= 1 && calls <= 4 + max(0, refusedCalls), "\(count) pages: one call per kind (a busy retry at most), and one per rule refused", "\(calls), refused \(refusedCalls)")
           try await ctx.engine.extensions.uninstall(id)
           await ctx.engine.extensions.refresh()
           try await ctx.waitUntil("it gone from WebKit", timeout: 60) { host.statuses.first { $0.id == id } == nil }
           // Its WebKit data (compiled rules, the relay's refusal memory) goes once it's unloaded. Still there: what's in
           // it (file names and sizes), to tell a slow removal from one written again.
+          let uninstalled = Date()
           if !(await WebKitExtensionMatrixE2ESuites.poll(30) { !host.hasStoredData(id) }) {
             let folder = host.storedDataFolder(id)
             let names = folder.flatMap { FileManager.default.enumerator(at: $0, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) }?
@@ -246,9 +272,48 @@ final class WebKitExtensionMatrixE2ESuites: E2ESuiteProvider {
                 return "\(u.lastPathComponent) \(v?.fileSize ?? -1) B \(v?.contentModificationDate.map { String(format: "%.0f s ago", -$0.timeIntervalSinceNow) } ?? "-")"
               } ?? []
             ctx.log("UBOL-DATA-LEFT|\(count) pages|\(names.joined(separator: " / "))")
-            ctx.expect(false, "\(count) pages: its WebKit data gone within 30 s of the uninstall", "\(names.count) files left")
+            // How long it takes when it does go (two minutes more at most): a slow removal holds up a reinstall.
+            let gone = await WebKitExtensionMatrixE2ESuites.poll(120) { !host.hasStoredData(id) }
+            ctx.log("UBOL-DATA-LEFT|\(count) pages|\(gone ? String(format: "gone after %.1f s", Date().timeIntervalSince(uninstalled)) : "still there after 150 s")")
+            ctx.expect(false, "\(count) pages: its WebKit data gone within 30 s of the uninstall", "\(names.count) files left at 30 s")
+            if !gone { return }
           }
         }
+      }
+
+      s.test("live: uBlock Origin Lite with every ask about a regex failing: no rule is left out for it, WebKit's own calls refuse the ones it can't take, and no answer is kept",
+             timeout: 600, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077: WebKit pages run no extensions") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        _ = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "ubol-failed-asks"])
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        // Every ask about a regex failing: not known, so no rule is left out for it. WebKit's own calls judge each one
+        // (the ones it can't take are refused a call at a time), and no answer is remembered.
+        host.testFailRegexAsks = true
+        defer { host.testFailRegexAsks = false }
+        let answersAtInstall = host.relayAnswerHistory[id]?.count ?? 0
+        try await WebKitExtensionsE2ESuites.installFromStore(ctx, id, "uBlock Origin Lite")
+        try await ctx.waitUntil("it in WebKit", timeout: 120) { host.statuses.first { $0.id == id }?.loaded == true }
+        let landed = await WebKitExtensionMatrixE2ESuites.poll(240) {
+          (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall).contains { (a: [String: Any]) -> Bool in
+            ((a["report"] as? [String: Any])?["regexAsks"] as? [String: Any]) != nil && (a["applied"] as? NSNumber)?.boolValue == true
+          } && !host.compiling.contains(id)
+        }
+        let reports: [[String: Any]] = (host.relayAnswerHistory[id] ?? []).dropFirst(answersAtInstall).compactMap { $0["report"] as? [String: Any] }
+        let sum = { (key: String) -> Int in reports.reduce(0) { $0 + ((($1[key] as? NSNumber)?.intValue) ?? 0) } }
+        let asks = { (key: String) -> Int in reports.reduce(0) { $0 + (((($1["regexAsks"] as? [String: Any])?[key] as? NSNumber)?.intValue) ?? 0) } }
+        let regexRefusals = reports.reduce(0) { (n: Int, r: [String: Any]) -> Int in
+          n + ((r["refusals"] as? [[String: Any]]) ?? []).filter { (($0["reason"] as? String) ?? "").contains("not a supported regular expression") }.count
+        }
+        ctx.log("UBOL-FAILED-ASKS|landed \(landed)|applies \(reports.count)|asks failed \(asks("failed")), remembered \(asks("remembered"))|left out by the check \(sum("regexUnsupported")), known \(sum("knownRefused"))|refused calls \(sum("refusedCalls")), regex refusals \(regexRefusals)")
+        ctx.expect(landed, "asks failing: its rules still applied")
+        ctx.expect(asks("failed") > 0, "asks failing: the test's switch reached the relay", "\(asks("failed"))")
+        ctx.expectEqual(sum("regexUnsupported"), 0, "asks failing: no rule left out by the regex check (not known isn't unsupported)")
+        ctx.expectEqual(asks("remembered"), 0, "asks failing: no answer remembered")
+        ctx.expect(regexRefusals > 0, "asks failing: WebKit's own calls refused the regexes it can't take", "\(regexRefusals)")
+        try await ctx.engine.extensions.uninstall(id)
       }
 
       s.test("live: uBlock Origin Lite's strict-block rules (any address on a list of sites) don't send a WebKit page to its block page: WebKit gets them with their sites kept, as a list without the regex",

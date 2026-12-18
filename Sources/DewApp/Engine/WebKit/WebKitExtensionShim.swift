@@ -1,5 +1,6 @@
 import DewCore
 import Foundation
+import WebKit
 
 /// The page side of one extension, Chromium's, on a WebKit page. First in every content-script list of the copy WebKit
 /// loads (`WebKitExtensionClone`), in the extension's content-script world: `chrome` and `browser` become an object of
@@ -394,6 +395,18 @@ enum WebKitExtensionShim {
   /// The name the relay's `connectNative` asks for (`WebKitExtensionHost` takes only its port).
   static let relayApplication = "dew"
 
+  /// This WebKit's build (its framework's version, which a macOS update changes): what Dew's and the relay's records of
+  /// WebKit's answers are kept for.
+  nonisolated static let webKitBuild: String = Bundle(for: WKWebView.self).object(forInfoDictionaryKey: "CFBundleVersion") as? String
+    ?? ProcessInfo.processInfo.operatingSystemVersionString
+
+  /// The WebKit build the relay's memories are kept for, as a JavaScript string: its user agent stays the same across
+  /// macOS updates, and an update can take what the one before refused.
+  static let webKitBuildLiteral: String = {
+    let data = (try? JSONSerialization.data(withJSONObject: [webKitBuild])) ?? Data("[\"\"]".utf8)
+    return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
+  }()
+
   static let relaySource = #"""
 (() => {
 \#(WebKitRuleGuard.source)
@@ -409,19 +422,53 @@ enum WebKitExtensionShim {
   // Rules WebKit refused, by their whole content (a rule that changes is tried again), with WebKit's reason: left out up
   // front next time, as each refusal costs a call (uBlock Origin Lite has some 240, 20 s of calls on every change). Kept
   // in the WebKit copy's own storage, which nothing else uses (the extension's storage is its Chromium copy's), so a
-  // relaunch doesn't pay them again (Dew gives the copy storage with the relay). Kept for this WebKit only (its user
-  // agent): a newer one may take a rule this one refused.
+  // relaunch doesn't pay them again (Dew gives the copy storage with the relay). Kept for this WebKit only (its build
+  // and user agent): a newer one may take a rule this one refused.
   const refusedKey = '__dewRelayRefusedRules';
-  const webkit = String(globalThis.navigator && navigator.userAgent || '');
+  const webkit = \#(webKitBuildLiteral) + ' ' + String(globalThis.navigator && navigator.userAgent || '');
   const known = new Map();
   const knownStore = globalThis.chrome && chrome.storage && chrome.storage.local;
+  // WebKit's answers to `isRegexSupported`, by the regex and its flags, for this WebKit only (`webkit`: an update asks
+  // again): every apply checks each of the extension's regexes, some 250 asks for uBlock Origin Lite, each compiling
+  // the regex in the extension's process. Kept with the refusal memory; an ask that failed isn't kept.
+  const regexKey = '__dewRelayRegexAnswers';
+  const regexAnswers = new Map();
+  let regexChanged = false;
+  const regexState = { asked: 0, remembered: 0, failed: 0 };
   const knownReady = knownStore
-    ? knownStore.get(refusedKey).then((r) => {
+    ? knownStore.get([refusedKey, regexKey]).then((r) => {
       const saved = r && r[refusedKey];
       if (saved && saved.webkit === webkit && saved.keys === 'sorted') for (const [k, why] of saved.rules || []) known.set(k, why);
       knownState.loaded = known.size;
+      const regexes = r && r[regexKey];
+      if (regexes && regexes.webkit === webkit) for (const [k, supported] of regexes.answers || []) regexAnswers.set(k, supported === true);
     }, () => {})
     : Promise.resolve();
+  // Whether WebKit takes `regex` with these flags: remembered, else asked. `undefined` when the ask failed: not known,
+  // so the rule stays in and WebKit's own call judges it (a refusal costs a call; leaving it out would drop its
+  // blocking), and nothing is remembered. A test makes every ask fail (`state.failRegexAsks`).
+  let failRegexAsks = false;
+  const regexSupported = async (regex, isCaseSensitive, requireCapturing) => {
+    const key = JSON.stringify([String(regex), !!isCaseSensitive, !!requireCapturing]);
+    if (regexAnswers.has(key)) { regexState.remembered += 1; return regexAnswers.get(key); }
+    regexState.asked += 1;
+    try {
+      if (failRegexAsks) throw new Error('a test\'s failed ask');
+      const options = { regex };
+      if (isCaseSensitive) options.isCaseSensitive = true;
+      if (requireCapturing) options.requireCapturing = true;
+      const answer = await chrome.declarativeNetRequest.isRegexSupported(options);
+      const supported = !answer || answer.isSupported !== false;
+      regexAnswers.set(key, supported);
+      regexChanged = true;
+      return supported;
+    } catch (e) { regexState.failed += 1; return undefined; }
+  };
+  const saveRegexAnswers = async () => {
+    if (!regexChanged || !knownStore) return;
+    regexChanged = false;
+    try { await knownStore.set({ [regexKey]: { webkit, answers: [...regexAnswers.entries()].slice(-20000) } }); } catch (e) {}
+  };
   let knownChanged = false;
   // A rule's content as a key: its keys sorted at every level (a rule comes through dictionaries that keep no order).
   const canon = (v) => Array.isArray(v) ? v.map(canon)
@@ -673,6 +720,8 @@ enum WebKitExtensionShim {
     // The hash Dew gave this state's dynamic rules, sent back with its answer (the record of what WebKit holds is of the
     // state applied, not of the next one waiting), and the state's number, which says which state the answer is for.
     const report = { refused: {}, ms: {}, errors: {}, dynamicHash: state.dynamicHash, seq: state.seq };
+    regexState.asked = 0; regexState.remembered = 0; regexState.failed = 0;
+    failRegexAsks = state.failRegexAsks === true;
     // Static rules Chromium's copy turned off that Dew couldn't take out of the copy's ruleset files: they still block
     // here, so the apply isn't whole (Dew sends the state again).
     if (state.rewriteError) report.errors.rewrite = String(state.rewriteError);
@@ -795,9 +844,12 @@ enum WebKitExtensionShim {
             const caps = { perRule: \#(WebKitRuleGuard.splitPerRule), perList: \#(WebKitRuleGuard.splitPerList) };
             let pass = dewRuleGuard.guard(kept, \#(WebKitRuleGuard.foldLimit), {}, caps);
             if (pass.report.regexes.length && typeof dnr.isRegexSupported === 'function') {
+              await knownReady;
               const refused = {};
               const asked = [...new Set(pass.report.regexes)];
-              const answers = await Promise.all(asked.map((regex) => dnr.isRegexSupported({ regex }).then((a) => !!(a && a.isSupported), () => false)));
+              const checkStarted = Date.now();
+              const answers = await Promise.all(asked.map((regex) => regexSupported(regex, false, false).then((a) => a !== false)));
+              report.regexCheckMs = (report.regexCheckMs || 0) + (Date.now() - checkStarted);
               asked.forEach((regex, i) => { if (!answers[i]) refused[regex] = true; });
               if (Object.keys(refused).length) pass = dewRuleGuard.guard(kept, \#(WebKitRuleGuard.foldLimit), refused, caps);
             }
@@ -829,14 +881,15 @@ enum WebKitExtensionShim {
             const supported = await Promise.all(kept.map(async (rule) => {
               const condition = rule.condition;
               if (!condition || typeof condition.regexFilter !== 'string') return true;
-              try {
-                const answer = await dnr.isRegexSupported({ regex: condition.regexFilter, isCaseSensitive: condition.isUrlFilterCaseSensitive === true,
-                  requireCapturing: !!(rule.action && rule.action.redirect && rule.action.redirect.regexSubstitution) });
-                return !answer || answer.isSupported !== false;
-              } catch (e) { return true; }
+              const supported = await regexSupported(condition.regexFilter, condition.isUrlFilterCaseSensitive === true,
+                !!(rule.action && rule.action.redirect && rule.action.redirect.regexSubstitution));
+              return supported !== false;
             }));
-            // Its time in the answer (`regexCheckMs`, dynamic and session together): a cost on every apply.
+            // Its time in the answer (`regexCheckMs`, the guard's check, dynamic and session together), and how many it
+            // asked of WebKit against how many it remembered.
             report.regexCheckMs = (report.regexCheckMs || 0) + (Date.now() - checkStarted);
+            report.regexAsks = { asked: regexState.asked, remembered: regexState.remembered, failed: regexState.failed };
+            await saveRegexAnswers();
             const why = '`regexFilter` is not a supported regular expression.';
             const before = kept.length;
             kept = kept.filter((rule, i) => {
@@ -959,7 +1012,7 @@ enum WebKitExtensionShim {
       // One summary for them (not one per rule, and not remembered: a rule over the cap isn't a bad rule).
       refusals.push({ id: -1, reason: 'over WebKit\'s limit on dynamic and session rules: ' + capLeftOut + ' left out' });
     }
-    report.refusedMemory = Object.assign({ known: known.size }, knownState);
+    report.refusedMemory = Object.assign({ known: known.size, webkit: \#(webKitBuildLiteral) }, knownState);
     report.rulesetTries = rulesetTries;
     report.busyRetries = busyRetries;
     report.refusedIds = refusedIds;
