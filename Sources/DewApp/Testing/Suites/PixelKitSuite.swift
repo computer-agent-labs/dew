@@ -721,6 +721,11 @@ final class PixelKit {
     await ctx.sleep(settle)
     // The toasts in the stack's order (oldest first; the front card is the last): two posted at once can land either way.
     ctx.log("toasts: \(app.toasts.visibleToasts.map(\.title))")
+    // A typed scenario whose text never reached its field would capture it empty.
+    if UIScenarios.typedText[name] != nil {
+      let mismatch = UIScenarios.typedFieldMismatch(name, window: w)
+      ctx.expect(mismatch == nil, "\(state)/\(leaf): the field has what \(name) typed", mismatch)
+    }
     await shoot("\(state)/\(leaf)")
     if reset {
       await scenario.reset(app: app)

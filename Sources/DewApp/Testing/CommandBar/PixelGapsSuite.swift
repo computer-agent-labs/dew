@@ -172,6 +172,14 @@ final class PixelGaps {
     await ctx.sleep(1.0)
     // The toasts in the stack's order (oldest first; the front card is the last): two posted at once can land either way.
     ctx.log("toasts: \(app.toasts.visibleToasts.map(\.title))")
+    // A typed scenario's capture is of its text in Lazy Search and the rows it finds: a scenario whose text never reached
+    // the field fails rather than passing with the bar on its placeholder.
+    if let text = UIScenarios.typedText[name] {
+      let model = app.commandSystem?.currentLazySearchModel
+      ctx.expect(model?.searchText == text, "\(name)/\(look.name): Lazy Search's field has \"\(text)\"",
+                 model.map { "it has \"\($0.searchText)\"" } ?? "no Lazy Search open")
+      ctx.expect(model?.flatOptions.isEmpty == false, "\(name)/\(look.name): Lazy Search shows rows for it", "\(model?.flatOptions.count ?? 0) rows")
+    }
     await shoot("\(name)/\(look.name)")
     await scenario.reset(app: app)
     while let env = app.commandSystem?.env, env.modals.modal != nil { env.modals.dismiss() }

@@ -6,7 +6,8 @@
 # alert held the next run up until its 3 minutes were over.
 # Usage: scripts/ui-snapshots.sh <scenarios|all> [snapshot-dir] [extra app args...]
 # A relative snapshot-dir is taken from the caller's folder: the app, opened through LaunchServices, has a folder of its
-# own and would write a relative path somewhere else. Exits 1 when the run captured no PNG, and 2 for a snapshot-dir
+# own and would write a relative path somewhere else. Exits 1 when the run captured no PNG, 3 when a
+# typed scenario's text never reached its field, and 2 for a snapshot-dir
 # that is /, the home folder, or the caller's folder or one above it (the folder is emptied first).
 set -u
 ROOT=${0:A:h:h}
@@ -40,3 +41,10 @@ rm -f /tmp/dew-ui-run-$$.sh
 (( rc )) && exit $rc
 shots=("$OUT"/**/*.png(N))
 (( ${#shots} )) || { print -u2 -- "ui-snapshots: no PNG captured in $OUT (scenarios: $SCEN, app: $APP)"; exit 1 }
+# A typed scenario whose text never reached its field (the app lists it): its capture shows the field empty.
+if [[ -s "$OUT/typed-fields-empty.txt" ]]; then
+  print -u2 -- "ui-snapshots: typed text missing from a field:"
+  cat "$OUT/typed-fields-empty.txt" >&2
+  exit 3
+fi
+exit 0

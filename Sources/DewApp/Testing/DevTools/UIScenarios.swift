@@ -201,6 +201,13 @@ enum UIScenarios {
         guard let scenario = Named(name) else { continue }
         await scenario.perform(app: app, window: window)
         try? await Task.sleep(for: .milliseconds(700))
+        // A typed scenario whose text never reached its field: said, and listed for `ui-snapshots.sh` to fail on.
+        if let mismatch = typedFieldMismatch(name, window: window) {
+          FileHandle.standardError.write(Data("ui-scenarios: \(mismatch)\n".utf8))
+          let list = dir.appendingPathComponent("typed-fields-empty.txt")
+          let before = (try? String(contentsOf: list, encoding: .utf8)) ?? ""
+          try? (before + mismatch + "\n").write(to: list, atomically: true, encoding: .utf8)
+        }
         WindowSnapshot.write(window: window, to: dir.appendingPathComponent("\(name).png"))
         // A Tips card floats in a panel of its own: drawn into the snapshot where it is (`<name>-card.png`: close up).
         HintScenarios.writeSnapshot(name: name, window: window, dir: dir)
@@ -309,6 +316,34 @@ enum UIScenarios {
       return
     }
     editor.insertText(text, replacementRange: editor.selectedRange())
+  }
+
+  /// What each scenario types into a field, by name. Its capture is of that text, so the runs that capture it check the
+  /// field has it (`typedFieldMismatch`) rather than capture a field still on its placeholder.
+  static let typedText = ["commandtyped": "wiki", "commandlocked": "wiki", "commandlockedside": "wiki", "privatesearch": "wiki",
+                          "privatehistory": "pull", "privatecommand": "incog", "wsoverviewsearch": "git", "appletpickertyped": "lin"]
+
+  /// Why scenario `name`'s focused field doesn't hold what it typed (`typedText`), or nil when it does or it types
+  /// nothing. The field may show more after it (Lazy Search completes an address inline).
+  @MainActor
+  static func typedFieldMismatch(_ name: String, window: NSWindow) -> String? {
+    guard let text = typedText[name] else { return nil }
+    guard let editor = window.firstResponder as? NSTextView else { return "\(name): no field has the focus to hold \"\(text)\"" }
+    return editor.string.lowercased().hasPrefix(text) ? nil : "\(name): the field has \"\(editor.string)\", not \"\(text)\""
+  }
+
+  /// Types `text` into `window`'s focused field, a key at a time. Posted keys while Dew is the active app (the real
+  /// input path: monitors, pipeline, field). A background run's Dew is never active, and AppKit drops a plain key when no
+  /// window is key, so there the field's editor inserts each key itself once it has the focus.
+  @MainActor
+  static func typeIntoFocusedField(_ text: String, window: NSWindow) async {
+    if NSApp.isActive {
+      for character in text { postKey(String(character), window: window) }
+      return
+    }
+    for _ in 0..<50 where !(window.firstResponder is NSTextView) { try? await Task.sleep(for: .milliseconds(20)) }
+    guard let editor = window.firstResponder as? NSTextView else { return }
+    for character in text { editor.insertText(String(character), replacementRange: editor.selectedRange()) }
   }
 
   /// Scrolls every scroll view taller than 200 pt that starts right of `minX` in the window down by `amount` (the side
@@ -974,10 +1009,11 @@ enum UIScenarios {
         // Same path as the top bar's Lazy Search button.
         app.openCommandBar?(CommandBarRequest(mode: .search))
       case .commandtyped:
-        // Posted key events: keyboard monitor → pipeline → Lazy Search field (real input path).
+        // Typed into Lazy Search's field: posted keys in front (keyboard monitor → pipeline → field, the real input path),
+        // the field's editor in a background run, where no key would reach it.
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
-        for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+        await UIScenarios.typeIntoFocusedField("wiki", window: window)
       case .commandpin:
         // Lazy Search with "pin" typed: Pin page's row and its icon.
         app.openCommandBar?(CommandBarRequest(mode: .search))
@@ -993,7 +1029,7 @@ enum UIScenarios {
         // a double tap of the modifier leaves it. The same in both builds.
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
-        for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+        await UIScenarios.typeIntoFocusedField("wiki", window: window)
         try? await Task.sleep(for: .milliseconds(300))
         app.commandSystem?.currentLazySearchModel?.togglePin(self == .commandlocked ? .here : .side)
         try? await Task.sleep(for: .milliseconds(500))
@@ -1119,7 +1155,7 @@ enum UIScenarios {
         if self == .privatesearch {
           app.openCommandBar?(CommandBarRequest(mode: .search))
           try? await Task.sleep(for: .milliseconds(400))
-          for character in "wiki" { UIScenarios.postKey(String(character), window: window) }
+          await UIScenarios.typeIntoFocusedField("wiki", window: window)
         }
         if self == .privateleft, let from { app.actions.goToWorkspace(from) }
         if self == .privatefloating {
@@ -1167,7 +1203,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(600))
         app.openCommandBar?(CommandBarRequest(mode: .search))
         try? await Task.sleep(for: .milliseconds(400))
-        for character in "pull" { UIScenarios.postKey(String(character), window: window) }
+        await UIScenarios.typeIntoFocusedField("pull", window: window)
       case .syncprefs:
         // Settings › Account › Sync: Workspaces & Pages and Cookies (the third tile is a grayed-out
         // "Incognito · Never synced", 6B).
@@ -1379,7 +1415,7 @@ enum UIScenarios {
         // ⌘K, "incog": the command that makes an incognito workspace, its symbol and ⇧W.
         UIScenarios.postKey("k", modifiers: .command, window: window)
         try? await Task.sleep(for: .milliseconds(400))
-        for character in "incog" { UIScenarios.postKey(String(character), window: window) }
+        await UIScenarios.typeIntoFocusedField("incog", window: window)
       case .privateshortcut:
         // ⇧W posted from the normal workspace: a new incognito workspace with Lazy Search open. (⇧⌘N waits for the page to
         // pass on the key, which the mock engine never does: `KeyEventPipelineTests` covers it.)
@@ -2437,7 +2473,7 @@ enum UIScenarios {
         UIScenarios.overviewIncognito = incognito
         app.commandSystem?.env.modals.present(.workspaceOverview)
         try? await Task.sleep(for: .milliseconds(700))
-        if self == .wsoverviewsearch { for character in "git" { UIScenarios.postKey(String(character), window: window) } }
+        if self == .wsoverviewsearch { await UIScenarios.typeIntoFocusedField("git", window: window) }
         if self == .wsoverviewdrag, let state = WorkspaceOverviewState.shown, let page = ws?.primaryTabs.first,
            let target = app.library.workspaces.first(where: { $0 !== ws && !$0.isPrivate }), let frame = state.cardFrames[target.id] {
           state.beginDrag(page, at: CGPoint(x: frame.midX, y: frame.midY))
@@ -2470,7 +2506,7 @@ enum UIScenarios {
         DemoContent.seedFavorites(app: app, count: 4)
         app.commandSystem?.env.modals.present(.favoritePicker)
         try? await Task.sleep(for: .milliseconds(500))
-        if self == .appletpickertyped { for character in "lin" { UIScenarios.postKey(String(character), window: window) } }
+        if self == .appletpickertyped { await UIScenarios.typeIntoFocusedField("lin", window: window) }
         try? await Task.sleep(for: .milliseconds(800))  // favicons
       case .appletdrop, .appletdropthree, .appletdropone, .appletdropempty:
         // A page dragged over the favorites (not released): the outline around the whole set lights up as the drop target
