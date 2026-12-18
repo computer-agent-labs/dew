@@ -1661,7 +1661,7 @@ final class TabRow: NSView {
         threadAgentName = thread?.agentName
         archivedThread = thread?.archivedAt != nil
         hubChat = AgentHub.chatRow(tab)
-        // An Activity entry: its agent's note or its pages' titles, not its chat's name.
+        // An Activity entry: its agent's note, Dew's line or its pages' titles (`AgentHub.activityName`), not its chat's name.
         if let name = hubChat?.name { title = name }
         // An agent thread's icon carries its own state (gray at rest, the accent working or waiting).
         faviconActive = true

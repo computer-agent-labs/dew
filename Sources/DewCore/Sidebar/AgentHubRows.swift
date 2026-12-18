@@ -121,12 +121,15 @@ public enum AgentHub {
     return isActivity(thread, library: library) ? .activity : thread.hubSection
   }
 
-  /// An Activity entry's name in its row, when its thread has no words of its own: its agent's first note (`dew say`,
-  /// its task), else its pages' titles. Nil for a chat, or one named.
+  /// An Activity entry's name in its row, when nobody named its thread: its agent's first note (`dew say`, its task),
+  /// else the line Dew wrote for it from its pages (its words, `titleSource .dewAgent`), else its pages' titles. Nil for a
+  /// chat, or one its agent or the person named.
   public static func activityName(_ thread: AgentThread, pages: [BrowserTab], library: BrowserLibrary) -> String? {
-    guard thread.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false, isActivity(thread, library: library) else { return nil }
+    let words = thread.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    guard words.isEmpty || thread.titleSource == .dewAgent, isActivity(thread, library: library) else { return nil }
     let note = library.agentThreadEvents(thread.id).first { $0.kind == .say && $0.author == .agent }
     if let line = note.flatMap({ AgentThread.provisionalTitle($0.text) }) { return line }
+    if !words.isEmpty { return words }
     let titles = pages.compactMap { page -> String? in
       let title = page.drawnRowTitle.trimmingCharacters(in: .whitespacesAndNewlines)
       return title.isEmpty ? nil : title

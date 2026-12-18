@@ -217,6 +217,14 @@ final class AgentHubRowsTests: XCTestCase {
     library.agentThreadIsActivity = { $0.id == paged.id }
     XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Claude Code", "T3 Code", "Dew Agent · Done", "#activity", "Codex"])
     XCTAssertNil(try name(noted))
+    // The line Dew wrote from its pages (its words, Dew's): its name over its pages' titles, until its agent's first note.
+    actions.setAgentThreadTitle(paged.id, "Reading the API docs", source: .dewAgent)
+    XCTAssertEqual(try name(paged), "Reading the API docs", "Dew's line")
+    library.addAgentThreadEvent(paged.id, kind: .say, author: .agent, text: "Fixing the docs build", now: t0.addingTimeInterval(7 * 60))
+    XCTAssertEqual(try name(paged), "Fixing the docs build", "its agent's note wins over Dew's line")
+    // A name the person or its agent gave it is its name.
+    actions.setAgentThreadTitle(paged.id, "Docs fixes", source: .person)
+    XCTAssertNil(try name(paged), "named")
     library.updateAgentThread(paged.id) { $0.archivedAt = Date() }
     XCTAssertEqual(Array(shown().suffix(1)), ["#archived(1)"], "archived, it's in Archived")
   }
