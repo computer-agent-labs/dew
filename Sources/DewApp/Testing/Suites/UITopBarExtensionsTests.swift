@@ -1154,6 +1154,11 @@ extension UISuites {
         checkMove(moving, name)
         let gaps = moving.compactMap { s in s.items["marker"].flatMap { m in s.titleMaxX.map { m.minX - $0 } } }
         let spread = (gaps.max() ?? 0) - (gaps.min() ?? 0)
+        // The title glides there (its end at several places on the way), so the marker has something to keep up with.
+        let ends = moving.compactMap(\.titleMaxX)
+        let places = Set(ends.map { Int(($0 * 2).rounded()) }).count
+        ctx.log("\(name): the title's end \(String(format: "%.1f", ends.min() ?? 0))-\(String(format: "%.1f", ends.max() ?? 0)), at \(places) places")
+        try ctx.require(places >= 4, "\(name): the title glides as Back \(back ? "comes" : "goes")", "its end at \(places) places")
         ctx.log("\(name): the marker \(gaps.count) samples, its gap after the title \(String(format: "%.1f", gaps.min() ?? 0))-\(String(format: "%.1f", gaps.max() ?? 0)) pt")
         try ctx.require(gaps.count > 10, "\(name): the marker is sampled", "\(gaps.count)")
         ctx.expect(spread <= 1.5, "\(name): the marker moves with the title", "its gap after the title varies \(String(format: "%.1f", spread)) pt")
@@ -1164,6 +1169,40 @@ extension UISuites {
       // The panel's home in a narrow window: the project button goes into the row's "…" and comes back out of it.
       app.toggleSplitScreen()
       try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
+      // A window just narrow enough that the home's opening folds the project button into a new "…" while Copy link stays
+      // (it folds only at the narrowest widths): Copy link slides across the "…"'s place, its trailing edge uncovering it.
+      @MainActor func rowShows() -> (dots: Bool, copy: Bool) {
+        guard let pill = mainPill() else { return (false, false) }
+        func shows(_ symbol: String) -> Bool { pill.subviews.contains { ($0 as? PillIconButton)?.symbol == symbol && !$0.isHidden } }
+        return (shows("ellipsis"), shows("link"))
+      }
+      var besideWidth: CGFloat?
+      for width: CGFloat in stride(from: 1040, through: 780, by: -20) {
+        w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
+        await ctx.sleep(0.6)
+        let closed = rowShows()
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+        await ctx.sleep(0.8)
+        let open = rowShows()
+        app.toggleSidePage()
+        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        if !closed.dots, closed.copy, open.dots, open.copy { besideWidth = width; break }
+      }
+      let besideAt = try ctx.unwrap(besideWidth, "a window width where the panel's home folds a button into a new \u{2026} beside Copy link")
+      ctx.log("window at \(Int(besideAt)) pt: the home's opening brings a \u{2026} beside Copy link")
+      let besideOpen = try await sampled("home open beside copy link") { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
+      await ctx.sleep(0.6)
+      settled("home open beside copy link")
+      checkMove(besideOpen, "home open beside copy link")
+      let besideClose = try await sampled("home close beside copy link") { app.toggleSidePage() }
+      try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
+      await ctx.sleep(0.6)
+      settled("home close beside copy link")
+      checkMove(besideClose, "home close beside copy link")
+
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
       await ctx.sleep(0.8)
       var homeFolds = false
