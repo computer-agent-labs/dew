@@ -2266,6 +2266,8 @@ final class UISuites: E2ESuiteProvider {
       addTopBarPageCutTests(s)
       // An extension's Activate the extension key toggles its popup (UIExtensionActionKeyTests.swift)
       addExtensionActionKeyTests(s)
+      // An extension's key that is also Dew's is told and shown in Settings (UIExtensionKeyClashTests.swift)
+      addExtensionKeyClashTests(s)
 
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)

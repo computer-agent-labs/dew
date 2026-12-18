@@ -10,6 +10,9 @@ public protocol ExtensionCommandHandling: AnyObject {
   /// The "Activate the extension" shortcuts of the active extensions, as the page in front's profile has them now
   /// (`KeyEventPipeline`, step 15: the key toggles that extension's popup).
   var actionShortcuts: [ExtensionActionShortcut] { get }
+  /// The extensions' In Chromium keys that are also Dew's, which Dew takes first (`ExtensionShortcutClash`), as of the
+  /// last change to either side: Settings › Shortcuts names them on Dew's rows.
+  var keyClashes: [ExtensionShortcutClash] { get }
   func importUnpackedExtension()
   /// The command system's modal changed (a centered popup replaced by another modal must close).
   func modalDidChange(from oldValue: Modal?, to newValue: Modal?)
@@ -25,6 +28,7 @@ public protocol ExtensionCommandHandling: AnyObject {
 
 public extension ExtensionCommandHandling {
   var actionShortcuts: [ExtensionActionShortcut] { [] }
+  var keyClashes: [ExtensionShortcutClash] { [] }
   var unpackedExtensionsFound: Int { 0 }
   var unpackedExtensionsToAdd: Int { 0 }
   func openUnpackedExtensionsPage() {}

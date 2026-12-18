@@ -1746,6 +1746,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.runtime.onDocumentLoaded = { [weak app] id in
       app?.notificationMuting.documentChanged(id)
       app?.updateNotificationMuting()
+      // Chromium's extensions page: the lines for extension keys that are also Dew's.
+      app?.extensions?.documentLoaded(id)
     }
     app.runtime.onFedCmChooserRoom = { [weak app] tabID, width in
       guard let app else { return false }
@@ -1813,6 +1815,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // (the ad blocker's E2E spec turns it on).
     extensions.installsDefaultExtensions = !Self.isAutomatedRun
     extensions.engineDescription = { [weak app] in app?.engine.versionDescription }
+    extensions.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
+    extensions.frontPageURL = { [weak app] in app?.activeApp.focusedTab?.url }
+    extensions.installKeyClashPageLines(runtime: app.runtime, tabs: { [weak app] in app?.library.allTabs ?? [] })
     extensions.isSetupShowing = { [weak app] in app?.onboarding != nil }
     extensions.syncsWithOtherMacs = { [weak app] in app?.liveSync?.isActive == true }
     extensions.awaitsAccountExtensions = { [weak app] in app?.liveSync?.awaitsAccountExtensions ?? false }
