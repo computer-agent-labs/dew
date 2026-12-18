@@ -234,6 +234,9 @@ extension UISuites {
       let address = try ctx.unwrap(b.state.url, "page address")
       ctx.onCleanup {
         commands.env.modals.dismiss()
+        // Its "Saved to Unsorted" toast outlives the mini-window and shows in the next key window, over that window's
+        // page, where it takes the next test's clicks.
+        app.toasts.clearAll()
         app.library.removeFromShelves(url: address)
         if d.e2eMiniWindow(tabID: id) != nil { app.effects.miniWindows.close(tabID: tabID) }
       }

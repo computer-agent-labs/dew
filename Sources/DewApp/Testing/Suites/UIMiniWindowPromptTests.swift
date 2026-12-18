@@ -14,6 +14,9 @@ extension UISuites {
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
+      // A toast left up by an earlier test shows in this key window, over the page's lower part: the click on the
+      // sign-in button went to the toast's card instead.
+      app.toasts.clearAll()
       let id = tab.id.uuidString
       let questions = PageCards.presenter(for: tab.id)
       let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "page browser")
