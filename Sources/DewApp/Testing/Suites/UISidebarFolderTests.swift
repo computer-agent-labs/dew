@@ -1160,6 +1160,26 @@ extension UISuites {
         try await ctx.waitUntil("Esc ends the rename", timeout: 3) { app.sidebar.renamingFolderItemID == nil }
         ctx.expectEqual(id == folder.id ? folder.name : divider.name, name, "Esc keeps “\(name)”")
       }
+      // Then a page's rename in the same window opens and stays open with the keys: its field, focused before the row
+      // placed it, was selected again as it was placed (the window's field editor kept the folder's and divider's size),
+      // and the row read that as a click away.
+      let page = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "a's row")
+      // Waited for by the row's field being made, not by the rename: one that closed in the turn it opened shows too.
+      let opened = RenameSession.opened
+      await E2EInput.click(at: NSPoint(x: page.minX + min(70, page.width / 3), y: page.midY), in: w, clickCount: 2)
+      try await ctx.waitUntil("a double-click on a's row opens a rename field", timeout: 3) { RenameSession.opened != opened }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "page-rename-after-folder-rename")
+      // Not typed on when it closed: the keys would go to the window, where letters are Dew's shortcuts.
+      guard app.sidebar.renamingTabID == pages[0].id else {
+        try ctx.fail("a is still being renamed 0.5 s later (now \(app.sidebar.renamingTabID?.uuidString ?? "nil"))")
+      }
+      ctx.expect(editing(), "a's rename field has the keys")
+      await E2EInput.press("a", modifiers: .command, in: w)
+      await E2EInput.type("Inbox", in: w)
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return ends a's rename", timeout: 3) { app.sidebar.renamingTabID == nil }
+      ctx.expectEqual(pages[0].overriddenTitle, "Inbox", "a is renamed “Inbox”")
     }
 
     // The caret doesn't show all the time. A page with sub-pages (hidden or shown) and a folder show
