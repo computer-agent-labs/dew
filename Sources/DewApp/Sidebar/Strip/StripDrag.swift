@@ -747,8 +747,9 @@ final class StripDrag {
       sectionTarget.prepare(session, in: workspace)
       placement = nil
       scheduleHold(nil)
-      // (+ keeps the slot by itself, where the page will be: `StripPills.readShown`.)
-      return setTarget(nil, in: nil, keepsRoom: sectionTarget != .create(.main))
+      // (Under a lit + the room stands where the page will be: `StripPills.readShown`. Kept, it stays in the row once the
+      // pointer is off +, which otherwise moved the row's end, and + with it, back under the pointer.)
+      return setTarget(nil, in: nil, keepsRoom: true)
     }
     if onFavorites || onSide || (!keepingPickup && !inDrawer && !inStrip && !onPageOffer) {
       leftHome = true
