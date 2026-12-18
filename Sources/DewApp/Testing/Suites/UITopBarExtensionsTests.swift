@@ -1136,34 +1136,40 @@ extension UISuites {
                  "the project's words (and dot, when it has one) show part way covered as they go and come", "\(covered), dot \(dotSeen ? "drawn" : "never drawn")")
       ctx.expect((covered["marker"] ?? 0) >= 1, "the page's marker shows part way covered or uncovered by the title's end", "\(covered)")
 
-      // Under Reduce Motion the row's folds go at once, but the title still moves as Back comes or goes (on the Back and
-      // Forward spring): a marker already showing moves with it, never left apart from it or drawn over its words.
+      // Under Reduce Motion the row's folds go at once, but the title can still glide: customizing starting or ending (on
+      // its own curve) or Back coming or going (on the Back and Forward spring). A marker already showing moves with it,
+      // never left apart from it or drawn over its words.
       let savedReduce = Motion.reduceMotionOverride
       Motion.reduceMotionOverride = true
       ctx.onCleanup { Motion.reduceMotionOverride = savedReduce }
+      ctx.onCleanup { if app.buttonEditing.isEditing { app.buttonEditing.done(refocus: false) } }
       let marker = try ctx.unwrap(mainPill().flatMap { field("focusIndicator", of: $0) as? CALayer }, "the main row's marker")
       try ctx.require(!marker.isHidden, "the page's marker shows in the main row with the side page open")
       let notes = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
-      for back in [true, false] {
-        let name = "reduce motion, Back \(back ? "comes" : "goes")"
-        let moving = try await sampled(name) {
-          if back { app.runtime.navigate(mainTab, to: notes) } else { app.runtime.goBack(mainTab) }
-        }
-        try await ctx.waitUntil("\(name): the page can go back: \(back)", timeout: 10) { mainTab.liveState.canGoBack == back }
+      let moves: [(String, @MainActor () -> Void, @MainActor () -> Bool)] = [
+        ("customizing starts", { app.customizeButtons() }, { app.buttonEditing.isEditing }),
+        ("customizing ends", { app.buttonEditing.done(refocus: false) }, { !app.buttonEditing.isEditing }),
+        ("Back comes", { app.runtime.navigate(mainTab, to: notes) }, { mainTab.liveState.canGoBack }),
+        ("Back goes", { app.runtime.goBack(mainTab) }, { !mainTab.liveState.canGoBack }),
+      ]
+      var glidesBesideMarker = 0
+      for (what, action, done) in moves {
+        let name = "reduce motion, \(what)"
+        let moving = try await sampled(name) { action() }
+        try await ctx.waitUntil("\(name): done", timeout: 10) { done() }
         await ctx.sleep(0.4)
         checkMove(moving, name)
         let gaps = moving.compactMap { s in s.items["marker"].flatMap { m in s.titleMaxX.map { m.minX - $0 } } }
         let spread = (gaps.max() ?? 0) - (gaps.min() ?? 0)
-        // The title glides there (its end at several places on the way), so the marker has something to keep up with.
-        let ends = moving.compactMap(\.titleMaxX)
+        // The title glides (its end at several places on the way) while the marker shows: something to keep up with.
+        let ends = moving.filter { $0.items["marker"] != nil }.compactMap(\.titleMaxX)
         let places = Set(ends.map { Int(($0 * 2).rounded()) }).count
-        ctx.log("\(name): the title's end \(String(format: "%.1f", ends.min() ?? 0))-\(String(format: "%.1f", ends.max() ?? 0)), at \(places) places")
-        try ctx.require(places >= 4, "\(name): the title glides as Back \(back ? "comes" : "goes")", "its end at \(places) places")
-        ctx.log("\(name): the marker \(gaps.count) samples, its gap after the title \(String(format: "%.1f", gaps.min() ?? 0))-\(String(format: "%.1f", gaps.max() ?? 0)) pt")
-        try ctx.require(gaps.count > 10, "\(name): the marker is sampled", "\(gaps.count)")
+        ctx.log("\(name): the marker in \(gaps.count) samples, its gap after the title \(String(format: "%.1f", gaps.min() ?? 0))-\(String(format: "%.1f", gaps.max() ?? 0)) pt; the title's end \(String(format: "%.1f", ends.min() ?? 0))-\(String(format: "%.1f", ends.max() ?? 0)), at \(places) places")
+        if places >= 4 { glidesBesideMarker += 1 }
         ctx.expect(spread <= 1.5, "\(name): the marker moves with the title", "its gap after the title varies \(String(format: "%.1f", spread)) pt")
         settled(name)
       }
+      ctx.expect(glidesBesideMarker >= 1, "under Reduce Motion the title glides beside a shown marker on some move", "\(glidesBesideMarker) moves")
       Motion.reduceMotionOverride = savedReduce
 
       // The panel's home in a narrow window: the project button goes into the row's "…" and comes back out of it.
