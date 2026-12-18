@@ -1404,9 +1404,6 @@ final class TopBar: NSView, WindowMoveHolding {
     return max(0, savedWidth - (fullScreen ? edgeInset : stoplightsInset) - lights - Metrics.topBarButtonMaxWidth - leftRowGap - Metrics.appMargin)
   }
 
-  /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
-  nonisolated static let sidePillReserve: CGFloat = 120
-
   /// The row's top in the bar: under the card's top (the margin, or a strip's 4 pt gap), centered in the rest of the
   /// bar's height, the column's row then lifted (`Metrics.topBarRowLift`): 3 pt under the window's margin and 5 pt above
   /// the band's end, the stoplights' center 26 pt down as in macOS's unified toolbar (edge to edge, with no margin: 7 pt and 9 pt). With a
@@ -1832,11 +1829,16 @@ final class TopBar: NSView, WindowMoveHolding {
     // (`TitlePill`). With the address in the sidebar for both pages, the sidebar's address (`focusedAddress`) has them.
     let sideFocused = splitSideTab != nil && s.focusedTab.tab === splitSideTab
     let mainHostsSplitExt = split && mainPill.tab != nil && focusedAddress == nil && !sideFocused
+    // Known before the buttons' room (`clusterRoom`) so the side row's floor counts the puzzle it's about to get or lose;
+    // the hand-off itself is below.
+    let sideHostsExt = split && splitSideTab != nil && focusedAddress == nil && !mainHostsSplitExt && !peekHid
     // Room for the side-band slot of the main page's "…" (an extreme-narrow main page).
     let reservedWidth: CGFloat = moveMainOverflowToSide ? plate + Self.groupGap : 0
     func clusterRoom(reserved: CGFloat) -> CGFloat {
       if split {
-        return splitSideBandWidth - ShellGeometry.handleColumn - Self.cardInset - Self.groupGap - reserved - (s.splitShowsSide ? Self.sidePillReserve : 0)
+        // The side page's row keeps the least it has before its navigation folds: the buttons fold into its "…" first.
+        let sideRow = s.splitShowsSide ? (sidePill?.navigationFloor(hostsExtensions: sideHostsExt) ?? 0) : 0
+        return splitSideBandWidth - ShellGeometry.handleColumn - Self.cardInset - Self.groupGap - reserved - sideRow
       }
       let start = showsLeft ? leftWidth : 0
       let minimum = mainPill.tab == nil ? 0 : (sidebarVisible ? Self.cardInset : 0) + Self.groupGap + s.mainPillMinimum + (split ? reserved : 0)
@@ -1891,6 +1893,10 @@ final class TopBar: NSView, WindowMoveHolding {
       }
     }
     sidePill?.barFolded = barRow != nil && barRow === sidePill ? barFolded : []
+    // The room the folded ones left the side page's row (its pinned extensions and project button fold as if they were
+    // still there).
+    sidePill?.barFoldedRoom = barRow != nil && barRow === sidePill && !barFolded.isEmpty
+      ? max(0, rightCluster.wholeWidth(shown: rightCluster.state.items, overflow: false, compact: false) - clusterWidth) : 0
     mainPill.barFolded = barRow === mainPill ? barFolded : []
     // The main page's "…" in the side band (an extreme-narrow main page).
     var sideEndBeforeCluster = right
@@ -1959,7 +1965,6 @@ final class TopBar: NSView, WindowMoveHolding {
     // Behind a Peek: not once the row's controls are hidden (`peekHid`), nor from the pill in the sidebar, which hides at
     // once (`pillPeekHidden`, below).
     let mainHostsExt = ((!split && mainPill.tab != nil) || mainHostsSplitExt) && !peekHid && !(s.peek && mainPill.inSidebar)
-    let sideHostsExt = split && sideTab != nil && focusedAddress == nil && !mainHostsSplitExt && !peekHid
     // Handed off while the cards move: the old row's cluster stays where it is until its card's edge has wiped it. Focus
     // moving to the other page has no edge: a crossfade on the layout spring both rows re-lay out on.
     let pinsOnSide: Bool? = mainHostsExt || sideHostsExt ? sideHostsExt : nil
@@ -2014,17 +2019,6 @@ final class TopBar: NSView, WindowMoveHolding {
 
     mainPill.externalHostsOverflow = moveMainOverflowToSide
     sidePill?.externalHostsOverflow = false
-
-    // Keep split panes in the same LocalProjectChip form: both full hash/branch if both fit, else both icon-only.
-    if split, let sidePill, sideTab != nil, mainPill.hasProject && sidePill.hasProject {
-      let bothFitWhole = mainPill.fitsWholeProject(in: max(0, mainEnd - mainStart)) && sidePill.fitsWholeProject(in: sideFrameWidth)
-      let cap: ProjectFold = bothFitWhole ? .whole : .icon
-      mainPill.maxProjectFold = cap
-      sidePill.maxProjectFold = cap
-    } else {
-      mainPill.maxProjectFold = .whole
-      sidePill?.maxProjectFold = .whole
-    }
 
     if split {
       let start = splitSideStart

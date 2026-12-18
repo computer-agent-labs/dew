@@ -114,10 +114,6 @@ final class TitlePill: NSView {
   var miniWindow = false { didSet { if miniWindow != oldValue { refresh() } } }
   /// Whether this pill hosts the workspace's pinned extensions + puzzle (`mainPill` in single pane, `sidePill` in split).
   var hostsExtensions: Bool { didSet { if hostsExtensions != oldValue { refresh() } } }
-  /// Cap on `LocalProjectChip` expansion so left and right split panes always share the same chip form.
-  var maxProjectFold: ProjectFold = .whole { didSet { if maxProjectFold != oldValue { needsLayout = true } } }
-  /// Whether this pill currently has a local project chip.
-  var hasProject: Bool { shown.project != nil }
   /// In split screen, `TopBar` may host main overflow / puzzle on the side band when main card width cannot fit them.
   var externalHostsOverflow = false { didSet { if externalHostsOverflow != oldValue { needsLayout = true } } }
   /// The top bar's right-hand buttons that folded while they sit right after this row (the side page's in split screen,
@@ -130,6 +126,12 @@ final class TitlePill: NSView {
       needsLayout = true
     }
   }
+
+  /// The room the top bar's buttons in `barFolded` left beside the row. The row folds its pinned extensions, project
+  /// button and own buttons as if they were still there (`chosenStep`), so the room only widens the title: nothing the row
+  /// folded comes back as they fold in (design rule M14).
+  var barFoldedRoom: CGFloat = 0 { didSet { if barFoldedRoom != oldValue { needsLayout = true } } }
+
   private var barJoined: ButtonOverflowList.Joined? { barFolded.isEmpty ? nil : .init(place: .topBar, items: barFolded) }
   /// Called when the overflow popover opens or closes so an externally hosted overflow button tracks `isOpen`.
   var onOverflowOpenChange: ((Bool) -> Void)?
@@ -1098,16 +1100,6 @@ final class TitlePill: NSView {
       + (s.isPrivate || s.ownProfile != nil ? Self.identityTitleExtra : 0)
   }
 
-  /// Whether this pill shows its full `LocalProjectChip` label (`.whole`) at `width`, its pinned extensions inline as
-  /// the row lays them out (the project button goes to its icon before one folds, design rule M14), and its "…" shown
-  /// when it holds the top bar's folded buttons (`barFolded`, set before this is asked), so split screen can keep both
-  /// panes in the same chip form.
-  func fitsWholeProject(in width: CGFloat) -> Bool {
-    guard shown.project != nil else { return true }
-    return chosenStep(shown, width: width, forceOverflow: !barFolded.isEmpty && !inSidebar,
-                      suppressOverflow: externalHostsOverflow, ignoreProjectCap: true).step.project == .whole
-  }
-
   /// One way the pill's own part of the row shows: its buttons' fold (nil: it has none of its own), its project
   /// button's, and whether it folds any of its own buttons (`own`).
   private typealias PillStep = (fold: ButtonFold?, project: ProjectFold, own: Bool)
@@ -1115,20 +1107,15 @@ final class TitlePill: NSView {
   /// The pill's own ways to show, the most first (`ProjectFold.pillSteps`): its project button whole, its icon, in the
   /// "…", then its own buttons folding, the last-placed first. A pill with no buttons of its own has the project's steps
   /// alone; one whose project the side card's row decides (`projectFold`) keeps that.
-  private func pillSteps(_ s: Shown, ignoreProjectCap: Bool = false) -> [PillStep] {
+  private func pillSteps(_ s: Shown) -> [PillStep] {
     if inSidebar { return [(nil, .folded, false)] }
-    let cap: ProjectFold = (ignoreProjectCap || miniWindow) ? .whole : maxProjectFold
     guard showsOwnButtons || !s.foldable.isEmpty else {
       guard projectFold == nil, s.project != nil, !miniWindow else { return [(nil, projectFold ?? .whole, false)] }
-      let forms: [ProjectFold] = cap == .icon ? [.icon, .folded] : [.whole, .icon, .folded]
-      return forms.map { form -> PillStep in (nil, form, false) }
+      return [ProjectFold.whole, .icon, .folded].map { form -> PillStep in (nil, form, false) }
     }
     let variants = ButtonFold.variants(s.foldable)
     var steps = ProjectFold.pillSteps(variants: variants.count, project: s.project != nil)
     if !showsOwnButtons, let decided = projectFold { steps = (0..<max(1, variants.count)).map { (variant: $0, project: decided) } }
-    if cap == .icon {
-      steps = steps.map { (variant: $0.variant, project: $0.project == .whole ? .icon : $0.project) }
-    }
     return steps.map { step -> PillStep in
       (variants.indices.contains(step.variant) ? variants[step.variant] : nil, step.project ?? .whole, step.variant > 0)
     }
@@ -1149,9 +1136,8 @@ final class TitlePill: NSView {
   /// button goes there alone first (`ProjectFold.floorsOwnButtons`); if none fits, all of them fold, and the
   /// navigation's steps go on from there (`layout`).
   private func chosenStep(_ s: Shown, width: CGFloat, maxInlinePins: Int = .max,
-                          forceOverflow: Bool = false, suppressOverflow: Bool = false,
-                          ignoreProjectCap: Bool = false) -> (pins: Int, step: PillStep) {
-    let steps = pillSteps(s, ignoreProjectCap: ignoreProjectCap)
+                          forceOverflow: Bool = false, suppressOverflow: Bool = false) -> (pins: Int, step: PillStep) {
+    let steps = pillSteps(s)
     // The title's favicon and words: the breadcrumb's least is the floor's own (`ButtonFit.walkFloor`).
     let title: CGFloat = s.titleInThreadHeader ? 0 : 19 + titleWordsWidth
     let leadReload = Self.isReloadLeading(s.titleBarItems)
@@ -1179,6 +1165,34 @@ final class TitlePill: NSView {
                        leadReload: Bool, trailReloadOff: Bool = false, copyLinkOff: Bool = false, forceMore: Bool = false,
                        hideAddr: Bool = false, hideId: Bool = false, hideSit: Bool = false, minTitle: CGFloat,
                        noExt: Bool = false, noMore: Bool = false) -> Bool {
+    rowNeed(s, pins: pins, step: step, back: back, fwd: fwd, leadReload: leadReload, trailReloadOff: trailReloadOff,
+            copyLinkOff: copyLinkOff, forceMore: forceMore, hideAddr: hideAddr, hideId: hideId, hideSit: hideSit,
+            minTitle: minTitle, noExt: noExt, noMore: noMore) <= width + 0.5
+  }
+
+  /// Split screen's side row: the least width it keeps before the navigation's first fold (Forward), with its pinned
+  /// extensions, project button and own buttons folded, its "…" shown and the title at the least Forward keeps it
+  /// (`layout`'s step 4). The top bar's buttons after it fold into its "…" before it goes under this (design rule M14).
+  /// `hostsExtensions` is what the top bar is about to give it, in the same layout: the puzzle counts from the pass the
+  /// focus moves to this page, not the one after.
+  func navigationFloor(hostsExtensions hosts: Bool) -> CGFloat {
+    var s = shown
+    s.extensionPlaces = 0
+    s.extensionWorkspace = nil
+    if hosts, !miniWindow, let extensions = app.extensions, let ws = app.currentWorkspace {
+      s.extensionWorkspace = ws.id
+      s.extensionPlaces = extensions.pillLayout(in: ws.id).places
+    }
+    guard s.tabID != nil, !inSidebar, let folded = pillSteps(s).last else { return 0 }
+    return rowNeed(s, pins: 0, step: folded, leadReload: Self.isReloadLeading(s.titleBarItems), forceMore: true,
+                   minTitle: max(32, min(64, titleWidth(s))), noMore: externalHostsOverflow)
+  }
+
+  /// The width `rowFits` checks against.
+  private func rowNeed(_ s: Shown, pins: Int, step: PillStep, back: Bool = true, fwd: Bool = true,
+                       leadReload: Bool, trailReloadOff: Bool = false, copyLinkOff: Bool = false, forceMore: Bool = false,
+                       hideAddr: Bool = false, hideId: Bool = false, hideSit: Bool = false, minTitle: CGFloat,
+                       noExt: Bool = false, noMore: Bool = false) -> CGFloat {
     let plate = Metrics.topBarButtonMaxWidth
     let gap = Metrics.topBarPlateGap
     let rightBtns = rightButtons(step.fold, s, hovering: false, project: step.project,
@@ -1205,7 +1219,7 @@ final class TitlePill: NSView {
     let focusW: CGFloat = (!hideAddr && s.focusSymbol != nil) ? 24 : 0
     let addrW: CGFloat = hideAddr ? 0 : (minTitle + focusW + (rW > 0 ? 8 : 0))
     let sep: CGFloat = (hideAddr && identityW == 0 && lW > 0 && rW > 0) ? gap : 0
-    return lW + addrW + sep + rW <= width + 0.5
+    return lW + addrW + sep + rW
   }
 
   /// What follows from what it shows, outside layout: the symbols and their ids, the site's popover going with another
@@ -1685,9 +1699,10 @@ final class TitlePill: NSView {
     }
     // Steps 1 to 3, one walk in design rule M14's order (`chosenStep`): the title to its floor, the project button to its
     // icon, the pinned extensions into the puzzle, the project button into the "…", then the pill's own buttons. The steps below
-    // fold the navigation from there on and never take one of these back, so a narrower row never shows more.
-    let walked = chosenStep(s, width: bounds.width, maxInlinePins: maxInlinePins, forceOverflow: forceOverflow,
-                            suppressOverflow: suppressOverflow)
+    // fold the navigation from there on and never take one of these back, so a narrower row never shows more. The walk
+    // leaves out the room the top bar's folded buttons left (`barFoldedRoom`): their folding brings none of these back.
+    let walked = chosenStep(s, width: max(0, bounds.width - barFoldedRoom), maxInlinePins: maxInlinePins,
+                            forceOverflow: forceOverflow, suppressOverflow: suppressOverflow)
     maxInlinePins = walked.pins
     let step = walked.step
     func fitCheck(pins: Int, back: Bool, fwd: Bool, leadReload: Bool, trailReloadOff: Bool,
@@ -1760,10 +1775,8 @@ final class TitlePill: NSView {
         if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                      trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
                      hideAddr: true, hideId: false, hideSit: false, minTitle: 0) {
-          var foldedBack = false
           if showBack {
             showBack = false
-            foldedBack = true
             forceOverflow = true
             foldedNavExtras.insert(.init(id: "\(tabKey):back", icon: .symbol(back.symbol), title: "Go Back", disabled: !s.canBack) { [weak self] in
               self?.back.action?()
@@ -1777,21 +1790,9 @@ final class TitlePill: NSView {
           if !fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
                        trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink, forceMore: forceOverflow,
                        hideAddr: true, hideId: false, hideSit: suppressSituational, minTitle: 0) {
+            // Last, the tags. The room they free brings nothing back (design rule M14: nothing unfolds as the row
+            // narrows): Back and the situational buttons stay in the "…".
             hideIdentity = true
-            // If hiding an oversized identity badge frees enough room, restore Back (and situational controls).
-            if foldedBack, fitCheck(pins: maxInlinePins, back: true, fwd: showForward, leadReload: showLeadingReload,
-                                    trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink,
-                                    forceMore: forceOverflow, hideAddr: true, hideId: true,
-                                    hideSit: suppressSituational, minTitle: 0) {
-              showBack = true
-              foldedNavExtras.removeFirst()
-            }
-            if suppressSituational, fitCheck(pins: maxInlinePins, back: showBack, fwd: showForward, leadReload: showLeadingReload,
-                                             trailReloadOff: suppressTrailingReload, copyLinkOff: suppressCopyLink,
-                                             forceMore: forceOverflow, hideAddr: true, hideId: true,
-                                             hideSit: false, minTitle: 0) {
-              suppressSituational = false
-            }
           }
         }
       }
