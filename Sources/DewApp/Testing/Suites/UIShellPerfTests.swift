@@ -691,22 +691,26 @@ enum ShellPerf {
       ctx.log("idle.own: no page was in front when the test began: N/A")
     }
     // A page that never stops changing (its top color too): is it only the page's own process, or does the shell do
-    // work as well (the worry: a page change re-renders everything on the glass)?
-    let animated = try ctx.unwrap(app.actions.createTab(in: app.currentWorkspace, url: try ctx.fixture("/perf/shell-anim.html"),
-                                                        switchToTab: true), "changing page")
-    try await ctx.waitUntil("the changing page runs", timeout: 15) {
-      guard let b = app.runtime.browser(for: animated) else { return false }
-      return b.view.window === rig.w && !b.state.isLoading
+    // work as well (the worry: a page change re-renders everything on the glass)? A step of its own, so a failure here
+    // is judged on this stretch alone, not on the ⌘H above (the app inactive on purpose).
+    try await ctx.step("changing page") {
+      let animated = try ctx.unwrap(app.actions.createTab(in: app.currentWorkspace, url: try ctx.fixture("/perf/shell-anim.html"),
+                                                          switchToTab: true), "changing page")
+      try await ctx.waitUntil("the changing page runs", timeout: 15) {
+        guard let b = app.runtime.browser(for: animated) else { return false }
+        return b.view.window === rig.w && !b.state.isLoading
+      }
+      let handle = try ctx.unwrap(app.runtime.browser(for: animated), "changing page's browser")
+      await ctx.sleep(5)
+      // No count = the page's script never ran (only its CSS spin moves then): a failure, not 0 frames.
+      let f0 = try ctx.unwrap(try await ctx.js(handle, "window.__frames").double, "the changing page counts its frames")
+      try await quietWindow(rig, "idle.changing", seconds: 60)
+      let f1 = try ctx.unwrap(try await ctx.js(handle, "window.__frames").double, "the changing page still counts its frames")
+      let frames = f1 - f0
+      ctx.metric("idle.changing.page_raf_frames", frames, unit: "count")
+      ctx.expect(frames > 1000, "the changing page kept animating through its window (else the window is invalid)", "\(frames)")
+      app.actions.removeTab(animated, userInitiated: false, canUndo: false)
     }
-    let handle = try ctx.unwrap(app.runtime.browser(for: animated), "changing page's browser")
-    await ctx.sleep(5)
-    let f0 = (try? await ctx.js(handle, "window.__frames"))?.double
-    try await quietWindow(rig, "idle.changing", seconds: 60)
-    let f1 = (try? await ctx.js(handle, "window.__frames"))?.double
-    let frames = (f1 ?? 0) - (f0 ?? 0)
-    ctx.metric("idle.changing.page_raf_frames", frames, unit: "count")
-    ctx.expect(frames > 1000, "the changing page kept animating through its window (else the window is invalid)", "\(frames)")
-    app.actions.removeTab(animated, userInitiated: false, canUndo: false)
   }
 
   // MARK: memory

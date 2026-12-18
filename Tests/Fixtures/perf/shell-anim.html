@@ -17,9 +17,10 @@
 </style>
 <div id="top"></div><div id="spin"></div><div id="n">0</div>
 <script>
+  // Not `top`: a global `const top` collides with window.top (unforgeable), and the whole script fails to run.
   window.__frames = 0;
-  const n = document.getElementById('n'), top = document.getElementById('top');
-  function tick(t) { window.__frames++; n.textContent = window.__frames; top.style.setProperty('--h', (t / 40) % 360); requestAnimationFrame(tick); }
+  const n = document.getElementById('n'), strip = document.getElementById('top');
+  function tick(t) { window.__frames++; n.textContent = window.__frames; strip.style.setProperty('--h', (t / 40) % 360); requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
 </script>
 <script>F.ready();</script>
