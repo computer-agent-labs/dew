@@ -2799,10 +2799,17 @@ extension E2EContext {
   /// Loads fixture `path` into `b` and waits for that document to be ready. The tab's previous fixture page also reports
   /// `window.__ready`, so waiting on it alone can pass before the navigation commits (the next evaluation then lands
   /// mid-navigation: "F is not defined" / "Cannot find default execution context").
+  /// It also waits for the document's first contentful paint. Until then Chromium keeps showing the previous page and
+  /// drops a click on the new one ("paint holding", at most 500 ms): a click sent the moment `__ready` was set, which
+  /// a script sets before anything is painted, never reached the page.
   func loadFixture(_ b: any BrowserHandle, _ path: String, ready: String = "window.__ready === true", timeout: TimeInterval = 10) async throws {
     let url = try fixture(path)
     b.load(url)
-    try await waitForJS(b, "location.pathname === \(jsString(url.path)) && (\(ready))", timeout: timeout)
+    // Painted, or about past the 500 ms limit. The limit starts once the head's blocking scripts and styles are in,
+    // later than the navigation's start this counts from, so on a page that never paints (glass/solid.html) a click
+    // right after this can still be dropped on a busy machine.
+    let painted = "(performance.getEntriesByName('first-contentful-paint').length > 0 || performance.now() > 600)"
+    try await waitForJS(b, "location.pathname === \(jsString(url.path)) && (\(ready)) && \(painted)", timeout: timeout)
   }
 
   func tab(_ d: any E2EShellDriving, _ id: String) -> E2ETabSnapshot? { d.e2eWorkspaces().flatMap(\.tabs).first { $0.id == id } }

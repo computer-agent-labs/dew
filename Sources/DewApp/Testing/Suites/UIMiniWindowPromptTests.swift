@@ -187,6 +187,22 @@ extension UISuites {
       ctx.checkTree(d, "after the mini-window's questions")
     }
 
+    // A page says it's ready (a script sets `__ready`) before it has painted, and until its first paint Chromium keeps
+    // showing the page before it and drops clicks on the new one ("paint holding"): a click sent the moment the page
+    // was ready never reached it. `loadFixture` waits for that paint.
+    s.test("mini-window: a click on a page just loaded there, sent once loadFixture returns, reaches the page",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/dialogs/index.html")
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "page browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      ctx.guardWindow = mini
+      // Ready at once; nothing to paint for 250 ms.
+      try await ctx.loadFixture(b, "/focus/late-paint.html")
+      await E2EInput.click(at: b.view.convert(NSPoint(x: b.view.bounds.midX, y: b.view.bounds.midY), to: nil), in: mini)
+      try await ctx.waitForJS(b, "window.__downs === 1", timeout: 2)
+    }
+
     // Found hand-testing: the close light put the page back in its workspace unseen, but its sign-in pop-up
     // was left over the main window, on top of another page.
     s.test("mini-window: the close light leaves its page's pop-up with the page, unseen; it shows again with the page",
