@@ -714,6 +714,7 @@ final class PixelKit {
     await before("\(state)/\(leaf)-before")
     await scenario.perform(app: app, window: w)
     UIScenarios.giveKnownSitesFixedIcons(app)   // the favorites a scenario adds
+    UIScenarios.nameIncognitoWorkspaces(app)
     if let look {
       app.colorScheme = look.scheme
       NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)

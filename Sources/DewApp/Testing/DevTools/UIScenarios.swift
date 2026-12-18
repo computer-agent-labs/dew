@@ -200,6 +200,7 @@ enum UIScenarios {
       for name in names {
         guard let scenario = Named(name) else { continue }
         await scenario.perform(app: app, window: window)
+        nameIncognitoWorkspaces(app)
         try? await Task.sleep(for: .milliseconds(700))
         // A typed scenario whose text never reached its field: said, and listed for `ui-snapshots.sh` to fail on.
         if let mismatch = typedFieldMismatch(name, window: window) {
@@ -239,6 +240,19 @@ enum UIScenarios {
       guard let name = known.assetName, let image = NSImage(named: name), let tiff = image.tiffRepresentation,
             let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { continue }
       mock.setIconPNG(known.id, png)
+    }
+  }
+
+  /// An incognito workspace gets its name and emoji at random (`RandomWorkspaceNames`), so two runs' captures of one
+  /// would differ by them: one a scenario made, still on its random pair, takes the name and emoji the shell and top bar
+  /// captures give theirs. One the scenario named itself (Research, Kept) keeps its own.
+  @MainActor
+  static func nameIncognitoWorkspaces(_ app: AppState) {
+    let random = Set(RandomWorkspaceNames.all.map { "\($0.icon) \($0.title.lowercased())" })
+    for ws in app.library.workspaces where ws.isPrivate {
+      guard let title = ws.title, let icon = ws.icon, random.contains("\(icon) \(title.lowercased())") else { continue }
+      ws.title = "Pixel private"
+      ws.icon = "🎨"
     }
   }
 

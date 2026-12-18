@@ -167,6 +167,7 @@ final class PixelGaps {
     NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
     await ctx.sleep(0.3)
     await scenario.perform(app: app, window: w)
+    UIScenarios.nameIncognitoWorkspaces(app)
     app.colorScheme = look.scheme
     NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
     await ctx.sleep(1.0)
