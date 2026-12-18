@@ -38,10 +38,22 @@ final class SidebarNSTextField: NSTextField {
   }
 
   override func becomeFirstResponder() -> Bool {
+    placeBeforeEditing()
     let result = super.becomeFirstResponder()
     configureEditor()
     if result && endsOnClickAway { watchClicksAway() }
     return result
+  }
+
+  /// A field taking the keys before its row has placed it (a rename's field is made and focused in one turn,
+  /// `RenameFocus.focusNow`) is placed first. A field edited with no size can get the window's shared field editor at a
+  /// width left from an earlier edit in that window (a folder's name, say); the row's next layout then sizes the field
+  /// around an editor that doesn't fit, and `setFrameSize` selects the field again: its editing ends and starts over,
+  /// which a page's row read as a click away, closing its rename as it opened.
+  private func placeBeforeEditing() {
+    guard frame.isEmpty, let row = superview else { return }
+    row.needsLayout = true
+    row.layoutSubtreeIfNeeded()
   }
 
   override func textDidEndEditing(_ notification: Notification) {
