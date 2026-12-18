@@ -77,11 +77,11 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
     isAutomaticQuoteSubstitutionEnabled = false
     isAutomaticDashSubstitutionEnabled = false
     font = DewType.font(baseSize)
-    textColor = .labelColor
+    textColor = .textPrimary
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = Self.lineSpacing
     defaultParagraphStyle = paragraph
-    typingAttributes = [.font: DewType.font(baseSize), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+    typingAttributes = [.font: DewType.font(baseSize), .foregroundColor: NSColor.textPrimary, .paragraphStyle: paragraph]
     DewType.observe(self) { [weak self] in self?.applyTextSize() }
     textContainerInset = .zero
     textContainer?.lineFragmentPadding = 0

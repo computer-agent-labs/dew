@@ -151,13 +151,12 @@ public final class Palette {
   /// section headers): the frame color, or nothing on glass (the glass is under them).
   public var frameFill: NSColor { glassFrame ? .clear : background }
 
-  /// Hover / pseudo-selection chip on the frame (workspace tiles, rows): `background.highlighted(.low)`, or on glass a
-  /// translucent black that darkens a light window's glass and a translucent white that brightens a dark one's. The
-  /// appearance follows the frame's lightness (Magic's frames are snapped to dark or light ones, `roundedToHPLuv`), so
-  /// the chip always contrasts with the theme's part of the glass; over any desktop it changes the lightness by at least
-  /// a `highlighted(.low)` step. Not a white chip on light glass: at 50 % it's invisible over a near-white
-  /// frame.
-  public var frameHighlight: NSColor { glassFrame ? Self.glassHighlight : highlightedBackground(background) }
+  /// Hover / pseudo-selection chip on the frame (workspace tiles, rows): Background 2 (`levels`), or on glass Background
+  /// 3 see-through, the theme's ink at 8 % over a light frame and 11 % over a dark one, which darkens a light window's
+  /// glass and brightens a dark one's. The ink follows the frame's lightness (Magic's frames are snapped to dark or
+  /// light ones, `roundedToHPLuv`), so the chip always contrasts with the theme's part of the glass. Not a white chip on
+  /// light glass: at 50 % it's invisible over a near-white frame.
+  public var frameHighlight: NSColor { glassFrame ? levels.background3Glass : levels.background2 }
 
   /// Selected workspace tile fill when not incognito (`accentComplement.opacity(0.25)`), memoised per
   /// `accentComplement` so `Equatable` tile snapshots preserve identity when the accent is unchanged.
@@ -181,14 +180,15 @@ public final class Palette {
     return plainGlassSelection ? (MagicGlass.selection(on: background, richer: richer), MagicGlass.tileSelection(on: background, richer: richer)) : nil
   }
 
-  private static let glassHighlight = NSColor.dynamic(light: NSColor.black.opacity(0.08), dark: NSColor.white.opacity(0.1))
-
   // MARK: Outputs
 
   /// Window frame color (behind cards, sidebar and top bar).
   public private(set) var background: NSColor = .staticBackground
   /// Title-bar pill color.
   public private(set) var titleBar: NSColor = .staticBackground
+  /// The foundation's levels over `background` (design rule C16): Background 1 to 4 and the four text levels. Light,
+  /// Dark and System draw the fixed values; Magic, Personal and Incognito the formula on their own background.
+  public private(set) var levels: ThemeLevels = .fixed
   /// Accent (mandarin unless magic found a page/wallpaper accent).
   public private(set) var accent: NSColor = .accentMain
   /// Secondary accent (fig, or the accent re-hued to 273.2).
@@ -241,14 +241,15 @@ public final class Palette {
   @ObservationIgnored private var magicAccentMemo: (source: RGBA, color: NSColor)?
   @ObservationIgnored private var magicAccentAltMemo: (source: RGBA, color: NSColor)?
   @ObservationIgnored private var matchedStaticBgMemo: (accent: NSColor, color: NSColor)?
-  @ObservationIgnored private var backgroundHighlightMemo: (bg: NSColor, color: NSColor)?
+  @ObservationIgnored private var levelsMemo: (bg: NSColor, levels: ThemeLevels)?
   @ObservationIgnored private var tileAccentMemo: (accent: NSColor, color: NSColor)?
 
-  private func highlightedBackground(_ bg: NSColor) -> NSColor {
-    if let memo = backgroundHighlightMemo, memo.bg == bg { return memo.color }
-    let color = bg.highlighted(.low)
-    backgroundHighlightMemo = (bg, color)
-    return color
+  /// The levels over a Magic or Personal background, kept while it stays the same.
+  private func themeLevels(over bg: NSColor) -> ThemeLevels {
+    if let memo = levelsMemo, memo.bg == bg { return memo.levels }
+    let levels = ThemeLevels(base: bg)
+    levelsMemo = (bg, levels)
+    return levels
   }
 
   private func matchedStaticBackground(to targetAccent: NSColor) -> NSColor {
@@ -416,6 +417,7 @@ public final class Palette {
       write(\.frameGrain, 0)
       write(\.frameGlassBoost, 0)
       write(\.background, InkGlass.frame)
+      write(\.levels, InkGlass.levels)
       write(\.titleBar, InkGlass.band)
       write(\.accent, .accentMain)
       write(\.accentAlt, .accentSide)
@@ -437,7 +439,8 @@ public final class Palette {
 
     guard setting == .magic else {
       write(\.background, .staticBackground)
-      write(\.titleBar, Self.staticTitleBar)
+      write(\.levels, .fixed)
+      write(\.titleBar, .background2)
       write(\.accent, .accentMain)
       write(\.accentAlt, .accentSide)
       write(\.accentComplement, .accentComplement)
@@ -490,6 +493,8 @@ public final class Palette {
       nextBackground = Self.isStaticBackground(color) ? matchedStaticBackground(to: nextAccent) : NSColor(themeRGBA: color)
     }
     write(\.background, nextBackground)
+    let nextLevels = nextBackground == .staticBackground ? ThemeLevels.fixed : themeLevels(over: nextBackground)
+    write(\.levels, nextLevels)
 
     // Appearance: from page color lightness; static background (or none) follows the system.
     let nextScheme: ColorScheme?
@@ -501,12 +506,12 @@ public final class Palette {
     }
     write(\.preferredColorScheme, nextScheme)
 
-    // titleBar: page title color ?? background.highlighted(.low), and the appearance on it.
+    // titleBar: page title color ?? Background 2, and the appearance on it.
     let nextTitleBar: NSColor
     let nextTitleScheme: ColorScheme?
     switch titleSource {
     case nil:
-      nextTitleBar = highlightedBackground(nextBackground)
+      nextTitleBar = nextLevels.background2
       nextTitleScheme = nil
     case .color(let color)?:
       nextTitleBar = NSColor(themeRGBA: color)
@@ -516,7 +521,7 @@ public final class Palette {
       // its own appearance: a light/dark pair resolved by the window while the appearance came from the Mac gave dark
       // controls on the dark neutral of a dark wallpaper on a light Mac (and the reverse).
       let windowIsDark = nextScheme.map { $0 == .dark } ?? systemIsDark
-      let resolved = (windowIsDark ? dark : light).highlighted(.low)
+      let resolved = ColorLevels(base: windowIsDark ? dark : light).backgrounds[1]
       nextTitleBar = NSColor(themeRGBA: resolved)
       nextTitleScheme = resolved.prefersLightScheme ? .light : .dark
     }
@@ -534,7 +539,9 @@ public final class Palette {
     }
     let nextBackground = color { theme.frameColor(dark: $0) }
     write(\.background, nextBackground)
-    write(\.titleBar, highlightedBackground(nextBackground))
+    let nextLevels = themeLevels(over: nextBackground)
+    write(\.levels, nextLevels)
+    write(\.titleBar, nextLevels.background2)
     if theme.isGradient, let light = theme.frameGradient(dark: false), let dark = theme.frameGradient(dark: true) {
       let stops = zip(light, dark).map { pair in
         if let fixedDark { return NSColor(themeRGBA: fixedDark ? pair.1 : pair.0) }
@@ -576,7 +583,6 @@ public final class Palette {
     return .staticBackground
   }
 
-  private static let staticTitleBar = NSColor.staticBackground.highlighted(.low)
   private static let staticBackgroundHexes: Set<String> = [BrandColor.zero.rgba(dark: false).hex, BrandColor.zero.rgba(dark: true).hex]
 
   /// Compares the page color's hex with `staticBackground`'s (either appearance).
@@ -655,6 +661,8 @@ public enum InkGlass {
   public static let frame = NSColor(hexLiteral: "121216")
   /// How much of `frame` fills the glass: almost opaque (dark windows' glass is 85 %), a little of the desktop shows.
   public static let glassFillOpacity = 0.94
+  /// The foundation's levels on the ink frame (design rule C16): the formula on `frame`, always dark.
+  public static let levels = ThemeLevels(base: frame)
   /// The cards' toolbar bands, under the URL row (`#18181c`).
   public static let band = NSColor(hexLiteral: "18181c")
   /// A new incognito page (`#141417`).

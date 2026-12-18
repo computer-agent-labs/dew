@@ -185,13 +185,16 @@ final class PressedInGlass: StillLayer {
 
     /// Black: full over the top-left, still 80 % three quarters of the way to the line, none on it.
     func shadowStops(peak: Double) -> [(color: CGColor, location: CGFloat)] {
-      [(NSColor.black.withAlphaComponent(peak).cgColor, 0), (NSColor.black.withAlphaComponent(peak * 0.8).cgColor, line * 0.75),
-       (NSColor.black.withAlphaComponent(0).cgColor, line), (NSColor.black.withAlphaComponent(0).cgColor, 1)]
+      // color: a shadow's black, the recipe gradient's stops
+      [(NSColor.shadowBlack.withAlphaComponent(peak).cgColor, 0), (NSColor.shadowBlack.withAlphaComponent(peak * 0.8).cgColor, line * 0.75),
+       (NSColor.shadowBlack.withAlphaComponent(0).cgColor, line), (NSColor.shadowBlack.withAlphaComponent(0).cgColor, 1)]  // color: a shadow's black
     }
 
     /// White: none on the line, three quarters of it a quarter of the way to the bottom-right corner, full there.
     func lightStops(peak: Double) -> [(color: CGColor, location: CGFloat)] {
+      // color: the light, a recipe gradient's stops with no token
       [(NSColor.white.withAlphaComponent(0).cgColor, 0), (NSColor.white.withAlphaComponent(0).cgColor, line),
+       // color: the light, a recipe gradient's stops with no token
        (NSColor.white.withAlphaComponent(peak * 0.75).cgColor, line + (1 - line) * 0.25), (NSColor.white.withAlphaComponent(peak).cgColor, 1)]
     }
   }

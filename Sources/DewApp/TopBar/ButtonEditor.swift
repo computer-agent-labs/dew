@@ -140,12 +140,12 @@ final class ButtonEditorLayer: NSView {
     preview.show(app.buttonEditing.drag, app: app)
   }
 
-  /// `ButtonEditingShield`: over a page while customizing, dimmed a little (black at 12 %), taking its clicks.
+  /// `ButtonEditingShield`: over a page while customizing, dimmed a little (the scrim), taking its clicks.
   private final class Shield: NSView {
     override init(frame frameRect: NSRect) {
       super.init(frame: frameRect)
       wantsLayer = true
-      layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+      layer?.backgroundColor = NSColor.scrim.cgColor
     }
 
     @available(*, unavailable)
@@ -251,7 +251,7 @@ final class ButtonEditorLayer: NSView {
         shownItem = drag.item
         let info = BarButtons.describe(drag.item, env: app.commandSystem?.env, library: app.library)
         let scale = window?.backingScaleFactor ?? 2
-        if let drawn = IconGlyph.draw(info.icon, .init(color: .secondaryLabelColor, fontSize: Metrics.topBarSymbolSize,
+        if let drawn = IconGlyph.draw(info.icon, .init(color: .textSecondary, fontSize: Metrics.topBarSymbolSize,
                                                            size: info.icon.isIconLike ? 20 : 16, height: info.icon.isIconLike ? 20 : 16,
                                                            imageCornerRadius: 3),
                                           cache: nil, offline: true, appearance: appearance, scale: scale) {
@@ -270,7 +270,7 @@ final class ButtonEditorLayer: NSView {
 
 /// "Customize Buttons"'s panel (`ButtonEditorPanel`): what to drag in (Shown when needed, Hidden, a search for any
 /// command with the command bar's list and filter, the Space), Reset to default and Done. Hanging from the top bar: square
-/// at the top, 14 pt continuous corners below, on the palette's background with a hairline (the primary at 10 %) and a soft
+/// at the top, 14 pt continuous corners below, on the palette's background with a hairline (`line`) and a soft
 /// shadow; 14 pt in, its parts 12 pt apart. 580 pt wide, or as wide as the window lets it be.
 @MainActor
 final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
@@ -380,7 +380,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     heading.maximumNumberOfLines = 0
     heading.cell?.wraps = true
     DewType.track(whenNeededLabel, 11)
-    whenNeededLabel.textColor = .secondaryLabelColor
+    whenNeededLabel.textColor = .textSecondary
     for button in [reset, done] { button.showsKeys = false }
     parts.wantsLayer = true
     addSubview(parts)
@@ -531,7 +531,6 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
   private func makeRow(_ option: PanelCommand) -> ButtonListRow {
     let id = option.commandID
     let row = ButtonListRow(icon: option.icon, title: option.title, shortcut: option.shortcut)
-    row.hoverOpacity = 0.07
     row.pointerCrossed = { [weak self] in self?.resultsHover.sync() }
     row.followPalette { [weak app] in app?.palette }
     row.action = { [weak app] in
@@ -660,7 +659,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     }
     border.frame = bounds
     border.path = Self.shape(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 13.75)
-    border.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    border.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 
   /// Square at the top, `radius` continuous corners below (`UnevenRoundedRectangle(bottomLeadingRadius: 14, …)`).
@@ -815,7 +814,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
 
   /// A card's look (Shown when needed's and Hidden's): its glyph (`CommandRowIcon`), its name at 12 pt medium and its
   /// lines at 10 pt under it, 1 pt apart, 10 pt in from the leading edge (8 trailing), 6 pt from the top and bottom, on
-  /// the primary at 5 % (8 % hovered, Hidden's) in an 8 pt continuous corner.
+  /// Background 2 (Background 3 hovered, Hidden's) in an 8 pt continuous corner.
   class Card: NSView {
     let fill = StillLayer()
     let iconLayer = StillLayer()
@@ -839,7 +838,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       for i in 0..<count {
         let line = Label(labelWithString: "")
         DewType.track(line, 10)
-        line.textColor = i == 0 ? .secondaryLabelColor : .tertiaryLabelColor
+        line.textColor = i == 0 ? .textSecondary : .textTertiary
         line.lineBreakMode = .byTruncatingTail
         addSubview(line)
         lines.append(line)
@@ -874,9 +873,9 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       Shapes.fill(fill, bounds, radius: 8)
-      fill.backgroundColor = NSColor.labelColor.opacity(hoverable && hovering ? 0.08 : 0.05).cgColor(in: appearance)
+      fill.backgroundColor = (hoverable && hovering ? NSColor.background3 : .background2).cgColor(in: appearance)
       let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
-      if let drawn = IconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
+      if let drawn = IconGlyph.draw(icon, .init(color: .textSecondary, fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: iconLayer)
@@ -1088,9 +1087,9 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.init(frame: .zero)
       wantsLayer = true
       DewType.track(label, 11)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       DewType.track(empty, 11)
-      empty.textColor = .secondaryLabelColor
+      empty.textColor = .textSecondary
       empty.alignment = .center
       emptyHost.wantsLayer = true
       emptyHost.layer?.addSublayer(dash)
@@ -1200,7 +1199,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       let accent = app.palette.accent.cgColor(in: appearance)
       dash.frame = emptyHost.bounds
       dash.path = Shapes.continuous(emptyHost.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
-      dash.strokeColor = over ? accent : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
+      dash.strokeColor = over ? accent : NSColor.line.cgColor(in: appearance)
       lit.strokeColor = accent
       if builtIns.isEmpty { lit.isHidden = true }
     }
@@ -1227,8 +1226,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       layer?.addSublayer(fill)
       layer?.addSublayer(glyph)
       DewType.track(label, 12)
-      // `.foregroundStyle(.primary.opacity(0.8))`: the primary's own alpha times 0.8, in the chip's light or dark.
-      label.textColor = NSColor.labelColor.opacity(0.8)
+      // Secondary words, in the chip's light or dark.
+      label.textColor = .textSecondary
       label.setAccessibilityElement(false)
       addSubview(label)
       setAccessibilityElement(true)
@@ -1258,7 +1257,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 
     private var glyphSize: CGSize {
-      SymbolImages.image("square.dashed", pointSize: 12, color: .labelColor, appearance: effectiveAppearance, scale: 2)?.size ?? CGSize(width: 14, height: 14)
+      SymbolImages.image("square.dashed", pointSize: 12, color: .textPrimary, appearance: effectiveAppearance, scale: 2)?.size ?? CGSize(width: 14, height: 14)
     }
 
     override func viewDidMoveToWindow() {
@@ -1276,12 +1275,12 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.layout()
       let appearance = effectiveAppearance
       Shapes.fill(fill, bounds, radius: 6)
-      fill.backgroundColor = NSColor.labelColor.opacity(hover.hovering ? 0.09 : 0.05).cgColor(in: appearance)
+      fill.backgroundColor = (hover.hovering ? app.palette.levels.background3 : app.palette.levels.background2).cgColor(in: appearance)
       let scale = window?.backingScaleFactor ?? 2
       // Each part's origin on a pixel: the glyph centered, the words 5 pt after it (their label 2 pt before).
       func pixel(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
       var x: CGFloat = 9
-      if let image = SymbolImages.image("square.dashed", pointSize: 12, color: NSColor.labelColor.opacity(0.8), appearance: appearance,
+      if let image = SymbolImages.image("square.dashed", pointSize: 12, color: .textSecondary, appearance: appearance,
                                        scale: scale) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: pixel(x), y: pixel((bounds.height - image.size.height) / 2), width: image.size.width, height: image.size.height)

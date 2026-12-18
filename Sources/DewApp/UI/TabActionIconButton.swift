@@ -52,9 +52,8 @@ final class TabActionIconButton: NSView {
     pointSize = 13
     let label = Label(labelWithString: title)
     DewType.track(label, 12)
-    // Words need more than an icon's 3:1 (design rule C10): primary at 80 %, at full opacity (70 % measured 4.2:1 on a
-    // light card's lavender glass; 80 % clears 4.5:1 there and in dark).
-    label.textColor = NSColor.labelColor.opacity(0.8)
+    // Words need more than an icon's 3:1 (design rule C10): secondary, which keeps 4.5:1 on every level.
+    label.textColor = .textSecondary
     words = label
     super.init(frame: .zero)
     setUp()
@@ -84,7 +83,7 @@ final class TabActionIconButton: NSView {
   override var isFlipped: Bool { true }
 
   private var rendered: SymbolImages.Rendered? {
-    SymbolImages.image(symbol, pointSize: pointSize, weight: .regular, color: NSColor.labelColor.opacity(0.6),
+    SymbolImages.image(symbol, pointSize: pointSize, weight: .regular, color: NSColor.textTertiary,
                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
@@ -104,7 +103,7 @@ final class TabActionIconButton: NSView {
       let s = words.intrinsicContentSize
       words.frame = CGRect(x: 4, y: ((bounds.height - s.height) / 2).rounded(), width: bounds.width - 8 + 4, height: s.height)
     } else if fitsInk, let (r, ink) = SymbolImages.fitted(symbol, pointSize: pointSize, in: CGSize(width: pointSize, height: pointSize),
-                                                        color: NSColor.labelColor.opacity(0.6), appearance: effectiveAppearance,
+                                                        color: NSColor.textTertiary, appearance: effectiveAppearance,
                                                         scale: window?.backingScaleFactor ?? 2) {
       r.apply(to: glyph)
       let origin = CGPoint(x: bounds.midX - ink.midX, y: bounds.midY - ink.midY)
@@ -118,7 +117,7 @@ final class TabActionIconButton: NSView {
     let changed = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
     let motion = changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
-    LayerMotion.replace(fill, "backgroundColor", to: NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: effectiveAppearance),
+    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance),
                             animation: motion)
     LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : restOpacity) * outerOpacity, animation: motion)
   }

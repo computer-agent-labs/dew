@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// What an agent's pointer looks like on a screenshot (`dew screen`; AgentCursorOverlay.swift's `AgentCursorDrawing`, on
-/// Core Graphics): the box round its target (6 % fill, 2.5 pt brackets) and the dart on its point, white-edged.
+/// Core Graphics): the box round its target (a faint tint, 2.5 pt brackets) and the dart on its point, white-edged.
 @MainActor
 enum AgentCursorDrawing {
   static func draw(_ cursor: AgentPresence.Cursor, color: NSColor, on image: CGImage) -> CGImage? {
@@ -18,7 +18,7 @@ enum AgentCursorDrawing {
     if let box = cursor.target {
       let frame = AgentPointingLayout.box(box), radius = min(8, frame.height / 2, frame.width / 2)
       context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
-      context.setFillColor(color.withAlphaComponent(0.06).cgColor)
+      context.setFillColor(color.tint(.faint).cgColor)
       context.fillPath()
       context.addPath(AgentShapes.brackets(in: frame, radius: radius))
       context.setStrokeColor(color.cgColor)
@@ -33,7 +33,7 @@ enum AgentCursorDrawing {
       context.setFillColor(color.cgColor)
       context.fillPath()
       context.addPath(arrow)
-      context.setStrokeColor(NSColor.white.cgColor)
+      context.setStrokeColor(NSColor.white.cgColor)  // color: the pointer's white edge, macOS's own cursor look
       context.setLineWidth(AgentShapes.dartEdge)
       context.setLineJoin(.round)
       context.strokePath()

@@ -209,7 +209,7 @@ final class TabDragPreview: NSView {
   var showsMiniWindowPreview: Bool { shown.isOutside && (miniGroup.layer?.opacity ?? 0) > 0.5 }
 
   private func shadow(_ layer: CALayer, appearance: NSAppearance, opacity: CGFloat) {
-    layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
+    layer.shadowColor = NSColor.textPrimary.cgColor(in: appearance)
     layer.shadowOpacity = Float(opacity)
     layer.shadowRadius = 3
     layer.shadowOffset = .zero
@@ -265,7 +265,7 @@ final class TabDragPreview: NSView {
     // The mini-window mock.
     let miniFrame = TabDragPreviewLayout.miniWindowFrame(rowWidth: rowWidth)
     mini.frame = miniFrame
-    mini.layer?.backgroundColor = NSColor.staticBackground.darken(by: 0.2).cgColor(in: appearance)
+    mini.layer?.backgroundColor = NSColor.background1.cgColor(in: appearance)
     mini.layer?.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(mini.layer!, appearance: appearance, opacity: 0.2)
     if mini.layer?.sublayers?.contains(where: { $0.name == "light" }) != true {

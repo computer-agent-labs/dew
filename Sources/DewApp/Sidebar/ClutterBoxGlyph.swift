@@ -61,7 +61,7 @@ final class ClutterBoxGlyph {
         cover.addPath(Self.halo(part.body))
         m.path = cover
         m.fillRule = .evenOdd
-        m.fillColor = NSColor.black.cgColor
+        m.fillColor = NSColor.black.cgColor  // color: a mask's coverage
         behind.mask = m
         host.addSublayer(behind)
         host.addSublayer(shape)

@@ -870,7 +870,7 @@ extension DewCommands {
     var image = image
     var drew: [String] = []
     if let cursor = presence.pointed[summary.id],
-       let drawn = AgentCursorDrawing.draw(cursor, color: cursor.color?.color ?? .controlAccentColor, on: image) {
+       let drawn = AgentCursorDrawing.draw(cursor, color: cursor.color?.color ?? .accentMain, on: image) {
       image = drawn
       drew.append("the agent's pointer")
     }

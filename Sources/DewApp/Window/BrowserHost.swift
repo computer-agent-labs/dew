@@ -219,7 +219,7 @@ final class HTMLFullscreenRoot: NSView {
     trouble = PageTroubleOverlay(app: app, tab: tab)
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.backgroundColor = NSColor.black.cgColor
+    layer?.backgroundColor = NSColor.black.cgColor  // color: the black behind a full-screen page, as macOS's
     addSubview(host)
     // Over the page and its trouble card (which goes in right above the page).
     addSubview(pageCards)

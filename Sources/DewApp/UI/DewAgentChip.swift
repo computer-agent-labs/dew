@@ -84,11 +84,11 @@ final class DewAgentChip: NSView {
     fileTile = tile
     fileName.stringValue = name
     DewType.track(fileName, 12, weight: .medium)
-    fileName.textColor = .labelColor
+    fileName.textColor = .textPrimary
     fileName.lineBreakMode = .byTruncatingMiddle
     fileDetail.stringValue = detail
     DewType.track(fileDetail, 11)
-    fileDetail.textColor = .secondaryLabelColor
+    fileDetail.textColor = .textSecondary
     fileDetail.lineBreakMode = .byTruncatingTail
     addSubview(fileName)
     addSubview(fileDetail)
@@ -191,7 +191,7 @@ final class DewAgentChip: NSView {
     let appearance = effectiveAppearance
     let accent = self.accent ?? colors.accent
     // On: the accent at 22 %; off: Dew's embossed glass, the same on every card in the chat.
-    layer?.backgroundColor = (on ? accent.opacity(0.22) : NSColor.clear).cgColor(in: appearance)
+    layer?.backgroundColor = (on ? accent.tint(.medium) : NSColor.clear).cgColor(in: appearance)
     glass.isHidden = on
     glass.frame = bounds
     // `.overlay(RoundedRectangle(7).stroke(…, lineWidth: 1))`: the line on the chip's edge, half outside it, as the card
@@ -223,7 +223,7 @@ final class DewAgentChip: NSView {
       placeRemove()
       return
     }
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     label.frame = CGRect(x: 10 - 2, y: 7, width: bounds.width - 20 + 4, height: bounds.height - 14)
   }
 
@@ -460,18 +460,12 @@ final class DewAgentChipRemoveBadge: NSView {
     plate.frame = bounds
     plate.path = Shapes.continuous(box, radius: 5)
     let dark = ColorMath.isDark(appearance)
-    // The window's color, a step toward the ink under the pointer and pressed (Lazy Search's 8 % → 16 %).
-    let toward: CGFloat = pressed ? 0.16 : hovering ? 0.08 : 0
-    var fill = CGColor(gray: dark ? 0.15 : 1, alpha: 0.94)
-    appearance.performAsCurrentDrawingAppearance {
-      let base = NSColor.windowBackgroundColor.usingColorSpace(.sRGB) ?? .white
-      let ink = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
-      fill = (base.blended(withFraction: toward, of: ink) ?? base).withAlphaComponent(0.94).cgColor
-    }
-    plate.fillColor = fill
-    plate.strokeColor = NSColor.labelColor.opacity(dark ? 0.22 : 0.14).cgColor(in: appearance)
-    plate.shadowColor = NSColor.black.opacity(dark ? 0.5 : 0.25).cgColor(in: appearance)
-    if let image = SymbolImages.image("xmark", pointSize: 8, weight: .bold, color: NSColor.labelColor.opacity(hovering ? 0.95 : 0.75),
+    // Background 2, a level deeper under the pointer and another pressed.
+    plate.fillColor = (pressed ? NSColor.background4 : hovering ? .background3 : .background2).cgColor(in: appearance)
+    plate.strokeColor = NSColor.line.cgColor(in: appearance)
+    // color: a shadow's black
+    plate.shadowColor = NSColor.shadowBlack.opacity(dark ? 0.5 : 0.25).cgColor(in: appearance)
+    if let image = SymbolImages.image("xmark", pointSize: 8, weight: .bold, color: hovering ? NSColor.textPrimary : .textSecondary,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.frame = CGRect(x: box.midX - image.size.width / 2, y: box.midY - image.size.height / 2,

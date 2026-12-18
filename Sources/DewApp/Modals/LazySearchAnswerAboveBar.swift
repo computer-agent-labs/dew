@@ -168,7 +168,7 @@ final class LazySearchAnswerAboveBar: NSView {
     outline.isHidden = plain
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     // `GlassPanelShadow(shape: r13).padding(1)`.
     panelShadow.isHidden = plain || size.width <= 0 || size.height <= 0
     if !panelShadow.isHidden {

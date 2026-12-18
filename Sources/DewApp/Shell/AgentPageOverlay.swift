@@ -565,6 +565,7 @@ enum AgentPageColor {
     func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
     let (r, g, b) = color.rgb
     let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    // color: words on the agent's own color
     return 1.05 / (luminance + 0.05) >= 3 ? .white : NSColor.black.withAlphaComponent(0.85)
   }
 }
@@ -606,7 +607,7 @@ final class AgentMarkerLabel: NSView {
     self.dense = dense
     glass = MarkerGlass(app: app)
     let size: CGFloat = dense ? 11 : 11.5
-    stop = MarkerWordButton(app: app, title: "Stop", size: size, color: .alertRed,
+    stop = MarkerWordButton(app: app, title: "Stop", size: size, color: app.palette.levels.ink(.error),
                                tip: { "Stop \(mark.label): its next commands are refused until you resume it" })
     resume = MarkerWordButton(app: app, title: "Resume agent", size: size, color: color,
                                  tip: { "Hand this page back to \(mark.label): its next step goes ahead" })
@@ -677,6 +678,8 @@ final class AgentMarkerLabel: NSView {
     self.look = look
     if name.stringValue != mark.label { name.stringValue = mark.label }
     resume.label.textColor = color
+    // The theme's error words: a new theme (Magic follows the page) has its own.
+    stop.label.textColor = app.palette.levels.ink(.error)
     needsLayout = true
   }
 
@@ -715,8 +718,8 @@ final class AgentMarkerLabel: NSView {
     pausedText.isHidden = !(paused && showsPaused)
     resume.isHidden = !paused
     dividers[1].isHidden = !paused
-    name.textColor = .labelColor
-    pausedText.textColor = .secondaryLabelColor
+    name.textColor = .textPrimary
+    pausedText.textColor = .textSecondary
     let mid = bounds.height / 2
     var x = padding
     for (piece, width) in pieces {
@@ -734,7 +737,7 @@ final class AgentMarkerLabel: NSView {
         dot.frame = CGRect(x: x, y: mid - 3.5, width: 7, height: 7)
       } else if let layer = piece as? CALayer {
         let h: CGFloat = dense ? 10 : 12
-        layer.backgroundColor = NSColor.labelColor.opacity(0.15).cgColor(in: appearance)
+        layer.backgroundColor = NSColor.line.cgColor(in: appearance)
         layer.frame = CGRect(x: x, y: mid - h / 2, width: 1, height: h)
       } else if let label = piece as? NSTextField {
         let h = ceil(label.intrinsicContentSize.height)
@@ -793,6 +796,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
 
   private var color: NSColor { AgentPageColor.of(question.key, question.color, else: look.accent) }
   private var ink: NSColor {
+    // color: words on Dew Agent's own color
     if DewCaller.isDewAgent(question.key) { return .white }
     return question.color.map(AgentPageColor.ink) ?? look.background
   }
@@ -841,7 +845,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
       ViewAnchors.tag(reply, "agent.question.reply")
       addSubview(reply)
       DewType.track(problemLabel, 12)
-      problemLabel.textColor = .systemRed
+      problemLabel.textColor = app.palette.levels.ink(.error)
       problemLabel.isSelectable = false
       problemLabel.isHidden = true
       AccessibilityFixes.setIdentifier("agent.question.problem", on: problemLabel)
@@ -978,6 +982,8 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     appearance = look.appearance
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
+    // The theme's error words, again when the look (the theme) changes.
+    problemLabel.textColor = app.palette.levels.ink(.error)
     glass.color = color
     glass.frame = bounds
     let inner = max(0, bounds.width - 32)
@@ -991,14 +997,14 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
       hand.frame = CGRect(x: x, y: Pixel.round(y + (rowH - image.size.height) / 2, scale: scale), width: image.size.width, height: image.size.height)
       x += image.size.width + 7
     }
-    header.textColor = .secondaryLabelColor
+    header.textColor = .textSecondary
     let labelH = ceil(header.intrinsicContentSize.height)
     header.frame = CGRect(x: x - 2, y: Pixel.round(y + (rowH - labelH) / 2, scale: scale), width: max(0, bounds.width - 16 - x + 4), height: labelH)
     y += headerH + 10
     let full = messageHeight(width: inner)
     let cap = messageCap(headerH: headerH, replyH: reply == nil ? 0 : 28 + 10 + problemHeight(width: inner))
     let shown = min(full, cap)
-    message.textColor = .labelColor
+    message.textColor = .textPrimary
     message.preferredMaxLayoutWidth = inner
     scroll.frame = CGRect(x: 16 - 2, y: y, width: inner + 4, height: shown)
     scroll.documentView?.frame = CGRect(x: 0, y: 0, width: inner + 4, height: full)
@@ -1007,8 +1013,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     y += shown + 10
     if let reply {
       replyFill.frame = CGRect(x: 16, y: y, width: inner, height: 28)
-      replyFill.layer?.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.black.withAlphaComponent(0.3) : NSColor.white.withAlphaComponent(0.75))
-        .cgColor(in: appearance)
+      replyFill.layer?.backgroundColor = NSColor.background2.cgColor(in: appearance)
       let h = ceil(reply.intrinsicContentSize.height)
       reply.frame = CGRect(x: 16 + 9, y: y + (28 - h) / 2, width: max(0, inner - 18), height: h)
       y += 28 + 10
@@ -1050,7 +1055,8 @@ final class AgentBannerButton: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
-  var color: NSColor = .controlAccentColor { didSet { if color != oldValue { needsLayout = true } } }
+  var color: NSColor = .accentMain { didSet { if color != oldValue { needsLayout = true } } }
+  // color: words on the accent
   var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
 
   /// A color equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
@@ -1089,10 +1095,10 @@ final class AgentBannerButton: NSView {
     fill.frame = bounds
     // Skip in the label's own color on a neutral fill, as the agents' dialogs draw their way out: over
     // the agent's tinted glass a see-through gray read as switched off.
-    let dark = ColorMath.isDark(appearance)
-    fill.backgroundColor = main ? color.withAlphaComponent(hovering ? 1 : 0.92).cgColor(in: appearance)
-      : (dark ? NSColor.black.withAlphaComponent(hovering ? 0.4 : 0.3) : NSColor.white.withAlphaComponent(hovering ? 0.9 : 0.75)).cgColor(in: appearance)
-    label.textColor = main ? ink : NSColor.labelColor
+    fill.backgroundColor = main ? color.cgColor(in: appearance)
+      : (hovering ? NSColor.background3 : NSColor.background2).cgColor(in: appearance)
+    fill.opacity = main && !hovering ? 0.92 : 1
+    label.textColor = main ? ink : NSColor.textPrimary
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }

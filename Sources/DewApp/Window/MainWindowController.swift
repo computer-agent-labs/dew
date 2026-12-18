@@ -82,7 +82,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.titleVisibility = .hidden
     window.tabbingMode = .disallowed
     window.isOpaque = true
-    window.backgroundColor = .windowBackgroundColor
+    window.backgroundColor = .background1
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
     window.isMovableByWindowBackground = false
     window.collectionBehavior.insert(.fullScreenPrimary)
@@ -92,7 +92,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     MaxGlassWallpaper.deferFirstShow(for: window)
     let placeholder = FlippedEarlyWindowPlaceholder(frame: NSRect(origin: .zero, size: window.contentRect(forFrameRect: frame).size))
     placeholder.wantsLayer = true
-    placeholder.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    placeholder.layer?.backgroundColor = NSColor.background1.cgColor(in: window.effectiveAppearance)
     window.contentView = placeholder
     return window
   }
@@ -250,7 +250,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override func updateLayer() {
-      layer?.backgroundColor = NSColor(white: 0.37, alpha: 0.12).cgColor
+      layer?.backgroundColor = NSColor(white: 0.37, alpha: 0.12).cgColor  // color: the inactive window dim plane's gray
     }
 
     // Pointer action: none — visual-only inactive-window dim overlay; all events pass through

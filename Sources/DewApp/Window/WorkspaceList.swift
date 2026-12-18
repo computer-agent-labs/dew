@@ -41,7 +41,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     var filtering = false
     var remember = false
     var site = "this website"
-    var background: NSColor = .windowBackgroundColor
+    var background: NSColor = .background1
     var fillOpacity = (light: 1.0, dark: 1.0)
     var accent: NSColor = .accentMain
   }
@@ -207,7 +207,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     let inner = bounds.insetBy(dx: M.inset, dy: M.inset)
     var y = inner.minY
     // The search row: the glass (secondary), 6 pt, the field; 10 pt in.
-    if let image = SymbolImages.image("magnifyingglass", pointSize: 13, color: .secondaryLabelColor, appearance: appearance,
+    if let image = SymbolImages.image("magnifyingglass", pointSize: 13, color: .textSecondary, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glass)
       glass.frame = CGRect(x: inner.minX + 10, y: y + (M.searchHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -241,13 +241,13 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     y += M.rowsHeight - M.rowsOverlap + M.spacing
     divider.frame = CGRect(x: inner.minX + 7, y: y, width: inner.width - 14, height: M.dividerHeight)
     // `Divider().opacity(0.5)`: the separator at half its own alpha (half of 100 % drew it about ten times too dark).
-    divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     y += M.dividerHeight + M.spacing
-    // "Remember for <site>" (caption, the site medium; secondary 70 %) and its switch (60 %, the accent).
+    // "Remember for <site>" (caption, the site medium; tertiary) and its switch (60 %, the accent).
     let site = listed.site
     let text = NSMutableAttributedString(string: "Remember for ", attributes: [.font: DewType.font(10)])
     text.append(NSAttributedString(string: site, attributes: [.font: DewType.font(10, weight: .medium)]))
-    text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor.opacity(0.7), range: NSRange(location: 0, length: text.length))
+    text.addAttribute(.foregroundColor, value: NSColor.textTertiary, range: NSRange(location: 0, length: text.length))
     remember.attributedStringValue = text
     // `Toggle(.switch).scaleEffect(0.6)`: the scale doesn't change the layout, so the switch keeps a regular switch's
     // room at the end (the words 5 pt before it) and is drawn at 60 % in its middle, clear of the edge. Sized as a share
@@ -345,7 +345,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let lit = hovering || highlighted
-      layer?.backgroundColor = accent.opacity(lit ? 0.1 : 0).cgColor(in: appearance)
+      layer?.backgroundColor = (lit ? accent.tint(.faint) : NSColor.clear).cgColor(in: appearance)
       var box: CGFloat = 15
       if case .symbolOrEmoji = shown { box = 18 }
       if let drawn = WorkspaceIconImage.draw(shown, glyph: glyph, loaded: loaded, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3,
@@ -356,9 +356,9 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
       }
       let font = DewType.font(13, weight: .medium)
       let text = NSMutableAttributedString(string: title, attributes: [
-        .font: font, .foregroundColor: isDefault || lit ? NSColor.labelColor : NSColor.secondaryLabelColor,
+        .font: font, .foregroundColor: isDefault || lit ? NSColor.textPrimary : NSColor.textSecondary,
       ])
-      if isDefault { text.append(NSAttributedString(string: " – default", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+      if isDefault { text.append(NSAttributedString(string: " – default", attributes: [.font: font, .foregroundColor: NSColor.textSecondary])) }
       name.attributedStringValue = text
       var end = bounds.width - 10
       goLabel.isHidden = !lit
@@ -370,7 +370,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
           arrow.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         }
         goLabel.attributedStringValue = NSAttributedString(string: remember ? "Save and Go" : "Go", attributes: [
-          .font: DewType.font(13, weight: .medium), .foregroundColor: accent.opacity(0.8),
+          .font: DewType.font(13, weight: .medium), .foregroundColor: accent,
         ])
         let gs = goLabel.intrinsicContentSize
         end -= 4 + gs.width - 4

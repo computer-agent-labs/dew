@@ -50,6 +50,8 @@ final class FavoritePickerView: NSView {
   private var observation: StateObservation?
   /// The accent, apart from what builds the tiles (`recolour`).
   private var accentObservation: StateObservation?
+  /// The field's and the tiles' wells are the theme's Background 2: a new theme recolors them.
+  private var levelsObservation: StateObservation?
   /// What `layout()` shows, as `rebuild()` last read it: the sections, the places left, the accent. Read by a capture
   /// that waits for its tiles' icons.
   private(set) var shownSections: [FavoritePickerSection] = []
@@ -80,7 +82,7 @@ final class FavoritePickerView: NSView {
     titleIcon.zPosition = 10
     DewType.track(title, 22, weight: .bold)
     DewType.track(subtitle, 13)
-    subtitle.textColor = .secondaryLabelColor
+    subtitle.textColor = .textSecondary
     addSubview(title)
     addSubview(subtitle)
     fieldBox.lineWidth = 0.5
@@ -98,7 +100,7 @@ final class FavoritePickerView: NSView {
     addSubview(scroll)
     // A scroll reads the tile under the pointer (`tileHover`).
     _ = tileHover
-    empty.textColor = .secondaryLabelColor
+    empty.textColor = .textSecondary
     content.addSubview(empty)
     setAccessibilityIdentifier("appletPicker")
     restingPointer.rest()
@@ -111,6 +113,7 @@ final class FavoritePickerView: NSView {
       return r
     }, changed: { [weak self] _ in self?.rebuild() })
     accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
+    levelsObservation = StateObservation(value: { [weak app] in app?.palette.levels }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
     // A Text size change: the choices made again at the new size.
     DewType.observe(self) { [weak self] in self?.rebuild() }
@@ -131,7 +134,8 @@ final class FavoritePickerView: NSView {
   private func recolour() {
     accent = app.palette.accent
     drawTitle()
-    for tile in tiles { tile.accent = accent }
+    for tile in tiles { tile.accent = accent; tile.needsLayout = true }
+    needsLayout = true
     navigable?.update(config())
   }
 
@@ -265,7 +269,7 @@ final class FavoritePickerView: NSView {
     for section in sections {
       let header = Label(labelWithString: section.title)
       DewType.track(header, 12.5, weight: .semibold)
-      header.textColor = .secondaryLabelColor
+      header.textColor = .textSecondary
       content.addSubview(header)
       headers.append(header)
       for choice in section.choices {
@@ -296,7 +300,7 @@ final class FavoritePickerView: NSView {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     // The title row, centered: the glyph 9 pt before the words.
     var y: CGFloat = 24
     let ts = title.intrinsicContentSize
@@ -316,9 +320,9 @@ final class FavoritePickerView: NSView {
     // stays on the path.
     Shapes.fill(fieldBox, box, radius: 10)
     fieldBox.path = Shapes.continuous(CGRect(origin: .zero, size: box.size).insetBy(dx: 0.25, dy: 0.25), radius: 10)
-    fieldBox.backgroundColor = NSColor.labelColor.opacity(ColorMath.isDark(appearance) ? 0.05 : 0.035).cgColor(in: appearance)
-    fieldBox.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
-    if let image = SymbolImages.image("magnifyingglass", pointSize: 14, weight: .medium, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    fieldBox.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
+    fieldBox.strokeColor = NSColor.line.cgColor(in: appearance)
+    if let image = SymbolImages.image("magnifyingglass", pointSize: 14, weight: .medium, color: .textSecondary, appearance: appearance, scale: scale) {
       image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: box.minX + 12, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
@@ -410,7 +414,7 @@ final class FavoritePickerView: NSView {
       name.maximumNumberOfLines = 1
       addSubview(name)
       DewType.track(pin, address && choice.isFavorite ? 12.5 : 11.5)
-      pin.textColor = .secondaryLabelColor
+      pin.textColor = .textSecondary
       if address { addSubview(pin) }
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -450,7 +454,7 @@ final class FavoritePickerView: NSView {
         favicon.cornerRadius = size * 0.21
         favicon.cornerCurve = .continuous
         favicon.masksToBounds = true
-      } else if let globe = SymbolImages.image("globe", pointSize: size * 0.8, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      } else if let globe = SymbolImages.image("globe", pointSize: size * 0.8, color: .textSecondary, appearance: appearance, scale: scale) {
         favicon.contentsGravity = .resizeAspect
         globe.apply(to: favicon)
         favicon.masksToBounds = false
@@ -463,18 +467,17 @@ final class FavoritePickerView: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let dark = ColorMath.isDark(appearance)
       let lit = highlighted && !choice.isFavorite
       // The tile's fill: the layer's own background in Core Animation's continuous corner (Shapes.fill); its
       // strokeBorder stays on the path.
       Shapes.fill(shape, bounds, radius: 12)
       shape.path = Shapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 12)
       if address {
-        shape.backgroundColor = (lit ? accent.opacity(0.25) : .clear).cgColor(in: appearance)
+        shape.backgroundColor = (lit ? accent.tint(.medium) : .clear).cgColor(in: appearance)
         shape.strokeColor = nil
         drawFavicon(size: 24, at: CGPoint(x: 14, y: (bounds.height - 24) / 2), appearance: appearance, scale: scale)
-        let text = NSMutableAttributedString(string: "Add ", attributes: [.font: DewType.font(14), .foregroundColor: NSColor.labelColor])
-        text.append(NSAttributedString(string: choice.name, attributes: [.font: DewType.font(14, weight: .semibold), .foregroundColor: NSColor.labelColor]))
+        let text = NSMutableAttributedString(string: "Add ", attributes: [.font: DewType.font(14), .foregroundColor: NSColor.textPrimary])
+        text.append(NSAttributedString(string: choice.name, attributes: [.font: DewType.font(14, weight: .semibold), .foregroundColor: NSColor.textPrimary]))
         name.attributedStringValue = text
         pin.stringValue = choice.isFavorite ? "Already a favorite" : "Add ↩"
         let ps = pin.intrinsicContentSize
@@ -485,22 +488,22 @@ final class FavoritePickerView: NSView {
         favoriteBox.frame = bounds
         favoriteBox.path = Shapes.continuous(favoriteFrame.insetBy(dx: 0.25, dy: 0.25), radius: 5)
         favoriteBox.fillColor = nil
-        favoriteBox.strokeColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
+        favoriteBox.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
         favoriteBox.lineWidth = 0.5
         let ns = name.intrinsicContentSize
         name.frame = CGRect(x: 14 + 24 + 12 - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, favoriteFrame.minX - 8 - 50 + 4)), height: ns.height)
         check.isHidden = true
         return
       }
-      shape.backgroundColor = (lit ? accent.opacity(0.25) : NSColor.labelColor.opacity(dark ? 0.05 : 0.04)).cgColor(in: appearance)
-      shape.strokeColor = lit ? nil : NSColor.labelColor.opacity(dark ? 0.06 : 0.05).cgColor(in: appearance)
+      shape.backgroundColor = (lit ? accent.tint(.medium) : app.palette.levels.background2Glass).cgColor(in: appearance)
+      shape.strokeColor = lit ? nil : NSColor.line.cgColor(in: appearance)
       shape.lineWidth = 0.5
       // The truncation in the string's own paragraph style: an attributed string without one wrapped at a word and cut
       // the line there ("Microsoft" where "Microsoft Tea…" fits).
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakMode = address ? .byTruncatingMiddle : .byTruncatingTail
       name.attributedStringValue = NSAttributedString(string: choice.name, attributes: [
-        .font: DewType.font(12), .foregroundColor: NSColor.labelColor.opacity(lit ? 1 : 0.72), .paragraphStyle: paragraph,
+        .font: DewType.font(12), .foregroundColor: lit ? NSColor.textPrimary : NSColor.textSecondary, .paragraphStyle: paragraph,
       ])
       let ns = name.intrinsicContentSize
       let stack = 28 + 9 + ns.height
@@ -518,6 +521,7 @@ final class FavoritePickerView: NSView {
         check.frame = CGRect(x: bounds.width - 7 - size, y: 7, width: size, height: size)
         check.cornerRadius = size / 2
         check.backgroundColor = accent.cgColor(in: appearance)
+        // color: a check on the accent
         if let mark = SymbolImages.image("checkmark", pointSize: 7.5, weight: .heavy, color: NSColor.white.readable(on: accent, minimum: Contrast.icon),
                                         appearance: appearance, scale: scale) {
           mark.apply(to: check)

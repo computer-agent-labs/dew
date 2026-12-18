@@ -193,7 +193,7 @@ final class SlowPageOverlay: NSView {
     guard let message else { return }
     message.frame = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     let w = message.bounds.width - 40
-    title.textColor = NSColor.labelColor.opacity(0.9)
+    title.textColor = NSColor.textPrimary
     let th = ceil(title.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
     let bh = PromptCard.ActionButton.height
     let total = 24 + 14 + th + 20 + bh

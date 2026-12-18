@@ -441,10 +441,10 @@ final class RaccoonOffer: NSView {
     icon.alignment = .center
     DewType.track(title, 18, weight: .bold)
     title.alignment = .center
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     DewType.track(text, 12)
     text.alignment = .center
-    text.textColor = .secondaryLabelColor
+    text.textColor = .textSecondary
     text.maximumNumberOfLines = 3
     text.cell?.truncatesLastVisibleLine = true
     for view in [icon, title, text, button] as [NSView] { addSubview(view) }
@@ -582,7 +582,9 @@ enum RaccoonTrash {
 extension RaccoonGame {
   /// The game's night sky (`#0b0e22`, the page's background; RaccoonGameView.swift's `night` / `nightRGBA`): behind the
   /// game while it loads, around its board, and the top bar's band over its page.
+  // color: the game page's own night sky
   static let nightRGBA = RGBA(r: 11 / 255, g: 14 / 255, b: 34 / 255)
+  // color: the game page's own night sky
   static var nightColor: NSColor { NSColor(srgbRed: 11 / 255, green: 14 / 255, blue: 34 / 255, alpha: 1) }
   /// The play button's identifier (the card's and the side offer's: one of them is on screen for a pane).
   static let playButtonID = "content.errorPage.raccoonGame.play"

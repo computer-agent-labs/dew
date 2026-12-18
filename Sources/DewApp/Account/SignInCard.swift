@@ -256,7 +256,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     guard let account else {
       if replayEnd != nil { return setColumn(key: "welcome replay", welcome(nil)) }
       setColumn(key: "none", SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", size: 14,
-                                                                          color: .secondaryLabelColor), 0)]))
+                                                                          color: .textSecondary), 0)]))
       return
     }
     // A sign-in from a row has ended (or never started): its row stops spinning.
@@ -350,7 +350,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     accountList = list
     var rows: [SignInColumn.Row] = [.init(SignInWelcomeTitle(words: ["welcome", "back"]), 0), .init(list, 24)]
     if let removeError {
-      rows.append(.init(SignInModalLabel(removeError, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.removeError") },
+      rows.append(.init(SignInModalLabel(removeError, font: DewType.font(12.5), color: NSColor.failureInk).with { ViewAnchors.tag($0, "signin.removeError") },
                         14, overlay: true))
     }
     rows += statusRows(account, back: nil)
@@ -373,10 +373,10 @@ final class SignInCard: NSView, NSTextFieldDelegate {
       switch account.signInStep {
       case .working: status = SignInLoadingRow("Signing in")
       case .failed(let message):
-        status = SignInModalLabel(message, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
+        status = SignInModalLabel(message, font: DewType.font(12.5), color: NSColor.failureInk).with { ViewAnchors.tag($0, "signin.error") }
       default:
         status = account.signedOutReason.map {
-          TextRow($0, size: 12.5, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
+          TextRow($0, size: 12.5, color: .textSecondary).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
     }
@@ -598,11 +598,11 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     let parts = text.components(separatedBy: "**")
     for (k, part) in parts.enumerated() {
       body.append(NSAttributedString(string: part, attributes: [.font: DewType.font(14, weight: k % 2 == 1 ? .bold : .regular),
-                                                                .foregroundColor: NSColor.secondaryLabelColor]))
+                                                                .foregroundColor: NSColor.textSecondary]))
     }
     // text-size: a hero title (display at 30, as the setup's), fixed at every size.
     return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
-                                                                                       .foregroundColor: NSColor.labelColor])), 0),
+                                                                                       .foregroundColor: NSColor.textPrimary])), 0),
             .init(TextRow(attributed: body), 10)]
   }
 
@@ -613,9 +613,9 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     if account.isSubmittingCode {
       rows.append(.init(SignInLoadingRow("Signing in"), 8))
     } else if let error = account.codeError {
-      rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
+      rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: NSColor.failureInk).with { ViewAnchors.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
-      rows.append(.init(TextRow("We sent a new code.", size: 12.5, color: .secondaryLabelColor)
+      rows.append(.init(TextRow("We sent a new code.", size: 12.5, color: .textSecondary)
         .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
     }
     let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") {
@@ -646,7 +646,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
     var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
     if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalog.downloadsStop(app.activeDownloadCount) {
-      rows.append(.init(TextRow(line, size: 14, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+      rows.append(.init(TextRow(line, size: 14, color: .textSecondary).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
       guard let self, self.confirmEnabled else { return }
@@ -676,7 +676,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
     if account.isSavingName {
       rows.append(.init(SignInLoadingRow("Saving"), 8))
     } else if let error = account.nameError {
-      rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }, 8))
+      rows.append(.init(SignInModalLabel(error, font: DewType.font(12.5), color: NSColor.failureInk).with { ViewAnchors.tag($0, "signin.error") }, 8))
     }
     let skip = SignInLink(title: "Skip") { [weak self] in
       account.skipName()
@@ -1132,13 +1132,13 @@ final class SignInLogo: NSView {
     mark.bounds = CGRect(x: 0, y: 0, width: 42, height: 42)
     mark.position = CGPoint(x: 21, y: 21)
     tile.frame = mark.bounds
-    tile.shadowOpacity = 1
-    tile.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.12).cgColor
+    tile.shadowOpacity = dark ? 0.3 : 0.12
+    tile.shadowColor = NSColor.shadowBlack.cgColor
     tile.shadowRadius = 42 / 24 + 0.6
     tile.shadowOffset = CGSize(width: 0, height: -(42 / 40 + 0.3))
     edge.frame = mark.bounds
     edge.path = Shapes.continuous(CGRect(x: 0.25, y: 0.25, width: 41.5, height: 41.5), radius: 42 * 0.225)
-    edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     let font = label.font ?? DewFont.display(25, weight: .semibold)  // text-size: the Dew lockup (a logo)
     // The baseline where the capitals' middle meets the tile's.
     let baseline = 21 + font.capHeight / 2
@@ -1152,7 +1152,7 @@ final class SignInLogo: NSView {
 
   private func applyIntro() {
     let dark = ColorMath.isDark(effectiveAppearance)
-    let text = NSColor.labelColor.cgColor(in: effectiveAppearance)
+    let text = NSColor.textPrimary.cgColor(in: effectiveAppearance)
     let timing = IntroTiming.current
     let t = reveal.frame.writeTime
     CATransaction.begin()
@@ -1229,7 +1229,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
     wantsLayer = true
     let font = DewFont.display(size, weight: .bold)  // text-size: welcome's hero (50), fixed
     // The lines keep the font's own height, with no extra spacing.
-    label.attributedStringValue = NSAttributedString(string: words.joined(separator: "\n"), attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+    label.attributedStringValue = NSAttributedString(string: words.joined(separator: "\n"), attributes: [.font: font, .foregroundColor: NSColor.textPrimary])
     label.maximumNumberOfLines = 2
     label.isHidden = true
     addSubview(label)
@@ -1303,7 +1303,7 @@ final class SignInWelcomeTitle: NSView, ListRow {
     guard strokeRest.count == strokes.count, lines[0].letters.count == words[0].count else { return }
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let text = NSColor.labelColor.cgColor(in: appearance)
+    let text = NSColor.textPrimary.cgColor(in: appearance)
     let timing = IntroTiming.current
     let complete = reveal.isComplete
     let t = reveal.frame.writeTime
@@ -1411,20 +1411,22 @@ final class SignInButton: NSView, ListRow {
     let ink: NSColor
     switch kind {
     case .apple:
+      // color: Apple's sign-in button, its brand's black and white
       fill = dark ? .white : .black
+      // color: Apple's sign-in button's words, its brand's white or black
       ink = dark ? .black : .white
     case .primary:
       fill = SignInCard.accent
       ink = SignInCard.onAccent
     default:
-      fill = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.75)
-      ink = .labelColor
+      fill = .background2Glass
+      ink = .textPrimary
     }
     layer?.backgroundColor = fill.cgColor(in: appearance)
     edge.isHidden = kind == .apple || kind == .primary
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     label.textColor = ink
     let ls = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
@@ -1481,7 +1483,7 @@ final class SignInButton: NSView, ListRow {
   }
 }
 
-/// A field (`SignInFieldRow`'s): plain, 14 pt, 12 × 10 pt in, on primary at 5 % (8 % dark) with an 8 % edge, r9.
+/// A field (`SignInFieldRow`'s): plain, 14 pt, 12 × 10 pt in, on Background 2 with a `line` edge, r9.
 @MainActor
 final class SignInField: NSView {
   /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only brings
@@ -1531,11 +1533,10 @@ final class SignInField: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
-    layer?.backgroundColor = NSColor.labelColor.opacity(dark ? 0.08 : 0.05).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     let fh = field.intrinsicContentSize.height
     field.frame = CGRect(x: 12 - 2, y: (bounds.height - fh) / 2, width: bounds.width - 24 + 4, height: fh)
   }
@@ -1652,13 +1653,13 @@ final class SignInOrDivider: NSView, ListRow {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: 0, width: ls.width, height: ls.height)
     let lw = (bounds.width - (ls.width - 4) - 16) / 2
     for (k, line) in [left, right].enumerated() {
       line.frame = CGRect(x: k == 0 ? 0 : bounds.width - lw, y: bounds.height / 2, width: lw, height: 1)
-      line.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+      line.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
   }
 }
@@ -1721,7 +1722,7 @@ final class SignInLink: NSView, ListRow {
     super.init(frame: .zero)
     label.attributedStringValue = NSAttributedString(string: title, attributes: [.font: DewType.font(size),
                                                                                  .underlineStyle: NSUnderlineStyle.single.rawValue,
-                                                                                 .foregroundColor: NSColor.secondaryLabelColor])
+                                                                                 .foregroundColor: NSColor.textSecondary])
     addSubview(label)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
@@ -1835,7 +1836,7 @@ final class SignInLinks: NSView, ListRow {
   }
 }
 
-/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, gray at 80 %; the policy in the default browser, or
+/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, text tertiary; the policy in the default browser, or
 /// `open`: the modal in the app opens it in a page).
 @MainActor
 final class SignInFooter: NSView {
@@ -1880,7 +1881,7 @@ final class SignInFooter: NSView {
 
   override func layout() {
     super.layout()
-    let color = NSColor.secondaryLabelColor.opacity(0.8)
+    let color = NSColor.textTertiary
     label.textColor = color
     link.textColor = color
     let ls = label.intrinsicContentSize
@@ -1897,7 +1898,7 @@ final class SignInFooter: NSView {
 }
 
 extension SignInCard {
-  /// `WelcomeAppleWebView` in `RoundedRectangle(cornerRadius: 12)`, with a 1 pt primary 8 % `strokeBorder` over it.
+  /// `WelcomeAppleWebView` in `RoundedRectangle(cornerRadius: 12)`, with a 1 pt `line` `strokeBorder` over it.
   final class ApplePage: NSView {
     let webView: NSView
     private let line = CAShapeLayer()
@@ -1928,7 +1929,7 @@ extension SignInCard {
       line.zPosition = 1
       line.frame = bounds
       line.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 11.5)
-      line.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: effectiveAppearance)
+      line.strokeColor = NSColor.line.cgColor(in: effectiveAppearance)
     }
 
     override func viewDidChangeEffectiveAppearance() {

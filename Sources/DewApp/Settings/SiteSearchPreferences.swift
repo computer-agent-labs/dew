@@ -273,7 +273,7 @@ final class SiteSearchPreferences: NSView {
       builtInScroll.documentView = builtInColumn
       builtInColumn.wantsLayer = true
       // `settingsBottomFade()`: the last 24 pt fade to clear.
-      fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+      fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]  // color: a mask's coverage
       builtInScroll.wantsLayer = true
       builtInScroll.layer?.mask = fade
       ViewAnchors.tag(builtInScroll, "preferences.siteSearch.list")
@@ -333,10 +333,10 @@ final class SiteSearchPreferences: NSView {
       while lines.count > count { lines.removeLast().removeFromSuperlayer() }
     }
 
-    /// `SettingsHairline`: primary 7 %, from the rows' text edge (14 pt) to the card's right edge.
+    /// `SettingsHairline`: `line`, from the rows' text edge (14 pt) to the card's right edge.
     private static func hairline(_ line: CALayer, y: CGFloat, width: CGFloat, appearance: NSAppearance) {
       line.frame = CGRect(x: 14, y: y, width: max(0, width - 14), height: 1)
-      line.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      line.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
 
     override func layout() {
@@ -429,7 +429,7 @@ final class SiteSearchPreferences: NSView {
       builtInColumn.frame = CGRect(x: 0, y: 0, width: width, height: max(scrollHeight, gy))
     }
 
-    /// `settingsCard()`: primary 4.5 % with a primary 8 % edge, r10 (continuous), its content clipped to it.
+    /// `settingsCard()`: Background 2 with a `line` edge, r10 (continuous), its content clipped to it.
     final class Card: NSView {
       private let edge = StillShapeLayer()
 
@@ -458,10 +458,10 @@ final class SiteSearchPreferences: NSView {
       override func layout() {
         super.layout()
         let appearance = effectiveAppearance
-        layer?.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+        layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
         edge.frame = bounds
         edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-        edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+        edge.strokeColor = NSColor.line.cgColor(in: appearance)
       }
     }
   }
@@ -611,8 +611,8 @@ final class SiteSearchPreferences: NSView {
     }
   }
 
-  /// A row's button (`SettingsButton`, `.simple(.secondary, slim: true)`): its title in 13 pt, the secondary color at
-  /// 30 %, 20 % hovered; disabled at half opacity with no hover fill and no press. "Add" and "Turn all on".
+  /// A row's button (`SettingsButton`, `.simple(.secondary, slim: true)`): its title in 13 pt, on Background 2,
+  /// 3 hovered; disabled at half opacity with no hover fill and no press. "Add" and "Turn all on".
   final class RowButton: StandardButton {
     private let label = Label(labelWithString: "")
 
@@ -621,8 +621,8 @@ final class SiteSearchPreferences: NSView {
       button.label.font = Settings.titleFont
       button.label.stringValue = title
       button.content.addSubview(button.label)
-      button.color = NSColor.secondaryLabelColor.opacity(0.3)
-      button.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      button.color = NSColor.background2Glass
+      button.hoveredColor = NSColor.background3Glass
       button.setAccessibilityLabel(title)
       button.setAccessibilityIdentifier(id)
       ViewAnchors.tag(button, id)
@@ -634,7 +634,7 @@ final class SiteSearchPreferences: NSView {
       alphaValue = enabled ? 1 : 0.5
       scaleAmount = enabled ? 0.97 : nil
       animatesHover = enabled
-      hoveredColor = NSColor.secondaryLabelColor.opacity(enabled ? 0.2 : 0.3)
+      hoveredColor = enabled ? NSColor.background3Glass : NSColor.background2Glass
       setAccessibilityEnabled(enabled)
       isEnabled = enabled
     }
@@ -762,7 +762,7 @@ final class SiteSearchPreferences: NSView {
     private(set) var replaced = false
     private(set) var off = false
     /// The page's accent, for the switch (set before the row is first laid out, and again when it changes).
-    var accent: NSColor = .controlAccentColor {
+    var accent: NSColor = .accentMain {
       didSet { if accent != oldValue { SettingsSwitch.tint(accent, toggle) } }
     }
 
@@ -850,13 +850,13 @@ final class SiteSearchPreferences: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let inner = bounds.insetBy(dx: 14, dy: 10)
-      let ink = replaced || off ? Settings.secondaryText : NSColor.labelColor
-      // The chip: 12 pt monospaced medium, 8 pt each side, 24 pt high, primary 7 % (r6), at the column's leading edge.
+      let ink = replaced || off ? Settings.secondaryText : NSColor.textPrimary
+      // The chip: 12 pt monospaced medium, 8 pt each side, 24 pt high, Background 2 (r6), at the column's leading edge.
       let c = chipLabel.intrinsicContentSize
       let chipRect = CGRect(x: inner.minX, y: (bounds.height - 24) / 2, width: Self.chipWidth(chipLabel), height: 24)
       chipFrame = chipRect
       Shapes.fill(chip, chipRect, radius: 6)
-      chip.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      chip.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
       chipLabel.textColor = ink
       chipLabel.frame = CGRect(x: chipRect.minX + 8 - 2, y: chipRect.midY - c.height / 2, width: c.width, height: c.height)
       // The switch, centered on the row.
@@ -878,8 +878,8 @@ final class SiteSearchPreferences: NSView {
     }
   }
 
-  /// A keyword row's field (`SiteSearchField`): plain 13 pt, 8 pt in, 24 pt high, on primary 7 % (r6); its example text
-  /// dim (primary 30 %) while it's empty. `commit` runs on ↩, and when it loses the keys too unless `commitsOnBlur` is off.
+  /// A keyword row's field (`SiteSearchField`): plain 13 pt, 8 pt in, 24 pt high, on Background 2 (r6); its example text
+  /// dim (text tertiary) while it's empty. `commit` runs on ↩, and when it loses the keys too unless `commitsOnBlur` is off.
   final class Field: NSView, NSTextFieldDelegate {
     private let field: NSTextField
     private let placeholder = Label(labelWithString: "")
@@ -1028,8 +1028,8 @@ final class SiteSearchPreferences: NSView {
       super.layout()
       let appearance = effectiveAppearance
       Shapes.fill(plate, bounds, radius: 6)
-      plate.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-      placeholder.textColor = NSColor.labelColor.opacity(0.3)
+      plate.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      placeholder.textColor = NSColor.textTertiary
       let p = placeholder.intrinsicContentSize
       placeholder.frame = CGRect(x: 8 - 2, y: (bounds.height - p.height) / 2, width: max(0, min(p.width, bounds.width - 16 + 4)), height: p.height)
       let f = ceil(field.intrinsicContentSize.height)
@@ -1081,7 +1081,7 @@ final class SiteSearchPreferences: NSView {
 
     private var signSize: CGSize {
       guard isProblem else { return .zero }
-      return SymbolImages.image("exclamationmark.triangle.fill", pointSize: 11, color: .alert, appearance: effectiveAppearance, scale: 2)?.size ?? .zero
+      return SymbolImages.image("exclamationmark.triangle.fill", pointSize: 11, color: .failureMark, appearance: effectiveAppearance, scale: 2)?.size ?? .zero
     }
 
     func height(width: CGFloat) -> CGFloat {
@@ -1095,13 +1095,13 @@ final class SiteSearchPreferences: NSView {
       let appearance = effectiveAppearance
       var x: CGFloat = 0
       sign.isHidden = !isProblem
-      if isProblem, let g = SymbolImages.image("exclamationmark.triangle.fill", pointSize: 11, color: .alert, appearance: appearance,
+      if isProblem, let g = SymbolImages.image("exclamationmark.triangle.fill", pointSize: 11, color: .failureMark, appearance: appearance,
                                               scale: window?.backingScaleFactor ?? 2) {
         g.apply(to: sign)
         sign.frame = CGRect(x: 0, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         x = g.size.width + 4
       }
-      text.textColor = isProblem ? .labelColor : Settings.secondaryText
+      text.textColor = isProblem ? .textPrimary : Settings.secondaryText
       let th = ceil(text.sizeThatFits(NSSize(width: bounds.width - x + 4, height: .greatestFiniteMagnitude)).height)
       text.frame = CGRect(x: x - 2, y: (bounds.height - th) / 2, width: bounds.width - x + 4, height: th)
     }
@@ -1134,7 +1134,7 @@ final class PlainGlyph: NSView {
   override var isFlipped: Bool { true }
 
   private var rendered: SymbolImages.Rendered? {
-    SymbolImages.image(symbol, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    SymbolImages.image(symbol, pointSize: 13, color: .textSecondary, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
   override var fittingSize: NSSize { rendered?.size ?? .zero }

@@ -552,7 +552,7 @@ extension GuideCardPanel {
 }
 
 /// The box (`GuideMarkView`): the corner brackets (2.5 pt, round) in the model's color (Dew Agent's for guides, an agent's
-/// for its points, `UIPointPlayer`) on a fill of it (6 %, 18 % once the
+/// for its points, `UIPointPlayer`) on a fill of it (its faint tint, soft once the
 /// step is done), r = min(8, half the box's height), with a glow of the color at 35 % (4 pt) round both. The card points
 /// at it with its notch (`GuideCardGlass`); there's no arrow. Laid out top-down from the window's top left.
 @MainActor
@@ -568,7 +568,7 @@ final class GuideMarkView: NSView {
   /// What the paths (and their shadow paths) were last made for, so a layout that doesn't move the box keeps them.
   private var drawnBox: CGSize?
   /// The fill and brackets together, the glow round both: each part carries its own shadow with a `shadowPath` (the
-  /// fill's at the fill's opacity, so the glow through its 6 % stays as faint), not the group's, so Core Animation
+  /// fill's at the fill's opacity, so the glow through its tint stays as faint), not the group's, so Core Animation
   /// doesn't read the shapes' pixels back for it. The bracket's glow lies over the fill, but both are Dew Agent's color,
   /// so it looks the same.
   private let mark = StillLayer()
@@ -583,7 +583,7 @@ final class GuideMarkView: NSView {
       l.shadowRadius = 4
       l.shadowOffset = .zero
     }
-    brackets.shadowOpacity = 1
+    brackets.shadowOpacity = 0.35
     mark.addSublayer(fill)
     mark.addSublayer(brackets)
     layer?.addSublayer(mark)
@@ -618,8 +618,7 @@ final class GuideMarkView: NSView {
     let box = shown.box
     let radius = min(8, box.height / 2)
     let local = CGRect(origin: .zero, size: box.size)
-    let glow = shown.color.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
-    let fillOpacity: CGFloat = shown.done ? 0.18 : 0.06
+    let fillStep: TintStep = shown.done ? .soft : .faint
     mark.frame = box
     fill.frame = local
     brackets.frame = local
@@ -633,10 +632,10 @@ final class GuideMarkView: NSView {
       brackets.shadowPath = corners.copy(strokingWithWidth: brackets.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 10)
         .normalized()
     }
-    fill.fillColor = shown.color.withAlphaComponent(fillOpacity).cgColor(in: effectiveAppearance)
-    fill.shadowColor = glow
-    fill.shadowOpacity = Float(fillOpacity)
-    brackets.shadowColor = glow
+    fill.fillColor = shown.color.tint(fillStep).cgColor(in: effectiveAppearance)
+    fill.shadowColor = color
+    fill.shadowOpacity = Float(fillStep.rawValue * 0.35)
+    brackets.shadowColor = color
     brackets.strokeColor = color
   }
 }
@@ -699,11 +698,11 @@ final class GuideCardView: NSView {
     header.textColor = .dewAgent
     header.lineBreakMode = .byTruncatingTail
     header.maximumNumberOfLines = 1
-    note.textColor = .labelColor
+    note.textColor = .textPrimary
     DewType.track(doneLabel, 13, weight: .semibold)
-    doneLabel.textColor = .labelColor
+    doneLabel.textColor = .textPrimary
     step.font = DewType.font(11, design: .monospacedDigit)  // its runs are set by `apply`, again at each Text size
-    step.textColor = .secondaryLabelColor
+    step.textColor = .textSecondary
     check.zPosition = 6
     layer?.addSublayer(check)
     let actions: [(NSButton, @MainActor () -> Void)] = [(nextButton, { [weak model] in model?.next() }), (endButton, { [weak model] in model?.end() })]
@@ -719,8 +718,8 @@ final class GuideCardView: NSView {
     // "End" and a gray "  esc" (its own runs: made again at each Text size, never tracked).
     let endTitle: @MainActor () -> NSAttributedString = {
       let small = DewType.font(NSFont.systemFontSize(for: .small))
-      let end = NSMutableAttributedString(string: "End", attributes: [.font: small, .foregroundColor: NSColor.labelColor])
-      end.append(NSAttributedString(string: "  esc", attributes: [.font: small, .foregroundColor: NSColor.secondaryLabelColor]))
+      let end = NSMutableAttributedString(string: "End", attributes: [.font: small, .foregroundColor: NSColor.textPrimary])
+      end.append(NSAttributedString(string: "  esc", attributes: [.font: small, .foregroundColor: NSColor.textSecondary]))
       return end
     }
     endButton.attributedTitle = endTitle()
@@ -772,12 +771,12 @@ final class GuideCardView: NSView {
       .font: DewType.font(11, weight: .semibold), .foregroundColor: NSColor.dewAgent]))
     let words = shown.finished ? shown.note : (shown.missing ? (shown.missingNote ?? "Can't find that here. Next goes on without it.") : shown.note)
     note.setIfChanged(NSAttributedString(string: words, attributes: [
-      .font: DewType.font(13, weight: shown.finished ? .regular : .semibold), .foregroundColor: NSColor.labelColor]))
+      .font: DewType.font(13, weight: shown.finished ? .regular : .semibold), .foregroundColor: NSColor.textPrimary]))
     note.isHidden = shown.finished && shown.note.isEmpty
     doneLabel.isHidden = !shown.finished
     for view in [step, nextButton, endButton] as [NSView] { view.isHidden = shown.finished }
     step.setIfChanged(NSAttributedString(string: shown.total > 1 ? "Step \(shown.index + 1) of \(shown.total)" : "", attributes: [
-      .font: DewType.font(11, design: .monospacedDigit), .foregroundColor: NSColor.secondaryLabelColor]))
+      .font: DewType.font(11, design: .monospacedDigit), .foregroundColor: NSColor.textSecondary]))
     let nextTitle = shown.index + 1 < shown.total ? "Next" : "Done"
     if nextButton.title != nextTitle { nextButton.title = nextTitle }
     glass.notch = shown.notchEdge.map { ($0, shown.notchOffset) }
@@ -1044,8 +1043,8 @@ final class GuideCardGlass: NSView {
     glass.cornerRadius = Metrics.tabRowCornerRadius
     fill.fillColor = background.copy(alpha: background.alpha * Palette.glassFillOpacity(dark: dark))
     // `AgentPointGlass.tint` (a selected page row's tint).
-    tint.fillColor = color.withAlphaComponent(0.25).cgColor(in: appearance)
-    edge.strokeColor = color.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)
+    tint.fillColor = color.tint(.medium).cgColor(in: appearance)
+    edge.strokeColor = (dark ? color : color.tint(.strong)).cgColor(in: appearance)
     outerShadow.shadowOpacity = dark ? 0.45 : 0.14
   }
 }

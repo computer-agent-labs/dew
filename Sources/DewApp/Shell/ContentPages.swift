@@ -326,7 +326,7 @@ final class ErrorPage: NSView {
       guard let run = app.localProjects.serverRun(for: url) else { break }
       let status = Label(labelWithString: DevServerLook.status(run, starting: true))
       DewType.track(status, 12)
-      status.textColor = .secondaryLabelColor
+      status.textColor = .textSecondary
       status.alignment = .center
       status.setAccessibilityIdentifier("content.errorPage.serverStatus")
       column.addSubview(status)
@@ -501,8 +501,8 @@ final class ErrorPage: NSView {
     emoji.stringValue = content.icon
     title.stringValue = content.title
     text.stringValue = content.text
-    title.textColor = .labelColor
-    text.textColor = .secondaryLabelColor
+    title.textColor = .textPrimary
+    text.textColor = .textSecondary
     let emojiFont = NSFont.systemFont(ofSize: DewType.icon(compact ? 30 : 50), weight: .bold)  // text-size: the page's icon
     if emoji.font != emojiFont { emoji.font = emojiFont }
     let titleFont = DewType.font(compact ? 18 : 28, weight: .bold)
@@ -835,6 +835,7 @@ final class IncognitoNewPage: NSView {
     // The hat at 194 pt: `SymbolImages`' bitmap at its own size (made once, not in every layout), centered on whole pixels.
     // With the New Page's own search, centered between the field's card (`NewPageSearchLook.Spec`, as the host lays it
     // at rest) and the line, so the field never meets it.
+    // color: the incognito mark's watermark, art drawn at 7 %
     if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 194, color: InkGlass.text.withAlphaComponent(0.07),
                                       appearance: effectiveAppearance, scale: scale) {
       drawn.apply(to: hat)

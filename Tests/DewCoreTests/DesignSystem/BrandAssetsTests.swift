@@ -13,28 +13,34 @@ final class BrandAssetsTests: XCTestCase {
     assertHex(NSColor.staticBackground.rgba(for: Appearances.light), "FFFCFA", tolerance: 0)
     assertHex(NSColor.staticBackground.rgba(for: Appearances.dark), "15171E", tolerance: 0)
     assertHex(NSColor.alert.rgba(for: Appearances.light), "EA1942", tolerance: 1)
-    assertHex(NSColor.brandOrange.rgba(for: Appearances.dark), "F79C6D", tolerance: 0)
+    // Warning is the role palette's sunrise (#F4810C / #FAA72D); its words read at 4.5:1 on every light level, sunrise itself on
+    // the dark ones (design rule C17).
+    assertHex(NSColor.warning.rgba(for: Appearances.light), "F4810C", tolerance: 0)
+    assertHex(NSColor.warningInk.rgba(for: Appearances.dark), "FAA72D", tolerance: 0)
+    for background in ColorLevels(base: ColorLevels.lightZero).backgrounds {
+      XCTAssertGreaterThanOrEqual(NSColor.warningInk.srgbRGBA(for: Appearances.light).contrastRatio(with: background), Contrast.text)
+    }
   }
 
   func testDisplayP3BrandColorsKeepP3Components() {
     // Theme maths reads the raw P3 components (old getRed behavior)...
     assertHex(Swatch.mandarin.rgba(for: Appearances.light), "F75C00", tolerance: 0)
-    assertHex(Swatch.mandarin.rgba(for: Appearances.dark), "FF9957", tolerance: 0)
+    assertHex(Swatch.mandarin.rgba(for: Appearances.dark), "FF7133", tolerance: 0)
     // ...while the engine-facing conversion maps them into sRGB (mandarin is out of gamut).
     let srgb = Swatch.mandarin.srgbRGBA(for: Appearances.light)
     XCTAssertLessThan(srgb.g, 0.34) // P3 green 0.361 is about 0.30 in sRGB
     // The accent is the brand's mandarin, and its marks read at 3:1 on the light glass; so do raspberry's and fig's
     // (design rule C10: icons and state marks 3:1).
     assertHex(NSColor.accentMain.rgba(for: Appearances.light), "F75C00", tolerance: 0)
-    assertHex(NSColor.accentMain.rgba(for: Appearances.dark), "FF9957", tolerance: 0)
+    assertHex(NSColor.accentMain.rgba(for: Appearances.dark), "FF7133", tolerance: 0)
     for (name, color) in [("mandarin", NSColor.accentMain), ("raspberry", Swatch.raspberry), ("fig", Swatch.fig)] {
       XCTAssertGreaterThanOrEqual(color.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass), 3,
                                   "\(name) readable on the light glass")
     }
     assertHex(Swatch.raspberry.rgba(for: Appearances.light), "FF405C", tolerance: 0)
-    assertHex(Swatch.raspberry.rgba(for: Appearances.dark), "FF6E90", tolerance: 0)
+    assertHex(Swatch.raspberry.rgba(for: Appearances.dark), "FF6673", tolerance: 0)
     assertHex(Swatch.fig.rgba(for: Appearances.light), "9C6BFF", tolerance: 0)
-    assertHex(Swatch.fig.rgba(for: Appearances.dark), "B78BFF", tolerance: 0)
+    assertHex(Swatch.fig.rgba(for: Appearances.dark), "A67FFF", tolerance: 0)
     // The brand's mandarin re-hued to 273.2 (raw P3 components).
     let alt = Swatch.mandarin.withHue(273.2)
     XCTAssertEqual(alt.rgba(for: Appearances.light).hsluv.hue, 273.2, accuracy: 0.05)
@@ -45,7 +51,7 @@ final class BrandAssetsTests: XCTestCase {
     // `nsColor(dark:)`: one appearance's value, the same whatever the view's appearance (the sign-in spark, incognito's tag).
     let lightMandarin = BrandColor.mandarin.nsColor(dark: false)
     assertHex(lightMandarin.rgba(for: Appearances.dark), "F75C00", tolerance: 0)
-    assertHex(BrandColor.fig.nsColor(dark: true).rgba(for: Appearances.light), "B78BFF", tolerance: 1)
+    assertHex(BrandColor.fig.nsColor(dark: true).rgba(for: Appearances.light), "A67FFF", tolerance: 1)
   }
 
   func testCustomSymbolsAndImagesLoad() {

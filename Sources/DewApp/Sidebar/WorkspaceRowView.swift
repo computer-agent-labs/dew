@@ -78,7 +78,8 @@ final class WorkspaceRowView: NSView {
   private var shownVisibleSlots: Range<Int>?
 
   struct Colors: Equatable {
-    var surface: NSColor = .windowBackgroundColor
+    var surface: NSColor = .background1
+    // color: the glass highlight's white, faded by its recipe
     var highlight: NSColor = .white
     var dark = false
     /// On a glass frame: how much of `surface` fills the frame's glass (`Palette.frameGlassFillOpacity`); nil on a solid one.
@@ -86,6 +87,7 @@ final class WorkspaceRowView: NSView {
 
     /// `WorkspaceRowPlacement`'s colors: the sidebar's (the frame color).
     @MainActor static func current(_ app: AppState, dark: Bool) -> Colors {
+      // color: the glass highlight's white, faded by its recipe
       Colors(surface: panelTint(app.palette.background, dark: dark), highlight: .white, dark: dark,
              glassOpacity: app.palette.glassFrame ? app.palette.frameGlassFillOpacity(dark: dark) : nil)
     }
@@ -269,6 +271,7 @@ final class WorkspaceRowView: NSView {
           let b = base.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, t.count >= 3, b.count >= 3
     else { return nil }
     let a = CGFloat(min(1, max(0, alpha)))
+    // color: the resting glass's fill composited over the flat gray, computed
     return CGColor(srgbRed: t[0] * a + b[0] * (1 - a), green: t[1] * a + b[1] * (1 - a), blue: t[2] * a + b[2] * (1 - a), alpha: 1)
   }
 
@@ -405,7 +408,7 @@ final class WorkspaceRowView: NSView {
     let clip = scroll.contentView.bounds
     let above = clip.minY > 0.5
     let below = clip.minY < maxScroll - 0.5
-    let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
+    let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor  // color: a mask's coverage
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     if above || below {
@@ -1003,6 +1006,7 @@ final class WorkspaceRowView: NSView {
         // `fill.opacity(glassOpacity)`: the color at that alpha on one layer, not an opaque color under a view's
         // alpha (measured 19 Nov: under a view's alpha the dark row read (36,38,45) for the reference's (37,38,45),
         // the two composites rounding apart).
+        // color: the frame glass's fill (frameGlassFillOpacity)
         glassFill.layer?.backgroundColor = color.opacity(glassOpacity).cgColor(in: appearance)
         glassFill.alphaValue = 1
         fill.isHidden = true

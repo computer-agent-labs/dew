@@ -61,7 +61,7 @@ final class ScreenSharePickerView: NSView {
     self.width = width
     choice = picker.initialChoice
     section = picker.pages.isEmpty || picker.isThisPageOnly ? nil : ScreenSharePickerView.label(ScreenSharePicker.pagesSection, size: 12,
-                                                                                                weight: .semibold, color: .secondaryLabelColor)
+                                                                                                weight: .semibold, color: .textSecondary)
     pictureFavicon = Favicon(app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -106,12 +106,12 @@ final class ScreenSharePickerView: NSView {
     addSubview(pictureView)
     addSubview(pictureFavicon)
     DewType.track(host, 12)
-    host.textColor = .secondaryLabelColor
+    host.textColor = .textSecondary
     host.isSelectable = false
     host.maximumNumberOfLines = 1
     addSubview(host)
     DewType.track(nextText, 13)
-    nextText.textColor = .secondaryLabelColor
+    nextText.textColor = .textSecondary
     nextText.alignment = .center
     nextText.isSelectable = false
     addSubview(nextIcon)
@@ -196,7 +196,7 @@ final class ScreenSharePickerView: NSView {
       soundSwitch.setAccessibilityLabel(ScreenSharePicker.soundLabel(for: choice.kind))
     }
     soundLabel.stringValue = offers ? choice.map { ScreenSharePicker.soundLabel(for: $0.kind) } ?? "" : note ?? ""
-    soundLabel.textColor = offers ? .labelColor : .secondaryLabelColor
+    soundLabel.textColor = offers ? .textPrimary : .textSecondary
     soundLabel.isHidden = !offers && note == nil
     soundIcon.image = Self.symbol(ScreenSharePicker.soundIcon(on: offers ? soundOn : true), size: 13)
     soundIcon.isHidden = soundLabel.isHidden
@@ -251,7 +251,7 @@ final class ScreenSharePickerView: NSView {
 
   override func layout() {
     super.layout()
-    let wellColor = NSColor.labelColor.opacity(0.035).cgColor(in: effectiveAppearance)
+    let wellColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
     listWell.backgroundColor = wellColor
     previewWell.backgroundColor = wellColor
     let bodyHeight = picker.isThisPageOnly ? Self.thisPagePictureHeight + 6 + 16 : Self.bodyHeight
@@ -319,7 +319,7 @@ final class ScreenSharePickerView: NSView {
     }
     let systemTop = Self.bodyHeight - 6 - CGFloat(systemRows.count) * pitch + 2
     divider.isHidden = pageRows.isEmpty || systemRows.isEmpty
-    divider.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
     divider.frame = CGRect(x: 14, y: systemTop - 5, width: inner - 16, height: 1)
     let listHeight = pageRows.isEmpty ? 0 : (systemRows.isEmpty ? Self.bodyHeight : systemTop - 9)
     list.frame = CGRect(x: 0, y: 0, width: listWidth, height: listHeight)
@@ -348,7 +348,7 @@ final class ScreenSharePickerView: NSView {
 
   private static func symbol(_ name: String, size: CGFloat) -> NSImage? {
     NSImage(systemSymbolName: name, accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: size, weight: .regular).applying(.init(hierarchicalColor: .secondaryLabelColor)))
+      .withSymbolConfiguration(.init(pointSize: size, weight: .regular).applying(.init(hierarchicalColor: .textSecondary)))
   }
 
   private static func symbolView(_ name: String, size: CGFloat) -> NSView {
@@ -458,8 +458,8 @@ final class ScreenSharePickerView: NSView {
       setAccessibilitySelected(chosen)
       let appearance = effectiveAppearance
       let palette = app.palette
-      let tint: NSColor = chosen ? palette.neutralSelection?.page ?? palette.accent.opacity(0.25)
-        : hovered ? (palette.neutralSelection != nil ? palette.frameHighlight : palette.accent.opacity(0.25 * 2 / 3)) : .clear
+      let tint: NSColor = chosen ? palette.neutralSelection?.page ?? palette.accent.tint(.medium)
+        : hovered ? (palette.neutralSelection != nil ? palette.frameHighlight : palette.accent.tint(.soft)) : .clear
       fill.backgroundColor = tint.cgColor(in: appearance)
       fill.frame = bounds
       let scale = window?.backingScaleFactor ?? 2

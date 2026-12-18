@@ -94,7 +94,7 @@ final class SidebarNSTextField: NSTextField {
       editor.drawsBackground = false
       editor.backgroundColor = .clear
       editor.insertionPointColor = accent
-      editor.selectedTextAttributes[.backgroundColor] = accent.withAlphaComponent(0.3)
+      editor.selectedTextAttributes[.backgroundColor] = accent.tint(.medium)
     }
   }
 

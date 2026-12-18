@@ -338,6 +338,7 @@ enum PageCards {
     // The color the page's view shows where the page hasn't drawn: Chromium's host view's (the canvas the page last
     // reported), WebKit's under-page background.
     let fill = browser.pageEngine == .webkit ? browser.state.pageBackgroundColor?.nsColor.cgColor : browser.view.layer?.backgroundColor
+    // color: the page's white where it hasn't drawn
     container.keepPageSize(of: browser.view, fill: holds ? fill ?? NSColor.white.cgColor : nil)
   }
 
@@ -845,7 +846,7 @@ final class PageCardsRoot: NSView {
       backdrop.showTone(effectiveAppearance, hole: .zero)
     case .miniWindow:
       backdrop.showTone(nil, hole: .zero)
-      backdrop.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+      backdrop.layer?.backgroundColor = NSColor.scrim.cgColor
     }
     guard let card else { return }
     if let popups = card as? PopupStack, case .popup(let handle, let sourceID)? = shown {

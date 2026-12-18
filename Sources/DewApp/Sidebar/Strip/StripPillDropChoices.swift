@@ -120,7 +120,8 @@ final class StripPillDropChoices: NSView {
     super.layout()
     guard let offer else { return }
     // Each drop choice has its own key face (2026-12-07).
-    let quiet = background.blended(withFraction: 0.08, of: NSColor.labelColor) ?? background
+    // A quiet choice is a key at rest on the strip: its background's Background 2 (design rule C18).
+    let quiet = ThemeLevels.of(background).background2
     for view in [folder, subpage] {
       let box = offer.frame(for: view.choice)
       view.isHidden = box == nil
@@ -160,7 +161,7 @@ final class StripPillDropChoices: NSView {
       self.compact = compact
       face.fill = fill
       face.neutral = !lit
-      label.textColor = NSColor.labelColor.readable(on: fill)
+      label.textColor = NSColor.textPrimary.readable(on: fill)
       needsLayout = true
     }
 
@@ -184,11 +185,11 @@ final class StripPillDropChoices: NSView {
         // The symbol's ink on the middle of the label's capitals (design rule S6: "Folder", "Subpage"): its box goes as far
         // off that line as its ink sits off the box's middle.
         let capitals = label.frame.minY + label.firstBaselineOffsetFromTop - (label.font?.capHeight ?? 0) / 2
-        let ink = SymbolImages.image(symbolName, pointSize: iconSize, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
+        let ink = SymbolImages.image(symbolName, pointSize: iconSize, weight: .medium, color: .textPrimary, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2).map { WorkspaceRowTitle.inkMiddle($0) - $0.size.height / 2 } ?? 0
         iconBox = CGRect(x: left, y: capitals - ink - iconSize / 2, width: iconSize, height: iconSize)
       }
-      StripPillSymbols.show(symbolName, size: iconSize, weight: .medium, color: label.textColor ?? .labelColor,
+      StripPillSymbols.show(symbolName, size: iconSize, weight: .medium, color: label.textColor ?? .textPrimary,
                             in: iconBox, layer: symbol, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
     }
   }

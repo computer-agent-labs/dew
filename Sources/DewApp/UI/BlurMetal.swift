@@ -215,7 +215,7 @@ enum BlurMetal {
                                       bitmapInfo: info) else { return }
             ctx.translateBy(x: 0, y: CGFloat(lh))
             ctx.scaleBy(x: k, y: -k)
-            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
             ctx.addPath(continuous ? Shapes.continuous(shape, radius: cornerRadius) : Shapes.circular(shape, radius: cornerRadius))
             ctx.fillPath()
           }
@@ -324,7 +324,7 @@ enum BlurMetal {
                                   bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return }
         ctx.translateBy(x: 0, y: CGFloat(hh))
         ctx.scaleBy(x: k * CGFloat(n), y: -k * CGFloat(n))
-        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         ctx.addPath(continuous ? Shapes.continuous(shape, radius: cornerRadius) : Shapes.circular(shape, radius: cornerRadius))
         ctx.fillPath()
       }

@@ -121,7 +121,8 @@ final class WorkspaceColumn: NSView {
       if dragging != nil {
         // A drag's place keeps the accent under Magic's plain glass, as a drop target does (the tile's `dropTile`).
         let palette = app.palette
-        placeholderTileColor = (palette.plainGlassSelection ? nil : palette.neutralSelection?.tile) ?? palette.accentTileSelection
+        placeholderTileColor = palette.plainGlassSelection || palette.neutralSelection == nil
+          ? palette.accentComplement.tint(.faint) : palette.levels.background2Glass
       }
     }
   }
@@ -691,7 +692,7 @@ final class WorkspaceColumn: NSView {
       dot.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
       dot.cornerRadius = 4
       dot.shadowRadius = 2
-      dot.shadowOpacity = 1
+      dot.shadowOpacity = 0.35
       layer?.addSublayer(dot)
       dot.shadowOffset = Shadow.offset(down: 1, dx: -1, for: dot)
       hand.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull()]
@@ -738,7 +739,7 @@ final class WorkspaceColumn: NSView {
       let hoverSettled = hoverIntent.isActive && hovered
       let color = isPlaceholder ? (placeholderColor ?? shown.dropTile) : (selected ? shown.tile : dropTarget ? shown.dropTile : shown.frameHighlight)
       Shapes.fill(fill, bounds, radius: 10)
-      fill.backgroundColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
+      fill.backgroundColor = color.cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
       // An unread workspace's tile glows in the accent (50 %, r4).
       fill.shadowColor = shown.accent.cgColor(in: appearance)
@@ -763,7 +764,7 @@ final class WorkspaceColumn: NSView {
         hand.frame = CGRect(x: bounds.maxX + 4 - (badge.size.width - 3) - 1.5, y: -4 - 1.5, width: badge.size.width, height: badge.size.height)
       }
       dot.backgroundColor = shown.accent.cgColor(in: appearance)
-      dot.shadowColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
+      dot.shadowColor = NSColor.shadowBlack.cgColor
       // The icon (SidebarIconView: 18 pt medium, in a 24 pt box, glyphs at their
       // own size, wider than 38 pt fitted, images r5), centered on the tile.
       let grayed = shown.grayedOut
@@ -858,7 +859,7 @@ final class WorkspaceColumn: NSView {
       t = CATransform3DTranslate(t, -(pivot.x - bounds.midX), -(pivot.y - bounds.midY), 0)
       LayerMotion.replace(icon, "transform", to: NSValue(caTransform3D: t), animation: badgeMotion)
       guard let badge else { return }
-      let ink: NSColor = badgeHovered && !selected ? shown.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
+      let ink: NSColor = badgeHovered && !selected ? shown.accent : selected ? .textPrimary : .textTertiary
       let drawn: SymbolImages.Rendered?
       switch badge {
       case .incognito:
@@ -1140,17 +1141,8 @@ final class NewWorkspaceTile: NSView {
     Shapes.fill(chip, bounds, radius: 10)
     chip.backgroundColor = shown.colors.frameHighlight.cgColor(in: appearance)
     chip.opacity = showHover ? 1 : (shown.pulse ? 0.5 : 0)
-    // The secondary label's ink at its own alpha, times 0.5. A palette color's alpha is applied twice in a symbol's
-    // picture (the ＋ had half the ink it should), so the glyph is drawn opaque and the secondary label's
-    // alpha goes on the layer's opacity.
-    var inkAlpha: CGFloat = 1
-    var color: NSColor = shown.colors.accentComplement
-    if !shown.pulse {
-      var resolved = NSColor.secondaryLabelColor
-      appearance.performAsCurrentDrawingAppearance { resolved = NSColor.secondaryLabelColor.usingColorSpace(.extendedSRGB) ?? .secondaryLabelColor }
-      inkAlpha = resolved.alphaComponent
-      color = resolved.withAlphaComponent(1)
-    }
+    // The secondary text level, at half the layer's opacity at rest.
+    let color: NSColor = shown.pulse ? shown.colors.accentComplement : .textSecondary
     let scale = window?.backingScaleFactor ?? 2
     // `.title` small: 18 pt at medium scale (`SymbolImages`, drawn at the window's scale). AppKit's 22 pt small image
     // drawn through `layerContents` came out soft at 1x and 2x (before/after sweep, 2026-11-30).
@@ -1160,7 +1152,7 @@ final class NewWorkspaceTile: NSView {
       // On whole pixels (at a half pixel it was blurred over two), at the bitmap's own pixel size.
       let pixels = CGSize(width: (symbol.size.width * scale).rounded(.up) / scale, height: (symbol.size.height * scale).rounded(.up) / scale)
       glyph.frame = Pixel.centered(pixels, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
-      glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
+      glyph.opacity = showHover || shown.pulse ? 1 : 0.5
     }
   }
 

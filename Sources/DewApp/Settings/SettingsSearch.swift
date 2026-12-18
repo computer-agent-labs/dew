@@ -127,7 +127,7 @@ final class SettingsSearchPage: NSView {
 }
 
 /// One result (`SettingsSearchResultRow`): the tab's icon (13 pt), the label (13 pt, the typed parts bold), its place
-/// ("General › Look", 11 pt, primary 62 %) and on the right the setting's own switch or menu (changed right there, the
+/// ("General › Look", 11 pt, text tertiary) and on the right the setting's own switch or menu (changed right there, the
 /// results stay) or a chevron. A click elsewhere on the row jumps. Held: the page row's emboss on the accent at 14 %, r8.
 @MainActor
 final class SettingsSearchRow: NSView {
@@ -206,7 +206,7 @@ final class SettingsSearchRow: NSView {
 
   /// The label with each word's start that a typed word begins in bold (`SettingsSearch.matchedRanges`).
   static func label(_ text: String, query: String) -> NSAttributedString {
-    let out = NSMutableAttributedString(string: text, attributes: [.font: Settings.titleFont, .foregroundColor: NSColor.labelColor])
+    let out = NSMutableAttributedString(string: text, attributes: [.font: Settings.titleFont, .foregroundColor: NSColor.textPrimary])
     let bold = DewType.font(13, weight: .bold)
     for range in SettingsSearch.matchedRanges(in: text, for: query) {
       out.addAttribute(.font, value: bold, range: NSRange(range, in: text))
@@ -268,10 +268,10 @@ final class SettingsSearchRow: NSView {
     fill.isHidden = !held
     fill.frame = bounds
     fill.path = Shapes.continuous(bounds, radius: 8)
-    fill.fillColor = accent.opacity(0.14).cgColor(in: appearance)
+    fill.fillColor = accent.tint(.soft).cgColor(in: appearance)
     emboss.update(rect: bounds, cornerRadius: 8, dark: dark, isOn: held)
     var x: CGFloat = 10
-    let iconColor = held ? accent : NSColor.labelColor.opacity(0.55)
+    let iconColor = held ? accent : NSColor.textTertiary
     if let drawn = IconGlyph.draw(entry.tab.icon, .init(color: iconColor, fontSize: 13, weight: .medium, size: 18, height: 18), cache: nil,
                                       offline: true, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
@@ -289,7 +289,7 @@ final class SettingsSearchRow: NSView {
       let placed = CGRect(x: end - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
       LazyPopUp.place(control, alignment: placed)
       end = placed.minX - 8
-    } else if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: NSColor.labelColor.opacity(0.4),
+    } else if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .textTertiary,
                                             appearance: appearance, scale: scale) {
       image.apply(to: chevron)
       chevron.frame = CGRect(x: end - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width,

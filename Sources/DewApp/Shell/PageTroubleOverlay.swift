@@ -25,7 +25,7 @@ final class PageTroubleOverlay: NSView {
   /// only these.
   private var trouble: PageTrouble?
   private var troublePicture: CGImage?
-  private var background: NSColor = .windowBackgroundColor
+  private var background: NSColor = .background1
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab) {
@@ -270,8 +270,8 @@ final class PageTroubleCard: NSView {
   override func layout() {
     super.layout()
     glass.frame = bounds
-    title.textColor = .labelColor
-    text.textColor = .secondaryLabelColor
+    title.textColor = .textPrimary
+    text.textColor = .textSecondary
     var y: CGFloat = 20
     let th = ceil(title.sizeThatFits(NSSize(width: inner + 4, height: .greatestFiniteMagnitude)).height)
     title.frame = CGRect(x: 18 - 2, y: y, width: inner + 4, height: th)
@@ -306,7 +306,7 @@ final class CrashedPageFallback: NSView {
   private let back: StandardButton?
   private let backLabel = Label(labelWithString: "Go Back")
   /// The palette's background (its overlay's observation reads it): Go Back's chip.
-  var background: NSColor = .windowBackgroundColor { didSet { if background != oldValue { needsLayout = true } } }
+  var background: NSColor = .background1 { didSet { if background != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab, again: Bool, title: String, text: String, goBack: Bool) {
     self.app = app
@@ -368,11 +368,11 @@ final class CrashedPageFallback: NSView {
     let es = emoji.intrinsicContentSize
     emoji.frame = CGRect(x: (bounds.width - es.width) / 2, y: y + (55 - es.height) / 2, width: es.width, height: es.height)
     y += 55 + 25
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let th = ceil(title.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
     title.frame = CGRect(x: 10 - 2, y: y, width: w + 4, height: th)
     y += th + 10
-    text.textColor = .secondaryLabelColor
+    text.textColor = .textSecondary
     let xh = ceil(text.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
     text.frame = CGRect(x: 10 - 2, y: y, width: w + 4, height: xh)
     y += xh + 25 + 10
@@ -384,9 +384,12 @@ final class CrashedPageFallback: NSView {
     x += rs.width + 8
     if let back {
       back.frame = CGRect(x: x, y: y, width: bs.width, height: bs.height)
-      back.color = background.highlighted(.low)
-      back.hoveredColor = background.highlighted(.mild)
-      backLabel.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+      // The quiet key's colors (`ActionColors`): Background 2, 3 hovered, see-through, its words Text secondary (design
+      // rule C16).
+      let levels = ThemeLevels.of(background)
+      back.color = levels.background2Glass
+      back.hoveredColor = levels.background3Glass
+      backLabel.textColor = levels.textSecondary
       backLabel.frame = CGRect(x: 8 - 2, y: 8, width: bs.width - 16 + 4, height: bs.height - 16)
     }
   }

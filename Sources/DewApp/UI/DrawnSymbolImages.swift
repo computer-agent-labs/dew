@@ -40,6 +40,7 @@ extension SymbolImages {
       .scaledBy(x: k, y: -k)
       .translatedBy(x: -box.minX, y: -box.minY)
     guard let placed = outline.copy(using: &place),
+          // color: the caller's ink, in the bitmap's color space
           let fill = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.extendedSRGB)!,
                              components: [resolved.redComponent, resolved.greenComponent, resolved.blueComponent, resolved.alphaComponent]),
           let picture = Raster.draw(size: size, scale: scale, appearance: appearance, inks: [resolved], {

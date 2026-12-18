@@ -245,6 +245,7 @@ final class PageHoverCardBackground: NSView {
         fillView.frame = glassView.bounds
         // The opacity in the color.
         let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+        // color: the frame glass's fill (glassFillOpacity)
         fillView.layer?.backgroundColor = color.opacity(fillOpacity).cgColor(in: appearance)
         fillView.alphaValue = 1
       }
@@ -265,7 +266,7 @@ final class PageHoverCardBackground: NSView {
       fill.backgroundColor = color.cgColor(in: appearance)
       hairline.frame = bounds
       hairline.path = Shapes.continuous(card.insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
-      hairline.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      hairline.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
       if fill.superlayer == nil { layer?.insertSublayer(fill, at: 0) }
       if hairline.superlayer == nil { layer?.addSublayer(hairline) }
     }
@@ -307,7 +308,7 @@ final class PageHoverCardBody: NSView {
     layer?.addSublayer(stateIcon)
     layer?.addSublayer(profileIcon)
     DewType.track(title, 13)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     title.isSelectable = false
     title.maximumNumberOfLines = M.titleLines
     title.lineBreakMode = .byWordWrapping
@@ -318,7 +319,7 @@ final class PageHoverCardBody: NSView {
     subtitle.lineBreakMode = .byTruncatingMiddle
     for label in [stateText, profileText] {
       DewType.track(label, 11)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       label.maximumNumberOfLines = 1
       label.lineBreakMode = .byTruncatingTail
     }
@@ -405,7 +406,7 @@ final class PageHoverCardBody: NSView {
     var y = y
     text.isHidden = false
     text.stringValue = shown.text
-    let image = SymbolImages.image(shown.symbol, pointSize: DewType.icon(12), color: .secondaryLabelColor, appearance: appearance, scale: scale)
+    let image = SymbolImages.image(shown.symbol, pointSize: DewType.icon(12), color: .textSecondary, appearance: appearance, scale: scale)
     let iconSize = image?.size ?? .zero
     let textSize = text.intrinsicContentSize
     let rowHeight = max(ceil(textSize.height), iconSize.height)
@@ -462,7 +463,7 @@ final class PageHoverCardBody: NSView {
       label.isSelectable = false
       label.lineBreakMode = .byWordWrapping
       label.cell?.truncatesLastVisibleLine = true
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       addSubview(label)
       self.sideTitle = label
       return label
@@ -470,7 +471,7 @@ final class PageHoverCardBody: NSView {
     let sideSubtitle = self.sideSubtitle ?? {
       let label = Label(labelWithString: "")
       DewType.track(label, 11)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       label.maximumNumberOfLines = 1
       label.lineBreakMode = .byTruncatingMiddle
       addSubview(label)
@@ -491,7 +492,7 @@ final class PageHoverCardBody: NSView {
       if let siteText {
         site.isHidden = false
         site.attributedStringValue = NSAttributedString(string: siteText, attributes: [
-          .font: DewType.font(11), .foregroundColor: NSColor.secondaryLabelColor,
+          .font: DewType.font(11), .foregroundColor: NSColor.textSecondary,
         ])
         site.lineBreakMode = .byTruncatingMiddle
         let sh = ceil(site.intrinsicContentSize.height)
@@ -550,13 +551,15 @@ final class PageHoverCardBody: NSView {
       edge.isHidden = false
       slot.frame = rect
       slot.cornerRadius = radius
+      let well = (app?.palette.levels ?? .fixed).background2Glass
       let backdrop = showsPicture
-        ? background.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) } ?? NSColor.labelColor.opacity(0.06)
-        : NSColor.labelColor.opacity(0.06)
+        // color: the picture's own backdrop
+        ? background.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) } ?? well
+        : well
       slot.backgroundColor = backdrop.cgColor(in: appearance)
       edge.frame = rect
       edge.path = Shapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
-      edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+      edge.strokeColor = NSColor.line.cgColor(in: appearance)
       if showsPicture {
         icon?.isHidden = true
         show(image, in: rect.size, fade: fade)
@@ -609,8 +612,8 @@ final class PageHoverCardBody: NSView {
     let font = DewType.font(11)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingMiddle
-    let fact: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph]
-    let dot: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor.opacity(0.35), .paragraphStyle: paragraph]
+    let fact: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.textSecondary, .paragraphStyle: paragraph]
+    let dot: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.textDisabled, .paragraphStyle: paragraph]
     let text = NSMutableAttributedString()
     if let site = info.site { text.append(NSAttributedString(string: site, attributes: fact)) }
     if info.site != nil, info.when != nil { text.append(NSAttributedString(string: " · ", attributes: dot)) }

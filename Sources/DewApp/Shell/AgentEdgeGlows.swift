@@ -197,12 +197,13 @@ final class AgentEdgeGlow: NSView {
     }
     if shownColor != color {
       shownColor = color
-      band.strokeColor = color.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
+      band.strokeColor = color.cgColor
+      band.opacity = Float(AgentGlowLook.brightOpacity)
       band.removeAnimation(forKey: "breathe")
       if moves, !AgentGlowDrawing.stillForTests {
-        let breathe = CABasicAnimation(keyPath: "strokeColor")
-        breathe.fromValue = color.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
-        breathe.toValue = color.withAlphaComponent(AgentGlowLook.dimOpacity).cgColor
+        let breathe = CABasicAnimation(keyPath: "opacity")
+        breathe.fromValue = Float(AgentGlowLook.brightOpacity)
+        breathe.toValue = Float(AgentGlowLook.dimOpacity)
         breathe.duration = AgentGlowLook.breathDuration  // motion: as designed — an endless breath (its period isn't a move)
         breathe.autoreverses = true
         breathe.repeatCount = .infinity

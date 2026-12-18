@@ -407,6 +407,7 @@ final class FolderPeekBubble: NSView {
       fill.frame = glass.bounds
       // The opacity in the color.
       let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // color: the frame glass's fill (glassFillOpacity)
       fill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
       fill.alphaValue = 1
       glassMask.frame = glass.bounds
@@ -423,7 +424,7 @@ final class FolderPeekBubble: NSView {
       solid.frame = bounds
       solid.path = path
       solid.fillColor = shown.background.cgColor(in: appearance)
-      solid.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+      solid.strokeColor = NSColor.line.cgColor(in: appearance)
       solid.lineWidth = 1
       emboss.update(rect: list.frame, cornerRadius: FolderPeekList.cornerRadius, dark: dark, isOn: false)
     }
@@ -494,7 +495,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     scroll.documentView = content
     addSubview(scroll)
     DewType.track(empty, 12)
-    empty.textColor = .secondaryLabelColor
+    empty.textColor = .textSecondary
     addSubview(empty)
     setAccessibilityIdentifier("folderPeek")
     _ = hover
@@ -632,7 +633,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if let image = SymbolImages.image("magnifyingglass", pointSize: 12, weight: .medium, color: .secondaryLabelColor, appearance: appearance,
+    if let image = SymbolImages.image("magnifyingglass", pointSize: 12, weight: .medium, color: .textSecondary, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: 12, y: (38 - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -640,7 +641,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
     let fh = field.intrinsicContentSize.height
     field.frame = CGRect(x: glassGlyph.frame.maxX + 7, y: (38 - fh) / 2, width: bounds.width - 12 - glassGlyph.frame.maxX - 7, height: fh)
     divider.frame = CGRect(x: 0, y: 38, width: bounds.width, height: 1 / max(1, window?.backingScaleFactor ?? 2))
-    divider.backgroundColor = NSColor.separatorColor.opacity(0.6).cgColor(in: appearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     let top: CGFloat = 39
     scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
     var y: CGFloat = 6
@@ -686,7 +687,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       wantsLayer = true
       addSubview(icon)
       DewType.track(name, 11, weight: .semibold)
-      name.textColor = .secondaryLabelColor
+      name.textColor = .textSecondary
       name.stringValue = divider.name.isEmpty ? "Divider" : divider.name
       addSubview(name)
       dashes.fillColor = nil
@@ -735,7 +736,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       line.addLine(to: CGPoint(x: bounds.width - 8 - 1, y: bounds.midY))
       dashes.frame = bounds
       dashes.path = line
-      dashes.strokeColor = shown.accent.opacity(0.7).cgColor(in: effectiveAppearance)
+      dashes.strokeColor = shown.accent.cgColor(in: effectiveAppearance)
     }
   }
 
@@ -782,7 +783,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         addSubview(label)
       }
       DewType.track(title, 13)
-      title.textColor = .labelColor
+      title.textColor = .textPrimary
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
@@ -811,17 +812,17 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         title = FolderPeekList.title(of: page)
         // `SidebarTint`: the accent in Magic, else Main's color (the accent); a neutral selection stays neutral.
         let base = palette.accent
-        selectedTint = palette.neutralSelection?.page ?? base.opacity(0.25)
-        hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight
+        selectedTint = palette.neutralSelection?.page ?? base.tint(.medium)
+        hoverTint = palette.neutralSelection == nil ? base.tint(.soft) : palette.frameHighlight
         let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
         let when = page.lastAccessed.map { RelativeTime.full($0) }
         let text = NSMutableAttributedString()
         let font = DewType.font(11)
-        if let site { text.append(NSAttributedString(string: site, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+        if let site { text.append(NSAttributedString(string: site, attributes: [.font: font, .foregroundColor: NSColor.textSecondary])) }
         if site != nil, when != nil {
-          text.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(0.35)]))
+          text.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.textDisabled]))
         }
-        if let when { text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+        if let when { text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: NSColor.textSecondary])) }
         subtitle = text
       }
     }
@@ -853,6 +854,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
       fill.backgroundColor = (isShown ? selectedTint : (isPicked || isHovered ? hoverTint : .clear)).cgColor(in: appearance)
       shine.isHidden = !isShown
       shine.frame = bounds
+      // color: the shine's recipe gradient
       shine.colors = [NSColor.white.withAlphaComponent(0.08).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
       shineMask.frame = bounds
       shineMask.path = Shapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: FolderPeekList.pillRadius - 0.25)

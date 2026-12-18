@@ -148,7 +148,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     LayerMotion.set(chip, "opacity", to: lit ? 1 : 0, animation: fade)
     // "+" at 14 pt a quarter up (17.5): semibold while open or a page is over it, else medium; the accent's complement
     // under a page, primary open, else secondary; half ink at rest.
-    let ink: NSColor = targeted ? shown.accentComplement : open ? .labelColor : .secondaryLabelColor
+    let ink: NSColor = targeted ? shown.accentComplement : open ? .textPrimary : .textSecondary
     if let image = SymbolImages.image("plus", pointSize: 14 * SidebarCornerButton.scale,
                                      weight: open || targeted ? .semibold : .medium, color: ink,
                                      appearance: appearance, scale: scale) {
@@ -647,7 +647,7 @@ final class SidebarCreateMenu: NSView {
         let hairline = hairlines[line]
         line += 1
         hairline.frame = CGRect(x: Self.padding + 8, y: y, width: bounds.width - 2 * (Self.padding + 8), height: 1)
-        hairline.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+        hairline.backgroundColor = NSColor.line.cgColor(in: appearance)
         hairline.opacity = 0.6
         y += 1 + Self.hairlineGap + Self.spacing
       }
@@ -721,9 +721,9 @@ final class SidebarCreateMenu: NSView {
       self.item = item
       self.enabled = enabled
       self.symbol = symbol
-      self.title = Self.label(title, font: DewType.font(13, weight: .medium), color: .labelColor)
-      subtitle = item.subtitle.map { Self.label($0, font: DewType.font(11), color: .secondaryLabelColor) }
-      self.keys = keys.map { Self.label($0, font: DewType.font(12, weight: .medium), color: .secondaryLabelColor) }
+      self.title = Self.label(title, font: DewType.font(13, weight: .medium), color: .textPrimary)
+      subtitle = item.subtitle.map { Self.label($0, font: DewType.font(11), color: .textSecondary) }
+      self.keys = keys.map { Self.label($0, font: DewType.font(12, weight: .medium), color: .textSecondary) }
       super.init(frame: .zero)
       wantsLayer = true
       fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -768,18 +768,18 @@ final class SidebarCreateMenu: NSView {
       let fade = shownSelected == nil || shownSelected == isSelected ? nil : AnimationPolicy.app(.easeOut(duration: 0.1))
       shownSelected = isSelected
       Shapes.fill(fill, bounds, radius: SidebarCreateMenu.rowRadius)
-      fill.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      fill.backgroundColor = NSColor.background3Glass.cgColor(in: appearance)
       LayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
       // The icon at 15 pt regular, primary, centered in its 20 pt frame, 8 pt in.
       let iconSide = DewType.icon(20)
       let iconBox = CGRect(x: 8, y: (bounds.height - iconSide) / 2, width: iconSide, height: iconSide)
       // Design exception I1: the person's own icon, an emoji among them: theirs, as a workspace's icon is.
-      if let chosen, let drawn = IconGlyph.draw(chosen, .init(color: .labelColor, fontSize: DewType.icon(15), size: 0, height: 0), cache: nil, offline: true,
+      if let chosen, let drawn = IconGlyph.draw(chosen, .init(color: .textPrimary, fontSize: DewType.icon(15), size: 0, height: 0), cache: nil, offline: true,
                                                 appearance: appearance, scale: scale) {
         drawn.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)
-      } else if let image = SymbolImages.image(symbol, pointSize: DewType.icon(15), weight: .regular, color: .labelColor, appearance: appearance,
+      } else if let image = SymbolImages.image(symbol, pointSize: DewType.icon(15), weight: .regular, color: .textPrimary, appearance: appearance,
                                                 scale: scale) {
         image.apply(to: icon)
         icon.bounds = CGRect(origin: .zero, size: image.size)

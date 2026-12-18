@@ -5,7 +5,7 @@ import Quartz
 /// A dialog's wrapping label (`WrappingLabel`) at `size(base)`, following Text size (the report sheet's and thread's, and
 /// their pictures' strip).
 @MainActor
-func reportLabel(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> WrappingLabel {
+func reportLabel(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .textPrimary) -> WrappingLabel {
   let label = WrappingLabel(text, font: DewType.font(base, weight: weight), color: color)
   DewType.track(label, base, weight: weight)
   return label
@@ -69,9 +69,9 @@ final class ReportSheet: NSView {
   // The parts.
   private let editor = Editor()
   private let sent = SentScroll()
-  private let tooMuchLabel = reportLabel("", size: 12, color: .mildDanger)
-  private let errorLabel = reportLabel("", size: 12, color: .mildDanger)
-  private let signInNote = reportLabel("What you wrote stays here until you sign in.", size: 12, color: .secondaryLabelColor)
+  private let tooMuchLabel = reportLabel("", size: 12, color: .failureInk)
+  private let errorLabel = reportLabel("", size: 12, color: .failureInk)
+  private let signInNote = reportLabel("What you wrote stays here until you sign in.", size: 12, color: .textSecondary)
   private var send: PromptCard.ActionButton!
   private var signIn: PromptCard.ActionButton!
   private var cancel: PromptCard.ActionButton!
@@ -640,7 +640,7 @@ final class ReportSheet: NSView {
       addSubview(textFrame)
       ViewAnchors.tag(textFrame, "report.text")
       DewType.track(placeholderLabel, 13)
-      placeholderLabel.textColor = .tertiaryLabelColor
+      placeholderLabel.textColor = .textTertiary
       addSubview(placeholderLabel)
       DewType.track(count, 10)
       count.isHidden = true
@@ -662,13 +662,13 @@ final class ReportSheet: NSView {
     func limitNote(length: Int) {
       count.isHidden = length <= DewReportLimits.text - 500
       count.stringValue = "\(length) / \(DewReportLimits.text)"
-      count.textColor = length > DewReportLimits.text ? .mildDanger : .secondaryLabelColor
+      count.textColor = length > DewReportLimits.text ? .failureInk : .textSecondary
       needsLayout = true
     }
 
     override func layout() {
       super.layout()
-      layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+      layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
       scroll.frame = bounds
       textFrame.frame = bounds.insetBy(dx: 6, dy: 8)
       textView.frame.size.width = scroll.contentSize.width
@@ -833,6 +833,7 @@ final class ReportSheet: NSView {
         mask.frame = bounds
         mask.startPoint = CGPoint(x: 0.5, y: 0)
         mask.endPoint = CGPoint(x: 0.5, y: 1)
+        // color: a mask
         let faint = NSColor.black.withAlphaComponent(0.08).cgColor, solid = NSColor.black.cgColor
         mask.colors = [above ? faint : solid, solid, solid, below ? faint : solid]
         mask.locations = [0, NSNumber(value: above ? f : 0), NSNumber(value: below ? 1 - f : 1), 1]
@@ -843,14 +844,14 @@ final class ReportSheet: NSView {
       // Where it fades (`if moreAbove { … e2eFrame("report.sentScroll.fadeAbove") }`): there only while it does.
       place(fadeAbove, above, CGRect(x: 0, y: 0, width: bounds.width, height: Self.fade))
       place(fadeBelow, below, CGRect(x: 0, y: bounds.height - Self.fade, width: bounds.width, height: Self.fade))
-      // The thumb in the sheet's margin, right of the rows (4 pt, primary at 30 %).
+      // The thumb in the sheet's margin, right of the rows (4 pt, `lineStrong`).
       let shows = !legacy && (above || below) && rows > bounds.height && bounds.height > 0
       thumb.isHidden = !shows
       if shows {
         let viewport = bounds.height
         let t = max(24, viewport * viewport / rows)
         let progress = min(1, max(0, clip.minY / (rows - viewport)))
-        thumb.backgroundColor = NSColor.labelColor.opacity(0.3).cgColor(in: effectiveAppearance)
+        thumb.backgroundColor = NSColor.lineStrong.cgColor(in: effectiveAppearance)
         thumb.frame = CGRect(x: bounds.width + 16 - 2, y: progress * (viewport - t), width: 4, height: t)
       }
       place(thumbFrame, shows, thumb.frame)
@@ -974,7 +975,7 @@ final class ReportSheet: NSView {
       seeAll = LinkButton("See everything", identifier: "report.seeEverything", action: seeEverything)
       super.init(frame: .zero)
       DewType.track(label, 12, weight: .semibold)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       addSubview(label)
       if showsAll { addSubview(seeAll) }
     }
@@ -1019,7 +1020,7 @@ final class ReportSheet: NSView {
       self.icon.actions = ["contents": NSNull(), "frame": NSNull()]
       layer?.addSublayer(self.icon)
       DewType.track(label, 12)
-      label.textColor = secondary ? .secondaryLabelColor : .labelColor
+      label.textColor = secondary ? .textSecondary : .textPrimary
       label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingMiddle
       label.isSelectable = false
       addSubview(label)
@@ -1052,7 +1053,7 @@ final class ReportSheet: NSView {
 
     override func layout() {
       super.layout()
-      if let image = SymbolImages.image(name, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+      if let image = SymbolImages.image(name, pointSize: 12, color: .textSecondary, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icon)
         icon.frame = CGRect(x: 7 - image.size.width / 2, y: (Self.line - image.size.height) / 2, width: image.size.width, height: image.size.height)
       }
@@ -1122,7 +1123,7 @@ final class ReportSheet: NSView {
       label = WrapLabel(wrappingLabelWithString: text)
       super.init(frame: .zero)
       DewType.track(label, 10)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       label.isSelectable = false
       addSubview(label)
     }
@@ -1156,7 +1157,7 @@ final class ReportSheet: NSView {
       spinner.startAnimation(nil)
       addSubview(spinner)
       DewType.track(label, 12)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       addSubview(label)
     }
 
@@ -1191,7 +1192,7 @@ final class ReportSheet: NSView {
       spinner.startAnimation(nil)
       addSubview(spinner)
       DewType.track(label, 12)
-      label.textColor = secondary ? .secondaryLabelColor : .labelColor
+      label.textColor = secondary ? .textSecondary : .textPrimary
       addSubview(label)
       if let id { setAccessibilityIdentifier(id); ViewAnchors.tag(self, id) }
     }
@@ -1318,7 +1319,7 @@ final class ReportHealthChart: NSView, DialogContent {
     private let valueLabel: NSTextField
     private let area = StillShapeLayer()
     private let line = StillShapeLayer()
-    var accent: NSColor = .controlAccentColor { didSet { needsLayout = true } }
+    var accent: NSColor = .accentMain { didSet { needsLayout = true } }
 
     init(title: String, value: String, points: [(Date, Double)]) {
       self.title = title
@@ -1329,7 +1330,7 @@ final class ReportHealthChart: NSView, DialogContent {
       super.init(frame: .zero)
       wantsLayer = true
       DewType.track(titleLabel, 10)
-      titleLabel.textColor = .secondaryLabelColor
+      titleLabel.textColor = .textSecondary
       DewType.track(valueLabel, 10, design: .monospacedDigit)
       addSubview(titleLabel)
       addSubview(valueLabel)
@@ -1358,7 +1359,7 @@ final class ReportHealthChart: NSView, DialogContent {
       let plot = CGRect(x: 0, y: max(ts.height, vs.height) + 2, width: bounds.width, height: max(0, bounds.height - max(ts.height, vs.height) - 2))
       area.frame = bounds
       line.frame = bounds
-      area.fillColor = accent.opacity(0.18).cgColor(in: appearance)
+      area.fillColor = accent.tint(.soft).cgColor(in: appearance)
       line.strokeColor = accent.cgColor(in: appearance)
       guard let first = points.first?.0, let last = points.last?.0, points.count > 1 else {
         area.path = nil
@@ -1448,7 +1449,7 @@ final class Reports: NSView {
   private func list() -> NSView {
     let content = ListContent()
     if env.backend?.account.isSignedIn != true {
-      content.message = reportLabel("Sign in to see your reports.", size: 13, color: .secondaryLabelColor)
+      content.message = reportLabel("Sign in to see your reports.", size: 13, color: .textSecondary)
     } else if let reports = store?.reports, !reports.isEmpty {
       let scroll = CappedScroll(cap: 330)
       scroll.stack.spacing = 2
@@ -1461,7 +1462,7 @@ final class Reports: NSView {
       content.list = scroll
     } else {
       let label = reportLabel(loading ? "Looking…" : "Nothing sent yet. Report a problem or suggest an idea, and it shows here.",
-                              size: 13, color: .secondaryLabelColor)
+                              size: 13, color: .textSecondary)
       AccessibilityFixes.setIdentifier("reports.empty", on: label)
       content.message = label
     }
@@ -1550,7 +1551,7 @@ final class Reports: NSView {
   }
 
   /// A report in the list (`ReportRow`): the unread dot (7 pt, the accent), its title (semibold while unread) and "DEW-12 ·
-  /// status · when" (callout, secondary), a chevron (caption semibold, tertiary); 8 × 7 pt in, primary at 6 % hovered (r8).
+  /// status · when" (callout, secondary), a chevron (caption semibold, tertiary); 8 × 7 pt in, Background 3 hovered (r8).
   final class Row: NSView, DialogContent {
     /// Takes the first click into a window that isn't key (`StandardButton`'s note).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -1577,7 +1578,7 @@ final class Reports: NSView {
       title.lineBreakMode = .byTruncatingTail
       detail.stringValue = "\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))"
       DewType.track(detail, 12)
-      detail.textColor = .secondaryLabelColor
+      detail.textColor = .textSecondary
       detail.lineBreakMode = .byTruncatingTail
       addSubview(title)
       addSubview(detail)
@@ -1601,13 +1602,13 @@ final class Reports: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.06 : 0).cgColor(in: appearance)
-      dot.backgroundColor = (report.unread ? NSColor.controlAccentColor : .clear).cgColor(in: appearance)
+      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      dot.backgroundColor = (report.unread ? NSColor.accentMain : .clear).cgColor(in: appearance)
       dot.frame = CGRect(x: 8, y: 7 + 6, width: 7, height: 7)
       let x: CGFloat = 8 + 7 + 10
       let ts = title.intrinsicContentSize, ds = detail.intrinsicContentSize
       var chevronWidth: CGFloat = 0
-      if let image = SymbolImages.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor, appearance: appearance,
+      if let image = SymbolImages.image("chevron.right", pointSize: 10, weight: .semibold, color: .textTertiary, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: chevron)
         chevron.frame = CGRect(x: bounds.width - 8 - image.size.width, y: 7 + 4, width: image.size.width, height: image.size.height)
@@ -1991,7 +1992,7 @@ final class ReportThread: NSView {
         let build = AppVersion.build()
         let status = reportLabel("\(report.code) · \(report.statusTitle(currentBuild: build))", size: 13, weight: .semibold)
         AccessibilityFixes.setIdentifier("report.thread.status", on: status)
-        let statusDetail = reportLabel(report.statusDetail(currentBuild: build), size: 12, color: .secondaryLabelColor)
+        let statusDetail = reportLabel(report.statusDetail(currentBuild: build), size: 12, color: .textSecondary)
         let head = Pair(top: status, bottom: statusDetail, spacing: 2)
         parts.append(head)
         let bubbles = CappedScroll(cap: 260)
@@ -2045,7 +2046,7 @@ final class ReportThread: NSView {
         let send = makeSend(app: app, owner: owner)
         owner.mediaStrip.progress = sending ? owner.uploaded.flatMap { $0 < 1 ? $0 : nil } : nil
         answer.send = send
-        let clip = BasicButton(symbol: "paperclip", pointSize: DewType.icon(15), color: .secondaryLabelColor)
+        let clip = BasicButton(symbol: "paperclip", pointSize: DewType.icon(15), color: .textSecondary)
         clip.action = { [weak owner] in owner?.chooseMedia() }
         clip.isEnabled = !sending
         clip.setAccessibilityLabel("Add a screenshot or recording")
@@ -2060,10 +2061,10 @@ final class ReportThread: NSView {
           parts.append(sendingLine)
         }
       } else {
-        parts.append(reportLabel("Looking…", size: 13, color: .secondaryLabelColor))
+        parts.append(reportLabel("Looking…", size: 13, color: .textSecondary))
       }
       if let error {
-        let label = reportLabel(error, size: 13, color: .alertRed)
+        let label = reportLabel(error, size: 13, color: NSColor.failureInk)
         AccessibilityFixes.setIdentifier("report.thread.error", on: label)
         parts.append(label)
       }
@@ -2116,7 +2117,7 @@ final class ReportThread: NSView {
   }
 
   /// A message (`ReportBubble`): "Author · date" (caption, secondary), 3 pt, the text (selectable, wrapping); 10 pt in, on
-  /// primary at 5 % (the person's) or the accent at 10 % (the Dew team's), r10.
+  /// Background 2 (the person's) or the accent at 10 % (the Dew team's), r10.
   final class Bubble: NSView, DialogContent {
     private let head: NSTextField
     private let body: NSTextField
@@ -2138,7 +2139,7 @@ final class ReportThread: NSView {
       layer?.cornerRadius = 10
       layer?.cornerCurve = .continuous
       DewType.track(head, 10)
-      head.textColor = .secondaryLabelColor
+      head.textColor = .textSecondary
       DewType.track(body, 13)
       if filesGone { body.textColor = Settings.secondaryText }
       body.isHidden = text.isEmpty && !filesGone
@@ -2164,7 +2165,7 @@ final class ReportThread: NSView {
     }
     override func layout() {
       super.layout()
-      layer?.backgroundColor = (mine ? NSColor.labelColor.opacity(0.05) : NSColor.controlAccentColor.opacity(0.10)).cgColor(in: effectiveAppearance)
+      layer?.backgroundColor = (mine ? NSColor.background2Glass : NSColor.accentMain.tint(.faint)).cgColor(in: effectiveAppearance)
       let hs = head.intrinsicContentSize
       head.frame = CGRect(x: 10 - 2, y: 10, width: min(hs.width, bounds.width - 16), height: hs.height)
       let words = bodyHeight(bounds.width)
@@ -2188,7 +2189,7 @@ final class ReportThread: NSView {
     private let labels: [WrappingLabel]
     init(buttons: [PromptCard.ActionButton], lines: [String], identifier: String) {
       self.buttons = buttons
-      labels = lines.map { reportLabel($0, size: 12, color: .secondaryLabelColor) }
+      labels = lines.map { reportLabel($0, size: 12, color: .textSecondary) }
       super.init(frame: .zero)
       // Their titles centered in one width, not 15 pt in at each one's own (`inRow`).
       buttons.forEach { $0.inRow = false; addSubview($0) }
@@ -2311,7 +2312,7 @@ final class ReportThread: NSView {
     override func layout() {
       super.layout()
       var x: CGFloat = 0
-      if let image = SymbolImages.image(symbol, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+      if let image = SymbolImages.image(symbol, pointSize: 12, color: .textSecondary, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: clip)
         clip.frame = CGRect(x: 0, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 8
@@ -2375,7 +2376,7 @@ final class ReportThread: NSView {
     func height(for width: CGFloat, available: CGFloat) -> CGFloat { fieldHeight(width) + 2 * inset }
     override func layout() {
       super.layout()
-      box.layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+      box.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
       box.frame = bounds
       let fh = fieldHeight(bounds.width)
       field.frame = CGRect(x: 8, y: bounds.height - inset - fh, width: fieldWidth(bounds.width), height: fh)

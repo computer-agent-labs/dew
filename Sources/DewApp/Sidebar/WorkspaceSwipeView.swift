@@ -1076,7 +1076,6 @@ final class WorkspaceColumnPreview: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
       let favorites = self.favorites
-      let ink = NSColor.labelColor
       let width = bounds.width
       let places = FavoriteGrid.places(favorites: favorites.count, limit: app.library.favoriteLimit,
                                           fitsFour: FavoriteGrid.fitsFourInARow(width: width))
@@ -1091,10 +1090,10 @@ final class WorkspaceColumnPreview: NSView {
         guard shown else { continue }
         let frame = frames[index]
         Shapes.fill(tile.chip, frame, radius: radius)
-        tile.chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+        tile.chip.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
-      // A free place: the dashed "+" (13 pt, primary at 28 %), when this set can take more.
+      // A free place: the dashed "+" (13 pt, disabled text on a line), when this set can take more.
       let showPlus = places > favorites.count && edits
         && FavoriteGrid.isShown(place: favorites.count, places: places, shownColumns: shownColumns) && favorites.count < frames.count
       dashes.isHidden = !showPlus
@@ -1103,8 +1102,8 @@ final class WorkspaceColumnPreview: NSView {
         let slot = frames[favorites.count]
         dashes.frame = bounds
         dashes.path = Shapes.continuous(slot.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
-        dashes.strokeColor = ink.opacity(0.2).cgColor(in: appearance)
-        if let image = SymbolImages.image("plus", pointSize: 13, color: ink.opacity(0.28), appearance: appearance, scale: scale) {
+        dashes.strokeColor = NSColor.line.cgColor(in: appearance)
+        if let image = SymbolImages.image("plus", pointSize: 13, color: .textDisabled, appearance: appearance, scale: scale) {
           image.apply(to: plus)
           plus.bounds = CGRect(origin: .zero, size: image.size)
           plus.position = CGPoint(x: slot.midX, y: slot.midY)
@@ -1175,7 +1174,7 @@ final class WorkspaceColumnPreview: NSView {
       var hatInkMid: CGFloat?
       // The custom symbol at its 14 pt symbol size, sized by its font (`WorkspaceRowTitle`'s hat).
       if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: RowSize.symbol(14),
-                                                      color: NSColor.labelColor.opacity(0.8), appearance: appearance, scale: scale) {
+                                                      color: .textSecondary, appearance: appearance, scale: scale) {
         image.apply(to: hat)
         hat.frame = CGRect(x: x, y: 0, width: image.size.width, height: image.size.height)
         hatInkMid = WorkspaceRowTitle.inkMiddle(image)
@@ -1187,7 +1186,7 @@ final class WorkspaceColumnPreview: NSView {
       name.attributedStringValue = TailCut.cut(ws.title, attributes: [
         .font: WorkspaceRowTitle.nameFont,
         .kern: 0.1,
-        .foregroundColor: NSColor.labelColor.opacity(0.9),
+        .foregroundColor: NSColor.textPrimary,
         .paragraphStyle: WorkspaceRowTitle.clipping,
       ], width: room)
       let s = name.intrinsicContentSize
@@ -1300,7 +1299,7 @@ final class WorkspaceColumnPreview: NSView {
       let showsTidy = info.showsTidy
       let canTidy = info.canTidy
       let canClear = info.canClear
-      let ink = NSColor.labelColor.opacity(0.65)
+      let ink = NSColor.textSecondary
       // From the right: Clear (12 pt medium, 7 pt each side), 4 pt, the broom in a 26 pt box; the hairline before them.
       let right = bounds.width - (Metrics.tabContentInset - 10)
       clear.textColor = ink
@@ -1337,7 +1336,7 @@ final class WorkspaceColumnPreview: NSView {
         pin.position = CGPoint(x: start + RowSize.favicon / 2, y: bounds.midY)
         start += RowSize.favicon + 6
       }
-      hairline.backgroundColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
+      hairline.backgroundColor = NSColor.line.cgColor(in: appearance)
       let line = CGRect(x: start, y: (bounds.height - 0.5) / 2, width: max(0, left - 8 - start), height: 0.5)
       if let edges = Pixel.swiftUIEdges(line, in: self) {
         hairline.isHidden = false

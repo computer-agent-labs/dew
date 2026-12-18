@@ -91,8 +91,8 @@ extension GuidePiece {
 /// System Settings does; Dew's accent only on the arrow, the check and its burst, and the main button.
 ///
 /// The strip: 14 pt in at the sides and 12 above and below, `PermissionGuide.stripWidth` wide, the ‹ 10 pt before the
-/// column (its pieces 10 pt apart; the ‹ centered on Dew's row when there is one), on the window background (r16, a
-/// primary 12 % edge inside it). Over the row, the line's arrow (or check) sits over the row's icon and its text on the
+/// column (its pieces 10 pt apart; the ‹ centered on Dew's row when there is one), on Background 1 (r16, a
+/// `line` edge inside it). Over the row, the line's arrow (or check) sits over the row's icon and its text on the
 /// name's column, as Codex's. Motion (none of it with Reduce Motion but the fades): the strip springs up 22 pt into place
 /// as it fades in (response 0.42, damping 0.72; Reduce Motion, a 0.2 s fade), the arrow and Dew's icon in the row rise
 /// together every 3 s on one clock (`nudgeStart`), the row lifts under the pointer, and the grant turns the row's icon
@@ -330,7 +330,7 @@ final class PermissionGuideView: NSView {
                                             secondary: ("Later", { [weak guide] in guide?.cancel() }))]
       if permission == .screenRecording {
         rows.append(GuideNote(PermissionGuideContent.markdown("If macOS asks again, click **Allow**.", size: 11.5,
-                                                                      color: .secondaryLabelColor)))
+                                                                      color: .textSecondary)))
       }
       pieces.append(GuideStack(rows, spacing: 8))
       return pieces
@@ -406,7 +406,7 @@ final class PermissionGuideView: NSView {
     }
     let dots = step.map { StepDots(index: $0.index, count: $0.count, accent: accent) }
     let half = Self.lineIcon / 2
-    return GuideLine(icon: iconView, iconSize: iconSize, text: PermissionGuideContent.markdown(text, size: 13.5, color: .labelColor),
+    return GuideLine(icon: iconView, iconSize: iconSize, text: PermissionGuideContent.markdown(text, size: 13.5, color: .textPrimary),
                          dots: dots, leading: overRow ? DewRowLayout.iconCenter - half : 0,
                          spacing: overRow ? DewRowLayout.nameLeading - DewRowLayout.iconCenter - half : 9)
   }
@@ -452,11 +452,11 @@ final class PermissionGuideView: NSView {
     let shape = CGRect(origin: .zero, size: size)
     strip.frame = shape
     fill.frame = shape
-    fill.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    fill.backgroundColor = NSColor.background1.cgColor(in: appearance)
     // `strokeBorder`: inside the shape (a layer's border is drawn inside its bounds), over the content, as the overlay is.
     edgeClip.frame = shape
     edge.frame = edgeClip.bounds
-    edge.borderColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    edge.borderColor = NSColor.line.cgColor(in: appearance)
     // `HStack(alignment: .dewRowMiddle, spacing: 10)`, 14 pt in, 12 above and below: the ‹ on Dew's row's middle, else
     // on the column's (the row's middle is inside the column, so the ‹ never reaches past it).
     let inner = max(showsBack ? 28 : 0, contentHeight)
@@ -756,8 +756,8 @@ final class GuideActions: NSView, GuidePiece {
 
 /// Dew's action buttons (the role's colors (`ActionColors`), a step lighter hovered, r8, 13 pt semibold, 15 × 12 pt
 /// in, held at 98 %, both on Dew's springs, whatever Dew's "Allow Animations" says: the strip sets no policy), or, with
-/// no role, the quiet one beside the main one (the same size and type in secondary, on primary at 7 %, 10 % hovered, 14
-/// % held, tinted from the Mac's appearance like the strip, not from Dew's theme; its hover and press change at once).
+/// no role, the quiet one beside the main one (the same size and type in secondary, on Background 2, 3 hovered, 4
+/// held, tinted from the Mac's appearance like the strip, not from Dew's theme; its hover and press change at once).
 /// One line, its label centered in the width it's given; `naturalSize` is its label's (the button doesn't stretch). An
 /// icon (`symbol`, 12 pt, in a 20 × 15 box) goes before the title, as a modal's action button has it.
 @MainActor
@@ -834,12 +834,12 @@ final class GuideActionButton: NSView {
 
   private var colors: (fill: NSColor, ink: NSColor) {
     guard let role else {
-      return (NSColor.labelColor.opacity(pressed ? 0.14 : hovering ? 0.1 : 0.07), .secondaryLabelColor)
+      return (pressed ? NSColor.background4 : hovering ? NSColor.background3 : NSColor.background2, .textSecondary)
     }
     let c = ActionColors.colors(for: role, background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain,
                                 onAccent: palette.map { HintInk.onAccentFill($0) })
     // `StandardButtonStyle.currentColor(pressed:hovered:)`.
-    return (pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill, hovering ? c.hoveredInk : c.ink)
+    return (pressed ? c.pressed : hovering ? c.hovered : c.fill, hovering ? c.hoveredInk : c.ink)
   }
 
   override func layout() {
@@ -916,7 +916,7 @@ final class GuideActionButton: NSView {
   }
 }
 
-/// Codex's ‹, back to Dew (`backButton`): `chevron.left`, 12 pt semibold, secondary, in a 28 pt circle of primary at 7 %.
+/// Codex's ‹, back to Dew (`backButton`): `chevron.left`, 12 pt semibold, secondary, in a 28 pt circle of Background 2.
 @MainActor
 final class GuideBackButton: NSView {
   var action: (() -> Void)?
@@ -945,9 +945,9 @@ final class GuideBackButton: NSView {
     let appearance = effectiveAppearance
     circle.frame = bounds
     circle.path = CGPath(ellipseIn: bounds, transform: nil)
-    circle.fillColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    circle.fillColor = NSColor.background2.cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
-    if let image = SymbolImages.image("chevron.left", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
+    if let image = SymbolImages.image("chevron.left", pointSize: 12, weight: .semibold, color: .textSecondary,
                                      appearance: appearance, scale: scale) {
       image.apply(to: glyph)
       glyph.frame = GuideGlyph.centered(image.size, in: bounds, scale: scale)
@@ -1155,14 +1155,15 @@ final class SuccessBadge: NSView {
     circle.cornerRadius = size / 2
     circle.backgroundColor = accent.cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
-    if let image = SymbolImages.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: .white, appearance: appearance,
+    // color: a glyph on the accent, white where it reads (`readable(on:)`)
+    if let image = SymbolImages.image("checkmark", pointSize: size * 0.5, weight: .heavy, color: NSColor.white.readable(on: accent, minimum: Contrast.icon), appearance: appearance,
                                      scale: scale) {
       image.apply(to: glyph)
       // The centered image rounded to a pixel (`GuideGlyph.centered`; unrounded, the check sat 0.24 px left at 1x).
       glyph.frame = GuideGlyph.centered(image.size, in: box, scale: scale)
     }
     for (i, dot) in dots.enumerated() {
-      dot.fillColor = (i.isMultiple(of: 2) ? accent : accent.opacity(0.6)).cgColor(in: appearance)
+      dot.fillColor = (i.isMultiple(of: 2) ? accent : accent.highlighted(.low)).cgColor(in: appearance)
       if dot.animation(forKey: "dew.guide.position") == nil { dot.position = dotPosition(i, reach: popped ? size * 1.05 : size * 0.3) }
     }
   }
@@ -1170,7 +1171,7 @@ final class SuccessBadge: NSView {
 
 /// "1 of 2", HeyClicky's notch card's way (PermissionGuideView.swift's `StepDots`, in AppKit): the count (11.5 pt medium,
 /// secondary, even digits), 6 pt, and a 5 pt capsule per step, 3 pt apart, the current one 12 pt long; done and current
-/// in the accent, the rest primary at 15 %. At its own size.
+/// in the accent, the rest Background 4. At its own size.
 @MainActor
 final class StepDots: NSView {
   private let index: Int
@@ -1187,7 +1188,7 @@ final class StepDots: NSView {
     wantsLayer = true
     label.stringValue = "\(index) of \(count)"
     DewType.track(label, 11.5, weight: .medium, design: .monospacedDigit)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     addSubview(label)
     for _ in 1...max(count, 1) {
       let capsule = StillLayer()
@@ -1231,7 +1232,7 @@ final class StepDots: NSView {
       // Centered on a pixel (a half going down): on the half point it sat 0.5 px high, blurred over six rows (the line
       // is 14 pt tall, so 4.5 pt in).
       capsule.frame = CGRect(x: x, y: Pixel.round((bounds.height - 5) / 2, scale: window?.backingScaleFactor ?? 2), width: w, height: 5)
-      capsule.backgroundColor = (i <= index ? accent : NSColor.labelColor.opacity(0.15)).cgColor(in: appearance)
+      capsule.backgroundColor = (i <= index ? accent : NSColor.background4).cgColor(in: appearance)
       x += w + 3
     }
   }
@@ -1253,9 +1254,9 @@ enum DewRowLayout {
 
 /// A row like System Settings' list rows, Dew's icon and name, which the user drags into the list above (Finder's drag
 /// of the app) (PermissionGuideView.swift's `DewRow`, in AppKit): the bundle's icon (32 pt, 6 pt in, read once), 10 pt,
-/// the name (13.5 pt medium), 12 pt from the right, 42 pt tall (`DewRowLayout`, Codex's proportions), on the control
-/// background (r10, a primary 9 % edge inside it). Its icon rises with the strip's arrow, on the strip's clock (`clock`;
-/// not when done). Under the pointer it lifts to invite the drag: the edge at 16 %, a black 16 % shadow (8 pt, 3 down),
+/// the name (13.5 pt medium), 12 pt from the right, 42 pt tall (`DewRowLayout`, Codex's proportions), on Background
+/// 2 (r10, a `line` edge inside it). Its icon rises with the strip's arrow, on the strip's clock (`clock`;
+/// not when done). Under the pointer it lifts to invite the drag: the edge `lineStrong`, a black 16 % shadow (8 pt, 3 down),
 /// 101.2 % and 1.5 pt up (a spring, response 0.3, damping 0.7; with Reduce Motion it doesn't grow or move); dragged, it
 /// fades to 45 % (0.15 s). With the grant its icon gets the check (14 pt, 4 pt past its bottom right corner). Tooltip:
 /// "Drag into the list in System Settings".
@@ -1359,7 +1360,7 @@ final class DewRow: NSView, GuidePiece {
     shownLifted = on
     let spring = Motion.scaled(Animation.spring(response: 0.3, dampingFraction: 0.7))
     let appearance = effectiveAppearance
-    LayerMotion.replace(edge, "borderColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
+    LayerMotion.replace(edge, "borderColor", to: (on ? NSColor.lineStrong : NSColor.line).cgColor(in: appearance), animation: spring,
                             gated: false)
     LayerMotion.set(card, "shadowOpacity", to: on ? 0.16 : 0, animation: spring, gated: false)
     LayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
@@ -1382,12 +1383,12 @@ final class DewRow: NSView, GuidePiece {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     card.frame = bounds
-    card.backgroundColor = NSColor.controlBackgroundColor.cgColor(in: appearance)
+    card.backgroundColor = NSColor.background2.cgColor(in: appearance)
     card.shadowPath = Shapes.continuous(bounds, radius: 10)
     edge.frame = bounds
     // Not under the lift's spring (LayerMotion's key): that runs to the color itself.
     if edge.animation(forKey: "dew.borderColor") == nil {
-      edge.borderColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
+      edge.borderColor = (shownLifted ? NSColor.lineStrong : NSColor.line).cgColor(in: appearance)
     }
     // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock), read once into a
     // fixed bitmap (`DewRow.appIcon`), again only for another screen's scale.
@@ -1490,14 +1491,15 @@ final class ActionKeyCaps: NSView {
   /// Their width for `keys`, without drawing them.
   func measure(_ keys: [String], appearance: NSAppearance, scale: CGFloat) -> CGFloat {
     var x: CGFloat = 0
-    for key in ShortcutModifiers.menuOrdered(keys) { x += 4 + Self.piece(key, color: .labelColor, appearance: appearance, scale: scale).width }
+    for key in ShortcutModifiers.menuOrdered(keys) { x += 4 + Self.piece(key, color: .textPrimary, appearance: appearance, scale: scale).width }
     return x
   }
 
   /// Draws `keys` (when they or their color changed) and returns their width; hidden when there are none.
   @discardableResult
   func update(_ keys: [String], hovering: Bool, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
-    let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
+    let color = ink
+    alphaValue = hovering ? 1 : 0.5
     if shown?.keys != keys || shown?.color != color || shown?.appearance != appearance.name || shown?.scale != scale {
       shown = (keys, color, appearance.name, scale)
       subviews.forEach { $0.removeFromSuperview() }

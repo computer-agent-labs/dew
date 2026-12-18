@@ -99,7 +99,7 @@ final class TouchIDGlyph: NSView {
   static func resting(size: CGFloat) -> TouchIDGlyph {
     let resting = NSImageView()
     resting.image = NSImage(systemSymbolName: "touchid", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: size * 0.8, weight: .regular).applying(.init(paletteColors: [.systemRed])))
+      .withSymbolConfiguration(.init(pointSize: size * 0.8, weight: .regular).applying(.init(paletteColors: [.systemRed])))  // color: the system Touch ID glyph's own red
     resting.imageScaling = .scaleProportionallyUpOrDown
     return TouchIDGlyph(content: resting, size: size)
   }
@@ -611,7 +611,7 @@ final class TouchIDCardPart: NSView, CornerPart {
     super.init(frame: .zero)
     addSubview(well)
     DewType.track(label, 13, weight: .semibold)
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     label.lineBreakMode = .byTruncatingTail
     label.stringValue = title
     addSubview(label)
@@ -700,10 +700,10 @@ final class TouchIDCardPart: NSView, CornerPart {
     setAccessibilityLabel(button ? passwordWords : nil)
   }
 
-  /// ⏎ in the label's ink at half strength, full while hovered, as a card button draws its key; the hover tint.
+  /// ⏎ in text tertiary, primary while hovered, as a card button draws its key; the hover tint.
   private func drawKey() {
     guard gaveUp else { hoverTint.isHidden = true; return }
-    let ink = NSColor.labelColor.withAlphaComponent(hovering ? 1 : 0.5)
+    let ink = hovering ? NSColor.textPrimary : NSColor.textTertiary
     let scale = window?.backingScaleFactor ?? 2
     if let image = SymbolImages.image(Keycap.symbol("return"), pointSize: 13, weight: .bold, color: ink,
                                       appearance: effectiveAppearance, scale: scale) {
@@ -711,7 +711,7 @@ final class TouchIDCardPart: NSView, CornerPart {
       returnKey.bounds.size = image.size
     }
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      hoverTint.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
+      hoverTint.backgroundColor = NSColor.background3Glass.cgColor
     }
     hoverTint.isHidden = !(hovering && continuation != nil && !sheetShows)
     needsLayout = true

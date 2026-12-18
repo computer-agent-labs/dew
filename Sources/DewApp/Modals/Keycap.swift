@@ -6,7 +6,7 @@ import DewCore
 /// number) upper-cased at 75 % of the size, rounded medium, kerned −0.75; `/` as a minus turned 120°; a symbol at 70 %,
 /// bold (⇧ for shift); a word (`space`, `tab`, `esc`…) at 70 %, rounded medium, 5 pt each side and 2 pt up; 2 pt either
 /// side of the cap. Colors: primary on the accent, secondary on accentAlt (a step lighter highlighted), plain on
-/// secondary (70 % filled); popped out, on the frame color with its soft shadow.
+/// Background 4 (a strong line unfilled); popped out, on the frame color with its soft shadow.
 ///
 /// `.text` keys in a row are one line of text instead (`KeycapText`, `textLine`): "⇧⌘K" as a macOS menu sets it. Rows
 /// write the modifiers in macOS's order (`ShortcutModifiers.menuOrdered`: ⌥⌘←).
@@ -90,7 +90,7 @@ enum Keycap {
       switch style {
       case .primary: background = theme.accent.highlighted(highlighted ? .mild : nil)
       case .secondary: background = theme.accentAlt.highlighted(highlighted ? .mild : nil)
-      case .plain: background = filled ? NSColor.secondaryLabelColor.opacity(0.7) : .secondaryLabelColor
+      case .plain: background = filled ? NSColor.background4 : .lineStrong
       case .text: background = .clear
       }
     }
@@ -103,7 +103,7 @@ enum Keycap {
         foreground = theme.background.highlighted(highlighted ? .low : nil)
       }
     case .text, .plain:
-      foreground = highlighted ? .labelColor : .secondaryLabelColor
+      foreground = highlighted ? .textPrimary : .textSecondary
     }
     let ink = filled ? foreground : background
     let backgroundCG = background.cgColor(in: appearance), inkCG = ink.cgColor(in: appearance)
@@ -168,10 +168,12 @@ enum Keycap {
         // PoppedOutShadow: `compositingGroup().shadow(black 2 %, r2).shadow(primary 50 %, r1, 1 down).shadow(black 2 %, r2)`,
         // each shadow under everything before it: three groups, the outermost's shadow set first (a group's shadow falls
         // when it's composited; inside, the shadow is off).
-        let faint = NSColor.black.withAlphaComponent(0.02).cgColor
+        // color: a shadow's black
+        let faint = NSColor.shadowBlack.withAlphaComponent(0.02).cgColor
         cg.setShadow(offset: .zero, blur: 2 * 2, color: faint)
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
-        cg.setShadow(offset: CGSize(width: 0, height: -1), blur: 1 * 2, color: NSColor.labelColor.opacity(0.5).cgColor(in: appearance))
+        // color: the popped-out cap's shadow recipe (primary 50 %)
+        cg.setShadow(offset: CGSize(width: 0, height: -1), blur: 1 * 2, color: NSColor.textPrimary.opacity(0.5).cgColor(in: appearance))
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
         cg.setShadow(offset: .zero, blur: 2 * 2, color: faint)
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -197,7 +199,7 @@ enum Keycap {
                          height: box.height - pad.top - pad.bottom)
       if let text {
         let ink = NSMutableAttributedString(attributedString: text)
-        ink.addAttribute(.foregroundColor, value: NSColor(cgColor: inkCG) ?? .labelColor, range: NSRange(location: 0, length: ink.length))
+        ink.addAttribute(.foregroundColor, value: NSColor(cgColor: inkCG) ?? .textPrimary, range: NSRange(location: 0, length: ink.length))
         let s = ink.size()
         ink.draw(at: CGPoint(x: pixel(inner.midX - s.width / 2), y: pixel(inner.midY - s.height / 2)))
       } else if let glyph {
@@ -299,7 +301,7 @@ enum Keycap {
   static func textLine(_ tokens: [String], size: CGFloat = 24, highlighted: Bool = false, ink: NSColor? = nil, appearance: NSAppearance,
                        scale: CGFloat) -> Drawn? {
     guard !tokens.isEmpty else { return nil }
-    let color = ink ?? (highlighted ? NSColor.labelColor : NSColor.secondaryLabelColor)
+    let color = ink ?? (highlighted ? NSColor.textPrimary : NSColor.textSecondary)
     // Resolved in the appearance (the cache key, and the ink: a dynamic color drawn into a bitmap reads the current one).
     let cgColor = color.cgColor(in: appearance)
     let resolved = NSColor(cgColor: cgColor) ?? color

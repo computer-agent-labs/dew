@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// Where a dragged main page opens the split screen: over the side card's place in hover mode, the panel's glass,
-/// accentAlt at 10 % over it (30 % while the page is over it) and the split screen's arrow at 30 pt medium (fig while
-/// targeted, secondary at 40 % otherwise), easing over 0.1 s. Each showing is a new content view (`PassiveHostingView`:
+/// accentAlt faint over it (medium while the page is over it) and the split screen's arrow at 30 pt medium (fig while
+/// targeted, tertiary otherwise), easing over 0.1 s. Each showing is a new content view (`PassiveHostingView`:
 /// the E2E finds it by that name) that fades in over 0.2 s when it comes and out over 0.2 s when hover mode ends, then
 /// leaves the window (`FadingDropTargetView.fade`). It takes no clicks (the drag engine hit-tests its frame,
 /// `dropFrames.splitScreen`).
@@ -320,8 +320,8 @@ final class PassiveHostingView: NSView {
     tint.frame = bounds
     let ease = shownTarget == nil || shownTarget == hovered ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1))
     shownTarget = hovered
-    LayerMotion.replace(tint, "backgroundColor", to: shown.accentAlt.opacity(hovered ? 0.3 : 0.1).cgColor(in: appearance), animation: ease)
-    let ink: NSColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.secondaryLabelColor.opacity(0.4)
+    LayerMotion.replace(tint, "backgroundColor", to: (hovered ? shown.accentAlt.tint(.medium) : shown.accentAlt.tint(.faint)).cgColor(in: appearance), animation: ease)
+    let ink: NSColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.textTertiary
     let symbol = pairs ? "link" : toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left"
     if let image = SymbolImages.image(symbol, pointSize: 30, weight: .medium, color: ink,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
@@ -333,7 +333,7 @@ final class PassiveHostingView: NSView {
       let words = shown.label ?? ""
       label.isHidden = words.isEmpty
       label.stringValue = words
-      label.textColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.secondaryLabelColor
+      label.textColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.textSecondary
       let lh = words.isEmpty ? 0 : label.intrinsicContentSize.height
       let block = image.size.height + (words.isEmpty ? 0 : 10 + lh)
       let midX = contentWidth.map { min($0, bounds.width) / 2 } ?? bounds.midX

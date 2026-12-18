@@ -837,7 +837,7 @@ final class StripPagesList: NSView {
     for section in sections() {
       if let title = section.title {
         gap()
-        let label = Self.label(title, size: 11, weight: .semibold, color: .secondaryLabelColor)
+        let label = Self.label(title, size: 11, weight: .semibold, color: .textSecondary)
         let h = ceil(label.intrinsicContentSize.height)
         y += 6
         label.frame = CGRect(x: 6 + 10 - 2, y: y, width: inner - 20 + 4, height: h)
@@ -890,7 +890,7 @@ final class StripPagesList: NSView {
         }
         if members.allSatisfy({ $0.families.isEmpty }) {
           cardGap()
-          let empty = Self.label("No pages yet", size: 12, weight: .regular, color: .secondaryLabelColor)
+          let empty = Self.label("No pages yet", size: 12, weight: .regular, color: .textSecondary)
           let h = ceil(empty.intrinsicContentSize.height)
           empty.frame = CGRect(x: 4 + 10 - 2, y: cy + 10, width: cardWidth - 28, height: h)
           card.addSubview(empty)
@@ -969,7 +969,7 @@ final class StripPagesList: NSView {
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: effectiveAppearance) }
+    override func updateLayer() { layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance) }
   }
 
   /// A folder's or divider's icon (`StripSymbol`): its emoji, or its SF Symbol (13 pt medium, in `tint` or secondary), or
@@ -1012,7 +1012,7 @@ final class StripPagesList: NSView {
       emoji.isHidden = true
       let name = icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil ? nil : $0 } ?? fallback
       let scale = window?.backingScaleFactor ?? 2
-      guard let rendered = SymbolImages.image(name, pointSize: 13, weight: .medium, color: tint ?? .secondaryLabelColor,
+      guard let rendered = SymbolImages.image(name, pointSize: 13, weight: .medium, color: tint ?? .textSecondary,
                                              appearance: effectiveAppearance, scale: scale) else { glyph.isHidden = true; return }
       glyph.isHidden = false
       CATransaction.begin()
@@ -1034,7 +1034,7 @@ final class StripPagesList: NSView {
     weak var press: StripGroupPress?
     init(app: AppState, icon: String?, name: String) {
       symbol = Symbol(icon: icon, fallback: PageFolder.defaultSymbol, tint: app.palette.accent)
-      self.name = StripPagesList.label(name, size: 13, weight: .regular, color: .labelColor)
+      self.name = StripPagesList.label(name, size: 13, weight: .regular, color: .textPrimary)
       super.init(frame: .zero)
       addSubview(symbol)
       addSubview(self.name)
@@ -1146,7 +1146,7 @@ final class StripPagesList: NSView {
       CATransaction.setDisableActions(true)
       dashes.frame = bounds
       dashes.path = path
-      dashes.strokeColor = app.palette.accent.opacity(0.5).cgColor(in: effectiveAppearance)
+      dashes.strokeColor = app.palette.accent.cgColor(in: effectiveAppearance)
       CATransaction.commit()
       if let dropIn, let divider, let bounce = symbol.layer {
         dropIn.update(landings: FolderDropIn.landings(of: divider.id, app), bounce: bounce,
@@ -1271,8 +1271,8 @@ final class StripPagesList: NSView {
       self.done = done
       favicon = Favicon(app: app)
       sideFavicon = Favicon(app: app)
-      title = StripPagesList.label(tab.titleForTabRow, size: 13, weight: .regular, color: .labelColor)
-      sideTitle = StripPagesList.label("", size: 13, weight: .regular, color: .labelColor)
+      title = StripPagesList.label(tab.titleForTabRow, size: 13, weight: .regular, color: .textPrimary)
+      sideTitle = StripPagesList.label("", size: 13, weight: .regular, color: .textPrimary)
       super.init(frame: .zero)
       favicon.showsPeekBadge = true
       sideFavicon.showsPeekBadge = true
@@ -1365,15 +1365,15 @@ final class StripPagesList: NSView {
         let inset: CGFloat = 3, gap: CGFloat = 4
         mainTile.frame = CGRect(x: inset, y: inset, width: max(0, mid - gap / 2 - inset), height: bounds.height - 2 * inset)
         sideTile.frame = CGRect(x: mid + gap / 2, y: inset, width: max(0, bounds.width - inset - mid - gap / 2), height: bounds.height - 2 * inset)
-        let faint = NSColor.labelColor.opacity(0.06)
-        mainTile.backgroundColor = (isShown && !sideLit ? app.palette.accent.opacity(0.25) : faint).cgColor(in: appearance)
-        sideTile.backgroundColor = (isShown && sideLit ? app.palette.accentAlt.opacity(0.25) : faint).cgColor(in: appearance)
+        let faint = app.palette.levels.background2Glass
+        mainTile.backgroundColor = (isShown && !sideLit ? app.palette.accent.tint(.medium) : faint).cgColor(in: appearance)
+        sideTile.backgroundColor = (isShown && sideLit ? app.palette.accentAlt.tint(.medium) : faint).cgColor(in: appearance)
       }
       var trailing = (paired ? mid - 2 : bounds.width) - 10
       pin.isHidden = !pinned
       if pinned {
         let scale = window?.backingScaleFactor ?? 2
-        if let rendered = SymbolImages.image("dew.pin.fill", pointSize: 10, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        if let rendered = SymbolImages.image("dew.pin.fill", pointSize: 10, color: .textSecondary, appearance: appearance, scale: scale) {
           let box = CGRect(x: trailing - rendered.size.width, y: 0, width: rendered.size.width, height: bounds.height)
           pin.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
           rendered.apply(to: pin)

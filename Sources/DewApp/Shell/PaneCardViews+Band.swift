@@ -239,6 +239,7 @@ final class ToolbarBandFillView: NSView {
       fill.colors = ToolbarBandFade.samples(appearance).map(\.cgColor)
       fill.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
     } else {
+      // color: the page's band, read just below
       var cg = CGColor(gray: 1, alpha: 1)
       effectiveAppearance.performAsCurrentDrawingAppearance {
         cg = (look.tint.nsColor.usingColorSpace(.sRGB) ?? look.tint.nsColor).cgColor
@@ -251,5 +252,6 @@ final class ToolbarBandFillView: NSView {
 }
 
 extension RGBA {
+  // color: a color's own components, as they are
   var cgColor: CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }

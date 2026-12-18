@@ -1027,7 +1027,7 @@ final class DewPopoverFrameView: NSView {
     context.addPath(tip)
     context.setLineWidth(3)
     context.strokePath()
-    // Only the bands the light lies in, each a picture of its own: the rest of the frame's picture is clear.
+    // Only the band the light lies in, a picture of its own: the rest of the frame's picture is clear.
     light.contents = nil
     guard let picture = context.makeImage() else {
       light.sublayers = nil
@@ -1044,19 +1044,16 @@ final class DewPopoverFrameView: NSView {
     }
   }
 
-  /// The frame's light picture cut to the two bands the light lies in (`Emboss.lightPath`: up the right side from the
-  /// middle of the bottom-right corner's curve, round the top-right corner, along the top to the middle of the top-left
-  /// one): along the body's top, and down its right side under that, each as deep as half the corner radius and 2 pt more
-  /// (a corner's middle is 0.29 of the radius in), and a pixel more each way. Rects in the picture's pixels, top-down,
-  /// apart from each other; copied out byte for byte, so the whole picture can go (a twentieth of its bytes at the model
-  /// menu's size).
+  /// The frame's light picture cut to the band the light lies in (`Emboss.lightImage`: along the top and round the top
+  /// corners): along the body's top, as deep as the light goes (`Emboss.lightDepth`), and a pixel more each way. A rect in
+  /// the picture's pixels, top-down; copied out byte for byte, so the whole picture can go (a twentieth of its bytes at
+  /// the model menu's size).
   private static func lightBands(_ picture: CGImage, body: CGRect, cornerRadius: CGFloat, scale: CGFloat) -> [(rect: CGRect, image: CGImage)] {
     let w = picture.width, h = picture.height
-    let depth = cornerRadius / 2 + 2
+    let depth = Emboss.lightDepth(cornerRadius: cornerRadius, height: body.height)
     let top0 = max(0, Int((body.minY * scale).rounded(.down)) - 1)
     let top1 = min(h, Int(((body.minY + depth) * scale).rounded(.up)) + 1)
-    let right0 = max(0, Int(((body.maxX - depth) * scale).rounded(.down)) - 1)
-    let rects = [CGRect(x: 0, y: top0, width: w, height: top1 - top0), CGRect(x: right0, y: top1, width: w - right0, height: h - top1)]
+    let rects = [CGRect(x: 0, y: top0, width: w, height: top1 - top0)]
     guard let space = picture.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) else { return [] }
     return rects.compactMap { rect in
       guard rect.width > 0, rect.height > 0, let crop = picture.cropping(to: rect),
@@ -1252,7 +1249,7 @@ final class DewBubbleShadowWindow: NSPanel {
     collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
     setAccessibilityElement(false)
     picture.actions = ["bounds": NSNull(), "position": NSNull()]
-    picture.backgroundColor = CGColor(gray: 0, alpha: 1)
+    picture.backgroundColor = NSColor.shadowBlack.cgColor
     coverage.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "contentsScale": NSNull()]
     picture.mask = coverage
     host.layer?.addSublayer(picture)
@@ -1312,7 +1309,7 @@ final class DewBubbleShadowWindow: NSPanel {
         context.translateBy(x: 0, y: CGFloat(pixelsH))
         context.scaleBy(x: scale, y: -scale)
         context.setAlpha(alpha)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         context.addPath(path)
         context.fillPath()
         return true
@@ -1371,7 +1368,7 @@ final class DewPopoverFallbackFill: NSView {
     var light: Double
     var dark: Double
     @MainActor init(_ palette: Palette?) {
-      background = palette?.background ?? .windowBackgroundColor
+      background = palette?.background ?? .background1
       light = palette?.frameGlassFillOpacity(dark: false) ?? Palette.glassFillOpacity(dark: false)
       dark = palette?.frameGlassFillOpacity(dark: true) ?? Palette.glassFillOpacity(dark: true)
     }
@@ -1464,8 +1461,8 @@ enum DewPopoverFill {
   /// `rule`'s color in light or dark.
   static func color(_ rule: Rule, _ colors: Colors, dark: Bool) -> NSColor {
     switch rule {
-    case .frost: return colors.background.opacity(dark ? colors.dark : colors.light)
-    case .solid: return colors.background.withAlphaComponent(1)
+    case .frost: return colors.background.opacity(dark ? colors.dark : colors.light)  // color: the frame glass's fill (frameGlassFillOpacity)
+    case .solid: return colors.background.withAlphaComponent(1)  // color: the theme's background, whole
     }
   }
 

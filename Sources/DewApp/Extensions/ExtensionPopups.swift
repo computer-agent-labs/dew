@@ -181,7 +181,7 @@ final class ExtensionIcon: NSView {
       // and softer), and a pixel low.
       icon.frame = TextPixels.snapped(Pixel.centered(fit, on: CGPoint(x: box.midX, y: box.midY), scale: scale), in: self)
     } else if let glyph = SymbolImages.image("puzzlepiece.extension.fill", pointSize: size * (showsApproval ? 0.85 : 1), weight: .semibold,
-                                            color: fallbackColor ?? .labelColor, appearance: appearance, scale: scale) {
+                                            color: fallbackColor ?? .textPrimary, appearance: appearance, scale: scale) {
       icon.contents = amount > 0 ? grayed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
       icon.contentsGravity = .resize
@@ -218,9 +218,9 @@ final class ExtensionIcon: NSView {
     return context.makeImage()
   }
 
-  /// The orange "!" (white on orange), made once (two colors: SymbolImages draws one).
+  /// The warning "!" (its words on its fill), made once (two colors: SymbolImages draws one).
   private static let approvalBadge: NSImage? = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?
-    .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange]))
+    .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.onWarning, .warning]))
   private var badgeScale: CGFloat?
 
   /// `picture` at `pixels`, grayed by `amount`, made again only when the picture, the amount or its pixels change.
@@ -274,6 +274,7 @@ enum Grayscale {
     let r = resolved.redComponent, g = resolved.greenComponent, b = resolved.blueComponent
     let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
     let k = min(amount, 1)
+    // color: the given color grayed, worked out from its own
     return NSColor(red: r + (y - r) * k, green: g + (y - g) * k, blue: b + (y - b) * k, alpha: resolved.alphaComponent)
   }
 }
@@ -364,7 +365,7 @@ final class ModalGlyphButton: NSView {
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
 
-  init(symbol: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .secondaryLabelColor) {
+  init(symbol: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .textSecondary) {
     self.symbol = symbol
     self.pointSize = pointSize
     self.weight = weight
@@ -779,7 +780,7 @@ final class ExtensionPopupCard: SizedModal {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let h = headerHeight
     let n = name.intrinsicContentSize
     let nameWidth = min(220, ceil(n.width))
@@ -1064,7 +1065,7 @@ final class ModalTextButton: NSView {
   override var isFlipped: Bool { true }
 
   private func symbolImage() -> SymbolImages.Rendered? {
-    symbol.flatMap { SymbolImages.image($0, pointSize: label.font?.pointSize ?? 13, color: .labelColor, appearance: effectiveAppearance,
+    symbol.flatMap { SymbolImages.image($0, pointSize: label.font?.pointSize ?? 13, color: .textPrimary, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) }
   }
 
@@ -1371,9 +1372,9 @@ final class ExtensionAnchoredPopupLayer: NSView {
 }
 
 /// `ExtensionPopoverCard`: the popover's look (the frame's glass, filled with the theme's background, in the
-/// card-and-arrow shape, with the glass panel's shadow; a 0.5 pt edge of primary at 12 %): a 38 pt header (the icon, 16
+/// card-and-arrow shape, with the glass panel's shadow; a 0.5 pt edge in `line`): a 38 pt header (the icon, 16
 /// pt, and the name, 13 pt semibold, 8 pt apart, 12 pt in; "Send to side" when it can dock, and Close, 26 pt each, 6 pt
-/// from the right), a 1 pt line of primary at 8 %, then the page edge to edge (its bottom corners rounded).
+/// from the right), a 1 pt `line`, then the page edge to edge (its bottom corners rounded).
 ///
 /// The glass takes the arrow through a mask over Apple's glass view. The line under the header is lifted over the glass
 /// host's fill, as the edge is: a layer added by hand sits under the subviews' layers, so it lay under the fill and
@@ -1421,7 +1422,7 @@ final class ExtensionPopoverCard: NSView {
     addSubview(icon)
     addSubview(name)
     for (button, help) in [(toSide, "Send to side"), (close, "Close")] {
-      button.style = .standard(hovered: NSColor.labelColor.opacity(0.08), pressed: NSColor.labelColor.opacity(0.05))
+      button.style = .standard(hovered: NSColor.background3Glass, pressed: NSColor.background4Glass)
       button.setTip(app, help)
       addSubview(button)
     }
@@ -1497,10 +1498,11 @@ final class ExtensionPopoverCard: NSView {
     glass.frame = bounds
     glass.cornerRadius = ExtensionPopoverLayout.cornerRadius
     let opacity = look.colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+    // color: the frame glass's fill (glassFillOpacity)
     fill.fillColor = look.colors.background.opacity(opacity).cgColor(in: appearance)
     edge.frame = bounds
     edge.path = path
-    edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     // The header.
     let header = ExtensionPopoverLayout.headerHeight
     icon.frame = CGRect(x: 12, y: card.minY + (header - 16) / 2, width: 16, height: 16)
@@ -1515,7 +1517,7 @@ final class ExtensionPopoverCard: NSView {
     let nx: CGFloat = 12 + 16 + 8
     name.frame = CGRect(x: nx - 2, y: card.minY + (header - n.height) / 2, width: max(0, min(n.width, right - 4 - nx + 4)), height: n.height)
     line.frame = CGRect(x: 0, y: card.minY + header, width: bounds.width, height: 1)
-    line.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    line.backgroundColor = NSColor.line.cgColor(in: appearance)
     box.frame = CGRect(x: 0, y: card.minY + header + 1, width: layout.page.width, height: max(0, layout.page.height - 1))
   }
 }

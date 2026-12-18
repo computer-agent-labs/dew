@@ -541,7 +541,7 @@ final class DeviceChooserModal: SizedModal {
     private let list = FlippedView()
     private var rows: [Row] = []
     private let spinner = NSProgressIndicator()
-    private let scanning = wrappingLabel("", size: 12, color: .tertiaryLabelColor, lines: 1)
+    private let scanning = wrappingLabel("", size: 12, color: .textTertiary, lines: 1)
     private let again = NSButton(title: "Look again", target: nil, action: nil)
     private var mode: (list: Bool, spinner: Bool, scanningRow: Bool, again: Bool, empty: Bool) = (false, false, false, false, true)
 
@@ -560,7 +560,7 @@ final class DeviceChooserModal: SizedModal {
       addSubview(scanning)
       again.isBordered = false
       DewType.track(again, 13)
-      again.contentTintColor = .linkColor
+      again.contentTintColor = app.palette.accent
       AccessibilityFixes.setIdentifier("modal.deviceChooser.rescan", on: again)
       ClosureAction.attach(again) { [weak self] in self?.rescan?() }
       // `.link` with `dewButtonPointer`: the pointing hand.
@@ -652,7 +652,7 @@ final class DeviceChooserModal: SizedModal {
     }
 
     /// A device: the circle (filled when picked, hidden for a prompt), 8 pt, its name (middle-truncated), and on the
-    /// right "Connected" / "Paired" (caption, tertiary); 4 × 6 pt in; picked: the accent at 12 % behind it (r6).
+    /// right "Connected" / "Paired" (caption, tertiary); 4 × 6 pt in; picked: Background 4 behind it (r6).
     final class Row: NSView {
       /// The first click into a window that isn't key (or with Dew behind) presses it.
       override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -660,7 +660,7 @@ final class DeviceChooserModal: SizedModal {
       private let app: AppState
       private let circle = StillLayer()
       private let name = wrappingLabel("", size: 13, lines: 1)
-      private let badge = wrappingLabel("", size: 10, color: .tertiaryLabelColor, lines: 1)
+      private let badge = wrappingLabel("", size: 10, color: .textTertiary, lines: 1)
       var tap: (() -> Void)?
       private var picked = false
       private var prompt = false
@@ -699,10 +699,10 @@ final class DeviceChooserModal: SizedModal {
         super.layout()
         let appearance = effectiveAppearance
         let scale = window?.backingScaleFactor ?? 2
-        layer?.backgroundColor = picked ? NSColor.controlAccentColor.opacity(0.12).cgColor(in: appearance) : nil
+        layer?.backgroundColor = picked ? app.palette.levels.background4Glass.cgColor(in: appearance) : nil
         var x: CGFloat = 6
         if let image = SymbolImages.image(picked ? "checkmark.circle.fill" : "circle", pointSize: 13,
-                                         color: picked ? .controlAccentColor : .secondaryLabelColor, appearance: appearance, scale: scale) {
+                                         color: picked ? app.palette.accent : .textSecondary, appearance: appearance, scale: scale) {
           image.apply(to: circle)
           circle.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
           circle.opacity = prompt ? 0 : 1

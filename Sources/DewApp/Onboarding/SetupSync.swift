@@ -59,7 +59,7 @@ final class SyncColumn: SetupPageColumn {
   private static func toggleState(_ system: OnboardingSystem) -> SetupSettingRow.State {
     let on = system.syncOn
     return .init(detail: "", toggle: on, symbol: on ? "arrow.triangle.2.circlepath" : "pause.circle",
-                 symbolColor: on ? .accentMain : .secondaryLabelColor)
+                 symbolColor: on ? .accentMain : .textSecondary)
   }
 
   override func readState() {
@@ -108,13 +108,13 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
   }
 
   private let box = SetupSelectableCard(selected: false, cornerRadius: 12)
-  private let digits = SetupText.line(KeyAskText.noDigits, size: 20, weight: .medium, design: .monospaced, color: .secondaryLabelColor)
+  private let digits = SetupText.line(KeyAskText.noDigits, size: 20, weight: .medium, design: .monospaced, color: .textSecondary)
   private let field = NSTextField()
-  private let failure = SetupText.wrapping("", size: 12.5, color: .alert)
-  private let codeLead = SetupText.line(SyncJoinColumn.lostMac, size: 13, color: .secondaryLabelColor)
+  private let failure = SetupText.wrapping("", size: 12.5, color: .failureInk)
+  private let codeLead = SetupText.line(SyncJoinColumn.lostMac, size: 13, color: .textSecondary)
   private let codeWords = SetupText.line(SyncJoinColumn.useCode, size: 13, weight: .semibold, color: SetupColors.accent)
   private let codeLink: SetupHostButton
-  private let macLead = SetupText.line(SyncJoinColumn.haveMac, size: 13, color: .secondaryLabelColor)
+  private let macLead = SetupText.line(SyncJoinColumn.haveMac, size: 13, color: .textSecondary)
   private let macWords = SetupText.line(SyncJoinColumn.useMac, size: 13, weight: .semibold, color: SetupColors.accent)
   private let macLink: SetupHostButton
   private var shownCode: Bool?
@@ -222,7 +222,7 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
     digits.isHidden = false
     box.isHidden = !(waiting || ask == .none)
     digits.stringValue = shown ?? KeyAskText.noDigits
-    digits.textColor = shown == nil ? .secondaryLabelColor : .labelColor
+    digits.textColor = shown == nil ? .textSecondary : .textPrimary
     digits.setAccessibilityLabel(shown.map { "Numbers: \($0)" } ?? "No numbers yet")
     let asks = KeyAskText.canAskAgain(ask)
     primary.update(title: asks || ask == .limited ? KeyAskText.askTitle(ask) : KeyAskText.waitingStatus, progress: nil,
@@ -374,10 +374,10 @@ final class SetupSyncPicture: SetupSkyPicture {
   /// filling the hole each one draws around.
   private let screensView = SetupDecor()
   private let screens = [SetupLayers.quiet(CALayer()), SetupLayers.quiet(CALayer())]
-  private let left = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .secondaryLabelColor)
-  private let right = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .secondaryLabelColor)
-  private let leftLabel = SetupText.line("This Mac", size: 12.5, weight: .medium, color: .labelColor)
-  private let rightLabel = SetupText.line("Your other Macs", size: 12.5, weight: .medium, color: .labelColor)
+  private let left = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .textSecondary)
+  private let right = SetupSymbol("laptopcomputer", pointSize: 80, weight: .light, color: .textSecondary)
+  private let leftLabel = SetupText.line("This Mac", size: 12.5, weight: .medium, color: .textPrimary)
+  private let rightLabel = SetupText.line("Your other Macs", size: 12.5, weight: .medium, color: .textPrimary)
   /// Both lanes, faded as one when sync turns off: a view of their own over the glass (a layer added straight to the
   /// holder's went under its subviews' layers, behind the glass).
   private let lanesView = SetupDecor()
@@ -501,7 +501,7 @@ final class SetupSyncPicture: SetupSkyPicture {
 
   private func colorDots() {
     var color: CGColor = SetupColors.accent.cgColor
-    if !on { effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.tertiaryLabelColor.cgColor } }
+    if !on { effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.textDisabled.cgColor } }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for dot in dots { dot.layer.backgroundColor = color }

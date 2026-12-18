@@ -253,7 +253,7 @@ final class SettingsListPage: NSView {
     }
     // The notice over the page (secondary, wrapping), 5 pt above it.
     if !notice.isHidden {
-      notice.textColor = .secondaryLabelColor
+      notice.textColor = .textSecondary
       let nh = ceil(notice.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height)
       notice.frame = CGRect(x: -2, y: y, width: width + 4, height: nh)
       y += nh + 5
@@ -268,7 +268,7 @@ final class SettingsListPage: NSView {
       search.frame = CGRect(x: 14, y: y + 10 + (lineHeight - fs.height) / 2, width: max(0, menuButton.frame.minX - 8 - 14), height: fs.height)
       y += 10 + lineHeight + 10
       topHairline.frame = CGRect(x: 14, y: y, width: width - 28, height: 1)
-      topHairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      topHairline.backgroundColor = NSColor.line.cgColor(in: appearance)
       y += 1
     } else {
       // The intro, 6 pt above and below, 14 pt in; then 5 pt.
@@ -309,10 +309,10 @@ final class SettingsListPage: NSView {
       loading.frame = CGRect(x: listRect.midX - ls.width / 2, y: listRect.midY - ls.height / 2, width: ls.width, height: ls.height)
     }
     card.frame = cardRect
-    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     scroll.frame = listRect
     // The rows, 1 pt in from the card, hairlines between them.
     var ry: CGFloat = 1
@@ -320,7 +320,7 @@ final class SettingsListPage: NSView {
     for (k, row) in rows.enumerated() {
       if k > 0 {
         hairlines[k - 1].frame = CGRect(x: 1 + 14, y: ry, width: rw - 14, height: 1)
-        hairlines[k - 1].backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        hairlines[k - 1].backgroundColor = NSColor.line.cgColor(in: appearance)
         ry += 1
       }
       let h = row.height(width: rw)
@@ -328,12 +328,11 @@ final class SettingsListPage: NSView {
       ry += h
     }
     column.frame = CGRect(x: 0, y: 0, width: width, height: max(listRect.height, ry + 1))
-    // Disabled, half opacity on the fill and on the title each (`StandardButtonMetrics.disabledOpacity`).
-    let dim: CGFloat = actionDisabled ? StandardButtonMetrics.disabledOpacity : 1
+    // Disabled: the fill at rest and the title in the disabled words.
     actionButton.radius = 6
-    actionButton.color = NSColor.labelColor.opacity(0.08 * dim)
-    actionButton.hoveredColor = NSColor.labelColor.opacity(0.12 * dim)
-    actionLabel.textColor = NSColor.labelColor.opacity(dim)
+    actionButton.color = NSColor.background2Glass
+    actionButton.hoveredColor = actionDisabled ? NSColor.background2Glass : NSColor.background3Glass
+    actionLabel.textColor = actionDisabled ? .textDisabled : .textPrimary
   }
 }
 
@@ -369,7 +368,7 @@ final class BackLink: NSView {
   override var isFlipped: Bool { true }
 
   private var glyph: SymbolImages.Rendered? {
-    SymbolImages.image("chevron.left", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+    SymbolImages.image("chevron.left", pointSize: 11, weight: .semibold, color: .textSecondary, appearance: effectiveAppearance,
                       scale: window?.backingScaleFactor ?? 2)
   }
 
@@ -388,7 +387,7 @@ final class BackLink: NSView {
       chevron.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 4
     }
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
   }
@@ -444,7 +443,7 @@ final class LoadingText: NSView {
   @objc private func tick() {
     let count = Int(Date().timeIntervalSinceReferenceDate / 0.4) % 4
     label.stringValue = text + String(repeating: ".", count: count)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
   }
@@ -471,7 +470,7 @@ final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
   private var tracking: NSTrackingArea?
   /// The accent, from its page (`AccentedRow`: set before the row is first laid out, and again when it changes): layout
   /// reads this, not the palette.
-  var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
+  var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
 
   init(app: AppState, icon: IconSpec, title: String, subtitle: String, selected: Bool, id: String?, hoverEnabled: @escaping () -> Bool,
        toggle: @escaping () -> Void) {
@@ -521,7 +520,7 @@ final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
+    layer?.backgroundColor = (selected ? accent.tint(.soft) : hovering ? accent.tint(.faint) : .clear).cgColor(in: appearance)
     if let drawn = IconGlyph.draw(iconSpec, .init(color: nil, fontSize: 13, size: 17, height: 17), cache: imageCache,
                                       offline: false, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
@@ -537,7 +536,7 @@ final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
     }
     let lead: CGFloat = 14 + 17 + 10
     let w = max(0, end - 8 - lead)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     subtitle.textColor = Settings.secondaryText
     let ts = title.intrinsicContentSize
     let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude))
@@ -653,7 +652,7 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
 
   override var isFlipped: Bool { true }
 
-  /// In a sheet (`settingsInSheet`): 24 pt high on the primary at 7 %, r6, as the sheet's search field.
+  /// In a sheet (`settingsInSheet`): 24 pt high on Background 2, r6, as the sheet's search field.
   var inSheet = false {
     didSet {
       layer?.cornerRadius = inSheet ? 6 : 5
@@ -663,7 +662,7 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
 
   /// The up-down arrows every other menu in Settings has: `chevron.up.chevron.down`, 9 pt semibold, gray.
   private var glyph: SymbolImages.Rendered? {
-    SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+    SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .textSecondary, appearance: effectiveAppearance,
                       scale: window?.backingScaleFactor ?? 2)
   }
 
@@ -688,10 +687,10 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = (inSheet ? NSColor.labelColor.opacity(0.07) : colors.background.highlighted(.low)).cgColor(in: appearance)
+    layer?.backgroundColor = (inSheet ? ThemeLevels.of(colors.background).background2Glass : ThemeLevels.of(colors.background).background2).cgColor(in: appearance)
     hover.frame = bounds
-    hover.backgroundColor = colors.accent.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
-    label.textColor = .labelColor
+    hover.backgroundColor = (hovering ? colors.accent.tint(.faint) : .clear).cgColor(in: appearance)
+    label.textColor = .textPrimary
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: 10 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     if let g = glyph {
@@ -822,12 +821,12 @@ final class MenuCellList: NSView {
         let color = WorkspaceSettings.ProfileButton.color(profile.color)
         badge.backgroundColor = color.cgColor(in: appearance)
         badge.frame = CGRect(x: x, y: (bounds.height - 18) / 2, width: 18, height: 18)
-        initial.textColor = NSColor.white.readable(on: color)
+        initial.textColor = NSColor.white.readable(on: color)  // color: words on the profile's own color
         let s = initial.intrinsicContentSize
         initial.frame = CGRect(x: x + (18 - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
         x += 18 + 5
       }
-      label.textColor = cell.selected || hovering ? .labelColor : .secondaryLabelColor
+      label.textColor = cell.selected || hovering ? .textPrimary : .textSecondary
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - 10 - x + 4), height: ls.height)
     }
@@ -938,10 +937,10 @@ final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDel
   private var popover: DewPopover?
   /// The accent, from its page (`AccentedRow`: set before the row is first laid out, and again when it changes):
   /// layout reads this, not the palette; its switch takes it where it is.
-  var accent: NSColor = .controlAccentColor {
+  var accent: NSColor = .accentMain {
     didSet {
       guard accent != oldValue else { return }
-      Accent.apply(allOff ? .secondaryLabelColor : accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
+      Accent.apply(allOff ? .textSecondary : accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
       needsLayout = true
     }
   }
@@ -979,7 +978,7 @@ final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDel
     toggleSwitch.controlSize = .small
     toggleSwitch.state = showsOn ? .on : .off
     toggleSwitch.isEnabled = tweak.recipe.knownKind != nil
-    Accent.apply(allOff ? .secondaryLabelColor : accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
+    Accent.apply(allOff ? .textSecondary : accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
     let target = SettingsRowView.ActionTarget { [weak toggleSwitch] in setOn(toggleSwitch?.state == .on) }
     toggleSwitch.target = target
     toggleSwitch.action = #selector(SettingsRowView.ActionTarget.run)
@@ -1033,11 +1032,11 @@ final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDel
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
+    layer?.backgroundColor = (selected ? accent.tint(.soft) : hovering ? accent.tint(.faint) : .clear).cgColor(in: appearance)
     let sw = toggleSwitch.intrinsicContentSize
     toggleSwitch.frame = CGRect(x: bounds.width - 14 - sw.width, y: (bounds.height - sw.height) / 2, width: sw.width, height: sw.height)
     var end = toggleSwitch.frame.minX - 8
-    if !tweak.versions.isEmpty, let g = SymbolImages.image("clock.arrow.circlepath", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    if !tweak.versions.isEmpty, let g = SymbolImages.image("clock.arrow.circlepath", pointSize: 13, color: .textSecondary, appearance: appearance, scale: scale) {
       let r = versionsRect
       g.apply(to: versions)
       versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
@@ -1056,7 +1055,7 @@ final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDel
     emoji.frame = CGRect(x: 14 + (20 - es.width) / 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
     let lead: CGFloat = 14 + 20 + 8
     let w = max(0, end - 8 - lead)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     subtitle.textColor = Settings.secondaryText
     let ts = title.intrinsicContentSize
     let ss = subtitle.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude))

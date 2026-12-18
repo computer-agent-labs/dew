@@ -506,15 +506,15 @@ enum DevServerLook {
 
   static func color(_ phase: DevServers.Phase) -> NSColor {
     switch phase {
-    case .running: return .systemGreen
-    case .stopping: return .systemOrange
-    case .exited(let code): return code == 0 || code == nil ? .systemGray : .systemRed
+    case .running: return .successMark
+    case .stopping: return .warningMark
+    case .exited(let code): return code == 0 || code == nil ? .textTertiary : .failureMark
     }
   }
 
-  /// The drawer's ground and its plain text.
-  static let ground = NSColor(white: 0.11, alpha: 1)
-  static let text = NSColor(white: 0.86, alpha: 1)
+  /// The drawer's ground and its plain text (the drawer is always dark).
+  static let ground = NSColor.background1
+  static let text = NSColor.textPrimary
   static let height: CGFloat = 260
 
   /// The agreement's code (a script, a hook, a run setting) is shown whole: past `codeScrollLines` lines (or as many
@@ -536,14 +536,14 @@ enum DevServerLook {
   nonisolated static func ansi(_ index: Int) -> NSColor {
     if index < 16 {
       let (r, g, b) = ansiBase[max(0, index)]
-      return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+      return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)  // color: the terminal's own ANSI colors
     }
     if index < 232 {
       let n = index - 16
       let level = { (v: Int) -> Double in v == 0 ? 0 : Double(55 + v * 40) / 255 }
-      return NSColor(srgbRed: level(n / 36), green: level((n / 6) % 6), blue: level(n % 6), alpha: 1)
+      return NSColor(srgbRed: level(n / 36), green: level((n / 6) % 6), blue: level(n % 6), alpha: 1)  // color: the terminal's own ANSI colors
     }
-    return NSColor(white: Double(8 + (min(index, 255) - 232) * 10) / 255, alpha: 1)
+    return NSColor(white: Double(8 + (min(index, 255) - 232) * 10) / 255, alpha: 1)  // color: the terminal's own ANSI colors
   }
 
   /// A log line drawn: its colored runs (`AnsiText`), its file:line references as links into the editor
@@ -553,7 +553,8 @@ enum DevServerLook {
     let bold = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
     for run in AnsiText.runs(line) {
       var color = run.style.color.map(ansi) ?? text
-      if run.style.dim { color = color.withAlphaComponent(0.55) }
+      // color: the terminal's faint style on its own ANSI colors (plain words: tertiary)
+      if run.style.dim { color = run.style.color == nil ? .textTertiary : color.withAlphaComponent(0.55) }
       var attributes: [NSAttributedString.Key: Any] = [.font: run.style.bold ? bold : font, .foregroundColor: color]
       if run.style.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
       out.append(NSAttributedString(string: run.text, attributes: attributes))

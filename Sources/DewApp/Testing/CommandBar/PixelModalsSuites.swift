@@ -41,6 +41,10 @@ final class PixelModalsSuites: E2ESuiteProvider {
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.dialogs() }
       }
+      s.test("modals-components", timeout: 600, requires: ui) { ctx in
+        let p = try await PixelModals(ctx)
+        try await p.components()
+      }
       s.test("modals-sheets", timeout: 900, requires: ui) { ctx in
         let p = try await PixelModals(ctx)
         try await p.eachLook { try await p.sheets() }
@@ -68,6 +72,8 @@ final class PixelModals {
   /// The fixed pages of "Pixel Two" (unloaded: never shown), by name.
   private(set) var pages: [String: UUID] = [:]
   private(set) var mainWorkspace: UUID?
+  /// The plain page behind the modals (`fixtures`), by id.
+  private var blankPage: String?
   private(set) var otherWorkspace: UUID?
   /// The window's content rect every capture is taken at (`shot` puts the window back if it moved since, from the frame
   /// for that content worked out then: a run's first test saw the title bar settle after the frame was set).
@@ -133,11 +139,34 @@ final class PixelModals {
     // A fresh workspace may carry a seed page, or open the bar for its first page.
     for tab in d.e2eWorkspaces().first(where: { $0.id == main })?.tabs ?? [] { await d.e2eCloseTab(id: tab.id) }
     env.modals.dismiss()
+    // `DEW_PIXEL_THEME=<light|dark|system|magic|custom>` draws the run in that theme (Magic, the default, unless set):
+    // System shows the fixed levels in both looks; Personal (`custom`) is Sunrise's two colors, following the Mac's
+    // look. Put back when the test ends.
+    if let name = ProcessInfo.processInfo.environment["DEW_PIXEL_THEME"], let scheme = ColorSchemeSetting(rawValue: name),
+       let app = (NSApp.delegate as? AppDelegate)?.appState {
+      let saved = app.colorScheme, savedTheme = app.preferences.customTheme
+      if scheme == .custom {
+        var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
+        theme.appearance = .auto
+        app.preferences.customTheme = theme
+      }
+      app.colorScheme = scheme
+      app.updatePalette()
+      ctx.onCleanup {
+        app.preferences.customTheme = savedTheme
+        app.colorScheme = saved
+        app.updatePalette()
+      }
+    }
     // One plain white page behind every modal, drawn by the engine: the empty workspace's warm glow is the shell's own,
     // and its 1-2 levels' difference over most of the window (the backdrop's rows in a sweep) drowned the modals'.
-    let blank = URL(string: "data:text/html,%3Ctitle%3EPixel%3C/title%3E%3Cbody%20style=%22margin:0;background:%23fff%22%3E%3C/body%3E")!
+    // `DEW_PIXEL_PAGE=<hex>` paints it that color instead, so Magic takes its frame from it (the modals on a theme's
+    // own background, not only Brand zero).
+    let pageColor = ProcessInfo.processInfo.environment["DEW_PIXEL_PAGE"].flatMap { RGBA(hex: $0) }?.hex.lowercased() ?? "fff"
+    let blank = URL(string: "data:text/html,%3Ctitle%3EPixel%3C/title%3E%3Cbody%20style=%22margin:0;background:%23\(pageColor)%22%3E%3C/body%3E")!
     let page = await d.e2eCreateTab(url: blank, workspaceID: main, parentID: nil, select: true)
     _ = try await ctx.readyBrowser(d, window, page, fixtureReady: false)
+    blankPage = page
     env.modals.dismiss()
     mainWorkspace = UUID(uuidString: main)
     otherWorkspace = UUID(uuidString: other)
@@ -474,6 +503,74 @@ final class PixelModals {
     await shot("confirm", "display-capture")
     await present(.clearTabs); await shot("confirm", "clear-tabs")
     await close()
+  }
+
+  /// The emboss's top light where it shows, in every kind of theme in one run: the favorites, the selected page among
+  /// others, the sidebar's address field and Ask Dew's key (`components-<theme>/sidebar`), and a dialog's keys
+  /// (`components-<theme>/alert`). System light and dark (the fixed levels), Magic on a green page (light) and on a navy
+  /// one (dark), and Personal (Sunrise's two colors) light and dark. The address goes in the sidebar, three favorites are
+  /// added, and the theme is put back at the end.
+  func components() async throws {
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let main = try ctx.unwrap(mainWorkspace, "Pixel")
+    let wasInSidebar = app.preferences.addressBarInSidebar
+    let savedScheme = app.colorScheme, savedTheme = app.preferences.customTheme
+    app.setBoolPreference(.addressBarInSidebar, true)
+    ctx.onCleanup {
+      app.setBoolPreference(.addressBarInSidebar, wasInSidebar)
+      app.preferences.customTheme = savedTheme
+      app.colorScheme = savedScheme
+      app.updatePalette()
+    }
+    var favorites: [BrowserTab] = []
+    for name in ["mail", "docs", "calendar"] {
+      let url = URL(string: "https://example.com/pixel/\(name)")!
+      if let favorite = app.actions.addFavorite(url: url, title: name.capitalized, open: false) { favorites.append(favorite) }
+    }
+    ctx.onLateCleanup { for favorite in favorites { app.library.removeFavorite(favorite) } }
+    // Two pages beside the selected one, never selected (never loaded).
+    let others = ["notes", "roadmap"].map { URL(string: "https://example.com/pixel/\($0)")! }
+    _ = await shell.e2eCreateTabs(urls: others, parents: others.map { _ in nil }, workspaceID: main.uuidString)
+    var personal = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
+    personal.appearance = .auto
+    let noop: @MainActor () -> Void = {}
+    let alertButtons = [ModalButton(title: "Got it!", style: .mainAction, action: noop), ModalButton(title: "Later", style: .cancelAction, action: noop)]
+    let themes: [(name: String, scheme: ColorSchemeSetting, page: String, looks: [String])] = [
+      ("system", .system, "fff", ["light", "dark"]), ("magic-green", .magic, "e8f5e9", ["light"]),
+      ("magic-navy", .magic, "202536", ["dark"]), ("personal", .custom, "fff", ["light", "dark"]),
+    ]
+    for theme in themes {
+      try await ctx.step("components, \(theme.name)") {
+        if theme.scheme == .custom { app.preferences.customTheme = personal }
+        app.colorScheme = theme.scheme
+        app.updatePalette()
+        try await repaint(theme.page, in: main)
+        for name in theme.looks {
+          env.modals.dismiss()
+          NSApp.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
+          look = name
+          if let content = window.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: window) }
+          await ctx.sleep(1.5)
+          await shot("components-\(theme.name)", "sidebar")
+          await present(.modalAlert(ModalContent(title: "Pages moved", icon: .symbol("arrow.right.circle.fill"),
+                                                 text: "Your 4 pages are in **Pixel Two** now.", buttons: alertButtons), large: false))
+          await shot("components-\(theme.name)", "alert")
+          await close()
+        }
+      }
+    }
+  }
+
+  /// The plain page behind the modals in `hex` instead (Magic takes its frame from it): a new one, selected and loaded,
+  /// in place of the last, so the rows stay the same.
+  private func repaint(_ hex: String, in workspace: UUID) async throws {
+    let url = URL(string: "data:text/html,%3Ctitle%3EPixel%3C/title%3E%3Cbody%20style=%22margin:0;background:%23\(hex)%22%3E%3C/body%3E")!
+    let page = await shell.e2eCreateTab(url: url, workspaceID: workspace.uuidString, parentID: nil, select: true)
+    _ = try await ctx.readyBrowser(shell, window, page, fixtureReady: false)
+    if let old = blankPage { await shell.e2eCloseTab(id: old) }
+    blankPage = page
+    env.modals.dismiss()
+    await ctx.sleep(0.8)
   }
 
   // MARK: I. The list modals beside Lazy Search

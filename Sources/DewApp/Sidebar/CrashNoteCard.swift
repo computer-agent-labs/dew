@@ -80,7 +80,7 @@ final class CrashNoteCard: NSView {
     let lead = inner.minX + Self.emojiWidth + Self.gap
     let font = DewType.font(size)
     title.font = font
-    title.textColor = NSColor.labelColor.opacity(0.85)
+    title.textColor = .textPrimary
     title.maximumNumberOfLines = wraps ? 2 : 1
     title.lineBreakMode = wraps ? .byWordWrapping : .byClipping
     emoji.font = font
@@ -89,7 +89,7 @@ final class CrashNoteCard: NSView {
     let rowHeight = max(ceil(ts.height), 18)
     let es = emoji.intrinsicContentSize
     detail.font = DewType.font(12)  // set at each measure (the card is measured and laid out by this, at the size now)
-    detail.textColor = .secondaryLabelColor
+    detail.textColor = .textSecondary
     detail.maximumNumberOfLines = wraps ? 2 : 1
     let detailRoom = max(0, inner.maxX - lead)
     let ds = detail.sizeThatFits(NSSize(width: detailRoom + 4, height: .greatestFiniteMagnitude))
@@ -235,8 +235,8 @@ final class CrashNoteCard: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.07 : 0).cgColor(in: appearance)
-      if let image = SymbolImages.image("xmark", pointSize: 9.5, weight: .bold, color: NSColor.secondaryLabelColor.opacity(0.9),
+      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      if let image = SymbolImages.image("xmark", pointSize: 9.5, weight: .bold, color: .textTertiary,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)

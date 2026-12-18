@@ -90,6 +90,7 @@ final class NewPageSearchHost: NSView {
   /// The ink at `share` toward the appearance's text (black in light, white in dark), resolved where it's drawn: the
   /// contrast gate's secondary ink (`NewPageSearchContrast.secondaryInk`).
   static func ink(_ share: Double) -> NSColor {
+    // color: the contrast gate's ink, the one `NewPageSearchContrast` solves the glass's tint for
     .dynamic { appearance in ColorMath.isDark(appearance) ? NSColor(white: 1, alpha: share) : NSColor(white: 0, alpha: share) }
   }
 
@@ -97,6 +98,7 @@ final class NewPageSearchHost: NSView {
   /// contrast gate's 64 %, brighter in dark (`NewPageSearchContrast.typingSecondaryInk`).
   static let typingSecondaryInk: NSColor = .dynamic { appearance in
     let dark = ColorMath.isDark(appearance)
+    // color: the contrast gate's solved ink (`NewPageSearchContrast`)
     return NSColor(white: dark ? 1 : 0, alpha: NewPageSearchContrast.typingSecondaryInk(dark: dark))
   }
 
@@ -315,7 +317,7 @@ final class NewPageSearchHost: NSView {
     veil.frame = frame
     veil.cornerRadius = 18
     veil.cornerCurve = .continuous
-    veil.backgroundColor = NSColor.labelColor.withAlphaComponent(0.08).cgColor(in: effectiveAppearance)
+    veil.backgroundColor = app.palette.levels.background4Glass.cgColor(in: effectiveAppearance)
     veil.opacity = 0
     veil.zPosition = 3
     let fade = CAKeyframeAnimation(keyPath: "opacity")
@@ -518,7 +520,7 @@ final class NewPageSearchHost: NSView {
       restField.frame = Pixel.origin(restField.frame(forAlignmentRect: CGRect(x: x, y: fieldRect.midY - h / 2,
                                                                                width: max(0, fieldEnd - x), height: h)),
                                      scale: scale)
-      if let drawn = IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),
+      if let drawn = IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
                                     cache: nil, offline: false, appearance: appearance, scale: scale) {
         drawn.apply(to: restIcon)
         restIcon.frame = drawn.frame.offsetBy(dx: barFrame.minX + Pixel.round(LazySearch.headerIconX(inset: inset), scale: scale),
@@ -602,6 +604,7 @@ final class NewPageSearchHost: NSView {
   /// each card, and the highlighted row's face on the tint it's on.
   private func applyGlass(pending: Bool, appearance: NSAppearance, dark: Bool) {
     let background = app.palette.background.rgba(for: appearance)
+    // color: the theme's background made opaque, for the glass's contrast maths
     let opaque = RGBA(r: background.r, g: background.g, b: background.b)
     let picture = backdropLook?()
     let rest = picture.map { NewPageSearchContrast.tint(on: $0, background: opaque, dark: dark, pending: pending) }
@@ -616,7 +619,9 @@ final class NewPageSearchHost: NSView {
                                          cards: cards.isNull ? nil : cards)
       }
     } ?? rest
+    // color: the glass's tint, solved from the picture under it
     func color(_ t: NewPageSearchContrast.Tint, alpha: Double) -> NSColor { NSColor(red: t.color.r, green: t.color.g, blue: t.color.b, alpha: alpha) }
+    // color: the typing frost's wash, the picture's own color
     let washColor = wash.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: TypingFrost.washOpacity) }
     // Every card frosts the picture under it.
     let blur = pending ? nil : glassFrost?()

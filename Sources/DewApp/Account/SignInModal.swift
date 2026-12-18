@@ -4,7 +4,7 @@ import DewCore
 /// The sign-in modal (Account/SignInModalView.swift's `SignInModalView()`, `welcomeWindow == false`: `modalBody`, in
 /// AppKit): the signed-out window's card column on its own, close to what you get on first launch when signed out,
 /// 380 × 480 (`ModalLayout.signInSize`), on the panel glass (r18, its rim and clip 1 pt in) with the panel outline
-/// (primary 5 %) and the sign-in's neutral frost over the glass (`SetupNeutralFrost`, design rule C8). The card's
+/// (`line`) and the sign-in's neutral frost over the glass (`SetupNeutralFrost`, design rule C8). The card's
 /// pieces (`SignInCard`'s): the logo 32 pt down and 35 in, the footer 32 above the bottom, and between them, centered,
 /// the step's column, 310 pt wide:
 ///
@@ -251,7 +251,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   private func makeColumn() -> SignInColumn {
     guard let account else {
       return SignInColumn(rows: [.init(TextRow("Dew isn't available in this build.", size: 14,
-                                                       color: .secondaryLabelColor), 0)])
+                                                       color: .textSecondary), 0)])
     }
     switch account.signInStep {
     case .waitingForCode(let address): return waiting(account, email: address)
@@ -269,16 +269,16 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     let body = NSMutableAttributedString()
     for (k, part) in text.components(separatedBy: "**").enumerated() {
       body.append(NSAttributedString(string: part, attributes: [.font: DewType.font(14, weight: k % 2 == 1 ? .bold : .regular),
-                                                                .foregroundColor: NSColor.secondaryLabelColor]))
+                                                                .foregroundColor: NSColor.textSecondary]))
     }
     // text-size: a hero title (display at 30, as the setup's), fixed at every size.
     return [.init(TextRow(attributed: NSAttributedString(string: title, attributes: [.font: DewFont.display(30, weight: .bold),
-                                                                                       .foregroundColor: NSColor.labelColor])), 0),
+                                                                                       .foregroundColor: NSColor.textPrimary])), 0),
             .init(TextRow(attributed: body), 10)]
   }
 
   private func errorRow(_ message: String) -> NSView {
-    SignInModalLabel(message, font: DewType.font(12.5), color: .alert).with { ViewAnchors.tag($0, "signin.error") }
+    SignInModalLabel(message, font: DewType.font(12.5), color: NSColor.failureInk).with { ViewAnchors.tag($0, "signin.error") }
   }
 
   private func welcome(_ account: DewAccount) -> SignInColumn {
@@ -309,7 +309,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
       case .failed(let message): status = errorRow(message)
       default:
         status = account.signedOutReason.map {
-          TextRow($0, size: 12.5, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.reason") }
+          TextRow($0, size: 12.5, color: .textSecondary).with { ViewAnchors.tag($0, "signin.reason") }
         }
       }
     }
@@ -325,7 +325,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     } else if let error = account.codeError {
       rows.append(.init(errorRow(error), 8))
     } else if account.codeResent {
-      rows.append(.init(TextRow("We sent a new code.", size: 12.5, color: .secondaryLabelColor)
+      rows.append(.init(TextRow("We sent a new code.", size: 12.5, color: .textSecondary)
         .with { ViewAnchors.tag($0, "signin.codeResent") }, 8))
     }
     let mail = SignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") { [weak self] in self?.openMail() }
@@ -368,7 +368,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     }
     var rows = step("Sign in to Dew?", text)
     if let line = downloadsStop(for: address) {
-      rows.append(.init(TextRow(line, size: 14, color: .secondaryLabelColor).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
+      rows.append(.init(TextRow(line, size: 14, color: .textSecondary).with { ViewAnchors.tag($0, "signin.downloadsStop") }, 8))
     }
     // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
     let confirm = SignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
@@ -589,7 +589,7 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
     frost.frame = bounds.insetBy(dx: 1, dy: 1)
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+    outline.strokeColor = NSColor.line.cgColor(in: effectiveAppearance)
     let x = Self.inset
     logo.isHidden = compact
     footer.isHidden = compact
@@ -810,7 +810,7 @@ final class SignInModalLoading: NSView, SignInModalPiece {
     self.text = text
     super.init(frame: .zero)
     label.font = font
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     addSubview(label)
     tick()
   }

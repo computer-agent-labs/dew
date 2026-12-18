@@ -212,7 +212,7 @@ final class PromptCard: NSView {
     ViewAnchors.tag(self, "contentModal.card")
     // Its markdown's runs carry their own fonts (made again at a new Text size, below): not tracked.
     self.text.font = DewType.font(13)
-    self.text.textColor = .secondaryLabelColor
+    self.text.textColor = .textSecondary
     self.text.alignment = .center
     if !fillsWidth {
       // Read from the left (`leading`).
@@ -250,7 +250,7 @@ final class PromptCard: NSView {
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     self.titleKeysLabel.stringValue = titleKeysLabel ?? ""
     DewType.track(self.titleKeysLabel, 13, weight: .medium)
-    self.titleKeysLabel.textColor = .secondaryLabelColor
+    self.titleKeysLabel.textColor = .textSecondary
     self.titleKeysLabel.isHidden = titleKeys.isEmpty || (titleKeysLabel ?? "").isEmpty
     // The keys are layers: the words read as one line with them ("Command Q, Hold, or press again"), set on the cell,
     // the element VoiceOver reads (`LabelCell`).
@@ -355,7 +355,7 @@ final class PromptCard: NSView {
   /// drawn in (`IconGlyph`, as the buttons draw it), centered on the letters; nil when `words` isn't in it.
   static func glyphTitle(_ title: String, words: String, icon: IconSpec, font: NSFont) -> NSAttributedString? {
     guard let range = title.range(of: words) else { return nil }
-    let style = IconGlyph.Style(color: .labelColor, fontSize: font.pointSize, weight: glyphWeight, size: 0, height: 0)
+    let style = IconGlyph.Style(color: .textPrimary, fontSize: font.pointSize, weight: glyphWeight, size: 0, height: 0)
     guard let measured = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: NSApp.effectiveAppearance, scale: 2) else { return nil }
     let size = measured.frame.size
     let image = NSImage(size: size, flipped: false) { rect in
@@ -447,7 +447,7 @@ final class PromptCard: NSView {
     paragraph.alignment = .center
     // The standard line breaking (no word left alone on the last line).
     paragraph.lineBreakStrategy = .standard
-    let base: [NSAttributedString.Key: Any] = [.font: DewType.font(13), .foregroundColor: NSColor.secondaryLabelColor,
+    let base: [NSAttributedString.Key: Any] = [.font: DewType.font(13), .foregroundColor: NSColor.textSecondary,
                                                .paragraphStyle: paragraph]
     let out = NSMutableAttributedString()
     var rest = Substring(text)
@@ -460,7 +460,7 @@ final class PromptCard: NSView {
          let url = URL(string: String(rest[close.upperBound..<end])) {
         // `[words](url)`: the words in the tint, a link.
         let words = String(rest[rest.index(after: rest.startIndex)..<close.lowerBound])
-        out.append(NSAttributedString(string: words, attributes: base.merging([.link: url, .foregroundColor: link ?? NSColor.linkColor,
+        out.append(NSAttributedString(string: words, attributes: base.merging([.link: url, .foregroundColor: link ?? NSColor.accentMain,
                                                                                .underlineStyle: 0]) { $1 }))
         rest = rest[rest.index(after: end)...]
       } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
@@ -791,7 +791,7 @@ final class PromptCard: NSView {
     glass.frame = bounds.insetBy(dx: 1, dy: 1)
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let width = fillsWidth ? bounds.width : cardWidth
     let inner = width - 40
     fitTitle(width: width)
@@ -930,7 +930,7 @@ final class PromptCard: NSView {
     /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
     /// A `symbol` instead: its width and the 5 pt after it, as `layout()` places it (Show me's scope cut its title short).
     var iconWidth: CGFloat {
-      if let symbol = spec.symbol, let g = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: .labelColor,
+      if let symbol = spec.symbol, let g = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: .textPrimary,
                                                            appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         return g.size.width + 5
       }
@@ -1032,7 +1032,7 @@ final class PromptCard: NSView {
     /// sheet 12 pt short.
     override var fittingSize: NSSize { NSSize(width: ceil(idealWidth), height: Self.height) }
 
-    private func colors() -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+    private func colors() -> ActionColors.Colors {
       ActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent, onAccent: palette.onAccent)
     }
 
@@ -1053,8 +1053,9 @@ final class PromptCard: NSView {
       // The clip AppKit may have put on the layer before the face came (its corner radius would cut the shadow too).
       layer?.masksToBounds = false
       let c = colors()
-      face.fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      face.fill = pressed ? c.pressed : hovering ? c.hovered : c.fill
       face.neutral = ModalKeyFace.isNeutral(spec.role, hovered: hovering)
+      face.levels = ThemeLevels.of(palette.background)
       face.pressed = pressed
       face.alphaValue = partsOpacity
       layer?.backgroundColor = nil
@@ -1065,7 +1066,7 @@ final class PromptCard: NSView {
       let appearance = effectiveAppearance
       let c = colors()
       // `currentColor(pressed:hovered:)`.
-      let fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      let fill = pressed ? c.pressed : hovering ? c.hovered : c.fill
       // Only when the hover or the press changed: a theme switch, a new accent or any other layout gives the new color
       // at once (the eases are tied to those two alone), as does the first layout.
       let hoverChanged = shownHovering.map { $0 != hovering } ?? false
@@ -1093,7 +1094,7 @@ final class PromptCard: NSView {
       label.textColor = hovering ? c.hoveredInk : c.ink
       label.alphaValue = partsOpacity
       glyph.opacity = Float(partsOpacity)
-      caps.alphaValue = partsOpacity
+      caps.alphaValue = partsOpacity * (hovering ? 1 : 0.5)
       label.stringValue = spec.title
       let s = label.intrinsicContentSize
       var glyphWidth: CGFloat = 0
@@ -1154,14 +1155,14 @@ final class PromptCard: NSView {
       label.frame = CGRect(x: max(labelX, (bounds.width - room) / 2 - 2), y: (bounds.height - s.height) / 2, width: min(s.width, room + 4), height: s.height)
     }
 
-    /// `ContentKeyCapView(style: .actionButton(role), size: 17)`: no cap, the key in the role's ink at 50 % (all of it
+    /// `ContentKeyCapView(style: .actionButton(role), size: 17)`: no cap, the key in the role's ink, faded to 50 % (whole
     /// hovered), 13 pt: a letter upper-cased rounded medium kerned −0.75, a word (esc, space…) rounded medium, a symbol
     /// rounded bold; 2 pt either side; 15 pt in from the button's end. Returns their width.
     private func layoutCaps(ink: NSColor) -> CGFloat {
       // Laid out even while hidden, so a button in a row keeps its hover-only keys' room (`ModalActionButtonView.hints`).
       let keys = showsKeys ? spec.triggerKeys : []
       let shown = hovering || [.mainAction, .cancelAction].contains(spec.role)
-      let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
+      let color = ink
       if shownCaps?.keys != keys || shownCaps?.hovering != hovering || shownCaps?.color != color {
         shownCaps = (keys, hovering, color)
         caps.subviews.forEach { $0.removeFromSuperview() }
@@ -1432,14 +1433,14 @@ final class PermissionRows: NSView, WidthMeasured {
   init(rows: [PromptCopy.Row], note: String?, bodyInk: NSColor? = nil) {
     self.rows = rows
     self.bodyInk = bodyInk
-    self.note = note.map { Self.text($0, size: 12, color: .tertiaryLabelColor) }
+    self.note = note.map { Self.text($0, size: 12, color: .textTertiary) }
     super.init(frame: .zero)
     wantsLayer = true
     for row in rows {
-      let label = Self.text(row.label, size: bodyInk == nil ? 13 : 12, color: bodyInk ?? .secondaryLabelColor)
+      let label = Self.text(row.label, size: bodyInk == nil ? 13 : 12, color: bodyInk ?? .textSecondary)
       addSubview(label)
       labels.append(label)
-      let detail = row.detail.map { Self.text($0, size: 12, color: .tertiaryLabelColor) }
+      let detail = row.detail.map { Self.text($0, size: 12, color: .textTertiary) }
       if let detail { addSubview(detail) }
       details.append(detail)
       let icon = StillLayer()
@@ -1502,7 +1503,7 @@ final class PermissionRows: NSView, WidthMeasured {
       // In the primary ink, a centered card's and a corner card's alike: the symbol takes the card's color, not its
       // label's secondary (checked 27 Nov: in the secondary, the extension prompt's globe was 125 levels
       // against the reference capture's 38).
-      if apply, let image = SymbolImages.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: .labelColor,
+      if apply, let image = SymbolImages.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: .textPrimary,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (iconColumn - image.size.width) / 2, y: top + (rowHeight - image.size.height) / 2,
@@ -1539,14 +1540,14 @@ final class ConfirmationItems: NSView, WidthMeasured {
     for item in items {
       let title = Label(labelWithString: item.title)
       DewType.track(title, 13)
-      title.textColor = .secondaryLabelColor
+      title.textColor = .textSecondary
       title.lineBreakMode = .byTruncatingTail
       addSubview(title)
       titles.append(title)
       let detail: NSTextField? = item.detail.map {
         let label = WrapLabel(wrappingLabelWithString: $0)
         DewType.track(label, 12)
-        label.textColor = .tertiaryLabelColor
+        label.textColor = .textTertiary
         label.isSelectable = false
         return label
       }
@@ -1558,7 +1559,7 @@ final class ConfirmationItems: NSView, WidthMeasured {
     }
     if let moreLabel {
       DewType.track(moreLabel, 13)
-      moreLabel.textColor = .tertiaryLabelColor
+      moreLabel.textColor = .textTertiary
       AccessibilityFixes.setIdentifier("modal.confirmation.more", on: moreLabel)
       addSubview(moreLabel)
     }
@@ -1593,7 +1594,7 @@ final class ConfirmationItems: NSView, WidthMeasured {
         y += dh
       }
       y = max(y, top + 18)
-      if apply, let image = SymbolImages.image(items[index].icon, pointSize: 13, weight: .medium, color: .secondaryLabelColor,
+      if apply, let image = SymbolImages.image(items[index].icon, pointSize: 13, weight: .medium, color: .textSecondary,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
@@ -1628,56 +1629,51 @@ enum MediaNote {
   }
 }
 
-/// `ActionButtonStyle.colors(for:background:accent:)` on NSColor: a role's fill, hovered fill, ink and hovered ink.
+/// `ActionButtonStyle.colors(for:background:accent:)` on NSColor: a role's fill, hovered fill, pressed fill, ink and
+/// hovered ink.
 @MainActor
 enum ActionColors {
+  typealias Colors = (fill: NSColor, hovered: NSColor, pressed: NSColor, ink: NSColor, hoveredInk: NSColor)
+
   /// `onAccent`: the words on a filled key (`PaletteColors.onAccent`: Light or Dark's own in Magic); else `background`.
-  static func colors(for role: ActionButtonRole, background: NSColor, accent: NSColor,
-                     onAccent: NSColor? = nil) -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+  /// The quiet keys (cancel, and the surprise danger at rest) take the foundation's levels over `background` (design
+  /// rule C16): Background 2 at rest, 3 hovered, 4 pressed, the words Text secondary, which reads at 4.5:1 on all three.
+  /// A level is the background one even lightness step on, in its own hue: the key stays a near-neutral warm gray on a
+  /// near-white background (design rule C2) and keeps the hue of a Magic or Personal one. Drawn see-through (a shade of
+  /// the level's hue at a low opacity), so the key is a step from what it actually lies on: a dialog's glass shows
+  /// what's behind it, and a solid Background 2 there matched the glass over a light page in dark (no step at all). The
+  /// key's shadow and side are cut out under its face, so nothing shows through but the surface.
+  static func colors(for role: ActionButtonRole, background: NSColor, accent: NSColor, onAccent: NSColor? = nil) -> Colors {
+    let levels = ThemeLevels.of(background)
     let fill: NSColor
     switch role {
     case .mainAction: fill = accent
-    case .secondaryAction: fill = accent.saturate(by: 5).lighten(by: 7)
-    case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
-    case .touchIdAction: fill = .labelColor
+    case .secondaryAction: fill = accent.highlighted(.mild)
+    case .cancelAction, .surpriseDanger: fill = levels.background2Glass
+    case .touchIdAction: fill = .textPrimary
     case .mildDanger: fill = .mildDanger
     }
     let hovered: NSColor
     switch role {
     case .mainAction, .secondaryAction: hovered = fill.highlighted(.low)
-    case .cancelAction: hovered = background.highlighted(.mild)
-    case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
-    case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
+    case .cancelAction: hovered = levels.background3Glass
+    case .touchIdAction: hovered = .textSecondary
+    case .mildDanger: hovered = fill.highlighted(.low)
+    case .surpriseDanger: hovered = .mildDanger
     }
+    let pressed = role == .cancelAction ? levels.background4Glass : hovered.highlighted(.low)
     let ink: NSColor
     switch role {
     case .mainAction, .secondaryAction, .mildDanger: ink = onAccent ?? background
-    case .cancelAction, .surpriseDanger: ink = quietInk(on: fill)
+    case .cancelAction, .surpriseDanger: ink = levels.textSecondary
     case .touchIdAction: ink = .staticBackground
     }
     let hoveredInk: NSColor
     switch role {
     case .surpriseDanger: hoveredInk = onAccent ?? background
-    case .cancelAction: hoveredInk = quietInk(on: hovered, hovered.highlighted(.low))  // hovered, and pressed
     default: hoveredInk = ink
     }
-    return (fill, hovered, ink, hoveredInk)
-  }
-
-  /// `ActionButtonStyle.quietInk(on:)`: the secondary gray at 70 %, made opaque on its fill and moved the least for
-  /// 4.5:1 there; with two fills (hovered and pressed), the ink that reads on both.
-  static func quietInk(on fills: NSColor...) -> NSColor {
-    let inks = fills.map { NSColor.secondaryLabelColor.opacity(0.7).flattened(over: $0).readable(on: $0) }
-    guard inks.count > 1 else { return inks[0] }
-    return .dynamic { appearance in
-      let window = ColorMath.isDark(appearance) ? RGBA(r: 0.12, g: 0.12, b: 0.12) : RGBA(r: 1, g: 1, b: 1)
-      let under = fills.map { $0.srgbRGBA(for: appearance).composited(over: window) }
-      func worst(_ ink: NSColor) -> Double {
-        let rgba = ink.srgbRGBA(for: appearance)
-        return under.map { rgba.composited(over: $0).contrastRatio(with: $0) }.min() ?? 0
-      }
-      return inks.max { worst($0) < worst($1) } ?? inks[0]
-    }
+    return (fill, hovered, pressed, ink, hoveredInk)
   }
 }
 

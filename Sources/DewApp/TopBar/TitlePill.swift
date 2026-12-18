@@ -7,7 +7,7 @@ import DewCore
 /// copy link; then the page's other buttons. A click on the title edits the address ("Replace current page" in its
 /// tooltip); holding back or forward 0.5 s opens the history menu (`HistoryMenu`).
 ///
-/// The title: 13 pt medium, primary at 80 % (100 % hovered), the whole title at 80 % again on the band unless its ink
+/// The title: 13 pt medium, secondary (primary hovered), the whole title at 80 % again on the band unless its ink
 /// is strong (`ToolbarInk.textOpacity`). Buttons: 28 × 28 plates 4 pt apart, the band's icon ink.
 ///
 /// Its hover is the title's plate: from the left-hand controls (reload's right edge) through copy link's end, in the main
@@ -140,6 +140,12 @@ final class TitlePill: NSView {
   private var extraOverflowRows: [ButtonOverflowList.ExtraRow] = []
   private var trailingGapRange: ClosedRange<CGFloat>?
   private let hoverFill = StillShapeLayer()
+  /// In the sidebar, the address field's light: the emboss's (`Emboss.lightImage`, liquid glass's light redrawn), the
+  /// theme's on the field, along its top and, as Apple's glass lights a field, along its bottom at 70 % (its band alone);
+  /// no shadow (the field lies in the glass, it isn't raised).
+  private let fieldLight = Emboss()
+  /// The address field's light along its bottom, a share of its top's (Apple's field on the iPhone: about 0.7).
+  static let fieldBottomLight = 0.7
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
   private let strike = Strikethrough()
@@ -376,6 +382,7 @@ final class TitlePill: NSView {
     if let restTitle { titleGroup.layer?.addSublayer(restTitle.layer) }
     hoverFill.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(hoverFill)
+    layer?.insertSublayer(fieldLight.light, at: 0)
     breadcrumb.action = { [weak app] in
       guard let app else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
@@ -1635,7 +1642,7 @@ final class TitlePill: NSView {
       if layer.mask !== titleCover {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        titleCover.backgroundColor = NSColor.black.cgColor
+        titleCover.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
         titleCover.frame = rest
         layer.mask = titleCover
         CATransaction.commit()
@@ -1672,7 +1679,15 @@ final class TitlePill: NSView {
     // The site's settings, open, keep pointing at what opened them as the row moves it (a button arriving after).
     defer { followSitePopoverOpener() }
     layoutRowClip()
-    if inSidebar { layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor }
+    if inSidebar {
+      layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
+      let dark = ColorMath.isDark(effectiveAppearance)
+      fieldLight.update(rect: bounds, cornerRadius: Metrics.appCornerRadius, dark: dark, isOn: true, scale: window?.backingScaleFactor ?? 2,
+                        rim: app.palette.levels.rim(dark: dark, on: app.palette.levels.background2Glass.rgba(for: effectiveAppearance)),
+                        bottom: Self.fieldBottomLight, withShadow: false)
+    } else {
+      fieldLight.update(rect: bounds, cornerRadius: Metrics.appCornerRadius, dark: false, isOn: false)
+    }
     let s = shown
     guard s.tabID != nil || keepsEmptyRow else {
       foldsExtensionsNow = false
@@ -2149,11 +2164,11 @@ final class TitlePill: NSView {
         shownThreadLook = threadLook
         DewType.track(title, 13, weight: .medium)
         if let agentName = s.threadAgentName {
-          // A thread's chat: "Dew Agent · " at the breadcrumb's 50 %, its words read first. The label's layer carries the
-          // words' opacity, so the prefix's is taken back out of it.
-          let prefix = NSColor.labelColor.opacity(min(1, (ink?.textOpacity(0.5) ?? 0.5) / max(0.01, textOpacity)))
+          // A thread's chat: "Dew Agent · " in the breadcrumb's resting words (tertiary, primary on a strong band), its
+          // words read first.
+          let prefix: NSColor = ink?.strong == true ? .textPrimary : .textTertiary
           title.attributedStringValue = AgentThreadTitle.attributed(s.title, agentName: agentName, font: DewType.font(13, weight: .medium),
-                                                                        color: .labelColor, prefixColor: prefix)
+                                                                        color: .textPrimary, prefixColor: prefix)
         } else {
           title.stringValue = s.title
         }
@@ -2164,9 +2179,9 @@ final class TitlePill: NSView {
       }
       // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
       // (Not over a thread's title: the color would go over its quiet prefix too.)
-      // The primary at 80 %, all of it hovered, in the words' own ink: an opacity on the label didn't show (its
+      // The secondary, the primary hovered, in the words' own ink: an opacity on the label didn't show (its
       // `alphaValue` at 0.8 left its layer at 1, a mini-window's title at full ink: light 60 against the reference
-      // capture's 89). A thread's title keeps it on the label: its quiet prefix's ink is taken relative to it.
+      // capture's 89). A thread's title keeps it on the label.
       if s.threadAgentName == nil, shownTitleInk != CGFloat(textOpacity) {
         // Eased: the words fade from one ink to the other over the motion's length, the spring's settling time on an
         // ease-out (a fade takes no spring).
@@ -2182,7 +2197,7 @@ final class TitlePill: NSView {
           layer.add(fade, forKey: "dew.titleInk")
         }
         shownTitleInk = CGFloat(textOpacity)
-        title.textColor = NSColor.labelColor.opacity(textOpacity)
+        title.textColor = textOpacity < 1 ? NSColor.textSecondary : .textPrimary
       } else if s.threadAgentName != nil {
         shownTitleInk = nil
       }
@@ -2215,7 +2230,7 @@ final class TitlePill: NSView {
     // The words' own width: a label measures 2 pt of inset each side (NSTextField's cell). Counted in, the group was
     // 4 pt wider and, centered, sat 2 pt left (measured 19 Nov).
     let textWidth = measuredWords
-    // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
+    // The breadcrumb: 13 pt medium, tertiary (secondary with the pointer on the pill's zones), 5 pt before the favicon.
     // It comes and goes with the shell's move (the sidebar hidden or shown): growing from nothing at the group's start and
     // fading in, or shrinking back and fading out, on the move's curve, so the favicon and the words after it are pushed
     // along rather than overrun (a recording, 26 Nov). At once without a move.
@@ -2284,7 +2299,7 @@ final class TitlePill: NSView {
     var addressTrailingEnd = snappedGroup.maxX
     let focusBox: CGFloat = 20
     if let symbol = s.focusSymbol, !hideAddress, right - (addressTrailingEnd + 4) >= focusBox {
-      let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
+      let color: NSColor = ink?.strong == true ? .textPrimary : .textSecondary
       if let image = SymbolImages.image(symbol, pointSize: 14, weight: .regular, color: color, appearance: appearance, scale: scale) {
         if (focusIndicator.contents as AnyObject?) !== image.image { focusIndicator.contents = image.image }
         if focusIndicator.contentsScale != scale { focusIndicator.contentsScale = scale }
@@ -2395,7 +2410,7 @@ final class TitlePill: NSView {
       if words {
         // The label's own words, as measured (`measuredWords`): a thread not asked anything yet reads "New chat" there, not
         // its agent's name (`AgentThreadTitle.shown`); drawn from `s.title`, "Dew Agent" was cut to the width of "New chat".
-        restTitle.update(title.attributedStringValue.string, size: DewType.size(13), weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
+        restTitle.update(title.attributedStringValue.string, size: DewType.size(13), weight: .medium, color: textOpacity < 1 ? NSColor.textSecondary : .textPrimary,
                          frame: wordsFrame, center: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
                          animation: layoutMotion)
       } else {
@@ -2431,7 +2446,7 @@ final class TitlePill: NSView {
     if miniWindow {
       if strike.bar.superlayer == nil { titleGroup.layer?.addSublayer(strike.bar) }
       title.wantsLayer = true
-      strike.update(strikethrough, over: title, color: NSColor.labelColor.opacity(0.7), appearance: appearance)
+      strike.update(strikethrough, over: title, color: .textSecondary, appearance: appearance)
       layoutFaviconSaturation(struck: strikethrough)
     }
     // The title's plate (`plateRect`), r6 (bare at rest, whisper-calm 6% hover / 10% pressed so wide URLs stay bare and
@@ -2452,7 +2467,8 @@ final class TitlePill: NSView {
       let fill: CGFloat = hoverZone == .center || hoverZone == .right ? (pressingTitle ? pressOpacity : hoverOpacity) : 0
       let eases = shownHoverFill.map { $0 != fill } ?? false
       shownHoverFill = fill
-      LayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
+      // color: a plate on the page's own band (ToolbarInk)
+      LayerMotion.replace(hoverFill, "fillColor", to: NSColor.textPrimary.opacity(fill).cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
     }
   }
@@ -3036,33 +3052,33 @@ final class TitlePill: NSView {
   /// The URL title as last set (nil: the page's title shows).
   private var shownURLTitle: NSAttributedString?
 
-  /// The address with "Show website address", and its width: the scheme only while the pointer is on the title (60 %),
-  /// the host (with a port that isn't the scheme's own: `AddressHost`) medium at 80 %, the path at 60 %, the query and
-  /// fragment at 62.5 % of that; body, one line. Each part (scheme, host, path, query, fragment) is measured alone and
+  /// The address with "Show website address", and its width: the scheme only while the pointer is on the title (tertiary),
+  /// the host (with a port that isn't the scheme's own: `AddressHost`) medium in secondary, the path, the query and
+  /// fragment in tertiary (all primary on a strong band); body, one line. Each part (scheme, host, path, query, fragment) is measured alone and
   /// sized up to the whole pixel, and placed at the sum of those before it, no kerning from one to the next. One string
   /// here, so each part's last letter carries the kern that puts the next where it starts (measured 19 Nov: one run
   /// of text came out 3 pt narrower, its parts drifting).
   private func urlTitle(_ url: URL?, hovering: Bool, scale: CGFloat) -> (NSAttributedString, CGFloat) {
     let regular = DewType.font(13), medium = DewType.font(13, weight: .medium)
-    func ink(_ opacity: CGFloat) -> NSColor { NSColor.labelColor.opacity(self.ink?.textOpacity(opacity) ?? opacity) }
+    func ink(_ level: NSColor) -> NSColor { self.ink?.strong == true ? .textPrimary : level }
     let out = NSMutableAttributedString()
     guard let url, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-      out.append(NSAttributedString(string: url?.absoluteString ?? "", attributes: [.font: regular, .foregroundColor: NSColor.labelColor]))
+      out.append(NSAttributedString(string: url?.absoluteString ?? "", attributes: [.font: regular, .foregroundColor: NSColor.textPrimary]))
       return (out, out.size().width)
     }
     var parts: [NSAttributedString] = []
-    if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(0.45)])) }
-    parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(0.8)]))
+    if hovering, let scheme = comps.scheme { parts.append(NSAttributedString(string: "\(scheme)://", attributes: [.font: regular, .foregroundColor: ink(.textTertiary)])) }
+    parts.append(NSAttributedString(string: AddressHost.text(comps), attributes: [.font: medium, .foregroundColor: ink(.textSecondary)]))
     // Two pages can share a host. Keep the path visible when switching between them.
     if inSidebar, !mirrorsFocus, !hovering, comps.host != nil {
       return (parts[0], parts[0].size().width)
     }
     // Decoded, each on one line (`AddressHost.oneLine`): `%0A` in a query drawn as a line break stacked the address in lines.
     if !comps.path.isEmpty && comps.path != "/" {
-      parts.append(NSAttributedString(string: AddressHost.oneLine(comps.path), attributes: [.font: regular, .foregroundColor: ink(0.6)]))
+      parts.append(NSAttributedString(string: AddressHost.oneLine(comps.path), attributes: [.font: regular, .foregroundColor: ink(.textTertiary)]))
     }
-    if let q = comps.query { parts.append(NSAttributedString(string: "?\(AddressHost.oneLine(q))", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
-    if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(AddressHost.oneLine(f))", attributes: [.font: regular, .foregroundColor: ink(0.6 * 0.625)])) }
+    if let q = comps.query { parts.append(NSAttributedString(string: "?\(AddressHost.oneLine(q))", attributes: [.font: regular, .foregroundColor: ink(.textTertiary)])) }
+    if let f = comps.fragment { parts.append(NSAttributedString(string: "#\(AddressHost.oneLine(f))", attributes: [.font: regular, .foregroundColor: ink(.textTertiary)])) }
     parts = parts.filter { $0.length > 0 }
     // Each part's words' width rounded up to the pixel (the reference capture's frames are whole: 223 pt here).
     let widths = parts.map { ($0.size().width * scale).rounded(.up) / scale }
@@ -3337,10 +3353,14 @@ final class NavButton: NSView {
     updatePlate(animated: false)
     let color: NSColor
     if isEnabled {
-      color = ink?.strong == true ? .labelColor : .secondaryLabelColor
+      color = ink?.strong == true ? .textPrimary : .textSecondary
+    } else if let ink {
+      // On the page's own band the disabled glyph is the primary words at the band's own opacity (`ToolbarInk`), the
+      // least that still reads at 3:1 there: a fixed level can fall under it on a mid-tone band.
+      // color: a disabled glyph on the page's own band (ToolbarInk)
+      color = NSColor.textPrimary.opacity(ink.disabledIconOpacity())
     } else {
-      // Primary ink at band-verified disabled opacity (starts 0.50, steps up on strong bands to hold C10 >= 3:1).
-      color = NSColor.labelColor.opacity(ink?.disabledIconOpacity() ?? 0.50)
+      color = .textDisabled
     }
     guard let image = SymbolImages.image(symbol, pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
@@ -3374,7 +3394,8 @@ final class NavButton: NSView {
     } else {
       opacity = 0
     }
-    let fill = NSColor.labelColor.opacity(opacity).cgColor(in: effectiveAppearance)
+    // color: a plate on the page's own band (ToolbarInk)
+    let fill = NSColor.textPrimary.opacity(opacity).cgColor(in: effectiveAppearance)
     LayerMotion.replace(plate, "backgroundColor", to: fill,
                         animation: animated ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
   }
@@ -3573,11 +3594,12 @@ final class PillIconButton: NSView {
       : hovering ? (ink?.hoverPlateOpacity ?? 0.08) : 0
     let changed = shownPlateOpacity.map { $0 != plateOpacity } ?? false
     shownPlateOpacity = plateOpacity
-    LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(plateOpacity).cgColor(in: appearance),
+    // color: a plate on the page's own band (ToolbarInk)
+    LayerMotion.replace(plate, "backgroundColor", to: NSColor.textPrimary.opacity(plateOpacity).cgColor(in: appearance),
                         animation: changed ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
     // A neutral plate on hover; the accent for active (`highlighted`) states only.
     let color: NSColor = highlighted ? Ink.accent(accent, on: ink, appearance: appearance)
-      : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
+      : (ink?.strong == true ? NSColor.textPrimary : .textSecondary)
     let glyphPointSize = Metrics.topBarSymbolSize
     let glyphWeight: NSFont.Weight = .regular
     let chosenSpec: IconSpec? = { if case .symbol? = chosen.icon { return nil }; return chosen.spec(for: symbol) }()
@@ -3644,9 +3666,11 @@ final class PillIconButton: NSView {
 enum Ink {
   /// `accent` at `opacity` on the band where it reaches 3:1 over every point of it, else the band's primary ink.
   static func accent(_ accent: NSColor, on ink: ToolbarInk?, appearance: NSAppearance, opacity: Double = 1) -> NSColor {
+    // color: the accent faded on the page's own band (ToolbarInk), as its plates are
     guard let ink, let bandAppearance = NSAppearance(named: ink.isDark ? .darkAqua : .aqua) else { return accent.opacity(opacity) }
     let reads = accent.srgbRGBA(for: bandAppearance).minimumContrast(over: ink.backgrounds, opacity: opacity) >= Contrast.icon
-    return reads ? accent.opacity(opacity) : NSColor.labelColor.opacity(opacity)
+    // color: the accent faded on the page's own band (ToolbarInk), as its plates are
+    return reads ? accent.opacity(opacity) : opacity < 1 ? NSColor.textSecondary : .textPrimary
   }
 }
 
@@ -3674,7 +3698,7 @@ final class Breadcrumb: NSView {
   /// `DEW_RENDER=public`: the name and "/" on layers of their own under the press's rest scale (`RestScaledWords`),
   /// over the labels, which keep their sizes and a cut name.
   private let restWords = RestScaledWords.enabled ? [RestScaledWords(), RestScaledWords()] : []
-  private var ink: NSColor = .labelColor
+  private var ink: NSColor = .textPrimary
   /// "/" as the breadcrumb draws it (15 pt medium), measured once per Text size.
   private static var slashWidth: CGFloat {
     if let kept = slashWidthKept, kept.scale == DewType.scale { return kept.width }
@@ -3741,7 +3765,7 @@ final class Breadcrumb: NSView {
     let shown = workspaceIcon
     // `WorkspaceIcon.isIconLike`: emoji and symbols in a 20 pt box, images 16 pt.
     if case .symbolOrEmoji = shown { iconBox = 20 } else { iconBox = 16 }
-    let ink = NSColor.labelColor.opacity(opacity)
+    let ink: NSColor = opacity >= 1 ? .textPrimary : opacity >= 0.7 ? .textSecondary : .textTertiary
     if let drawn = WorkspaceIconImage.draw(shown, glyph: glyph, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
                                           maxGlyphWidth: nil, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
@@ -4115,7 +4139,7 @@ final class PageProfileTag: NSView {
     let appearance = effectiveAppearance
     let color = WorkspaceSettings.ProfileButton.color(shown.color)
     label.font = Self.font
-    let ink = shown.alert ? NSColor.alertRed : NSColor.labelColor.opacity(hovering ? 1 : 0.75)
+    let ink = shown.alert ? NSColor.alertRed : (hovering ? NSColor.textPrimary : .textSecondary)
     label.textColor = ink
     let ls = label.intrinsicContentSize
     let lead = Self.leadWidth(shown)
@@ -4128,7 +4152,7 @@ final class PageProfileTag: NSView {
     let middle = label.frame.minY + label.firstBaselineOffsetFromTop - Self.font.capHeight / 2
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.1 : 0.06).cgColor(in: appearance)
+    layer?.backgroundColor = (hovering ? NSColor.background3Glass : .background2Glass).cgColor(in: appearance)
     if let symbol = shown.symbol {
       dotLayer.backgroundColor = nil
       dotLayer.cornerRadius = 0

@@ -61,7 +61,7 @@ final class StoplightIsland: NSView {
     shadowFade.startPoint = CGPoint(x: 0.5, y: 0)
     shadowFade.endPoint = CGPoint(x: 0.5, y: 1)
     let alphas: [CGFloat] = [0, 1, 1, 0.85, 0]
-    shadowFade.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }
+    shadowFade.colors = alphas.map { NSColor.black.withAlphaComponent($0).cgColor }  // color: a mask's coverage
     shadowHost.mask = shadowFade
     layer?.addSublayer(shadowHost)
     body.wantsLayer = true

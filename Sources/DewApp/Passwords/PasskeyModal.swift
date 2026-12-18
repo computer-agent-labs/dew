@@ -472,10 +472,10 @@ final class PasskeyModal: SizedModal {
     let pin: ModalField
     let confirmation: ModalField
     private let qr = QRCode()
-    private let keyLine = wrappingLabel("Or insert your security key", size: 12, color: .secondaryLabelColor, lines: 1)
+    private let keyLine = wrappingLabel("Or insert your security key", size: 12, color: .textSecondary, lines: 1)
     private let keySymbol = StillLayer()
     private let spinner = NSProgressIndicator()
-    private let errorLabel = wrappingLabel("", size: 12, color: .mildDanger, alignment: .center)
+    private let errorLabel = wrappingLabel("", size: 12, color: .failureInk, alignment: .center)
     private let scroll = NSScrollView()
     private let list = FlippedView()
     private var rowViews: [Row] = []
@@ -621,7 +621,7 @@ final class PasskeyModal: SizedModal {
         if securityKey {
           // `Label(_, systemImage: "key.horizontal")`: the symbol, 6 pt, the words; centered, callout in secondary.
           let appearance = effectiveAppearance, scale = window?.backingScaleFactor ?? 2
-          let image = SymbolImages.image("key.horizontal", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+          let image = SymbolImages.image("key.horizontal", pointSize: 12, color: .textSecondary, appearance: appearance, scale: scale)
           let iw = image?.size.width ?? 0
           let s = keyLine.intrinsicContentSize
           let total = iw + (iw > 0 ? 6 : 0) + s.width
@@ -664,8 +664,8 @@ final class PasskeyModal: SizedModal {
       override var isFlipped: Bool { true }
     }
 
-    /// The caBLE QR code a phone's camera scans (`FIDO:/…`), drawn sharp on white: 168 pt, 10 pt in, r12 with a 7 %
-    /// black rim.
+    /// The caBLE QR code a phone's camera scans (`FIDO:/…`), drawn sharp on white: 168 pt, 10 pt in, r12 with a hairline
+    /// rim (`line`).
     final class QRCode: NSView {
       static let side: CGFloat = 168 + 20
       private let code = StillLayer()
@@ -676,9 +676,8 @@ final class PasskeyModal: SizedModal {
         wantsLayer = true
         layer?.cornerRadius = 12
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = NSColor.white.cgColor
+        layer?.backgroundColor = NSColor.white.cgColor  // color: the QR code's white ground, for scanners
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.black.withAlphaComponent(0.07).cgColor
         // `.interpolation(.none)`: each module stays a sharp square.
         code.magnificationFilter = .nearest
         layer?.addSublayer(code)
@@ -701,20 +700,21 @@ final class PasskeyModal: SizedModal {
 
       override func layout() {
         super.layout()
+        layer?.borderColor = NSColor.line.cgColor(in: effectiveAppearance)
         code.frame = bounds.insetBy(dx: 10, dy: 10)
       }
     }
 
     /// An account or a way: its symbol (16 pt in the accent, 22 wide), 10 pt, its title (medium, middle-truncated) over
     /// its subtitle (caption, secondary), and while picked the Return key (15 pt, the neutral text key); 6 × 8 pt in, r8, the
-    /// accent at 14 % while picked, else primary at 4 %.
+    /// accent's soft tint while picked, else Background 2.
     final class Row: NSView {
       /// The first click into a window that isn't key (or with Dew behind) presses it.
       override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       private let app: AppState
       private let icon = StillLayer()
       private let title = wrappingLabel("", size: 13, weight: .medium, lines: 1)
-      private let subtitle = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
+      private let subtitle = wrappingLabel("", size: 10, color: .textSecondary, lines: 1)
       private var keyLayers: [CALayer] = []
       private var symbol = ""
       private var picked = false
@@ -775,7 +775,7 @@ final class PasskeyModal: SizedModal {
       override func layout() {
         super.layout()
         let appearance = effectiveAppearance, scale = window?.backingScaleFactor ?? 2
-        layer?.backgroundColor = (picked ? colors.accent.opacity(0.14) : NSColor.labelColor.opacity(0.04)).cgColor(in: appearance)
+        layer?.backgroundColor = (picked ? colors.accent.tint(.soft) : colors.levels.background2Glass).cgColor(in: appearance)
         alphaValue = disabled ? 0.5 : 1
         if let image = SymbolImages.image(symbol, pointSize: 16, color: colors.accent, appearance: appearance, scale: scale) {
           image.apply(to: icon)

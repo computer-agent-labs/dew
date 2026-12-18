@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The override key's dim over one web area (in Core Animation): black at 40 % over the area's hole, its corners the
+/// The override key's dim over one web area (in Core Animation): the strong scrim over the area's hole, its corners the
 /// cards' (RootView clips it to the card radius), while `OverrideDim` says the area dims (the key held is what gives
 /// Dew the keys, `overrideGivesDewTheKeys`, with the sidebar showing; where Dew has them anyway nothing dims). Read in
 /// the value-compared observation, never in layout. It comes at once and goes on a fade on `.fastSnap`, not gated by
@@ -27,7 +27,7 @@ final class OverrideDimView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     isHidden = true
-    layer?.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
+    layer?.backgroundColor = NSColor.scrimStrong.cgColor
     layer?.cornerCurve = WindowCorners.layerCurve
     layer?.opacity = 0
     setAccessibilityElement(false)

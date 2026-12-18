@@ -5,14 +5,15 @@ import QuartzCore
 
 /// The emboss on favorite tiles and the selected pages' pills (Embossed.swift's `EmbossedEdges`, on Core Animation): a very
 /// soft shadow outside the shape only (black 11.5 % light / 45 % dark, blur 1.5, 0.75 right and 1.25 down, cut out by
-/// the shape), and a thin light inside the edge from the bottom-right corner up the right side and along the top to the
-/// top-left corner (0.75 pt, white at 55 % light / 20 % dark at its peak, the same stops along the diagonal), 1.2 pt
-/// around the top-right corner. Layers of their own, added under and over a pill.
+/// the shape), and the top light: liquid glass's, redrawn (`lightImage`): lit from straight above, a crisp band inside
+/// the top edge with a soft glow under it, fading round the top corners, never along the sides or the bottom. Its color
+/// and brightness are the theme's (`RimLight`, `ColorLevels.rim(on:)`): fixed in Light and Dark, the formula's in Magic
+/// and Personal. Layers of their own, added under and over a pill.
 ///
 /// Both are baked pictures (nothing costly at rest: no Core Image filter or mask). The shadow is blurred on the CPU
 /// once per radius, appearance and scale into a slice just big enough for its corners and stretched between them
 /// (`contentsCenter`, as `CardShadow` does), with the cut-out baked in; an axis too short for a slice gets the exact
-/// size. The light's stops follow the size, so it's drawn per size (cached). `update` with what it showed last does
+/// size. The light follows the face's corners, so it's drawn per size (cached). `update` with what it showed last does
 /// nothing, so a row laid out for its title alone sends no layer change.
 @MainActor
 final class Emboss {
@@ -28,6 +29,8 @@ final class Emboss {
     var circle: Bool
     var circular: Bool
     var peak: Double?
+    var rim: RimLight?
+    var bottom: Double
     var withShadow: Bool
   }
 
@@ -46,13 +49,14 @@ final class Emboss {
   /// continuous path here caps the corners at a third of the side instead. `circular`: the shadow's shape with circular
   /// corners, for a round shape (the workspace title's bubble: `.embossed(cornerRadius: 15)` on a 30 pt circle; a pixel
   /// sweep, 20 Nov 2026). Both off by default. `peak`: the light's brightest white instead of the page rows'
-  /// (`EmbossedEdges.peak`: Lazy Search's highlighted row takes full white in light). `withShadow` false: the light
-  /// alone (Ask Dew's key, design rule X13).
+  /// (`EmbossedEdges.peak`: Lazy Search's highlighted row takes full white in light). `rim`: the theme's light for this
+  /// face (`ThemeLevels.rim(dark:on:)`); nil, the fixed themes' on Background 2. `withShadow` false: the light alone
+  /// (Ask Dew's key, design rule X13). `bottom`: a light along the bottom too, this share of the top's (`lightImage`).
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil, circle: Bool = false,
-              circular: Bool = false, peak: Double? = nil, withShadow: Bool = true) {
+              circular: Bool = false, peak: Double? = nil, rim: RimLight? = nil, bottom: Double = 0, withShadow: Bool = true) {
     let on = isOn && rect.width > 0 && rect.height > 0
     let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale, circle: circle,
-                    circular: circular, peak: peak, withShadow: withShadow)
+                    circular: circular, peak: peak, rim: rim, bottom: bottom, withShadow: withShadow)
     guard now != shown else { return }
     shown = now
     let shadowOn = on && withShadow
@@ -76,7 +80,8 @@ final class Emboss {
       shadow.contents = nil
     }
     // The light.
-    if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak) {
+    if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
+                                   bottom: bottom) {
       if light.contents as AnyObject? !== image { light.contents = image }
       if light.contentsScale != scale { light.contentsScale = scale }
       light.frame = CGRect(x: rect.minX, y: rect.minY, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
@@ -184,7 +189,7 @@ final class Emboss {
         context.translateBy(x: 0, y: CGFloat(pixelsH))
         context.scaleBy(x: scale, y: -scale)
         context.setAlpha(alpha)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
         context.addPath(path)
         context.fillPath()
         return true
@@ -240,91 +245,156 @@ final class Emboss {
     var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
-    var peak: Double?
+    var peak: Double
+    var color: RGBA
+    var bottom: Double
   }
 
   private static var lightImages: [LightKey: CGImage] = [:]
 
-  /// The light for a shape of `size` (its stops follow the size): the 0.75 pt line from the bottom-right corner to the
-  /// top-left one with the diagonal stops, and the 1.2 pt arc around the top-right corner with SwiftUI's
-  /// `RadialGradient(startRadius: 4, endRadius: 12)` there; the gradient layers and stroke masks of before, drawn once.
-  /// `peak`: another brightest white than the page rows' (`EmbossedEdges.peak`).
+  /// The top light for a shape of `size`: liquid glass's light, redrawn (the iPhone app's buttons show the top of Apple's
+  /// own). Lit from straight above: a crisp band just inside the top edge, brightest at the edge, with a soft glow under
+  /// it (`lightProfile`), fading round each top corner as the edge turns from the top (the square of its cosine) and gone
+  /// where the corner meets the side: never along the sides or the bottom. Each pixel's depth is measured from the
+  /// face's own continuous edge (`lightDepths`), so the band follows its corners exactly.
+  /// `peak`: another opacity at the edge than the rim's (`EmbossedEdges.peak`). `rim`: the theme's light (nil: the fixed
+  /// themes' on Background 2, `ThemeLevels.fixed`). `bottom`: a field's light along its bottom as well, this share of the
+  /// top's, its band alone (no glow), as Apple's glass draws a field's (the sidebar's address); 0, none, as on every
+  /// raised part.
   /// `cached`: kept for the next ask of the same size (the page rows', the same few sizes again and again); off for a
   /// one-off size (a popover's body), which would only fill the cache.
   static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
-                         cached: Bool = true) -> CGImage? {
+                         rim: RimLight? = nil, bottom: Double = 0, cached: Bool = true) -> CGImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
-    let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak)
+    let rim = rim ?? ThemeLevels.fixed.rim(dark: dark)
+    let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale,
+                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom)
     if cached, let kept = lightImages[key] { return kept }
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
-    guard pixelsW > 0, pixelsH > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    // Top-down points, as the layers had them.
-    context.translateBy(x: 0, y: CGFloat(pixelsH))
-    context.scaleBy(x: scale, y: -scale)
-    let bounds = CGRect(origin: .zero, size: size)
-    let peak = peak ?? (dark ? 0.2 : 0.55)
-    func white(_ opacity: Double) -> CGColor { CGColor(srgbRed: 1, green: 1, blue: 1, alpha: CGFloat(opacity)) }
-    func clip(to path: CGPath, lineWidth: CGFloat) {
-      context.addPath(path)
-      context.setLineWidth(lineWidth)
-      context.setLineCap(.round)
-      context.replacePathWithStrokedPath()
-      context.clip()
+    guard pixelsW > 0, pixelsH > 0, let depths = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale) else { return nil }
+    let corner = max(0.5, min(cornerRadius, size.width / 2, size.height / 2))
+    var rgba = [UInt8](repeating: 0, count: pixelsW * pixelsH * 4)
+    // The top's light, then a field's bottom one: the band alone, mirrored (the shape is the same upside down).
+    var passes: [(depths: [Float], share: Double, flipped: Bool)] = [(depths, 1, false)]
+    if key.bottom > 0, let band = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, glow: false) {
+      passes.append((band, key.bottom, true))
     }
-    // The line, its stops along the top-left → bottom-right diagonal.
-    let stops = lightStops(for: size, peak: peak)
-    if let line = CGGradient(colorsSpace: space, colors: stops.map { white($0.opacity) } as CFArray,
-                             locations: stops.map { $0.location }) {
-      context.saveGState()
-      clip(to: lightPath(in: bounds, radius: cornerRadius, inset: 0.375, cornerOnly: false), lineWidth: 0.75)
-      context.drawLinearGradient(line, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-      context.restoreGState()
+    for pass in passes {
+      let rows = pass.depths.count / pixelsW
+      for row in 0..<rows {
+        let y = (CGFloat(row) + 0.5) / scale
+        let target = pass.flipped ? pixelsH - 1 - row : row
+        for column in 0..<pixelsW {
+          let depth = pass.depths[row * pixelsW + column]
+          guard depth > 0 else { continue }
+          // Round a corner, the turn of the edge from the top: from the corner's circle (a continuous corner meets it at
+          // its middle, and the light is faint where they part).
+          let x = (CGFloat(column) + 0.5) / scale
+          let dx = x < corner ? x - corner : x > size.width - corner ? x - (size.width - corner) : 0
+          var turn: Double = 1
+          if dx != 0 {
+            let up = corner - y
+            guard up > 0 else { continue }
+            let cosine = Double(up / (dx * dx + up * up).squareRoot())
+            turn = cosine * cosine
+          }
+          let alpha = min(1, key.peak * pass.share * Double(depth) * turn)
+          let i = (target * pixelsW + column) * 4
+          guard alpha > 0, UInt8((alpha * 255).rounded()) > rgba[i + 3] else { continue }
+          // Premultiplied.
+          rgba[i] = UInt8((key.color.r * alpha * 255).rounded())
+          rgba[i + 1] = UInt8((key.color.g * alpha * 255).rounded())
+          rgba[i + 2] = UInt8((key.color.b * alpha * 255).rounded())
+          rgba[i + 3] = UInt8((alpha * 255).rounded())
+        }
+      }
     }
-    // The corner: full from the corner to 4 pt, clear at 12 pt.
-    if let corner = CGGradient(colorsSpace: space, colors: [white(peak), white(peak), white(0)] as CFArray, locations: [0, 4.0 / 12, 1]) {
-      context.saveGState()
-      clip(to: lightPath(in: bounds, radius: cornerRadius, inset: 0.6, cornerOnly: true), lineWidth: 1.2)
-      let center = CGPoint(x: size.width, y: 0)
-      context.drawRadialGradient(corner, startCenter: center, startRadius: 0, endCenter: center, endRadius: 12, options: [])
-      context.restoreGState()
+    let image = rgba.withUnsafeMutableBytes { bytes -> CGImage? in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
     }
-    guard let image = context.makeImage() else { return nil }
+    guard let image else { return nil }
     guard cached else { return image }
     if lightImages.count >= 64 { lightImages.removeAll() }
     lightImages[key] = image
     return image
   }
 
-  /// `EmbossedEdges.lightStops`: the light's stops along the top-left → bottom-right diagonal, placed from the size.
-  static func lightStops(for size: CGSize, peak: Double) -> [(opacity: Double, location: CGFloat)] {
-    let w = size.width, h = size.height, d = w * w + h * h
-    func onTop(_ x: CGFloat) -> CGFloat { x * w / d }
-    func onRight(_ y: CGFloat) -> CGFloat { (w * w + y * h) / d }
-    let places: [CGFloat] = w > 9 && h > 2 ? [onTop(8.7), onRight(0.9), onRight(0.61 * h)] : [0.09, 0.75, 0.9]
-    return [(0, 0), (peak * 0.85, places[0]), (peak, places[1]), (peak * 0.85, places[2]), (peak * 0.25, 1)]
+  /// How deep the light reaches in from the top edge: its band and the glow under it (`lightAt`).
+  static let lightReach: CGFloat = 7.5
+
+  /// How far down the light's picture has anything in it: the light's reach, or the corners' (the light fades to nothing
+  /// where a corner meets its side), never past the middle (the bottom edge's depth would take over).
+  static func lightDepth(cornerRadius: CGFloat, height: CGFloat) -> CGFloat {
+    min(height / 2, max(lightReach, cornerRadius) + 1)
   }
 
-  /// `EmbossLightPath`: from the middle of the bottom-right corner's curve, up the right side, around the top-right
-  /// corner, along the top, to the middle of the top-left corner's curve (top-down coordinates).
-  static func lightPath(in rect: CGRect, radius: CGFloat, inset: CGFloat, cornerOnly: Bool) -> CGPath {
-    let r = rect.insetBy(dx: inset, dy: inset)
-    let cr = max(0, min(radius - inset, r.width / 2, r.height / 2))
-    let p = CGMutablePath()
-    let topRight = CGPoint(x: r.maxX - cr, y: r.minY + cr)
-    func rad(_ degrees: CGFloat) -> CGFloat { degrees * .pi / 180 }
-    if cornerOnly {
-      p.addArc(center: topRight, radius: cr, startAngle: rad(10), endAngle: rad(-100), clockwise: true)
-      return p
+  /// Each pixel's light across the edge (`lightProfile` at its depth in from the face's continuous edge), 0 to 1, for the
+  /// top rows down to `lightDepth`: the face, then the face a pixel in, and so on, each ring between two at its own
+  /// row's value, its edges smoothed by their antialiasing. Rows top-down, `pixelsW` wide.
+  private static func lightDepths(size: CGSize, cornerRadius: CGFloat, scale: CGFloat, glow: Bool = true) -> [Float]? {
+    let pixelsW = Int((size.width * scale).rounded(.up))
+    let rows = min(Int((size.height * scale).rounded(.up)), Int((lightDepth(cornerRadius: cornerRadius, height: size.height) * scale).rounded(.up)))
+    guard pixelsW > 0, rows > 0 else { return nil }
+    let count = pixelsW * rows
+    /// The coverage of the face `inset` points in, 0…1 per pixel, the top `rows` rows.
+    func coverage(inset: CGFloat) -> [Float]? {
+      let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+      guard rect.width > 0, rect.height > 0 else { return [Float](repeating: 0, count: count) }
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: rows, bitsPerComponent: 8, bytesPerRow: pixelsW,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        // Top-down points from the face's top: what's below the rows falls outside.
+        context.translateBy(x: 0, y: CGFloat(rows))
+        context.scaleBy(x: scale, y: -scale)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
+        context.addPath(Shapes.continuous(rect, radius: max(0, cornerRadius - inset)))
+        context.fillPath()
+        return true
+      }
+      return drawn ? mask.map { Float($0) / 255 } : nil
     }
-    p.addArc(center: CGPoint(x: r.maxX - cr, y: r.maxY - cr), radius: cr, startAngle: rad(45), endAngle: 0, clockwise: true)
-    p.addLine(to: CGPoint(x: r.maxX, y: r.minY + cr))
-    p.addArc(center: topRight, radius: cr, startAngle: 0, endAngle: rad(-90), clockwise: true)
-    p.addLine(to: CGPoint(x: r.minX + cr, y: r.minY))
-    p.addArc(center: CGPoint(x: r.minX + cr, y: r.minY + cr), radius: cr, startAngle: rad(-90), endAngle: rad(-135), clockwise: true)
-    return p
+    let rings = Int((lightReach * scale).rounded(.up))
+    guard var outer = coverage(inset: 0) else { return nil }
+    var depths = [Float](repeating: 0, count: count)
+    for ring in 0..<rings {
+      let inset = CGFloat(ring) / scale
+      guard let inner = coverage(inset: inset + 1 / scale) else { return nil }
+      let value = Float(lightProfile(from: inset, to: inset + 1 / scale, glow: glow))
+      for i in 0..<count where outer[i] > inner[i] { depths[i] += value * (outer[i] - inner[i]) }
+      outer = inner
+      if !outer.contains(where: { $0 > 0 }) { break }
+    }
+    return depths
   }
+
+  /// The light across the edge, from Apple's glass on an iPhone button (iOS 27, fitted to its pixel rows): a crisp band
+  /// about 1.2 pt deep, brightest at the edge, `(1 − d / 1.2)^1.13`, and a glow over it, `0.384 · e^(−d / 2.63)`, that
+  /// fades out between 4.5 and 7.5 pt (half a cosine, so there's no step where it stops), `d` in points from the edge.
+  nonisolated static func lightAt(_ depth: Double, glow: Bool = true) -> Double {
+    let band = pow(max(0, 1 - depth / 1.2), 1.13)
+    guard glow else { return band }
+    let fade = depth >= 7.5 ? 0 : depth <= 4.5 ? 1 : 0.5 * (1 + cos(.pi * (depth - 4.5) / 3))
+    return band + 0.384 * exp(-depth / 2.63) * fade
+  }
+
+  /// `lightAt`'s mean from `start` to `end` points in, 1 over the first half point (the first pixel row on a Retina
+  /// screen), so the rim's peak is that row's opacity. `glow` false: the band alone, 1 over its own first half point.
+  nonisolated static func lightProfile(from start: CGFloat, to end: CGFloat, glow: Bool = true) -> Double {
+    mean(Double(start), Double(end), glow: glow) / (glow ? firstHalfPoint : bandFirstHalfPoint)
+  }
+
+  private nonisolated static func mean(_ a: Double, _ b: Double, glow: Bool) -> Double {
+    guard b > a else { return 0 }
+    let samples = 16
+    return (0..<samples).reduce(0) { $0 + lightAt(a + (b - a) * (Double($1) + 0.5) / Double(samples), glow: glow) } / Double(samples)
+  }
+
+  private nonisolated static let firstHalfPoint = mean(0, 0.5, glow: true)
+  private nonisolated static let bandFirstHalfPoint = mean(0, 0.5, glow: false)
 }
 
 /// The bottom of a key under a raised face (Rows/Embossed.swift's `KeyEdge`, on Core Animation): on Lazy Search's
@@ -438,7 +508,7 @@ final class KeyEdge {
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
         context.translateBy(x: 0, y: CGFloat(pixelsH))
         context.scaleBy(x: scale, y: -scale)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
         context.addPath(Shapes.continuous(rect, radius: cornerRadius))
         context.fillPath()
         return true

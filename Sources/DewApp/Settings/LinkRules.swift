@@ -42,7 +42,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
   private let addField = NSTextField()
   private let addArrow = StillLayer()
   private let addWorkspace = LazyPopUp()
-  /// `.buttonStyle(.simple(.secondary, slim: true))`: secondary at 30 %, 20 % hovered, r5, 10 × 2 pt around "Add"; at half
+  /// `.buttonStyle(.simple(.secondary, slim: true))`: Background 2, 3 hovered, r5, 10 × 2 pt around "Add"; at half
   /// opacity, no hover and no press while it can't add (`.disabled(!canAdd)`), as Site Search's Add.
   private let addButton = StandardButton()
   private let addLabel = Label(labelWithString: "Add")
@@ -116,7 +116,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     }
     addLabel.font = Settings.titleFont
     addButton.content.addSubview(addLabel)
-    addButton.color = NSColor.secondaryLabelColor.opacity(0.3)
+    addButton.color = NSColor.background2Glass
     addButton.action = { [weak self] in self?.add() }
     addButton.setAccessibilityLabel("Add")
     addButton.setAccessibilityIdentifier("preferences.linkRules.add")
@@ -160,7 +160,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     addButton.alphaValue = enabled ? 1 : 0.5
     addButton.scaleAmount = enabled ? 0.97 : nil
     addButton.animatesHover = enabled
-    addButton.hoveredColor = NSColor.secondaryLabelColor.opacity(enabled ? 0.2 : 0.3)
+    addButton.hoveredColor = enabled ? NSColor.background3Glass : NSColor.background2Glass
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -225,7 +225,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       }
       return
     }
-    // The add row: the match menu, the field (24 pt, primary at 7 %, r6), →, the workspace menu, Add as wide as the
+    // The add row: the match menu, the field (24 pt, Background 2, r6), →, the workspace menu, Add as wide as the
     // last column.
     let m = LinkRuleMetrics.self
     let h = addHeight
@@ -236,13 +236,13 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       x += width + m.gap
     }
     place(addMatch, width: m.matchWidth)
-    let arrow = SymbolImages.image("arrow.right", pointSize: 13, color: .secondaryLabelColor, appearance: appearance,
+    let arrow = SymbolImages.image("arrow.right", pointSize: 13, color: .textSecondary, appearance: appearance,
                                   scale: window?.backingScaleFactor ?? 2)
     let arrowWidth = arrow?.size.width ?? 0
     let fieldWidth = max(40, inner - (m.matchWidth + m.gap) - (m.arrowGap + arrowWidth + m.arrowGap + m.workspaceWidth + m.gap + m.trailingWidth))
     addBox.frame = CGRect(x: x, y: y + (h - 24) / 2, width: fieldWidth, height: 24)
-    addBox.layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-    addPrompt.textColor = NSColor.labelColor.opacity(0.3)
+    addBox.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    addPrompt.textColor = NSColor.textTertiary
     let ps = addPrompt.intrinsicContentSize
     addPrompt.frame = CGRect(x: 8 - 2, y: (24 - ps.height) / 2, width: min(ps.width, fieldWidth - 12), height: ps.height)
     let fh = addField.intrinsicContentSize.height
@@ -396,8 +396,8 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       let m = LinkRuleMetrics.self
       let h = lineHeight
       line.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
-      let arrowImage = SymbolImages.image("arrow.right", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale)
-      let removeImage = SymbolImages.image("xmark.circle.fill", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+      let arrowImage = SymbolImages.image("arrow.right", pointSize: 13, color: .textSecondary, appearance: appearance, scale: scale)
+      let removeImage = SymbolImages.image("xmark.circle.fill", pointSize: 13, color: .textSecondary, appearance: appearance, scale: scale)
       let arrowWidth = arrowImage?.size.width ?? 0
       func center(_ view: NSView, x: CGFloat, width: CGFloat) {
         let vh = view.intrinsicContentSize.height
@@ -408,7 +408,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       x += m.matchWidth + m.gap
       let fieldWidth = max(40, bounds.width - x - (m.arrowGap + arrowWidth + m.arrowGap + m.workspaceWidth + m.gap + m.trailingWidth))
       box.frame = CGRect(x: x, y: (h - 24) / 2, width: fieldWidth, height: 24)
-      box.layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      box.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
       let fh = field.intrinsicContentSize.height
       field.frame = CGRect(x: 8 - 2, y: (24 - fh) / 2, width: fieldWidth - 16 + 4, height: fh)
       x += fieldWidth + m.arrowGap
@@ -492,7 +492,7 @@ final class AppsOpenedWithoutAskingView: NSView {
     self.changed = changed
     super.init(frame: .zero)
     title.font = Settings.titleFont
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     subtitle.font = Settings.subtitleFont
     subtitle.textColor = Settings.secondaryText
     addSubview(title)
@@ -506,7 +506,7 @@ final class AppsOpenedWithoutAskingView: NSView {
       icon.imageScaling = .scaleProportionallyUpOrDown
       let name = Label(labelWithString: Self.name(id))
       DewType.track(name, 13)
-      name.textColor = .labelColor
+      name.textColor = .textPrimary
       // A Settings row button, as every other Remove in Settings (`SettingsButton`).
       let remove = SettingsButton.make(app: app, title: "Remove", id: "externalLinks.removeApp.\(id)") { [weak self] in
         guard let self else { return }
@@ -732,17 +732,18 @@ enum Waypoints {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       card.frame = bounds
-      card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+      card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
       edge.frame = bounds
       edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-      edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      edge.strokeColor = NSColor.line.cgColor(in: appearance)
       hairline.frame = CGRect(x: 14, y: listRect.maxY, width: bounds.width - 28, height: 1)
-      hairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      hairline.backgroundColor = NSColor.line.cgColor(in: appearance)
       let rulesHeight = list.height(width: bounds.width)
       let scrolls = rulesHeight > listRect.height + 1
       fade.frame = CGRect(origin: .zero, size: listRect.size)
       let h = max(1, listRect.height)
       // The layer isn't flipped: its start is the bottom.
+      // color: a mask's coverage
       fade.colors = [(scrolls ? NSColor.clear : NSColor.black).cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
       fade.startPoint = CGPoint(x: 0.5, y: 0)
       fade.endPoint = CGPoint(x: 0.5, y: 1)

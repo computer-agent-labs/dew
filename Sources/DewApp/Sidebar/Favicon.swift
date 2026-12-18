@@ -216,7 +216,7 @@ final class Favicon: NSView {
       // Drawn again only when something it's drawn from changed: a layout with nothing new sends no picture.
       let key = "\(thread.outside) \(thread.agentName) \(thread.mark) \(thread.working) \(thread.lit) \(size) \(scale) \(effectiveAppearance.name.rawValue) \(shown.accent?.description ?? "")"
       if threadPicture?.key != key {
-        threadPicture = (key, AppExtras.sidebar?.threadIcon(thread, size: size, accent: shown.accent ?? .controlAccentColor,
+        threadPicture = (key, AppExtras.sidebar?.threadIcon(thread, size: size, accent: shown.accent ?? .accentMain,
                                                              appearance: effectiveAppearance, scale: scale))
       }
       setContents(threadPicture?.image)
@@ -238,7 +238,7 @@ final class Favicon: NSView {
       if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
       placeImage(box, cornerRadius: cornerRadius, opacity: 1, gravity: .resize)
     } else if shown.loading {
-      let symbol = SymbolImages.image("app.fill", pointSize: size, color: .labelColor, appearance: effectiveAppearance, scale: scale)
+      let symbol = SymbolImages.image("app.fill", pointSize: size, color: .textPrimary, appearance: effectiveAppearance, scale: scale)
       // Gray: no saturation to change.
       setContents(symbol?.image)
       placeImage(box, cornerRadius: 0, opacity: 0.1, gravity: .resize)

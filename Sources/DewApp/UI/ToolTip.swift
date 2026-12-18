@@ -662,7 +662,7 @@ final class ToolTipBubble: NSView {
     let base = DewType.font(fontSize)
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     guard let parsed = try? AttributedString(markdown: text, options: options) else {
-      return NSAttributedString(string: text, attributes: [.font: base, .foregroundColor: NSColor.labelColor])
+      return NSAttributedString(string: text, attributes: [.font: base, .foregroundColor: NSColor.textPrimary])
     }
     let out = NSMutableAttributedString()
     for run in parsed.runs {
@@ -673,7 +673,7 @@ final class ToolTipBubble: NSView {
       if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
       if intent.contains(.emphasized) { traits.insert(.italic) }
       if !traits.isEmpty { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: DewType.size(fontSize)) ?? font }
-      out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+      out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: [.font: font, .foregroundColor: NSColor.textPrimary]))
     }
     return out
   }
@@ -701,7 +701,7 @@ final class ToolTipBubble: NSView {
       // macOS 26, so "Show left panel" broke after "Show" and its bubble came out 12 pt narrow.
       let label: NSTextField = wraps ? WrapLabel(wrappingLabelWithString: tip.title) : Label(labelWithString: tip.title)
       DewType.track(label, fontSize)
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       label.isSelectable = false
       // `Text(LocalizedStringKey(tip.title))`: a Settings tile's explanation, its **bold**, *italic* and `code` runs.
       if tip.markdown {
@@ -713,7 +713,7 @@ final class ToolTipBubble: NSView {
       label.preferredMaxLayoutWidth = wraps ? DewToolTipMetrics.maxTextWidth : 10_000
       var textSize = label.intrinsicContentSize
       if wraps { textSize.width = DewToolTipMetrics.maxTextWidth + 4 }
-      let icon = tip.icon.flatMap { SymbolImages.image($0, pointSize: DewType.icon(fontSize), color: .labelColor, appearance: appearance, scale: scale) }
+      let icon = tip.icon.flatMap { SymbolImages.image($0, pointSize: DewType.icon(fontSize), color: .textPrimary, appearance: appearance, scale: scale) }
       let caps = ShortcutModifiers.menuOrdered(tip.shortcut).compactMap {
         Keycap.image($0, size: 20, style: tip.shortcut.contains("shift") || tip.shortcut.contains("arrow.right") ? .secondary : .primary,
                          palette: palette, appearance: appearance, scale: scale)
@@ -738,7 +738,7 @@ final class ToolTipBubble: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let radius = DewToolTipMetrics.cornerRadius
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let background = palette?.background ?? .windowBackgroundColor
+    let background = palette?.background ?? .background1
     // The background: the frame's glass, or the solid frame color and its hairline.
     let glassy = palette?.glassFrame ?? true
     if glassy {
@@ -751,6 +751,7 @@ final class ToolTipBubble: NSView {
       glassView.contentView = fillView
       // The opacity in the color, as the frame's glass has it.
       let fillOpacity = palette?.incognito == true ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // color: the frame glass's fill (glassFillOpacity)
       fillView.layer?.backgroundColor = background.opacity(fillOpacity).cgColor(in: appearance)
       fillView.alphaValue = 1
       fill.removeFromSuperlayer()
@@ -770,7 +771,7 @@ final class ToolTipBubble: NSView {
       fill.backgroundColor = background.cgColor(in: appearance)
       hairline.frame = bounds
       hairline.path = Shapes.continuous(bubble.insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
-      hairline.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      hairline.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
       if fill.superlayer == nil { layer?.insertSublayer(fill, at: 0) }
       if hairline.superlayer == nil { layer?.addSublayer(hairline) }
     }

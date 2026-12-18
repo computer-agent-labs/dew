@@ -2131,7 +2131,7 @@ final class TopBarSegment: NSView {
     content.wantsLayer = true
     content.autoresizingMask = [.width, .height]
     super.addSubview(content)
-    cut.backgroundColor = NSColor.black.cgColor
+    cut.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
     cut.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
   }
 
@@ -2369,7 +2369,7 @@ final class PinsOverGap: NSView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
-    cut.backgroundColor = NSColor.black.cgColor
+    cut.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
     cut.actions = ["bounds": NSNull(), "position": NSNull()]
   }
 

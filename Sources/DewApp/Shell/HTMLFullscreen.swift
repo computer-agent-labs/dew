@@ -227,6 +227,7 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
                                       backing: .buffered, defer: false)
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
+    // color: the black behind a full-screen page
     window.backgroundColor = .black
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed

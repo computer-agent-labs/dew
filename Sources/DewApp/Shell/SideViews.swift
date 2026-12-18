@@ -32,7 +32,7 @@ final class SideViews: NSView {
   /// A park asked for in the root's layout pass, run right after its commit (`parkAfterCommit`).
   private var pendingPark: ScheduledWork?
   private static let cheatSheetType = String(describing: SideViewType.cheatSheet)
-  /// The band's hairline over the view (`ToolbarBandDivider`): primary at 5 %, one pixel, at the band's edge (and the
+  /// The band's hairline over the view (`ToolbarBandDivider`): a line, one pixel, at the band's edge (and the
   /// card's outline inset) as it opens or closes, never fading.
   private let divider = StillLayer()
 
@@ -207,7 +207,7 @@ final class SideViews: NSView {
     let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)
     let edge = band > 0.5 ? (band + (cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0)).rounded(.up) : 0
     divider.isHidden = edge == 0
-    divider.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
     LayerMotion.set(divider, frame: CGRect(x: 0, y: edge - pixel, width: card.width, height: pixel), animation: motion)
   }
 }

@@ -295,6 +295,7 @@ final class NowPlayingCard: NSView {
       put(glassFill, view.bounds)
       // The opacity in the color.
       let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      // color: the frame glass's fill (glassFillOpacity)
       glassFill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
       glassFill.alphaValue = 1
       chip.isHidden = true
@@ -304,7 +305,7 @@ final class NowPlayingCard: NSView {
       chip.isHidden = false
       chip.frame = bounds
       LayerMotion.set(chip, path: Shapes.continuous(bounds, radius: radius), animation: layoutMotion)
-      chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+      chip.fillColor = NSColor.raisedWhite.cgColor(in: appearance)
     }
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
     guard shown.hasSession else { return }
@@ -384,7 +385,7 @@ final class NowPlayingCard: NSView {
                       width: size.width, height: size.height))
     let playsMusic = shown.isPlaying && !shown.hasVideo && !muted
     notes.update(rising: playsMusic && sidebarShown && AnimationPolicy.app.enabled && !reduceMotion,
-                 ink: NSColor.labelColor.cgColor(in: appearance))
+                 ink: NSColor.textPrimary.cgColor(in: appearance))
     setAccessibilityLabel(subtitle.isEmpty ? "Now playing, \(title)" : "Now playing, \(title), \(subtitle)")
   }
 
@@ -452,7 +453,7 @@ final class NowPlayingCard: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      shown.backgroundColor = NSColor.black.cgColor
+      shown.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
       shown.anchorPoint = .zero
       layer?.mask = shown
     }
@@ -617,7 +618,7 @@ final class NowPlayingCard: NSView {
       caption.isHidden = subtitle.isEmpty
       if !subtitle.isEmpty {
         caption.stringValue = subtitle
-        caption.textColor = NSColor.labelColor.opacity(0.55)
+        caption.textColor = .textTertiary
         let s = caption.intrinsicContentSize
         caption.frame = CGRect(x: w + 5 - 2, y: (NowPlayingCard.captionHeight - s.height) / 2, width: max(0, bounds.width - w - 5 + 4),
                                height: s.height)
@@ -631,7 +632,7 @@ final class NowPlayingCard: NSView {
       let box = CGRect(x: w + 5, y: y, width: max(0, bounds.width - w - 5 - w), height: row)
       clip.frame = box
       title.stringValue = text
-      title.textColor = NSColor.labelColor.opacity(0.85)
+      title.textColor = .textPrimary
       let full = title.intrinsicContentSize
       let overflow = max(0, full.width - 4 - box.width).rounded()
       let run = runs && overflow > 1

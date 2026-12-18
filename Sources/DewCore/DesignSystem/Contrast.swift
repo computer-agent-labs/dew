@@ -70,16 +70,17 @@ extension RGBA {
   static let inkWhite = RGBA(r: 1, g: 1, b: 1)
 }
 
-/// The system's label inks as sRGB with their alpha, for contrast maths (`NSColor.labelColor`, `secondaryLabelColor`,
-/// which `Color.primary` / `.secondary` draw with), resolved once per appearance.
+/// Dew's primary and secondary words (`NSColor.textPrimary`, `textSecondary`, design rule C16) as sRGB, for contrast
+/// maths, resolved once per appearance.
 public enum LabelInk {
   public static func primary(dark: Bool) -> RGBA { dark ? primaryDark : primaryLight }
   public static func secondary(dark: Bool) -> RGBA { dark ? secondaryDark : secondaryLight }
 
-  private static let primaryLight = resolve(.labelColor, dark: false, fallback: RGBA(r: 0, g: 0, b: 0, a: 0.85))
-  private static let primaryDark = resolve(.labelColor, dark: true, fallback: RGBA(r: 1, g: 1, b: 1, a: 0.85))
-  private static let secondaryLight = resolve(.secondaryLabelColor, dark: false, fallback: RGBA(r: 0, g: 0, b: 0, a: 0.5))
-  private static let secondaryDark = resolve(.secondaryLabelColor, dark: true, fallback: RGBA(r: 1, g: 1, b: 1, a: 0.55))
+  // Dew's words (design rule C16), the same on every theme.
+  private static let primaryLight = resolve(.textPrimary, dark: false, fallback: RGBA(hex: ColorLevels.fixedLight.texts[0]) ?? RGBA(r: 0, g: 0, b: 0))
+  private static let primaryDark = resolve(.textPrimary, dark: true, fallback: RGBA(hex: ColorLevels.fixedDark.texts[0]) ?? RGBA(r: 1, g: 1, b: 1))
+  private static let secondaryLight = resolve(.textSecondary, dark: false, fallback: RGBA(hex: ColorLevels.fixedLight.texts[1]) ?? RGBA(r: 0, g: 0, b: 0))
+  private static let secondaryDark = resolve(.textSecondary, dark: true, fallback: RGBA(hex: ColorLevels.fixedDark.texts[1]) ?? RGBA(r: 1, g: 1, b: 1))
 
   private static func resolve(_ color: NSColor, dark: Bool, fallback: RGBA) -> RGBA {
     guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return fallback }

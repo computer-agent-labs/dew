@@ -22,7 +22,7 @@ enum PairTile {
   /// Between the two tiles.
   static let gap: CGFloat = 4
   /// The accent's strength on the half in front over a tinted row (`TabRow.pairRowTinted`).
-  static let accentOpacity: CGFloat = 0.22
+  static let accentTint = TintStep.medium
 
   /// The main page's tile and the side page's in a row's pill: each `inset` in from the pill, `gap` apart at its middle,
   /// a sub-page's half a point less tall. The side page's is where a page held over the row would pair
@@ -122,10 +122,10 @@ extension TabRow {
   /// accent on a lit row.
   static func pairTileColor(_ half: PairShown.Half, pair: PairShown, accent: NSColor, accentAlt: NSColor,
                             magic: Bool, neutralPage: NSColor?) -> NSColor {
-    guard pair.litHalf == half else { return NSColor.labelColor.opacity(0.06) }
+    guard pair.litHalf == half else { return NSColor.background2Glass }
     let base = magic ? accent : (half == .side ? accentAlt : accent)
-    if TabRow.pairRowTinted { return pair.neutralTile ?? base.opacity(PairTile.accentOpacity) }
-    return neutralPage ?? base.opacity(0.25)
+    if TabRow.pairRowTinted { return pair.neutralTile ?? base.tint(PairTile.accentTint) }
+    return neutralPage ?? base.tint(.medium)
   }
 }
 
@@ -135,7 +135,7 @@ extension TabRow {
   static func pairButtonWidth(_ symbol: String) -> CGFloat {
     let key = "\(symbol) \(DewType.scale)"
     if let known = pairButtonWidths[key] { return known }
-    let width = SymbolImages.image(symbol, pointSize: RowSize.symbol(13), weight: .bold, color: .labelColor,
+    let width = SymbolImages.image(symbol, pointSize: RowSize.symbol(13), weight: .bold, color: .textPrimary,
                                    appearance: NSAppearance(named: .aqua)!, scale: 2)?.size.width ?? RowSize.iconSlot
     let capped = min(RowSize.iconSlot, width + (pairButtonMeasured[symbol] ?? 0))
     pairButtonWidths[key] = capped
@@ -382,7 +382,7 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
                                                                      height: fieldHeight))
     }
     let struck = hoveringDone && hovering
-    let color = NSColor.labelColor.opacity(shown.shownInPanes ? 1 : 0.7)
+    let color = shown.shownInPanes ? NSColor.textPrimary : .textSecondary
     let titleLook = TitleLook(text: shown.title, struck: struck, full: shown.shownInPanes)
     if titleLook != shownTitleLook {
       shownTitleLook = titleLook

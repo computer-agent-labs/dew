@@ -30,7 +30,7 @@ enum SubpageDots {
   }
 
   /// Their ink: the row's accent (opaque) while it's the active one, else primary.
-  static func color(active: Bool, accent: NSColor) -> NSColor { active ? accent : .labelColor }
+  static func color(active: Bool, accent: NSColor) -> NSColor { active ? accent : .textPrimary }
 
   /// 35 % unless the row is active or hovered.
   static func opacity(active: Bool, hovered: Bool) -> CGFloat { active || hovered ? 1 : 0.35 }

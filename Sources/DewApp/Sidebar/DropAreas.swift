@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// A dashed drop outline (`PageDropOutline`): 2 pt, round, 4 on 6 off, inside its rect, its color at 50 % (lit: 100 %,
-/// on its color at 12 %).
+/// A dashed drop outline (`PageDropOutline`): 2 pt, round, 4 on 6 off, inside its rect, in its color (lit: on its
+/// color's faint tint).
 @MainActor
 final class DropOutline {
   let layer = StillShapeLayer()
@@ -20,8 +20,8 @@ final class DropOutline {
               stroke: NSColor? = nil, appearance: NSAppearance) {
     layer.frame = bounds
     layer.path = Shapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: max(0, cornerRadius - 1))
-    layer.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
-    layer.strokeColor = (stroke ?? color).opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+    layer.fillColor = (lit ? color.tint(.faint) : .clear).cgColor(in: appearance)
+    layer.strokeColor = (stroke ?? color).cgColor(in: appearance)
   }
 }
 
@@ -80,8 +80,8 @@ final class DropPillWithLines {
     let radius: CGFloat = expanded ? max(1, expandedRadius - strokeInset) : 5.5
     let newPath = Shapes.continuous(safeRect, radius: radius)
     let newLineWidth: CGFloat = expanded ? 2.0 : 1.5
-    let newStroke = color.opacity(expanded ? 1.0 : 0.68).cgColor(in: appearance)
-    let newFill = color.opacity(expanded ? 0.14 : 0.08).cgColor(in: appearance)
+    let newStroke = color.cgColor(in: appearance)
+    let newFill = color.tint(expanded ? .soft : .faint).cgColor(in: appearance)
 
     // Mirror-symmetric dashed lines radiating outward from both sides of the squircle; fade out smoothly on expand.
     let wingGap: CGFloat = 7
@@ -99,7 +99,7 @@ final class DropPillWithLines {
       wingPath.addLine(to: CGPoint(x: rightEnd, y: wingY))
     }
     wings.path = wingPath
-    wings.strokeColor = color.opacity(0.42).cgColor(in: appearance)
+    wings.strokeColor = color.tint(.strong).cgColor(in: appearance)
     let targetWingOpacity: Float = expanded ? 0 : 1
 
     let shouldAnimate = animate && lastExpanded != nil && lastExpanded != expanded && AnimationPolicy.app.enabled

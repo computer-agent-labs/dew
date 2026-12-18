@@ -272,10 +272,11 @@ final class LocalProjectChip: NSView {
       : hovering ? (ink?.hoverPlateOpacity ?? 0.08) : 0
     plate.frame = plateFrame
     plate.cornerRadius = LocalProjectButtonMetrics.cornerRadius
-    plate.backgroundColor = NSColor.labelColor.opacity(fillOpacity).cgColor(in: appearance)
+    // color: a plate on the page's own band (ToolbarInk)
+    plate.backgroundColor = NSColor.textPrimary.opacity(fillOpacity).cgColor(in: appearance)
     // Neutral icon ink at rest and hover; accent only while the project card is open.
     let inkColor: NSColor = open ? Ink.accent(accent, on: ink, appearance: appearance)
-      : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
+      : (ink?.strong == true ? NSColor.textPrimary : .textSecondary)
     let config = NSImage.SymbolConfiguration(pointSize: LocalProjectButtonMetrics.markSize(label.mark), weight: .regular)
     // (`label.mark` is the button's mark; `label.server`'s dot is drawn by `serverDot`.)
     mark.image = NSImage(systemSymbolName: label.mark.rawValue, accessibilityDescription: nil)?.withSymbolConfiguration(config)
@@ -400,7 +401,7 @@ final class LocalProjectChip: NSView {
   }
 }
 
-/// A watched page's errors on the button: white 11 pt semibold on red at 85 %, a capsule 16 pt tall, 5 pt across
+/// A watched page's errors on the button: 11 pt semibold on the failure fill (`onFailure`), a capsule 16 pt tall, 5 pt across
 /// (`topbar.localProject.errors`).
 @MainActor
 final class ErrorsBadge: NSView {
@@ -410,7 +411,7 @@ final class ErrorsBadge: NSView {
     super.init(frame: frame)
     wantsLayer = true
     words.font = LocalProjectButtonMetrics.badgeFont
-    words.textColor = .white
+    words.textColor = .onFailure
     words.alignment = .center
     addSubview(words)
     setAccessibilityIdentifier("topbar.localProject.errors")
@@ -421,7 +422,7 @@ final class ErrorsBadge: NSView {
   override func layout() {
     super.layout()
     layer?.cornerRadius = bounds.height / 2
-    layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.failure.cgColor(in: effectiveAppearance)
     let size = words.intrinsicContentSize
     words.frame = CGRect(x: 0, y: (bounds.height - ceil(size.height)) / 2, width: bounds.width, height: ceil(size.height))
   }
@@ -452,7 +453,7 @@ final class ChipServerDot: NSView {
   required init?(coder: NSCoder) { fatalError() }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = (mark == .running ? NSColor.systemGreen : NSColor.systemRed).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = (mark == .running ? NSColor.successMark : NSColor.failureMark).cgColor(in: effectiveAppearance)
   }
 }
 
@@ -606,7 +607,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     case .notRunning(let remembered)?: notRunningBody(remembered)
     case .nothing?: notRunningBody(nil)
     case .looking?, nil:
-      let label = text("Looking…", size: 13, color: .secondaryLabelColor)
+      let label = text("Looking…", size: 13, color: .textSecondary)
       place(label, top: 6)
     }
     y += Self.inset
@@ -643,7 +644,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     y += h
   }
 
-  private func text(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
+  private func text(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .textPrimary,
                     lines: Int = 0, mono: Bool = false) -> WrapLabel {
     let label = WrapLabel(wrappingLabelWithString: string)
     label.font = mono ? DewType.font(size, weight: weight, design: .monospaced) : DewType.font(size, weight: weight)
@@ -695,7 +696,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
   }
 
   private func section(_ title: String) {
-    let label = text(title, size: 11, weight: .semibold, color: .tertiaryLabelColor)
+    let label = text(title, size: 11, weight: .semibold, color: .textTertiary)
     place(label, top: 12)
     y += 2
   }
@@ -720,18 +721,18 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     }
     header(project.name, size: 15, weight: .semibold, lines: 1, trailing: branchChip)
     let served = WrapLabel(wrappingLabelWithString: "")
-    let words = NSMutableAttributedString(string: "Served by ", attributes: [.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor])
-    words.append(NSAttributedString(string: found.tool, attributes: [.font: DewType.font(12, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor]))
-    words.append(NSAttributedString(string: " from ", attributes: [.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor]))
+    let words = NSMutableAttributedString(string: "Served by ", attributes: [.font: DewType.font(12), .foregroundColor: NSColor.textSecondary])
+    words.append(NSAttributedString(string: found.tool, attributes: [.font: DewType.font(12, weight: .semibold), .foregroundColor: NSColor.textSecondary]))
+    words.append(NSAttributedString(string: " from ", attributes: [.font: DewType.font(12), .foregroundColor: NSColor.textSecondary]))
     words.append(NSAttributedString(string: project.shortPath, attributes: [.font: DewType.font(11.5, design: .monospaced),
-                                                                          .foregroundColor: NSColor.secondaryLabelColor]))
+                                                                          .foregroundColor: NSColor.textSecondary]))
     served.attributedStringValue = words
     served.maximumNumberOfLines = 2
     served.cell?.truncatesLastVisibleLine = true
     served.setAccessibilityIdentifier("localProject.servedBy")
     place(served, top: 6)
     if found.manual {
-      let linked = text("Linked by you", size: 11.5, color: .secondaryLabelColor)
+      let linked = text("Linked by you", size: 11.5, color: .textSecondary)
       let unlink = CardLinkButton(title: "Unlink") { [weak self] in
         guard let self else { return }
         self.app.localProjects.unlink(self.tab.url)
@@ -740,12 +741,12 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     }
     if let place = found.guardedPlace, app.localProjects.askingShown.contains(project.folder.path) {
       // Opening the card reads the folder, and it's taking a moment: macOS's prompt for it is up now.
-      let asking = text("macOS is asking before Dew reads \(place).", size: 12, color: .secondaryLabelColor)
+      let asking = text("macOS is asking before Dew reads \(place).", size: 12, color: .textSecondary)
       asking.setAccessibilityIdentifier("localProject.asking")
       self.place(asking, top: 10)
     } else if let place = found.refusedPlace {
       let refused = text("macOS didn't let Dew read \(place). To allow it: System Settings › Privacy & Security › Files and Folders.",
-                         size: 12, color: .secondaryLabelColor)
+                         size: 12, color: .textSecondary)
       refused.setAccessibilityIdentifier("localProject.refused")
       self.place(refused, top: 10)
       buttons([ProjectCardButton(title: "Open Privacy Settings", id: "localProject.privacySettings") {
@@ -775,15 +776,15 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
       section("Links")
       for link in links {
         let icon = NSImageView(image: NSImage(systemSymbolName: link.icon, accessibilityDescription: nil) ?? NSImage())
-        icon.contentTintColor = .labelColor
+        icon.contentTintColor = .textPrimary
         place(ProjectCardRow(title: link.title, detail: link.detail, glyph: icon) { [weak self] in self?.open(link.url) }, top: 0)
       }
     }
     if let command = found.command {
       divider(top: 12)
       let row = FlippedView()
-      let lead = text("Starts with", size: 12, color: .secondaryLabelColor, lines: 1)
-      let words = text(command, size: 11.5, color: .labelColor, lines: 1, mono: true)
+      let lead = text("Starts with", size: 12, color: .textSecondary, lines: 1)
+      let words = text(command, size: 11.5, color: .textPrimary, lines: 1, mono: true)
       words.lineBreakMode = .byTruncatingMiddle
       words.isSelectable = true
       words.setAccessibilityIdentifier("localProject.command")
@@ -801,7 +802,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
       let phoneURL = LocalProjectCardContent.phoneURL(tab.url, host: ip)
       divider(top: 10)
       let icon = NSImageView(image: NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil) ?? NSImage())
-      icon.contentTintColor = .labelColor
+      icon.contentTintColor = .textPrimary
       let row = ProjectCardRow(title: "Open on your phone", detail: "\(ip):\(address.port)", glyph: icon, mono: true) { [weak self] in
         guard let self else { return }
         // The QR fades in on a 0.2 s ease-out (below).
@@ -871,7 +872,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
   private func notRunningBody(_ remembered: RememberedProject?) {
     let words = LocalProjectCopy.refused(address, remembered: remembered)
     header(words.title, size: 14, weight: .semibold, lines: 2)
-    let body = text(words.text, size: 12, color: .secondaryLabelColor)
+    let body = text(words.text, size: 12, color: .textSecondary)
     body.setAccessibilityIdentifier("localProject.notRunning")
     place(body, top: 6)
     if let run = app.localProjects.servers.run(for: remembered?.folderURL) {
@@ -952,14 +953,14 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     guard watched else { return }
     let errors = app.localProjects.errors.errors[tab.id] ?? []
     if errors.isEmpty {
-      let none = text("No errors on this page since it loaded.", size: 11.5, color: .secondaryLabelColor)
+      let none = text("No errors on this page since it loaded.", size: 11.5, color: .textSecondary)
       none.setAccessibilityIdentifier("localProject.errors.none")
       ViewAnchors.tag(none, "localProject.errors.none")
       place(none, top: 6)
       return
     }
     let head = FlippedView()
-    let count = text(LocalProjectButtonMetrics.errorsText(errors.count), size: 11, weight: .semibold, color: .tertiaryLabelColor, lines: 1)
+    let count = text(LocalProjectButtonMetrics.errorsText(errors.count), size: 11, weight: .semibold, color: .textTertiary, lines: 1)
     let clear = CardLinkButton(title: "Clear") { [weak self] in
       guard let self else { return }
       self.app.localProjects.errors.clear(self.tab)
@@ -1001,7 +1002,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
   private func cantTellBody(_ reason: CantTell) {
     let words = LocalProjectCopy.cantTell(reason, address: address)
     header(words.title, size: 14, weight: .semibold, lines: 2)
-    place(text(words.text, size: 12, color: .secondaryLabelColor), top: 6)
+    place(text(words.text, size: 12, color: .textSecondary), top: 6)
     if reason == .airPlay {
       buttons([ProjectCardButton(title: "Open AirDrop & Handoff Settings", id: "localProject.airPlaySettings") { [weak self] in
         if let url = LocalProjectCardContent.airPlaySettings { NSWorkspace.shared.open(url) }
@@ -1046,12 +1047,14 @@ final class ProjectGlyph: NSView {
     self.size = size
     super.init(frame: CGRect(x: 0, y: 0, width: size, height: size))
     wantsLayer = true
+    // color: the project mark's own art (a dark tile, a white </>)
     layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
     layer?.cornerRadius = size * 0.25
     layer?.cornerCurve = .continuous
     let mark = NSImageView()
     let config = NSImage.SymbolConfiguration(pointSize: size * 0.5, weight: .bold)
     mark.image = NSImage(systemSymbolName: "chevron.left.forwardslash.chevron.right", accessibilityDescription: nil)?.withSymbolConfiguration(config)
+    // color: the project mark's own art (a white mark on its dark tile)
     mark.contentTintColor = .white
     mark.frame = bounds
     mark.autoresizingMask = [.width, .height]
@@ -1064,7 +1067,7 @@ final class ProjectGlyph: NSView {
   override var fittingSize: NSSize { NSSize(width: size, height: size) }
 }
 
-/// The card's buttons (`ProjectCardButton`: `StandardButtonStyle`, the primary at 6 %, 11 % hovered, 7 pt corners,
+/// The card's buttons (`ProjectCardButton`: `StandardButtonStyle`, Background 2 see-through, 3 hovered, 7 pt corners,
 /// 12.5 pt medium, 10 pt across and 6 pt down), an app's icon before the words when it has one.
 @MainActor
 final class ProjectCardButton: StandardButton {
@@ -1073,8 +1076,8 @@ final class ProjectCardButton: StandardButton {
 
   init(title: String, id: String, icon: URL? = nil, action: @escaping () -> Void) {
     super.init(frame: .zero)
-    color = NSColor.labelColor.opacity(0.06)
-    hoveredColor = NSColor.labelColor.opacity(0.11)
+    color = NSColor.background2Glass
+    hoveredColor = NSColor.background3Glass
     radius = 7
     words.stringValue = title
     DewType.track(words, 12.5, weight: .medium)
@@ -1115,7 +1118,7 @@ final class ProjectCardButton: StandardButton {
 }
 
 /// A row of the card's lists (`ProjectCardRow`): a glyph, the title (12.5 pt), the detail on the right (11.5 pt,
-/// secondary), 28 pt tall, the primary at 6 % while hovered, 7 pt corners; the pointing hand.
+/// secondary), 28 pt tall, Background 3 see-through while hovered, 7 pt corners; the pointing hand.
 @MainActor
 final class ProjectCardRow: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -1139,7 +1142,7 @@ final class ProjectCardRow: NSView {
     titleLabel.lineBreakMode = .byTruncatingMiddle
     detailLabel.stringValue = detail
     detailLabel.font = mono ? DewType.font(11.5, design: .monospaced) : DewType.font(11.5)
-    detailLabel.textColor = .secondaryLabelColor
+    detailLabel.textColor = .textSecondary
     for view in [glyph, titleLabel, detailLabel] { addSubview(view) }
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -1154,7 +1157,7 @@ final class ProjectCardRow: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance)
     glyph.frame = CGRect(x: 6, y: (bounds.height - 16) / 2, width: 16, height: 16)
     let detail = detailLabel.intrinsicContentSize
     let detailWidth = min(ceil(detail.width), bounds.width / 2)
@@ -1183,7 +1186,7 @@ final class ProjectCardRow: NSView {
   override func accessibilityPerformPress() -> Bool { action(); return true }
 }
 
-/// The branch beside the card's title: a branch glyph and its name (11.5 pt, secondary), the primary at 6 %, 6 pt
+/// The branch beside the card's title: a branch glyph and its name (11.5 pt, secondary), Background 2 see-through, 6 pt
 /// corners, 7 pt across and 2 pt down.
 @MainActor
 final class BranchChip: NSView {
@@ -1196,10 +1199,10 @@ final class BranchChip: NSView {
     layer?.cornerCurve = .continuous
     let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
     glyph.image = NSImage(systemSymbolName: "arrow.triangle.branch", accessibilityDescription: nil)?.withSymbolConfiguration(config)
-    glyph.contentTintColor = .secondaryLabelColor
+    glyph.contentTintColor = .textSecondary
     words.stringValue = text
     DewType.track(words, 11.5)
-    words.textColor = .secondaryLabelColor
+    words.textColor = .textSecondary
     words.lineBreakMode = .byTruncatingTail
     addSubview(glyph)
     addSubview(words)
@@ -1215,7 +1218,7 @@ final class BranchChip: NSView {
   }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
     glyph.frame = CGRect(x: 7, y: (bounds.height - 11) / 2, width: 11, height: 11)
     let size = words.intrinsicContentSize
     words.frame = CGRect(x: 21 - TitlePill.textInset, y: (bounds.height - ceil(size.height)) / 2,
@@ -1239,7 +1242,7 @@ final class CardLinkButton: NSView {
   var cutsHead = false { didSet { words.lineBreakMode = cutsHead ? .byTruncatingHead : .byTruncatingTail } }
   /// Its tooltip, kept while it shows.
   var tip: ToolTip?
-  init(title: String, symbol: String? = nil, color: NSColor = .linkColor, action: @escaping () -> Void) {
+  init(title: String, symbol: String? = nil, color: NSColor = .accentMain, action: @escaping () -> Void) {
     self.action = action
     self.symbol = symbol
     super.init(frame: .zero)
@@ -1296,10 +1299,10 @@ final class CardIconButton: StandardButton {
   init(symbol: String, label: String, action: @escaping () -> Void) {
     super.init(frame: .zero)
     color = .clear
-    hoveredColor = NSColor.labelColor.withAlphaComponent(0.06)
+    hoveredColor = NSColor.background3Glass
     radius = 5
     let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage())
-    image.contentTintColor = .secondaryLabelColor
+    image.contentTintColor = .textSecondary
     image.frame = CGRect(x: 2, y: 2, width: 16, height: 16)
     content.addSubview(image)
     self.action = action
@@ -1316,11 +1319,11 @@ final class CardMenuButton: StandardButton {
   init(label: String, items: [DewMenuItem]) {
     super.init(frame: .zero)
     color = .clear
-    hoveredColor = NSColor.labelColor.withAlphaComponent(0.06)
+    hoveredColor = NSColor.background3Glass
     radius = 5
     let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
     let image = NSImageView(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(config) ?? NSImage())
-    image.contentTintColor = .secondaryLabelColor
+    image.contentTintColor = .textSecondary
     image.frame = CGRect(x: 4, y: 7, width: 12, height: 14)
     content.addSubview(image)
     setAccessibilityLabel(label)
@@ -1335,7 +1338,7 @@ final class CardMenuButton: StandardButton {
   override func layout() { super.layout(); content.frame = bounds }
 }
 
-/// The card's divider: a 1 pt line in the separator color.
+/// The card's divider: a 1 pt `line`.
 @MainActor
 final class Hairline: NSView {
   override init(frame: NSRect) {
@@ -1346,7 +1349,7 @@ final class Hairline: NSView {
   required init?(coder: NSCoder) { fatalError() }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1365,7 +1368,7 @@ final class WatchErrorsRow: NSView {
     super.init(frame: .zero)
     DewType.track(title, 12.5, weight: .medium)
     DewType.track(subtitle, 11)
-    subtitle.textColor = .secondaryLabelColor
+    subtitle.textColor = .textSecondary
     toggle.controlSize = .small
     toggle.state = on ? .on : .off
     toggle.target = self
@@ -1402,7 +1405,7 @@ final class WatchErrorsRow: NSView {
 
 /// One of the card's errors (`LocalPageErrorRow`): the red mark, the message (12 pt, 3 lines at most) and ×N for
 /// repeats; under it where it is in the project (`src/App.tsx:42:7`, opening the editor at the line) or the served
-/// script, and Copy for an agent; on red at 6 %, 8 pt corners, 8 pt in.
+/// script, and Copy for an agent; on the failure color at 6 %, 8 pt corners, 8 pt in.
 @MainActor
 final class PageErrorRow: NSView {
   private var repeatsObservation: StateObservation?
@@ -1418,10 +1421,10 @@ final class PageErrorRow: NSView {
     let inner = width - 16
     let mark = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.octagon.fill", accessibilityDescription: nil)?
       .withSymbolConfiguration(.init(pointSize: 10.5, weight: .regular)) ?? NSImage())
-    mark.contentTintColor = .systemRed
+    mark.contentTintColor = .failureMark
     let repeats = error.repeats > 1 ? Label(labelWithString: "×\(error.repeats)") : nil
     repeats?.font = DewType.font(10.5, weight: .semibold)
-    repeats?.textColor = .secondaryLabelColor
+    repeats?.textColor = .textSecondary
     let message = WrapLabel(wrappingLabelWithString: error.message)
     DewType.track(message, 12)
     message.maximumNumberOfLines = 3
@@ -1452,7 +1455,7 @@ final class PageErrorRow: NSView {
       })
     }
     var y = 8 + mh + 4
-    let copy = CardLinkButton(title: "Copy for an agent", symbol: "doc.on.doc", color: .secondaryLabelColor) {
+    let copy = CardLinkButton(title: "Copy for an agent", symbol: "doc.on.doc", color: .textSecondary) {
       // As it is now: its count may have grown since the row was made.
       let current = app.localProjects.errors.errors[tab.id]?.first { $0.id == error.id } ?? error
       let text = LocalPageErrors.handoff(current, page: tab.url, project: project)
@@ -1483,7 +1486,7 @@ final class PageErrorRow: NSView {
     } else if let script = error.script {
       let served = Label(labelWithString: script.lastPathComponent + (error.line.map { ":\($0)" } ?? ""))
       DewType.track(served, 11.5, design: .monospaced)
-      served.textColor = .secondaryLabelColor
+      served.textColor = .textSecondary
       served.frame = CGRect(x: 8, y: y, width: max(0, copy.frame.minX - 16), height: 16)
       addSubview(served)
     }
@@ -1495,6 +1498,6 @@ final class PageErrorRow: NSView {
   override var isFlipped: Bool { true }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.06).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.failure.tint(.faint).cgColor(in: effectiveAppearance)
   }
 }

@@ -41,7 +41,7 @@ final class RestScaledWords {
   func update(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frame: CGRect, center: CGPoint,
               appearance: NSAppearance, scale: CGFloat, animation: Animation? = nil) {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-    let resolved = color.cgColor(in: appearance).converted(to: srgb, intent: .defaultIntent, options: nil) ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+    let resolved = color.cgColor(in: appearance).converted(to: srgb, intent: .defaultIntent, options: nil) ?? NSColor.textPrimary.cgColor(in: appearance)
     let box = CGSize(width: ceil(frame.width * scale) / scale, height: ceil(frame.height * scale) / scale)
     if drawn.map({ $0.0 != text || $0.1 != size || $0.2 != weight.rawValue || $0.3 != resolved || $0.4 != box || $0.5 != scale }) ?? true {
       layer.contents = Self.picture(text, size: size, weight: weight, color: resolved, box: box, scale: scale)
@@ -99,7 +99,7 @@ final class RestScaledWords {
                               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
     let all = CGRect(x: 0, y: 0, width: width, height: height)
     out.clip(to: all, mask: maskImage)
-    out.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))
+    out.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))  // color: the caller's color, its alpha in the mask
     out.fill(all)
     return out.makeImage()
   }

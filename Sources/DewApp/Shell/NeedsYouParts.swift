@@ -167,7 +167,7 @@ final class CornerWell: NSView, CornerPart {
     super.init(frame: .zero)
     addSubview(well)
     DewType.track(text, 12, design: code ? .monospaced : .default)
-    text.textColor = .labelColor
+    text.textColor = .textPrimary
     text.selectsText = true
     text.drawsBackground = false
     text.setAccessibilityElement(false)

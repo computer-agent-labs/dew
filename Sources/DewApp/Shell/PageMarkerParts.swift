@@ -20,8 +20,8 @@ enum PageMarkerEdge {
 /// The palette's colors a page marker's parts (an agent's or an extension's) draw with, read in an observation (outside
 /// layout).
 struct MarkerLook: Equatable {
-  var accent: NSColor = .controlAccentColor
-  var background: NSColor = .windowBackgroundColor
+  var accent: NSColor = .accentMain
+  var background: NSColor = .background1
   var dark = false
 
   init() {}
@@ -116,7 +116,7 @@ final class MarkerGlass: NSView {
     }
     tint.frame = bounds
     tint.cornerRadius = cornerRadius
-    tint.backgroundColor = color.withAlphaComponent(color.alphaComponent * 0.25).cgColor(in: appearance)
+    tint.backgroundColor = color.tint(.medium).cgColor(in: appearance)
     emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark, isOn: true)
     emboss.light.zPosition = 5
   }
@@ -129,15 +129,19 @@ final class MarkerGlass: NSView {
     let dark = ColorMath.isDark(appearance)
     let fill = background.rgba(for: appearance)
     let fillOpacity = glass != nil ? Palette.glassFillOpacity(dark: dark) : 1
+    // color: the lightest and darkest page, for the contrast maths
     let page = dark ? RGBA(r: 0, g: 0, b: 0) : RGBA(r: 1, g: 1, b: 1)
     let tint = color.rgba(for: appearance)
+    // color: the fill made opaque, for the contrast maths
     let surfaces = [page, RGBA(r: fill.r, g: fill.g, b: fill.b)].map { backdrop in
       tint.composited(over: fill.composited(over: backdrop, opacity: fillOpacity), opacity: 0.25)
     }
     let wanted = ink.rgba(for: appearance)
+    // color: the ink made opaque, for the contrast maths
     guard let readable = RGBA(r: wanted.r, g: wanted.g, b: wanted.b).adjustedForContrast(over: surfaces, minimum: Contrast.text) else {
-      return .labelColor
+      return .textPrimary
     }
+    // color: a contrast-solved ink
     return NSColor(red: readable.r, green: readable.g, blue: readable.b, alpha: 1)
   }
 }
@@ -201,6 +205,7 @@ extension AgentColor {
     let light = rgb, dark = darkRGB
     return NSColor(name: nil) { appearance in
       let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+      // color: the agent's own color
       return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
     }
   }

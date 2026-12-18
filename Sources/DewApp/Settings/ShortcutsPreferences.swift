@@ -67,7 +67,7 @@ final class ShortcutsPage: NSView {
     addSubview(scroll)
     // A scroll moves rows under a still pointer: their enter and exit come late, out of order or not at all.
     _ = hover
-    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]  // color: a mask's coverage
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
     search.changed = { [weak self] in self?.rebuild() }
@@ -115,8 +115,8 @@ final class ShortcutsPage: NSView {
     if let optionsGroup { _ = optionsGroup.update(options()) }
     let accent = app.palette.accent
     for row in remapRows { row.takeAccent(accent) }
-    conflictButton.color = (filterConflicts ? accent : NSColor.secondaryLabelColor).opacity(0.3)
-    conflictButton.hoveredColor = accent.opacity(0.2)
+    conflictButton.color = filterConflicts ? accent.tint(.medium) : NSColor.background2Glass
+    conflictButton.hoveredColor = accent.tint(.soft)
     needsLayout = true
   }
 
@@ -180,8 +180,8 @@ final class ShortcutsPage: NSView {
     conflictButton.isHidden = conflicting.isEmpty
     conflictText.stringValue = conflicting.count == 1 ? "1 shortcut shares its keys." : "\(conflicting.count) shortcuts share keys."
     conflictLabel.stringValue = filterConflicts ? "Clear filter" : "Show conflicts"
-    conflictButton.color = (filterConflicts ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
-    conflictButton.hoveredColor = app.palette.accent.opacity(0.2)
+    conflictButton.color = filterConflicts ? app.palette.accent.tint(.medium) : NSColor.background2Glass
+    conflictButton.hoveredColor = app.palette.accent.tint(.soft)
     needsLayout = true
     // The rows in sight made now, laid out where the list is scrolled to: the popover below hangs from one of them.
     if !bounds.isEmpty { layoutSubtreeIfNeeded() }
@@ -234,8 +234,8 @@ final class ShortcutsPage: NSView {
     if search.superview !== row { row.addSubview(search) }
     if !store.isDefaultMapping {
       if reset.superview !== row { row.addSubview(reset) }
-      reset.color = NSColor.secondaryLabelColor.opacity(0.3)
-      reset.hoveredColor = NSColor.alert.opacity(0.2)
+      reset.color = NSColor.background2Glass
+      reset.hoveredColor = NSColor.alert.tint(.soft)
     } else {
       reset.removeFromSuperview()
     }
@@ -299,7 +299,7 @@ final class ShortcutsPage: NSView {
       let bs = CGSize(width: 120 + 20, height: ls.height + 16)
       listHeight -= bs.height + 15
       let ts = conflictText.intrinsicContentSize
-      conflictText.textColor = .labelColor
+      conflictText.textColor = .textPrimary
       conflictText.frame = CGRect(x: -2, y: listHeight + 15 + (bs.height - ts.height) / 2, width: ts.width, height: ts.height)
       // The button is centered in the second half of what the text leaves (a `Spacer` and a full-width frame share it).
       let rest = bounds.width - (ts.width - 4)
@@ -461,7 +461,7 @@ final class PrefSectionLabel: NSView {
 }
 
 /// `PrefSearchField`: a magnifier and a plain 13 pt field, 8 pt in on the left, 5 on the right, 8 above and below, on
-/// the primary at 7 % (no theme tint: the theme's background a step lighter read as a peach or blue slab on Settings'
+/// Background 2 (no theme tint: the theme's background a step lighter read as a peach or blue slab on Settings'
 /// glass under Magic), r5; a clear button (✕ circle) at the end while there's text.
 @MainActor
 final class PrefSearchField: NSView, NSTextFieldDelegate {
@@ -472,7 +472,7 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
 
   var text: String { field.stringValue }
 
-  /// `PrefSearchField(compact: true)` (a list page in a sheet): 24 pt high on the primary at 7 %, r6, a 12 pt gray glass
+  /// `PrefSearchField(compact: true)` (a list page in a sheet): 24 pt high on Background 2, r6, a 12 pt gray glass
   /// 8 pt in, 6 pt to the text, the ✕ beside the text.
   var compact = false {
     didSet {
@@ -591,9 +591,9 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
       layoutCompact(appearance: appearance, scale: scale)
       return
     }
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     var x: CGFloat = 8
-    if let g = SymbolImages.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
+    if let g = SymbolImages.image("magnifyingglass", pointSize: 13, color: .textPrimary, appearance: appearance, scale: scale) {
       g.apply(to: glass)
       glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 5
@@ -607,9 +607,9 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
 
   /// `compactBody`: `HStack(spacing: 6)` of the glass, the field and (with text) the ✕, `compactInset` in on both sides.
   private func layoutCompact(appearance: NSAppearance, scale: CGFloat) {
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     var x: CGFloat = compactInset
-    if let g = SymbolImages.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    if let g = SymbolImages.image("magnifyingglass", pointSize: 12, color: .textSecondary, appearance: appearance, scale: scale) {
       g.apply(to: glass)
       glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 6
@@ -641,7 +641,7 @@ final class BasicButton: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
 
-  init(symbol: String, pointSize: CGFloat = 13, color: NSColor = .labelColor, weight: NSFont.Weight = .regular) {
+  init(symbol: String, pointSize: CGFloat = 13, color: NSColor = .textPrimary, weight: NSFont.Weight = .regular) {
     self.symbol = symbol
     self.pointSize = pointSize
     self.weight = weight
@@ -653,7 +653,7 @@ final class BasicButton: NSView {
   init(workspaceGlyph: SpecialWorkspaceGlyph, side: CGFloat) {
     pointSize = side
     weight = .regular
-    color = .labelColor
+    color = .textPrimary
     super.init(frame: .zero)
     commonInit()
     let drawing = SpringGlyph(), hover = HoverIntent()
@@ -681,7 +681,7 @@ final class BasicButton: NSView {
     symbol = nil
     pointSize = font.pointSize
     weight = .regular
-    color = .labelColor
+    color = .textPrimary
     super.init(frame: .zero)
     label.font = font
     label.stringValue = title
@@ -968,7 +968,7 @@ final class ShortcutRemapRow: NSView {
       addSubview(box)
       ViewAnchors.tag(box, "preferences.shortcuts.keys.\(command.id.rawValue).\(index)")  // `.e2eFrame` on its keys
       if let shortcut {
-        let remove = BasicButton(symbol: "multiply.circle.fill", color: .secondaryLabelColor)
+        let remove = BasicButton(symbol: "multiply.circle.fill", color: .textSecondary)
         remove.action = { store.clear(shortcut, for: command.id) }
         remove.setAccessibilityLabel("Remove shortcut")
         removeTips.append(ToolTip(on: remove, app: page.app, text: { "Remove shortcut" }))
@@ -1088,13 +1088,13 @@ final class ShortcutRemapRow: NSView {
     }
     var x: CGFloat = 14
     warning.isHidden = !conflicted
-    if conflicted, let w = SymbolImages.image("exclamationmark.triangle.fill", pointSize: 13, color: .alert, appearance: appearance, scale: scale) {
+    if conflicted, let w = SymbolImages.image("exclamationmark.triangle.fill", pointSize: 13, color: .failureMark, appearance: appearance, scale: scale) {
       w.apply(to: warning)
       warning.frame = CGRect(x: x, y: (bounds.height - w.size.height) / 2, width: w.size.width, height: w.size.height)
       x += w.size.width + 8
     }
     DewType.track(title, 13, weight: conflicted || !isDefault ? .medium : .regular)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let ts = title.intrinsicContentSize
     let room = max(0, end - 8 - x + 4)
     if let clash {
@@ -1243,8 +1243,8 @@ final class ShortcutRemapRow: NSView {
       edge.lineWidth = empty ? 2 : 1
       edge.lineDashPattern = empty ? [4, 6] : nil
       edge.lineCap = .round
-      let edgeColor: NSColor = empty ? (row.isRecording(shortcut) ? accent : NSColor.labelColor.opacity(0.25))
-        : row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear
+      let edgeColor: NSColor = empty ? (row.isRecording(shortcut) ? accent : NSColor.lineStrong)
+        : row.isConflicting(shortcut) ? NSColor.failureMark : .clear
       edge.strokeColor = edgeColor.cgColor(in: appearance)
       let spoken = shortcut == nil ? "" : Keycap.spokenKeys(keycaps) + (off ? ", off" : "")
       // (An empty slot isn't a stop for VoiceOver.)
@@ -1466,7 +1466,7 @@ final class RecordingPopover: NSObject, NSPopoverDelegate {
 
     override func layout() {
       super.layout()
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: (bounds.width - ls.width) / 2, y: 15, width: ls.width, height: ls.height)
       let keys = flags.isEmpty ? .zero : heldKeys.size
@@ -1480,13 +1480,13 @@ final class RecordingPopover: NSObject, NSPopoverDelegate {
       refusal.isHidden = refusal.stringValue.isEmpty
       refusalIcon.isHidden = refusal.isHidden
       guard !refusal.isHidden else { return }
-      refusal.textColor = .labelColor
+      refusal.textColor = .textPrimary
       let rs = refusal.intrinsicContentSize
       let y = 15 + ls.height + (flags.isEmpty ? 0 : 8 + capsHeight) + 8
       let iconSize: CGFloat = 11
       let rowWidth = iconSize + 4 + rs.width - 4
       let rx = (bounds.width - rowWidth) / 2
-      if let image = SymbolImages.image("exclamationmark.triangle.fill", pointSize: 11, weight: .regular, color: .alert,
+      if let image = SymbolImages.image("exclamationmark.triangle.fill", pointSize: 11, weight: .regular, color: app.palette.levels.mark(.error),
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         refusalIcon.contents = image.image
         refusalIcon.contentsScale = image.scale

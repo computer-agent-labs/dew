@@ -15,7 +15,7 @@ import DewCore
 ///
 /// The pill: 6 × 44 pt with round ends (`RoundedRectangle(cornerRadius: 3)`, continuous) and a soft shadow (black at 18 %,
 /// radius 1.5, 0.5 pt down), a little bolder than the split handle's (`SplitHandle`, 4 × 40). On hover it is the
-/// background's extreme highlight in dark and black at 30 % in light; while dragging the accent, 1.1 × tall (0.99 ×
+/// strong line (`lineStrong`); while dragging the accent, 1.1 × tall (0.99 ×
 /// otherwise), its fill, height and opacity moving on the interactive spring (`animationWrapper(_:value: dragging)`).
 /// Its right edge is on the page card's edge, the middle of the hit area, so the card covers none of it (it reaches 2 pt
 /// past the hit area onto the sidebar); its center follows the pointer's height (`onContinuousHover`, and a local drag
@@ -107,14 +107,12 @@ final class SidebarDivider: NSView {
     })
   }
 
-  /// The accent (dragging) and the hover fill: in light black at 30 %, a neutral gray (`highlighted` there darkens the
-  /// theme's tint into a color near the accent's); in dark the background `highlighted(.extreme)`, a step well past
-  /// the sidebar's color (light gray on any dark theme).
+  /// The accent (dragging) and the hover fill: the strong line (`lineStrong`), neutral on every theme.
   private var fills: (accent: NSColor, hover: NSColor) = (.clear, .clear)
   private var fillWatch: StateObservation?
 
   private func readFills() {
-    fills = (app.palette.accent, NSColor.dynamic(light: NSColor.black.opacity(0.3), dark: app.palette.background.highlighted(.extreme)))
+    fills = (app.palette.accent, NSColor.lineStrong)
   }
 
   private func aligned(_ width: CGFloat) -> CGFloat {

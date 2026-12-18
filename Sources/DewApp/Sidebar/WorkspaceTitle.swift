@@ -146,6 +146,8 @@ final class WorkspaceTitle: NSView {
     /// again (the 🚀 cell sat below a popover still the settings' size, and a click there closed it).
     var editingAttribute: WorkspaceLiveState.EditingAttribute?
     var frameHighlight = NSColor.clear
+    /// Pressed: Background 4 see-through on glass, else Background 3 (one past `frameHighlight`).
+    var framePressed = NSColor.clear
     var dragging = false
     /// The sidebar on screen (`\.sidebarShown`): the settings open only then.
     var sidebarShown = true
@@ -156,6 +158,7 @@ final class WorkspaceTitle: NSView {
   private func readShown() -> Shown {
     var shown = Shown()
     shown.frameHighlight = app.palette.frameHighlight
+    shown.framePressed = app.palette.glassFrame ? app.palette.levels.background4Glass : app.palette.levels.background3
     shown.dragging = app.sidebar.isDragging
     shown.sidebarShown = app.layout.sidebarVisible
     guard let ws = shownWorkspace else { return shown }
@@ -222,7 +225,7 @@ final class WorkspaceTitle: NSView {
     let scale = window?.backingScaleFactor ?? 2
     hat.isHidden = !shown.isPrivate
     hatSize = .zero
-    if shown.isPrivate, let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: RowSize.symbol(14), color: NSColor.labelColor.opacity(0.8),
+    if shown.isPrivate, let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: RowSize.symbol(14), color: .textSecondary,
                                                         appearance: appearance, scale: scale) {
       drawn.apply(to: hat)
       hatSize = drawn.size
@@ -252,7 +255,7 @@ final class WorkspaceTitle: NSView {
     let editing = shown.editing
     fill.frame = bounds
     fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
-    let color: NSColor = pressed ? shown.frameHighlight.opacity(0.6)
+    let color: NSColor = pressed ? shown.framePressed
       : editing || hovering && !shown.dragging ? shown.frameHighlight : .clear
     // `.animationWrapper(.interactiveSpring(), value: hovering)` over the pill's fill: a change in the layout the
     // pointer came or went in springs (whatever else changed with it); a press, the settings opening alone or a theme
@@ -290,7 +293,7 @@ final class WorkspaceTitle: NSView {
     // The title's button: the hat, the name and the icon, up to the ⋯.
     titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth), height: bounds.height)
     // ⋯ turned upright, in the page rows' icon slot at the end; it slides in from 6 pt as it fades in (0.12 s ease).
-    if let image = SymbolImages.image("ellipsis", pointSize: RowSize.symbol(13), weight: .regular, color: .secondaryLabelColor, appearance: appearance,
+    if let image = SymbolImages.image("ellipsis", pointSize: RowSize.symbol(13), weight: .regular, color: .textSecondary, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: more)
       more.bounds = CGRect(origin: .zero, size: image.size)
@@ -317,7 +320,7 @@ final class WorkspaceTitle: NSView {
     title.attributedStringValue = NSAttributedString(string: text, attributes: [
       .font: DewType.font(15, weight: .semibold),
       .kern: 0.1,
-      .foregroundColor: NSColor.labelColor.opacity(0.9),
+      .foregroundColor: NSColor.textPrimary,
     ])
   }
 

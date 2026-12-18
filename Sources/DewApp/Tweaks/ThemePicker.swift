@@ -313,7 +313,7 @@ final class ThemePickerIncognitoMessage: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if let image = WorkspaceOverviewSheet.dewSymbol(.incognito, height: 22, color: .secondaryLabelColor, appearance: appearance,
+    if let image = WorkspaceOverviewSheet.dewSymbol(.incognito, height: 22, color: .textSecondary, appearance: appearance,
                                                    scale: window?.backingScaleFactor ?? 2) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -323,7 +323,7 @@ final class ThemePickerIncognitoMessage: NSView {
                                 scale: window?.backingScaleFactor ?? 2)
       CATransaction.commit()
     }
-    text.textColor = .labelColor
+    text.textColor = .textPrimary
     text.frame = CGRect(x: 22 - 2, y: 20 + 22 + 10, width: bounds.width - 44 + 4, height: textHeight)
   }
 
@@ -559,7 +559,7 @@ final class ThemePickerContent: NSView {
     let dark = ColorMath.isDark(effectiveAppearance)
     let theme = shown.theme
     // The main dot's accent, or the ink when it's near gray.
-    let ink = theme.accent(dark: dark).map { NSColor.theme(dark ? $0 : Palette.readableOnLight($0)) } ?? NSColor.labelColor.opacity(0.75)
+    let ink = theme.accent(dark: dark).map { NSColor.theme(dark ? $0 : Palette.readableOnLight($0)) } ?? NSColor.textSecondary
     wave.accent = ink
     knob.accent = ink
     let workspace = shown.target.flatMap { app.library.workspace(withID: $0) }
@@ -631,7 +631,7 @@ final class ThemePickerContent: NSView {
       layer?.addSublayer(iconLayer)
       DewType.track(title, 13, weight: .medium)
       title.lineBreakMode = .byTruncatingTail
-      title.textColor = .labelColor
+      title.textColor = .textPrimary
       addSubview(title)
       reset.action = useAppTheme
       reset.setAccessibilityLabel("Reset to app theme")
@@ -653,7 +653,7 @@ final class ThemePickerContent: NSView {
       icon = named ? workspace?.workspaceIcon : nil
       title.stringValue = named ? workspace?.displayTitle ?? ""
         : workspace?.theme == nil ? "Same as All workspaces" : "Its own colors"
-      title.textColor = named ? .labelColor : .secondaryLabelColor
+      title.textColor = named ? .textPrimary : .textSecondary
       reset.isHidden = workspace?.theme == nil
       needsLayout = true
     }
@@ -694,7 +694,7 @@ final class ThemePickerContent: NSView {
   // MARK: - The scope row
 
   /// "All workspaces" and the window's workspace by name, each a text button half the row wide (13 pt medium), the one
-  /// edited on AppearanceSwitch's soft chip (primary at 10 %, r8) in primary at 90 %, the other at 55 %.
+  /// edited on AppearanceSwitch's soft chip (Background 4, r8) in text primary, the other in tertiary.
   final class ScopeSwitch: NSView {
     private let allButton = StandardButton()
     private let workspaceButton = StandardButton()
@@ -711,7 +711,7 @@ final class ThemePickerContent: NSView {
         label.alignment = .center
         button.content.addSubview(label)
         button.radius = 8
-        button.hoveredColor = NSColor.labelColor.opacity(0.06)
+        button.hoveredColor = NSColor.background3Glass
         button.setAccessibilityRole(.button)
         button.setAccessibilityIdentifier("themePicker.scope.\(id)")
         ViewAnchors.tag(button, "themePicker.scope.\(id)")
@@ -738,8 +738,8 @@ final class ThemePickerContent: NSView {
       allButton.frame = CGRect(x: 0, y: 0, width: half, height: bounds.height)
       workspaceButton.frame = CGRect(x: half + 6, y: 0, width: half, height: bounds.height)
       for (button, label, on) in [(allButton, allLabel, !editsWorkspace), (workspaceButton, workspaceLabel, editsWorkspace)] {
-        button.color = on ? NSColor.labelColor.opacity(0.1) : .clear
-        label.textColor = NSColor.labelColor.opacity(on ? 0.9 : 0.55)
+        button.color = on ? NSColor.background4Glass : .clear
+        label.textColor = on ? NSColor.textPrimary : NSColor.textTertiary
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: 6, y: (bounds.height - ls.height) / 2, width: button.bounds.width - 12, height: ls.height)
         button.setAccessibilityLabel(label.stringValue)
@@ -750,8 +750,8 @@ final class ThemePickerContent: NSView {
 
   // MARK: - ◐ ☀️ 🌙
 
-  /// ◐ Auto, ☀️ Light, 🌙 Dark (`AppearanceSwitch`), three icon buttons 6 pt apart: 15 pt medium in an 18 pt box, primary at
-  /// 90 % (45 % when not picked), in 36 × 28; the picked one on a soft chip (primary at 10 %, r8). Auto is macOS's
+  /// ◐ Auto, ☀️ Light, 🌙 Dark (`AppearanceSwitch`), three icon buttons 6 pt apart: 15 pt medium in an 18 pt box, text
+  /// primary (tertiary when not picked), in 36 × 28; the picked one on a soft chip (Background 4, r8). Auto is macOS's
   /// half-filled circle, not sparkles: in Dew sparkles mean AI.
   final class AppearanceSwitch: NSView {
     private let theme: () -> CustomTheme
@@ -804,8 +804,8 @@ final class ThemePickerContent: NSView {
         let button = buttons[k]
         let on = current == option
         button.frame = CGRect(x: CGFloat(k) * (36 + 6), y: 0, width: 36, height: 28)
-        button.color = NSColor.labelColor.opacity(on ? 0.9 : 0.45)
-        button.chip = on ? NSColor.labelColor.opacity(0.1) : nil
+        button.color = on ? NSColor.textPrimary : NSColor.textTertiary
+        button.chip = on ? NSColor.background4Glass : nil
         button.setAccessibilitySelected(on)
         button.needsLayout = true
       }
@@ -814,8 +814,8 @@ final class ThemePickerContent: NSView {
 
   // MARK: - The canvas
 
-  /// The canvas (272 × 272, r16, clipped): primary at 6 % (4 % light), a fine mesh of specks (1.2 pt, primary at 6
-  /// % / 8 %, every 7 pt) and on every second node inside the color disc a bigger speck (2.6 pt) tinted by the color
+  /// The canvas (272 × 272, r16, clipped): Background 2, a fine mesh of specks (1.2 pt, `line`,
+  /// every 7 pt) and on every second node inside the color disc a bigger speck (2.6 pt) tinted by the color
   /// it would pick there; the dots on it, the main one on top; − and + on its bottom edge. A press or drag on the
   /// canvas moves the main dot there; on a dot (6 pt round it counts) it moves that dot, which grows 12 % while dragged
   /// on a 0.25 s spring (damping 0.7). That spring isn't the app's: it runs with Dew's animations off too, and moves
@@ -921,7 +921,7 @@ final class ThemePickerContent: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let size = ThemePickerContent.canvasSize
       Shapes.fill(ground, CGRect(origin: .zero, size: size), radius: 16)
-      ground.backgroundColor = NSColor.labelColor.opacity(dark ? 0.06 : 0.04).cgColor(in: appearance)
+      ground.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
       specks.frame = CGRect(origin: CGPoint(x: 0, y: -Self.lift), size: size)
       if specksKey.map({ $0.dark != dark || $0.scale != scale }) ?? true {
         specksKey = (dark, scale)
@@ -938,8 +938,8 @@ final class ThemePickerContent: NSView {
       add.frame = CGRect(x: x + 28 + 26, y: y, width: 28, height: 24)
       remove.isEnabled = theme.dots.count > 1
       add.isEnabled = theme.dots.count < CustomTheme.maxDots
-      remove.color = NSColor.labelColor.opacity(remove.isEnabled ? 0.8 : 0.3)
-      add.color = NSColor.labelColor.opacity(add.isEnabled ? 0.8 : 0.3)
+      remove.color = remove.isEnabled ? NSColor.textSecondary : NSColor.textDisabled
+      add.color = add.isEnabled ? NSColor.textSecondary : NSColor.textDisabled
       remove.needsLayout = true
       add.needsLayout = true
     }
@@ -952,7 +952,7 @@ final class ThemePickerContent: NSView {
       while dots.count < theme.dots.count {
         let dot = StillLayer()
         dot.cornerCurve = .circular
-        dot.borderColor = NSColor.white.cgColor
+        dot.borderColor = NSColor.white.cgColor  // color: the swatch dot's white ring over its own color
         dot.shadowColor = NSColor.black.cgColor
         dot.shadowOpacity = 0.22
         dot.shadowRadius = 4
@@ -1073,7 +1073,7 @@ final class ThemePickerContent: NSView {
         let step: CGFloat = 7
         let radius = CustomTheme.pickerRadius(in: size)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let ink = NSColor.labelColor.opacity(dark ? 0.06 : 0.08).cgColor(in: appearance)
+        let ink = NSColor.line.cgColor(in: appearance)
         var row = 0
         var y = step / 2 + 1
         while y < size.height {
@@ -1091,6 +1091,7 @@ final class ThemePickerContent: NSView {
               let rgba = CustomTheme.swatch(dot)
               // The neon corner (magenta, lime) a little quieter, as the accents are.
               let quiet = 1 - 0.3 * ThemePickerContent.neonRisk(hue: dot.hue)
+              // color: the theme picker's swatch, its own pixels
               context.setFillColor(NSColor.theme(rgba).opacity((dark ? 0.6 : 0.75) * tint * quiet).cgColor(in: appearance))
               context.fillEllipse(in: CGRect(x: x - 1.3, y: y - 1.3, width: 2.6, height: 2.6))
             } else {
@@ -1109,9 +1110,9 @@ final class ThemePickerContent: NSView {
 
   // MARK: - Presets
 
-  /// The presets (`presets`): ‹ and › (12 pt semibold, primary at 50 %, 25 % at the ends, 20 × 30) round a page of
+  /// The presets (`presets`): ‹ and › (12 pt semibold, text tertiary, disabled at the ends, 20 × 30) round a page of
   /// swatches 3 pt apart, 272 × 30. A swatch: a 22 pt disc of its colors (a gradient preset's diagonally), a 0.5 pt black
-  /// 8 % edge, 4 pt round it a 1.5 pt ring (primary at 70 %) when it's the theme's.
+  /// 8 % edge, 4 pt round it a 1.5 pt ring (`lineStrong`) when it's the theme's.
   final class Presets: NSView {
     private let app: AppState
     private let theme: () -> CustomTheme
@@ -1166,8 +1167,8 @@ final class ThemePickerContent: NSView {
       next.frame = CGRect(x: bounds.width - 20, y: 0, width: 20, height: 30)
       back.isEnabled = page > 0
       next.isEnabled = page < pages.count - 1
-      back.color = NSColor.labelColor.opacity(back.isEnabled ? 0.5 : 0.25)
-      next.color = NSColor.labelColor.opacity(next.isEnabled ? 0.5 : 0.25)
+      back.color = back.isEnabled ? NSColor.textTertiary : NSColor.textDisabled
+      next.color = next.isEnabled ? NSColor.textTertiary : NSColor.textDisabled
       back.needsLayout = true
       next.needsLayout = true
       // The swatches centered between the arrows.
@@ -1251,10 +1252,10 @@ final class ThemePickerContent: NSView {
       edge.frame = bounds
       // `strokeBorder`: inside the disc.
       edge.path = CGPath(ellipseIn: discRect.insetBy(dx: 0.25, dy: 0.25), transform: nil)
-      edge.strokeColor = NSColor.black.withAlphaComponent(0.08).cgColor
+      edge.strokeColor = NSColor.line.cgColor(in: appearance)
       ring.frame = bounds
       ring.path = CGPath(ellipseIn: bounds.insetBy(dx: 0.75, dy: 0.75), transform: nil)
-      ring.strokeColor = NSColor.labelColor.opacity(selected ? 0.7 : 0).cgColor(in: appearance)
+      ring.strokeColor = (selected ? NSColor.lineStrong : .clear).cgColor(in: appearance)
       setAccessibilitySelected(selected)
     }
 
@@ -1268,9 +1269,9 @@ final class ThemePickerContent: NSView {
 
   // MARK: - Intensity
 
-  /// Intensity (`IntensityWave`): one continuous line across the track (a capsule at primary 6 %, 28 pt tall) that is flat
+  /// Intensity (`IntensityWave`): one continuous line across the track (a capsule of Background 2, 28 pt tall) that is flat
   /// at 0 and becomes a wave as the intensity goes up, the whole line at once (five humps across, 10 pt at full, 12 pt in
-  /// from the ends; 4 pt, round caps and joins): primary at 30 %, and left of the white pill (18 × 34, a black 25 % shadow
+  /// from the ends; 4 pt, round caps and joins): `lineStrong`, and left of the white pill (18 × 34, a black 25 % shadow
   /// r3 1 down; 9 pt in at the ends) in the accent at 95 %. Dragging sets it, with a tick at each tenth.
   final class IntensityWave: NSView {
     /// As the panel: a drag starts here in a window that's key, or in a background test run's (`ActivatingPress`).
@@ -1279,7 +1280,7 @@ final class ThemePickerContent: NSView {
     private let set: (CustomTheme) -> Void
     /// The drag let go: its last step saved now (`set` is a drag's step, about once a frame).
     private let ended: () -> Void
-    var accent: NSColor = .labelColor
+    var accent: NSColor = .textPrimary
     private let track = StillShapeLayer()
     private let line = StillShapeLayer()
     private let lit = StillShapeLayer()
@@ -1315,7 +1316,7 @@ final class ThemePickerContent: NSView {
       }
       litMask.backgroundColor = NSColor.black.cgColor
       lit.mask = litMask
-      pill.backgroundColor = NSColor.white.cgColor
+      pill.backgroundColor = NSColor.white.cgColor  // color: the slider's white thumb over the wave's own colors
       pill.cornerCurve = .circular
       pill.shadowColor = NSColor.black.cgColor
       pill.shadowOpacity = 0.25
@@ -1344,14 +1345,14 @@ final class ThemePickerContent: NSView {
       let x = Self.inset + CGFloat(value) * (width - 2 * Self.inset)
       track.frame = bounds
       track.path = CGPath(roundedRect: CGRect(x: 0, y: mid - 14, width: width, height: 28), cornerWidth: 14, cornerHeight: 14, transform: nil)
-      track.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+      track.fillColor = NSColor.background2Glass.cgColor(in: appearance)
       let path = wave(trackWidth: width, mid: mid)
       line.frame = bounds
       line.path = path
-      line.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      line.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
       lit.frame = bounds
       lit.path = path
-      lit.strokeColor = accent.opacity(0.95).cgColor(in: appearance)
+      lit.strokeColor = accent.cgColor(in: appearance)
       litMask.frame = CGRect(x: 0, y: 0, width: x, height: bounds.height)
       pill.bounds = CGRect(x: 0, y: 0, width: 18, height: 34)
       pill.cornerRadius = 9
@@ -1410,10 +1411,10 @@ final class ThemePickerContent: NSView {
 
   // MARK: - Grain
 
-  /// Grain (`GrainKnob`): a dial (36 pt: primary at 8 %, the grain at 20 % + 40 % of the value, a faint inner shadow, a
-  /// 0.5 pt primary 12 % edge; a white 5 × 12 pointer with a black 25 % edge and a black 15 % shadow, 9 pt up its face,
+  /// Grain (`GrainKnob`): a dial (36 pt: Background 2, the grain at 20 % + 40 % of the value, a faint inner shadow, a
+  /// 0.5 pt `line` edge; a white 5 × 12 pointer with a black 25 % edge and a black 15 % shadow, 9 pt up its face,
   /// turned to the stop) in a ring of 11 specks 25 pt out (4 pt, the current one 6; lit in the accent up to the stop,
-  /// else primary at 25 %), from −135° to 135° with the gap at the bottom; 62 pt. It turns like a real dial: dragging
+  /// else Background 4), from −135° to 135° with the gap at the bottom; 62 pt. It turns like a real dial: dragging
   /// round it moves it by how far you turn, it clicks from stop to stop, and it stops dead at 0 and at 10 instead of
   /// jumping across the gap.
   final class GrainKnob: NSView {
@@ -1423,7 +1424,7 @@ final class ThemePickerContent: NSView {
     private let set: (CustomTheme) -> Void
     /// The drag let go: its last step saved now (`set` is a drag's step, about once a frame).
     private let ended: () -> Void
-    var accent: NSColor = .labelColor
+    var accent: NSColor = .textPrimary
     private var specks: [CALayer] = []
     private let face = ThemePickerPanel.Flipped()
     private let faceFill = StillLayer()
@@ -1472,7 +1473,7 @@ final class ThemePickerContent: NSView {
       face.layer?.addSublayer(grain)
       innerShadow.fillColor = nil
       innerShadow.lineWidth = 2
-      innerShadow.strokeColor = NSColor.black.withAlphaComponent(0.1).cgColor
+      innerShadow.strokeColor = NSColor.black.withAlphaComponent(0.1).cgColor  // color: a shadow's black (the face's inner shadow)
       if let blur = CIFilter(name: "CIGaussianBlur") {
         blur.setValue(1, forKey: kCIInputRadiusKey)
         innerShadow.filters = [blur]
@@ -1482,14 +1483,14 @@ final class ThemePickerContent: NSView {
       edge.lineWidth = 0.5
       face.layer?.addSublayer(edge)
       // The pointer is on the face, not clipped by it.
-      pointer.backgroundColor = NSColor.white.cgColor
+      pointer.backgroundColor = NSColor.white.cgColor  // color: the white pointer over the picture's own colors
       pointer.cornerCurve = .circular
       pointer.shadowColor = NSColor.black.cgColor
       pointer.shadowOpacity = 0.15
       pointer.shadowRadius = 1
       pointerEdge.fillColor = nil
       pointerEdge.lineWidth = 1
-      pointerEdge.strokeColor = NSColor.black.withAlphaComponent(0.25).cgColor
+      pointerEdge.strokeColor = NSColor.black.withAlphaComponent(0.25).cgColor  // color: the white pointer's edge over the picture's own colors
       pointer.addSublayer(pointerEdge)
       layer?.addSublayer(pointer)
       pointer.shadowOffset = Shadow.offset(down: 0.5, for: pointer)
@@ -1525,7 +1526,7 @@ final class ThemePickerContent: NSView {
         speck.bounds = CGRect(x: 0, y: 0, width: d, height: d)
         speck.cornerRadius = d / 2
         speck.position = CGPoint(x: c.x + CGFloat(sin(angle)) * Self.ringRadius, y: c.y - CGFloat(cos(angle)) * Self.ringRadius)
-        speck.backgroundColor = (lit ? accent : NSColor.labelColor.opacity(0.25)).cgColor(in: appearance)
+        speck.backgroundColor = (lit ? accent : NSColor.background4Glass).cgColor(in: appearance)
       }
       // The face.
       let faceRect = CGRect(x: c.x - 18, y: c.y - 18, width: 36, height: 36)
@@ -1534,7 +1535,7 @@ final class ThemePickerContent: NSView {
       let local = CGRect(x: 0, y: 0, width: 36, height: 36)
       faceFill.frame = local
       faceFill.cornerRadius = 18
-      faceFill.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      faceFill.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
       grain.frame = local
       grain.opacity = Float(0.2 + 0.4 * value)
       // `Circle().stroke(black 10 %, lineWidth: 2).blur(radius: 1).offset(y: 0.5)`, clipped by the face.
@@ -1542,7 +1543,7 @@ final class ThemePickerContent: NSView {
       innerShadow.path = CGPath(ellipseIn: local, transform: nil)
       edge.frame = local
       edge.path = CGPath(ellipseIn: local.insetBy(dx: 0.25, dy: 0.25), transform: nil)
-      edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+      edge.strokeColor = NSColor.line.cgColor(in: appearance)
       // The pointer: 9 pt up from the face's middle, turned about it.
       let angle = CGFloat(Self.angle(for: Double(stop) / Double(Self.stops)))
       pointer.bounds = CGRect(x: 0, y: 0, width: 5, height: 12)
@@ -1620,7 +1621,7 @@ final class ThemePickerContent: NSView {
   /// frame): the symbol centered in the color the caller gives (which shows whether it's enabled), on an optional chip;
   /// acts on a click released inside it, not while disabled.
   final class IconButton: PickerButton {
-    var color: NSColor = .labelColor
+    var color: NSColor = .textPrimary
     var chip: NSColor?
     var chipRadius: CGFloat = 0
     private let symbol: String

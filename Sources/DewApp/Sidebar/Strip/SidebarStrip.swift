@@ -1547,7 +1547,7 @@ final class StripRow: NSView, WindowMoveHolding {
 final class StripRule: NSView {
   static let size = CGSize(width: 1, height: 18)
   private var observation: StateObservation?
-  var color: () -> NSColor = { NSColor.labelColor.opacity(0.12) }
+  var color: () -> NSColor = { .line }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1753,16 +1753,16 @@ final class StripFavoriteTile: NSView {
 @MainActor
 enum StripColors {
   static func selected(_ app: AppState) -> NSColor {
-    app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)
+    app.palette.neutralSelection?.page ?? app.palette.accent.tint(.medium)
   }
 
   static func hover(_ app: AppState) -> NSColor {
-    app.palette.neutralSelection == nil ? app.palette.accent.opacity(0.25 * 2 / 3) : app.palette.frameHighlight
+    app.palette.neutralSelection == nil ? app.palette.accent.tint(.soft) : app.palette.frameHighlight
   }
 }
 
 /// The workspace's chip at the strip's start (the workspace row's layout, or the floating strip): its
-/// icon and name and a ▾ on the frame's highlight at 70 %, r10, 30 tall; a click lists the workspaces.
+/// icon and name and a ▾ on Background 2 (on glass see-through), r10, 30 tall; a click lists the workspaces.
 @MainActor
 final class StripWorkspaceChip: NSView {
   private let app: AppState
@@ -1821,7 +1821,7 @@ final class StripWorkspaceChip: NSView {
     divider.isHidden = true
     layer?.addSublayer(divider)
     DewType.track(name, 13, weight: .semibold)
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     name.lineBreakMode = .byTruncatingTail
     name.maximumNumberOfLines = 1
     addSubview(name)
@@ -1871,7 +1871,7 @@ final class StripWorkspaceChip: NSView {
     s.glyph = SpecialWorkspaceGlyph.glyph(for: ws)
     s.glyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent)
     s.grayed = ws.isGrayedOut && !ws.agentsNeedYou
-    s.highlight = app.palette.frameHighlight
+    s.highlight = app.palette.glassFrame ? app.palette.levels.background2Glass : app.palette.levels.background2
     s.incognitoBadge = ws.isPrivate && ws.icon != Workspace.incognitoIcon
     s.background = app.palette.background
     return s
@@ -1949,12 +1949,12 @@ final class StripWorkspaceChip: NSView {
     let content = bounds.width - grownBy
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    fill.backgroundColor = shown.highlight.opacity(0.7).cgColor(in: appearance)
+    fill.backgroundColor = shown.highlight.cgColor(in: appearance)
     divider.isHidden = grownBy <= 0
     if grownBy > 0 {
       divider.frame = CGRect(x: content, y: ((bounds.height - Self.dividerSize.height) / 2).rounded(),
                              width: Self.dividerSize.width, height: Self.dividerSize.height)
-      divider.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+      divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
     let box = workspaceIconBounds
     if let glyph = shown.glyph {
@@ -1988,11 +1988,11 @@ final class StripWorkspaceChip: NSView {
     }
     icon.opacity = shown.grayed ? Float(WorkspaceIconImage.grayedOpacity(emphasized: false, light: !ColorMath.isDark(appearance))) : 1
     // The tile's corner badge, as an unlit tile has it: 9 pt in a 12 pt box 2 pt in from the 38 pt tile's top-right corner
-    // (the tile centered on the 22 pt frame), primary at 50 % and the badge at 50 %, on a 1 pt ring of the background.
+    // (the tile centered on the 22 pt frame), text tertiary and the badge at 50 %, on a 1 pt ring of the background.
     corner.isHidden = !shown.incognitoBadge
     if shown.incognitoBadge,
        let drawn = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap({
-         WorkspaceRowTile.tint($0, NSColor.labelColor.opacity(0.5), pointSize: 9, appearance: appearance, scale: scale)
+         WorkspaceRowTile.tint($0, NSColor.textTertiary, pointSize: 9, appearance: appearance, scale: scale)
        }) {
       let tile = CGRect(x: box.midX - 19, y: box.midY - 19, width: 38, height: 38)
       let badgeBox = CGRect(x: tile.maxX - 2 - 12, y: tile.minY + 2, width: 12, height: 12)
@@ -2008,7 +2008,7 @@ final class StripWorkspaceChip: NSView {
     }
     let chevronW = chevronWidth
     let chevronX = content - Self.chevronInset - chevronW
-    if let symbol = SymbolImages.image("chevron.down", pointSize: 9, weight: .bold, color: .secondaryLabelColor, appearance: appearance,
+    if let symbol = SymbolImages.image("chevron.down", pointSize: 9, weight: .bold, color: .textSecondary, appearance: appearance,
                                       scale: scale) {
       chevron.frame = CGRect(origin: symbol.origin(centeredIn: CGRect(x: chevronX, y: 0, width: chevronW, height: bounds.height), scale: scale),
                              size: symbol.size)
@@ -2168,7 +2168,7 @@ final class RailFavorites: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    rule.color = { NSColor.labelColor.opacity(0.1) }
+    rule.color = { .line }
     addSubview(rule)
     addSubview(dropCell)
     outline.layer.isHidden = true

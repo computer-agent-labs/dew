@@ -867,7 +867,7 @@ enum CommandDialogs {
     ViewAnchors.tag(field, "account.nameField")
     let errorLabel = WrapLabel(wrappingLabelWithString: "")
     DewType.track(errorLabel, 12)
-    errorLabel.textColor = .alert
+    errorLabel.textColor = NSColor.failureInk
     errorLabel.isHidden = true
     let stack = VerticalStack([field, errorLabel], spacing: 6)
     weak var card: NSView?

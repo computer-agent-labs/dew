@@ -367,7 +367,7 @@ final class SuggestionList: NSView {
       y += 6
       let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)
       divider.isHidden = false
-      divider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+      divider.backgroundColor = NSColor.line.cgColor(in: appearance)
       divider.frame = CGRect(x: 8 + o, y: y + o, width: bounds.width - 16, height: max(pixel, 1))
       y += 1 + 6
       trailingView.frame = CGRect(x: o, y: y + o, width: bounds.width, height: RowView.height)
@@ -427,7 +427,7 @@ final class SuggestionList: NSView {
     // Design exception C10: the subtitle is in the list modals' secondary ink, as Lazy Search's: in light mode over a dark
     // page it measures about 3.6:1 on the panel's glass, under 4.5:1. Kept to match the list modals, and still higher
     // than the list's earlier look (2026-12-17).
-    private let subtitle = wrappingLabel("", size: 11, color: .secondaryLabelColor, lines: 1)
+    private let subtitle = wrappingLabel("", size: 11, color: .textSecondary, lines: 1)
     /// ⏎ on the highlighted row, on the bar's glass key.
     private let returnKey = BarKeys()
     /// ⏎ is drawn on the row (the specs check the slot is never empty).
@@ -488,8 +488,8 @@ final class SuggestionList: NSView {
       // Lazy Search's highlighted row: the raised glass key (design rules G14 and K24).
       let key = LazySearchRow.keyFrame(width: bounds.width, height: bounds.height)
       LazySearchRaisedRow.place(&raised, in: self, app: app, frame: key, on: picked)
-      title.textColor = .labelColor
-      if let row, let drawn = IconGlyph.draw(.symbol(row.icon), .init(color: NSColor.labelColor.opacity(0.8), fontSize: 13, size: 16, height: 16),
+      title.textColor = .textPrimary
+      if let row, let drawn = IconGlyph.draw(.symbol(row.icon), .init(color: NSColor.textSecondary, fontSize: 13, size: 16, height: 16),
                                                  cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: icon)
         icon.contentsScale = scale

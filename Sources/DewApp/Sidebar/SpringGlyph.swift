@@ -179,7 +179,7 @@ final class SpringGlyph {
       .concatenating(CGAffineTransform(scaleX: design.scale, y: design.scale))
       .concatenating(CGAffineTransform(translationX: 12, y: 12))
       .concatenating(CGAffineTransform(scaleX: unit, y: unit))
-    let ink = CGColor(gray: 0, alpha: 1)
+    let ink = CGColor(gray: 0, alpha: 1)   // color: the mask's coverage (the layer's ink shows through it)
     func fill(_ path: CGPath) {
       c.addPath(path)
       c.fillPath()

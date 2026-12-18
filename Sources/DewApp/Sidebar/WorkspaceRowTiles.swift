@@ -249,14 +249,14 @@ class WorkspaceRowTileBase: NSView {
 
   var isHovered: Bool { tileID != nil && controller.hoveredTile == tileID }
 
-  /// ← → on a pinned row: a ring on the tile Return goes to (accent at 80 %, 2 pt, its cell's corners + 2, 2 pt out).
+  /// ← → on a pinned row: a ring on the tile Return goes to (the accent, 2 pt, its cell's corners + 2, 2 pt out).
   func layoutRing(appearance: NSAppearance) {
     let focused = isFocused
     ring.isHidden = !focused
     guard focused else { return }
     ring.frame = bounds
     ring.path = Shapes.continuous(cell.insetBy(dx: -1, dy: -1), radius: WorkspaceRowSlots.cellRadius + 1)
-    ring.strokeColor = NSColor.controlAccentColor.opacity(0.8).cgColor(in: appearance)
+    ring.strokeColor = app.palette.accent.cgColor(in: appearance)
   }
 
   func pressChanged(_ pressed: Bool) {}
@@ -695,7 +695,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     name.isHidden = !shown.list
     guard shown.list else { return }
     let font = DewType.font(WorkspaceRowSlots.listNameSize, weight: .medium)
-    let ink = shown.grayedOut ? NSColor.secondaryLabelColor : NSColor.labelColor
+    let ink = shown.grayedOut ? NSColor.textSecondary : NSColor.textPrimary
     name.string = NSAttributedString(string: shown.title, attributes: [.font: font, .foregroundColor: ink.cgColor(in: appearance)])
     name.contentsScale = scale
     let lineHeight = ceil(font.ascender - font.descender + font.leading)
@@ -751,7 +751,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     let image: SymbolImages.Rendered?
     let offset: CGSize
     if shown.isPrivate && !shown.incognitoIcon {
-      image = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 7, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+      image = SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 7, color: .textTertiary, appearance: appearance,
                                  scale: scale)
       offset = CGSize(width: 2, height: -2)
     } else {

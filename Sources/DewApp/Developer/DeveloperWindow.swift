@@ -107,7 +107,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate {
     ])
     detailScroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let status = NSTextField(labelWithString: "Reading…")
-    status.textColor = .secondaryLabelColor
+    status.textColor = .textSecondary
     var report: DeveloperExtensionReport.Report?
     func showDetail() {
       guard let e = list.picked else { detail.string = report == nil ? "" : "Pick an extension."; return }
@@ -215,7 +215,7 @@ private final class ExtensionTable: NSObject, NSTableViewDataSource, NSTableView
     }
     let cell = NSTextField(labelWithString: text)
     cell.lineBreakMode = .byTruncatingTail
-    cell.textColor = id == "errors" && errors > 0 ? .systemRed : (e.state == "ENABLED" ? .labelColor : .secondaryLabelColor)
+    cell.textColor = id == "errors" && errors > 0 ? .failureInk : (e.state == "ENABLED" ? .textPrimary : .textSecondary)
     return cell
   }
 

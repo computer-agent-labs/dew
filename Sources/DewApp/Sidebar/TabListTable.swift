@@ -618,6 +618,7 @@ final class TabListContainerView: NSView {
     gradient.frame = view.bounds
     gradient.startPoint = CGPoint(x: 0.5, y: flipped ? 0 : 1)
     gradient.endPoint = CGPoint(x: 0.5, y: flipped ? 1 : 0)
+    // color: a mask's coverage
     let clear = NSColor.clear.cgColor, faded = NSColor.black.withAlphaComponent(0.1).cgColor, opaque = NSColor.black.cgColor
     // Stops from the top, in points.
     var stops: [(CGFloat, CGColor)] = []

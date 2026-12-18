@@ -114,8 +114,7 @@ target, nothing unit-tests it.
 (`LinkRulesCopy`); which tooltips wrap (`ToolTip.wraps`); the toast stack's depth frames
 (`ToastStack.depthFrames`); the favicon's plate (`FaviconInk`); the Settings sheet's Esc and click-out policy
 (`PreferencesView.sheetClickOut`); a prompt card's Return and Esc keys (`PromptCard.Button.triggerKeys`); the
-member card's name, file name and free file name (`MemberCard`); the quiet buttons' words reading at 4.5:1 on
-their fill at rest, hovered and pressed (`PromptCard.quietInk`); the menu list's rows and keyboard walk
+member card's name, file name and free file name (`MemberCard`); the menu list's rows and keyboard walk
 (`DewMenuListRows`); the spring and clutter-box glyphs' maths (`SpringGlyphSegment`, `SpringGlyphWeave`, `GlyphShape`).
 Some have E2E cover meanwhile (the sheet's policy and tooltip wrapping fully; prompt keys, the menu list and the member
 card's size in part); the keycap text, the link rules summary and the favicon plate have none.

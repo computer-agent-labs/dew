@@ -11,9 +11,9 @@ import DewCore
 
 /// The card's surface: Dew's Liquid Glass cut to the card's shape, tinted with the theme's background at the app's glass
 /// fill, as the tips' (`Palette.glassFillOpacity`, light, dark and Magic alike; Ink glass in incognito), the rows' emboss on
-/// its outline, design rule G7's outline (1 pt primary 5 %) in light and as dark's hairline. In full screen, with
+/// its outline, design rule G7's outline (1 pt, a line) in light and as dark's hairline. In full screen, with
 /// Reduce Transparency, or where our glass can't draw: the theme's solid background with the tips' hairline (light 0.5
-/// pt at 30 %).
+/// pt, a strong line).
 @MainActor
 final class CornerSurface: NSView {
   private let app: AppState
@@ -105,10 +105,10 @@ final class CornerSurface: NSView {
     let reach = HintArt.surfaceReach
     let cardRect = CGRect(origin: .zero, size: size)
     let outlinePath = shape.path(in: cardRect)
-    let alpha: Double = liveGlass ? (colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)) : 1
-    let fill = colors.background.opacity(alpha).cgColor(in: appearance)
-    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil
-    let outline: CGColor? = liveGlass && !dark ? NSColor.labelColor.opacity(0.05).cgColor(in: appearance) : nil
+    let fill = colors.background.opacity(liveGlass ? (colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)) : 1)
+      .cgColor(in: appearance)
+    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.lineStrong.cgColor(in: appearance) : nil
+    let outline: CGColor? = liveGlass && !dark ? NSColor.line.cgColor(in: appearance) : nil
     let rim: (opacity: CGFloat, width: CGFloat) = liveGlass ? (0.05, 2) : (0.16, 1.5)
     let contrastLook = liveGlass && MaxGlassRimView.drawsNow
       ? MaxGlassContrastLook.make(increase: increaseContrast, dark: dark, reduceTransparency: reduceTransparency)
@@ -168,13 +168,13 @@ enum NeedsYouCornerLook {
   /// Every corner card's ink: the tip's on glass, its ✋ in the card's deeper accent.
   static func ink(_ colors: PaletteColors) -> HintInk {
     let ic = increasedContrast
-    return HintInk(title: .labelColor, body: NSColor.labelColor.opacity(ic ? 1 : 0.8), mainFill: colors.accent,
-                   mainLabel: colors.onAccent, quietLabel: NSColor.labelColor.opacity(ic ? 1 : 0.7), discInk: accentInk(colors))
+    return HintInk(title: .textPrimary, body: ic ? NSColor.textPrimary : .textSecondary, mainFill: colors.accent,
+                   mainLabel: colors.onAccent, quietLabel: ic ? NSColor.textPrimary : .textSecondary, discInk: accentInk(colors))
   }
 }
 
 /// The toast's dismiss on a card's title line (design rule X10, `HintA2StripBody.Trailing.close`): `multiply` 13
-/// semibold in the secondary color at 90 %, no plate, at the trailing edge of a 22 pt square (the buttons' edge below
+/// semibold in Text secondary, no plate, at the trailing edge of a 22 pt square (the buttons' edge below
 /// it).
 @MainActor
 final class CornerClose: NSView {
@@ -204,7 +204,7 @@ final class CornerClose: NSView {
 
   override func layout() {
     super.layout()
-    guard let image = SymbolImages.image("multiply", pointSize: 13, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.9),
+    guard let image = SymbolImages.image("multiply", pointSize: 13, weight: .semibold, color: NSColor.textSecondary,
                                         appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     glyph.frame = CGRect(x: bounds.width - image.size.width, y: ((bounds.height - image.size.height) / 2 * 2).rounded() / 2,
@@ -225,8 +225,8 @@ final class CornerClose: NSView {
 }
 
 /// A needs-you card's Go to it on its title's line, just left of the ✕ (`NeedsYouGoToArrow`): `arrow.up.forward`
-/// 12 semibold in design rule K25's 24 x 24 squircle at radius 6, the secondary ink, the plate primary 8 % under the
-/// pointer and 14 % pressed (design rule M2), Dew's tooltip "Go to it", VoiceOver's "Go to it". Another agent's click
+/// 12 semibold in design rule K25's 24 x 24 squircle at radius 6, the secondary ink, the plate Background 3 under the
+/// pointer and 4 pressed (design rule M2), Dew's tooltip "Go to it", VoiceOver's "Go to it". Another agent's click
 /// is refused.
 @MainActor
 final class NeedsYouGoToArrow: NSView {
@@ -273,9 +273,9 @@ final class NeedsYouGoToArrow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     Shapes.fill(plate, bounds, radius: 6)
-    let color = NSColor.labelColor.opacity(pressed ? 0.14 : hovering ? 0.08 : 0).cgColor(in: appearance)
+    let color = (pressed ? NSColor.background4Glass : hovering ? .background3Glass : .clear).cgColor(in: appearance)
     LayerMotion.replace(plate, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
-    guard let image = SymbolImages.image("arrow.up.forward", pointSize: 12, weight: .semibold, color: .secondaryLabelColor,
+    guard let image = SymbolImages.image("arrow.up.forward", pointSize: 12, weight: .semibold, color: .textSecondary,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     glyph.frame = CGRect(x: ((bounds.width - image.size.width) / 2 * 2).rounded() / 2, y: ((bounds.height - image.size.height) / 2 * 2).rounded() / 2,
@@ -381,7 +381,7 @@ final class CornerCard: NSView {
     addSubview(close)
     if let accessory { addSubview(accessory) }
     if let bodyText {
-      self.body.attributedStringValue = Self.bodyWords(bodyText, ink: NSColor.labelColor)
+      self.body.attributedStringValue = Self.bodyWords(bodyText, ink: NSColor.textPrimary)
       self.body.maximumNumberOfLines = bodyLines
       if bodyLines > 0 {
         self.body.lineBreakMode = .byTruncatingTail
@@ -677,7 +677,7 @@ final class NeedsYouBelow: NSView, CornerPart {
   /// `quiet`: the need in the card's quiet ink (a T3 Code thread's "Waiting for you in T3 Code"), not its body's.
   init(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host, need: String? = nil, quiet: Bool = false, here: Bool = true) {
     let needsYou = app.services.needsYou
-    problem = CornerText("", font: DewType.font(13), color: .alert)
+    problem = CornerText("", font: DewType.font(13), color: .failureInk)
     problem.setAccessibilityIdentifier("needsYou.problem.\(entry.id)")
     ViewAnchors.tag(problem, "needsYou.problem.\(entry.id)")
     var parts: [any CornerPart] = []
@@ -722,7 +722,7 @@ final class NeedsYouBelow: NSView, CornerPart {
 
   private func showProblem(_ words: String?) {
     problem.isHidden = words == nil
-    problem.set(NSAttributedString(string: words ?? "", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.alert]))
+    problem.set(NSAttributedString(string: words ?? "", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.failureInk]))
     problem.needsLayout = true
   }
 
@@ -909,7 +909,7 @@ enum CornerAnswers {
 
 /// An agent's box in a corner card (`AgentDialogCard` drawn bare inside a corner card): no icon tile or title of its
 /// own (the card's title says who asks), what an answer lets it do in the card's 12 pt
-/// (the primary at 85 %, 1 pt between lines, **bold** for the broad parts), a notice first (12 pt medium), a list in
+/// (Text primary, 1 pt between lines, **bold** for the broad parts), a notice first (12 pt medium), a list in
 /// its well, the footnote (12 pt gray, 12 down); then 10 pt down at the trailing end, the way out and the main answer
 /// at one width filling the row, never under the wider one's words or 128, 8 apart, as tall (design rule K3,
 /// `NeedsYouPlacement.pairWidths`). Where an answer applies (this site or every site) ends the main answer's list.
@@ -1026,7 +1026,7 @@ final class CornerAgentBox: NSView, CornerPart {
       break
     }
     if let notice {
-      add(CornerText(notice, font: DewType.font(12, weight: .medium), color: .labelColor), gap: 0, id: "agentDialog.notice")
+      add(CornerText(notice, font: DewType.font(12, weight: .medium), color: .textPrimary), gap: 0, id: "agentDialog.notice")
     }
     if let text {
       // Made again at a new Text size (`CornerText` reads it each time).
@@ -1036,7 +1036,7 @@ final class CornerAgentBox: NSView, CornerPart {
         let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(text, strong: .bold))
         let all = NSRange(location: 0, length: marked.length)
         marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
-        marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
+        marked.addAttribute(.foregroundColor, value: NSColor.textPrimary, range: all)
         marked.enumerateAttribute(.font, in: all) { value, range, _ in
           let bold = (value as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
           marked.addAttribute(.font, value: DewType.font(12, weight: bold ? .bold : .regular), range: range)
@@ -1049,7 +1049,7 @@ final class CornerAgentBox: NSView, CornerPart {
     }
     if let list { add(CornerAgentList(list: list), gap: text == nil ? 14 : 10, id: "agentDialog.list") }
     if let footnote {
-      add(CornerText(footnote, font: DewType.font(12), color: .secondaryLabelColor), gap: 12, id: "agentDialog.footnote")
+      add(CornerText(footnote, font: DewType.font(12), color: .textSecondary), gap: 12, id: "agentDialog.footnote")
     }
     // Raised keys, as every corner card's (`CornerButtonRow`): the way out gray, the main one on its fill, a split one
     // (its ⌄ list) too, as a modal's.
@@ -1121,7 +1121,7 @@ final class CornerAgentBox: NSView, CornerPart {
 }
 
 /// `AgentDialogCard.list` in a corner card: its heading (12 pt gray, 2 pt more under it), its items (13 pt, one line each
-/// cut in the middle) and how many more (12 pt gray), 3 apart, 10 x 8 pt in, on the primary at 5 % (r8).
+/// cut in the middle) and how many more (12 pt gray), 3 apart, 10 x 8 pt in, on Background 2 (r8).
 @MainActor
 final class CornerAgentList: NSView, CornerPart {
   private let well = StillLayer()
@@ -1139,7 +1139,7 @@ final class CornerAgentList: NSView, CornerPart {
     func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool) {
       let label = Label(labelWithString: words)
       DewType.track(label, size)
-      label.textColor = gray ? .secondaryLabelColor : .labelColor
+      label.textColor = gray ? .textSecondary : .textPrimary
       label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
       label.maximumNumberOfLines = 1
       addSubview(label)
@@ -1168,7 +1168,7 @@ final class CornerAgentList: NSView, CornerPart {
   override func layout() {
     super.layout()
     well.frame = bounds
-    well.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+    well.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
     var y: CGFloat = 8
     for (k, label) in labels.enumerated() {
       if k > 0 { y += 3 }

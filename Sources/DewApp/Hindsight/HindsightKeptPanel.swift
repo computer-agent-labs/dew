@@ -52,9 +52,9 @@ enum HindsightKeptPanel {
       title.lineBreakMode = .byTruncatingTail
       site.stringValue = "\(host) · read \(page.capturedAt.formatted(date: .abbreviated, time: .shortened))"
       DewType.track(site, 12)
-      site.textColor = .secondaryLabelColor
+      site.textColor = .textSecondary
       if let warning { DewType.track(warning, 12) }
-      warning?.textColor = .systemOrange
+      warning?.textColor = .warningInk
       box.wantsLayer = true
       box.layer?.cornerRadius = 8
       text.string = page.text
@@ -72,7 +72,7 @@ enum HindsightKeptPanel {
       scroll.autohidesScrollers = true
       box.addSubview(scroll)
       DewType.track(note, 12)
-      note.textColor = .secondaryLabelColor
+      note.textColor = .textSecondary
       forgetButton.bezelStyle = .push
       forgetButton.hasDestructiveAction = true
       forgetButton.target = self
@@ -94,7 +94,7 @@ enum HindsightKeptPanel {
 
     override func layout() {
       super.layout()
-      box.layer?.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: effectiveAppearance)
+      box.layer?.backgroundColor = NSColor.background2.cgColor(in: effectiveAppearance)
       let width = max(0, bounds.width - 32)
       var y: CGFloat = 16
       let th = ceil(title.intrinsicContentSize.height)

@@ -114,7 +114,7 @@ final class AgentCursorOverlay: NSView {
 }
 
 /// The box (`AgentTargetBox`): the corner brackets (2.5 pt, round) in the session's color a little outside the element,
-/// a faint fill (6 %), a soft glow (the color at 35 %, 4 pt), shown for a moment each time the agent acts: in with a
+/// a faint fill (10 %), a soft glow (the color at 35 %, 4 pt), shown for a moment each time the agent acts: in with a
 /// slight settle (1.06 → 1, 0.18 s ease-out), then after 1.2 s fading on 0.35 s ease-out. Animations off or Reduce
 /// Motion: it appears and fades without moving.
 @MainActor
@@ -156,18 +156,18 @@ final class AgentTargetBox: NSView {
     self.frame = frame
     let local = CGRect(origin: .zero, size: frame.size)
     Shapes.fill(fill, local, radius: radius)
-    fill.backgroundColor = color.withAlphaComponent(0.06).cgColor
+    fill.backgroundColor = color.tint(.faint).cgColor
     let path = AgentShapes.brackets(in: local, radius: radius)
     brackets.frame = local
     brackets.path = path
     brackets.strokeColor = color.cgColor
-    brackets.shadowColor = color.withAlphaComponent(0.35).cgColor
-    brackets.shadowOpacity = 1
+    brackets.shadowColor = color.cgColor
+    brackets.shadowOpacity = 0.35
     brackets.shadowRadius = 4
     brackets.shadowOffset = .zero
     edge.frame = local
     edge.path = path
-    edge.strokeColor = NSColor.black.withAlphaComponent(0.4).cgColor
+    edge.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
     edge.isHidden = !AgentShapes.needsLightEdge(color, appearance: appearance)
     guard fresh, let layer else { return }
     // In, with a slight settle.
@@ -235,7 +235,7 @@ final class AgentPointer: NSView {
     dartEdge.fillColor = nil
     dartEdge.lineWidth = AgentShapes.dartEdge + 1.5
     dart.lineWidth = AgentShapes.dartEdge
-    dart.strokeColor = NSColor.white.cgColor
+    dart.strokeColor = NSColor.white.cgColor  // color: the pointer's white edge, macOS's own cursor look
     glyph.shadowColor = NSColor.black.cgColor
     glyph.shadowOpacity = 0.3
     glyph.shadowRadius = 2
@@ -276,18 +276,18 @@ final class AgentPointer: NSView {
     dart.path = path
     dart.fillColor = color.cgColor
     dartEdge.path = path
-    dartEdge.strokeColor = NSColor.black.withAlphaComponent(0.4).cgColor
+    dartEdge.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
     dartEdge.isHidden = !AgentShapes.needsLightEdge(color, appearance: appearance)
     glyph.bounds = CGRect(origin: .zero, size: AgentShapes.dartSize)
     // The tag under it.
     name.stringValue = label
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     let ns = name.intrinsicContentSize
     let tagSize = CGSize(width: 8 + 6 + 5 + ns.width - 4 + 8, height: DewType.height(20))
     tagGlass.frame = CGRect(origin: .zero, size: tagSize)
     tagGlass.backgroundColor = background.cgColor(in: appearance)
     tagTint.frame = tagGlass.frame
-    tagTint.backgroundColor = color.withAlphaComponent(0.25).cgColor
+    tagTint.backgroundColor = color.tint(.medium).cgColor
     dot.frame = CGRect(x: 8, y: 7, width: 6, height: 6)
     dot.backgroundColor = color.cgColor
     name.frame = CGRect(x: 8 + 6 + 5 - 2, y: (20 - ns.height) / 2, width: ns.width, height: ns.height)

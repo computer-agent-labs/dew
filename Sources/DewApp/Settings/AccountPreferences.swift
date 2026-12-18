@@ -385,7 +385,7 @@ final class AccountProfileRow: NSView {
       avatar.contentsGravity = .center
       avatar.masksToBounds = false
     }
-    // Log out: `SettingsButton` (title font, 4 + 10 pt in, 2 pt above and below; secondary at 30 %).
+    // Log out: `SettingsButton` (title font, 4 + 10 pt in, 2 pt above and below; Background 2).
     let ls = logOutLabel.intrinsicContentSize
     // Its word's width (not the rows' 88 pt): beside the email, every point goes to the address.
     let bs = CGSize(width: ls.width - 4 + 8 + 20, height: max(24, ls.height + 8))
@@ -416,14 +416,14 @@ final class AccountProfileRow: NSView {
   static func tint(for email: String) -> NSColor {
     let names = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "quick"]
     switch names[abs(DewAccount.Profile.strHash(email) % names.count)] {
-    case "red": return .brandRed
-    case "orange": return .brandOrange
+    case "red": return Swatch.raspberry
+    case "orange": return Swatch.mandarin
     case "yellow": return Swatch.yellow
     case "green": return Swatch.green
     case "teal": return Swatch.teal
-    case "purple": return .brandPurple
+    case "purple": return Swatch.fig
     case "pink": return Swatch.pink
-    case "quick": return .labelColor
+    case "quick": return .textPrimary
     default: return Swatch.blue.highlighted(.low)
     }
   }
@@ -556,7 +556,7 @@ final class CopyField: NSView {
   private var symbol: String { copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard" }
 
   private var glyph: SymbolImages.Rendered? {
-    SymbolImages.image(symbol, pointSize: 10, weight: .medium, color: .secondaryLabelColor,
+    SymbolImages.image(symbol, pointSize: 10, weight: .medium, color: .textSecondary,
                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
@@ -579,7 +579,7 @@ final class CopyField: NSView {
     let hoverChanged = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
     let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
-    LayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance), animation: motion)
+    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance), animation: motion)
     fill.frame = bounds
     label.textColor = Settings.secondaryText
     let ls = label.intrinsicContentSize
@@ -889,10 +889,11 @@ final class AutoSyncGrid: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = colorFeed.colors.background.opacity(0.7).cgColor(in: appearance)
+      layer?.backgroundColor = ThemeLevels.of(colorFeed.colors.background).background2Glass.cgColor(in: appearance)
       icon.opacity = Float(contentOpacity)
       tint.frame = bounds
-      tint.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
+      tint.backgroundColor = (selected ? colorFeed.colors.accent.tint(.strong) : hovering ? colorFeed.colors.accent.tint(.soft) : .clear)
+        .cgColor(in: appearance)
       // The icon at its own size, centered in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero
@@ -910,8 +911,8 @@ final class AutoSyncGrid: NSView {
         }
         drawing.layer.isHidden = false
         let frame = Pixel.origin(CGRect(x: (bounds.width - 32) / 2, y: 15 - 2, width: 32, height: 32), scale: scale)
-        // Its ink at the content's opacity (the drawing sets its own layer's).
-        drawing.show(glyph, open: hoverIntent.isActive && hovering && action != nil, frame: frame, color: NSColor.labelColor.opacity(contentOpacity),
+        // Its ink: disabled when the content is dimmed (the drawing sets its own layer's opacity).
+        drawing.show(glyph, open: hoverIntent.isActive && hovering && action != nil, frame: frame, color: contentOpacity < 1 ? NSColor.textDisabled : NSColor.textPrimary,
                      appearance: appearance, scale: scale, host: self)
       case let .emoji(glyph):
         let string = NSAttributedString(string: glyph, attributes: [.font: DewType.font(28)])
@@ -921,12 +922,12 @@ final class AutoSyncGrid: NSView {
         // `IconGlyph`'s `.custom`: Dew's own symbol at the font's 28 pt, never scaled to the line, so the hat and
         // glasses come out as wide as the emoji beside them. Squeezing the symbol's whole image to 28 pt tall drew its
         // glyph about three quarters as big.
-        if let rendered = SymbolImages.image(name, pointSize: 28, color: NSColor.labelColor, appearance: appearance, scale: scale) {
+        if let rendered = SymbolImages.image(name, pointSize: 28, color: NSColor.textPrimary, appearance: appearance, scale: scale) {
           symbol = rendered
         } else if let ns = DewImage.nsImage(named: name) {
           let drawn = CGSize(width: 28 * ns.size.width / max(1, ns.size.height), height: 28)
           image = Raster.draw(size: drawn, scale: scale, appearance: appearance) {
-            Tint.draw(ns, in: NSRect(origin: .zero, size: drawn), color: NSColor.labelColor)
+            Tint.draw(ns, in: NSRect(origin: .zero, size: drawn), color: NSColor.textPrimary)
           }
           size = Raster.size(drawn, scale: scale)
         }
@@ -944,8 +945,8 @@ final class AutoSyncGrid: NSView {
                                   scale: scale)
       }
       let inner = NSSize(width: bounds.width - 20 + 4, height: .greatestFiniteMagnitude)
-      title.textColor = .labelColor
-      text.textColor = .secondaryLabelColor
+      title.textColor = .textPrimary
+      text.textColor = .textSecondary
       // Kept lines: the words at the top of their room.
       let th = titleHeight(inner), xh = textHeight(inner)
       let tw = ceil(title.sizeThatFits(inner).height), xw = ceil(text.sizeThatFits(inner).height)
@@ -1079,7 +1080,7 @@ final class AccountCardColumn: NSView {
       let button = StandardButton()
       let glyph = NSImageView()
       glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-      glyph.contentTintColor = .labelColor
+      glyph.contentTintColor = .textPrimary
       button.content.addSubview(glyph)
       button.color = Settings.buttonFill
       button.hoveredColor = Settings.buttonHoverFill

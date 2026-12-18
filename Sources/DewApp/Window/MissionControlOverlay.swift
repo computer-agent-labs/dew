@@ -417,13 +417,13 @@ final class MissionControlOverlayView: NSView {
     let appearance = NSAppearance(named: look.dark ? .darkAqua : .aqua) ?? effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let m = MissionControlOverlayMetrics(windowSize: bounds.size)
-    let primary = NSColor.labelColor
+    let primary = NSColor.textPrimary
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
 
     wash.frame = bounds
-    wash.backgroundColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.washOpacity).cgColor(in: appearance)
+    wash.backgroundColor = look.background.tint(.faint).cgColor(in: appearance)
 
     // The column: the icon, the title, the workspace (if any), `spacing` apart, centered.
     let maxText = max(0, bounds.width - 2 * m.spacing - 2 * m.cardPaddingH)
@@ -448,7 +448,7 @@ final class MissionControlOverlayView: NSView {
     let cardFrame = CGRect(x: ((bounds.width - cardSize.width) / 2).rounded(), y: ((bounds.height - cardSize.height) / 2).rounded(),
                            width: cardSize.width, height: cardSize.height)
 
-    // The card: the frame color at 72 %, a primary 10 % line inside its edge, a soft shadow.
+    // The card: the frame glass's fill, a line inside its edge, a soft shadow.
     let shape = Shapes.continuous(cardFrame, radius: m.cardRadius)
     cardShadow.frame = bounds
     cardShadow.shadowPath = shape
@@ -456,10 +456,10 @@ final class MissionControlOverlayView: NSView {
     cardShadow.shadowOffset = Shadow.offset(down: m.iconSide * 0.03, for: cardShadow)
     // Its fill: the layer's own background in Core Animation's continuous corner (Shapes.fill).
     Shapes.fill(card, cardFrame, radius: m.cardRadius)
-    card.backgroundColor = look.background.withAlphaComponent(MissionControlOverlayMetrics.cardOpacity).cgColor(in: appearance)
+    card.backgroundColor = look.background.opacity(Palette.glassFillOpacity(dark: look.dark)).cgColor(in: appearance)
     cardEdge.frame = bounds
     cardEdge.path = Shapes.continuous(cardFrame.insetBy(dx: 0.5, dy: 0.5), radius: max(0, m.cardRadius - 0.5))
-    cardEdge.strokeColor = primary.withAlphaComponent(0.1).cgColor(in: appearance)
+    cardEdge.strokeColor = NSColor.line.cgColor(in: appearance)
 
     var y = cardFrame.minY + m.cardPaddingV
     let midX = cardFrame.midX
@@ -488,7 +488,7 @@ final class MissionControlOverlayView: NSView {
     if let row, let icon = look.icon {
       y += m.spacing
       let x = (midX - rowWidth / 2).rounded()
-      let ink = primary.withAlphaComponent(0.8)
+      let ink = primary
       let box = CGRect(x: x, y: y + (row.height - row.iconSide) / 2, width: row.iconSide, height: row.iconSide)
       if let drawn = WorkspaceIconImage.draw(icon, glyph: look.glyph, loaded: look.loaded, color: ink, fontSize: m.workspaceSize * 0.85, weight: .regular,
                                             box: row.iconSide, imageCornerRadius: m.workspaceSize * 0.2, maxGlyphWidth: nil,

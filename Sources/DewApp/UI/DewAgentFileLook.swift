@@ -3,7 +3,7 @@ import DewCore
 
 /// How a file the person gave Dew Agent looks, in its chip over the field (`DewAgentChip`'s file form) and in its
 /// question's bubble (`PersonBubbleLine`): a PDF's first page, else its kind's symbol in the secondary color on a plate of
-/// primary 6 %.
+/// Background 2.
 @MainActor
 enum DewAgentFileLook {
   /// A thumbnail (a JPEG) as an image.
@@ -47,10 +47,11 @@ enum DewAgentFileLook {
       page.frame = rect
       page.cornerRadius = radius
       page.isHidden = name != nil
-      // A page on white, as paper; a symbol on a plate of primary 6 %.
-      plate.backgroundColor = (name == nil ? NSColor.white : NSColor.labelColor.opacity(0.06)).cgColor(in: appearance)
+      // A page on white, as paper; a symbol on a Background 2 plate.
+      // color: a page's white paper
+      plate.backgroundColor = (name == nil ? NSColor.white : NSColor.background2Glass).cgColor(in: appearance)
       glyph.isHidden = name == nil
-      guard let name, let image = SymbolImages.image(name, pointSize: pointSize, color: .secondaryLabelColor, appearance: appearance,
+      guard let name, let image = SymbolImages.image(name, pointSize: pointSize, color: .textSecondary, appearance: appearance,
                                                     scale: scale) else { return }
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)

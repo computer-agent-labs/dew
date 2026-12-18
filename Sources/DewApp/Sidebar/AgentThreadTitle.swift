@@ -28,7 +28,7 @@ enum AgentThreadTitle {
     guard let agentName, let parts = parts(shown(name, agentName: agentName), agentName: agentName) else {
       return NSAttributedString(string: shown(name, agentName: agentName), attributes: base)
     }
-    let out = NSMutableAttributedString(string: parts.prefix, attributes: base.merging([.foregroundColor: prefixColor ?? NSColor.secondaryLabelColor]) { $1 })
+    let out = NSMutableAttributedString(string: parts.prefix, attributes: base.merging([.foregroundColor: prefixColor ?? NSColor.textSecondary]) { $1 })
     out.append(NSAttributedString(string: parts.words, attributes: base))
     return out
   }

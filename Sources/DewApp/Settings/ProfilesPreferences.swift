@@ -299,7 +299,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     newProfile.color = Settings.buttonFill
     newProfile.hoveredColor = Settings.buttonHoverFill
     let nl = newLabel.intrinsicContentSize
-    let plus = SymbolImages.image("plus", pointSize: 11, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale)
+    let plus = SymbolImages.image("plus", pointSize: 11, weight: .semibold, color: .textPrimary, appearance: appearance, scale: scale)
     let ps = plus?.size ?? .zero
     let bh: CGFloat = 24
     let bw = 10 + ps.width + 4 + nl.width - 4 + 10
@@ -307,7 +307,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     newIcon.contents = plus?.image
     newIcon.contentsScale = plus?.scale ?? scale
     newIcon.frame = CGRect(x: 10, y: ((bh - ps.height) / 2 * scale).rounded() / scale, width: ps.width, height: ps.height)
-    newLabel.textColor = .labelColor
+    newLabel.textColor = .textPrimary
     newLabel.frame = CGRect(x: 10 + ps.width + 4 - 2, y: (bh - nl.height) / 2, width: nl.width, height: nl.height)
     for (label, x) in [(profilesLabel, CGFloat(0)), (workspacesLabel, rightX)] {
       label.textColor = Settings.secondaryText
@@ -418,16 +418,16 @@ final class ScrollingCard: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     scroll.frame = bounds
     var y: CGFloat = 0
     for (k, row) in rows.enumerated() {
       if k > 0 {
         hairlines[k - 1].frame = CGRect(x: 14, y: y, width: bounds.width - 14, height: 1)
-        hairlines[k - 1].backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        hairlines[k - 1].backgroundColor = NSColor.line.cgColor(in: appearance)
         y += 1
       }
       let h = rowHeight(row, width: bounds.width)
@@ -462,7 +462,7 @@ final class ProfileRow: NSView, ListRow {
   /// Each icon's 22 pt box, for its tooltip (`.dewToolTip(ws.displayTitle)`).
   private var iconHosts: [NSView] = []
   private var tips: [ToolTip] = []
-  private let more = BasicButton(symbol: "ellipsis.circle.fill", pointSize: 17, color: .secondaryLabelColor, weight: .semibold)
+  private let more = BasicButton(symbol: "ellipsis.circle.fill", pointSize: 17, color: .textSecondary, weight: .semibold)
   private var field: NSTextField?
   /// The first four workspaces' icons and their loaded images (an image or site icon), read in `iconObservation`:
   /// layout draws only these, and again once an image loads.
@@ -563,7 +563,7 @@ final class ProfileRow: NSView, ListRow {
     let color = WorkspaceSettings.ProfileButton.color(profile.color)
     badge.backgroundColor = color.cgColor(in: appearance)
     badge.frame = CGRect(x: 14, y: (bounds.height - 26) / 2, width: 26, height: 26)
-    initial.textColor = NSColor.white.readable(on: color)
+    initial.textColor = NSColor.white.readable(on: color)  // color: words on the profile's own color
     let iss = initial.intrinsicContentSize
     initial.frame = CGRect(x: badge.frame.midX - iss.width / 2, y: badge.frame.midY - iss.height / 2, width: iss.width, height: iss.height)
     // From the end: ⋯ (22 pt), then the icons (22 pt each, 4 pt over one another), 10 pt apart.
@@ -592,14 +592,14 @@ final class ProfileRow: NSView, ListRow {
     let top = (bounds.height - ns.height - 2 - ss.height) / 2
     let textWidth = max(0, end - lead)
     let chipWidth: CGFloat = isDefault ? chip.intrinsicContentSize.width - 4 + 12 + 6 : 0
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     name.frame = CGRect(x: lead - 2, y: top, width: min(ns.width, max(0, textWidth - chipWidth + 4)), height: ns.height)
     if isDefault, !chip.isHidden {
       let cs = chip.intrinsicContentSize
       let fill = CGRect(x: name.frame.maxX - 2 + 6, y: top + (ns.height - cs.height - 2) / 2, width: cs.width - 4 + 12, height: cs.height + 2)
       chipFill.frame = fill
       chipFill.cornerRadius = fill.height / 2
-      chipFill.backgroundColor = colorFeed.colors.accent.opacity(0.15).cgColor(in: appearance)
+      chipFill.backgroundColor = colorFeed.colors.accent.tint(.soft).cgColor(in: appearance)
       chip.textColor = colorFeed.colors.accent
       chip.frame = CGRect(x: fill.minX + 6 - 2, y: fill.minY + 1, width: cs.width, height: cs.height)
     }
@@ -607,7 +607,7 @@ final class ProfileRow: NSView, ListRow {
       let fh = field.intrinsicContentSize.height
       field.frame = CGRect(x: lead - 2, y: top + (ns.height - fh) / 2, width: textWidth + 4, height: fh)
     }
-    summary.textColor = .secondaryLabelColor
+    summary.textColor = .textSecondary
     summary.frame = CGRect(x: lead - 2, y: top + ns.height + 2, width: min(ss.width, textWidth + 4), height: ss.height)
   }
 
@@ -699,7 +699,7 @@ final class ProfileWorkspaceRow: NSView, ListRow {
     picker.show(profile, appearance: appearance, scale: scale)
     let ps = picker.fittingSize
     picker.frame = CGRect(x: bounds.width - 14 - ps.width, y: (bounds.height - ps.height) / 2, width: ps.width, height: ps.height)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let ts = title.intrinsicContentSize
     let x: CGFloat = 14 + 20 + 8
     title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: min(ts.width, max(0, picker.frame.minX - 8 - x + 4)), height: ts.height)

@@ -7,7 +7,7 @@ enum CommandSurfaces {
   private static func fill(_ color: NSColor, _ alpha: CGFloat, blend: String?, appearance: NSAppearance, rawBlend: Bool = false) -> CALayer {
     let layer = StillLayer()
     layer.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-    layer.backgroundColor = color.opacity(alpha).cgColor(in: appearance)
+    layer.backgroundColor = color.opacity(alpha).cgColor(in: appearance)  // color: a blend recipe's layer at its own opacity
     if let blend { layer.compositingFilter = rawBlend ? blend : ciName(blend) }
     return layer
   }
@@ -25,7 +25,9 @@ enum CommandSurfaces {
 
   /// `DarkerSurface`: black 8 % in luminosity, then #D6D6D6 at 45 % in color burn.
   static func darker(appearance: NSAppearance) -> [CALayer] {
+    // color: a blend recipe's black
     [fill(.black, 0.08, blend: "luminosityBlendMode", appearance: appearance),
+     // color: the surface's blend recipe
      fill(NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, blend: "colorBurnBlendMode", appearance: appearance)]
   }
 
@@ -37,16 +39,20 @@ enum CommandSurfaces {
     var layers: [CALayer] = []
     if let tint { layers.append(fill(tint.monoChromeSafe, 0.3, blend: "colorBlendMode", appearance: appearance, rawBlend: raw)) }
     if ColorMath.isDark(appearance) {
+      // color: a blend recipe's black
       layers += raw ? [fill(.black, 0.08, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true),
+                       // color: the surface's blend recipe
                        fill(NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, blend: "colorBurnBlendMode",
                             appearance: appearance)]
         : darker(appearance: appearance)
     } else {
+      // color: the surface's blend recipe
       layers.append(fill(NSColor(srgbRed: 0x5E / 255, green: 0x5E / 255, blue: 0x5E / 255, alpha: 1), 0.17, blend: "colorDodgeBlendMode",
                          appearance: appearance))
       if let tint, !tint.isBasicallyMonochrome(for: NSAppearance(named: .aqua)!) {
         layers.append(fill(tint, 0.15, blend: nil, appearance: appearance))
       } else {
+        // color: a blend recipe's black
         layers.append(fill(.black, 0.1, blend: "luminosityBlendMode", appearance: appearance, rawBlend: raw))
       }
     }
@@ -96,17 +102,19 @@ enum CommandSurfaces {
     var c: C = (bc.r, bc.g, bc.b)
     if let tint { c = blend(c, tint.monoChromeSafe, 0.3, .color) }
     if ColorMath.isDark(appearance) {
+      // color: a blend recipe's black
       c = blend(c, .black, 0.08, .luminosity)
-      c = blend(c, NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, .colorBurn)
+      c = blend(c, NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1), 0.45, .colorBurn)  // color: the blend recipe
     } else {
-      c = blend(c, NSColor(srgbRed: 0x5E / 255, green: 0x5E / 255, blue: 0x5E / 255, alpha: 1), 0.17, .colorDodge)
+      c = blend(c, NSColor(srgbRed: 0x5E / 255, green: 0x5E / 255, blue: 0x5E / 255, alpha: 1), 0.17, .colorDodge)  // color: the blend recipe
       if let tint, !tint.isBasicallyMonochrome(for: NSAppearance(named: .aqua)!) {
         c = blend(c, tint, 0.15, .normal)
       } else {
+        // color: a blend recipe's black
         c = blend(c, .black, 0.1, .luminosity)
       }
     }
-    return NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)
+    return NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)  // color: the blend recipe, worked out
   }
 
   /// How the command modals' backdrop tone is drawn: `direct` by default (a re-check on a test Mac, 16 Nov: max |Δ| 2
@@ -150,16 +158,18 @@ enum CommandSurfaces {
     let dark = ColorMath.isDark(appearance)
     guard blend != .veil else {
       let level: CGFloat = dark ? 0.124 : 0.312
+      // color: the backdrop's blend recipe, as one veil
       return [fill(NSColor(srgbRed: level, green: level, blue: level, alpha: 1), dark ? 0.307 : 0.300, blend: nil, appearance: appearance)]
     }
     // An sRGB gray: `NSColor(white:)` is a gamma 2.2 gray, ~1.5/255 lighter once in sRGB.
     let level: CGFloat = dark ? 0.4 : 0.6
-    let gray = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)
+    let gray = NSColor(srgbRed: level, green: level, blue: level, alpha: 1)  // color: the backdrop's blend recipe
     // Over the whole window Core Animation's own luminosity is the W3C luminosity blend (the shell prompts' identical
     // tone matched it to ±2), so the raw name, not `ciName`.
     let blackName = blend == .directA ? "colorBlendMode" : "luminosityBlendMode"
-    let burn = NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1)
+    let burn = NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1)  // color: the backdrop's blend recipe
     return [fill(gray, 0.3, blend: "luminosityBlendMode", appearance: appearance, rawBlend: true),
+            // color: a blend recipe's black
             fill(.black, 0.08, blend: blackName, appearance: appearance, rawBlend: true),
             fill(burn, 0.45, blend: "colorBurnBlendMode", appearance: appearance)]
   }

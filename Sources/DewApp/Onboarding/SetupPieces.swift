@@ -118,14 +118,14 @@ enum SetupLayers {
 enum SetupText {
   /// One line (`lineLimit(1)`), cut short at its end, at `size(base)` now and after each Text size change.
   static func line(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, design: DewType.Design = .default,
-                   color: NSColor = .labelColor) -> NSTextField {
+                   color: NSColor = .textPrimary) -> NSTextField {
     let label = plainLine(text, color: color)
     DewType.track(label, base, weight: weight, design: design)
     return label
   }
 
   /// One line in a font that never follows Text size (a hero title's fitted size, Settings' own fonts).
-  static func line(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
+  static func line(_ text: String, font: NSFont, color: NSColor = .textPrimary) -> NSTextField {
     let label = plainLine(text, color: color)
     label.font = font
     return label
@@ -141,7 +141,7 @@ enum SetupText {
   }
 
   /// Wrapping text (no line limit, `fixedSize(horizontal: false, vertical: true)`), following Text size.
-  static func wrapping(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
+  static func wrapping(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .textPrimary,
                        lineSpacing: CGFloat = 0) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: "")
     label.isSelectable = false  // `wrappingLabelWithString` makes it selectable
@@ -787,9 +787,9 @@ final class SetupHostButton: SetupButton {
 // MARK: - The step header
 
 /// Back, then the steps as dots, the current one a short mandarin bar, where the sign-in has its logo (SetupPieces.swift's
-/// `SetupStepHeader`, in AppKit): the chevron (13 pt semibold, gray, on a 26 pt disc of primary at 6 %; 50 % while it
-/// can't go back) 12 pt before the dots (6 pt high, 5 apart, 18 pt wide for the current step; the ones done primary at
-/// 35 %, the rest 14 %). A change of step or count moves the dots on ease-in-out 0.25 s; without a way back the chevron
+/// `SetupStepHeader`, in AppKit): the chevron (13 pt semibold, gray, on a 26 pt Background 2 disc; 50 % while it
+/// can't go back) 12 pt before the dots (6 pt high, 5 apart, 18 pt wide for the current step; the ones done a strong
+/// line, the rest a line). A change of step or count moves the dots on ease-in-out 0.25 s; without a way back the chevron
 /// goes and the dots sit on the title's edge.
 @MainActor
 final class SetupStepHeader: SetupBox {
@@ -904,7 +904,7 @@ final class SetupStepHeader: SetupBox {
         LayerMotion.set(dot, frame: frame, animation: animation)
       }
       x += w + 5
-      let color = (index == step ? SetupColors.accent : NSColor.labelColor.opacity(index < step ? 0.35 : 0.14)).cgColor(in: appearance)
+      let color = (index == step ? SetupColors.accent : (index < step ? NSColor.lineStrong : NSColor.line)).cgColor(in: appearance)
       if dotColors[k] != color {
         if dotColors[k] == nil { dot.backgroundColor = color } else {
           LayerMotion.replace(dot, "backgroundColor", to: color, animation: animation)
@@ -938,7 +938,7 @@ private final class SetupDotsView: SetupDecor {
   required init?(coder: NSCoder) { fatalError() }
 }
 
-/// The header's chevron: 13 pt semibold, gray, on a 26 pt disc of primary at 6 %, pressed as `SignInPressStyle`.
+/// The header's chevron: 13 pt semibold, gray, on a 26 pt Background 2 disc, pressed as `SignInPressStyle`.
 @MainActor
 private final class SetupBackButton: SetupButton {
   private let disc = SetupLayers.quiet(StillShapeLayer())
@@ -960,8 +960,8 @@ private final class SetupBackButton: SetupButton {
     let appearance = effectiveAppearance
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: bounds, transform: nil)
-    disc.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
-    if let g = SymbolImages.image("chevron.left", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    disc.fillColor = NSColor.background2Glass.cgColor(in: appearance)
+    if let g = SymbolImages.image("chevron.left", pointSize: 13, weight: .semibold, color: .textSecondary, appearance: appearance, scale: scale) {
       g.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
@@ -976,7 +976,7 @@ private final class SetupBackButton: SetupButton {
 final class SetupTitle: SetupBox {
   // text-size: a step's hero title (display 32), fixed at every size.
   private let titleLabel = SetupText.line("", font: DewFont.display(32, weight: .bold))
-  private let subtitleLabel = SetupText.wrapping("", size: 13.5, color: .secondaryLabelColor)
+  private let subtitleLabel = SetupText.wrapping("", size: 13.5, color: .textSecondary)
   private(set) var title: String
   private(set) var subtitle: String
 
@@ -1005,7 +1005,7 @@ final class SetupTitle: SetupBox {
   private func apply() {
     titleLabel.stringValue = title
     titleLabel.setAccessibilityLabel(title)
-    SetupText.set(subtitleLabel, subtitle, size: 13.5, color: .secondaryLabelColor, lineSpacing: 2)
+    SetupText.set(subtitleLabel, subtitle, size: 13.5, color: .textSecondary, lineSpacing: 2)
   }
 
   override func height(width: CGFloat) -> CGFloat {
@@ -1015,7 +1015,7 @@ final class SetupTitle: SetupBox {
 
   override func layout() {
     super.layout()
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     let ts = SetupText.size(titleLabel)
     SetupText.place(titleLabel, x: 0, y: 0, width: ts.width)
     subtitleLabel.isHidden = subtitle.isEmpty
@@ -1070,7 +1070,7 @@ final class SetupPrimaryButton: SetupButton {
     progressClip.cornerCurve = .continuous
     progressClip.cornerRadius = 9
     progressClip.masksToBounds = true
-    progressBar.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor
+    progressBar.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor   // color: white on the accent, the progress's wash
     progressClip.addSublayer(progressBar)
     layer?.addSublayer(progressClip)
     addSubview(label)
@@ -1189,7 +1189,7 @@ final class SetupSecondaryButton: SetupButton {
   init(title: String, id: String = "setup.secondary", disabled: Bool = false, action: @escaping () -> Void) {
     self.title = title
     self.id = id
-    label = SetupText.line(title, size: 13, weight: .medium, color: .secondaryLabelColor)
+    label = SetupText.line(title, size: 13, weight: .medium, color: .textSecondary)
     super.init(press: .quiet, action: action)
     guardsRepeatClick = true
     isEnabledButton = !disabled
@@ -1206,7 +1206,7 @@ final class SetupSecondaryButton: SetupButton {
 
   override func layout() {
     super.layout()
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     let s = SetupText.size(label)
     let w = min(s.width, bounds.width)
     SetupText.place(label, x: (bounds.width - w) / 2, y: (bounds.height - s.height) / 2, width: w)
@@ -1372,6 +1372,7 @@ final class SetupNeutralFrost: SetupDecor {
     let dark = isDark
     fill.frame = bounds
     fill.cornerRadius = cornerRadius
+    // color: the neutral glass's own paper and ink (C8), a recipe with no token
     fill.backgroundColor = NSColor(white: dark ? 0.13 : 0.97, alpha: dark ? 0.86 : 0.82).cgColor
   }
 }
@@ -1404,7 +1405,7 @@ final class SetupEmbossed {
     rimMask.lineWidth = 1
     rimMask.strokeColor = NSColor.black.cgColor
     rim.mask = rimMask
-    rim.colors = [NSColor.white.withAlphaComponent(0.55).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
+    rim.colors = [NSColor.white.withAlphaComponent(0.55).cgColor, NSColor.white.withAlphaComponent(0).cgColor]   // color: the emboss rim's stops
     rim.startPoint = CGPoint(x: 0.5, y: 0)
     rim.endPoint = CGPoint(x: 0.5, y: 0.5)
   }
@@ -1435,14 +1436,14 @@ final class SetupEmbossed {
   }
 }
 
-/// A choice's card (SetupPieces.swift's `SetupSelectableCard`): faint glass when not picked (white at 55 % with a black
-/// 7 % hairline in light; 8 % with a white 10 % one in dark), raised with the mandarin ring (1.5 pt) when picked (white at
-/// 85 % / 13 %, the accent at 10 % over it in dark).
+/// A choice's card (SetupPieces.swift's `SetupSelectableCard`): faint glass when not picked (`raisedWhite` with a `line`
+/// hairline), raised with the mandarin ring (1.5 pt) when picked (`raisedWhiteSelected`, the accent's faint tint over it in
+/// dark).
 @MainActor
 final class SetupSelectableCard: SetupDecor {
-  /// Not picked: white 55 % light, 8 % dark, and its 0.5 pt hairline (black 7 % light, white 10 % dark).
-  static func plainFill(dark: Bool) -> NSColor { NSColor.white.withAlphaComponent(dark ? 0.08 : 0.55) }
-  static func hairline(dark: Bool) -> NSColor { dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.07) }
+  /// Not picked: a raised face on glass, and its 0.5 pt hairline.
+  static let plainFill = NSColor.raisedWhite
+  static let hairline = NSColor.line
 
   var selected: Bool { didSet { if selected != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat { didSet { needsLayout = true } }
@@ -1481,16 +1482,16 @@ final class SetupSelectableCard: SetupDecor {
     plain.isHidden = selected
     hairline.isHidden = selected
     if selected {
-      embossed.update(rect: bounds, cornerRadius: cornerRadius, fill: NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor)
+      embossed.update(rect: bounds, cornerRadius: cornerRadius, fill: NSColor.raisedWhiteSelected.cgColor(in: appearance))
       tint.path = path
-      tint.fillColor = SetupColors.accent.opacity(0.1).cgColor(in: appearance)
+      tint.fillColor = SetupColors.accent.tint(.faint).cgColor(in: appearance)
       ring.path = SetupLayers.border(bounds, radius: cornerRadius, lineWidth: 1.5)
       ring.strokeColor = SetupColors.accent.cgColor(in: appearance)
     } else {
       plain.path = path
-      plain.fillColor = Self.plainFill(dark: dark).cgColor
+      plain.fillColor = Self.plainFill.cgColor(in: appearance)
       hairline.path = SetupLayers.border(bounds, radius: cornerRadius, lineWidth: 0.5)
-      hairline.strokeColor = Self.hairline(dark: dark).cgColor
+      hairline.strokeColor = Self.hairline.cgColor(in: appearance)
     }
   }
 }
@@ -1525,7 +1526,7 @@ final class SetupChoiceRow: SetupBox {
     self.trailing = trailing
     card = SetupSelectableCard(selected: selected, cornerRadius: 12)
     titleLabel = SetupText.line(title, size: 13.5, weight: .semibold)
-    detailLabel = detail.map { SetupText.line($0, size: 11.5, color: .secondaryLabelColor) }
+    detailLabel = detail.map { SetupText.line($0, size: 11.5, color: .textSecondary) }
     super.init(frame: .zero)
     addSubview(card)
     addSubview(leading)
@@ -1543,8 +1544,8 @@ final class SetupChoiceRow: SetupBox {
   override func layout() {
     super.layout()
     card.frame = bounds
-    titleLabel.textColor = .labelColor
-    detailLabel?.textColor = .secondaryLabelColor
+    titleLabel.textColor = .textPrimary
+    detailLabel?.textColor = .textSecondary
     let ls = leading.intrinsicContentSize
     leading.frame = CGRect(x: 10, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
     let ts = trailing.intrinsicContentSize
@@ -1584,7 +1585,7 @@ enum SetupCheckmark {
 }
 
 /// A single choice (SetupPieces.swift's `SetupRadio`). On: a mandarin disc with the drawn check (`SetupCheckmark`, at
-/// least 1.75 pt, 12.5 % of its size) in the color on the accent; off: an empty ring, primary at 22 %, 1.5 pt.
+/// least 1.75 pt, 12.5 % of its size) in the color on the accent; off: an empty ring, a line, 1.5 pt.
 @MainActor
 final class SetupRadio: SetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
@@ -1613,7 +1614,7 @@ final class SetupRadio: SetupDecor {
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     ring.frame = bounds
     ring.path = CGPath(ellipseIn: box.insetBy(dx: 0.75, dy: 0.75), transform: nil)
-    ring.strokeColor = NSColor.labelColor.opacity(on ? 0 : 0.22).cgColor(in: appearance)
+    ring.strokeColor = (on ? NSColor.clear : NSColor.line).cgColor(in: appearance)
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: box, transform: nil)
     disc.fillColor = SetupColors.accent.cgColor(in: appearance)
@@ -1626,7 +1627,7 @@ final class SetupRadio: SetupDecor {
 
 /// A multiple-choice tick (SetupPieces.swift's `SetupCheckbox`): a rounded square (r 28 % of its size), so it never reads as
 /// the rows' symbol discs. On: mandarin with the drawn check (`SetupCheckmark`, at least 1.65 pt, 14 % of its size);
-/// off: a 1.5 pt line, primary at 45 % (strong enough to hold in a dimmed row).
+/// off: a 1.5 pt strong line (strong enough to hold in a dimmed row).
 @MainActor
 final class SetupCheckbox: SetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
@@ -1660,7 +1661,7 @@ final class SetupCheckbox: SetupDecor {
     } else {
       box.path = SetupLayers.border(rect, radius: size * 0.28, lineWidth: 1.5)
       box.fillColor = nil
-      box.strokeColor = NSColor.labelColor.opacity(0.45).cgColor(in: appearance)
+      box.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
     }
     check.isHidden = !on
     check.frame = bounds
@@ -1668,7 +1669,7 @@ final class SetupCheckbox: SetupDecor {
   }
 }
 
-/// A switch, macOS's shape (SetupPieces.swift's `SetupSwitch`): 30 × 18, mandarin when on (primary at 18 % off), the
+/// A switch, macOS's shape (SetupPieces.swift's `SetupSwitch`): 30 × 18, mandarin when on (Background 4 off), the
 /// white 14 pt knob 2 pt in (black 20 % shadow, r1, 0.5 down); a flip slides it on ease-in-out 0.18 s.
 @MainActor
 final class SetupSwitch: SetupDecor {
@@ -1682,7 +1683,7 @@ final class SetupSwitch: SetupDecor {
     super.init(frame: .zero)
     track.cornerRadius = 9
     layer?.addSublayer(track)
-    knob.fillColor = NSColor.white.cgColor
+    knob.fillColor = NSColor.white.cgColor  // color: the switch's white knob, macOS's own look
     knob.shadowColor = NSColor.black.cgColor
     knob.shadowOpacity = 0.2
     knob.shadowRadius = 1
@@ -1706,7 +1707,7 @@ final class SetupSwitch: SetupDecor {
 
   private func place(animation: Animation?) {
     track.frame = CGRect(x: 0, y: 0, width: 30, height: 18)
-    let color = (on ? SetupColors.accent : NSColor.labelColor.opacity(0.18)).cgColor(in: effectiveAppearance)
+    let color = (on ? SetupColors.accent : NSColor.background4Glass).cgColor(in: effectiveAppearance)
     if trackColor == nil {
       track.backgroundColor = color
     } else if trackColor != color {
@@ -1733,7 +1734,7 @@ final class SetupSwitch: SetupDecor {
 }
 
 /// A row's symbol on an 18 pt disc (SetupPieces.swift's `SetupRowBadge`, 9.5 pt semibold): the accent with the color on
-/// it (the same badge marks its part of the app on the right); once it landed, green at 18 % with a green symbol.
+/// it (the same badge marks its part of the app on the right); once it landed, the success color with its own on it.
 @MainActor
 final class SetupRowBadge: SetupDecor {
   let symbol: String
@@ -1760,8 +1761,8 @@ final class SetupRowBadge: SetupDecor {
     let box = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: box, transform: nil)
-    disc.fillColor = (done ? NSColor.systemGreen.opacity(0.18) : SetupColors.accent).cgColor(in: appearance)
-    if let g = SymbolImages.image(symbol, pointSize: 9.5, weight: .semibold, color: done ? .systemGreen : SetupColors.onAccent,
+    disc.fillColor = (done ? NSColor.success : SetupColors.accent).cgColor(in: appearance)
+    if let g = SymbolImages.image(symbol, pointSize: 9.5, weight: .semibold, color: done ? .onSuccess : SetupColors.onAccent,
                                  appearance: appearance, scale: scale) {
       g.apply(to: glyph)
       glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
@@ -1782,7 +1783,7 @@ struct SetupCalloutAction: Identifiable {
 }
 
 /// A callout's action (`SetupPromptCallout.button`): a link (12 pt semibold, the accent), or, in a wait's one row, a
-/// small button 24 pt high, r7: `filled` (the accent, its ink on it), `tinted` (primary at 8 %, 12 % in dark, in the
+/// small button 24 pt high, r7: `filled` (the accent, its ink on it), `tinted` (Background 2, in the
 /// primary ink), `quiet` (12 pt medium, secondary, no fill). One press per click (`guardsRepeatClick`).
 @MainActor
 final class SetupCalloutButton: SetupButton {
@@ -1819,14 +1820,14 @@ final class SetupCalloutButton: SetupButton {
     // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin; a tinted action's
     // words are the primary label on its gray fill.
     case .link: label.textColor = .accentMain
-    case .tinted: label.textColor = .labelColor
+    case .tinted: label.textColor = .textPrimary
     case .filled: label.textColor = SetupColors.onAccent
-    case .quiet: label.textColor = .secondaryLabelColor
+    case .quiet: label.textColor = .textSecondary
     }
     // The layer's own background in Core Animation's continuous corner (Shapes.fill); none for a link or quiet one.
     Shapes.fill(fill, bounds, radius: 7)
     fill.backgroundColor = kind == .filled ? SetupColors.accent.cgColor(in: appearance)
-      : kind == .tinted ? NSColor.labelColor.opacity(isDark ? 0.12 : 0.08).cgColor(in: appearance) : nil
+      : kind == .tinted ? NSColor.background2Glass.cgColor(in: appearance) : nil
     let s = SetupText.size(label)
     SetupText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }
@@ -1836,7 +1837,7 @@ final class SetupCalloutButton: SetupButton {
 /// (SetupPieces.swift's `SetupPromptCallout`): the icon (9.5 pt bold) on an 18 pt disc on the title's line, 9 pt, a bold
 /// line (12.5 pt semibold, at least 18 pt) over a plain one 2 pt down (11.5 pt gray, 2 pt line spacing; it takes
 /// **bold**), its actions under them (`SetupCalloutButton`); 10 pt in on the left, 12 on the right, 12 above and
-/// below, on the list's own neutral glass (r11, white 55 % light / 6 % dark) with only its edge tinted (the disc's
+/// below, on the list's own neutral glass (r11, `raisedWhite`) with only its edge tinted (the disc's
 /// color at 35 %, 1 pt).
 @MainActor
 final class SetupPromptCallout: SetupBox {
@@ -1859,7 +1860,7 @@ final class SetupPromptCallout: SetupBox {
     hasDetail = !detail.isEmpty
     titleLabel = SetupText.wrapping(title, size: 12.5, weight: .semibold)
     func detailText() -> NSAttributedString {
-      let text = NSMutableAttributedString(attributedString: SetupText.markdown(detail, size: 11.5, color: .secondaryLabelColor))
+      let text = NSMutableAttributedString(attributedString: SetupText.markdown(detail, size: 11.5, color: .textSecondary))
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineSpacing = 2  // `.lineSpacing(2)`
       text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
@@ -1905,13 +1906,12 @@ final class SetupPromptCallout: SetupBox {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = isDark
-    let tint: NSColor = done ? .systemGreen : SetupColors.accent
+    let tint: NSColor = done ? .success : SetupColors.accent
     Shapes.fill(backdrop, bounds, radius: 11)
-    backdrop.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor
+    backdrop.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = SetupLayers.border(bounds, radius: 11, lineWidth: 1)
-    edge.strokeColor = tint.opacity(0.35).cgColor(in: appearance)
+    edge.strokeColor = tint.tint(.strong).cgColor(in: appearance)
     let t = textBlock(width: bounds.width)
     let top: CGFloat = 12
     // The disc on the title's line (18 pt, its glyph 9.5 pt bold), not floating in the middle of a tall callout.
@@ -1919,7 +1919,7 @@ final class SetupPromptCallout: SetupBox {
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
     disc.fillColor = tint.cgColor(in: appearance)
-    if let g = SymbolImages.image(icon, pointSize: 9.5, weight: .bold, color: done ? .white : SetupColors.onAccent, appearance: appearance, scale: scale) {
+    if let g = SymbolImages.image(icon, pointSize: 9.5, weight: .bold, color: done ? .onSuccess : SetupColors.onAccent, appearance: appearance, scale: scale) {
       g.apply(to: glyph)
       // Centered by eye, not by its box (`SetupCalloutGlyph`).
       let nudge = SetupCalloutGlyph.offset(icon)
@@ -1929,7 +1929,7 @@ final class SetupPromptCallout: SetupBox {
     let x: CGFloat = 10 + 18 + 9
     let w = max(0, bounds.width - x - 12)
     var y = top
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     let th = SetupText.height(titleLabel, width: w)
     SetupText.place(titleLabel, x: x, y: y + (t.title - th) / 2, width: w, height: th)
     y += t.title
@@ -1978,7 +1978,7 @@ final class SetupTextButton: SetupButton {
 
 /// An app's icon, a browser's or Dew's (SetupPieces.swift's `SetupAppIcon`). macOS 26 icons have a translucent plate (it
 /// goes gray over dark glass): a white one under it (92 % in dark), 80 % of its size in the icon's shape, and a soft edge
-/// (black 14 %) so a white plate still holds on a white row. No image: a rounded well (primary at 8 %) with a symbol.
+/// (black 14 %) so a white plate still holds on a white row. No image: a rounded Background 2 well with a symbol.
 @MainActor
 final class SetupAppIcon: SetupDecor {
   var image: NSImage? { didSet { if image !== oldValue { needsLayout = true } } }
@@ -2033,14 +2033,14 @@ final class SetupAppIcon: SetupDecor {
       let plateSide = size * 0.8
       Shapes.fill(plate, CGRect(x: box.midX - plateSide / 2, y: box.midY - plateSide / 2, width: plateSide, height: plateSide),
                       radius: plateSide * 0.225)
-      plate.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.92 : 1).cgColor
+      plate.backgroundColor = NSColor.white.withAlphaComponent(isDark ? 0.92 : 1).cgColor   // color: an app icon's own plate
       picture.frame = box
       picture.contents = image.layerContents(forContentsScale: scale)
       picture.contentsScale = scale
     } else {
       Shapes.fill(well, box, radius: size * 0.22)
-      well.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
-      if let g = SymbolImages.image(fallback, pointSize: size * 0.45, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      well.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      if let g = SymbolImages.image(fallback, pointSize: size * 0.45, color: .textSecondary, appearance: appearance, scale: scale) {
         g.apply(to: glyph)
         glyph.frame = CGRect(x: box.midX - g.size.width / 2, y: box.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
       }
@@ -2267,8 +2267,8 @@ final class SetupSnappingScrollView: SetupScrollView {
   }
 }
 
-/// A list's well (SetupPieces.swift's `SetupListWell`: What comes over's rows): r12, white at 55 % with a black 7 %
-/// hairline in light, 5 % with a white 8 % one in dark.
+/// A list's well (SetupPieces.swift's `SetupListWell`: What comes over's rows): r12, `raisedWhite` with a `line`
+/// hairline.
 @MainActor
 final class SetupListWell: SetupDecor {
   private let shape = SetupLayers.quiet(StillLayer())
@@ -2287,12 +2287,12 @@ final class SetupListWell: SetupDecor {
 
   override func layout() {
     super.layout()
-    let dark = isDark
+    let appearance = effectiveAppearance
     Shapes.fill(shape, bounds, radius: 12)
-    shape.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.05 : 0.55).cgColor
+    shape.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
     hairline.frame = bounds
     hairline.path = SetupLayers.border(bounds, radius: 12, lineWidth: 0.5)
-    hairline.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.07)).cgColor
+    hairline.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 }
 
@@ -2326,7 +2326,7 @@ final class SetupFaviconView: SetupDecor {
     super.init(frame: .zero)
     clip.masksToBounds = true
     clip.cornerCurve = .continuous
-    plate.backgroundColor = NSColor.white.cgColor
+    plate.backgroundColor = NSColor.white.cgColor  // color: a light plate under a favicon's own colors
     picture.contentsGravity = .resize
     clip.addSublayer(plate)
     clip.addSublayer(picture)
@@ -2403,7 +2403,7 @@ final class SetupFaviconView: SetupDecor {
         picture.contents = image.layerContents(forContentsScale: scale)
       } else {
         let appearance = forcesLight ? (NSAppearance(named: .aqua) ?? effectiveAppearance) : effectiveAppearance
-        picture.contents = SymbolImages.image("app.fill", pointSize: side, color: .labelColor, appearance: appearance, scale: scale)?.image
+        picture.contents = SymbolImages.image("app.fill", pointSize: side, color: .textPrimary, appearance: appearance, scale: scale)?.image
         picture.opacity = 0.1
       }
     }

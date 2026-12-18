@@ -34,9 +34,9 @@ final class ExtensionsManager: NSView {
   static let bodyTop: CGFloat = 14
   static let sectionGap: CGFloat = 24
   static let titleGap: CGFloat = 8
-  /// The section titles' and empty zones' gray on the panel's glass: primary 70 % (4.5:1 on light glass,
+  /// The section titles' and empty zones' gray on the panel's glass: text secondary (4.5:1 on light glass,
   /// design rules C10 and C11).
-  static var quietInk: NSColor { NSColor.labelColor.opacity(0.7) }
+  static var quietInk: NSColor { .textSecondary }
 
   /// The tiles' columns in `width`: as many as fit `tileMinWidth` wide with `tileSpacing` between (at most
   /// `maxColumns`), sharing the width up to `tileMaxWidth` each. The grids and the two default tiles all take their width
@@ -288,7 +288,7 @@ final class ExtensionsManager: NSView {
     var infoAnimation: Animation?
     private let app: AppState
     private let closeButton = DewCloseButton(identifier: "extensions.close")
-    private let plus = ModalGlyphButton(symbol: "plus", pointSize: 15, weight: .medium, color: .labelColor)
+    private let plus = ModalGlyphButton(symbol: "plus", pointSize: 15, weight: .medium, color: .textPrimary)
     // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Downloads; one line, as theirs.
     private let title = Label(labelWithString: "Extensions")
     private let infoButton = ModalGlyphButton(symbol: "questionmark.circle", pointSize: 15)
@@ -299,7 +299,7 @@ final class ExtensionsManager: NSView {
       self.app = app
       super.init(frame: .zero)
       SidePanelHeader.trackTitle(title)
-      title.textColor = .labelColor
+      title.textColor = .textPrimary
       title.lineBreakMode = .byTruncatingTail
       closeButton.action = { [weak self] in self?.close?() }
       plus.setTip(app, "Add extensions")
@@ -392,7 +392,7 @@ final class ExtensionsManager: NSView {
       plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: centerLine, scale: scale), width: p.width,
                           height: p.height)
       let lit = showInfo || infoHovered
-      infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .information : NSColor.secondaryLabelColor.opacity(0.7),
+      infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .informationMark : NSColor.textDisabled,
                       animation: infoAnimation)
       infoAnimation = nil
       // The title centered on the panel (`DownloadsSide.layout`: its words' width, the cell's 2 pt each side outside it);
@@ -451,11 +451,11 @@ final class ExtensionsManager: NSView {
         let head = wrappingLabel("")
         let headText = "\(emoji) **\(title)**"
         let fill: @MainActor () -> Void = { [weak head] in
-          head?.attributedStringValue = markdownLabel(headText, font: RoundedFonts.rounded(15, .regular), color: .labelColor)
+          head?.attributedStringValue = markdownLabel(headText, font: RoundedFonts.rounded(15, .regular), color: .textPrimary)
         }
         fill()
         DewType.observe(head, fill)
-        let body = wrappingLabel(text, size: 13, design: .rounded, color: .secondaryLabelColor)
+        let body = wrappingLabel(text, size: 13, design: .rounded, color: .textSecondary)
         addSubview(head)
         addSubview(body)
         rows.append((head, body))
@@ -484,7 +484,7 @@ final class ExtensionsManager: NSView {
 
     private func measure(_ width: CGFloat) -> (bulb: CGSize, heading: CGFloat, rows: [(CGFloat, CGFloat)]) {
       let inner = width - 50
-      let b = SymbolImages.image("lightbulb.fill", pointSize: 22, weight: .bold, color: .information, appearance: effectiveAppearance, scale: 2)?.size ?? .zero
+      let b = SymbolImages.image("lightbulb.fill", pointSize: 22, weight: .bold, color: ThemeLevels.of(background).mark(.information), appearance: effectiveAppearance, scale: 2)?.size ?? .zero
       let rowHeights = rows.map { head, body -> (CGFloat, CGFloat) in
         head.preferredMaxLayoutWidth = inner
         body.preferredMaxLayoutWidth = inner
@@ -502,10 +502,10 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = NSColor.information.opacity(0.1).cgColor(in: appearance)
+      layer?.backgroundColor = NSColor.information.tint(.faint).cgColor(in: appearance)
       let m = measure(bounds.width)
       var y: CGFloat = 20
-      if let g = SymbolImages.image("lightbulb.fill", pointSize: 22, weight: .bold, color: .information, appearance: appearance,
+      if let g = SymbolImages.image("lightbulb.fill", pointSize: 22, weight: .bold, color: ThemeLevels.of(background).mark(.information), appearance: appearance,
                                    scale: window?.backingScaleFactor ?? 2) {
         g.apply(to: bulb)
         bulb.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: y, width: g.size.width, height: g.size.height)
@@ -549,7 +549,7 @@ final class ExtensionsManager: NSView {
   final class EmptyState: NSView {
     private let app: AppState
     private let piece = StillLayer()
-    private let line = wrappingLabel("No extensions left", size: 13, color: .secondaryLabelColor, alignment: .center)
+    private let line = wrappingLabel("No extensions left", size: 13, color: .textSecondary, alignment: .center)
     private let webStore: ExtensionNavButton
     private let unpacked: UnpackedRow?
     /// Its row's entry and exit, handed to the list's hover.
@@ -579,7 +579,7 @@ final class ExtensionsManager: NSView {
     override var isFlipped: Bool { true }
 
     private func pieceImage(scale: CGFloat) -> SymbolImages.Rendered? {
-      SymbolImages.image("puzzlepiece.extension.fill", pointSize: 30, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.6),
+      SymbolImages.image("puzzlepiece.extension.fill", pointSize: 30, weight: .semibold, color: NSColor.textDisabled,
                         appearance: effectiveAppearance, scale: scale)
     }
 
@@ -746,7 +746,7 @@ final class ExtensionsManager: NSView {
                             content: grid(inWorkspace, scope: .workspace(workspaceID), workspaceID: workspaceID))
         var views: [NSView] = [title, zone]
         if workspace?.hasOwnProfile == true {
-          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, size: 11, color: .secondaryLabelColor)
+          let note = wrappingLabel(WorkspaceProfileTexts.extensionsInSeparateProfile, size: 11, color: .textSecondary)
           views.append(InsetView(note, horizontal: 0))
         }
         let group = SectionGroup(views, spacing: ExtensionsManager.titleGap)
@@ -763,7 +763,7 @@ final class ExtensionsManager: NSView {
       let title = SectionTitle(app: app, title: "Disabled")
       let content = grid(disabled, scope: .disabled, workspaceID: workspaceID)
       content.desaturated = true
-      let zone = DropZone(app: app, target: .disabled, color: .secondaryLabelColor, isEmpty: disabled.isEmpty, idleText: "",
+      let zone = DropZone(app: app, target: .disabled, color: .textSecondary, isEmpty: disabled.isEmpty, idleText: "",
                           dropText: "Disable", tintWhenIdle: false, content: content)
       zone.bareWhenIdle = disabled.isEmpty
       disabledTitle = disabled.isEmpty ? title : nil
@@ -1045,7 +1045,7 @@ final class ExtensionsManager: NSView {
     private let folder = StillLayer()
     private let chevron = StillLayer()
     private let title = wrappingLabel("From folders on your Mac", size: 13, weight: .medium, lines: 2)
-    private let count = wrappingLabel("", size: 13, weight: .semibold, color: .secondaryLabelColor, lines: 1)
+    private let count = wrappingLabel("", size: 13, weight: .semibold, color: .textSecondary, lines: 1)
     private let toAdd: Int
     private var observation: StateObservation?
     /// The theme's background, read by `observation` (not in `layout()`).
@@ -1134,18 +1134,18 @@ final class ExtensionsManager: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      // The panel's neutral fill (primary 5 %, 8 % hovered, 14 % held), not a solid face on the glass (design rule G3).
-      layer?.backgroundColor = NSColor.labelColor.opacity(held ? 0.14 : hovering ? 0.08 : 0.05).cgColor(in: appearance)
+      // The panel's neutral fill (Background 2 see-through, 3 hovered, 4 held), not a solid face on the glass (design rule G3).
+      layer?.backgroundColor = (held ? NSColor.background4Glass : hovering ? .background3Glass : .background2Glass).cgColor(in: appearance)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       var x: CGFloat = 12
-      if let g = SymbolImages.image("folder.fill", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      if let g = SymbolImages.image("folder.fill", pointSize: 13, color: .textSecondary, appearance: appearance, scale: scale) {
         g.apply(to: folder)
         folder.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         x += g.size.width + 8
       }
       var right = bounds.width - 12
-      if let g = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      if let g = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary, appearance: appearance, scale: scale) {
         g.apply(to: chevron)
         chevron.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
         right -= g.size.width + 8
@@ -1243,7 +1243,7 @@ final class ExtensionsManager: NSView {
 
     init(app: AppState, title: String) {
       self.app = app
-      // Settings' group label: 12 semibold in a gray tuned on the panel's glass (design rule C11): primary 70 %,
+      // Settings' group label: 12 semibold in a gray tuned on the panel's glass (design rule C11): text secondary,
       // measured 4.5:1 or more on the light glass in light and Magic, where `.secondaryLabelColor` read 3.9:1 and
       // Settings' 62 % 4.3:1.
       label = wrappingLabel(title, size: 12, weight: .semibold, color: ExtensionsManager.quietInk, lines: 1)
@@ -1390,8 +1390,8 @@ final class ExtensionsManager: NSView {
       // At rest in the label ink at the outline's 50 % (the secondary ink measured 1.8:1 on light glass,
       // design rule C10). Lit, the zone's color fills it and the dashes take the label ink (the accent's measured
       // 2.7:1 on light glass; the accent is never recoloured to pass, design rule C3).
-      outline.update(bounds, in: bounds, color: lit ? color : .labelColor, lit: lit, cornerRadius: Self.cornerRadius,
-                     stroke: .labelColor, appearance: appearance)
+      outline.update(bounds, in: bounds, color: lit ? color : .textPrimary, lit: lit, cornerRadius: Self.cornerRadius,
+                     stroke: .textPrimary, appearance: appearance)
       CATransaction.commit()
       let ch = !isEmpty ? content?.height(width: bounds.width) ?? 0 : 0
       let lh = showsLine ? lineHeight(bounds.width) + (isEmpty ? 0 : 10) : 0
@@ -1402,7 +1402,7 @@ final class ExtensionsManager: NSView {
       }
       line.isHidden = !showsLine
       if showsLine {
-        line.textColor = lit ? .labelColor : ExtensionsManager.quietInk
+        line.textColor = lit ? .textPrimary : ExtensionsManager.quietInk
         line.frame = CGRect(x: Self.lineInset - 2, y: y, width: bounds.width - 2 * Self.lineInset + 4, height: lineHeight(bounds.width))
       }
     }
@@ -1526,7 +1526,7 @@ enum RoundedFonts {
 /// so all tiles are one height) and, for one Chrome turned off until its new permissions are accepted, "Needs your OK"
 /// (11 medium, orange), or for one that can control pages (`ExtensionDebuggers.canDebug`) while it controls one or is
 /// stopped, "Controls a page" / "Controls 2 pages" / "Stopped" (11 medium, the panel's quiet gray), 8 and 6 pt apart,
-/// centered with 12 pt round them; primary 5 %, 8 % and the page rows' emboss while hovered (r10). A click opens its popup
+/// centered with 12 pt round them; Background 2 see-through, 3 and the page rows' emboss while hovered (r10). A click opens its popup
 /// (a disabled tile is turned on in this workspace; one needing approval opens Dew's prompt); the pin in the tile's top
 /// right corner (12 pt semibold in a 22 pt square, 4 pt in; an unpinned one only while the tile is hovered) pins it to
 /// the title row; a right click: its menu. Drag it to another zone.
@@ -1543,7 +1543,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   var dragBegan: (() -> Void)?
   private let icon: ExtensionIcon
   private let name: NSTextField
-  private let needs = wrappingLabel("Needs your OK", size: 11, weight: .medium, color: .systemOrange, alignment: .center, lines: 1)
+  private let needs = wrappingLabel("Needs your OK", size: 11, weight: .medium, color: .warningInk, alignment: .center, lines: 1)
   /// What it's doing to pages, for one that can control them (`ExtensionDebuggers.status(of:)`), read as the tile is made:
   /// the panel is made again when it changes. It takes "Needs your OK"'s place, which an extension Chrome turned off
   /// never shows at the same time. 11 medium as "Needs your OK", in the panel's quiet gray (design rule C10).
@@ -1573,11 +1573,13 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     }
   }
 
-  /// The tile's fill, which Downloads' rows share: primary 5 % at rest, 8 % hovered (the panel's one neutral fill and
+  /// The tile's fill, which Downloads' rows share: Background 2 see-through at rest, 3 hovered (the panel's one neutral fill and
   /// hover). Downloads' rows keep their r8 (`cornerRadius`); the tiles are r10 (`tileCornerRadius`, a small card).
   static let cornerRadius: CGFloat = 8
   static let tileCornerRadius: CGFloat = 10
-  static func fill(on background: NSColor, hovered: Bool) -> NSColor { NSColor.labelColor.opacity(hovered ? 0.08 : 0.05) }
+  static func fill(on background: NSColor, hovered: Bool) -> NSColor {
+    hovered ? ThemeLevels.of(background).background3Glass : ThemeLevels.of(background).background2Glass
+  }
   /// The room round the icon, the name and "Needs your OK": the same on every side (design rule S2).
   static let padding: CGFloat = 12
 
@@ -1618,8 +1620,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
         guard let self else { return }
         self.system.model.setPinned(info.id, in: workspaceID, pinned: !self.isPinned)
       }
-      // A 22 pt squircle plate while the pin itself is hovered (r6, the row actions'), 14 % held.
-      pin.style = .standard(hovered: NSColor.labelColor.opacity(0.08), pressed: NSColor.labelColor.opacity(0.14))
+      // A 22 pt squircle plate while the pin itself is hovered (r6, the row actions'), Background 4 held.
+      pin.style = .standard(hovered: NSColor.background3Glass, pressed: NSColor.background4Glass)
       addSubview(pin)
       ViewAnchors.tag(pin, "extension.tile.pin.\(info.id)")
     }
@@ -1725,7 +1727,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     layer?.backgroundColor = Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
     emboss.update(rect: bounds, cornerRadius: Self.tileCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered && !held,
                   scale: window?.backingScaleFactor ?? 2)
-    needs.textColor = Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
+    needs.textColor = Grayscale.color(ThemeLevels.of(look.background).ink(.warning), amount: grayscale, appearance: appearance)
     controlling.textColor = Grayscale.color(ExtensionsManager.quietInk, amount: grayscale, appearance: appearance)
     // The icon, the name as tall as its lines and the status line, centered in the tile on the row's tallest words (a
     // one-line name leaves its second line's room shared above and below, so every tile reads the same), the padding at
@@ -1750,7 +1752,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
       // design rule C6); the label ink while the pin itself is hovered. Unpinned: an outline shown only while the tile
       // is hovered (design rule S3); there for VoiceOver, its tooltip and a click all the same.
       let pinned = look.pinned
-      pin.show(symbol: pinned ? "pin.fill" : "pin", color: pinHovered ? .labelColor : ExtensionsManager.quietInk)
+      pin.show(symbol: pinned ? "pin.fill" : "pin", color: pinHovered ? .textPrimary : ExtensionsManager.quietInk)
       pin.showsGlyph = pinned || hovered
       if pinTip == nil { pinTip = ToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to top bar" }) }
       pin.setAccessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")

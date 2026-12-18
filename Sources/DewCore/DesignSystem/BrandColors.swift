@@ -10,15 +10,19 @@ extension Bundle {
 
 /// Named colors of the design-system asset catalog (`DesignSystem.xcassets/Colors/**`: Display-P3 brand colors,
 /// light/dark and high-contrast variants). Each resolves per appearance.
+///
+/// Peach (#FFF1E6) and carbon (#494C50) are the brand's too, for its art and its pages, never the app's: they aren't in
+/// the catalog. Orange, purple and red are mandarin, fig and raspberry (design rule C16).
 public enum BrandColor: String, CaseIterable, Sendable {
-  case zero, base, mandarin, raspberry, fig, peachCarbon
+  case zero, base, mandarin, raspberry, fig
   /// Mandarin as the app's accent (`Color.accentMain`). It holds the same values as `mandarin`: P3 #F75C00 in light
-  /// windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and a soft #FF9957 in dark ones.
-  /// Raspberry (#FF405C / #FF6E90) and fig (#9C6BFF / #B78BFF) follow the same scheme; their dark values keep as much of
-  /// their light color's strength as mandarin's does (about 80 %), so mandarin doesn't stand out in dark windows. The
-  /// stoplights, the brand's art and every accent read these.
+  /// windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and #FF7133 in dark ones.
+  /// Raspberry (#FF405C / #FF6673) and fig (#9C6BFF / #A67FFF) follow the same scheme: a dark value is its light one
+  /// 0.04 lighter in OKLCH, in the same hue, with as much of its color as Display P3 holds there (mandarin 92 %,
+  /// raspberry 84 %, fig 87 %), as Apple's dark system colors keep theirs, never a paler pastel. The stoplights, the
+  /// brand's art and every accent read these.
   case mandarinAccent
-  case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
+  case alertRed, lightModeOnlyShadow
 
   /// The catalog color (dynamic). Falls back to the light/dark values if the catalog is missing.
   public var nsColor: NSColor {
@@ -55,16 +59,12 @@ public enum BrandColor: String, CaseIterable, Sendable {
     switch self {
     case .zero: return (RGBA(r: 1, g: 0.988, b: 0.980), RGBA(r: 0.082, g: 0.090, b: 0.118))
     case .base: return (RGBA(r: 1, g: 0.996, b: 0.992), RGBA(r: 0.078, g: 0.086, b: 0.118))
-    case .mandarin: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
-    case .mandarinAccent: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.600, b: 0.341))
-    case .raspberry: return (RGBA(r: 1, g: 0.251, b: 0.361), RGBA(r: 1, g: 0.431, b: 0.565))
-    case .fig: return (RGBA(r: 0.612, g: 0.420, b: 1), RGBA(r: 0.718, g: 0.545, b: 1))
-    case .peachCarbon: return (RGBA(r: 1, g: 0.945, b: 0.902), RGBA(r: 0.286, g: 0.298, b: 0.314))
+    case .mandarin: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.443, b: 0.200))
+    case .mandarinAccent: return (RGBA(r: 0.969, g: 0.361, b: 0), RGBA(r: 1, g: 0.443, b: 0.200))
+    case .raspberry: return (RGBA(r: 1, g: 0.251, b: 0.361), RGBA(r: 1, g: 0.400, b: 0.451))
+    case .fig: return (RGBA(r: 0.612, g: 0.420, b: 1), RGBA(r: 0.651, g: 0.498, b: 1))
     case .alertRed: return (RGBA(r: 0.918, g: 0.098, b: 0.259), RGBA(r: 1, g: 0.114, b: 0.290))
     case .lightModeOnlyShadow: return (RGBA(r: 0, g: 0, b: 0), RGBA(r: 0, g: 0, b: 0, a: 0))
-    case .brandOrange: return (RGBA(r: 0.922, g: 0.451, b: 0.122), RGBA(r: 0.969, g: 0.612, b: 0.427))
-    case .brandPurple: return (RGBA(r: 0.600, g: 0.502, b: 0.961), RGBA(r: 0.718, g: 0.659, b: 0.961))
-    case .brandRed: return (RGBA(r: 0.949, g: 0.388, b: 0.439), RGBA(r: 0.965, g: 0.596, b: 0.624))
     }
   }
 }
@@ -144,17 +144,17 @@ public extension BrandColor {
   }
 }
 
-/// Code swatches.
+/// Code swatches: the brand's colors (design rule C16's first level), which the roles below and the theme name. A view
+/// reads a role, not a swatch; a swatch by name is for what is that color itself (a workspace's color, an agent's).
 public enum Swatch {
   public static let zero = BrandColor.zero.nsColor
-  public static let peachCarbon = BrandColor.peachCarbon.nsColor
   public static let mandarin = BrandColor.mandarin.nsColor
   public static let raspberry = BrandColor.raspberry.nsColor
   public static let fig = BrandColor.fig.nsColor
   public static let alertRed = BrandColor.alertRed.nsColor
-  public static let red = BrandColor.brandRed.nsColor
-  public static let orange = BrandColor.brandOrange.nsColor
-  public static let purple = BrandColor.brandPurple.nsColor
+  /// The agents' sunrise (`AgentColor.sunrise`): a soft amber, one value for light and dark (the warning role is the role
+  /// palette's own sunrise, `Role.warning`).
+  public static let sunrise = NSColor(hexLiteral: "fbbc4e")
   public static let blue = NSColor(hexLiteral: "82b6f5")
   public static let pink = NSColor(hexLiteral: "f695bf")
   public static let yellow = NSColor(hexLiteral: "ddab41")
@@ -174,18 +174,10 @@ public extension NSColor {
   static let accentSide = Swatch.fig
   /// Raspberry, the default `accentComplement`.
   static let accentComplement = Swatch.raspberry
-  static let peachCarbon = Swatch.peachCarbon
   static let alertRed = Swatch.alertRed
-  static let alert = Swatch.alertRed
-  static let failure = Swatch.alertRed
-  static let success = Swatch.teal
-  static let information = Swatch.blue
-  static let star = Swatch.yellow
   static let dewAgent = Swatch.fig
   static let mildDanger = Swatch.raspberry
-  static let brandOrange = Swatch.orange
-  static let brandPurple = Swatch.purple
-  static let brandRed = Swatch.red
+  // The roles (success, warning, information, failure and alert, star) are in RoleColors.swift (design rule C17).
 
   /// Old call sites use `.swatch.pink` etc.
   static var swatch: Swatch.Type { Swatch.self }

@@ -345,7 +345,7 @@ final class DividerRow: NSView {
     // The hover: half a page's hover tint, r6, matching page rows' pill inset inside the row.
     let pill = row.insetBy(dx: 0, dy: RowSize.pillInset)
     Shapes.fill(fill, pill, radius: Metrics.tabActionCornerRadius)
-    let hoverTint = shown.neutral ? shown.frameHighlight : shown.accent.opacity(0.25 / 3)
+    let hoverTint = shown.neutral ? shown.frameHighlight : shown.accent.tint(.faint)
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabActionCornerRadius, dark: dark, isOn: hovered)
     // Dragged: hidden, its place a dashed outline (`PageDropOutline`), lit where it lands.
@@ -358,8 +358,8 @@ final class DividerRow: NSView {
     if dragged {
       dropOutline.frame = bounds
       dropOutline.path = Shapes.continuous(pill.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
-      dropOutline.fillColor = shown.accent.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
-      dropOutline.strokeColor = shown.accent.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+      dropOutline.fillColor = (lit ? shown.accent.tint(.faint) : .clear).cgColor(in: appearance)
+      dropOutline.strokeColor = (lit ? shown.accent : .lineStrong).cgColor(in: appearance)
     }
     // The content: 5 pt in at the sides, matching a page row's vertical button inset.
     let boxHeight = RowSize.pill - 2 * RowSize.pillPadding
@@ -405,7 +405,7 @@ final class DividerRow: NSView {
       if shown.name != shownName || DewType.scale != shownNameScale {
         shownName = shown.name
         shownNameScale = DewType.scale
-        title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+        title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: font, .foregroundColor: NSColor.textSecondary])
       }
       let ts = title.intrinsicContentSize
       let nameWidth = shown.name.isEmpty ? 0 : ts.width - 4
@@ -438,7 +438,7 @@ final class DividerRow: NSView {
     let dashesFrom = textEnd + Metrics.tabPadding
     let dashesTo = max(dashesFrom + dashesMin, trailingStart)
     dashes.frame = bounds
-    dashes.strokeColor = shown.accent.opacity(0.5).cgColor(in: appearance)
+    dashes.strokeColor = shown.accent.cgColor(in: appearance)
     let line = CGMutablePath()
     line.move(to: CGPoint(x: dashesFrom + 1, y: content.midY))
     line.addLine(to: CGPoint(x: dashesTo - 1, y: content.midY))

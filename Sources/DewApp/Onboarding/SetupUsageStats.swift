@@ -65,7 +65,7 @@ private final class SetupUsageStatsTickButton: SetupButton {
   override func layout() {
     super.layout()
     checkbox.frame = CGRect(x: 0, y: (bounds.height - 18) / 2, width: 18, height: 18)
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     let s = SetupText.size(label)
     SetupText.place(label, x: 27, y: (bounds.height - s.height) / 2, width: s.width)
   }
@@ -93,7 +93,7 @@ final class UsageStatsColumn: SetupPageColumn {
     for row in rows { list.addSubview(row) }
     ViewAnchors.tag(list, "setup.usageStats.list")
     let label = SetupSectionLabel("What’s sent")
-    let never = SetupText.wrapping(AnalyticsDisclosure.neverSent, size: SetupRowDetail.size, color: .secondaryLabelColor)
+    let never = SetupText.wrapping(AnalyticsDisclosure.neverSent, size: SetupRowDetail.size, color: .textSecondary)
     let toggle = self.toggle, list = self.list
     let stack = SetupStack(parts: [toggle, label, list, never]) { width in
       var out: [(NSView, CGRect)] = [(toggle, CGRect(x: 0, y: 0, width: width, height: SetupMetrics.settingRowHeight))]
@@ -107,7 +107,7 @@ final class UsageStatsColumn: SetupPageColumn {
       for (k, row) in rows.enumerated() { row.frame = CGRect(x: 0, y: 2 + CGFloat(k) * SetupMetrics.listRowHeight, width: width, height: SetupMetrics.listRowHeight) }
       out.append((list, CGRect(x: 0, y: y, width: width, height: lih)))
       y += lih + 10
-      never.textColor = .secondaryLabelColor
+      never.textColor = .textSecondary
       let nh = SetupText.height(never, width: width)
       out.append((never, CGRect(x: -2, y: y, width: width + 4, height: nh)))
       return (out, y + nh)
@@ -122,7 +122,7 @@ final class UsageStatsColumn: SetupPageColumn {
   /// The switch's row: the chart in the accent while on (the rows' one icon style), no line under the name.
   private static func state(_ system: OnboardingSystem) -> SetupSettingRow.State {
     let on = system.shareUsageStats
-    return .init(detail: "", toggle: on, symbol: "chart.bar", symbolColor: on ? .accentMain : .secondaryLabelColor)
+    return .init(detail: "", toggle: on, symbol: "chart.bar", symbolColor: on ? .accentMain : .textSecondary)
   }
 
   override func readState() {
@@ -154,9 +154,9 @@ private final class SetupUsageStatsRow: SetupDecor {
 
   init(_ group: AnalyticsDisclosure.Group, last: Bool) {
     self.last = last
-    icon = SetupSymbol(group.symbol, pointSize: 13, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
+    icon = SetupSymbol(group.symbol, pointSize: 13, weight: .medium, color: .textSecondary, frameWidth: 18)
     titleLabel = SetupText.line(group.title, size: 12.5, weight: .semibold)
-    detailLabel = SetupText.line(group.detail, size: 11, color: .secondaryLabelColor)
+    detailLabel = SetupText.line(group.detail, size: 11, color: .textSecondary)
     super.init(frame: .zero)
     addSubview(icon)
     addSubview(titleLabel)
@@ -173,10 +173,10 @@ private final class SetupUsageStatsRow: SetupDecor {
   override func layout() {
     super.layout()
     let h = bounds.height
-    icon.color = .secondaryLabelColor
+    icon.color = .textSecondary
     icon.frame = CGRect(x: 10, y: (h - 18) / 2, width: 18, height: 18)
-    titleLabel.textColor = .labelColor
-    detailLabel.textColor = .secondaryLabelColor
+    titleLabel.textColor = .textPrimary
+    detailLabel.textColor = .textSecondary
     let ts = SetupText.size(titleLabel), ds = SetupText.size(detailLabel)
     let x: CGFloat = 10 + 18 + 9
     let trailing = bounds.width - 10
@@ -187,7 +187,7 @@ private final class SetupUsageStatsRow: SetupDecor {
     SetupText.place(titleLabel, x: x, y: (h - ts.height) / 2, width: titleW)
     divider.isHidden = last
     divider.frame = CGRect(x: 37, y: h - 0.5, width: max(0, bounds.width - 37), height: 0.5)
-    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
   }
 }
 

@@ -66,8 +66,8 @@ final class AccentProgressBar: NSView {
     let rect = CGRect(x: 0, y: ((bounds.height - t) / 2).rounded(), width: bounds.width, height: t)
     track.frame = rect
     track.cornerRadius = t / 2
-    // `systemFill`: AppKit's color for thin tracks (a slider's, a bar's).
-    track.backgroundColor = NSColor.systemFill.cgColor(in: appearance)
+    // A track's line (`line`).
+    track.backgroundColor = NSColor.line.cgColor(in: appearance)
     let f = min(max(fraction, 0), 1)
     // At 0, nothing filled; above it, never narrower than the round end.
     let w = f == 0 ? 0 : max(t, rect.width * f)

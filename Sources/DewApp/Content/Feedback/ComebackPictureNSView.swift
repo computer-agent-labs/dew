@@ -25,8 +25,8 @@ final class ComebackPictureNSView: NSView {
     picture.contentsGravity = .resize
     picture.anchorPoint = .zero
     layer?.addSublayer(picture)
-    let dim = NSColor.black.withAlphaComponent(Self.dim).cgColor
-    sweep.colors = [dim, dim, NSColor.black.cgColor, dim, dim]
+    let dim = NSColor.black.withAlphaComponent(Self.dim).cgColor   // color: the sweep mask's coverage
+    sweep.colors = [dim, dim, NSColor.black.cgColor, dim, dim]  // color: the sweep mask's coverage
     sweep.locations = [0, 0.4, 0.5, 0.6, 1]
     sweep.anchorPoint = .zero
   }

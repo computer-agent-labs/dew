@@ -3,7 +3,7 @@ import DewCore
 
 /// A row of removable chips under a title (`NeverTranslateRow`, `HindsightSkippedSitesRow`), in the row's insets: the title
 /// over its subtitle, then 8 pt down the chips 6 pt apart, each its words (11 pt) and ✕ (9 pt bold, secondary) 4 pt
-/// apart, 8 × 3 pt in, a capsule of the primary at 8 %.
+/// apart, 8 × 3 pt in, a capsule of Background 2.
 @MainActor
 final class ChipsRow: NSView {
   struct Chip {
@@ -20,7 +20,7 @@ final class ChipsRow: NSView {
     super.init(frame: .zero)
     self.title.stringValue = title
     self.title.font = Settings.titleFont
-    self.title.textColor = .labelColor
+    self.title.textColor = .textPrimary
     self.subtitle.stringValue = subtitle ?? ""
     self.subtitle.font = Settings.subtitleFont
     self.subtitle.textColor = Settings.secondaryText
@@ -86,7 +86,7 @@ final class ChipsRow: NSView {
       wantsLayer = true
       label.stringValue = chip.title
       label.font = Settings.subtitleFont
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       addSubview(label)
       layer?.addSublayer(cross)
       crossHit.setAccessibilityElement(true)
@@ -102,7 +102,7 @@ final class ChipsRow: NSView {
     override var isFlipped: Bool { true }
 
     private var crossImage: SymbolImages.Rendered? {
-      SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+      SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: .textSecondary, appearance: effectiveAppearance,
                         scale: window?.backingScaleFactor ?? 2)
     }
 
@@ -115,7 +115,7 @@ final class ChipsRow: NSView {
     override func layout() {
       super.layout()
       layer?.cornerRadius = bounds.height / 2
-      layer?.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: effectiveAppearance)
+      layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       if let image = crossImage {

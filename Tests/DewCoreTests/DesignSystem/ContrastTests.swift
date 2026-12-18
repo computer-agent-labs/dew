@@ -76,7 +76,9 @@ final class ContrastTests: XCTestCase {
       let opacity = ink.disabledIconOpacity()
       let base = LabelInk.primary(dark: c.isDark)
       if !c.expectStrong {
-        XCTAssertEqual(opacity, 0.50, accuracy: 0.001, c.name)
+        // From 0.50, a step at a time until Dew's primary words reach 3:1 (navy, a touch lighter than macOS's label).
+        XCTAssertGreaterThanOrEqual(opacity, 0.50, c.name)
+        XCTAssertLessThanOrEqual(opacity, 0.62, c.name)
         XCTAssertGreaterThanOrEqual(base.minimumContrast(over: c.backgrounds, opacity: opacity), Contrast.icon, c.name)
         XCTAssertEqual(ink.hoverPlateOpacity, 0.08, accuracy: 0.001, c.name)
         XCTAssertEqual(ink.pressPlateOpacity, 0.14, accuracy: 0.001, c.name)

@@ -17,6 +17,7 @@ import QuartzCore
 @MainActor
 final class SetupLookThumbnail: SetupDecor {
   /// Magic's tint when there's no page color to take (the setup, Settings): a violet.
+  // color: Magic's stand-in page color, a theme picture's own swatch
   static let defaultMagicTint = NSColor(srgbRed: 0.36, green: 0.13, blue: 1.0, alpha: 1)
 
   private let app: AppState
@@ -70,7 +71,7 @@ final class SetupLookThumbnail: SetupDecor {
     for window in windows { window.frame = bounds }
     switch look {
     case .magic:
-      windows[0].show(spec: spec, dark: dark, tint: magicTint.opacity(dark ? 0.3 : 0.26), fill: .plain)
+      windows[0].show(spec: spec, dark: dark, tint: magicTint.tint(.medium), fill: .plain)
     case .custom:
       // The Custom theme's own frame (its gradient and grain) round the little app, in its appearance.
       let theme = customTheme
@@ -163,6 +164,7 @@ private final class SetupThumbWindow: SetupDecor {
       base.isHidden = false
       gradient.isHidden = true
       grainLayer.isHidden = true
+      // color: the plain look's frame, a theme picker's swatch
       base.backgroundColor = NSColor(white: dark ? 0.15 : 0.965, alpha: 1).cgColor
     case .custom(let theme):
       base.isHidden = true
@@ -210,6 +212,6 @@ private final class SetupThumbWindow: SetupDecor {
     picture.frame = frame
     edge.frame = bounds
     edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 1)
-    edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.1)).cgColor
+    edge.strokeColor = NSColor.line.cgColor(in: appearance ?? effectiveAppearance)
   }
 }

@@ -183,7 +183,7 @@ final class RaccoonLayerView: NSView {
     self.sprites = sprites
     if veil.superlayer == nil {
       // On top of the Dark theme: enough that the light shows, and a raccoon in the sidebar's color is easy to miss.
-      veil.fillColor = NSColor.black.withAlphaComponent(0.4).cgColor
+      veil.fillColor = NSColor.scrimStrong.cgColor
       veil.zPosition = 10   // over the raccoons: they are seen well only in the light
       layer?.addSublayer(veil)
     }
@@ -484,6 +484,7 @@ final class RaccoonLayerView: NSView {
       self.place(runner.shade, nil, size: image, at: point, scale: size, flipped: facesLeft)
       runner.cut.contents = image
       runner.cut.frame = runner.shade.bounds
+      // color: the raccoon's own shape, art's pixels
       runner.shade.backgroundColor = NSColor.white.withAlphaComponent(inLight ? Self.shapeStrength.lit : Self.shapeStrength.dark).cgColor
       if carrying, runner.index < sprites.tabs.count, let tab = sprites.tabs[runner.index] {
         // The tab comes up off the row to over its head as it is picked up.

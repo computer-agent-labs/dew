@@ -73,7 +73,7 @@ final class PasswordsColumn: SetupPageColumn {
     default: value = name ?? "Extension"
     }
     let off = current == ExtensionDefaults.off
-    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : .accentMain,
+    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .textSecondary : .accentMain,
                  value: value)
   }
 

@@ -84,15 +84,15 @@ enum HiddenFromAgents {
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     else { return image }
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    let dark = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let fill = dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.95, alpha: 1)
-    let ink = dark ? NSColor(white: 0.62, alpha: 1) : NSColor(white: 0.45, alpha: 1)
+    let appearance = window.effectiveAppearance
+    let fill = NSColor.background2.cgColor(in: appearance)
+    let ink = NSColor(cgColor: NSColor.textTertiary.cgColor(in: appearance)) ?? .textTertiary
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
     for rect in rects {
       // Window points (bottom-left) → pixels (bottom-left, as the context draws).
       let pixels = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
-      context.setFillColor(fill.cgColor)
+      context.setFillColor(fill)
       context.fill(pixels)
       let text = NSAttributedString(string: placeholder, attributes: [
         // text-size: drawn into the picture an agent gets, never shown to the person

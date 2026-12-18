@@ -15,6 +15,7 @@ enum CarveBlurContext {
   /// A small blur drawn once with it.
   private static let warmed: Bool = {
     let extent = CGRect(x: 0, y: 0, width: 8, height: 8)
+    // color: a warm-up blur, never drawn
     let image = CIImage(color: .black).cropped(to: extent).applyingGaussianBlur(sigma: 3).cropped(to: extent)
     return shared.createCGImage(image, from: extent) != nil
   }()
@@ -403,7 +404,7 @@ final class FolderRow: NSView {
     Shapes.fill(fill, pill, radius: Metrics.tabRowCornerRadius)
     // `SidebarTint.headerHover` (Main's color is the accent in every scheme).
     let base = shown.accent
-    let hoverTint = shown.neutral ? shown.frameHighlight : base.opacity(0.25 / 3)
+    let hoverTint = shown.neutral ? shown.frameHighlight : base.tint(.faint)
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
     // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
@@ -490,7 +491,7 @@ final class FolderRow: NSView {
       shownName = shown.name
       shownNameScale = DewType.scale
       title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: DewType.font(13, weight: .semibold),
-                                                                                         .foregroundColor: NSColor.labelColor])
+                                                                                         .foregroundColor: NSColor.textPrimary])
     }
     var countWidth: CGFloat = 0
     if shown.collapsed {
@@ -509,7 +510,7 @@ final class FolderRow: NSView {
     if strike.bar.superlayer == nil { layer?.addSublayer(strike.bar) }
     title.wantsLayer = true
     // (Dragged: the title stays hidden; the strike's text opacity would show it again, its name in the drop outline.)
-    strike.update(hoveringDone && hovered && !renaming, over: title, color: .secondaryLabelColor, baseOpacity: shown.dragged ? 0 : 0.85,
+    strike.update(hoveringDone && hovered && !renaming, over: title, color: .textSecondary, baseOpacity: shown.dragged ? 0 : 0.85,
                   appearance: appearance)
     if countWidth > 0 {
       let cs = count.intrinsicContentSize
@@ -636,7 +637,7 @@ final class FolderRow: NSView {
       ViewAnchors.tag(probe, "folderRow.holdTarget.\(folder.id.uuidString)")
       outline.frame = bounds
       outline.path = Shapes.continuous(pill.insetBy(dx: 0.75, dy: 0.75), radius: Metrics.tabRowCornerRadius - 0.75)
-      outline.fillColor = shown.accent.opacity(0.16).cgColor(in: appearance)
+      outline.fillColor = shown.accent.tint(.soft).cgColor(in: appearance)
       outline.strokeColor = shown.accent.cgColor(in: appearance)
     } else {
       ViewAnchors.untag(probe)
@@ -754,7 +755,7 @@ final class FolderIcon: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let size = bounds.width
-    let ink = tint ?? .secondaryLabelColor
+    let ink = tint ?? .textSecondary
     content.frame = bounds
     if let icon, IconTextKind.isSingleEmoji(icon) {
       outline.isHidden = true
@@ -883,11 +884,12 @@ final class CardSlice: NSView {
   /// The palette's two colors a card draws with, read where the card's observation reads them.
   struct CardColors: Equatable {
     var accent = NSColor.clear
-    var frameHighlight = NSColor.clear
+    /// The card's fill at rest: Background 2 (on glass see-through).
+    var card = NSColor.clear
     init() {}
     @MainActor init(_ palette: Palette) {
       accent = palette.accent
-      frameHighlight = palette.frameHighlight
+      card = palette.glassFrame ? palette.levels.background2Glass : palette.levels.background2
     }
   }
 
@@ -903,7 +905,7 @@ final class CardSlice: NSView {
     let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
     shape.frame = bounds
     shape.path = path
-    shape.fillColor = colors.frameHighlight.opacity(edges.tinted ? 0.6 : 0).cgColor(in: appearance)
+    shape.fillColor = (edges.tinted ? colors.card : .clear).cgColor(in: appearance)
     carve.isHidden = !edges.tinted
     light.isHidden = !(edges.tinted && edges.bottom)
     // A divider's box (`DividerBoxMark`): the accent at 5 % (4 % dark), aligned cleanly to the inner pills with equal
@@ -917,7 +919,7 @@ final class CardSlice: NSView {
                            height: max(0, bounds.height - topInset - bottomInset))
       box.frame = bounds
       box.path = Self.path(boxRect, top: edges.dividerStart ? br : 0, bottom: edges.dividerEnd ? br : 0)
-      box.fillColor = colors.accent.opacity(dark ? 0.04 : 0.05).cgColor(in: appearance)
+      box.fillColor = colors.accent.tint(.faint).cgColor(in: appearance)
     }
     guard edges.tinted else { return }
     // The carve: the shape's outline, 3 pt, its open ends run 8 pt past the row, blurred, nudged, inside the shape only,
@@ -943,6 +945,7 @@ final class CardSlice: NSView {
     }
     // The bottom light: a 0.75 pt line inside the card's bottom edge, from clear at the card's middle to white at its bottom.
     light.frame = rect
+    // color: the bottom light's recipe gradient
     light.colors = [NSColor.white.withAlphaComponent(0).cgColor, NSColor.white.withAlphaComponent(dark ? 0.09 : 0.6).cgColor]
     light.startPoint = CGPoint(x: 0.5, y: 0.5)
     light.endPoint = CGPoint(x: 0.5, y: 1)
@@ -1268,7 +1271,7 @@ class TabActionButton: NSView {
     shownLit = lit
     let hoverMotion = litChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     if let layer {
-      LayerMotion.replace(layer, "backgroundColor", to: NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance), animation: hoverMotion)
+      LayerMotion.replace(layer, "backgroundColor", to: (lit ? NSColor.background3Glass : .clear).cgColor(in: appearance), animation: hoverMotion)
     }
     // Not drawn while it has no size or is hidden (a row's actions wait at a zero frame until shown, and select mode's
     // box, the caret and the way back are hidden): their glyphs were most of the 231 symbol renders in the window's first
@@ -1290,14 +1293,14 @@ class TabActionButton: NSView {
       let placed = Pixel.centered(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
       glyph.position = CGPoint(x: placed.midX, y: placed.midY + Pixel.round(KeepMarkGlyph.rowDrop, scale: scale))
       if managesTransform { glyph.setAffineTransform(.identity) }
-      movingGlyph.place(glyph.bounds, ink: NSColor.labelColor.opacity(0.6), appearance: appearance, scale: scale)
+      movingGlyph.place(glyph.bounds, ink: NSColor.textTertiary, appearance: appearance, scale: scale)
       syncMovingGlyph()
       LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
       return
     }
     if let iconSpec {
       let points = RowSize.symbol(pointSize)
-      let style = IconGlyph.Style(color: NSColor.labelColor.opacity(0.6), fontSize: points, weight: weight, size: points + 3,
+      let style = IconGlyph.Style(color: NSColor.textTertiary, fontSize: points, weight: weight, size: points + 3,
                                   height: points + 3)
       if let drawn = IconGlyph.draw(iconSpec, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)
@@ -1310,7 +1313,7 @@ class TabActionButton: NSView {
       LayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
       return
     }
-    if let image = SymbolImages.image(shownSymbol, pointSize: RowSize.symbol(pointSize), weight: weight, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+    if let image = SymbolImages.image(shownSymbol, pointSize: RowSize.symbol(pointSize), weight: weight, color: NSColor.textTertiary, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -1450,13 +1453,15 @@ class TabActionButton: NSView {
 }
 
 /// Save / Cancel beside a rename field (Rows/SidebarRowSupport.swift's `SaveFromTextFieldButton` on `.tabRename`): the
-/// title on its color at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel in secondary at 50 %.
-/// Held, it presses in to 97 % (`setPressed`).
+/// title on its color at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel a quiet key
+/// (Background 2, 3 hovered, 4 held, see-through). Held, it presses in to 97 % (`setPressed`).
 @MainActor
 final class RenameButton: NSView {
   var action: (() -> Void)?
   private let label = Label(labelWithString: "Save")
-  private var color: NSColor = .labelColor
+  private var color: NSColor = .textPrimary
+  /// Cancel: a quiet key, its fill a background level by state, not its color's.
+  private var quiet = false
   private var hovering = false
   /// Held (`StandardButtonStyle`'s `animatableIsPressed`): 97 % and the pressed fill.
   private var pressed = false
@@ -1509,9 +1514,10 @@ final class RenameButton: NSView {
   func show(surprise: Bool, delete: Bool, cancel: Bool, accent: NSColor, appearance: NSAppearance) {
     let words = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
     if label.stringValue != words { label.stringValue = words }
-    color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : NSColor.secondaryLabelColor.opacity(0.5)) : accent
+    quiet = cancel && !delete && !surprise
+    color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : .textSecondary) : accent
     if let layer { LayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: appearance), animation: nil) }
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     setAccessibilityLabel(label.stringValue)
     needsLayout = true
   }
@@ -1536,10 +1542,11 @@ final class RenameButton: NSView {
     tracking = area
   }
 
-  /// `.tabRename(color)`: the color at 30 %, 50 % hovered, and held that a step lighter (`hoveredColor.highlighted(.low)`).
+  /// `.tabRename(color)`: the color's medium tint, strong hovered, and held that a step lighter (`highlighted(.low)`).
   private var fill: NSColor {
-    if pressed { return color.opacity(0.5).highlighted(.low) }
-    return color.opacity(hovering ? 0.5 : 0.3)
+    if quiet { return pressed ? NSColor.background4Glass : hovering ? .background3Glass : .background2Glass }
+    if pressed { return color.tint(.strong).highlighted(.low) }
+    return color.tint(hovering ? .strong : .medium)
   }
 
   /// The hover's fill on an interactive spring (`animateHover`).

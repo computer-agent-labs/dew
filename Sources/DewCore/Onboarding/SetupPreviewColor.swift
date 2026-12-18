@@ -20,10 +20,14 @@ public struct SetupPreviewColor: Hashable, Sendable {
     self.init(red: Double(c.redComponent), green: Double(c.greenComponent), blue: Double(c.blueComponent), opacity: Double(c.alphaComponent))
   }
 
+  // color: the spec's stored color, as it was given
   public var nsColor: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: opacity) }
 
   /// SwiftUI's `Color.opacity(_:)`: this color with its alpha multiplied.
   public func opacity(_ factor: Double) -> SetupPreviewColor {
     SetupPreviewColor(red: red, green: green, blue: blue, opacity: opacity * factor)
   }
+
+  /// This color as a tint over a surface, at one of the four steps (`NSColor.tint(_:)`).
+  public func tint(_ step: TintStep) -> SetupPreviewColor { opacity(step.rawValue) }
 }

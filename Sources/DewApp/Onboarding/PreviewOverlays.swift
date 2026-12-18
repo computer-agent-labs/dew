@@ -14,7 +14,7 @@ import QuartzCore
 /// (black 18 % dark / 8 % light, in its 16 pt corners); the prompt (330 pt wide, 24 pt in, r26, white 16 % dark / 97 %
 /// light at 92 % on glass, a shadow of black 35 %, r40, 16 down) centered over the page rather than the window (152 pt
 /// right of the middle), so the sidebar still reads as the app behind it: Dew's icon (64 pt), the question (15 pt bold,
-/// centered), "Use “Dew”" (blue, the pointer on it) and "Keep “<current>”" (primary at 8 %), capsules 34 high, 8 apart.
+/// centered), "Use “Dew”" (blue, the pointer on it) and "Keep “<current>”" (Background 2), capsules 34 high, 8 apart.
 /// Its frame is the preview window's.
 @MainActor
 final class DefaultBrowserAlert: NSView {
@@ -24,6 +24,7 @@ final class DefaultBrowserAlert: NSView {
   private let dim = PreviewFlipped()
   private let panel = PreviewGlassPane()
   private static let width: CGFloat = 330
+  // color: macOS's own prompt, drawn as it looks
   private static let blue = NSColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 1)
 
   init(app: AppState, current: String) {
@@ -53,17 +54,18 @@ final class DefaultBrowserAlert: NSView {
     CATransaction.setDisableActions(true)
     layer?.cornerRadius = 16 * scale
     dim.frame = bounds
-    dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.18 : 0.08).cgColor
+    dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.18 : 0.08).cgColor   // color: macOS's own prompt dim
     CATransaction.commit()
 
     let width = Self.width, inset: CGFloat = 24, column = width - 2 * inset
     let question = PreviewInk.text("Do you want to change your default web browser to “Dew” or keep using “\(current)”?",
                                        // text-size: intro
-                                       font: .systemFont(ofSize: 15, weight: .bold), color: .labelColor, maxWidth: column, multiline: true,
+                                       font: .systemFont(ofSize: 15, weight: .bold), color: .textPrimary, maxWidth: column, multiline: true,
                                        alignment: .center, appearance: appearance, scale: ink)
     let questionHeight = question?.size.height ?? 0
     let height = inset + 64 + 14 + questionHeight + 14 + 34 + 8 + 34 + inset
     let window = SetupPreviewSpec.windowSize
+    // color: macOS's own prompt, drawn as it looks
     panel.style(cornerRadius: 26, fill: (dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.97, alpha: 1)).withAlphaComponent(0.92),
                 shadow: PreviewGlassPane.Shadow(opacity: 0.35, radius: 40, y: 16))
     panel.place(CGRect(x: (window.width - width) / 2 + 152, y: (window.height - height) / 2, width: width, height: height), scale: scale,
@@ -80,6 +82,7 @@ final class DefaultBrowserAlert: NSView {
       // "Use “Dew”", with the pointer resting on it: what to click when the real one shows.
       let use = CGRect(x: inset, y: y, width: column, height: 34)
       content.addSublayer(Self.capsule(use, fill: Self.blue.cgColor))
+      // color: a picture of macOS's own prompt
       // text-size: intro
       if let label = PreviewInk.text("Use “Dew”", font: .systemFont(ofSize: 14, weight: .medium), color: .white, maxWidth: column,
                                          appearance: appearance, scale: ink) {
@@ -87,9 +90,9 @@ final class DefaultBrowserAlert: NSView {
       }
       content.addSublayer(Self.pointer(at: CGPoint(x: use.midX + 62, y: use.midY + 22), appearance: appearance, scale: ink))
       let keep = CGRect(x: inset, y: use.maxY + 8, width: column, height: 34)
-      content.addSublayer(Self.capsule(keep, fill: NSColor.labelColor.opacity(0.08).cgColor(in: appearance)))
+      content.addSublayer(Self.capsule(keep, fill: NSColor.background2Glass.cgColor(in: appearance)))
       // text-size: intro
-      if let label = PreviewInk.text("Keep “\(current)”", font: .systemFont(ofSize: 14, weight: .medium), color: .labelColor, maxWidth: column,
+      if let label = PreviewInk.text("Keep “\(current)”", font: .systemFont(ofSize: 14, weight: .medium), color: .textPrimary, maxWidth: column,
                                          appearance: appearance, scale: ink) {
         content.addSublayer(label.layer(origin: CGPoint(x: keep.midX - label.size.width / 2, y: keep.midY - label.size.height / 2)))
       }
@@ -114,6 +117,7 @@ final class DefaultBrowserAlert: NSView {
     group.shadowOpacity = 0.3
     group.shadowRadius = 2
     group.shadowOffset = CGSize(width: 0, height: PreviewShadow.down)
+    // color: macOS's own cursor, white over black
     for (size, weight, color) in [(CGFloat(26), NSFont.Weight.black, NSColor.white), (CGFloat(22), NSFont.Weight.regular, NSColor.black)] {
       guard let glyph = PreviewInk.symbol("cursorarrow", pointSize: size, weight: weight, color: color, appearance: appearance, scale: scale) else {
         continue
@@ -136,7 +140,7 @@ final class DefaultBrowserAlert: NSView {
     let plateSize = size * 0.8
     let plate = StillLayer()
     Shapes.fill(plate, CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize), radius: plateSize * 0.225)
-    plate.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
+    plate.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor   // color: macOS's own prompt
     group.addSublayer(plate)
     if let image {
       let picture = StillLayer()
@@ -151,11 +155,11 @@ final class DefaultBrowserAlert: NSView {
 }
 
 /// While macOS's real default-browser prompt is up, over the preview (SetupPreviewOverlays.swift's `MacOSAskingOverlay`,
-/// `SetupPreviewSpec.Overlay.macOSAsking`): the window dimmed (black 35 % dark / 18 % light, in its 16 pt corners; the
+/// `SetupPreviewSpec.Overlay.macOSAsking`): the window dimmed (the strong scrim, in its 16 pt corners; the
 /// window under it blurs, `PreviewWindow`) and in its middle a capsule 54 pt high, 24 pt in (ink dark / paper light,
-/// a 1 pt line of primary at 10 % inside its edge, a shadow of black 40 % / 18 %, r16, 6 down): a 22 pt spinner (72 % of
+/// a 1 pt line inside its edge, a shadow of black 40 % / 18 %, r16, 6 down): a 22 pt spinner (72 % of
 /// a circle, a 3 pt round line in mandarin, one turn a second, still with Reduce Motion), 12 pt, "Answer macOS’s prompt"
-/// (22 pt semibold, white 92 % / black 85 %). Its frame is the preview window's; sizes are the window's, scaled.
+/// (22 pt semibold, primary words). Its frame is the preview window's; sizes are the window's, scaled.
 @MainActor
 final class MacOSAskingOverlay: NSView {
   static let text = "Answer macOS’s prompt"
@@ -205,7 +209,7 @@ final class MacOSAskingOverlay: NSView {
     let window = SetupPreviewSpec.windowSize
     // text-size: intro
     let font = NSFont.systemFont(ofSize: 22, weight: .semibold)
-    let ink22 = dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85)
+    let ink22 = NSColor.textPrimary
     let key = "\(ink)|\(dark)"
     let drawn = PreviewInk.text(Self.text, font: font, color: ink22, appearance: appearance, scale: ink)
     let textSize = drawn?.size ?? .zero
@@ -219,7 +223,7 @@ final class MacOSAskingOverlay: NSView {
     CATransaction.setDisableActions(true)
     layer?.cornerRadius = 16 * s
     dim.frame = bounds
-    dim.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.35 : 0.18).cgColor
+    dim.backgroundColor = NSColor.scrimStrong.cgColor
     let path = CGPath(roundedRect: viewPill, cornerWidth: viewPill.height / 2, cornerHeight: viewPill.height / 2, transform: nil)
     capsuleShadow.frame = bounds
     capsuleShadow.shadowPath = path
@@ -236,7 +240,7 @@ final class MacOSAskingOverlay: NSView {
     border.path = CGPath(roundedRect: inner, cornerWidth: inner.height / 2, cornerHeight: inner.height / 2, transform: nil)
     border.fillColor = nil
     border.lineWidth = s
-    border.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    border.strokeColor = NSColor.line.cgColor(in: appearance)
     canvas.frame = bounds
     canvas.scale = s
     let box = CGRect(x: pill.minX + 24, y: pill.midY - 11, width: 22, height: 22)
@@ -320,6 +324,7 @@ final class PreviewDock: NSView {
     let width = 10 + tilesWidth + 10, height = 6 + tile + 12
     let window = SetupPreviewSpec.windowSize
     let rect = CGRect(x: (window.width - width) / 2, y: window.height - 18 - height, width: width, height: height)
+    // color: macOS's own Dock, drawn as it looks
     panel.style(cornerRadius: 30, fill: (dark ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.98, alpha: 1)).withAlphaComponent(0.55),
                 shadow: PreviewGlassPane.Shadow(opacity: 0.25, radius: 24, y: 8))
     panel.place(rect, scale: scale, animation: animation)
@@ -330,7 +335,7 @@ final class PreviewDock: NSView {
       edge.frame = CGRect(origin: .zero, size: rect.size)
       edge.path = SetupLayers.border(CGRect(origin: .zero, size: rect.size), radius: 30, lineWidth: 1)
       edge.fillColor = nil
-      edge.strokeColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.12).cgColor
+      edge.strokeColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.12).cgColor   // color: macOS's own Dock
       edge.lineWidth = 1
       content.addSublayer(edge)
       for (k, image) in apps.enumerated() {
@@ -338,7 +343,7 @@ final class PreviewDock: NSView {
       }
       let divider = StillLayer()
       divider.frame = CGRect(x: 10 + CGFloat(apps.count) * (tile + gap) + 8, y: 6 + (tile - 52) / 2, width: 1, height: 52)
-      divider.backgroundColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.18).cgColor
+      divider.backgroundColor = (dark ? NSColor.white : NSColor.black).withAlphaComponent(0.18).cgColor   // color: macOS's own Dock
       content.addSublayer(divider)
       if let image = choice.image(dark: dark) {
         content.addSublayer(Self.picture(image, frame: CGRect(x: dewX, y: 6, width: tile, height: tile)))
@@ -346,15 +351,16 @@ final class PreviewDock: NSView {
       let dot = StillShapeLayer()
       dot.frame = CGRect(x: dewX + tile / 2 - 2.5, y: 6 + tile + 7 - 2.5, width: 5, height: 5)
       dot.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 5, height: 5), transform: nil)
-      dot.fillColor = (dark ? NSColor.white.withAlphaComponent(0.85) : NSColor.black.withAlphaComponent(0.7)).cgColor
+      dot.fillColor = (dark ? NSColor.white.withAlphaComponent(0.85) : NSColor.black.withAlphaComponent(0.7)).cgColor   // color: macOS's own Dock
       content.addSublayer(dot)
     }
     // "Dew" over its tile, in the Dock's name bubble (17 pt medium, 14 pt in, 30 tall), 40 pt above the tile's top.
     // text-size: intro
     let name = PreviewInk.text("Dew", font: .systemFont(ofSize: 17, weight: .medium),
-                                   color: dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85),
+                                   color: dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85),   // color: macOS's own Dock
                                    appearance: appearance, scale: ink)
     let labelWidth = 14 + (name?.size.width ?? 0) + 14
+    // color: macOS's own Dock, drawn as it looks
     label.style(cornerRadius: 15, fill: (dark ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.97, alpha: 1)).withAlphaComponent(0.9),
                 shadow: PreviewGlassPane.Shadow(opacity: 0.2, radius: 8, y: 3))
     label.place(CGRect(x: rect.minX + dewX + tile / 2 - labelWidth / 2, y: rect.minY + 6 - 40, width: labelWidth, height: 30), scale: scale,
@@ -380,6 +386,7 @@ final class PreviewDock: NSView {
 @MainActor
 enum PreviewAdBurst {
   static let size = CGSize(width: 556 - 2 * 28, height: 150)
+  // color: the fake ad's art
   private static let red = NSColor(srgbRed: 0.86, green: 0.1, blue: 0.12, alpha: 1)
   private static var banners: [CGFloat: CGImage] = [:]
   private static var tarts: [CGFloat: CGImage] = [:]
@@ -403,6 +410,7 @@ enum PreviewAdBurst {
     if let cached = banners[scale] { return cached }
     let made = image(size, scale: scale) { rect in
       let shape = NSBezierPath(roundedRect: rect.insetBy(dx: 1.5, dy: 1.5), xRadius: 10, yRadius: 10)
+      // color: the fake ad's art
       NSGradient(colors: [NSColor(srgbRed: 1, green: 0.93, blue: 0.2, alpha: 1), NSColor(srgbRed: 1, green: 0.8, blue: 0.1, alpha: 1)])?
         .draw(in: shape, angle: 90)
       red.setStroke()
@@ -419,6 +427,7 @@ enum PreviewAdBurst {
       transform.translateX(by: 18 + 40, yBy: rect.midY)
       transform.rotate(byDegrees: -14)
       transform.concat()
+      // color: the fake ad's own art
       // text-size: intro
       _ = text("🍆", .systemFont(ofSize: 62), .black, at: CGPoint(x: -40, y: -40))
       NSGraphicsContext.restoreGraphicsState()
@@ -427,25 +436,26 @@ enum PreviewAdBurst {
       // text-size: intro
       y += text("MIRACLE ENLARGEMENT", .systemFont(ofSize: 21, weight: .black), red, at: CGPoint(x: x, y: y)) + 3
       // text-size: intro
-      y += text("Doctors HATE this one weird trick", .systemFont(ofSize: 13.5, weight: .semibold), NSColor.black.withAlphaComponent(0.8),
+      y += text("Doctors HATE this one weird trick", .systemFont(ofSize: 13.5, weight: .semibold), NSColor.black.withAlphaComponent(0.8),   // color: the fake ad's art
                 at: CGPoint(x: x, y: y)) + 5
+      // color: the fake ad's own art
       // text-size: intro
       y += text("+3 inches in 7 days!*", .systemFont(ofSize: 16, weight: .heavy), .black, at: CGPoint(x: x, y: y)) + 5
       // text-size: intro
       let claim = NSAttributedString(string: "CLAIM NOW »", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .black),
-                                                                         .foregroundColor: NSColor.white])
+                                                                         .foregroundColor: NSColor.white])  // color: the fake ad's art
       let capsule = CGRect(x: x, y: y, width: claim.size().width + 24, height: 26)
       red.setFill()
       NSBezierPath(roundedRect: capsule, xRadius: 13, yRadius: 13).fill()
       claim.draw(at: CGPoint(x: capsule.minX + 12, y: capsule.midY - claim.size().height / 2))
       // text-size: intro
-      _ = text("*of screen. This ad is fake.", .systemFont(ofSize: 9.5), NSColor.black.withAlphaComponent(0.55),
+      _ = text("*of screen. This ad is fake.", .systemFont(ofSize: 9.5), NSColor.black.withAlphaComponent(0.55),   // color: the fake ad's art
                at: CGPoint(x: capsule.maxX + 10, y: capsule.midY - 6))
       // text-size: intro
       let ad = NSAttributedString(string: "AD", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold),
-                                                            .foregroundColor: NSColor.black.withAlphaComponent(0.5)])
+                                                            .foregroundColor: NSColor.black.withAlphaComponent(0.5)])   // color: the fake ad's art
       let tag = CGRect(x: rect.maxX - 6 - ad.size().width - 8, y: 6, width: ad.size().width + 8, height: ad.size().height + 2)
-      NSColor.white.withAlphaComponent(0.7).setFill()
+      NSColor.white.withAlphaComponent(0.7).setFill()   // color: the fake ad's art
       NSBezierPath(roundedRect: tag, xRadius: 3, yRadius: 3).fill()
       ad.draw(at: CGPoint(x: tag.minX + 4, y: tag.minY + 1))
     }
@@ -457,10 +467,13 @@ enum PreviewAdBurst {
   static func tart(scale: CGFloat) -> CGImage? {
     if let cached = tarts[scale] { return cached }
     let made = image(CGSize(width: 92, height: 92), scale: scale) { rect in
+      // color: the tart's art
       NSColor(srgbRed: 0.78, green: 0.5, blue: 0.24, alpha: 1).setFill()
       NSBezierPath(ovalIn: rect).fill()
+      // color: the tart's art
       NSColor(srgbRed: 0.99, green: 0.84, blue: 0.42, alpha: 1).setFill()
       NSBezierPath(ovalIn: rect.insetBy(dx: 9, dy: 9)).fill()
+      // color: the tart's art
       NSColor(srgbRed: 0.42, green: 0.22, blue: 0.08, alpha: 0.55).setFill()
       for (dx, dy, d) in [(-10.0, -8.0, 16.0), (12, 4, 12), (-2, 14, 10), (9, -14, 8)] {
         NSBezierPath(ovalIn: CGRect(x: rect.midX + dx - d / 2, y: rect.midY + dy - d / 2, width: d, height: d)).fill()
@@ -506,8 +519,9 @@ enum PreviewAdBurst {
     guard let parent = banner.superlayer else { return }
     let center = CGPoint(x: banner.frame.midX, y: banner.frame.midY)
     let edge = CGSize(width: size.width * 1.16 / 2, height: size.height * 1.3 / 2)
+    // color: the fake ad's art (its burst)
     let colors = [NSColor(srgbRed: 1, green: 0.86, blue: 0.15, alpha: 1), red, .white, NSColor(srgbRed: 1, green: 0.75, blue: 0.1, alpha: 1),
-                  NSColor(srgbRed: 0.55, green: 0.3, blue: 0.75, alpha: 1)]
+                  NSColor(srgbRed: 0.55, green: 0.3, blue: 0.75, alpha: 1)]  // color: the fake ad's art
     let spray = Motion.duration(PreviewAdPage.spray)
     // On the layers' clock (Slow motion slows the window's, `DeveloperSpeed`).
     let begin = parent.convertTime(CACurrentMediaTime(), from: nil) + delay
@@ -516,7 +530,7 @@ enum PreviewAdBurst {
     ring.frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
     ring.path = CGPath(ellipseIn: CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5), transform: nil)
     ring.fillColor = nil
-    ring.strokeColor = NSColor.white.withAlphaComponent(0.9).cgColor
+    ring.strokeColor = NSColor.white.withAlphaComponent(0.9).cgColor   // color: the fake ad's art (its burst)
     ring.lineWidth = 3
     ring.opacity = 0
     let ringScale = CABasicAnimation(keyPath: "transform.scale")
@@ -543,7 +557,7 @@ enum PreviewAdBurst {
       drop.bounds = CGRect(x: 0, y: 0, width: d, height: d)
       drop.cornerRadius = d / 2
       drop.backgroundColor = colors[index % colors.count].cgColor
-      drop.borderColor = NSColor.black.withAlphaComponent(0.12).cgColor
+      drop.borderColor = NSColor.black.withAlphaComponent(0.12).cgColor   // color: the fake ad's art (its burst)
       drop.borderWidth = 0.5
       drop.opacity = 0
       let start = CGPoint(x: center.x + cos(angle) * edge.width, y: center.y + sin(angle) * edge.height)

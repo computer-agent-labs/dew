@@ -174,7 +174,7 @@ class ChatFieldBox: NSView {
     let fits = words.first { ceil(($0 as NSString).size(withAttributes: [.font: font]).width) <= fieldRect.width }
     let shown = fits ?? (words.count > 1 ? "" : words.first ?? "")
     if placeholder.stringValue != shown { placeholder.stringValue = shown }
-    placeholder.textColor = .secondaryLabelColor
+    placeholder.textColor = .textTertiary
     let ps = placeholder.intrinsicContentSize
     placeholder.frame = CGRect(x: x - 2, y: fieldRect.minY, width: min(ps.width, fieldRect.width + 4), height: ps.height)
   }

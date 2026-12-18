@@ -287,13 +287,13 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    // The column: a flat Settings card (the primary at 4.5 %, its 8 % edge), r14: its rows (r10) 4 pt in on every side,
+    // The column: a flat Settings card (Background 2, a `line` edge), r14: its rows (r10) 4 pt in on every side,
     // so their corners are concentric with its (design rule R3); 8 pt to the settings.
     let pad = Self.columnInset
     let sideWidth: CGFloat = 162 + pad * 2
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
-    side.layer?.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
-    side.layer?.borderColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    side.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    side.layer?.borderColor = NSColor.line.cgColor(in: appearance)
     var y: CGFloat = pad
     let rowHeight = Self.rowHeight
     let rowWidth = sideWidth - pad * 2
@@ -305,7 +305,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
       d.frame = CGRect(x: pad, y: y, width: rowWidth, height: rowHeight)
       y += rowHeight + 4
       divider.frame = CGRect(x: pad + 10, y: y, width: rowWidth - 20, height: 1)
-      divider.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      divider.backgroundColor = NSColor.line.cgColor(in: appearance)
       y += 1 + 4
     }
     var bottom = bounds.height - pad
@@ -313,7 +313,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
       bottom -= rowHeight + 4
       d.frame = CGRect(x: pad, y: bottom + 4, width: rowWidth, height: rowHeight)
       divider.frame = CGRect(x: pad + 10, y: bottom - 1, width: rowWidth - 20, height: 1)
-      divider.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
     let listHeight = min(450, max(0, bottom - y))
     listScroll.frame = CGRect(x: pad, y: y, width: rowWidth, height: listHeight)
@@ -403,7 +403,7 @@ final class PreferencesListModal: NSView {
     list.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 }
 
@@ -490,7 +490,7 @@ final class SitePreferenceRow: NSView {
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: box.minY + (box.height - 15) / 2)
     }
-    label.textColor = selected ? .labelColor : .secondaryLabelColor
+    label.textColor = selected ? .textPrimary : .textSecondary
     let ls = label.intrinsicContentSize
     let x: CGFloat = 10 + 15 + 10
     label.frame = CGRect(x: x - 2, y: box.minY + (box.height - ls.height) / 2, width: min(ls.width, bounds.width - x - 10 + 4), height: ls.height)
@@ -574,7 +574,7 @@ final class SitePreferenceStoreObserver: SitePreferenceStore {
 
 /// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
 /// Reset; Preferences (the ad blocker's popup, Zoom), Permissions, Compatibility ("User agent"), each under an 11 pt semibold
-/// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
+/// title in text tertiary; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
 /// page tweaks follow, each with its switch, and "Hide something"; with `showsWebsiteData`, Website data's clear for the
 /// page's site (asking first when it's broader than the page's host).
 @MainActor
@@ -725,7 +725,7 @@ final class SitePreferencesView: NSView {
     }
   }
 
-  private func textLabel(_ text: String, size: CGFloat = 13, color: NSColor = .labelColor) -> Label {
+  private func textLabel(_ text: String, size: CGFloat = 13, color: NSColor = .textPrimary) -> Label {
     let label = Label(labelWithString: text)
     DewType.track(label, size)
     label.textColor = color
@@ -741,10 +741,11 @@ final class SitePreferencesView: NSView {
     let button = StandardButton()
     let label = Label(labelWithString: text)
     if let font { label.font = font } else { DewType.track(label, 12) }
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     button.content.addSubview(label)
-    button.color = color.opacity(0.3)
-    button.hoveredColor = color.opacity(0.2)
+    let quiet = color == .textSecondary
+    button.color = quiet ? app.palette.levels.background2Glass : color.tint(.medium)
+    button.hoveredColor = quiet ? app.palette.levels.background3Glass : color.tint(.soft)
     button.action = action
     button.setAccessibilityLabel(text)
     if let id {
@@ -759,7 +760,7 @@ final class SitePreferencesView: NSView {
   private func buildTweaks(library: BrowserLibrary, host: String, tabID: UUID) {
     if editor.isPrivate {
       section("Tweaks")
-      let label = textLabel("Tweaks are off in incognito", color: .secondaryLabelColor)
+      let label = textLabel("Tweaks are off in incognito", color: .textSecondary)
       AccessibilityFixes.setIdentifier("sitePreferences.tweaks.incognito", on: label)
       ViewAnchors.tag(label, "sitePreferences.tweaks.incognito")
       items.append(.text(label))
@@ -776,7 +777,7 @@ final class SitePreferencesView: NSView {
       let name = textLabel(tweak.recipe.name)
       var note: NSTextField?
       if let text = TweaksSettingsText.troubleNote(library, tweak) {
-        let label = textLabel(text, size: 11, color: .secondaryLabelColor)
+        let label = textLabel(text, size: 11, color: .textSecondary)
         AccessibilityFixes.setIdentifier("sitePreferences.tweak.stopped.\(tweak.id.uuidString)", on: label)
         note = label
       }
@@ -796,7 +797,7 @@ final class SitePreferencesView: NSView {
       addSubview(toggle)
       items.append(.tweak(emoji: emoji, name: name, note: note, toggle: toggle, id: id))
     }
-    let allOff = library.tweaksAllOff && !tweaks.isEmpty ? textLabel("All tweaks are off", color: .secondaryLabelColor) : nil
+    let allOff = library.tweaksAllOff && !tweaks.isEmpty ? textLabel("All tweaks are off", color: .textSecondary) : nil
     let (hide, label) = slimButton("Hide something", color: app.palette.accent, id: "sitePreferences.hideSomething") { [weak self, env] in
       self?.dismiss?()
       env.context.startHidePick(tabID)
@@ -813,7 +814,7 @@ final class SitePreferencesView: NSView {
     if confirmingWebsiteDataClear {
       wrapped("Clearing data for \(site) may sign you out of other subdomains and services in this browser profile.")
       let font = DewType.font(13, weight: .medium)
-      let cancel = slimButton("Cancel", color: .secondaryLabelColor, id: "sitePreferences.clearData.cancel", font: font) { [weak self] in
+      let cancel = slimButton("Cancel", color: .textSecondary, id: "sitePreferences.clearData.cancel", font: font) { [weak self] in
         guard let self else { return }
         self.confirmingWebsiteDataClear = false
         self.websiteDataChanged()
@@ -841,7 +842,7 @@ final class SitePreferencesView: NSView {
       if clearedWebsiteData || clearingWebsiteData {
         button.animatesHover = false
         button.scaleAmount = nil
-        button.hoveredColor = app.palette.accent.opacity(0.3)
+        button.hoveredColor = app.palette.accent.tint(.medium)
       }
       items.append(.trailing(nil, button, label))
     }
@@ -852,7 +853,7 @@ final class SitePreferencesView: NSView {
   private func wrapped(_ text: String) {
     let label = WrapLabel(wrappingLabelWithString: text)
     label.font = Settings.subtitleFont
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     addSubview(label)
     items.append(.wrapped(label))
   }
@@ -1026,10 +1027,10 @@ final class SitePreferencesView: NSView {
     for grant in grants {
       let label = WrapLabel(wrappingLabelWithString: SitePreferenceEditor.grantLine(grant))
       label.font = Settings.subtitleFont
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       addSubview(label)
       ViewAnchors.tag(label, "sitePreferences.storageAccessGrant")
-      let (button, buttonLabel) = slimButton("Remove", color: .secondaryLabelColor, id: "sitePreferences.storageAccessGrant.remove") { [editor] in
+      let (button, buttonLabel) = slimButton("Remove", color: .textSecondary, id: "sitePreferences.storageAccessGrant.remove") { [editor] in
         editor.removeStorageAccessGrant(grant)
       }
       button.setAccessibilityLabel("Remove \(URL(string: grant.site)?.host() ?? grant.site)")
@@ -1131,12 +1132,12 @@ final class SitePreferencesView: NSView {
     let rs = CGSize(width: rl.width - 4 + 20, height: rl.height + 4)
     reset.frame = CGRect(x: 14 + inner - rs.width, y: y, width: rs.width, height: rs.height)
     resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
-    resetLabel.textColor = .secondaryLabelColor
-    reset.color = NSColor.secondaryLabelColor.opacity(0.3)
-    reset.hoveredColor = (canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
+    resetLabel.textColor = .textSecondary
+    reset.color = NSColor.background2Glass
+    reset.hoveredColor = canReset ? NSColor.mildDanger.tint(.soft) : NSColor.background3Glass
     reset.alphaValue = canReset ? 1 : 0.5
     reset.isEnabled = canReset
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)
     y += max(ts.height, rs.height, 15)
@@ -1149,7 +1150,7 @@ final class SitePreferencesView: NSView {
     for item in items {
       switch item {
       case let .section(label):
-        label.textColor = NSColor.labelColor.opacity(0.4)
+        label.textColor = NSColor.textTertiary
         let ls = label.intrinsicContentSize
         y += 10 + 10
         label.frame = CGRect(x: 14 - 2, y: y, width: ls.width, height: ls.height)
@@ -1161,7 +1162,7 @@ final class SitePreferencesView: NSView {
         // A picker in a fixed-width slot takes the slot's whole width.
         let slotX = 14 + inner - width
         LazyPopUp.place(control, alignment: CGRect(x: slotX, y: y + (h - ch) / 2, width: width, height: ch))
-        label.textColor = .labelColor
+        label.textColor = .textPrimary
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)
         y += h
@@ -1195,7 +1196,7 @@ final class SitePreferencesView: NSView {
         let bs = CGSize(width: bl.width - 4 + 6 + 20, height: bl.height + 4)
         button.frame = CGRect(x: 14 + inner - bs.width, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
         buttonLabel.frame = CGRect(x: (bs.width - bl.width) / 2, y: 2, width: bl.width, height: bl.height)
-        buttonLabel.textColor = .labelColor
+        buttonLabel.textColor = .textPrimary
         if let label {
           let s = label.intrinsicContentSize
           label.frame = CGRect(x: 14 - 2, y: y + (h - s.height) / 2, width: min(s.width, max(0, button.frame.minX - 14 + 4)), height: s.height)
@@ -1212,7 +1213,7 @@ final class SitePreferencesView: NSView {
         button.frame = CGRect(x: 14 + inner - bs.width, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
         let bl = buttonLabel.intrinsicContentSize
         buttonLabel.frame = CGRect(x: (bs.width - bl.width) / 2, y: 2, width: bl.width, height: bl.height)
-        buttonLabel.textColor = .labelColor
+        buttonLabel.textColor = .textPrimary
         let lw = max(0, inner - bs.width - 8)
         let lh = wrappedHeight(label, width: lw)
         label.frame = CGRect(x: 14 - 2, y: y + (h - lh) / 2, width: lw + 4, height: lh)
@@ -1242,7 +1243,7 @@ final class SitePreferencesView: NSView {
           x -= bs.width
           button.frame = CGRect(x: x, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
           buttonLabel.frame = CGRect(x: (bs.width - bl.width) / 2, y: 2, width: bl.width, height: bl.height)
-          buttonLabel.textColor = .labelColor
+          buttonLabel.textColor = .textPrimary
           x -= 8
         }
         y += h
@@ -1370,16 +1371,16 @@ final class ExtensionMediaPreferencesView: NSView, SiteSettingsEditorView {
     let rs = CGSize(width: rl.width - 4 + 20, height: rl.height + 4)
     reset.frame = CGRect(x: 14 + inner - rs.width, y: y, width: rs.width, height: rs.height)
     resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
-    resetLabel.textColor = .secondaryLabelColor
-    reset.color = NSColor.secondaryLabelColor.opacity(0.3)
-    reset.hoveredColor = (canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
+    resetLabel.textColor = .textSecondary
+    reset.color = NSColor.background2Glass
+    reset.hoveredColor = canReset ? NSColor.mildDanger.tint(.soft) : NSColor.background3Glass
     reset.alphaValue = canReset ? 1 : 0.5
     reset.isEnabled = canReset
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)
     y += max(ts.height, rs.height, 15)
-    section.textColor = NSColor.labelColor.opacity(0.4)
+    section.textColor = NSColor.textTertiary
     let ss = section.intrinsicContentSize
     y += 10 + 10
     section.frame = CGRect(x: 14 - 2, y: y, width: ss.width, height: ss.height)
@@ -1390,7 +1391,7 @@ final class ExtensionMediaPreferencesView: NSView, SiteSettingsEditorView {
       let h = max(26, ch)
       let slotX = 14 + inner - 120
       LazyPopUp.place(row.popup, alignment: CGRect(x: slotX, y: y + (h - ch) / 2, width: 120, height: ch))
-      row.label.textColor = .labelColor
+      row.label.textColor = .textPrimary
       let ls = row.label.intrinsicContentSize
       row.label.frame = CGRect(x: 14 - 2, y: y + (h - ls.height) / 2, width: min(ls.width, max(0, slotX - 10 - 14 + 4)), height: ls.height)
       y += h
@@ -1399,7 +1400,7 @@ final class ExtensionMediaPreferencesView: NSView, SiteSettingsEditorView {
 }
 
 /// The site menu's suggestion (`SiteSuggestionCard` and `Suggestions`, in AppKit): the one Dew offers for this site, on
-/// top, worked out as the menu opens; nothing when there's none. 10 pt in, primary at 5 % behind it (r8): its symbol
+/// top, worked out as the menu opens; nothing when there's none. 10 pt in, Background 2 behind it (r8): its symbol
 /// (accent, 16 pt wide) 8 pt before its title
 /// (13 pt, wrapping) over its detail (11 pt, secondary); 8 pt under them and 24 pt in, its button (the accent, slim) and Not
 /// now (secondary, slim) on one row when they fit, else one above the other (the button cut in its middle); 8 pt under, Never
@@ -1443,23 +1444,23 @@ final class SiteSuggestionCard: NSView {
     title.font = Settings.titleFont
     title.stringValue = suggestion.title
     detail.font = Settings.subtitleFont
-    detail.textColor = NSColor.labelColor.opacity(0.62)
+    detail.textColor = NSColor.textTertiary
     detail.stringValue = suggestion.detail ?? ""
     detail.isHidden = suggestion.detail == nil
     for label in [title, detail] { label.isSelectable = false; addSubview(label) }
     for (button, label, text) in [(take, takeLabel, suggestion.actionTitle), (notNow, notNowLabel, "Not now")] {
       label.stringValue = text
       DewType.track(label, 12)
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       label.lineBreakMode = .byTruncatingMiddle
       button.content.addSubview(label)
       button.setAccessibilityLabel(text)
       addSubview(button)
     }
-    take.color = accent.opacity(0.3)
-    take.hoveredColor = accent.opacity(0.2)
-    notNow.color = NSColor.secondaryLabelColor.opacity(0.3)
-    notNow.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+    take.color = accent.tint(.medium)
+    take.hoveredColor = accent.tint(.soft)
+    notNow.color = NSColor.background2Glass
+    notNow.hoveredColor = NSColor.background3Glass
     take.action = { [weak self] in
       guard let self, let suggestion = self.suggestion else { return }
       self.suggestions.take(suggestion)
@@ -1472,7 +1473,7 @@ final class SiteSuggestionCard: NSView {
     }
     never.isBordered = false
     never.attributedTitle = NSAttributedString(string: "Never suggest this", attributes: [
-      .font: DewType.font(10), .foregroundColor: NSColor.linkColor,
+      .font: DewType.font(10), .foregroundColor: accent,
     ])
     let target = LinkRulesView.Target { [weak self] in
       guard let self, let suggestion = self.suggestion else { return }
@@ -1546,7 +1547,7 @@ final class SiteSuggestionCard: NSView {
     let scale = window?.backingScaleFactor ?? 2
     fill.frame = bounds
     fill.path = Shapes.continuous(bounds, radius: 8)
-    fill.fillColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    fill.fillColor = NSColor.background2Glass.cgColor(in: appearance)
     guard let suggestion else { return }
     if let drawn = SymbolImages.image(suggestion.icon, pointSize: 13, color: accent, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)

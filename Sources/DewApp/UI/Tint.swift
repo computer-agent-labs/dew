@@ -7,7 +7,7 @@ enum Tint {
   static func draw(_ image: NSImage, in rect: NSRect, color: NSColor) {
     let c = color.usingColorSpace(.extendedSRGB) ?? color
     image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: c.alphaComponent)
-    c.withAlphaComponent(1).set()
+    c.withAlphaComponent(1).set()  // color: the caller's color, its alpha as the image's fraction
     rect.fill(using: .sourceAtop)
   }
 

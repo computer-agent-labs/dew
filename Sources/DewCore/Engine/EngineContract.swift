@@ -27,6 +27,7 @@ public struct BrowserID: Hashable, Sendable, CustomStringConvertible {
 public struct RGBA: Hashable, Sendable, Codable {
   public var r: Double, g: Double, b: Double, a: Double
   public init(r: Double, g: Double, b: Double, a: Double = 1) { self.r = r; self.g = g; self.b = b; self.a = a }
+  // color: an engine- or page-facing value, as it came
   public var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
 }
 

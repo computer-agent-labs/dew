@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// The hovered link's address over the page's bottom-left corner (Settings › Pages & Links › "Show a link's address on
-/// hover"). The words are `LinkPreview.segments` (shared): 12 pt, the site's origin medium at
-/// 70 %, the rest secondary; the directory shrinks from its middle and the query from its end, the query first (layout
+/// hover"). The words are `LinkPreview.segments` (shared): 12 pt Text secondary, the site's origin medium, the rest
+/// regular; the directory shrinks from its middle and the query from its end, the query first (layout
 /// priorities −2, then −1; each keeps 20 pt when longer than 4 letters). The site's icon (14 pt tall) 5 pt before them
 /// once loaded, not on a private page (Google's favicon service would get the link's site); ⌘ / ⇧ name where it opens.
 /// The pill is 8 pt in on the panel glass (r6) with the floating glass panel's shadow, 6 pt from the page's edges, at
@@ -106,9 +106,9 @@ final class PageLinkPreview: NSView {
         label.stringValue = segment.text
         DewType.track(label, 12, weight: segment.style == .secondary ? .regular : .medium)
         switch segment.style {
-        case .secondary: label.textColor = NSColor.secondaryLabelColor
-        case .emphasis: label.textColor = NSColor.labelColor.opacity(0.7)
-        case .strong: label.textColor = NSColor.labelColor
+        case .secondary: label.textColor = NSColor.textSecondary
+        case .emphasis: label.textColor = NSColor.textSecondary
+        case .strong: label.textColor = NSColor.textPrimary
         }
         label.lineBreakMode = segment.truncation == .middle ? .byTruncatingMiddle : .byTruncatingTail
       }

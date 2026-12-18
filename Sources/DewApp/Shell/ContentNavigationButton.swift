@@ -102,7 +102,7 @@ final class ContentNavigationButton: NSView {
     let s = label.intrinsicContentSize
     let iconWidth: CGFloat = icon == nil ? 0 : 20 + 4
     let height = max(ceil(s.height), icon == nil ? 0 : 15)
-    let keysRoom = drawnKeys(color: .labelColor).map { 2 * (Self.keysGap + ceil($0.layout.width)) } ?? 0
+    let keysRoom = drawnKeys(color: .textPrimary).map { 2 * (Self.keysGap + ceil($0.layout.width)) } ?? 0
     return NSSize(width: iconWidth + ceil(s.width - 4) + padding * 2 + keysRoom, height: height + padding * 2)
   }
 
@@ -123,12 +123,16 @@ final class ContentNavigationButton: NSView {
     switch style {
     case .main: return (palette.accent.highlighted(hover), palette.background)
     case .mainAlt: return (palette.accentAlt.highlighted(hover), palette.background)
+    // The quiet key's colors (`ActionColors`): Background 2, 3 hovered, see-through, its words Text secondary (design
+    // rule C16).
     case .cancel:
-      return (inModal ? palette.background.highlighted(.low).highlighted(hover) : palette.background, .secondaryLabelColor)
-    case .cancelOn(let color): return (color.highlighted(.low).highlighted(hover), .secondaryLabelColor)
+      let levels = ThemeLevels.of(palette.background)
+      return (inModal ? (hovering ? levels.background3Glass : levels.background2Glass) : palette.background, levels.textSecondary)
+    case .cancelOn(let color):
+      let levels = ThemeLevels.of(color)
+      return (hovering ? levels.background3Glass : levels.background2Glass, levels.textSecondary)
     case .plainFilled(let color):
-      let fill = color == .secondaryLabelColor ? color.withAlphaComponent(hovering ? 0.5 : 0.3) : color.highlighted(hover)
-      return (fill, palette.background)
+      return (color.highlighted(hover), palette.background)
     }
   }
 
@@ -162,11 +166,11 @@ final class ContentNavigationButton: NSView {
   private func layoutKeys(color: NSColor) {
     for layer in keyLayers { layer.removeFromSuperlayer() }
     keyLayers = []
-    let ink = color.withAlphaComponent(color.alphaComponent * (hovering ? 1 : 0.5))
-    guard let host = layer, let drawn = drawnKeys(color: ink) else { return }
+    guard let host = layer, let drawn = drawnKeys(color: color) else { return }
     let scale = window?.backingScaleFactor ?? 2
     Keycap.place([drawn], in: &keyLayers, parent: host, x: bounds.width - padding - drawn.layout.width, midY: bounds.height / 2,
                  scale: scale)
+    for key in keyLayers { key.opacity = hovering ? 1 : 0.5 }
   }
 
   override func updateTrackingAreas() {

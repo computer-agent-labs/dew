@@ -81,7 +81,7 @@ final class CheatSheet: NSView {
     searchBox.layer?.cornerCurve = .continuous
     searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
       .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-    searchIcon.contentTintColor = .labelColor
+    searchIcon.contentTintColor = .textPrimary
     search.placeholderString = "Search Commands"
     search.isBordered = false
     search.drawsBackground = false
@@ -101,6 +101,7 @@ final class CheatSheet: NSView {
     // (Top-down, as the reports sheet's edges: `ReportSheet.SentScroll`.)
     topEdge.startPoint = CGPoint(x: 0.5, y: 0)
     topEdge.endPoint = CGPoint(x: 0.5, y: 1)
+    // color: a mask
     topEdge.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.cgColor]
     for view in [expert, expertLabel, split, splitLabel, searchBox, scroll] as [NSView] { addSubview(view) }
     observation = StateObservation(value: { [weak self] () -> Reads in
@@ -213,6 +214,7 @@ final class CheatSheet: NSView {
       }
       if fade != shownFade {
         shownFade = fade
+        // color: a mask
         topEdge.colors = [NSColor.black.withAlphaComponent(1 - fade / Self.softEdgeHeight).cgColor, NSColor.black.cgColor]
       }
       if layer.mask !== topEdge { layer.mask = topEdge }
@@ -281,9 +283,9 @@ final class CheatSheet: NSView {
       label.frame = CGRect(x: x + t.width + 10, y: y, width: min(l.width, max(0, half - t.width - 10)), height: l.height)
     }
     y += max(expert.intrinsicContentSize.height, expertLabel.intrinsicContentSize.height) + 10
-    // The search field: on the panel color's highlight, 5 pt in (8 at its leading edge, 8 above and below), the glass
+    // The search field: on Background 2 (design rule C16), 5 pt in (8 at its leading edge, 8 above and below), the glass
     // 8 pt before the text.
-    searchBox.layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
+    searchBox.layer?.backgroundColor = colors.levels.background2.cgColor(in: appearance)
     let fieldHeight = ceil(search.intrinsicContentSize.height)
     let iconSize = searchIcon.image?.size ?? CGSize(width: 15, height: 15)
     let contentHeight = max(fieldHeight, iconSize.height)
@@ -379,7 +381,7 @@ final class CheatSheet: NSView {
       for (title, entries) in rows where !entries.isEmpty {
         let header = Label(labelWithString: title)
         DewType.track(header, 13, weight: .medium)
-        header.textColor = .labelColor
+        header.textColor = .textPrimary
         // A section's title is a heading named by its words (`AXHeading desc="Key Actions"`), not a plain text.
         header.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
         header.setAccessibilityLabel(title)
@@ -394,7 +396,7 @@ final class CheatSheet: NSView {
         for (name, keys) in entries {
           let label = Label(labelWithString: name)
           DewType.track(label, 13)
-          label.textColor = .secondaryLabelColor
+          label.textColor = .textSecondary
           let ls = label.intrinsicContentSize
           gap()
           label.frame = CGRect(x: 0, y: y, width: ls.width, height: ls.height)
@@ -412,7 +414,7 @@ final class CheatSheet: NSView {
             drawn = Array(drawn.prefix(1))
             let text = Label(labelWithString: " + key")
             DewType.track(text, 13)
-            text.textColor = .secondaryLabelColor
+            text.textColor = .textSecondary
             plusKey = text
           }
           let plusWidth = plusKey.map { $0.intrinsicContentSize.width - 4 } ?? 0
@@ -422,7 +424,7 @@ final class CheatSheet: NSView {
           label.frame.origin.y = y + (rowHeight - ls.height) / 2
           let cx = width - max(keycapWidth, capsWidth)
           let line = StillLayer()
-          line.backgroundColor = NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance)
+          line.backgroundColor = NSColor.line.cgColor(in: appearance)
           line.cornerRadius = 1
           // On a whole pixel: at a half point the 1 pt rule blurred over two pixel rows at half the ink (checked
           // 27 Nov: 242 against the reference capture's 235 on white, and no line to see at 1x).

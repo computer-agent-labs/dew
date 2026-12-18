@@ -67,14 +67,14 @@ extension OnboardingSystem {
     case .look, .basics, .ai, .plan, .passwords, .agents, .sync, .defaultBrowser, .joinSync, .welcome:
       break
     }
-    if model.page != .importData, colorScheme == .magic { spec.frameTint = previewMagicTint.opacity(0.15) }
+    if model.page != .importData, colorScheme == .magic { spec.frameTint = previewMagicTint.tint(.soft) }
     if model.page != .importData, colorScheme == .custom {
       let theme = customTheme
       spec.customTheme = theme
       // The lit workspace in the theme's accent (none when its main color is near gray: the example's rose stays).
       if let light = theme.accent(dark: false), let dark = theme.accent(dark: true) {
-        spec.accent = SetupPreviewColor(red: light.r, green: light.g, blue: light.b, opacity: light.a).opacity(0.45)
-        spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).opacity(0.45)
+        spec.accent = SetupPreviewColor(red: light.r, green: light.g, blue: light.b, opacity: light.a).tint(.strong)
+        spec.accentDark = SetupPreviewColor(red: dark.r, green: dark.g, blue: dark.b, opacity: dark.a).tint(.strong)
       }
     }
     // macOS's prompt, until Dew is the default (then there's nothing to confirm). While the real one is up, not the
@@ -658,7 +658,7 @@ private final class ImportPickColumn: SetupPageColumn {
     let sources = system.sources
     if sources.isEmpty {
       return TextRow("Nothing to bring from other browsers.",
-                         font: DewType.font(12.5), color: .secondaryLabelColor)
+                         font: DewType.font(12.5), color: .textSecondary)
     }
     if system.showsAllSources || sources.count <= Self.shownBeforeMore + 1 {
       return SetupSourceList(rows: sources.map { row($0) as ListRow })
@@ -702,7 +702,7 @@ private final class ImportPickColumn: SetupPageColumn {
     // The first three, in the caption's order.
     let content = SetupChoiceRow(title: "More browsers", detail: names,
                                      leading: SetupIconCluster(images: rest.prefix(3).map { icon($0.browser) }),
-                                     trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
+                                     trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary,
                                                                frameWidth: 18))
     let button = SetupHostButton(press: .signIn, child: content) { [weak system] in
       guard let system else { return }
@@ -835,7 +835,7 @@ private final class ImportProfilesColumn: SetupPageColumn, SetupKeyboardScope {
 
 /// Pick your profiles' list in its well (r12, clipped), 3 pt in above and below: the 44 pt rows; more than five scroll in a
 /// five-row window (no system scroller, a bounce only past the ends), settling on a row's top once a scroll ends
-/// (`.scrollTargetBehavior(.viewAligned)`), with a 3 pt capsule (primary at 22 %) 4 pt in from the right and the track's
+/// (`.scrollTargetBehavior(.viewAligned)`), with a 3 pt capsule (a strong line) 4 pt in from the right and the track's
 /// ends, as long as the share shown and as far down as the list is scrolled.
 @MainActor
 private final class SetupImportProfiles: SetupBox {
@@ -918,17 +918,17 @@ private final class SetupImportProfiles: SetupBox {
     thumb.frame = CGRect(x: bounds.width - 4 - 3, y: 3 + 4 + (track - length) * progress, width: 3, height: length)
     thumbShape.frame = thumb.bounds
     thumbShape.cornerRadius = 1.5
-    thumbShape.backgroundColor = NSColor.labelColor.opacity(0.22).cgColor(in: effectiveAppearance)
+    thumbShape.backgroundColor = NSColor.lineStrong.cgColor(in: effectiveAppearance)
   }
 }
 
 /// One profile (`ImportProfilesColumn.profileRow`): its person symbol (16 pt medium gray, 18 wide), 9 pt, its name (13 pt
 /// semibold, one line, cut in the middle), then the tick in a 14 pt box 2 pt in; 10 pt in either side, 44 pt high, a
-/// hairline under it (primary at 6 %, 37 pt in) unless it's the last. Dimmed to 55 % while it's off. A `.dewPlain` button.
+/// hairline under it (a line, 37 pt in) unless it's the last. Dimmed to 55 % while it's off. A `.dewPlain` button.
 @MainActor
 fileprivate final class SetupImportProfileItem: SetupButton {
   private let line = SetupBox()
-  private let symbol = SetupSymbol("person.crop.circle", pointSize: 16, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
+  private let symbol = SetupSymbol("person.crop.circle", pointSize: 16, weight: .medium, color: .textSecondary, frameWidth: 18)
   private let nameLabel: NSTextField
   private let checkbox: SetupCheckbox
   private let divider = SetupLayers.quiet(StillLayer())
@@ -977,7 +977,7 @@ fileprivate final class SetupImportProfileItem: SetupButton {
     SetupText.place(nameLabel, x: x, y: (h - ns.height) / 2, width: min(ns.width, room))
     divider.isHidden = last
     divider.frame = CGRect(x: 37, y: h - 0.5, width: max(0, bounds.width - 37), height: 0.5)
-    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1326,7 +1326,7 @@ fileprivate final class SetupImportItem: SetupButton {
     if state.badge {
       leading = SetupRowBadge(symbol: state.symbol, done: state.done)
     } else {
-      leading = SetupSymbol(SetupImportItem.outline(state.symbol), pointSize: 14, weight: .medium, color: .secondaryLabelColor, frameWidth: 18)
+      leading = SetupSymbol(SetupImportItem.outline(state.symbol), pointSize: 14, weight: .medium, color: .textSecondary, frameWidth: 18)
     }
     if state.done {
       titleLabel = SetupText.line(state.landsAs ?? state.title, size: 12.5, weight: .semibold)
@@ -1334,14 +1334,14 @@ fileprivate final class SetupImportItem: SetupButton {
       landsLabel = nil
     } else {
       titleLabel = SetupText.line(state.title, size: 12.5, weight: .semibold)
-      arrow = state.landsAs.map { _ in SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .tertiaryLabelColor) }
-      landsLabel = state.landsAs.map { SetupText.line($0, size: 12.5, color: .secondaryLabelColor) }
+      arrow = state.landsAs.map { _ in SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .textTertiary) }
+      landsLabel = state.landsAs.map { SetupText.line($0, size: 12.5, color: .textSecondary) }
     }
     trailingLabel = state.trailingText.map {
-      SetupText.line($0, size: 11.5, design: state.trailingMono ? .monospacedDigit : .default, color: .secondaryLabelColor)
+      SetupText.line($0, size: 11.5, design: state.trailingMono ? .monospacedDigit : .default, color: .textSecondary)
     }
     switch state.control {
-    case .check?: control = SetupSymbol("checkmark.circle.fill", pointSize: 15, color: .systemGreen)
+    case .check?: control = SetupSymbol("checkmark.circle.fill", pointSize: 15, color: .successMark)
     case .spinner?:
       let spinner = NSProgressIndicator()
       spinner.style = .spinning
@@ -1412,7 +1412,7 @@ fileprivate final class SetupImportItem: SetupButton {
     }
     divider.isHidden = last
     divider.frame = CGRect(x: 37, y: h - 0.5, width: max(0, bounds.width - 37), height: 0.5)
-    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1464,7 +1464,7 @@ private final class PickAppsColumn: SetupPageColumn {
 private final class SetupAppsGrid: SetupBox {
   private var tiles: [SetupAppTile] = []
   private let countBox = SetupDecor()
-  private let countLabel = SetupText.line("", size: 12, color: .secondaryLabelColor)
+  private let countLabel = SetupText.line("", size: 12, color: .textSecondary)
 
   init(system: OnboardingSystem) {
     super.init(frame: .zero)
@@ -1506,7 +1506,7 @@ private final class SetupAppsGrid: SetupBox {
     }
     let ch = SetupText.size(countLabel).height
     countBox.frame = CGRect(x: 0, y: gridHeight + 16, width: bounds.width, height: ch)
-    countLabel.textColor = .secondaryLabelColor
+    countLabel.textColor = .textSecondary
     SetupText.place(countLabel, x: 0, y: 0, width: min(bounds.width, SetupText.size(countLabel).width))
   }
 }
@@ -1609,10 +1609,10 @@ private final class SetupPickCopy: NSView {
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
-    card.backgroundColor = SetupSelectableCard.plainFill(dark: dark).cgColor
-    card.borderColor = SetupSelectableCard.hairline(dark: dark).cgColor
-    chipFill.backgroundColor = PreviewFavoriteEmboss.fill(dark: dark).cgColor
+    layer.shadowColor = NSColor.black.cgColor
+    card.backgroundColor = SetupSelectableCard.plainFill.cgColor(in: appearance)
+    card.borderColor = SetupSelectableCard.hairline.cgColor(in: appearance)
+    chipFill.backgroundColor = PreviewFavoriteEmboss.fill.cgColor(in: appearance)
     iconPicture.contents = NSImage(named: "signin-fav-\(choice.icon)")?
       .layerContents(forContentsScale: (window?.backingScaleFactor ?? 2) * max(1, s) * 1.5)
     CATransaction.commit()
@@ -1651,11 +1651,12 @@ private final class SetupPickCopy: NSView {
     move(iconBox, CGRect(x: center.x - icon / 2, y: center.y - icon / 2, width: icon, height: icon))
     // text-size: a favicon's corner as a share of its side (a ratio, not a size).
     LayerMotion.set(iconBox, "cornerRadius", to: Metrics.faviconCornerRadius * icon / Metrics.faviconSize, animation: animation)
+    // color: a light plate under a favicon's own colors
     LayerMotion.replace(iconBox, "backgroundColor", to: (plated ? NSColor.white : NSColor.clear).cgColor, animation: animation)
     let inner = plated ? icon * PreviewFavicon.plateInset : icon
     move(iconPicture, CGRect(x: (icon - inner) / 2, y: (icon - inner) / 2, width: inner, height: inner))
     // The name under the plate, gone in the place.
-    nameLabel.textColor = .labelColor
+    nameLabel.textColor = .textPrimary
     // The text's box 2 pt wider each side than its words, as `SetupText.place` puts it (no room: cut short).
     let nameFrame = CGRect(x: (size.width - ns.width) / 2 - 2, y: center.y + (filled ? icon / 2 : 14) + 5, width: ns.width + 4, height: ns.height)
     LayerMotion.set(nameLabel, frame: nameFrame, animation: animation)
@@ -1716,7 +1717,7 @@ private final class SetupAppTile: SetupButton {
   /// The logo's white 28 pt plate (r7.5), black 12 % shadow r1.5 1 down, added to `parent` (its shadow's offset set once
   /// it's in the view tree, `Shadow`).
   static func addPlate(_ plate: CALayer, to parent: CALayer) {
-    plate.backgroundColor = NSColor.white.cgColor
+    plate.backgroundColor = NSColor.white.cgColor  // color: the logo's white plate, the brand's own
     plate.cornerRadius = 7.5
     plate.cornerCurve = .continuous
     plate.shadowColor = NSColor.black.cgColor
@@ -1781,7 +1782,7 @@ private final class SetupAppTile: SetupButton {
     plate.frame = square
     plate.shadowPath = Shapes.continuous(CGRect(origin: .zero, size: square.size), radius: 7.5)
     favicon.frame = square
-    nameLabel.textColor = NSColor.labelColor.opacity(on ? 1 : 0.85)
+    nameLabel.textColor = .textPrimary
     let w = min(ns.width, bounds.width)
     SetupText.place(nameLabel, x: (bounds.width - w) / 2, y: square.maxY + 5, width: w)
     // Clear of the icon: 14 pt, 5 pt in.
@@ -1893,7 +1894,7 @@ private final class SetupLookTile: SetupButton {
     self.look = look
     thumbnail = SetupLookThumbnail(app: app, look: look, spec: spec, magicTint: magicTint)
     titleLabel = SetupText.line(look.title, size: 13.5, weight: .semibold)
-    detailLabel = SetupText.line(detail, size: 11, color: .secondaryLabelColor)
+    detailLabel = SetupText.line(detail, size: 11, color: .textSecondary)
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(thumbnail)
@@ -1926,8 +1927,8 @@ private final class SetupLookTile: SetupButton {
     let inner = bounds.insetBy(dx: 10, dy: 10)
     let ts = thumbnail.intrinsicContentSize
     thumbnail.frame = CGRect(x: inner.minX, y: inner.minY, width: ts.width, height: ts.height)
-    titleLabel.textColor = .labelColor
-    detailLabel.textColor = .secondaryLabelColor
+    titleLabel.textColor = .textPrimary
+    detailLabel.textColor = .textSecondary
     let ds = SetupText.size(detailLabel)
     SetupText.place(detailLabel, x: inner.minX, y: inner.maxY - ds.height, width: min(ds.width, inner.width))
     let tsz = SetupText.size(titleLabel)
@@ -2018,8 +2019,8 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
     self.tick = tick
     if !already, let name {
       current = (SetupAppIcon(image: SetupIconCache.image(at: url), size: 80),
-                 SetupText.line(name, size: 13.5, color: .secondaryLabelColor), SetupDecor())
-      arrow = SetupSymbol("arrow.right", pointSize: 19, weight: .semibold, color: .secondaryLabelColor)
+                 SetupText.line(name, size: 13.5, color: .textSecondary), SetupDecor())
+      arrow = SetupSymbol("arrow.right", pointSize: 19, weight: .semibold, color: .textSecondary)
     } else {
       current = nil
       arrow = nil
@@ -2082,7 +2083,7 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
     if let current {
       current.tag.frame = CGRect(x: x, y: midY - colH / 2, width: currentW, height: colH)
       current.icon.frame = CGRect(x: (currentW - 80) / 2, y: 0, width: 80, height: 80)
-      current.name.textColor = .secondaryLabelColor
+      current.name.textColor = .textSecondary
       let ns = SetupText.size(current.name)
       SetupText.place(current.name, x: (currentW - min(ns.width, currentW)) / 2, y: 88, width: min(ns.width, currentW))
       x += currentW + 22
@@ -2093,12 +2094,12 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
       }
     }
     dew.frame = CGRect(x: x + (dewW - 80) / 2, y: midY - colH / 2, width: 80, height: 80)
-    dewName.textColor = .labelColor
+    dewName.textColor = .textPrimary
     let ds = SetupText.size(dewName)
     SetupText.place(dewName, x: x + (dewW - ds.width) / 2, y: dew.frame.maxY + 8, width: ds.width)
     if let check {
       // The green check at the icon's bottom right, 4 pt out.
-      let config = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [.white, .systemGreen]))
+      let config = NSImage.SymbolConfiguration(pointSize: 22, weight: .regular).applying(NSImage.SymbolConfiguration(paletteColors: [.onSuccess, .success]))
       if let symbol = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
         // Two colors (a palette), so drawn here at its own size; shown 1:1 on whole pixels (`Raster.size`, `Pixel.origin`).
         check.contents = Raster.draw(size: symbol.size, scale: scale, appearance: effectiveAppearance) {
@@ -2126,7 +2127,7 @@ private final class WelcomeColumn: SetupBox, SetupLeavable {
   private let system: OnboardingSystem
   private let logo = SignInLogo()
   private let titleView: SetupWelcomeTitle
-  private let subtitle = SetupText.wrapping("Welcome home.", size: 13.5, color: .secondaryLabelColor)
+  private let subtitle = SetupText.wrapping("Welcome home.", size: 13.5, color: .textSecondary)
   private let keepInDock: SetupKeepInDock
   private let setUpWithDew: SetupDewAgentTick
   private let primary: SetupPrimaryButton
@@ -2193,7 +2194,7 @@ private final class WelcomeColumn: SetupBox, SetupLeavable {
     let ls = logo.fittingSize
     logo.frame = CGRect(x: x, y: top + 37, width: ls.width, height: ls.height)
     let titleH = titleView.height(width: w)
-    subtitle.textColor = .secondaryLabelColor
+    subtitle.textColor = .textSecondary
     let subH = SetupText.height(subtitle, width: w)
     let dockH: CGFloat = keepInDock.isHidden ? 0 : keepInDock.intrinsicContentSize.height + 20
     let dewAgentH: CGFloat = setUpWithDew.isHidden ? 0 : setUpWithDew.height(width: w) + 20
@@ -2270,7 +2271,7 @@ private final class SetupWelcomeTitle: SetupDecor {
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakMode = .byTruncatingTail
     label.attributedStringValue = NSAttributedString(string: lines.joined(separator: "\n"),
-                                                     attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor])
+                                                     attributes: [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.textPrimary])
     setAccessibilityLabel(lines.joined(separator: " "))
   }
 
@@ -2282,7 +2283,7 @@ private final class SetupWelcomeTitle: SetupDecor {
   override func layout() {
     super.layout()
     apply(width: bounds.width)
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     let s = label.intrinsicContentSize
     let textW = min(bounds.width, max(0, s.width - 4))
     label.frame = CGRect(x: -2, y: 40, width: textW + 4, height: s.height)
@@ -2308,7 +2309,7 @@ private final class SetupWelcomeTitle: SetupDecor {
 private final class SetupDewAgentTick: SetupButton {
   private let checkbox: SetupCheckbox
   private let title = SetupText.line("Set Up with Dew", size: 13)
-  private let detail = SetupText.wrapping("Sets up Dew from your import", size: 12, color: .secondaryLabelColor)
+  private let detail = SetupText.wrapping("Sets up Dew from your import", size: 12, color: .textSecondary)
 
   init(on: Bool, action: @escaping () -> Void) {
     checkbox = SetupCheckbox(on: on, size: 18)
@@ -2347,8 +2348,8 @@ private final class SetupDewAgentTick: SetupButton {
   override func layout() {
     super.layout()
     checkbox.frame = CGRect(x: 0, y: 0, width: 18, height: 18)
-    title.textColor = .labelColor
-    detail.textColor = .secondaryLabelColor
+    title.textColor = .textPrimary
+    detail.textColor = .textSecondary
     let room = max(0, bounds.width - 27)
     let ts = SetupText.size(title)
     SetupText.place(title, x: 27, y: 0, width: min(room, ts.width))
@@ -2381,7 +2382,7 @@ private final class SetupKeepInDock: SetupButton {
   override func layout() {
     super.layout()
     checkbox.frame = CGRect(x: 0, y: (bounds.height - 18) / 2, width: 18, height: 18)
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     let s = SetupText.size(label)
     SetupText.place(label, x: 27, y: (bounds.height - s.height) / 2, width: s.width)
   }
@@ -2393,7 +2394,7 @@ private final class TransferPicture: SetupSkyPicture {
   private let source = NSImageView()
   private let destination = SetupFaviconView(.dew, size: 84)
   private let sender: NSTextField
-  private let receiver = SetupText.line("Dew", size: 12.5, weight: .medium, color: .labelColor)
+  private let receiver = SetupText.line("Dew", size: 12.5, weight: .medium, color: .textPrimary)
   private let trail = SetupDecor()
   private let dots = (0..<SetupSyncPicture.dotsPerLane).map { _ in SetupLayers.quiet(CALayer()) }
   private let outcome: SetupSymbol
@@ -2402,9 +2403,9 @@ private final class TransferPicture: SetupSkyPicture {
 
   init(app: AppState, system: OnboardingSystem, finished: Bool, issue: Bool) {
     self.finished = finished
-    sender = SetupText.line(system.selectedSourceName, size: 12.5, weight: .medium, color: .labelColor)
+    sender = SetupText.line(system.selectedSourceName, size: 12.5, weight: .medium, color: .textPrimary)
     outcome = SetupSymbol(issue ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
-                          pointSize: 30, weight: .medium, color: issue ? .accentMain : .systemGreen)
+                          pointSize: 30, weight: .medium, color: issue ? .accentMain : .successMark)
     super.init(app: app)
     holder.addSubview(trail)
     for dot in dots {

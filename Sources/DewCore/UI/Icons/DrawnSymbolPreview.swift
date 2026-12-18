@@ -8,10 +8,11 @@ public enum DrawnSymbolPreview {
   /// Beside it at real size when the place gives none: the top bar's own glyphs.
   public static let defaultNeighbors = ["circle.circle", "arrow.down.circle", "rectangle.split.2x1", "magnifyingglass"]
 
-  static let paper = CGColor(srgbRed: 1, green: 252 / 255, blue: 250 / 255, alpha: 1)
-  static let night = CGColor(srgbRed: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255, alpha: 1)
-  static let lightInk = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.85)
-  static let darkInk = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85)
+  /// Light's and Dark's Background 1 and primary words, fixed (the picture is drawn outside any appearance).
+  static let paper = ThemeLevels.fixed.light.base.nsColor.cgColor
+  static let night = ThemeLevels.fixed.dark.base.nsColor.cgColor
+  static let lightInk = ThemeLevels.fixed.light.texts[0].nsColor
+  static let darkInk = ThemeLevels.fixed.dark.texts[0].nsColor
 
   /// What the drawer sees (PNG, 760 × 380 px): left, the drawing large on the 120-unit grid with the guide circle (100)
   /// and square (90); right, at 16 points (2x) beside `neighbors`, then at 32 points beside the first two of them.
@@ -24,19 +25,19 @@ public enum DrawnSymbolPreview {
     ctx.saveGState()
     ctx.translateBy(x: 10, y: 370)
     ctx.scaleBy(x: 3, y: -3)
-    ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.06))
+    ctx.setStrokeColor(CGColor(gray: 0, alpha: 0.06))  // color: the drawer's picture, its grid's own pixels
     ctx.setLineWidth(1 / 3)
     for i in stride(from: 0, through: 120, by: 10) {
       ctx.move(to: CGPoint(x: CGFloat(i), y: 0)); ctx.addLine(to: CGPoint(x: CGFloat(i), y: 120))
       ctx.move(to: CGPoint(x: 0, y: CGFloat(i))); ctx.addLine(to: CGPoint(x: 120, y: CGFloat(i)))
     }
     ctx.strokePath()
-    ctx.setStrokeColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 1, alpha: 0.35))
+    ctx.setStrokeColor(CGColor(srgbRed: 0.2, green: 0.5, blue: 1, alpha: 0.35)) // color: a debug overlay (the grid's guides)
     ctx.setLineWidth(2 / 3)
     ctx.stroke(CGRect(x: 15, y: 15, width: 90, height: 90))
     ctx.strokeEllipse(in: CGRect(x: 10, y: 10, width: 100, height: 100))
     ctx.addPath(outline)
-    ctx.setFillColor(CGColor(gray: 0, alpha: 0.85))
+    ctx.setFillColor(lightInk.cgColor)
     ctx.fillPath()
     ctx.restoreGState()
     // Real sizes, 2 px a point: 16 pt along y 130 (points), 32 pt along y 60.

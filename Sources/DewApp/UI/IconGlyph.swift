@@ -87,17 +87,17 @@ enum IconGlyph {
                         height: ((k * estimate.height * scale) - 0.0001).rounded(.up) / scale)
       return natural(NSImage(size: size), box: box, tint: nil, appearance: appearance, scale: scale)
     }
-    guard let symbol = SymbolImages.drawn(uuid, pointSize: style.fontSize, weight: style.weight, color: style.color ?? .labelColor,
+    guard let symbol = SymbolImages.drawn(uuid, pointSize: style.fontSize, weight: style.weight, color: style.color ?? .textPrimary,
                                           appearance: appearance, scale: scale) else { return nil }
     return natural(NSImage(cgImage: symbol.image, size: symbol.size), box: box, tint: nil,
-                   appearance: appearance, scale: scale, symbol: symbol, ink: style.color ?? .labelColor)
+                   appearance: appearance, scale: scale, symbol: symbol, ink: style.color ?? .textPrimary)
   }
 
   /// `IconGlyph`'s `.workspaceGlyph`: the tile's glyph at rest, square on the box's smaller side and centered, in the
   /// style's color or the label's (`WorkspaceIconImage`'s still glyph).
   private static func workspaceGlyph(_ glyph: SpecialWorkspaceGlyph, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let side = min(style.size, style.height)
-    let ink = style.color ?? .labelColor
+    let ink = style.color ?? .textPrimary
     let square = CGSize(width: side, height: side)
     return render(square, box: square, appearance: appearance, scale: scale, ink: ink) { rect in
       guard let c = NSGraphicsContext.current?.cgContext else { return }
@@ -130,15 +130,14 @@ enum IconGlyph {
                  scale: scale)
   }
 
-  /// `FaviconPlaceholder(size:)` in the box: `app.fill` stretched to `size` square at 10 %, centered.
+  /// `FaviconPlaceholder(size:)` in the box: `app.fill` stretched to `size` square in Background 3, centered.
   private static func placeholder(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let side = style.size
     let pixels = Int((side * scale).rounded())
-    guard pixels > 0, let symbol = SymbolImages.image("app.fill", pointSize: side, color: .labelColor, appearance: appearance, scale: scale),
+    guard pixels > 0, let symbol = SymbolImages.image("app.fill", pointSize: side, color: .background3Glass, appearance: appearance, scale: scale),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    context.setAlpha(0.1)
     context.interpolationQuality = .high
     context.draw(symbol.image, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
     guard let image = context.makeImage() else { return nil }
@@ -153,7 +152,7 @@ enum IconGlyph {
     // Moved Side Page buttons use the same drawn glyph in the title bar and sidebar rows.
     if name == BarButtons.panelSymbol(false) || name == BarButtons.panelSymbol(true) {
       let size = TopBarButton.panelSize
-      guard let image = TopBarButton.panelImage(name, ink: style.color ?? .labelColor, appearance: appearance, scale: scale) else { return nil }
+      guard let image = TopBarButton.panelImage(name, ink: style.color ?? .textPrimary, appearance: appearance, scale: scale) else { return nil }
       return Drawn(image: image, frame: CGRect(x: (box.width - size.width) / 2, y: (box.height - size.height) / 2,
                                                width: size.width, height: size.height), scale: scale)
     }
@@ -171,7 +170,7 @@ enum IconGlyph {
     case .symbol(let symbol):
       let config = NSImage.SymbolConfiguration(pointSize: style.fontSize, weight: style.weight)
       guard let image = NSImage.symbol(named: symbol)?.withSymbolConfiguration(config) else { return nil }
-      let tint = style.color ?? .labelColor
+      let tint = style.color ?? .textPrimary
       if style.templateRendering {
         return fittedSymbol(symbol, style, box: box, tint: tint, appearance: appearance, scale: scale)
       }
@@ -189,7 +188,7 @@ enum IconGlyph {
     // 19 Nov).
     if let symbol = image.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: style.fontSize, weight: style.weight)) {
       // `SymbolImages`' own bitmap of it (its catalog's symbols too), drawn on whole pixels, not a tinted copy drawn again.
-      let tint = style.color ?? .labelColor
+      let tint = style.color ?? .textPrimary
       return natural(symbol, box: CGSize(width: style.size, height: style.height), tint: tint, appearance: appearance, scale: scale,
                      symbol: SymbolImages.image(name, pointSize: style.fontSize, weight: style.weight, color: tint, appearance: appearance, scale: scale))
     }
@@ -199,7 +198,7 @@ enum IconGlyph {
       image.draw(in: rect)
       return true
     }
-    return natural(sized, box: CGSize(width: style.size, height: style.height), tint: style.color ?? .labelColor,
+    return natural(sized, box: CGSize(width: style.size, height: style.height), tint: style.color ?? .textPrimary,
                    appearance: appearance, scale: scale)
   }
 

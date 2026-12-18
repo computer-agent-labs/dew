@@ -392,14 +392,14 @@ final class WorkspaceRowTitle: NSView {
     more.frame = moreFrame.insetBy(dx: 0, dy: RowSize.pillPadding)
     lastMoreFrame = more.frame
     more.editing = editing != nil
-    // Lit in the accent while the tour's card names it: a 22 % fill with a 1 pt accent line, `RowSize.pillPadding` in from
+    // Lit in the accent while the tour's card names it: its medium tint with a 1 pt accent line, `RowSize.pillPadding` in from
     // the title's top and bottom.
     tourLit.isHidden = !shown.tourPointsAtSettings
     if shown.tourPointsAtSettings {
       let lit = moreFrame.insetBy(dx: 0, dy: RowSize.pillPadding)
       tourLit.frame = bounds
       tourLit.path = Shapes.continuousAsSwiftUI(lit.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabActionCornerRadius - 0.5)
-      tourLit.fillColor = shown.accent.opacity(0.22).cgColor(in: appearance)
+      tourLit.fillColor = shown.accent.tint(.medium).cgColor(in: appearance)
       tourLit.strokeColor = shown.accent.cgColor(in: appearance)
     }
     if shownSettings != showsMore {
@@ -441,7 +441,7 @@ final class WorkspaceRowTitle: NSView {
     // font, not squeezed into 14 pt of height (squeezed, it drew too small and the name too far left).
     var hatPlace: (rect: CGRect, inkMid: CGFloat)?
     if !hat.isHidden, let image = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: RowSize.symbol(14),
-                                                    color: NSColor.labelColor.opacity(0.8), appearance: appearance, scale: scale) {
+                                                    color: .textSecondary, appearance: appearance, scale: scale) {
       image.apply(to: hat)
       if drawnHat?.appearance != appearance.name || drawnHat?.scale != scale {
         drawnHat = (appearance.name, scale, Self.inkMiddle(image))
@@ -457,7 +457,7 @@ final class WorkspaceRowTitle: NSView {
     let words = TailCut.cut(shown.title, attributes: [
       .font: Self.nameFont,
       .kern: 0.1,
-      .foregroundColor: NSColor.labelColor.opacity(0.9),
+      .foregroundColor: NSColor.textPrimary,
       .paragraphStyle: Self.clipping,
     ], width: room)
     if shownName != words.string {
@@ -512,7 +512,7 @@ final class WorkspaceRowTitle: NSView {
     let chevronMotion = chevronChanged ? motion : nil
     shownChevron = showsChevron
     if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
-       let image = SymbolImages.image("chevron.down", pointSize: RowSize.symbol(12), weight: .semibold, color: NSColor.labelColor.opacity(0.75),
+       let image = SymbolImages.image("chevron.down", pointSize: RowSize.symbol(12), weight: .semibold, color: .textSecondary,
                                      appearance: appearance, scale: scale) {
       image.apply(to: chevron)
       chevron.bounds = CGRect(origin: .zero, size: image.size)
@@ -833,6 +833,7 @@ final class WorkspaceRowTitle: NSView {
         // `FrameGlass(shape: Circle())`: a circle, not a 15 pt continuous corner (a rounded square).
         view.circularCorners = true
         // `FrameGlass`: `fill.opacity(glassOpacity)` on one layer, as the row's rest background (measured 19 Nov).
+        // color: the frame glass's fill (frameGlassFillOpacity)
         glassFill.layer?.backgroundColor = fill.opacity(glassOpacity).cgColor(in: appearance)
         glassFill.alphaValue = 1
         circle.isHidden = true

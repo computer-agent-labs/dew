@@ -1,7 +1,7 @@
 import AppKit
 
 /// A number in steps (`Settings.Control.stepper`; Plan & usage's own amount of credits): its words (a total, secondary
-/// 13 pt), a field, plain 13 pt on primary 7 % (r6) like a keyword row's, and a stepper. What's typed counts as it's
+/// 13 pt), a field, plain 13 pt on Background 2 (r6) like a keyword row's, and a stepper. What's typed counts as it's
 /// typed, as the nearest value the row allows (a button beside it takes it without the field losing the keys first); the
 /// field shows that value once editing ends (↩, or a click elsewhere). A stepper click counts at once; holding repeats.
 /// The words follow every step and keystroke here, without the page: a new subtitle would make the row again and end a
@@ -152,7 +152,7 @@ final class SettingsStepper: NSView, NSTextFieldDelegate {
     let x = wordsWidth
     let plateRect = CGRect(x: x, y: 0, width: Self.fieldWidth, height: bounds.height)
     Shapes.fill(plate, plateRect, radius: 6)
-    plate.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: effectiveAppearance)
+    plate.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
     let f = ceil(field.intrinsicContentSize.height)
     field.frame = CGRect(x: x + 8 - 2, y: (bounds.height - f) / 2, width: Self.fieldWidth - 16 + 4, height: f)
     let s = stepper.intrinsicContentSize

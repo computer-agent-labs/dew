@@ -27,7 +27,7 @@ final class SpeedMenuSlider: NSView {
     slider.action = #selector(slid(_:))
     slider.setAccessibilityLabel("Speed")
     value.font = .menuFont(ofSize: NSFont.systemFontSize(for: .small))  // text-size: a system menu's own type, as its items
-    value.textColor = .secondaryLabelColor
+    value.textColor = .textSecondary
     value.alignment = .right
     addSubview(title)
     addSubview(slider)

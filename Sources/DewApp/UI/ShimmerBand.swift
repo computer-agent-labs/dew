@@ -13,6 +13,7 @@ enum ShimmerBand {
 
   /// The mask's colors: the band at full strength, the rest at 30 %.
   static var colors: [CGColor] {
+    // color: a mask
     [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
   }
 

@@ -23,6 +23,7 @@ final class SoftTopScrollEdge: NSObject {
     // Top-down, as the cheat sheet's and the reports sheet's edges.
     mask.startPoint = CGPoint(x: 0.5, y: 0)
     mask.endPoint = CGPoint(x: 0.5, y: 1)
+    // color: a mask
     mask.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.cgColor]
     scroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
@@ -45,6 +46,7 @@ final class SoftTopScrollEdge: NSObject {
       }
       if fade != shownFade {
         shownFade = fade
+        // color: a mask
         mask.colors = [NSColor.black.withAlphaComponent(1 - fade / Self.height).cgColor, NSColor.black.cgColor]
       }
       if layer.mask !== mask { layer.mask = mask }

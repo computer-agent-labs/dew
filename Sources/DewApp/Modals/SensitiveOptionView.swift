@@ -11,7 +11,7 @@ final class SensitiveOptionView: NSView, WidthMeasured {
 
   init(app: AppState, option: SensitiveOperation.Option) {
     let row = SwitchLine(app: app, option: option)
-    let lines = option.lines.map { wrappingLabel($0, size: 12, color: .secondaryLabelColor) }
+    let lines = option.lines.map { wrappingLabel($0, size: 12, color: .textSecondary) }
     stack = VerticalStack([row] + lines, spacing: 6)
     super.init(frame: .zero)
     addSubview(stack)
@@ -37,7 +37,7 @@ final class SensitiveOptionView: NSView, WidthMeasured {
     init(app: AppState, option: SensitiveOperation.Option) {
       label = wrappingLabel(option.title, lines: 1)
       toggle.controlSize = .small
-      SettingsSwitch.tint(option.locked ? .secondaryLabelColor : app.palette.accent, toggle)
+      SettingsSwitch.tint(option.locked ? .textSecondary : app.palette.accent, toggle)
       toggle.state = option.isOn ? .on : .off
       toggle.isEnabled = !option.locked
       toggle.setAccessibilityLabel(option.title)

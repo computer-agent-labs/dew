@@ -140,7 +140,7 @@ final class StripDrawer: NSView {
     clip.addSubview(background)
     background.cornerRadius = 14
     DewType.track(name, 12, weight: .semibold)
-    name.textColor = .secondaryLabelColor
+    name.textColor = .textSecondary
     name.lineBreakMode = .byTruncatingTail
     clip.addSubview(name)
     clip.layer?.addSublayer(nameStrike.bar)
@@ -160,7 +160,7 @@ final class StripDrawer: NSView {
     slot.isHidden = true
     content.addSubview(slotDots)
     DewType.track(empty, 12)
-    empty.textColor = .secondaryLabelColor
+    empty.textColor = .textSecondary
     content.addSubview(empty)
     content.addSubview(dropArea)
     ViewAnchors.anchor(clip, "strip.drawer")
@@ -362,7 +362,7 @@ final class StripDrawer: NSView {
     let nameX: CGFloat = 6 + Metrics.tabPadding + (RowSize.iconSlot - RowSize.favicon) / 2
     name.frame = CGRect(x: nameX, y: (18 - h / 2).rounded(), width: max(0, (showsFolderDone ? doneBox.minX : panel.width - 6) - 8 - nameX), height: h)
     name.wantsLayer = true
-    nameStrike.update(titled && hoveringFolderDone && showsFolderDone, over: name, color: .secondaryLabelColor, appearance: effectiveAppearance,
+    nameStrike.update(titled && hoveringFolderDone && showsFolderDone, over: name, color: .textSecondary, appearance: effectiveAppearance,
                       textWidth: min(name.frame.width, ceil(name.intrinsicContentSize.width)))
     scroll.frame = CGRect(x: 0, y: titleHeight, width: panel.width, height: max(0, panel.height - titleHeight))
     // The list: rows 40 apart, a heading 24, the slot where a dragged page lands.
@@ -801,7 +801,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     addSubview(sideFavicon)
     for label in [title, sideTitle] {
       DewType.track(label, 13)
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       label.lineBreakMode = .byTruncatingTail
       addSubview(label)
     }
@@ -946,9 +946,9 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
       let inset: CGFloat = 3, gap: CGFloat = 4
       mainTile.frame = CGRect(x: inset, y: inset, width: max(0, mid - gap / 2 - inset), height: bounds.height - 2 * inset)
       sideTile.frame = CGRect(x: mid + gap / 2, y: inset, width: max(0, bounds.width - inset - mid - gap / 2), height: bounds.height - 2 * inset)
-      let faint = NSColor.labelColor.opacity(0.06)
-      mainTile.backgroundColor = (look.shown && !look.sideLit ? app.palette.accent.opacity(0.25) : faint).cgColor(in: appearance)
-      sideTile.backgroundColor = (look.shown && look.sideLit ? app.palette.accentAlt.opacity(0.25) : faint).cgColor(in: appearance)
+      let faint = app.palette.levels.background2Glass
+      mainTile.backgroundColor = (look.shown && !look.sideLit ? app.palette.accent.tint(.medium) : faint).cgColor(in: appearance)
+      sideTile.backgroundColor = (look.shown && look.sideLit ? app.palette.accentAlt.tint(.medium) : faint).cgColor(in: appearance)
     }
     CATransaction.commit()
     // The icon slot starts at the pill's padding on every row, as the column's row's (a row that wasn't a
@@ -999,7 +999,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     var trailing = showsDone && !pinLast ? doneBox.minX - 2 : pinEnd
     pin.isHidden = !look.pinned
     if look.pinned {
-      StripPillSymbols.show("dew.pin.fill", size: 10, weight: .regular, color: .secondaryLabelColor,
+      StripPillSymbols.show("dew.pin.fill", size: 10, weight: .regular, color: .textSecondary,
                             in: CGRect(x: trailing - pinWidth, y: 0, width: pinWidth, height: bounds.height), layer: pin,
                             appearance: appearance, scale: scale)
       trailing -= pinWidth + 6
@@ -1020,11 +1020,11 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     }
     // Struck through: its ✓ hovered, or its parent's (`TabRow.titleStruck`); never while it's renamed.
     title.wantsLayer = true
-    strike.update(((hoveringDone && showsDone) || look.parentDone) && !look.renaming, over: title, color: .secondaryLabelColor,
+    strike.update(((hoveringDone && showsDone) || look.parentDone) && !look.renaming, over: title, color: .textSecondary,
                   appearance: appearance, textWidth: min(title.frame.width, ceil(title.intrinsicContentSize.width)))
     if paired {
       sideTitle.wantsLayer = true
-      sideStrike.update(hoveringSideDone && showsSideDone, over: sideTitle, color: .secondaryLabelColor, appearance: appearance,
+      sideStrike.update(hoveringSideDone && showsSideDone, over: sideTitle, color: .textSecondary, appearance: appearance,
                         textWidth: min(sideTitle.frame.width, ceil(sideTitle.intrinsicContentSize.width)))
     } else {
       sideStrike.bar.bounds.size.width = 0

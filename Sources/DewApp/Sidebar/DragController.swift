@@ -1590,7 +1590,7 @@ class DragPreviewPanelBase: NSPanel {
         let pivot = FolderGulpPath.pivot(from: cursor, to: end, at: t)
         panel.setFrameOrigin(NSPoint(x: origin.x + pivot.x - cursor.x, y: origin.y + pivot.y - cursor.y))
         panel.stepScale = FolderGulpPath.scale(at: t)
-        panel.alphaValue = FolderGulpPath.opacity(at: t)
+        panel.alphaValue = FolderGulpPath.opacity(at: t)   // color: a view's opacity on the path, not a color
         if t >= landsAt && !hasLanded {
           hasLanded = true
           FolderGulpCounters.landed = CACurrentMediaTime()

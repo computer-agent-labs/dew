@@ -4,7 +4,7 @@ import DewCore
 /// Lazy Search's highlighted row (LazySearchRowViews.swift's `LazySearchHighlight` without a tint,
 /// `LazySearchRaisedRow`): a raised glass key, a step up from the panel it sits on. Our glass, live over the panel's
 /// (glass on glass, not clear over the desktop), also in full screen (the panel's own rule, `PanelGlass`), filled with
-/// the theme's tint: in light at 0.92, in dark lifted 10 levels at the frame's fill, incognito its ink glass. Under it a
+/// the theme's tint: in light at 0.92, in dark its Background 2 at the frame's fill, incognito its ink glass. Under it a
 /// key's bottom (`KeyEdge`), over it the page rows' emboss (`Emboss`), its light full white in light (a neutral face:
 /// the rows' 55 % read as nothing). Every highlighted row of the bar wears it (pages, History, Hindsight's passages, the
 /// answer) and the recent pages switcher's.
@@ -96,7 +96,7 @@ final class LazySearchRaisedRow: NSView {
 
   /// The face's tint and its opacity in the glass (`LazySearchRaisedRow`'s `FrameGlass(fill:fillOpacity:)`).
   static func face(background: NSColor, incognito: Bool, dark: Bool) -> (color: NSColor, opacity: Double) {
-    let color = dark && !incognito ? background.lighten(by: 10, invertInDarkMode: false) : background
+    let color = dark && !incognito ? ThemeLevels.of(background).background2 : background
     let opacity = incognito ? InkGlass.glassFillOpacity : dark ? Palette.glassFillOpacity(dark: true) : 0.92
     return (color, opacity)
   }
@@ -115,6 +115,7 @@ final class LazySearchRaisedRow: NSView {
       plain.frame = bounds
       plain.path = Shapes.continuous(bounds, radius: radius)
       let face = Self.face(background: override, incognito: false, dark: dark)
+      // color: the raised row's glass fill on a New Page (NewPageSearchContrast.raisedStep)
       plain.fillColor = face.color.opacity(NewPageSearchContrast.raisedStep).cgColor(in: appearance)
     } else {
       glass.frame = bounds
@@ -122,6 +123,7 @@ final class LazySearchRaisedRow: NSView {
       fill.frame = glass.bounds
       let face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
       // The opacity in the color, not on the view.
+      // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
       fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
       fill.alphaValue = 1
       plain.isHidden = true

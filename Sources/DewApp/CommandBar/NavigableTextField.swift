@@ -195,6 +195,6 @@ final class NavigableNSTextField: NSTextField {
   func applyInsertionColor() {
     guard let color = insertionColor, let editor = currentEditor() as? NSTextView else { return }
     editor.insertionPointColor = color
-    editor.selectedTextAttributes[.backgroundColor] = color.withAlphaComponent(0.3)
+    editor.selectedTextAttributes[.backgroundColor] = color.tint(.medium)
   }
 }

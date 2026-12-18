@@ -603,7 +603,7 @@ final class TabRow: NSView {
     let label = Label(labelWithString: "")
     count = label
     DewType.track(label, 12)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     label.isHidden = true
     insertControl(label)
     return label
@@ -1513,8 +1513,8 @@ final class TabRow: NSView {
     func tabColor(opaque: Bool) -> NSColor {
       let base = magicScheme ? accent : (sideSection ? accentAlt : accent)
       switch pill.fill {
-      case .tint: return opaque ? base : neutralPage ?? base.opacity(0.25)
-      case .hover: return neutral ? frameHighlight : base.opacity(0.25 * 2 / 3)
+      case .tint: return opaque ? base : neutralPage ?? base.tint(.medium)
+      case .hover: return neutral ? frameHighlight : base.tint(.soft)
       case .gray: return frameHighlight
       case .none: return .clear
       }
@@ -2120,15 +2120,18 @@ final class TabRow: NSView {
     let shown = self.shown
     // A lit pair row's glass is neutral under its two tiles with `DEW_PAIR_ROW_LOOK=plain` (the half in front tinted).
     let neutralFill = pressed && shown.pill.fill == .none || (pairHalves && shown.pair?.litHalf != nil && !TabRow.pairRowTinted)
-    let fillColor = (neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
+    let fillShade = neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)
+    let fillColor = fillShade.cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     let embossed = shown.pill.isEmbossed && !pressed
     // One scale for both (the emboss's own falls back to the layer's without a window: a row drawn for a still).
     let edgeScale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
     keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                    scale: edgeScale, darkFoot: true)
+    // The theme's top light on the pill's face (its fill over the theme's background).
+    let rim = app.palette.levels.rim(dark: ColorMath.isDark(appearance), on: fillShade.rgba(for: appearance))
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
-                  scale: edgeScale)
+                  scale: edgeScale, rim: rim)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot; none
     // while a row is held (its place kept, so nothing moves under the pointer).
     let dragged = shown.dragged
@@ -2140,8 +2143,8 @@ final class TabRow: NSView {
       let color = section == .side ? shown.accentAlt : shown.accent
       dropOutline.frame = bounds
       dropOutline.path = Shapes.continuous(pillRect.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
-      dropOutline.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
-      dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+      dropOutline.fillColor = (lit ? color.tint(.faint) : .clear).cgColor(in: appearance)
+      dropOutline.strokeColor = color.cgColor(in: appearance)
     }
     trackHover()
     layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
@@ -2385,7 +2388,7 @@ final class TabRow: NSView {
     outer.isHidden = !(shown.pill.fill == .none && !shown.pill.isEmbossed)
     outer.frame = pillRect
     outer.cornerRadius = Metrics.tabRowCornerRadius
-    outer.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outer.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     // Each tile 3 pt in from the pill (the content's 5 pt less 2), a sub-page's half a point less tall.
     let vertical = PairTile.inset - (subTab ? 0.5 : 0)
     let y = pillRect.minY + vertical, height = pillRect.height - 2 * vertical
@@ -2448,7 +2451,7 @@ final class TabRow: NSView {
       ViewAnchors.tag(probe, "tabRow.attachTarget.\(tab.id.uuidString)")
       outline.frame = bounds
       outline.path = Shapes.continuous(pillRect.insetBy(dx: 0.75, dy: 0.75), radius: Metrics.tabRowCornerRadius - 0.75)
-      outline.fillColor = shown.accent.opacity(0.16).cgColor(in: appearance)
+      outline.fillColor = shown.accent.tint(.soft).cgColor(in: appearance)
       outline.strokeColor = shown.accent.cgColor(in: appearance)
     } else {
       ViewAnchors.untag(probe)
@@ -2496,7 +2499,7 @@ final class TabRow: NSView {
     let dim: CGFloat = shown.loaded && !shown.highlighted ? 0.7 : 1
     let drawn = titleStruck && !shown.dragged && !shown.renaming
     SidebarCellCounters.noteTitle(tab.id, struck: drawn)
-    strike.update(drawn, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
+    strike.update(drawn, over: title, color: .textSecondary, baseOpacity: dim, appearance: appearance)
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
@@ -2564,7 +2567,7 @@ final class TabRow: NSView {
     subTabDots.frame = bounds
     subTabDots.path = SubpageDots.path(at: origin, active: active)
     subTabDots.fillColor = SubpageDots.color(active: active, accent: shown.tabColor(opaque: true)).cgColor(in: appearance)
-    let opacity = SubpageDots.opacity(active: active, hovered: hovered)
+    let opacity = SubpageDots.opacity(active: active, hovered: hovered)   // color: a layer's opacity, not a color
     if appearing, motion != nil {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -2805,11 +2808,11 @@ final class TabRow: NSView {
         ViewAnchors.untag(caretButton)
       }
     }
-    // The grip's two ⋯ turned upright at 40 %, or the report's emoji (13 pt).
+    // The grip's two ⋯ turned upright in text disabled, or the report's emoji (13 pt).
     let scale = window?.backingScaleFactor ?? 2
     var image: SymbolImages.Rendered?
     if grip {
-      image = SymbolImages.image("ellipsis", pointSize: RowSize.symbol(13), color: NSColor.labelColor.opacity(0.4), appearance: appearance,
+      image = SymbolImages.image("ellipsis", pointSize: RowSize.symbol(13), color: .textDisabled, appearance: appearance,
                                  scale: scale)
     }
     slotGlyph.isHidden = !(grip || emoji != nil)
@@ -2959,10 +2962,10 @@ final class TabRow: NSView {
     nudgeShown = shows
   }
 
-  /// The rename nudge's color: `.primary.opacity(0.8)` times the accent (SwiftUI's `colorMultiply`), so white × accent
-  /// in dark mode and black in light mode, at 80 % of the label color's own alpha.
+  /// The rename nudge's color: text secondary times the accent (SwiftUI's `colorMultiply`), so the accent darkened in
+  /// dark mode and near black in light mode.
   static func nudgeColor(accent: NSColor) -> NSColor {
-    NSColor.labelColor.opacity(0.8).multiplied(by: accent)
+    NSColor.textSecondary.multiplied(by: accent)
   }
 
   /// The title's shimmer after Dew Agent names the page, made the first time.
@@ -3045,7 +3048,7 @@ final class TabRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let image: SymbolImages.Rendered? = renameWithDew
       ? SymbolImages.image(DewMark.symbol, pointSize: 13, color: shown.accent, appearance: appearance, scale: scale)
-      : SymbolImages.image("highlighter", pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.7), appearance: appearance, scale: scale)
+      : SymbolImages.image("highlighter", pointSize: 13, weight: .bold, color: .textSecondary, appearance: appearance, scale: scale)
     guard let image else { return }
     renameIcon.contents = image.image
     renameIcon.contentsScale = image.scale
@@ -3123,7 +3126,7 @@ final class TabRow: NSView {
     let now = TitleLook(text: text, italic: italic, loaded: loaded, isThread: shown.isThread, agentName: shown.threadAgentName)
     guard now != titleLook else { return }
     if now.italic != titleLook?.italic { DewType.track(title, 13, italic: italic) }
-    let color: NSColor = loaded ? .labelColor : .secondaryLabelColor
+    let color: NSColor = loaded ? .textPrimary : .textSecondary
     if now.isThread {
       // A thread's chat in Agents: its name alone, no "<Agent> · " (its icon
       // says which agent); the agent's name in its tooltip and VoiceOver label.

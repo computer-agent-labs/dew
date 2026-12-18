@@ -23,7 +23,7 @@ final class StandInDesktop: NSView {
     layer?.masksToBounds = true
     for _ in 0..<40 {
       let stripe = StillLayer()
-      stripe.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
+      stripe.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor   // color: the stand-in desktop's own picture
       stripe.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(stripe)
       stripes.append(stripe)
@@ -114,6 +114,7 @@ final class StandInDesktop: NSView {
                               [0.6808289885520935, 0.5364578366279602, 0.32505324482917786], [0.91, 0.25, 0.18]]
     guard let ext = CGColorSpace(name: CGColorSpace.extendedSRGB) else { return ([], []) }
     let steps = 64
+    // color: the stand-in desktop's picture, its own pixels
     let color = { (c: [CGFloat]) in CGColor(colorSpace: ext, components: c + [1]) ?? CGColor(gray: 0, alpha: 1) }
     guard let blend = blendSpace else {
       return (seven.map(color), (0..<seven.count).map { NSNumber(value: Double($0) / Double(seven.count - 1)) })
@@ -123,6 +124,7 @@ final class StandInDesktop: NSView {
     for segment in 0..<(seven.count - 1) {
       for step in (segment == 0 ? 0 : 1)...steps {
         let t = CGFloat(step) / CGFloat(steps), a = inBlend[segment], b = inBlend[segment + 1]
+        // color: the stand-in desktop's own picture
         let mixed = CGColor(colorSpace: blend, components: (0..<3).map { a[$0] + (b[$0] - a[$0]) * t } + [1])
         colors.append(mixed?.converted(to: ext, intent: .defaultIntent, options: nil) ?? color(seven[segment]))
         locations.append(NSNumber(value: Double((CGFloat(segment) + t) / CGFloat(seven.count - 1))))

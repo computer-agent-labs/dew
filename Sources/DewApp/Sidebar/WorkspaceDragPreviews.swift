@@ -61,7 +61,7 @@ final class WorkspaceDragPreview: NSView {
 
     @MainActor init(_ app: AppState, _ workspace: Workspace) {
       let palette = app.palette
-      tile = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+      tile = palette.neutralSelection?.tile ?? palette.accentComplement.tint(.medium)
       accent = palette.accent
       background = palette.background
       showBadge = workspace.showBadge
@@ -125,7 +125,7 @@ final class WorkspaceDragPreview: NSView {
     let glows = false
     if palette.isPrivate {
       image = palette.incognitoIcon ? nil
-        : SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 9, color: .labelColor, appearance: appearance, scale: scale)
+        : SymbolImages.image(DewSymbol.incognito.rawValue, imageHeight: 9, color: .textPrimary, appearance: appearance, scale: scale)
     } else {
       image = nil
     }
@@ -206,11 +206,11 @@ final class FavoriteDragPreview: NSView {
     let path = Shapes.continuous(tileFrame, radius: radius)
     chip.frame = bounds
     chip.path = path
-    chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+    chip.fillColor = NSColor.raisedWhite.cgColor(in: appearance)
     tint.frame = bounds
     tint.path = path
     // `favoriteTint`: the accent in Magic, else Main's color (the accent).
-    tint.fillColor = accent.opacity(0.14).cgColor(in: appearance)
+    tint.fillColor = accent.tint(.soft).cgColor(in: appearance)
     emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true)
     favicon.frame = CGRect(x: tileFrame.midX - 9, y: tileFrame.midY - 9, width: 18, height: 18)
   }

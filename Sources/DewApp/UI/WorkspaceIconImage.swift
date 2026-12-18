@@ -45,7 +45,7 @@ enum WorkspaceIconImage {
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return drawn }
     ctx.draw(image, in: rect)
     ctx.setBlendMode(.saturation)
-    ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+    ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))  // color: a saturation mask's neutral gray
     ctx.fill(rect)
     // Back to the icon's own shape: the gray fill covered its transparent parts too.
     ctx.setBlendMode(.destinationIn)
@@ -136,7 +136,7 @@ enum WorkspaceIconImage {
   /// A special workspace's glyph at rest, `side` square, centered on the box, in `color` or the label's.
   private static func still(_ glyph: SpecialWorkspaceGlyph, color: NSColor?, side: CGFloat, box: CGFloat, appearance: NSAppearance,
                             scale: CGFloat) -> Drawn? {
-    let ink = color ?? .labelColor
+    let ink = color ?? .textPrimary
     return render(CGSize(width: side, height: side), box: CGSize(width: side, height: side), appearance: appearance, scale: scale, ink: ink) { rect in
       guard let c = NSGraphicsContext.current?.cgContext else { return }
       c.saveGState()
@@ -156,7 +156,7 @@ enum WorkspaceIconImage {
   private static func glyph(_ s: String, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat, maxGlyphWidth: CGFloat?,
                             appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let boxSize = CGSize(width: box, height: box)
-    let ink = color ?? .labelColor
+    let ink = color ?? .textPrimary
     switch SidebarGlyph.resolve(s) {
     case .mark:
       // The Dew mark (Dew Agent's icon) at a glyph's size, in its own colors, centered on whole pixels.

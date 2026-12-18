@@ -56,7 +56,7 @@ final class AddressManager: NSView {
     newTip = ToolTip(on: newButton, app: app, text: { "New address" })
     search.changed = { [weak self] in self?.rebuildList() }
     addSubview(search)
-    newButton.hoveredColor = NSColor.labelColor.opacity(0.06)
+    newButton.hoveredColor = NSColor.background3Glass
     newButton.content.wantsLayer = true
     newButton.content.layer?.addSublayer(newGlyph)
     newButton.action = { [weak self] in self?.startNew() }
@@ -206,7 +206,7 @@ final class AddressManager: NSView {
     newButton.frame = CGRect(x: bounds.width - 32, y: (bar - 32) / 2, width: 32, height: 32)
     newGlass.frame = newButton.frame
     newButton.radius = 5
-    if let g = SymbolImages.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+    if let g = SymbolImages.image("plus", pointSize: 13, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: newGlyph)
       newGlyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
@@ -232,7 +232,7 @@ final class AddressManager: NSView {
     let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
     detail?.frame = CGRect(x: listRect.maxX + 10, y: 10, width: detailSize, height: max(0, card.bounds.height - 20))
-    header.textColor = .labelColor
+    header.textColor = .textPrimary
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
     LayerMotion.set(headerLine, frame: CGRect(x: headerRect.minX + 10, y: headerRect.maxY, width: max(0, headerRect.width - 20), height: 1),
@@ -242,7 +242,7 @@ final class AddressManager: NSView {
     var y: CGFloat = 0
     let w = listRect.width
     if !empty.isHidden {
-      empty.textColor = .secondaryLabelColor
+      empty.textColor = .textSecondary
       let es = empty.sizeThatFits(NSSize(width: w - 20 + 4, height: .greatestFiniteMagnitude))
       empty.frame = CGRect(x: 10 - 2, y: y + 10, width: w - 20 + 4, height: es.height)
       y += es.height + 20 + 3
@@ -320,13 +320,13 @@ final class AddressRow: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
-    if let g = SymbolImages.image(rowSymbol, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+    layer?.backgroundColor = (isSelected ? accent.tint(.strong) : hovering ? accent.tint(.medium) : .clear).cgColor(in: appearance)
+    if let g = SymbolImages.image(rowSymbol, pointSize: 13, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: icon)
       icon.frame = CGRect(x: 10 + (20 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
-    title.textColor = .labelColor
-    summary.textColor = .secondaryLabelColor
+    title.textColor = .textPrimary
+    summary.textColor = .textSecondary
     let ts = title.intrinsicContentSize, ss = summary.isHidden ? .zero : summary.intrinsicContentSize
     let x: CGFloat = 40
     let w = max(0, bounds.width - x - 10 + 4)
@@ -402,7 +402,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
   var colors: PaletteColors {
     didSet {
       guard colors != oldValue else { return }
-      if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      if let save = buttons.last { save.color = colors.accent.tint(.medium); save.hoveredColor = colors.accent.tint(.soft) }
       needsLayout = true
     }
   }
@@ -484,7 +484,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
           text.isSelectable = true
           text.maximumNumberOfLines = spec.lines ? 3 : 1
           text.lineBreakMode = .byTruncatingTail
-          text.textColor = value.isEmpty ? NSColor.secondaryLabelColor.opacity(0.6) : .labelColor
+          text.textColor = value.isEmpty ? NSColor.textTertiary : .textPrimary
         }
         DewType.track(text, 13)
         text.setAccessibilityHelp(spec.title)
@@ -506,7 +506,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     buttons = []
     if editing {
       if original != nil { buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() }) }
-      buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in self?.cancel() })
+      buttons.append(button("Cancel", color: .textSecondary) { [weak self] in self?.cancel() })
     }
     let save = button(editing ? "Save" : "Edit", color: colors.accent) { [weak self] in self?.save() }
     save.setAccessibilityIdentifier("autofill.address.save")
@@ -519,8 +519,9 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     let l = Label(labelWithString: title)
     DewType.track(l, 13)
     b.content.addSubview(l)
-    b.color = color.opacity(0.3)
-    b.hoveredColor = color.opacity(0.2)
+    let quiet = color == .textSecondary
+    b.color = quiet ? colors.levels.background2Glass : color.tint(.medium)
+    b.hoveredColor = quiet ? colors.levels.background3Glass : color.tint(.soft)
     b.action = action
     b.setAccessibilityLabel(title)
     addSubview(b)
@@ -602,7 +603,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     heading.stringValue = draft.isEmpty && draft.label.isEmpty ? "New address" : draft.title
-    heading.textColor = .labelColor
+    heading.textColor = .textPrimary
     let hs = heading.intrinsicContentSize
     heading.frame = CGRect(x: inner.minX + 40 - 2, y: inner.minY + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
     // The footer at the bottom: the buttons, the warning over them.
@@ -614,12 +615,12 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
       let s = CGSize(width: ls.width - 4 + 20, height: ls.height + 16)
       bh = s.height
       b.frame = CGRect(x: bx - s.width, y: inner.maxY - s.height, width: s.width, height: s.height)
-      l.textColor = .labelColor
+      l.textColor = .textPrimary
       l.frame = CGRect(x: 8, y: 8, width: ls.width, height: ls.height)
       bx = b.frame.minX - 8
     }
     if editing, original != nil, let first = buttons.first { first.frame.origin.x = inner.minX }
-    warning.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+    warning.textColor = NSColor.textTertiary
     warning.alphaValue = deleteIntention ? 1 : 0
     // Hidden, not only clear, outside delete mode: the fields scroll under it then, and a clear label still takes clicks.
     warning.isHidden = !deleteIntention
@@ -631,7 +632,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     let fieldsEnd = deleteIntention ? footerTop : inner.maxY - bh
     statusLabel.isHidden = status == nil
     statusLabel.stringValue = status ?? ""
-    statusLabel.textColor = .mildDanger
+    statusLabel.textColor = .failureInk
     let ss = statusLabel.intrinsicContentSize
     let statusHeight = status == nil ? 0 : ss.height + 10
     statusLabel.frame = CGRect(x: inner.minX - 2, y: fieldsEnd - 10 - ss.height, width: min(ss.width, inner.width + 4), height: ss.height)
@@ -647,7 +648,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
       var lineHeight: CGFloat = 0
       for f in line {
         var fx = x
-        if let symbol = f.spec.icon, let g = SymbolImages.image(symbol, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
+        if let symbol = f.spec.icon, let g = SymbolImages.image(symbol, pointSize: 13, color: .textTertiary, appearance: appearance, scale: scale) {
           g.apply(to: f.iconLayer)
           f.iconLayer.isHidden = false
           fx += 20 + 8

@@ -42,8 +42,8 @@ enum WhatsNew {
   }
 
   /// A note as inline markdown: whitespace kept, no blocks, links shown as their text (not clickable), `code` in the
-  /// monospaced font a step smaller than the notes (12 pt, so it doesn't stretch the line) on a faint highlight (white
-  /// 12 % on the dark card, black 7 % on the white one). A note that doesn't parse shows as written.
+  /// monospaced font a step smaller than the notes (12 pt, so it doesn't stretch the line) on a faint highlight
+  /// (Background 2). A note that doesn't parse shows as written.
   static func rendered(_ note: String, font: NSFont, ink: NSColor, dark: Bool) -> NSAttributedString {
     // Lines broken with the standard strategy, 2 pt apart (`.lineSpacing(2)`).
     let paragraph = NSMutableParagraphStyle()
@@ -62,7 +62,7 @@ enum WhatsNew {
       if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
       if intent.contains(.code) {
         attributes[.font] = DewType.font(12, weight: traits.contains(.boldFontMask) ? .bold : .regular, design: .monospaced)
-        attributes[.backgroundColor] = dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.07)
+        attributes[.backgroundColor] = NSColor.background2
       } else if !traits.isEmpty {
         attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: traits)
       }
@@ -72,8 +72,8 @@ enum WhatsNew {
     return out
   }
 
-  /// The card's colors, light (a white card) and dark (`UpdateCardInks`). Contrast on each card: secondary text and
-  /// hints ≥ 4.5:1, the bullets ≥ 3:1.
+  /// The card's colors, light and dark (`UpdateCardInks`): the fixed themes' Background 1, and the foundation's words,
+  /// line and quiet key fill, which the card's own appearance resolves (design rule C18).
   @MainActor
   struct Inks {
     let card: RGBA
@@ -85,24 +85,23 @@ enum WhatsNew {
     let secondaryLabel: NSColor
     let secondaryHint: NSColor
 
-    static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: 1) }
-
-    static let light = Inks(card: RGBA(r: 1, g: 1, b: 1), edge: NSColor.black.withAlphaComponent(0.08),
-                            ink: rgb(0.11, 0.11, 0.12), secondary: rgb(0.43, 0.43, 0.45), bullet: rgb(0.56, 0.56, 0.58),
-                            secondaryFill: rgb(0.94, 0.94, 0.95), secondaryLabel: rgb(0.23, 0.23, 0.24),
-                            secondaryHint: rgb(0.39, 0.39, 0.40))
-    static let dark = Inks(card: RGBA(r: 0.15, g: 0.15, b: 0.16), edge: NSColor.white.withAlphaComponent(0.10),
-                           ink: rgb(0.95, 0.95, 0.96), secondary: rgb(0.63, 0.63, 0.65), bullet: rgb(0.56, 0.56, 0.58),
-                           secondaryFill: rgb(0.23, 0.23, 0.24), secondaryLabel: rgb(0.90, 0.90, 0.92),
-                           secondaryHint: rgb(0.68, 0.68, 0.70))
+    static let light = Inks(card: ThemeLevels.fixed.light.base, edge: .line,
+                            ink: .textPrimary, secondary: .textSecondary, bullet: .textTertiary,
+                            secondaryFill: .background2, secondaryLabel: .textSecondary,
+                            secondaryHint: .textTertiary)
+    static let dark = Inks(card: ThemeLevels.fixed.dark.base, edge: .line,
+                           ink: .textPrimary, secondary: .textSecondary, bullet: .textTertiary,
+                           secondaryFill: .background2, secondaryLabel: .textSecondary,
+                           secondaryHint: .textTertiary)
   }
 
   /// The look the card reads from the palette (layout reads this copy): the theme's darkness and accent.
   struct Look: Equatable {
     var dark = false
-    var accent = NSColor.systemBlue
+    var accent = NSColor.accentMain
   }
 
+  // color: a contrast-solved ink or the theme's card, as computed
   static func color(_ c: RGBA) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a) }
 
   // MARK: - The card
@@ -179,7 +178,7 @@ enum WhatsNew {
     /// The theme's accent as sRGB over the card, for the contrast maths only: the button and the ✓ draw the accent
     /// itself, never recoloured; only the inks on and beside it change.
     private var accentRGBA: RGBA {
-      guard let appearance = cardAppearance else { return RGBA(r: 0.96, g: 0.38, b: 0.36) }
+      guard let appearance = cardAppearance else { return BrandColor.mandarinAccent.rgba(dark: look.dark) }
       return look.accent.srgbRGBA(for: appearance).composited(over: inks.card)
     }
 
@@ -187,9 +186,11 @@ enum WhatsNew {
     /// white; its ⏎ hint in that ink at 80 % where that still reaches 3:1, else at full.
     private var mainInks: (label: NSColor, hint: NSColor) {
       let fill = accentRGBA
+      // color: white words on the accent, for the contrast maths
       let white = RGBA(r: 1, g: 1, b: 1)
       let label = white.contrastRatio(with: fill) >= Contrast.text ? white : fill.readableInk()
       let hintOpacity: CGFloat = label.minimumContrast(over: [fill], opacity: 0.8) >= Contrast.icon ? 0.8 : 1
+      // color: a contrast-solved ink, its hint at the opacity solved for 3:1
       return (WhatsNew.color(label), WhatsNew.color(label).withAlphaComponent(hintOpacity))
     }
 
@@ -321,8 +322,8 @@ enum WhatsNew {
       edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: WhatsNew.cornerRadius - 0.5)
       edge.fillColor = nil
       edge.lineWidth = 1
-      edge.strokeColor = inks.edge.cgColor
-      // The logo tile: the icon picked in Settings › App icon, in the card's look, with the sign-in card's 7 % hairline.
+      edge.strokeColor = inks.edge.cgColor(in: effectiveAppearance)
+      // The logo tile: the icon picked in Settings › App icon, in the card's look, with a `line` hairline.
       var y = WhatsNew.inset
       let size = WhatsNew.iconSize
       logo.frame = CGRect(x: x, y: y, width: size, height: size)
@@ -332,7 +333,7 @@ enum WhatsNew {
       logoEdge.path = Shapes.continuous(CGRect(x: 0.25, y: 0.25, width: size - 0.5, height: size - 0.5), radius: size * 0.225)
       logoEdge.fillColor = nil
       logoEdge.lineWidth = 0.5
-      logoEdge.strokeColor = (look.dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      logoEdge.strokeColor = NSColor.line.cgColor(in: effectiveAppearance)
       CATransaction.commit()
       y += size + 14
       title.preferredMaxLayoutWidth = w
@@ -484,9 +485,10 @@ enum WhatsNew {
       fade.locations = [0, NSNumber(value: Double(min(0.5, 16 / h))), NSNumber(value: Double(max(0.5, 1 - 32 / h))), 1]
       scroll.layer?.mask = fade
       CATransaction.commit()
-      let black = NSColor.black
+      let black = NSColor.black  // color: a mask's coverage
       // Its start (y 0) is the top: the scroll view's layer is flipped. Pixel sweep, 20 Nov: with the bottom first, the
       // first line faded while more was below, and the last one once scrolled to the end.
+      // color: a mask
       let colors = [black.withAlphaComponent(above ? 0 : 1).cgColor, black.cgColor, black.cgColor, black.withAlphaComponent(below ? 0 : 1).cgColor]
       LayerMotion.replace(fade, "colors", to: colors, animation: animated && changed ? AnimationPolicy.app(.easeOut(duration: 0.15)) : nil)
     }
@@ -741,7 +743,7 @@ enum WhatsNew {
       face.neutral = neutral
       face.pressed = pressed
       Shapes.fill(hover, bounds, radius: 8)
-      hover.backgroundColor = NSColor.labelColor.opacity(pressed ? 0.1 : hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+      hover.backgroundColor = (pressed ? NSColor.background4Glass : hovering ? .background3Glass : .clear).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
       var x = (16 + Self.textWidth(label) + 18).rounded()

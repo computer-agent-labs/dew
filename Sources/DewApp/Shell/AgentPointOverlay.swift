@@ -258,7 +258,7 @@ final class AgentPointingView: NSView {
   // MARK: The box
 
   /// Corner brackets (2.5 pt, round), a thin dark edge under them on a light page when the color is light, a faint fill
-  /// (5 %) and a soft light of the color (35 %, radius 4).
+  /// (10 %) and a soft light of the color (35 %, radius 4).
   private func drawBox(_ box: CGRect, color: NSColor, lightEdge: Bool) {
     let radius = min(8, box.height / 2)
     let holder = StillLayer()
@@ -270,11 +270,11 @@ final class AgentPointingView: NSView {
     let local = CGRect(origin: .zero, size: box.size)
     let fill = StillLayer()
     Shapes.fill(fill, local, radius: radius)
-    fill.backgroundColor = color.withAlphaComponent(0.05).cgColor
+    fill.backgroundColor = color.tint(.faint).cgColor
     holder.addSublayer(fill)
     let brackets = AgentShapes.brackets(in: local, radius: radius)
     if lightEdge {
-      holder.addSublayer(stroke(brackets, color: NSColor.black.withAlphaComponent(0.4).cgColor, width: 2.5 + 1.5))
+      holder.addSublayer(stroke(brackets, color: NSColor.lineStrong.cgColor(in: effectiveAppearance), width: 2.5 + 1.5))
     }
     holder.addSublayer(stroke(brackets, color: color.cgColor, width: 2.5))
     layer?.addSublayer(holder)
@@ -298,7 +298,7 @@ final class AgentPointingView: NSView {
 
   /// "● Your work email": a dot and the label on the agent's glass.
   private func addTag(_ text: String, color: NSColor, frame: CGRect) {
-    let view = AgentPointLabel(palette: palette, still: still, color: color, text: NSAttributedString(string: text, attributes: [.font: Self.tagFont, .foregroundColor: NSColor.labelColor]),
+    let view = AgentPointLabel(palette: palette, still: still, color: color, text: NSAttributedString(string: text, attributes: [.font: Self.tagFont, .foregroundColor: NSColor.textPrimary]),
                                    lines: 1, padding: 10, vertical: 0)
     view.frame = frame
     addSubview(view)
@@ -308,8 +308,8 @@ final class AgentPointingView: NSView {
   /// A note: the site first in the secondary color, then the text; up to four lines.
   private func addNote(_ text: String, site: String?, color: NSColor, frame: CGRect) {
     let shown = NSMutableAttributedString()
-    if let site { shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: Self.noteFont, .foregroundColor: NSColor.secondaryLabelColor])) }
-    shown.append(NSAttributedString(string: text, attributes: [.font: Self.noteFont, .foregroundColor: NSColor.labelColor]))
+    if let site { shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: Self.noteFont, .foregroundColor: NSColor.textSecondary])) }
+    shown.append(NSAttributedString(string: text, attributes: [.font: Self.noteFont, .foregroundColor: NSColor.textPrimary]))
     let view = AgentPointLabel(palette: palette, still: still, color: color, text: shown, lines: 4, padding: Self.notePadding, vertical: 7)
     view.frame = frame
     addSubview(view)
@@ -349,7 +349,7 @@ final class AgentPointingView: NSView {
     var lines: [CAShapeLayer] = []
     var heads: [CAShapeLayer] = []
     if lightEdge {
-      let edgeInk = NSColor.black.withAlphaComponent(0.4).cgColor
+      let edgeInk = NSColor.lineStrong.cgColor(in: effectiveAppearance)
       let l = stroke(line, color: edgeInk, width: Self.arrowWidth + 1.5)
       let h = stroke(head, color: edgeInk, width: Self.arrowWidth + 1.5)
       group.addSublayer(l)
@@ -360,6 +360,7 @@ final class AgentPointingView: NSView {
     // The ink: a gradient from the start (clear when it fades in) to the end, through the line's stroke.
     let ink = StillGradientLayer()
     ink.frame = group.bounds
+    // color: the arrow's fade-in, a gradient stop of its own color at 0
     ink.colors = [color.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, color.cgColor, color.cgColor]
     ink.locations = [0, arrow.fades ? 0.35 : 0, 1]
     ink.startPoint = CGPoint(x: arrow.start.x / size.width, y: arrow.start.y / size.height)
@@ -431,17 +432,18 @@ final class AgentPointingView: NSView {
     dart.position = CGPoint(x: 9 + Self.edgeMark / 2, y: height / 2)
     dart.transform = CATransform3DScale(CATransform3DMakeRotation(degrees * .pi / 180, 0, 0, 1), 0.62, 0.62, 1)
     let path = AgentShapes.dart(at: .zero)
-    if lightEdge { dart.addSublayer(stroke(path, color: NSColor.black.withAlphaComponent(0.4).cgColor, width: AgentShapes.dartEdge + 1.5)) }
+    if lightEdge { dart.addSublayer(stroke(path, color: NSColor.lineStrong.cgColor(in: effectiveAppearance), width: AgentShapes.dartEdge + 1.5)) }
     let fill = StillShapeLayer()
     fill.path = path
     fill.fillColor = color.cgColor
     dart.addSublayer(fill)
+    // color: the pointer's white edge, macOS's own cursor look
     dart.addSublayer(stroke(path, color: NSColor.white.cgColor, width: AgentShapes.dartEdge))
     sign.layer?.addSublayer(dart)
     dart.zPosition = 10
     let label = Label(labelWithString: text)
     DewType.track(label, 11.5, weight: .semibold)
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     label.lineBreakMode = .byClipping
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: 9 + Self.edgeMark + 5 - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
@@ -573,31 +575,32 @@ enum AgentPointDrawing {
       }
       self.box(box, color: color, lightEdge: lightEdge)
       if let tag, let text = entry.text {
-        label(NSAttributedString(string: text, attributes: [.font: AgentPointingView.tagFont, .foregroundColor: NSColor.labelColor]),
+        label(NSAttributedString(string: text, attributes: [.font: AgentPointingView.tagFont, .foregroundColor: NSColor.textPrimary]),
               in: tag, color: color, lines: 1, padding: 10, vertical: 0)
       }
       if let note, let text = entry.text {
         let shown = NSMutableAttributedString()
         if let site = entry.site {
-          shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: AgentPointingView.noteFont, .foregroundColor: NSColor.secondaryLabelColor]))
+          shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: AgentPointingView.noteFont, .foregroundColor: NSColor.textSecondary]))
         }
-        shown.append(NSAttributedString(string: text, attributes: [.font: AgentPointingView.noteFont, .foregroundColor: NSColor.labelColor]))
+        shown.append(NSAttributedString(string: text, attributes: [.font: AgentPointingView.noteFont, .foregroundColor: NSColor.textPrimary]))
         label(shown, in: note, color: color, lines: 4, padding: AgentPointingView.notePadding, vertical: 7)
       }
     }
 
     /// Corner brackets (2.5 pt, round) with the thin dark edge under them for a light color on a light page, the faint
-    /// fill (5 %) and the color's soft light (35 %, radius 4).
+    /// fill (10 %) and the color's soft light (35 %, radius 4).
     private func box(_ box: CGRect, color: NSColor, lightEdge: Bool) {
       let radius = min(8, box.height / 2)
       context.saveGState()
+      // color: the color's soft light, a drawn shadow at the layer's 35 %
       context.setShadow(offset: .zero, blur: 4 * scale, color: color.withAlphaComponent(0.35).cgColor)
       context.beginTransparencyLayer(auxiliaryInfo: nil)
       context.addPath(Shapes.continuous(box, radius: radius))
-      context.setFillColor(color.withAlphaComponent(0.05).cgColor)
+      context.setFillColor(color.tint(.faint).cgColor)
       context.fillPath()
       let brackets = AgentShapes.brackets(in: box, radius: radius)
-      if lightEdge { stroke(brackets, NSColor.black.withAlphaComponent(0.4).cgColor, width: 2.5 + 1.5) }
+      if lightEdge { stroke(brackets, NSColor.lineStrong.cgColor(in: appearance), width: 2.5 + 1.5) }
       stroke(brackets, color.cgColor, width: 2.5)
       context.endTransparencyLayer()
       context.restoreGState()
@@ -611,7 +614,7 @@ enum AgentPointDrawing {
       context.setAlpha(0.9)
       context.beginTransparencyLayer(auxiliaryInfo: nil)
       if lightEdge {
-        let edge = NSColor.black.withAlphaComponent(0.4).cgColor
+        let edge = NSColor.lineStrong.cgColor(in: appearance)
         stroke(line, edge, width: width + 1.5)
         stroke(head, edge, width: width + 1.5)
       }
@@ -622,6 +625,7 @@ enum AgentPointDrawing {
       context.setLineJoin(.round)
       context.replacePathWithStrokedPath()
       context.clip()
+      // color: the arrow's fade-in, a gradient stop of its own color at 0
       let colors = [color.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, color.cgColor, color.cgColor] as CFArray
       let locations: [CGFloat] = [0, arrow.fades ? 0.35 : 0, 1]
       if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: locations) {
@@ -667,28 +671,28 @@ enum AgentPointDrawing {
       context.scaleBy(x: 0.62, y: 0.62)
       context.translateBy(x: -AgentShapes.dartSize.width / 2, y: -AgentShapes.dartSize.height / 2)
       let dart = AgentShapes.dart(at: .zero)
-      if lightEdge { stroke(dart, NSColor.black.withAlphaComponent(0.4).cgColor, width: AgentShapes.dartEdge + 1.5) }
+      if lightEdge { stroke(dart, NSColor.lineStrong.cgColor(in: appearance), width: AgentShapes.dartEdge + 1.5) }
       context.addPath(dart)
       context.setFillColor(color.cgColor)
       context.fillPath()
-      stroke(dart, NSColor.white.cgColor, width: AgentShapes.dartEdge)
+      stroke(dart, NSColor.white.cgColor, width: AgentShapes.dartEdge)  // color: the pointer's white edge, macOS's own cursor look
       context.restoreGState()
       let font = AgentPointingView.edgeFont
       let height = ceil(font.ascender - font.descender + font.leading)
       let x = frame.minX + 9 + AgentPointingView.edgeMark + 5
-      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.textPrimary])
         .draw(with: CGRect(x: x, y: frame.midY - height / 2, width: max(0, frame.maxX - x), height: height),
               options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
-    /// `MarkerGlass` still: the palette's background, solid, the color at a quarter of its alpha over it.
+    /// `MarkerGlass` still: the palette's background, solid, the color's medium tint over it.
     private func glass(_ frame: CGRect, color: NSColor) {
       let path = Shapes.continuous(frame, radius: Metrics.tabRowCornerRadius)
       context.addPath(path)
       context.setFillColor(background.cgColor(in: appearance))
       context.fillPath()
       context.addPath(path)
-      context.setFillColor(color.withAlphaComponent(color.alphaComponent * 0.25).cgColor)
+      context.setFillColor(color.tint(.medium).cgColor)
       context.fillPath()
     }
 

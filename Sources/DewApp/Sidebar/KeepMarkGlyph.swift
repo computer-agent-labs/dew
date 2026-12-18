@@ -213,7 +213,7 @@ final class KeepMarkGlyph {
     // Points of the 16 pt square, y down, the headroom above it.
     c.translateBy(x: 0, y: CGFloat(height) - headroom * k)
     c.scaleBy(x: k, y: -k)
-    c.setFillColor(CGColor(gray: 0, alpha: 1))
+    c.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage (the ink fills it below)
     for (i, part) in parts.enumerated() {
       let body = part.body
       c.setBlendMode(.clear)
@@ -222,7 +222,7 @@ final class KeepMarkGlyph {
       c.addPath(body)
       c.setLineWidth(2)
       c.setLineJoin(.round)
-      c.setStrokeColor(CGColor(gray: 0, alpha: 1))
+      c.setStrokeColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
       c.strokePath()
       c.setBlendMode(.normal)
       if showing?.contains(i) ?? true {

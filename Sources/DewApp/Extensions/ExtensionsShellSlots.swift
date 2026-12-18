@@ -175,7 +175,7 @@ final class ExtensionsSideSlot: NSView {
 
     override func layout() {
       super.layout()
-      let g = SymbolImages.image("puzzlepiece.extension.fill", pointSize: 26, color: .secondaryLabelColor, appearance: effectiveAppearance,
+      let g = SymbolImages.image("puzzlepiece.extension.fill", pointSize: 26, color: .textSecondary, appearance: effectiveAppearance,
                                 scale: window?.backingScaleFactor ?? 2)
       let gh = g?.size.height ?? 0
       let l = label.intrinsicContentSize

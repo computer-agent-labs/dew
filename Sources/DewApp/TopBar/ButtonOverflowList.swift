@@ -60,9 +60,9 @@ struct HoverAfterMove {
 }
 
 /// A row of a "Your buttons" list (`OverflowRow`, the editor panel's `PanelRow`, `EditableOverflowRow`): its glyph
-/// (`CommandRowIcon`: 16 pt in a 20 pt box, the primary at 80 %), its name on one line, and at its end the command's keys
+/// (`CommandRowIcon`: 16 pt in a 20 pt box, in text secondary), its name on one line, and at its end the command's keys
 /// (`KeycapRow`, 18 pt) and a trailing glyph (the panel's + or ✓, the editable row's ≡). 30 pt tall, 8 pt in; hovered, the
-/// primary at `hoverOpacity` behind it in a 6 pt continuous corner. A click runs `action`.
+/// Background 3 behind it in a 6 pt continuous corner. A click runs `action`.
 @MainActor
 final class ButtonListRow: NSView {
   /// Taller at a bigger Text size (`DewType.height`), as its name grows.
@@ -77,7 +77,6 @@ final class ButtonListRow: NSView {
   var disabled = false { didSet { if disabled != oldValue { alphaValue = disabled ? 0.45 : 1; Pointer.refresh(self) } } }
   /// Where the glyph starts (8; 26 for an editable row, its − before it).
   var leading: CGFloat = 8 { didSet { needsLayout = true } }
-  var hoverOpacity: CGFloat = 0.08
   /// The keys' colors: the window's palette's once `followPalette` is called (`KeycapView` reads `Palette` from its
   /// environment), else the static ones.
   private var keyColors = PaletteColors() { didSet { if keyColors != oldValue { needsLayout = true } } }
@@ -166,14 +165,14 @@ final class ButtonListRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let h = bounds.height
     Shapes.fill(fill, bounds, radius: 6)
-    fill.backgroundColor = NSColor.labelColor.opacity(hovers && hovering && !disabled ? hoverOpacity : 0).cgColor(in: appearance)
+    fill.backgroundColor = (hovers && hovering && !disabled ? keyColors.levels.background3 : .clear).cgColor(in: appearance)
     var x = leading
     // `CommandRowIcon`: a glyph 17 pt high, an image 20, in a 20 pt box.
     let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
     if iconDrawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
       iconDrawnFor = (icon, appearance.name, scale)
       iconFrame = nil
-      if let drawn = IconGlyph.draw(icon, .init(color: NSColor.labelColor.opacity(0.8), fontSize: 16, size: 20, height: boxHeight,
+      if let drawn = IconGlyph.draw(icon, .init(color: .textSecondary, fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
                                         cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: iconLayer)
@@ -194,7 +193,7 @@ final class ButtonListRow: NSView {
     // From the end: the trailing glyph, then the keys 8 pt before it.
     var end = bounds.width - 8
     if let symbol = trailingSymbol,
-       let image = SymbolImages.image(symbol, pointSize: DewType.icon(13), color: trailingTertiary ? .tertiaryLabelColor : .secondaryLabelColor,
+       let image = SymbolImages.image(symbol, pointSize: DewType.icon(13), color: trailingTertiary ? .textTertiary : .textSecondary,
                                      appearance: appearance, scale: scale) {
       trailing.isHidden = false
       image.apply(to: trailing)
@@ -536,7 +535,7 @@ final class ButtonOverflowList: NSView, NSPopoverDelegate {
       if !editing, i == rows.count - 1 {
         // `Divider().padding(.vertical, 4)`.
         divider.frame = CGRect(x: 6, y: y + 4, width: bounds.width - 12, height: 1)
-        divider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+        divider.backgroundColor = NSColor.line.cgColor(in: appearance)
         y += 9 + 2
       }
       row.frame = CGRect(x: 6, y: y, width: bounds.width - 12, height: ButtonListRow.height)
@@ -732,7 +731,7 @@ final class RemoveBadgeRow: NSView {
 
   override func layout() {
     super.layout()
-    guard let image = SymbolImages.image("minus.circle.fill", pointSize: 13, weight: .semibold, color: .secondaryLabelColor,
+    guard let image = SymbolImages.image("minus.circle.fill", pointSize: 13, weight: .semibold, color: .textSecondary,
                                         appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return }
     image.apply(to: glyph)
     glyph.bounds = CGRect(origin: .zero, size: image.size)

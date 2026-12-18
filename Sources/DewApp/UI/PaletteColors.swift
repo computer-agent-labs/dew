@@ -6,6 +6,8 @@ import DewCore
 /// copy, never from the @Observable palette. A palette write that changes none of them lays nothing out.
 struct PaletteColors: Equatable {
   var background: NSColor = .staticBackground
+  /// The foundation's levels over `background` (`Palette.levels`, design rule C16).
+  var levels: ThemeLevels = .fixed
   /// Words on an accent fill (`HintInk.onAccentFill`): Light or Dark's own background in Magic, never its tint.
   var onAccent: NSColor = .staticBackground
   var accent: NSColor = .accentMain
@@ -20,6 +22,7 @@ struct PaletteColors: Equatable {
   @MainActor init(_ palette: Palette?) {
     guard let palette else { return }
     background = palette.background
+    levels = palette.levels
     onAccent = HintInk.onAccentFill(palette)
     accent = palette.accent
     accentAlt = palette.accentAlt
@@ -34,7 +37,7 @@ struct PaletteColors: Equatable {
 
   /// `Palette.frameGlassFillOpacity(dark:)`.
   @MainActor func frameGlassFillOpacity(dark: Bool) -> Double {
-    if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
+    if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }  // color: an opacity, not a color (MaxGlass's fill)
     return incognito ? InkGlass.glassFillOpacity : min(1, Palette.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 

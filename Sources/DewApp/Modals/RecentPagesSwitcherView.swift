@@ -55,7 +55,7 @@ final class RecentPagesSwitcherView: NSView {
     glass.rimInset = 1
     clip.addSubview(glass)
     DewType.track(header, 12, weight: .medium)
-    header.textColor = .secondaryLabelColor
+    header.textColor = .textSecondary
     clip.addSubview(header)
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
@@ -87,6 +87,7 @@ final class RecentPagesSwitcherView: NSView {
         guard recent.isVisible, let cache = self.app.commandSystem?.imageCache else { continue }
         if let url = shown.rowIcon.imageURL {
           r.add(cache.image(for: url, offline: shown.isPrivate))
+          // color: a favicon's own color
           if self.app.palette.resolvedColorScheme == .dark { r.add(cache.accentColor(for: url, offline: true)) }
         }
         // The workspace icon of a row that shows one, offline as its page is.
@@ -184,7 +185,7 @@ final class RecentPagesSwitcherView: NSView {
     glass.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
     outline.frame = card.bounds
     outline.path = Shapes.continuous(card.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     // `glassPanelShadow()`.
     cardShadow.frame = bounds
     cardShadow.isHidden = false
@@ -261,8 +262,8 @@ final class RecentPagesSwitcherView: NSView {
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
-      dash.textColor = .secondaryLabelColor
-      workspaceTitle.textColor = .secondaryLabelColor
+      dash.textColor = .textSecondary
+      workspaceTitle.textColor = .textSecondary
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       // `.buttonStyle(.dewPlain)`: the pointing hand.
@@ -276,6 +277,7 @@ final class RecentPagesSwitcherView: NSView {
 
     /// `DarkFaviconPlate`: in dark mode, a near-black favicon (its accent's luminance under 0.08) on a light 20 pt plate.
     static func wantsPlate(_ icon: IconSpec, cache: CommandImageCache?, appearance: NSAppearance) -> Bool {
+      // color: a favicon's own color
       guard ColorMath.isDark(appearance), let url = icon.imageURL, let accent = cache?.accentColor(for: url, offline: true),
             let rgb = accent.usingColorSpace(.sRGB) else { return false }
       func linear(_ c: CGFloat) -> Double { let c = Double(c); return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
@@ -292,13 +294,13 @@ final class RecentPagesSwitcherView: NSView {
                                      cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale)
       showsPlate = Self.wantsPlate(rowIcon, cache: cache, appearance: appearance)
       workspaceIconDrawn = workspace.flatMap {
-        IconGlyph.draw($0.iconSpec, .init(color: .secondaryLabelColor, fontSize: DewType.icon(12), size: DewType.icon(16), height: DewType.icon(16)),
+        IconGlyph.draw($0.iconSpec, .init(color: .textSecondary, fontSize: DewType.icon(12), size: DewType.icon(16), height: DewType.icon(16)),
                        cache: cache, offline: page.isPrivate,
                            appearance: appearance, scale: scale)
       }
       captureGlyphs = [:]
       for (symbol, on) in [("mic.fill", page.isCapturingMicrophone), ("video.fill", page.isCapturingCamera)] where on {
-        captureGlyphs[symbol] = SymbolImages.image(symbol, pointSize: 13, color: .labelColor, appearance: appearance, scale: scale)
+        captureGlyphs[symbol] = SymbolImages.image(symbol, pointSize: 13, color: .textPrimary, appearance: appearance, scale: scale)
       }
       var spoken = [page.rowTitle]
       if let workspace { spoken += ["–", workspace.title] }
@@ -332,6 +334,7 @@ final class RecentPagesSwitcherView: NSView {
       let plateRect = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
       plate.isHidden = !showsPlate
       Shapes.fill(plate, plateRect, radius: 5)
+      // color: a light plate under a favicon's own colors
       plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
       x += side + 12
       // The trailing glyphs, from the end.

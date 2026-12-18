@@ -46,7 +46,7 @@ final class ExtensionMarkerLabel: NSView {
       icon = view
     }
     let size = Self.fontSize(dense: dense)
-    stop = MarkerWordButton(app: app, title: "Stop", size: size, color: .alertRed,
+    stop = MarkerWordButton(app: app, title: "Stop", size: size, color: .failureInk,
                             tip: { "Stop \(mark.name): it lets go of your pages until you resume it" })
     resume = MarkerWordButton(app: app, title: "Resume", size: size, color: AgentColor.steady(for: mark.extensionID).color,
                               tip: { "Let \(mark.name) control pages again" })
@@ -149,15 +149,15 @@ final class ExtensionMarkerLabel: NSView {
     glass.color = color
     glass.frame = bounds
     name.isHidden = !showsName
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     stoppedText.isHidden = !(showsName && mark.stopped)
-    stoppedText.textColor = .secondaryLabelColor
+    stoppedText.textColor = .textSecondary
     stop.isHidden = mark.stopped
     resume.isHidden = !mark.stopped
     // In its color, as light or dark as text on this glass needs (design rule C10): a pale one (lime, amber) darker in
     // light mode.
     resume.label.textColor = glass.readableInk(color)
-    stop.label.textColor = glass.readableInk(.alertRed)
+    stop.label.textColor = glass.readableInk(.failureInk)
     icon.alphaValue = mark.stopped ? 0.5 : 1
     let mid = bounds.height / 2
     var x = Self.padding(dense: dense)
@@ -175,7 +175,7 @@ final class ExtensionMarkerLabel: NSView {
       }
     }
     let h: CGFloat = dense ? 10 : 12
-    divider.backgroundColor = NSColor.labelColor.opacity(0.15).cgColor(in: appearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     divider.frame = CGRect(x: x, y: mid - h / 2, width: 1, height: h)
     x += 1 + spacing
     let shown = button

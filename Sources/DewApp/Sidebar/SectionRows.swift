@@ -167,7 +167,7 @@ final class SectionLabel: NSView {
     let colors = shown.colors
     layer?.backgroundColor = colors.frameFill.cgColor(in: appearance)
     let focused = isFocused
-    let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : NSColor.labelColor.opacity(0.6)
+    let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : .textTertiary
     if label.stringValue != title { label.stringValue = title }
     // The title tints on the interactive spring as its area takes or loses the focus: a copy of the title in its old
     // tint fades out over it as it fades in, a blend of the two colors. A live copy, not a still: the title draws with
@@ -435,7 +435,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
     // drag start and back up & in on drag end with zero frame-0 jump.
     let pill = CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill)
     let on = !hidesForDrag && (hovering || shown.lit)
-    let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .secondaryLabelColor
+    let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .textSecondary
     let title = self.title
     let scale = window?.backingScaleFactor ?? 2
     if let image = SymbolImages.image("plus", pointSize: RowSize.symbol(15), weight: .medium, color: iconColor, appearance: appearance,
@@ -445,7 +445,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
       plus.frame = Pixel.centered(image.size, on: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), scale: scale)
     }
     if label.stringValue != title { label.stringValue = title }
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset + RowSize.favicon + 10 - 2
     label.frame = CGRect(x: x, y: pill.midY - s.height / 2, width: min(s.width, max(0, bounds.width - x)), height: s.height)
@@ -459,7 +459,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
         chip.cornerRadius = bounds.height >= RowSize.pitch ? 10 : 6
         let chipInset: CGFloat = bounds.height >= RowSize.pitch ? RowSize.pillInset : 1
         chip.frame = CGRect(x: 0, y: chipInset, width: bounds.width, height: max(0, bounds.height - 2 * chipInset))
-        chip.backgroundColor = accent.opacity(0.14).cgColor(in: appearance)
+        chip.backgroundColor = accent.tint(.soft).cgColor(in: appearance)
         chip.opacity = 1
       }
       if transitioned, !isHiddenForFreshPage, window != nil, AnimationPolicy.app.enabled, let cl = contentHost.layer {
@@ -500,7 +500,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
     setAccessibilityElement(!hidden)
     guard !hidden else { return }
     chip.frame = pill
-    chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
+    chip.backgroundColor = (on ? iconColor.tint(.faint) : .clear).cgColor(in: appearance)
     let targetOpacity: Float = shown.classicSidebar && shown.dragging ? 0 : 1
     if transitioned, window != nil, AnimationPolicy.app.enabled, let cl = contentHost.layer {
       let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)

@@ -629,7 +629,7 @@ final class TaskManagerView: NSView {
 
     // The header row: the title after the stoplights, on their middle; the search field at the right edge.
     let (mid, lightsEnd) = stoplightsMid
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: lightsEnd + 16 - 2, y: mid - ts.height / 2, width: ts.width, height: ts.height)
     let sw = min(240, max(140, bounds.width - title.frame.maxX - 2 * m))
@@ -652,15 +652,15 @@ final class TaskManagerView: NSView {
     // The card: the column names over the list, a hairline between.
     let cardRect = CGRect(x: m, y: cardTop, width: bounds.width - 2 * m, height: max(0, by - 16 - cardTop))
     card.frame = cardRect
-    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     let hh = DewType.height(32)
     let inner = cardRect.insetBy(dx: 1, dy: 1)
     header.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: hh)
     headerLine.frame = CGRect(x: inner.minX + Self.textInset, y: header.frame.maxY, width: inner.width - 2 * Self.textInset, height: 1)
-    headerLine.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    headerLine.backgroundColor = NSColor.line.cgColor(in: appearance)
     scroll.frame = CGRect(x: inner.minX, y: headerLine.frame.maxY, width: inner.width, height: max(0, inner.maxY - headerLine.frame.maxY))
     // The columns as the table lays them out: the numbers' widths from the right, the task the rest.
     var right = inner.width
@@ -803,7 +803,7 @@ final class TaskTable: NSTableView {
   }
 }
 
-/// A row: the accent at 12 % picked and 6 % under the pointer, as a list page's (`SelectableRow`), on a squircle 6 pt in
+/// A row: the accent tinted `.soft` picked and `.faint` under the pointer, as a list page's (`SelectableRow`), on a squircle 6 pt in
 /// from the card's sides and 2 pt from the row's (r8, design rule R2: a picked row in a list), and a hairline under it from
 /// the text edge (design rule G7), none under the last nor beside a lit row.
 @MainActor
@@ -811,7 +811,7 @@ final class TaskRowView: NSTableRowView {
   static let identifier = NSUserInterfaceItemIdentifier("taskManager.row")
   /// The lit squircle's inset: from the card's sides (the row is 1 pt inside its edge), and from the row's top and bottom.
   static let pillInset = CGSize(width: 5, height: 2)
-  var accent: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
+  var accent: NSColor = .accentMain { didSet { needsDisplay = true } }
   var textEdge: CGFloat = 0 { didSet { needsDisplay = true } }
   var isLast = false { didSet { needsDisplay = true } }
   var hovered = false { didSet { if hovered != oldValue { needsDisplay = true } } }
@@ -829,22 +829,22 @@ final class TaskRowView: NSTableRowView {
   /// Its words keep their own colors when it's picked (not the system's white on blue).
   override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
 
-  private func fillPill(_ alpha: CGFloat) {
+  private func fillPill(_ step: TintStep) {
     guard let context = NSGraphicsContext.current?.cgContext else { return }
     let rect = bounds.insetBy(dx: Self.pillInset.width, dy: Self.pillInset.height)
     context.addPath(Shapes.continuous(rect, radius: 8))
-    context.setFillColor(accent.withAlphaComponent(alpha).cgColor)
+    context.setFillColor(accent.tint(step).cgColor)
     context.fillPath()
   }
 
   override func drawBackground(in dirtyRect: NSRect) {
-    if hovered, !isSelected { fillPill(0.06) }
+    if hovered, !isSelected { fillPill(.faint) }
     guard !isLast, !isSelected, !hovered, !isNextRowSelected, !nextLit else { return }
-    NSColor.labelColor.withAlphaComponent(0.07).setFill()
+    NSColor.line.setFill()
     NSRect(x: textEdge, y: isFlipped ? bounds.maxY - 1 : bounds.minY, width: bounds.width - textEdge - TaskManagerView.textInset, height: 1).fill()
   }
 
-  override func drawSelection(in dirtyRect: NSRect) { fillPill(0.12) }
+  override func drawSelection(in dirtyRect: NSRect) { fillPill(.soft) }
 }
 
 /// A row menu item's action as a closure.
@@ -897,7 +897,7 @@ final class TaskCell: NSTableCellView {
     }
     label.font = DewType.font(13)
     label.stringValue = text
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     icon.image = image
     icon.imageScaling = symbol ? .scaleNone : .scaleProportionallyUpOrDown
     icon.contentTintColor = symbol ? Settings.secondaryText : nil

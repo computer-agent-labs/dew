@@ -22,7 +22,7 @@ enum ComposerDraw {
 // MARK: - Send and Stop
 
 /// Send, and Stop in its place while an agent works with nothing typed (`ComposerSendButton`): a 28 pt squircle, the
-/// accent's with something to send (a white arrow, 13 pt bold), a quiet gray without; Stop the primary at 85 % with a
+/// accent's with something to send (a white arrow, 13 pt bold), a Background 2 without; Stop the primary with a
 /// stop square (11 pt bold) in white, black in dark. While the field's words are dictated (`recording`), the squircle is
 /// the mild danger red with a white microphone. The Agents hub's composers, a chat's field box (`ChatFieldBox`: Ask Dew)
 /// and a report's thread use it.
@@ -100,9 +100,10 @@ final class ComposerSendButton: NSView {
     let box = CGRect(x: (bounds.width - 28) / 2, y: (bounds.height - 28) / 2, width: 28, height: 28)
     shape.frame = bounds
     shape.path = Shapes.continuous(box, radius: 8)
-    let fill: NSColor = stops ? NSColor.labelColor.opacity(0.85) : recording ? .mildDanger : enabled ? app.palette.accent : NSColor.labelColor.opacity(0.08)
+    let fill: NSColor = stops ? NSColor.textPrimary : recording ? .mildDanger : enabled ? app.palette.accent : app.palette.levels.background2Glass
     shape.fillColor = fill.cgColor(in: appearance)
-    let ink: NSColor = stops ? (dark ? .black : .white) : enabled || recording ? .white : .secondaryLabelColor
+    // color: words on the accent or on the primary words' fill
+    let ink: NSColor = stops ? (dark ? .black : .white) : enabled || recording ? .white : .textSecondary
     let symbol = stops ? "stop.fill" : recording ? "mic.fill" : "arrow.up"
     ComposerDraw.symbol(symbol, pointSize: stops ? 11 : 13, weight: .bold, color: ink, in: box, layer: glyph, view: self)
     // Off, the button draws at half strength, the box and the arrow as one picture; dictating, it stays whole.

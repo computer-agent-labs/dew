@@ -167,7 +167,7 @@ final class DewMenuList: NSView, NSPopoverDelegate {
       case .header(let title):
         let label = Label(labelWithString: title)
         DewType.track(label, 11, weight: .semibold)
-        label.textColor = .secondaryLabelColor
+        label.textColor = .textSecondary
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
         ViewAnchors.tag(label, "\(id).\(index)")
@@ -268,7 +268,7 @@ final class DewMenuList: NSView, NSPopoverDelegate {
         view.frame = CGRect(x: 6 + 8 - 2, y: y + (index == 0 ? 2 : 6), width: w - 16 + 4, height: lh)
       case .divider:
         view.frame = CGRect(x: 6 + 8, y: y + 4, width: w - 16, height: 1)
-        view.layer?.backgroundColor = NSColor.separatorColor.opacity(0.6).cgColor(in: appearance)
+        view.layer?.backgroundColor = NSColor.line.cgColor(in: appearance)
       }
       y += h
     }
@@ -453,9 +453,10 @@ final class DewMenuList: NSView, NSPopoverDelegate {
       let appearance = effectiveAppearance
       let selected = enabled && list.isSelected(index)
       Shapes.fill(fill, bounds, radius: DewMenuList.rowRadius)
-      let color = NSColor.labelColor.opacity(pressed ? 0.14 : selected ? 0.08 : 0).cgColor(in: appearance)
+      // Selected Background 3, pressed 4, see-through over the menu's glass (design rule C16).
+      let color = (pressed ? NSColor.background4Glass : selected ? .background3Glass : .clear).cgColor(in: appearance)
       LayerMotion.replace(fill, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
-      let ink: NSColor = item.role == .destructive ? .systemRed : .labelColor
+      let ink: NSColor = item.role == .destructive ? .mildDanger : .textPrimary
       var x: CGFloat = 8
       // The check's line: the row's middle, or a wrapped row's first line's.
       let mid = wraps ? (DewMenuList.rowHeight - Self.line) / 2 + Self.line / 2 : bounds.height / 2

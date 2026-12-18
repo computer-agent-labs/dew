@@ -45,7 +45,7 @@ extension DewAgentPersonBubble {
 /// of the chat's width, as narrow as its words, a sidebar card's corners, on the accent at 18 % (20 % in dark), embossed;
 /// 13 × 9 pt in, the chat's 14 pt text with 2 pt between lines. A card's press, a job's update, a worker's question or an
 /// answer Dew started a turn on each have their mark before the words (quiet, the last in the accent), those words gray.
-/// Another agent's words sit on the primary at 6 % (9 % in dark) under their caption. The person's own words have a Copy
+/// Another agent's words sit on Background 2 under their caption. The person's own words have a Copy
 /// under the bubble's trailing edge, shown while the pointer is on its row, always laid out; the last question, while it
 /// can be taken back, has Edit 2 pt before it (as ChatGPT's and Claude's Edit sits). What came of the
 /// words (an outside agent's reply: "Delivered", 11 pt gray, wrapping, its lines on the trailing side) and what can be
@@ -113,26 +113,26 @@ final class DewAgentPersonBubble: NSView, ListRow {
     let quiet = note != nil || fromJob || fromDew || restarted
     text = SelectableText(NSAttributedString(string: words, attributes: [
       .font: DewType.font(SelectableText.chatFontSize), .paragraphStyle: paragraph,
-      .foregroundColor: quiet ? NSColor.secondaryLabelColor : NSColor.labelColor,
+      .foregroundColor: quiet ? NSColor.textSecondary : NSColor.textPrimary,
     ]), openLink: { _ in })
     text.agentRefontOnTextSize { DewType.font(SelectableText.chatFontSize) }
     captionLabel = caption.map { words in
       let label = Label(labelWithString: words)
       DewType.track(label, 10)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       return label
     }
     noteLabel = note.map { words in
       let label = WrapLabel(wrappingLabelWithString: words)
       DewType.track(label, 10)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       label.isSelectable = false
       return label
     }
     statusLabel = status.map { words in
       let label = WrapLabel(wrappingLabelWithString: words)
       DewType.track(label, 11)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       label.alignment = .right
       label.isSelectable = false
       label.setAccessibilityIdentifier("agents.outside.reply.status")
@@ -247,7 +247,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
 
   private func markImage() -> SymbolImages.Rendered? {
     guard let markSpec else { return nil }
-    return SymbolImages.image(markSpec.symbol, pointSize: SelectableText.chatFontSize, color: markSpec.accent ? accent : .secondaryLabelColor,
+    return SymbolImages.image(markSpec.symbol, pointSize: SelectableText.chatFontSize, color: markSpec.accent ? accent : .textSecondary,
                              appearance: effectiveAppearance, scale: scale)
   }
 
@@ -358,7 +358,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
     fill.frame = bubble
     fill.cornerRadius = min(radius, bubble.height / 2)
     // In light, strong enough to stand off the workspace's own warm surface.
-    let color: NSColor = byAgent ? NSColor.labelColor.opacity(dark ? 0.09 : 0.06) : accent.opacity(dark ? 0.2 : 0.18)
+    let color: NSColor = byAgent ? app.palette.levels.background2Glass : accent.tint(.soft)
     fill.backgroundColor = color.cgColor(in: appearance)
     emboss.update(rect: bubble, cornerRadius: radius, dark: dark, isOn: true)
     var y = bubble.minY + 9

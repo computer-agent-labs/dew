@@ -593,17 +593,17 @@ final class WorkspaceActions: NSView {
         label.frame = CGRect(x: 7 - 2, y: (bounds.height - size.height) / 2, width: ceil(size.width), height: size.height)
         // Hovered, raspberry; in dark, lightened only where it wouldn't read on its chip over the frame (a bold dark theme).
         let danger = ColorMath.isDark(appearance)
-          ? NSColor.mildDanger.readable(on: NSColor.mildDanger.opacity(0.12).flattened(over: ground)) : .mildDanger
-        label.textColor = hovering ? danger : NSColor.labelColor.opacity(0.65)
-        chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
+          ? NSColor.mildDanger.readable(on: NSColor.mildDanger.tint(.faint).flattened(over: ground)) : .mildDanger
+        label.textColor = hovering ? danger : .textSecondary
+        chip.backgroundColor = (hovering ? NSColor.mildDanger.tint(.faint) : .clear).cgColor(in: appearance)
       } else if kind == .icon {
-        // The broom's look: a 15 pt glyph in its 26 pt box, primary at 65 %, 90 % hovered over a primary 8 % chip.
-        chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+        // The broom's look: a 15 pt glyph in its 26 pt box, text secondary, primary hovered over a Background 3 chip.
+        chip.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
         chip.opacity = isEnabled ? 1 : 0.45
         let scale = window?.backingScaleFactor ?? 2
         if let icon, iconDrawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
           iconDrawnFor = (icon, appearance.name, scale)
-          let style = IconGlyph.Style(color: .labelColor, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3, templateRendering: true)
+          let style = IconGlyph.Style(color: .textPrimary, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3, templateRendering: true)
           if let drawn = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
             drawn.apply(to: glyph)
             glyph.contentsScale = scale
@@ -618,17 +618,17 @@ final class WorkspaceActions: NSView {
         glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
         glyph.opacity = hovering ? 0.9 : 0.65
       } else {
-        chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+        chip.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
         // On whole pixels (at 5.5, 3.5 pt the broom was blurred).
         let box = Pixel.centered(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
         glyph.isHidden = sweeping
         if sweeping {
-          sweep.show(frame: box) { [weak self] image in self?.tinted(image, NSColor.labelColor.opacity(0.9), size: 15) }
+          sweep.show(frame: box) { [weak self] image in self?.tinted(image, .textPrimary, size: 15) }
           sweep.start()
         } else {
           sweep.stop()
           chip.opacity = isEnabled ? 1 : 0.45
-          let ink = NSColor.labelColor.opacity(hovering ? 0.9 : 0.65)
+          let ink = hovering ? NSColor.textPrimary : .textSecondary
           glyph.frame = box
           // Disabled, the broom draws at half its ink on top of the button's 45 % (measured, 1x: the
           // reference capture's broom had 1,337 levels of ink, 2,654 at full); Clear's words don't. Both on the

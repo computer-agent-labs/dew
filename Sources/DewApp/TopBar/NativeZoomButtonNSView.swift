@@ -5,7 +5,7 @@ import DewCore
 /// draw them, so they read on every accent. They were the light's color at 50 % multiplied over it, which a light
 /// accent (fig) all but hid.
 enum StoplightGlyph {
-  static let ink = NSColor.black.withAlphaComponent(0.6)
+  static let ink = NSColor.black.withAlphaComponent(0.6)  // color: macOS's own stoplight glyphs
 }
 
 final class NativeZoomButtonNSView: TopBarTrackingNSView {

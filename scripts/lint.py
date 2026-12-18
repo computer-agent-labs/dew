@@ -116,6 +116,19 @@
    `<name>.setAccessibilityEnabled(` in the same block, and a subclass overrides `isAccessibilityEnabled()` or calls
    `setAccessibilityEnabled(` in its body, as ViewRectElement does. The harness is skipped.
 
+26. Colors come from the design system (design rules C7, C9, C16 to C18): outside Sources/DewCore/DesignSystem/ and the
+   harness, no Swift line names macOS's label colors (`labelColor`, `secondaryLabelColor`, `tertiaryLabelColor`,
+   `quaternaryLabelColor`), its system colors (`systemRed` …, `controlAccentColor`, `controlBackgroundColor`,
+   `windowBackgroundColor`, `textBackgroundColor`, `accentColor`) or a raw color literal (`hexLiteral:`, `NSColor(hex:`,
+   an `NSColor(` / `Color(` / `CGColor(` made from numbers), and fades none of the system's colors by hand (a text or
+   background level, a line, white or black, a role's or the accent's color `.opacity(` / `.withAlphaComponent(`): a
+   view takes the token for what each thing is (design rule C18's map), a recipe's white or black
+   (`raisedWhite`, `keycapTop`, `scrim`, `shadowBlack` …), a tint step (`.tint(.soft)`). Any `.opacity(` /
+   `.withAlphaComponent(` on a color is a hand-set fade, but the codified ones (the frame glass's fill, the recipes',
+   the lines', the top bar's band: COLOR_FADE_CODIFIED), and any color made from components (`NSColor(srgbRed:` …) is
+   a raw one. A place that must keep one (an engine-facing color, a picture's own pixels, a mask's coverage)
+   says why with `// color: <why>` on its line or in the comment lines right above it.
+
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
 
@@ -1002,6 +1015,60 @@ TEXT_SIZE_RAW = re.compile(r"\b(systemFont|monospacedSystemFont|monospacedDigitS
                            r"|\bDewFont\.display\(|\bMetrics\.(tabPillHeight|tabRowPitch|workspaceTitleHeight|faviconSize)\b")
 
 
+COLOR_FREE = ("DewCore/DesignSystem/", "DewApp/Testing/")
+# Rule 26 reads the views: the app and DewCore's UI. The engine, search, runtime and backend handle a page's own colors.
+COLOR_VIEWS = ("DewApp/", "DewCore/UI/")
+COLOR_SYSTEM = re.compile(r"\b(labelColor|secondaryLabelColor|tertiaryLabelColor|quaternaryLabelColor|controlAccentColor|"
+                          r"controlBackgroundColor|windowBackgroundColor|textBackgroundColor|accentColor|"
+                          r"system(Red|Green|Orange|Yellow|Blue|Gray|Pink|Purple|Teal|Mint|Brown|Indigo|Cyan|Fill))\b|"
+                          r"\.(separatorColor|placeholderTextColor|disabledControlTextColor|linkColor|controlTextColor|"
+                          r"selectedContentBackgroundColor|unemphasizedSelectedContentBackgroundColor|keyboardFocusIndicatorColor|"
+                          r"selectedTextBackgroundColor|findHighlightColor|underPageBackgroundColor|selectedControlColor|"
+                          r"selectedMenuItemTextColor|alternateSelectedControlTextColor|gridColor|headerTextColor)\b")
+COLOR_LITERAL = re.compile(r"hexLiteral:|\bNSColor\(hex:|\b(NSColor|CGColor|Color)\((srgbRed|red|calibratedRed|deviceRed|"
+                           r"displayP3Red|white|calibratedWhite|deviceWhite|hue|calibratedHue|gray):")
+# Any color faded by hand: a level is never faded, the recipes' whites and blacks are tokens (`raisedWhite`, `keycapTop`,
+# `scrim` …), a tint is `.tint(.faint|.soft|.medium|.strong)`. The codified opacities pass: the frame glass's fill
+# (`glassFillOpacity`), the recipes' (`GlassRecipe`), the lines' (`lineOpacity`) and the top bar's band (`ToolbarInk`).
+COLOR_FADED = re.compile(r"\.(opacity|withAlphaComponent)\(")
+# Colors made by mixing (`blended(withFraction:of:)`, `darken`/`lighten`/`saturate(by:)`), from components in a theme
+# struct (`RGBA(r:` / `RGBA(hex:`) or a color space, AppKit's named colors, and plain white or black outside a shadow or
+# a mask: each is a color the system didn't give.
+COLOR_MADE = re.compile(r"\.(blended\(withFraction|darken\(by|lighten\(by|saturate\(by)|\bRGBA\((r:|hex:)|"
+                        r"\b(NSColor|CGColor)\(colorSpace:|"
+                        r"\bNSColor\.(gray|red|green|blue|orange|yellow|brown|purple|cyan|magenta|lightGray|darkGray)\b")
+COLOR_PLAIN = re.compile(r"\bNSColor\.(white|black)\b|(?<![\w.])\.(white|black)\b(?!\s*\()(?!:)")
+# A font's or a symbol's `.black` weight isn't a color: taken out of the line before it's read.
+COLOR_WEIGHT = re.compile(r"[wW]eight[^,)]*\.black\b")
+COLOR_PLAIN_OK = re.compile(r"[sS]hadow|[mM]ask")
+COLOR_FADE_CODIFIED = re.compile(r"[gG]lassFillOpacity|GlassRecipe|lineOpacity|lineStrongOpacity|[pP]lateOpacity|disabledIconOpacity")
+
+
+def colors(rel, lines):
+    """Rule 26: a color that isn't the design system's: macOS's label or system colors, or a raw literal."""
+    if rel.startswith(COLOR_FREE) or not rel.startswith(COLOR_VIEWS):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        faded = COLOR_FADED.search(code)
+        plain = COLOR_PLAIN.search(COLOR_WEIGHT.sub("", code))
+        hit = (COLOR_SYSTEM.search(code) or COLOR_LITERAL.search(code) or COLOR_MADE.search(code)
+               or (faded if faded and not COLOR_FADE_CODIFIED.search(code) else None)
+               or (plain if plain and not COLOR_PLAIN_OK.search(code) else None))
+        if not hit:
+            continue
+        above = i
+        while above > 0 and lines[above - 1].strip(WHITESPACES).startswith("//"):
+            above -= 1
+        if any("// color:" in l for l in lines[above:i + 1]):
+            continue
+        found.append((rel, i + 1, line.strip(WHITESPACES), f"`{hit.group(0)}` is not a design-system color: take the token for "
+                      "what it is (design rule C18's map: a text level, a background level by state, `line`, a "
+                      "role's), or say why it stays with `// color: <why>`"))
+    return found
+
+
 def text_size(rel, lines):
     """A fixed-size font in a folder that follows Text size, or the intro taking it."""
     if rel in TEXT_SIZE_INTRO_FILES:
@@ -1366,6 +1433,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         findings += arm64_only(rel, lines)
         findings += element_enabled(rel, lines)
         findings += text_size(rel, lines)
+        findings += colors(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found

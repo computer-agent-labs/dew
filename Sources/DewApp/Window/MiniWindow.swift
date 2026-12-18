@@ -667,7 +667,7 @@ final class MiniWindowRoot: NSView {
     let fullscreen = self.fullscreen
     let windowRadius = self.windowRadius
     layer?.cornerRadius = fullscreen ? 0 : windowRadius
-    layer?.backgroundColor = fullscreen ? NSColor.black.cgColor : nil
+    layer?.backgroundColor = fullscreen ? NSColor.black.cgColor : nil  // color: the black behind a full-screen page, as macOS's
     background.isHidden = fullscreen
     header.isHidden = fullscreen
     background.frame = bounds
@@ -724,7 +724,7 @@ final class MiniWindowRoot: NSView {
     outline.isHidden = fullscreen || engineFullscreenCard != nil
     outline.frame = card
     outline.cornerRadius = radius
-    outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.borderColor = NSColor.line.cgColor(in: appearance)
     // Over the page's trouble, slow-page and error cards, under its own cards (`PageCardsLayer`), questions and
     // modals.
     if findClip.superview == nil { addSubview(findClip, positioned: .below, relativeTo: pageCards) }
@@ -945,6 +945,7 @@ final class MiniWindowBackground: NSView {
     fill.frame = glass.bounds
     let opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     fill.alphaValue = 1
+    // color: the frame glass's fill (glassFillOpacity)
     fill.layer?.backgroundColor = NSColor.staticBackground.opacity(opacity).cgColor(in: appearance)
   }
 }
@@ -1289,7 +1290,7 @@ final class MiniWindowActions: NSView {
     done.shownSymbol = pinned ? "dew.pin.fill" : "checkmark"
     done.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
     x += w
-    for d in dividers { d.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance) }
+    for d in dividers { d.backgroundColor = NSColor.line.cgColor(in: appearance) }
     func divider(_ k: Int) {
       dividers[k].frame = CGRect(x: x, y: box.midY - 7, width: 1, height: 14)
       x += 1
@@ -1401,16 +1402,16 @@ final class MiniWindowActions: NSView {
       shownHovering = hovering
       let motion = hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
       if let layer {
-        LayerMotion.replace(layer, "backgroundColor", to: NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance), animation: motion)
+        LayerMotion.replace(layer, "backgroundColor", to: (hovering ? app.palette.levels.background3Glass : .clear).cgColor(in: appearance), animation: motion)
       }
-      // Primary 50 → 60 %: the words crossfade on the same curve.
+      // Tertiary → secondary: the words crossfade on the same curve.
       if let motion, let layer = content.layer {
         let fade = CATransition()
         fade.duration = motion.duration  // motion: the policy's curve (AnimationPolicy.app above)
         fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         layer.add(fade, forKey: "dew.hover")
       }
-      let ink = NSColor.labelColor.opacity(hovering ? 0.6 : 0.5)
+      let ink = hovering ? NSColor.textSecondary : .textTertiary
       lead.textColor = ink
       name.textColor = ink
       content.frame = bounds
@@ -1609,12 +1610,15 @@ final class MiniWindowTip: NSView {
     // can tell now it's in its view tree.
     layer?.shadowOffset = CGSize(width: 0, height: layer?.contentsAreFlipped() == true ? 7 : -7)
     layoutWideShadow()
-    let ink = NSColor.white.readable(on: accent)
+    let ink = NSColor.white.readable(on: accent)  // color: words on the accent
     titleLabel.textColor = ink
     textLabel.textColor = ink
     siteLabel.textColor = ink
-    keysLabel.textColor = ink.opacity(0.8)
-    close.contentTintColor = NSColor.white.readable(on: accent, minimum: Contrast.icon, opacity: 0.8).opacity(0.8)
+    // The keys and the close glyph a step quieter on the accent (`GlassRecipe.onAccentQuiet`).
+    keysLabel.textColor = ink.opacity(GlassRecipe.onAccentQuiet)
+    // color: a glyph on the accent
+    close.contentTintColor = NSColor.white.readable(on: accent, minimum: Contrast.icon, opacity: GlassRecipe.onAccentQuiet)
+      .opacity(GlassRecipe.onAccentQuiet)
     let ts = titleLabel.intrinsicContentSize
     titleLabel.frame = CGRect(x: 12 - 2, y: 9, width: min(ts.width, bounds.width - 12 - 26 + 4), height: ts.height)
     var y = titleLabel.frame.maxY
@@ -1640,7 +1644,7 @@ extension MiniWindowRoot {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+      layer?.backgroundColor = NSColor.scrim.cgColor
       layer?.masksToBounds = true
       layer?.cornerCurve = .continuous
       layer?.opacity = 0

@@ -31,6 +31,7 @@ final class SettingsRaisedCard: NSView {
     glass.overDesktop = false
     glass.contentView = fill
     addSubview(glass)
+    // color: a change key (incognito or not), never drawn
     observation = StateObservation(value: { [weak app] in [app?.palette.background ?? .clear, app?.palette.incognito == true ? NSColor.black : .white] },
                                    changed: { [weak self] _ in
       guard let self else { return }
@@ -61,6 +62,7 @@ final class SettingsRaisedCard: NSView {
   /// The card's face in `appearance`: the theme's tint as Lazy Search's raised row.
   static func face(background: NSColor, incognito: Bool, in appearance: NSAppearance) -> CGColor {
     let face = LazySearchRaisedRow.face(background: background, incognito: incognito, dark: ColorMath.isDark(appearance))
+    // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
     return face.color.opacity(face.opacity).cgColor(in: appearance)
   }
 
@@ -129,7 +131,7 @@ final class SettingsRowKey: NSView {
   var state = State.rest { didSet { if state != oldValue { needsLayout = true } } }
   var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
   /// The accent the face is tinted with (the theme's, read by the row's palette observation).
-  var accent = NSColor.controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
+  var accent = NSColor.accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   static let cornerRadius: CGFloat = 10
   private let face = StillShapeLayer()
   private let emboss = Emboss()
@@ -173,14 +175,13 @@ final class SettingsRowKey: NSView {
     let raised = state != .rest && !pressed
     face.frame = bounds
     face.path = Shapes.continuous(bounds, radius: radius)
-    let tint: Double = state == .chosen ? 0.25 : state == .hovered ? 0.25 * 2 / 3 : 0
-    face.fillColor = accent.opacity(tint).cgColor(in: appearance)
+    face.fillColor = (state == .chosen ? accent.tint(.medium) : state == .hovered ? accent.tint(.soft) : .clear).cgColor(in: appearance)
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale)
   }
 }
 
-/// A field's fill on a Settings card: flat, the primary at 7 % as the Settings search field (`PrefSearchField`), r7. Not
+/// A field's fill on a Settings card: flat, Background 2 as the Settings search field (`PrefSearchField`), r7. Not
 /// carved in and not raised. A background: under its superview's layers (`zPosition` -1), the pointer goes through it.
 @MainActor
 final class SettingsFieldFill: NSView {
@@ -207,7 +208,7 @@ final class SettingsFieldFill: NSView {
   override var wantsUpdateLayer: Bool { true }
 
   override func updateLayer() {
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -222,17 +223,17 @@ enum SettingsCrossfade {
   }
 }
 
-/// A hairline between a card's parts (design rules G7, G12: primary 7 %, 1 pt), resolved in its view's appearance.
+/// A hairline between a card's parts (design rules G7, G12: `line`, 1 pt), resolved in its view's appearance.
 @MainActor
 enum SettingsHairline {
-  static func color(in appearance: NSAppearance) -> CGColor { NSColor.labelColor.opacity(0.07).cgColor(in: appearance) }
+  static func color(in appearance: NSAppearance) -> CGColor { NSColor.line.cgColor(in: appearance) }
 }
 
 /// The Settings window's visual system (UI/Preferences/SettingsComponents.swift, in AppKit): a page is a scrolling
 /// column of named groups (24 pt apart) that fades over its last 24 pt; a group is a small gray label (12 pt semibold,
-/// primary 62 %, on the rows' text edge) 8 pt over a rounded card (primary 4.5 % with a primary 8 % edge, r10); a card's
+/// text tertiary, on the rows' text edge) 8 pt over a rounded card (Background 2 with a `line` edge, r10); a card's
 /// rows are a title (13 pt) and an optional gray subtitle (12 pt) with one control on the right edge, 14 pt in and 10
-/// above and below (at least 40 pt), split by hairlines (primary 7 %, from the text edge).
+/// above and below (at least 40 pt), split by hairlines (`line`, from the text edge).
 @MainActor
 enum Settings {
   /// At the chosen text size (`DewType`): 13 pt at Default. The kit's own labels follow a change live (`DewType.track`).
@@ -240,14 +241,14 @@ enum Settings {
   /// A row's gray line and a group's footer: 12 pt (11 read as tiny).
   static var subtitleFont: NSFont { DewType.font(12) }
   static var groupLabelFont: NSFont { DewType.font(12, weight: .semibold) }
-  static var secondaryText: NSColor { NSColor.labelColor.opacity(0.62) }
-  /// A group's label over its card: a step above the rows' gray lines (62 %), so the eye lands on it before the rows.
-  static var groupLabelText: NSColor { NSColor.labelColor.opacity(0.8) }
+  static var secondaryText: NSColor { NSColor.textTertiary }
+  /// A group's label over its card: a step above the rows' gray lines (text tertiary), so the eye lands on it before the rows.
+  static var groupLabelText: NSColor { NSColor.textSecondary }
   /// Between groups (`SettingsMetrics.groupSpacing`).
   static let groupSpacing: CGFloat = 24
-  /// A neutral button's fill, the pop-ups' (primary 8 %, 12 % hovered): one fill for every control that ends a row.
-  static var buttonFill: NSColor { NSColor.labelColor.opacity(0.08) }
-  static var buttonHoverFill: NSColor { NSColor.labelColor.opacity(0.12) }
+  /// A neutral button's fill, the pop-ups' (Background 2, 3 hovered): one fill for every control that ends a row.
+  static var buttonFill: NSColor { NSColor.background2Glass }
+  static var buttonHoverFill: NSColor { NSColor.background3Glass }
 
   /// A row's control.
   enum Control {
@@ -309,7 +310,7 @@ enum Settings {
     /// accessibility id.
     var buttonValue: String?
     var buttonValueID: String?
-    /// A default's extension that didn't install (`SettingsDefaultPicker`): the subtitle in Dew's orange with ⚠︎, and
+    /// A default's extension that didn't install (`SettingsDefaultPicker`): the subtitle in the warning color with ⚠︎, and
     /// the strip under the row (`installProblem`) with what happens meanwhile and Try again.
     var warning = false
     var installProblem: InstallProblem?
@@ -409,7 +410,7 @@ final class SettingsPage: NSView {
     scroll.documentView = column
     addSubview(scroll)
     // The last 24 pt fade to clear.
-    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]  // color: a mask's coverage
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
     ViewAnchors.tag(scroll, id.map { "preferences.\($0).list" } ?? "preferences.page")
@@ -603,6 +604,7 @@ final class SettingsPage: NSView {
 enum SettingsSegments {
   static func tint(_ control: NSSegmentedControl, accent: NSColor) {
     let rgba = accent.srgbRGBA(for: control.effectiveAppearance)
+    // color: the white words the segment draws, for the contrast maths
     let readable = rgba.adjustedForContrast(over: [RGBA(r: 1, g: 1, b: 1)], minimum: Contrast.text) ?? rgba
     control.selectedSegmentBezelColor = readable.nsColor
   }
@@ -624,16 +626,16 @@ enum SettingsCardLook {
   /// The card filling `cardRect`, its edge on a layer as big as the view (`bounds`).
   static func layout(card: CALayer, edge: CAShapeLayer, cardRect: CGRect, bounds: CGRect, appearance: NSAppearance) {
     card.frame = cardRect
-    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 
   /// A hairline at `y` across a card `width` wide.
   static func layout(hairline: CALayer, y: CGFloat, width: CGFloat, appearance: NSAppearance) {
     hairline.frame = CGRect(x: 14, y: y, width: width - 14, height: 1)
-    hairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    hairline.backgroundColor = NSColor.line.cgColor(in: appearance)
   }
 }
 
@@ -786,7 +788,7 @@ final class SettingsRowView: NSView {
     switch newRow.control {
     case let .toggle(_, disabled, disabledValue, get, set):
       guard let toggle = control as? NSSwitch else { return }
-      SettingsSwitch.tint(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, toggle)
+      SettingsSwitch.tint(disabled || newRow.unavailable ? .textSecondary : app.palette.accent, toggle)
       let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
       if toggle.state != on { toggle.state = on }
       // A row that can't be used keeps its switch grayed (`disable` at its making), now that an accent change refreshes it
@@ -855,7 +857,7 @@ final class SettingsRowView: NSView {
   /// `.simple(…, slim: true)`: the pop-ups' fill, a step lighter hovered; a prominent button is the main action
   /// (`SettingsMainButton`) in the accent, so a new accent recolours it in place (`refresh`).
   private func tintButton(_ button: StandardButton, prominent: Bool) {
-    let color = prominent ? app.palette.accent : NSColor.secondaryLabelColor
+    let color = prominent ? app.palette.accent : NSColor.textSecondary
     let ink = HintInk.onAccentFill(app.palette)
     guard buttonTint.map({ $0 === color || $0 == color }) != true || buttonInk.map({ $0 === ink || $0 == ink }) != true else { return }
     buttonTint = color
@@ -924,7 +926,7 @@ final class SettingsRowView: NSView {
       toggle.controlSize = .small
       // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`: a row that can't
       // be used (`settingsUnavailable`'s `.disabled`) is `!isEnabled` too.
-      SettingsSwitch.tint(disabled || row.unavailable ? .secondaryLabelColor : app.palette.accent, toggle)
+      SettingsSwitch.tint(disabled || row.unavailable ? .textSecondary : app.palette.accent, toggle)
       toggle.state = (disabled ? disabledValue : get()) ? .on : .off
       toggle.isEnabled = !disabled
       let target = ActionTarget { [weak toggle] in
@@ -988,14 +990,14 @@ final class SettingsRowView: NSView {
       if let text = row.buttonValue {
         value.stringValue = text
         DewType.track(value, 13)
-        value.textColor = .secondaryLabelColor
+        value.textColor = .textSecondary
         if let id = row.buttonValueID { AccessibilityFixes.setIdentifier(id, on: value) }
         addSubview(value)
       }
     case let .link(linkValue, id, _):
       value.stringValue = linkValue ?? ""
       DewType.track(value, 13)
-      value.textColor = .secondaryLabelColor
+      value.textColor = .textSecondary
       value.isHidden = linkValue == nil
       addSubview(value)
       layer?.addSublayer(chevron)
@@ -1059,6 +1061,7 @@ final class SettingsRowView: NSView {
   /// A menu item's SF Symbol (`DewChoice.systemImage`) from `SymbolImages`' cache: a template, so the menu draws it in
   /// its own colors (highlighted too), at the menu font's size.
   static func menuImage(_ symbol: String) -> NSImage? {
+    // color: a template image's black (macOS tints a native menu's glyphs)
     // text-size: an NSMenu's item, at the menu's own size (macOS draws native menus; they never scale).
     guard let drawn = SymbolImages.image(symbol, pointSize: NSFont.menuFont(ofSize: 0).pointSize, color: .black,
                                         appearance: NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing(),
@@ -1131,7 +1134,7 @@ final class SettingsRowView: NSView {
   private func textEnd(width: CGFloat) -> CGFloat {
     var end = width - 14
     if case .link = row.control {
-      if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
+      if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         end -= image.size.width + 8
       }
@@ -1178,8 +1181,8 @@ final class SettingsRowView: NSView {
     let rowHeight = strip == nil ? bounds.height : topHeight(width: bounds.width)
     var end = bounds.width - 14
     if case .link = row.control {
-      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.04 : 0).cgColor(in: appearance)
-      if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: chevron)
         end -= image.size.width
@@ -1225,7 +1228,7 @@ final class SettingsRowView: NSView {
       SettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCenter((rowHeight - s.height) / 2)))
       end = side.frame.minX - 12
     }
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     if !row.warning { subtitle.textColor = Settings.secondaryText }
     let ts = title.intrinsicContentSize
     for (index, icon) in leadingIcons.enumerated() {
@@ -1355,7 +1358,7 @@ final class SettingsSwitch: NSSwitch {
 /// The strip under a default's row whose extension didn't install (`SettingsInstallProblem`): "<meanwhile> Dew tries again
 /// next time it opens." (11 pt, the label color at 75 %, wrapping), and at its right Try again (the rows' bordered button,
 /// `preferences.button.<id>.retry`), or while that runs a small spinner and "Installing…" (at least 22 pt high); 10 pt in
-/// on the left, 6 on the right, 5 above and below, on Dew's orange at 12 % (r7).
+/// on the left, 6 on the right, 5 above and below, on the warning color, sunrise, at 12 % (r7).
 @MainActor
 final class SettingsInstallStrip: NSView {
   private let text = WrapLabel(wrappingLabelWithString: "")
@@ -1365,7 +1368,8 @@ final class SettingsInstallStrip: NSView {
   private let installing: Label?
   private let fill = CALayer()
 
-  /// The row's subtitle as a problem Dew is fixing: ⚠︎ and the words, in Dew's orange (`SettingsRowText`'s `warning`).
+  /// The row's subtitle as a problem Dew is fixing: ⚠︎ and the words, in the warning role's ink (`NSColor.warningInk`,
+  /// sunrise deepened to read on the light levels; `SettingsRowText`'s `warning`).
   static func warning(_ subtitle: String) -> NSAttributedString {
     let out = NSMutableAttributedString()
     let font = Settings.subtitleFont
@@ -1377,7 +1381,7 @@ final class SettingsInstallStrip: NSView {
       out.append(NSAttributedString(string: " "))
     }
     out.append(NSAttributedString(string: subtitle))
-    out.addAttributes([.font: font, .foregroundColor: Swatch.orange], range: NSRange(location: 0, length: out.length))
+    out.addAttributes([.font: font, .foregroundColor: NSColor.warningInk], range: NSRange(location: 0, length: out.length))
     return out
   }
 
@@ -1451,9 +1455,9 @@ final class SettingsInstallStrip: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     Shapes.fill(fill, bounds, radius: 7)
-    fill.backgroundColor = Swatch.orange.opacity(0.12).cgColor(in: appearance)
+    fill.backgroundColor = NSColor.warning.tint(.faint).cgColor(in: appearance)
     CATransaction.commit()
-    text.textColor = NSColor.labelColor.opacity(0.75)
+    text.textColor = NSColor.textSecondary
     let t = trailingSize
     let tx = bounds.width - 6 - t.width
     let th = textHeight(bounds.width)
@@ -1508,7 +1512,7 @@ final class SettingsInfoButton: NSView {
 
   override func layout() {
     super.layout()
-    guard let g = SymbolImages.image("info.circle", pointSize: 14, color: .secondaryLabelColor, appearance: effectiveAppearance,
+    guard let g = SymbolImages.image("info.circle", pointSize: 14, color: .textSecondary, appearance: effectiveAppearance,
                                     scale: window?.backingScaleFactor ?? 2) else { return }
     g.apply(to: glyph)
     glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)

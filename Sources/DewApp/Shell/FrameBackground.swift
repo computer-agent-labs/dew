@@ -37,7 +37,7 @@ final class FrameBackground: NSView {
   /// The palette's frame, read in its observation: `layout()` reads only this.
   struct Look: Equatable {
     var glassFrame = false
-    var background: NSColor = .windowBackgroundColor
+    var background: NSColor = .background1
     var accent: NSColor = .accentMain
     /// `frameGlassFillOpacity(dark:)`, light and dark (incognito's and a bold Custom theme's boost in it).
     var lightFill = 0.65
@@ -155,7 +155,7 @@ final class FrameBackground: NSView {
       accent.zPosition = 1
       accent.frame = glassContent.bounds
       accent.cornerRadius = 0
-      accent.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
+      accent.backgroundColor = look.accent.tint(.strong).cgColor(in: effectiveAppearance)
       // The opacity on the layer, not in the color: the frame fill's opacity (`ThemeFrameFill`) is a view's, which
       // rounds the way a layer's does. The color carrying it (right for `shape.fill(color.opacity(a))`) put every
       // dark frame 1 level off (1x: sidebar-column dark 243,060 → 12,016,787 px).
@@ -197,7 +197,7 @@ final class FrameBackground: NSView {
     view.frame = bounds
     view.cornerRadius = cornerRadius
     focusAccent.frame = view.bounds
-    focusAccent.layer?.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
+    focusAccent.layer?.backgroundColor = look.accent.tint(.strong).cgColor(in: effectiveAppearance)
     if let layer = view.layer { LayerMotion.set(layer, "opacity", to: focusGlass ? 1 : 0, animation: glassMotion) }
     if !focusGlass, glassChanged {
       let duration = glassMotion?.duration ?? 0

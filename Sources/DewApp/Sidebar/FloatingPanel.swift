@@ -126,7 +126,7 @@ final class FloatingPanel: NSView {
     outline.zPosition = 5
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: max(0, cornerRadius - 0.5))
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 
   /// Its outline shown or faded out (the panel docking in place: it becomes the frame's own ground).

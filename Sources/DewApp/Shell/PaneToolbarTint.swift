@@ -102,9 +102,9 @@ struct PaneToolbarTint: Equatable {
   }
 }
 
-/// The band's faint divider along its bottom (PaneCards.swift's `ToolbarBandDivider`): primary at 5 %, one pixel.
+/// The band's faint divider along its bottom (PaneCards.swift's `ToolbarBandDivider`): a line, one pixel.
 enum ToolbarBandDivider {
   @MainActor static func color(_ scheme: ColorScheme?, in appearance: NSAppearance) -> CGColor {
-    NSColor.labelColor.opacity(0.05).cgColor(in: scheme?.appearance ?? appearance)
+    NSColor.line.cgColor(in: scheme?.appearance ?? appearance)
   }
 }

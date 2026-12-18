@@ -30,7 +30,7 @@ final class PinLineMark: NSView {
   static let tip = "Pages above this line are pinned. Done and Clear leave them."
   private let glyph = StillLayer()
   private var pinTip: ToolTip?
-  private let ink = NSColor.labelColor.opacity(0.65)
+  private let ink = NSColor.textSecondary
 
   init(app: AppState) {
     let launchTally = LaunchTally.begin()
@@ -93,7 +93,7 @@ private final class PinLine {
     let motion = shownTargeted == nil || shownTargeted == targeted ? nil : pinMotion()
     shownTargeted = targeted
     LayerMotion.set(layer, frame: frame, animation: motion)
-    let ink = (targeted ? color.opacity(0.6) : NSColor.labelColor.opacity(0.14)).cgColor(in: appearance)
+    let ink = (targeted ? color : NSColor.line).cgColor(in: appearance)
     LayerMotion.replace(layer, "backgroundColor", to: ink, animation: motion)
   }
 }
@@ -107,7 +107,7 @@ final class PinDropHint: NSView {
   private let glyph = StillLayer()
   private let label = Label(labelWithString: "Drop above to pin")
   private var targeted = false
-  private var accent: NSColor = .controlAccentColor
+  private var accent: NSColor = .accentMain
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -146,7 +146,7 @@ final class PinDropHint: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let ink = targeted ? accent : NSColor.labelColor.opacity(0.5)
+    let ink = targeted ? accent : NSColor.textTertiary
     let end = bounds.width - (Metrics.tabContentInset - 3)
     let size = label.intrinsicContentSize
     // A label's natural width carries 2 pt either side of its text.

@@ -171,10 +171,10 @@ final class PanelGlass: NSView {
     fill.frame = glass.bounds
     fill.layer?.cornerRadius = cornerRadius
     fill.layer?.cornerCurve = .continuous
-    let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
     // The opacity in the color (`shape.fill(fill.opacity(a))`), not on the view: a view faded by `alphaValue`
     // rounds its premultiplied channels the other way at a half (1 level off).
-    fill.layer?.backgroundColor = (fillColor ?? background).opacity(opacity).cgColor(in: appearance)
+    fill.layer?.backgroundColor = (fillColor ?? background).opacity(incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark))
+      .cgColor(in: appearance)
     fill.alphaValue = 1
     darkRim.isHidden = !showsRim
     lightRim.isHidden = !showsRim
@@ -191,11 +191,12 @@ final class PanelGlass: NSView {
     }
     darkRim.frame = bounds
     darkRim.path = Self.band(outer, from: .zero, to: bands.darkInner, radius: radius)
-    darkRim.fillColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.14).cgColor
+    darkRim.fillColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.14).cgColor   // color: the panel glass recipe's dark rim
     lightRim.frame = bounds
     lightRimMask.frame = bounds
     lightRimMask.path = Self.band(outer, from: bands.lightOuter, to: bands.lightInner, radius: radius)
     let peak = dark ? 0.32 : 0.9
+    // color: the panel glass recipe's light rim stops
     lightRim.colors = [peak, peak * 0.45, peak * 0.2, peak * 0.35].map { NSColor.white.withAlphaComponent($0).cgColor }
   }
 }

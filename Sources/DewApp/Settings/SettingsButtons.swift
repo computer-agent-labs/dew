@@ -51,7 +51,7 @@ enum SettingsButton {
 @MainActor
 final class SettingsMainButton: StandardButton {
   private let face = ModalKeyFace()
-  private var colors: (fill: NSColor, hovered: NSColor, ink: NSColor) = (.clear, .clear, .labelColor)
+  private var colors: (fill: NSColor, hovered: NSColor, ink: NSColor) = (.clear, .clear, .textPrimary)
 
   override init(frame: NSRect) {
     super.init(frame: frame)

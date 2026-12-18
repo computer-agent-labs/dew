@@ -7,7 +7,7 @@ import DewCore
 /// outline. One 38 pt line 18 pt from its top, 28 pt in: the grid glyph (15 pt bold, accent) 7 pt before "Workspaces"
 /// (19 pt bold); the search in the middle (at most 380 wide, 178 clear of either side; 38 pt, r10, primary 3.5 % / 5 %
 /// dark with a 0.5 pt edge at 6 %, the magnifier 14 pt medium 12 pt in, 9 pt before the 15 pt field); "Archived n" at
-/// the right (13 pt medium, the tray, the count in secondary; primary 6 % / 8 % dark, hovered 10 % / 14 %, r10, 10 ×
+/// the right (13 pt medium, the tray, the count in secondary; Background 2, hovered 3, r10, 10 ×
 /// 8 pt in) while any are archived. 8 pt under it, a horizontal strip of 280 pt cards, 14 apart, 28 pt in, 6 pt from
 /// its top and 24 from its bottom; "No pages match “…”" in its middle when a search finds nothing.
 ///
@@ -174,7 +174,7 @@ final class WorkspaceOverviewSheet: NSView {
     titleIcon.zPosition = 10
     layer?.addSublayer(titleIcon)
     DewType.track(title, 19, weight: .bold)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     title.isSelectable = false
     addSubview(title)
     // The archived workspaces.
@@ -219,7 +219,7 @@ final class WorkspaceOverviewSheet: NSView {
     stripScroller = Scroller(strip)
     ViewAnchors.tag(strip, "workspaceOverview.strip")
     DewType.track(noMatch, 13)
-    noMatch.textColor = .secondaryLabelColor
+    noMatch.textColor = .textSecondary
     noMatch.isSelectable = false
     noMatch.isHidden = true
     addSubview(noMatch)
@@ -512,11 +512,10 @@ final class WorkspaceOverviewSheet: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let colors = theme.colors
-    let dark = ColorMath.isDark(appearance)
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     // The header line: 18 pt down, 38 tall, 28 pt in.
     let inset = Self.horizontalInset
     let midY: CGFloat = 18 + 38 / 2
@@ -539,10 +538,10 @@ final class WorkspaceOverviewSheet: NSView {
     // stays on the path.
     Shapes.fill(fieldBox, box, radius: 10)
     fieldBox.path = Shapes.continuous(box.insetBy(dx: 0.25, dy: 0.25), radius: 10)
-    fieldBox.backgroundColor = NSColor.labelColor.opacity(dark ? 0.05 : 0.035).cgColor(in: appearance)
-    fieldBox.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+    fieldBox.backgroundColor = colors.levels.background2Glass.cgColor(in: appearance)
+    fieldBox.strokeColor = NSColor.line.cgColor(in: appearance)
     var fx: CGFloat = 12
-    if let image = SymbolImages.image("magnifyingglass", pointSize: 14, weight: .medium, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    if let image = SymbolImages.image("magnifyingglass", pointSize: 14, weight: .medium, color: .textSecondary, appearance: appearance, scale: scale) {
       image.apply(to: glassGlyph)
       glassGlyph.frame = CGRect(x: 12, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
       fx = glassGlyph.frame.maxX + 9
@@ -839,9 +838,9 @@ final class WorkspaceOverviewSheet: NSView {
       radius = 10
       content.layer?.addSublayer(glyph)
       DewType.track(label, 13, weight: .medium)
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       DewType.track(countLabel, 13, weight: .medium)
-      countLabel.textColor = .secondaryLabelColor
+      countLabel.textColor = .textSecondary
       for l in [label, countLabel] { l.isSelectable = false; content.addSubview(l) }
     }
 
@@ -855,7 +854,7 @@ final class WorkspaceOverviewSheet: NSView {
     }
 
     private var glyphSize: CGSize {
-      SymbolImages.image("tray.full", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
+      SymbolImages.image("tray.full", pointSize: 13, weight: .medium, color: .textPrimary, appearance: effectiveAppearance,
                         scale: window?.backingScaleFactor ?? 2)?.size ?? CGSize(width: 16, height: 13)
     }
 
@@ -866,14 +865,13 @@ final class WorkspaceOverviewSheet: NSView {
     }
 
     override func layout() {
-      let dark = ColorMath.isDark(effectiveAppearance)
-      color = NSColor.labelColor.opacity(dark ? 0.08 : 0.06)
-      hoveredColor = NSColor.labelColor.opacity(dark ? 0.14 : 0.1)
+      color = .background2Glass
+      hoveredColor = .background3Glass
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let midY = bounds.height / 2
-      let w = WorkspaceOverviewSheet.place(glyph, symbol: "tray.full", pointSize: 13, weight: .medium, color: .labelColor, x: 10, midY: midY,
+      let w = WorkspaceOverviewSheet.place(glyph, symbol: "tray.full", pointSize: 13, weight: .medium, color: .textPrimary, x: 10, midY: midY,
                                           appearance: appearance, scale: scale)
       let x = 10 + w + 6
       WorkspaceOverviewSheet.place(label, x: x, midY: midY)
@@ -885,8 +883,8 @@ final class WorkspaceOverviewSheet: NSView {
 
   /// The page being dragged (`WorkspaceOverviewDragPreview`): the move arrows (secondary; over a card that takes it, the
   /// accent's arrow in a circle), 12 pt semibold, 8 pt, its title (13 pt, one line), "+n" subpages (11 pt semibold on an
-  /// accent capsule, 16 pt), 10 pt in, 32 pt, at most 220 wide; the theme's background r10, a 0.5 pt edge (primary 10 % /
-  /// 16 % dark), a shadow (black 16 % / 40 %, 8 pt, 3 pt down). Takes no clicks.
+  /// accent capsule, 16 pt), 10 pt in, 32 pt, at most 220 wide; the theme's background r10, a 0.5 pt edge (`line`), a
+  /// shadow (black 16 % / 40 %, 8 pt, 3 pt down). Takes no clicks.
   final class DragPreview: Base {
     private let app: AppState
     private let shape = StillShapeLayer()
@@ -913,7 +911,7 @@ final class WorkspaceOverviewSheet: NSView {
       layer?.addSublayer(glyph)
       layer?.addSublayer(badge)
       DewType.track(title, 13)
-      title.textColor = .labelColor
+      title.textColor = .textPrimary
       title.lineBreakMode = .byTruncatingTail
       DewType.track(badgeLabel, 11, weight: .semibold)
       for l in [title, badgeLabel] { l.isSelectable = false; addSubview(l) }
@@ -940,7 +938,7 @@ final class WorkspaceOverviewSheet: NSView {
 
     private var symbolName: String { targeted ? "arrow.right.circle.fill" : "arrow.up.and.down.and.arrow.left.and.right" }
     private var glyphWidth: CGFloat {
-      SymbolImages.image(symbolName, pointSize: 12, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+      SymbolImages.image(symbolName, pointSize: 12, weight: .semibold, color: .textSecondary, appearance: effectiveAppearance,
                         scale: window?.backingScaleFactor ?? 2)?.size.width ?? 12
     }
     private var badgeWidth: CGFloat { badge.isHidden ? 0 : 5 + (badgeLabel.intrinsicContentSize.width - 4) + 5 }
@@ -964,7 +962,7 @@ final class WorkspaceOverviewSheet: NSView {
       shape.backgroundColor = colors.background.cgColor(in: appearance)
       shape.path = Shapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: Metrics.tabRowCornerRadius - 0.25)
       shape.fillColor = nil
-      shape.strokeColor = NSColor.labelColor.opacity(dark ? 0.16 : 0.1).cgColor(in: appearance)
+      shape.strokeColor = NSColor.line.cgColor(in: appearance)
       layer?.shadowPath = path
       layer?.shadowColor = NSColor.black.cgColor
       layer?.shadowOpacity = dark ? 0.4 : 0.16
@@ -972,7 +970,7 @@ final class WorkspaceOverviewSheet: NSView {
       layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
       let midY = bounds.height / 2
       let gw = WorkspaceOverviewSheet.place(glyph, symbol: symbolName, pointSize: 12, weight: .semibold,
-                                           color: targeted ? accent : .secondaryLabelColor, x: 10, midY: midY, appearance: appearance, scale: scale)
+                                           color: targeted ? accent : .textSecondary, x: 10, midY: midY, appearance: appearance, scale: scale)
       let x = 10 + gw + 8
       let right = bounds.width - 10 - (badge.isHidden ? 0 : 8 + badgeWidth)
       WorkspaceOverviewSheet.place(title, x: x, midY: midY, maxWidth: max(0, right - x))
@@ -981,7 +979,7 @@ final class WorkspaceOverviewSheet: NSView {
         let rect = CGRect(x: bx, y: midY - 8, width: badgeWidth, height: 16)
         Shapes.fill(badge, rect, radius: 8)  // `Capsule().fill(theme.accent)`
         badge.backgroundColor = accent.cgColor(in: appearance)
-        badgeLabel.textColor = NSColor.white.readable(on: accent, minimum: Contrast.icon)
+        badgeLabel.textColor = NSColor.white.readable(on: accent, minimum: Contrast.icon)  // color: words on the accent
         WorkspaceOverviewSheet.place(badgeLabel, x: bx + 5, midY: midY)
       }
     }
@@ -1462,12 +1460,12 @@ extension WorkspaceOverviewSheet {
       clip.frame = bounds
       clip.layer?.cornerRadius = radius
       if let clipLayer = clip.layer {
-        LayerMotion.replace(clipLayer, "backgroundColor", to: colors.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance),
+        LayerMotion.replace(clipLayer, "backgroundColor", to: (raised ? colors.levels.background1 : colors.levels.background2Glass).cgColor(in: appearance),
                                 animation: motion)
       }
       lift.frame = clip.bounds
       lift.isHidden = !dark
-      lift.backgroundColor = NSColor.white.withAlphaComponent(0.055).cgColor
+      lift.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
       LayerMotion.set(lift, "opacity", to: raised ? 1 : 0, animation: motion)
       // The lift under it, and the rows' emboss around it.
       layer?.shadowPath = Shapes.continuous(bounds, radius: radius)
@@ -1495,7 +1493,7 @@ extension WorkspaceOverviewSheet {
       overlay.frame = clip.bounds
       stroke.frame = overlay.bounds
       stroke.path = Shapes.continuous(overlay.bounds.insetBy(dx: 0.25, dy: 0.25), radius: max(0, radius - 0.25))
-      stroke.strokeColor = NSColor.secondaryLabelColor.opacity(0.14).cgColor(in: appearance)
+      stroke.strokeColor = NSColor.line.cgColor(in: appearance)
       LayerMotion.set(stroke, "opacity", to: !allowed && !raised ? 1 : 0, animation: motion)
       if allowed { buildDropLook() }
       guard dropLookBuilt else { return finishLayout(refuses: refuses, motion: motion) }
@@ -1505,7 +1503,7 @@ extension WorkspaceOverviewSheet {
       Shapes.fill(footerPill, footer.bounds, radius: Metrics.tabRowCornerRadius)
       footerPill.backgroundColor = colors.background.cgColor(in: appearance)
       Shapes.fill(footerLit, footer.bounds, radius: Metrics.tabRowCornerRadius)
-      footerLit.backgroundColor = colors.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
+      footerLit.backgroundColor = (isTarget ? colors.accent.tint(.faint) : .clear).cgColor(in: appearance)
       footerLabel.textColor = colors.accent.highlighted(.mild)
       let fs = footerLabel.intrinsicContentSize
       footerLabel.frame = CGRect(x: (footer.bounds.width - fs.width) / 2, y: (36 - fs.height) / 2, width: fs.width, height: fs.height)
@@ -1707,7 +1705,7 @@ extension WorkspaceOverviewSheet {
       if before || after {
         let length = Double(max(1, horizontal ? next.size.width : next.size.height))
         let lead = before ? min(0.5, Double(leading) / length) : 0, trail = after ? min(0.5, Double(trailing) / length) : 0
-        let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
+        let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor  // color: a mask's coverage
         mask.frame = CGRect(origin: .zero, size: next.size)
         if horizontal {
           mask.startPoint = CGPoint(x: 0, y: 0.5)
@@ -1794,7 +1792,7 @@ extension WorkspaceOverviewSheet {
       name.lineBreakMode = .byTruncatingTail
       name.maximumNumberOfLines = 1
       DewType.track(count, 10, weight: .medium)
-      count.textColor = NSColor.secondaryLabelColor.opacity(0.8)
+      count.textColor = .textTertiary
       for l in [name, count] { l.isSelectable = false; l.wantsLayer = true; addSubview(l) }
       pointer = Pointer(on: self)
       setAccessibilityElement(true)
@@ -1846,9 +1844,9 @@ extension WorkspaceOverviewSheet {
       let box = Metrics.workspaceTitleIconSize
       let midY = 12 + Self.nameLine / 2
       var x: CGFloat = 15
-      // The hat and glasses first on an incognito workspace (14 pt, primary at 80 %), 5 pt before the name.
+      // The hat and glasses first on an incognito workspace (14 pt, secondary), 5 pt before the name.
       hat.isHidden = !isPrivate
-      if isPrivate, let drawn = WorkspaceOverviewSheet.dewSymbol(.incognito, height: 14, color: NSColor.labelColor.opacity(0.8),
+      if isPrivate, let drawn = WorkspaceOverviewSheet.dewSymbol(.incognito, height: 14, color: NSColor.textSecondary,
                                                                     appearance: appearance, scale: scale) {
         hat.contents = drawn.image
         hat.contentsScale = scale
@@ -1856,11 +1854,11 @@ extension WorkspaceOverviewSheet {
         hat.opacity = Float(lineAlpha)
         x += drawn.size.width + 5
       }
-      // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while its card is pointed at).
+      // The name (15 pt semibold, kerned 0.1, primary).
       name.attributedStringValue = NSAttributedString(string: displayTitle, attributes: [
         .font: DewType.font(15, weight: .semibold),
         .kern: 0.1,
-        .foregroundColor: NSColor.labelColor.opacity(pointed ? 1 : 0.9),
+        .foregroundColor: NSColor.textPrimary,
       ])
       name.alphaValue = lineAlpha
       // Its icon right after it, nothing behind (`SidebarIconView`: 14 pt, 18 pt box, images r4, glyphs up to 24 wide).
@@ -1913,7 +1911,7 @@ extension WorkspaceOverviewSheet {
   }
 
   /// A chip under a card's name: an 8 pt semibold glyph, 3 pt, 10.5 pt medium, secondary, 5 pt in, 16 pt, on a capsule of
-  /// primary 6 % / 9 % dark. Takes no clicks (they're the header's).
+  /// Background 2. Takes no clicks (they're the header's).
   final class Chip: Base {
     private let app: AppState
     private let symbol: String
@@ -1932,7 +1930,7 @@ extension WorkspaceOverviewSheet {
       layer?.addSublayer(capsule)
       layer?.addSublayer(glyph)
       DewType.track(label, 10.5, weight: .medium)
-      label.textColor = .secondaryLabelColor
+      label.textColor = .textSecondary
       label.isSelectable = false
       addSubview(label)
       if let tip { self.tip = ToolTip(on: self, app: app, text: { tip }, layer: .modal) }
@@ -1944,7 +1942,7 @@ extension WorkspaceOverviewSheet {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private var glyphWidth: CGFloat {
-      SymbolImages.image(symbol, pointSize: 8, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+      SymbolImages.image(symbol, pointSize: 8, weight: .semibold, color: .textSecondary, appearance: effectiveAppearance,
                         scale: window?.backingScaleFactor ?? 2)?.size.width ?? 8
     }
 
@@ -1953,18 +1951,17 @@ extension WorkspaceOverviewSheet {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let dark = ColorMath.isDark(appearance)
       Shapes.fill(capsule, bounds, radius: bounds.height / 2)  // `Capsule().fill`
-      capsule.backgroundColor = NSColor.labelColor.opacity(dark ? 0.09 : 0.06).cgColor(in: appearance)
+      capsule.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       let midY = bounds.height / 2
-      let w = WorkspaceOverviewSheet.place(glyph, symbol: symbol, pointSize: 8, weight: .semibold, color: .secondaryLabelColor, x: 5, midY: midY,
+      let w = WorkspaceOverviewSheet.place(glyph, symbol: symbol, pointSize: 8, weight: .semibold, color: .textSecondary, x: 5, midY: midY,
                                           appearance: appearance, scale: window?.backingScaleFactor ?? 2)
       WorkspaceOverviewSheet.place(label, x: 5 + w + 3, midY: midY, maxWidth: max(0, bounds.width - 5 - w - 3 - 5))
     }
   }
 
   /// A card with nothing to list (`placeholder`): Dew's symbol (22 pt, secondary, 2 pt over the rest), its title (13 pt
-  /// medium, primary 70 %), a line (caption, secondary, centered), 5 pt apart, 16 pt in, in the middle of the list's room.
+  /// medium, secondary), a line (caption, secondary, centered), 5 pt apart, 16 pt in, in the middle of the list's room.
   final class Placeholder: PassThrough {
     private let glyph = WorkspaceOverviewSheet.still()
     private let title = Label(labelWithString: "")
@@ -1976,10 +1973,10 @@ extension WorkspaceOverviewSheet {
       wantsLayer = true
       layer?.addSublayer(glyph)
       DewType.track(title, 13, weight: .medium)
-      title.textColor = NSColor.labelColor.opacity(0.7)
+      title.textColor = .textSecondary
       title.alignment = .center
       DewType.track(text, 10)
-      text.textColor = .secondaryLabelColor
+      text.textColor = .textSecondary
       text.alignment = .center
       for l in [title, text] as [NSTextField] { l.isSelectable = false; addSubview(l) }
     }
@@ -2001,7 +1998,7 @@ extension WorkspaceOverviewSheet {
       let scale = window?.backingScaleFactor ?? 2
       let width = max(0, bounds.width - 32)
       var parts: [CGFloat] = []
-      let drawn = symbol.flatMap { WorkspaceOverviewSheet.dewSymbol($0, height: 22, color: .secondaryLabelColor, appearance: appearance, scale: scale) }
+      let drawn = symbol.flatMap { WorkspaceOverviewSheet.dewSymbol($0, height: 22, color: .textSecondary, appearance: appearance, scale: scale) }
       glyph.isHidden = drawn == nil
       if let drawn { parts.append(drawn.size.height + 2) }
       let ts = title.intrinsicContentSize
@@ -2188,7 +2185,7 @@ extension WorkspaceOverviewSheet {
       if isKeyed {
         highlight.frame = bounds
         highlight.cornerRadius = Metrics.tabRowCornerRadius
-        highlight.backgroundColor = colors.accent.opacity(0.25).cgColor(in: appearance)
+        highlight.backgroundColor = colors.accent.tint(.medium).cgColor(in: appearance)
       }
       let midY = bounds.height / 2
       let size = DewType.icon(Metrics.faviconSize)  // text-size: the favicon grows half as much as the words
@@ -2198,7 +2195,7 @@ extension WorkspaceOverviewSheet {
       var right = bounds.width - 8
       pin.isHidden = !looks.pinned
       if looks.pinned {
-        let w = WorkspaceOverviewSheet.place(pin, symbol: "dew.pin.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+        let w = WorkspaceOverviewSheet.place(pin, symbol: "dew.pin.fill", pointSize: 10, weight: .regular, color: .textSecondary, x: 0, midY: midY,
                                             appearance: appearance, scale: scale)
         pin.frame.origin.x = right - w
         right -= w + 8
@@ -2207,7 +2204,7 @@ extension WorkspaceOverviewSheet {
       pip.isHidden = !poppedOut
       pipHost.isHidden = !poppedOut
       if poppedOut {
-        let w = WorkspaceOverviewSheet.place(pip, symbol: "pip", pointSize: 11, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
+        let w = WorkspaceOverviewSheet.place(pip, symbol: "pip", pointSize: 11, weight: .regular, color: .textSecondary, x: 0, midY: midY,
                                             appearance: appearance, scale: scale)
         pip.frame.origin.x = right - w
         pipHost.frame = pip.frame
@@ -2216,7 +2213,7 @@ extension WorkspaceOverviewSheet {
       // The title.
       title.attributedStringValue = NSAttributedString(string: looks.title, attributes: [
         .font: DewType.font(13),
-        .foregroundColor: NSColor.labelColor.opacity(0.82),
+        .foregroundColor: NSColor.textSecondary,
       ])
       let tx = x0 + size + 8
       WorkspaceOverviewSheet.place(title, x: tx, midY: midY, maxWidth: max(0, right - 8 - tx))
@@ -2248,7 +2245,7 @@ extension WorkspaceOverviewSheet {
         favicon.cornerRadius = 3.2
         favicon.masksToBounds = true
       } else if looks.faviconLoading {
-        if let symbol = SymbolImages.image("app.fill", pointSize: box.width, color: .labelColor, appearance: appearance, scale: scale) {
+        if let symbol = SymbolImages.image("app.fill", pointSize: box.width, color: .textPrimary, appearance: appearance, scale: scale) {
           symbol.apply(to: favicon)
           favicon.contentsGravity = .resize
           favicon.frame = box
@@ -2367,10 +2364,10 @@ extension WorkspaceOverviewSheet {
       layer?.addSublayer(glyph)
       DewType.track(emoji, 12)
       DewType.track(name, 13, weight: .medium)
-      name.textColor = NSColor.labelColor.opacity(0.8)
+      name.textColor = .textSecondary
       name.lineBreakMode = .byTruncatingTail
       DewType.track(count, 10)
-      count.textColor = .secondaryLabelColor
+      count.textColor = .textSecondary
       for l in [emoji, name, count] { l.isSelectable = false; addSubview(l) }
       setAccessibilityElement(true)
       setAccessibilityRole(.staticText)
@@ -2489,7 +2486,7 @@ extension WorkspaceOverviewSheet {
       super.layout()
       let appearance = effectiveAppearance
       let color: NSColor = switch kind {
-      case .divider: colors.accent.opacity(0.9)
+      case .divider: colors.accent
       case .side: colors.accentAlt
       }
       label.textColor = color

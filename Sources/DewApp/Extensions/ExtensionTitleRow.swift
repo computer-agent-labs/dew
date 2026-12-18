@@ -441,9 +441,10 @@ final class ExtensionIconButton: NSView {
       : hovering ? (ink?.hoverPlateOpacity ?? 0.08) : 0
     let plateChanged = shownPlateOpacity.map { $0 != plateOpacity } ?? false
     shownPlateOpacity = plateOpacity
-    LayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(plateOpacity).cgColor(in: appearance),
+    // color: a plate on the page's own band (ToolbarInk)
+    LayerMotion.replace(hover, "backgroundColor", to: NSColor.textPrimary.opacity(plateOpacity).cgColor(in: appearance),
                             animation: plateChanged ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
-    icon.fallbackColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
+    icon.fallbackColor = ink?.strong == true ? .textPrimary : .textSecondary
     icon.needsLayout = true
     if let action, !action.badgeText.isEmpty {
       if badge == nil {
@@ -687,7 +688,9 @@ final class ExtensionBadge: NSView {
 
   /// Chrome's default (`kColorExtensionIconBadgeBackgroundDefault`).
   private func fill(dark: Bool) -> RGBA {
+    // color: the extension's own badge color, made opaque
     if let background { return RGBA(r: background.r, g: background.g, b: background.b) }
+    // color: Chrome's own badge gray
     return dark ? RGBA(r: 0x47 / 255, g: 0x47 / 255, b: 0x47 / 255) : RGBA(r: 0xE3 / 255, g: 0xE3 / 255, b: 0xE3 / 255)
   }
 
@@ -720,6 +723,7 @@ final class ExtensionBadge: NSView {
 
   override func draw(_ dirtyRect: NSRect) {
     let fill = fill(dark: dark)
+    // color: Chrome's badge ink, black or white by the fill
     let ink = foreground ?? (Self.relativeLuminance(fill) > 0.18 ? RGBA(r: 0, g: 0, b: 0) : RGBA(r: 1, g: 1, b: 1))
     // The fill under the text too (the layer's rounded clip trims it), so the text is drawn on an opaque fill.
     fill.nsColor.setFill()
@@ -1320,7 +1324,7 @@ final class ExtensionGhost: NSView, NSPopoverDelegate {
 final class NewExtensionPopover: NSView {
   private let app: AppState
   private let title = wrappingLabel("New extension!", size: 14, weight: .bold, lines: 1)
-  private let name = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
+  private let name = wrappingLabel("", size: 10, color: .textSecondary, lines: 1)
   private let icon: ExtensionIcon
   private let pin: ExtensionNavButton
   private var tip: ToolTip?
@@ -1450,7 +1454,7 @@ final class ExtensionNavButton: NSView {
 
   /// The symbol's size at the title's point size and weight (its color doesn't change it).
   private var glyphSize: CGSize {
-    guard let icon, let g = SymbolImages.image(icon, pointSize: bloated ? 12 : 13, weight: .semibold, color: .labelColor,
+    guard let icon, let g = SymbolImages.image(icon, pointSize: bloated ? 12 : 13, weight: .semibold, color: .textPrimary,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) else { return .zero }
     return g.size
   }
@@ -1467,7 +1471,9 @@ final class ExtensionNavButton: NSView {
     switch style {
     case .main: return (palette.accent.highlighted(hovered ? .low : nil), palette.background)
     case .mainAlt: return (palette.accentAlt.highlighted(hovered ? .low : nil), palette.background)
-    case .cancel: return (palette.background.highlighted(.low).highlighted(hovered ? .low : nil), .secondaryLabelColor)
+    // The quiet key's colors (`ActionColors`): Background 2, 3 hovered, see-through, its words Text secondary (design
+    // rule C16).
+    case .cancel: return (hovered ? palette.levels.background3Glass : palette.levels.background2Glass, palette.levels.textSecondary)
     case .plainFilled(let color): return (color.highlighted(hovered ? .low : nil), palette.background)
     case .hollow(let color): return (.clear, color)
     }
@@ -1538,7 +1544,7 @@ final class PinnedExtensionsSection: NSView {
   private let system: ExtensionsSystem
   private let workspaceID: UUID
   private let title = wrappingLabel("Extensions", size: 13, weight: .medium, lines: 1)
-  private let empty = wrappingLabel("", size: 13, color: .secondaryLabelColor)
+  private let empty = wrappingLabel("", size: 13, color: .textSecondary)
   private let scroll = NSScrollView()
   private let grid = ExtensionSuggestionsFlipped()
   private var tiles: [String: ExtensionSettingsTile] = [:]
@@ -1696,9 +1702,9 @@ final class ExtensionSuggestionsFlipped: NSView {
   override var isFlipped: Bool { true }
 }
 
-/// One extension of the workspace (`ExtensionSettingsTile`): its icon (18 pt) on a 48 × 32 tile of primary at 6 % (10 %
+/// One extension of the workspace (`ExtensionSettingsTile`): its icon (18 pt) on a 48 × 32 tile of Background 2 see-through (3
 /// hovered, easing 0.1 s; r8); its pin badge (15 pt circle, 5 pt past the bottom right corner: the accent with the pin in the
-/// background color when pinned, else the background with a primary 18 % edge and the pin at 55 %).
+/// background color when pinned, else the background with a `line` edge and the pin in tertiary).
 @MainActor
 final class ExtensionSettingsTile: NSView {
   /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -1793,7 +1799,7 @@ final class ExtensionSettingsTile: NSView {
     // Only when the hover changed: a theme switch or any other layout gives the new color at once, as does the first.
     let hoverChanged = shownHovered.map { $0 != hovered } ?? false
     shownHovered = hovered
-    LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
+    LayerMotion.replace(plate, "backgroundColor", to: (hovered ? look.colors.levels.background3Glass : look.colors.levels.background2Glass).cgColor(in: appearance),
                             animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     icon.frame = CGRect(x: (tile.width - 18) / 2, y: (tile.height - 18) / 2, width: 18, height: 18)
     pin.show(pinned: look.pinned, accent: look.colors.accent, background: look.colors.background, name: info.name)
@@ -1816,7 +1822,7 @@ final class ExtensionSettingsTile: NSView {
     tracking = area
   }
 
-  /// Hovered or not: its plate eases to primary 10 %.
+  /// Hovered or not: its plate eases to Background 3.
   func setHover(_ on: Bool) {
     guard on != hovered else { return }
     hovered = on
@@ -1896,7 +1902,7 @@ final class ExtensionSettingsTile: NSView {
     }
 
     /// The badge's look in a 15 pt square at `circle`'s origin: on, the accent with `symbol` in the given ink;
-    /// off, the background with a primary 18 % edge and `symbol` at 55 %. The pin badge's, and the Theme row's check on
+    /// off, the background with a `line` edge and `symbol` in tertiary. The pin badge's, and the Theme row's check on
     /// its chosen tile (`WorkspaceSettings.ThemeStrip`), which also gives it a `cutout` edge in the popover's color where
     /// it lies over a color.
     static func paint(_ circle: CAShapeLayer, _ glyph: CALayer, symbol: String, on: Bool, accent: NSColor, background: NSColor,
@@ -1907,8 +1913,8 @@ final class ExtensionSettingsTile: NSView {
       circle.lineWidth = edge
       circle.path = CGPath(ellipseIn: CGRect(x: edge / 2, y: edge / 2, width: 15 - edge, height: 15 - edge), transform: nil)
       circle.fillColor = (on ? accent : background).cgColor(in: appearance)
-      circle.strokeColor = cutout > 0 ? background.cgColor(in: appearance) : on ? nil : NSColor.labelColor.opacity(0.18).cgColor(in: appearance)
-      if let g = SymbolImages.image(symbol, pointSize: 7.5, weight: .bold, color: on ? ink : NSColor.labelColor.opacity(0.55),
+      circle.strokeColor = cutout > 0 ? background.cgColor(in: appearance) : on ? nil : NSColor.line.cgColor(in: appearance)
+      if let g = SymbolImages.image(symbol, pointSize: 7.5, weight: .bold, color: on ? ink : NSColor.textTertiary,
                                    appearance: appearance, scale: scale) {
         g.apply(to: glyph)
         glyph.frame = CGRect(x: origin.x + (15 - g.size.width) / 2, y: origin.y + (15 - g.size.height) / 2,
@@ -1947,7 +1953,7 @@ final class ExtensionSettingsTile: NSView {
   }
 }
 
-/// "+" (`AddExtensionTile`): 14 pt medium at primary 75 % on the tile's plate; its menu: another installed extension added to
+/// "+" (`AddExtensionTile`): 14 pt medium in secondary on the tile's plate; its menu: another installed extension added to
 /// this workspace, "Find extensions" (the Chrome Web Store), "Manage extensions".
 @MainActor
 final class AddExtensionTile: NSView {
@@ -1999,9 +2005,9 @@ final class AddExtensionTile: NSView {
     // Only when the hover changed: a theme switch or any other layout gives the new color at once, as does the first.
     let hoverChanged = shownHovered.map { $0 != hovered } ?? false
     shownHovered = hovered
-    LayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
+    LayerMotion.replace(plate, "backgroundColor", to: (hovered ? app.palette.levels.background3Glass : app.palette.levels.background2Glass).cgColor(in: appearance),
                             animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
-    if let g = SymbolImages.image("plus", pointSize: 14, weight: .medium, color: NSColor.labelColor.opacity(0.75), appearance: appearance,
+    if let g = SymbolImages.image("plus", pointSize: 14, weight: .medium, color: NSColor.textSecondary, appearance: appearance,
                                  scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: glyph)
       glyph.frame = CGRect(x: (tile.width - g.size.width) / 2, y: (tile.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
@@ -2052,7 +2058,7 @@ final class AddExtensionTile: NSView {
     tracking = area
   }
 
-  /// Hovered or not: its plate eases to primary 10 %.
+  /// Hovered or not: its plate eases to Background 3.
   func setHover(_ on: Bool) {
     guard on != hovered else { return }
     hovered = on

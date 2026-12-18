@@ -78,12 +78,12 @@ final class RemoveBadge: NSView {
     content.position = CGPoint(x: bounds.midX, y: bounds.midY)
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
-    disc.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    disc.fillColor = NSColor.background1.cgColor(in: appearance)
     // `.shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)`, 0.5 pt down on screen.
     // 0.5 pt down the screen (`Shadow.offset`; the old -0.5 drew it up).
     disc.shadowOffset = Shadow.offset(down: 0.5, for: disc)
     let scale = window?.backingScaleFactor ?? 2
-    if let image = SymbolImages.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
+    if let image = SymbolImages.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .textSecondary,
                                      appearance: appearance, scale: scale) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -217,7 +217,7 @@ final class SpaceSlot: NSView {
     dash.frame = bounds
     // `.strokeBorder` inside the slot's frame less 4 pt top and bottom.
     dash.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 4.5), radius: 4.5)
-    dash.strokeColor = NSColor.labelColor.opacity(0.35).cgColor(in: effectiveAppearance)
+    dash.strokeColor = NSColor.lineStrong.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -267,7 +267,7 @@ enum YourButtons {
     LayerMotion.set(layer, frame: rect, animation: move)
     LayerMotion.set(layer, path: Shapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.5, dy: 0.5), radius: 7.5),
                         animation: move)
-    layer.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+    layer.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
     // In from clear where it lands; turned back while leaving, from where it shows (the motions add).
     if arriving, motion != nil { LayerMotion.set(layer, "opacity", to: 0, animation: nil) }
     LayerMotion.set(layer, "opacity", to: 1, animation: motion)
@@ -1129,7 +1129,7 @@ final class ButtonCluster: NSView {
             downloadsDivider.isHidden = false
             let dividerX = Pixel.round(x + (gap - 1) / 2, scale: scale)
             downloadsDivider.frame = CGRect(x: dividerX, y: 5, width: 1, height: height - 10)
-            downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+            downloadsDivider.backgroundColor = NSColor.line.cgColor(in: appearance)
           }
         }
       }

@@ -165,7 +165,7 @@ final class ModalField: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
     let fh = ceil(field.intrinsicContentSize.height)
     // The cell draws its text 2 pt in, so the field starts 2 pt out.
     // The cell's text box from the line's top (`inset.height` in, as before: the code field's words already sat in
@@ -241,7 +241,7 @@ final class VerticalStack: NSView, WidthMeasured {
 /// A wrapping label in a font and color, at the full height of its lines. With no font, 13 pt following Text size;
 /// `wrappingLabel(_:size:weight:design:…)` follows it at another size. A font given is set once (the caller keeps it).
 @MainActor
-func wrappingLabel(_ text: String, font: NSFont? = nil, color: NSColor = .labelColor, alignment: NSTextAlignment = .left,
+func wrappingLabel(_ text: String, font: NSFont? = nil, color: NSColor = .textPrimary, alignment: NSTextAlignment = .left,
                  lines: Int = 0) -> NSTextField {
   let label = wrappingLabel(text, size: 13, color: color, alignment: alignment, lines: lines)
   if let font {
@@ -254,7 +254,7 @@ func wrappingLabel(_ text: String, font: NSFont? = nil, color: NSColor = .labelC
 /// A wrapping label at `size` (in `weight`, `design`), following Text size (`DewType.track`).
 @MainActor
 func wrappingLabel(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, design: DewType.Design = .default,
-                   color: NSColor = .labelColor, alignment: NSTextAlignment = .left, lines: Int = 0) -> NSTextField {
+                   color: NSColor = .textPrimary, alignment: NSTextAlignment = .left, lines: Int = 0) -> NSTextField {
   // The kit's labels (macOS 27): one line at its cell's width (a bare NSTextField's cut "Extensions" to "Extensi…"),
   // more lines broken as `WrapLabel` breaks them.
   let label: NSTextField = lines == 1 ? Label(labelWithString: text) : WrapLabel(wrappingLabelWithString: text)
@@ -286,7 +286,7 @@ final class ClosureAction: NSObject {
 /// Text in a 'markdown' string (`Text(LocalizedStringKey(_))`): **bold** and *italic*, left aligned (`PromptCard`
 /// centers its own).
 @MainActor
-func markdownLabel(_ text: String, font: NSFont? = nil, color: NSColor = .secondaryLabelColor,
+func markdownLabel(_ text: String, font: NSFont? = nil, color: NSColor = .textSecondary,
                     alignment: NSTextAlignment = .left) -> NSAttributedString {
   let font = font ?? DewType.font(13)
   let centered = NSMutableAttributedString(attributedString: PromptCard.markdown(text))

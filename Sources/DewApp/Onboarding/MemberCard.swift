@@ -9,7 +9,7 @@ enum MemberCard {
   static let notch: CGFloat = 15
   /// The most the card turns, either way, about each axis.
   static let maxTilt = 13.0
-  /// The tint's opacity over the window's glass (peach in light, carbon in dark).
+  /// The tint's opacity over the window's glass (Background 2, `NSColor.background2`).
   static let frostTint = (light: 0.86, dark: 0.66)
 
   /// The name on the card: the profile's name, else the part of its email before "@", else "friend".
@@ -46,8 +46,8 @@ enum MemberCard {
 // MARK: - The card
 
 /// The member card (DewCore/Onboarding/MemberCard.swift's `MemberCard`, in AppKit and Core Animation; Welcome's right
-/// side, and Settings › Account's left): a ticket with its four corners notched, tinted Dew's peach in light
-/// and carbon in dark. A window leads at the top, always the same size, in one of two shapes (the 8-bit arch or the
+/// side, and Settings › Account's left): a ticket with its four corners notched, tinted Background 2 (set on the
+/// window, design rule C16; the brand's peach and carbon are its art's, not the app's). A window leads at the top, always the same size, in one of two shapes (the 8-bit arch or the
 /// ticket) over one of eight pixel landscapes, with the person's pixel mascot in it; its pet name is a sticker stuck
 /// askew on the window's bottom-left corner. Their name sits under the window, then a rubber stamp of when they
 /// joined and the app icon they picked. Mascot, landscape and shape come from their user id (`MemberMascot.look(for:)`).
@@ -415,6 +415,7 @@ extension MemberCard {
   static let pictureMargin: CGFloat = 8
   /// The ink of the name and the Dew mark: light (the setup's ink) and dark.
   static func ink(dark: Bool) -> NSColor {
+    // color: the member card's art (also exported as a PNG)
     dark ? NSColor(srgbRed: 244 / 255, green: 242 / 255, blue: 239 / 255, alpha: 1) : BrandColor.zero.nsColor(dark: true)
   }
 
@@ -508,7 +509,7 @@ extension MemberCard {
   }
 
   /// `MemberWindowView` at `frame`: the look's landscape (pixel art on a 2 pt grid, no smoothing), its mascot standing
-  /// in it (its vector art drawn at the square's size), cut to the look's shape; in dark a 1 pt white 14 % rim inside
+  /// in it (its vector art drawn at the square's size), cut to the look's shape; in dark a 1 pt `line` rim inside
   /// the edge (a 2 pt stroke, half of it cut away by the shape).
   static func drawWindow(_ cg: CGContext, _ look: MemberLook, dark: Bool, frame: CGRect) {
     let shape = windowPath(look.window, in: frame)
@@ -524,7 +525,7 @@ extension MemberCard {
       .draw(in: mascot, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: none)
     if dark {
       cg.addPath(shape)
-      cg.setStrokeColor(NSColor.white.withAlphaComponent(0.14).cgColor)
+      cg.setStrokeColor(NSColor.line.cgColor)
       cg.setLineWidth(2)
       cg.strokePath()
     }
@@ -622,6 +623,7 @@ extension MemberCard {
 
   // MARK: The pet-name sticker (`MemberPetBox`, `PixelWord`)
 
+  // color: the member card's art (also exported as a PNG)
   private static let petInk = NSColor(srgbRed: 0x15 / 255, green: 0x17 / 255, blue: 0x1E / 255, alpha: 1)
   private static let petSize: CGFloat = 9
 
@@ -674,7 +676,7 @@ extension MemberCard {
     cg.setFillColor(petInk.cgColor)
     cg.fillPath()
     cg.addPath(Shapes.continuous(rect, radius: 4))
-    cg.setFillColor(NSColor.white.cgColor)
+    cg.setFillColor(NSColor.white.cgColor)  // color: the member card's art (also exported as a PNG)
     cg.fillPath()
     cg.addPath(Shapes.continuous(rect.insetBy(dx: 1, dy: 1), radius: 3))
     cg.setStrokeColor(petInk.cgColor)
@@ -733,19 +735,19 @@ extension MemberCard {
         cg.clip(using: .evenOdd)
         // Shadows are in pixels, y up: `EmbossedEdges`' 0.75 right, 1.25 down, a 1.5 pt blur.
         cg.setShadow(offset: CGSize(width: 0.75 * scale, height: -1.25 * scale), blur: 3 * scale,
-                     color: NSColor.black.withAlphaComponent(dark ? 0.45 : 0.115).cgColor)
+                     color: NSColor.black.withAlphaComponent(dark ? 0.45 : 0.115).cgColor)   // color: a shadow's black
         cg.addPath(shape)
-        cg.setFillColor(NSColor.black.cgColor)
+        cg.setFillColor(NSColor.shadowBlack.cgColor)
         cg.fillPath()
         cg.restoreGState()
       }
       cg.saveGState()
       cg.addPath(shape)
       cg.clip()
-      // Translucent peach / carbon over the window's own glass, with a fine still grain; a flat, stronger tint with
+      // Translucent Background 2 over the window's own glass, with a fine still grain; a flat, stronger tint with
       // Reduce Transparency; a picture of it fully solid.
       let tint = still ? 1 : reduceTransparency ? (dark ? 0.9 : 0.92) : (dark ? frostTint.dark : frostTint.light)
-      cg.setFillColor(Swatch.peachCarbon.withAlphaComponent(tint).cgColor(in: appearance))
+      cg.setFillColor(NSColor.background2.withAlphaComponent(tint).cgColor(in: appearance))   // color: the card's frost recipe
       cg.fill(card)
       if !still && !reduceTransparency { grain(cg, dark: dark) }
       // The window, then the name under it, then the pet name stuck on the window's corner.
@@ -766,10 +768,10 @@ extension MemberCard {
         cg.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 0), end: CGPoint(x: card.width, y: card.height), options: [])
       }
       cg.restoreGState()
-      // In light, a hairline so the pale peach stands apart from the pale glass.
+      // In light, a hairline so the pale card stands apart from the pale glass.
       if !dark {
         cg.addPath(shape)
-        cg.setStrokeColor(NSColor.black.withAlphaComponent(0.08).cgColor)
+        cg.setStrokeColor(NSColor.line.cgColor(in: appearance))
         cg.setLineWidth(0.5)
         cg.strokePath()
       }
@@ -786,7 +788,7 @@ extension MemberCard {
     func onRight(_ y: CGFloat) -> CGFloat { (w * w + y * h) / d }
     let places: [CGFloat] = [0, onTop(8.7), onRight(0.9), onRight(0.61 * h), 1]
     let alphas: [CGFloat] = [0, peak * 0.85, peak, peak * 0.85, peak * 0.25]
-    let colors = alphas.map { NSColor.white.withAlphaComponent($0).cgColor } as CFArray
+    let colors = alphas.map { NSColor.white.withAlphaComponent($0).cgColor } as CFArray   // color: the emboss light's stops
     return CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: places)
   }
 
@@ -807,19 +809,21 @@ extension MemberCard {
   }()
 
   private static func grain(_ cg: CGContext, dark: Bool) {
+    // color: the frost grain's specks, the card's own pixels
     cg.setFillColor(NSColor.white.withAlphaComponent(dark ? 0.04 : 0.05).cgColor)
     cg.fill(specks.light.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) })
-    cg.setFillColor(NSColor.black.withAlphaComponent(dark ? 0.05 : 0.03).cgColor)
+    cg.setFillColor(NSColor.black.withAlphaComponent(dark ? 0.05 : 0.03).cgColor)   // color: the grain's dark specks
     cg.fill(specks.dark.map { CGRect(origin: $0, size: CGSize(width: 1, height: 1)) })
   }
 
-  /// `MemberStamp`: "MEMBER SINCE" (8.5 pt bold, 1.4 tracking; in light a deeper orange, #B5560C, about 3.5:1 on peach)
+  /// `MemberStamp`: "MEMBER SINCE" (8.5 pt bold, 1.4 tracking; in light a deeper orange, #B5560C, about 4.4:1 on the card)
   /// over the month and year (display Bold 17, 0.6), 2 pt apart, 10 × 7 / 6 pt in, a 2 pt border (r7) and a 0.75 pt ring
   /// 2.75 pt outside it (r9.5), in mandarin ink (full in dark, 88 % in light), turned −7°; 23.5 pt in from the left
   /// (the turned ring then starts on the window's and the name's left edge) and 22 up from the bottom. The corners are
   /// continuous.
   private static func stamp(_ cg: CGContext, _ date: Date, dark: Bool) {
     let ink = BrandColor.mandarin.nsColor(dark: dark)  // the brand's mandarin in both appearances (`MemberCard`)
+    // color: the member card's art (also exported as a PNG)
     let labelInk = dark ? ink : NSColor(srgbRed: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255, alpha: 1)
     // text-size: artwork (the member card, also exported as a PNG, keeps its sizes everywhere)
     let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: labelInk])
@@ -863,6 +867,7 @@ extension MemberCard {
     guard let logo else { return }
     let rect = CGRect(x: wordX - 6 - 24, y: bottom - height + (height - 24) / 2, width: 24, height: 24)
     cg.saveGState()
+    // color: a shadow's black
     if !dark { cg.setShadow(offset: CGSize(width: 0, height: -0.5 * scale), blur: 2 * scale, color: NSColor.black.withAlphaComponent(0.14).cgColor) }
     cg.interpolationQuality = .high
     cg.translateBy(x: rect.minX, y: rect.maxY)
@@ -910,11 +915,12 @@ enum MascotSheet {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
     appearance.performAsCurrentDrawingAppearance {
+      // color: the mascot sheet's opaque ground, art exported as a PNG
       cg.setFillColor((dark ? NSColor.black : NSColor.white).cgColor)
       cg.fill(CGRect(origin: .zero, size: size))
-      cg.setFillColor(Swatch.peachCarbon.withAlphaComponent(dark ? 0.9 : 1).cgColor(in: appearance))
+      cg.setFillColor(NSColor.background2.cgColor(in: appearance))
       cg.fill(CGRect(origin: .zero, size: size))
-      let ink = dark ? NSColor.white.withAlphaComponent(0.85) : NSColor.black.withAlphaComponent(0.75)
+      let ink = NSColor.textPrimary
       let paragraph = NSMutableParagraphStyle()
       paragraph.alignment = .center
       paragraph.lineBreakMode = .byTruncatingTail

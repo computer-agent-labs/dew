@@ -108,7 +108,7 @@ final class PreferencesView: NSView {
     addSubview(close)
     // At the chosen text size, live (the 52 pt header keeps its height: 26 pt at Largest fits).
     DewType.track(titleLabel, 20, weight: .semibold)
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     titleLabel.lineBreakMode = .byTruncatingTail
     titleLabel.setAccessibilityRole(.staticText)
     titleLabel.setAccessibilityIdentifier("preferences.title")
@@ -120,7 +120,7 @@ final class PreferencesView: NSView {
     // row's layers: here that would put it under the panel's glass).
     sidebarCard.layer?.zPosition = 0
     addSubview(sidebarCard)
-    // The Shortcuts tab's search field's look, compact (primary 7 %, no focus ring), 28 tall, r7, 9 in: the list's width.
+    // The Shortcuts tab's search field's look, compact (Background 2, no focus ring), 28 tall, r7, 9 in: the list's width.
     search.compact = true
     search.compactHeight = Self.headerHeight
     search.compactRadius = 7
@@ -331,7 +331,7 @@ final class PreferencesView: NSView {
     glass.frame = CGRect(x: -1, y: -1, width: bounds.width, height: bounds.height)
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let pageFrame = layoutListAndHeader()
     page?.frame = pageFrame
     searchPage?.frame = pageFrame
@@ -880,7 +880,7 @@ final class PreferencesView: NSView {
     /// No result on this page while the search's results show: the icon and name at 45 %.
     var faded = false { didSet { if faded != oldValue { needsLayout = true } } }
     /// The theme's accent, as the window last read it: the chosen and hovered keys' tint.
-    var accent: NSColor = .controlAccentColor { didSet { key.accent = accent } }
+    var accent: NSColor = .accentMain { didSet { key.accent = accent } }
     private let app: AppState
     private let key = SettingsRowKey()
     private let glyph = StillLayer()
@@ -926,7 +926,7 @@ final class PreferencesView: NSView {
       key.frame = bounds
       key.state = isSelected ? .chosen : hovering ? .hovered : .rest
       key.pressed = pressed
-      let color = isSelected ? NSColor.labelColor : NSColor.labelColor.opacity(0.85)
+      let color = isSelected ? NSColor.textPrimary : NSColor.textSecondary
       if let drawn = IconGlyph.draw(category.icon, .init(color: color, fontSize: DewType.icon(15), weight: .regular, size: 20, height: 20), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         drawn.apply(to: glyph)

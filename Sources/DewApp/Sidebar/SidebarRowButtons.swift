@@ -58,7 +58,7 @@ final class SidebarRowButton: NSView {
     let size: CGFloat = 15
     if drawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
       drawnFor = (icon, appearance.name, scale)
-      let style = IconGlyph.Style(color: .secondaryLabelColor, fontSize: size, weight: .regular, size: side - 10, height: side - 10,
+      let style = IconGlyph.Style(color: .textSecondary, fontSize: size, weight: .regular, size: side - 10, height: side - 10,
                                   imageCornerRadius: 3, templateRendering: true)
       if let drawn = IconGlyph.draw(icon, style, cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)

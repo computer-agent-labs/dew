@@ -5,7 +5,7 @@ import DewCore
 // log drawer over the bottom of the page.
 
 /// The card's and the agreement's buttons (`DevServerButton`): `StandardButtonStyle`, the accent (85 % hovered) with white
-/// words when prominent, else the primary at 6 % (11 % hovered); 7 pt corners, 12.5 pt medium, 10 pt across, 6 pt down.
+/// words when prominent, else Background 3 see-through (4 hovered: they sit on the panel's Background 2); 7 pt corners, 12.5 pt medium, 10 pt across, 6 pt down.
 @MainActor
 final class DevServerButton: StandardButton {
   private let words = Label(labelWithString: "")
@@ -32,9 +32,10 @@ final class DevServerButton: StandardButton {
 
   private func applyColors() {
     let accent = app.palette.accent
-    color = prominent ? accent : NSColor.labelColor.opacity(0.06)
-    hoveredColor = prominent ? accent.withAlphaComponent(0.85) : NSColor.labelColor.opacity(0.11)
-    words.textColor = prominent ? .white : .labelColor
+    color = prominent ? accent : NSColor.background3Glass
+    hoveredColor = prominent ? accent.highlighted(.low) : NSColor.background4Glass
+    // color: words on the accent
+    words.textColor = prominent ? .white : .textSecondary
   }
 
   override var fittingSize: NSSize {
@@ -51,7 +52,7 @@ final class DevServerButton: StandardButton {
   }
 }
 
-/// A rounded panel, the primary at 4 %, 9 pt corners, 10 pt in (`DevServerAgreement`'s and `DevServerControls`'
+/// A rounded panel, Background 2 see-through, 9 pt corners, 10 pt in (`DevServerAgreement`'s and `DevServerControls`'
 /// background), laid out top-down.
 @MainActor
 class DevServerPanel: NSView {
@@ -102,10 +103,10 @@ class DevServerPanel: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
   }
 
-  func words(_ string: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .secondaryLabelColor) -> WrapLabel {
+  func words(_ string: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .textSecondary) -> WrapLabel {
     let label = WrapLabel(wrappingLabelWithString: string)
     DewType.track(label, size, weight: weight)
     label.textColor = color
@@ -138,7 +139,7 @@ final class ButtonsRow: NSView {
   }
 }
 
-/// A command shown in full (`code`): 12 pt monospaced, selectable, at most 6 lines, the primary at 6 %, 6 pt corners,
+/// A command shown in full (`code`): 12 pt monospaced, selectable, at most 6 lines, Background 3 see-through (on its panel), 6 pt corners,
 /// 8 pt across and 5 pt down.
 @MainActor
 final class CodeBlock: NSView {
@@ -156,7 +157,7 @@ final class CodeBlock: NSView {
     layer?.masksToBounds = true
     label.stringValue = text
     DewType.track(label, 12, design: .monospaced)
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     label.isSelectable = true
     document.addSubview(label)
     scroll.documentView = document
@@ -183,7 +184,7 @@ final class CodeBlock: NSView {
   func height(width: CGFloat) -> CGFloat { scrolls ? DevServerLook.codeScrollHeight : wordsHeight(width: width) }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.background3Glass.cgColor(in: effectiveAppearance)
     scroll.frame = bounds
     let h = wordsHeight(width: bounds.width)
     document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
@@ -203,7 +204,7 @@ final class DevServerAgreement: DevServerPanel {
     setAccessibilityIdentifier("devServer.agreement")
     ViewAnchors.tag(self, "devServer.agreement")
     if let last = plan.lastServedBy {
-      let warning = words("⚠︎ This page was last served by \(last).", weight: .medium, color: .systemOrange)
+      let warning = words("⚠︎ This page was last served by \(last).", weight: .medium, color: .warningInk)
       warning.setAccessibilityIdentifier("devServer.agreement.lastServedBy")
       ViewAnchors.tag(warning, "devServer.agreement.lastServedBy")
       stack(warning)
@@ -273,7 +274,7 @@ final class StatusLine: NSView {
   private let phase: DevServers.Phase
   private let state = Label(labelWithString: "")
   private let command = Label(labelWithString: "")
-  init(phase: DevServers.Phase, words: String, command text: String, size: CGFloat = 12, commandColor: NSColor = .secondaryLabelColor) {
+  init(phase: DevServers.Phase, words: String, command text: String, size: CGFloat = 12, commandColor: NSColor = .textSecondary) {
     self.phase = phase
     super.init(frame: .zero)
     wantsLayer = true
@@ -424,7 +425,7 @@ final class DevServerDrawer: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     appearance = NSAppearance(named: .darkAqua)
-    layer?.backgroundColor = DevServerLook.ground.cgColor
+    layer?.backgroundColor = DevServerLook.ground.cgColor(in: effectiveAppearance)
     layer?.cornerRadius = 10
     layer?.cornerCurve = .continuous
     layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
@@ -436,15 +437,15 @@ final class DevServerDrawer: NSView {
     dot.cornerRadius = 3.5
     layer?.addSublayer(dot)
     DewType.track(name, 12, weight: .semibold)
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     DewType.track(state, 11.5)
-    state.textColor = .secondaryLabelColor
+    state.textColor = .textSecondary
     state.setAccessibilityIdentifier("devServer.drawer.status")
     DewType.track(command, 11.5, design: .monospaced)
-    command.textColor = .tertiaryLabelColor
+    command.textColor = .textTertiary
     command.lineBreakMode = .byTruncatingMiddle
     for view in [name, state, command] { addSubview(view) }
-    divider.backgroundColor = NSColor.white.withAlphaComponent(0.08).cgColor
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
     layer?.addSublayer(divider)
     let defaults = app.services.machineDefaults
     lines = DevServerLines(output: run.output, folder: run.folder, root: run.root) { url in
@@ -532,11 +533,11 @@ final class DrawerIcon: StandardButton {
   init(app: AppState, symbol: String, label: String, id: String, action: @escaping () -> Void) {
     super.init(frame: .zero)
     color = .clear
-    hoveredColor = NSColor.white.withAlphaComponent(0.1)
+    hoveredColor = .background3
     radius = 6
     let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
     let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) ?? NSImage())
-    image.contentTintColor = NSColor(white: 0.8, alpha: 1)
+    image.contentTintColor = .textSecondary
     image.frame = CGRect(x: 0, y: 0, width: 24, height: 22)
     content.addSubview(image)
     self.action = action
@@ -784,8 +785,8 @@ final class DevServerLineCell: NSView {
   init(openLink: @escaping (URL) -> Void) {
     text = SelectableText(NSAttributedString(), openLink: openLink)
     super.init(frame: .zero)
-    // A link: the link color, underlined, under a pointing hand.
-    text.linkTextAttributes = [.foregroundColor: NSColor.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue,
+    // A link: the accent, underlined, under a pointing hand.
+    text.linkTextAttributes = [.foregroundColor: NSColor.accentMain, .underlineStyle: NSUnderlineStyle.single.rawValue,
                                .cursor: NSCursor.pointingHand]
     addSubview(text)
   }

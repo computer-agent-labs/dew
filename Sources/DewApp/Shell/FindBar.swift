@@ -87,7 +87,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
     glass.contentView = fill
     addSubview(glass)
     DewType.track(count, 10, weight: .light)
-    count.textColor = .secondaryLabelColor
+    count.textColor = .textSecondary
     field.bezelStyle = .roundedBezel
     field.placeholderString = "Search"
     field.stringValue = find.findQuery
@@ -217,8 +217,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
     glass.frame = bounds
     fill.frame = glass.bounds
     // On glass, the opacity in the color, not on the view.
-    let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
-    fill.layer?.backgroundColor = tint.color.opacity(fillOpacity).cgColor(in: appearance)
+    let dark = ColorMath.isDark(appearance)
+    fill.layer?.backgroundColor = tint.color.opacity(shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark))
+      .cgColor(in: appearance)
     fill.alphaValue = 1
     var x = bounds.width - 10
     // Done.
@@ -240,8 +241,8 @@ final class FindBar: NSView, NSTextFieldDelegate {
     next.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
     x -= 1
     divider.frame = CGRect(x: x, y: (bounds.height - 30) / 2 + 5, width: 1, height: 20)
-    // The divider: the separator color in the bar's appearance at half its own alpha.
-    divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+    // The divider: the line in the bar's appearance.
+    divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     x -= 35
     previous.frame = CGRect(x: x, y: (bounds.height - 30) / 2, width: 35, height: 30)
     x -= 5

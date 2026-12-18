@@ -82,9 +82,9 @@ final class AgentsPanel: NSView {
     wantsLayer = true
     DewType.track(header, 13, weight: .semibold)
     DewType.track(empty, 12)
-    empty.textColor = .secondaryLabelColor
+    empty.textColor = .textSecondary
     DewType.track(footer, 11)
-    footer.textColor = .secondaryLabelColor
+    footer.textColor = .textSecondary
     for v in [header, empty, footer] { addSubview(v) }
     setAccessibilityIdentifier("agents.panel")
     ViewAnchors.tag(self, "agents.panel")
@@ -133,7 +133,7 @@ final class AgentsPanel: NSView {
 
   private func line(y: CGFloat, from x: CGFloat) {
     let l = StillLayer()
-    l.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
+    l.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
     l.frame = CGRect(x: x, y: y, width: bounds.width - x, height: 1 / max(1, window?.backingScaleFactor ?? 2))
     layer?.addSublayer(l)
     lines.append(l)
@@ -267,9 +267,9 @@ final class AgentsPanelRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     status.stringValue = shownStatus
-    dot.backgroundColor = shownStopped ? NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
-      : AgentPageColor.of(agent.key, agent.color, else: .controlAccentColor).cgColor
-    status.textColor = shownStopped ? .alertRed : .secondaryLabelColor
+    dot.backgroundColor = shownStopped ? NSColor.textDisabled.cgColor(in: appearance)
+      : AgentPageColor.of(agent.key, agent.color, else: .accentMain).cgColor(in: appearance)
+    status.textColor = shownStopped ? .failureInk : .textSecondary
     let mid = bounds.height / 2
     dot.frame = CGRect(x: 10 + 4, y: mid - 4.5, width: 9, height: 9)
     let x: CGFloat = 10 + 4 + 9 + 10

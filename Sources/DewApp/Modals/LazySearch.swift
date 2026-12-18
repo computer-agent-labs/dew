@@ -216,6 +216,7 @@ final class LazySearch: NSView {
     outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(outline)
     // The overlay's faint resting shadow (white 0.1 at 3 %, r3, 1 down).
+    // color: a shadow's black
     layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
@@ -547,12 +548,12 @@ final class LazySearch: NSView {
   /// tuned), which holds 4.5:1 on the search's glass over every picture (`NewPageSearchContrastTests`). Rows show only
   /// while something is typed, so it's the typing ink (brighter in dark).
   var secondaryInk: NSColor {
-    embedded == nil ? .secondaryLabelColor : NewPageSearchHost.typingSecondaryInk
+    embedded == nil ? .textSecondary : NewPageSearchHost.typingSecondaryInk
   }
 
-  /// The quieter secondary (group names, a row's kind) at `share` in the panel; on a New Page the secondary ink itself,
-  /// which is already as quiet as design rule C10 lets text be.
-  func quietInk(_ share: CGFloat) -> NSColor { embedded == nil ? NSColor.secondaryLabelColor.opacity(share) : secondaryInk }
+  /// The quieter words (group names, a row's kind, the field's hint): tertiary in the panel; on a New Page the secondary
+  /// ink itself, which is already as quiet as design rule C10 lets text be.
+  var quietInk: NSColor { embedded == nil ? .textTertiary : secondaryInk }
 
   /// Everything the bar shows, compared as a whole (`StateObservation(value:)`): a write of the same value (the model
   /// re-deriving the same rows as a key goes by) lays nothing out.
@@ -617,9 +618,11 @@ final class LazySearch: NSView {
       guard let url = option.icon.imageURL else { continue }
       r.add(system.imageCache.image(for: url, offline: model.isPrivate))
       r.add(system.imageCache.foundNothing(for: url))
+      // color: a favicon's own color
       if dark { r.add(system.imageCache.accentColor(for: url, offline: true)) }
     }
     // The mode chips' icons and colors (`iconTint`).
+    // color: a favicon's own color
     for chip in modeChipSpecs() { if let url = chip.icon?.imageURL { r.add(system.imageCache.accentColor(for: url, offline: model.isPrivate)) } }
     return r
   }
@@ -647,7 +650,7 @@ final class LazySearch: NSView {
     var actionText = ""
     var highlighted = 0
     /// `highlightColor(for:)` of the highlighted row ("From pages you read" rows draw their highlight in it).
-    var highlightTint: NSColor = .labelColor
+    var highlightTint: NSColor = .textPrimary
     var slides: [CGFloat] = []
     var row = RowContext()
     /// The answer row whose credit its ⓘ opened (`LazySearchModel.openCredit`).
@@ -739,7 +742,7 @@ final class LazySearch: NSView {
       IconGlyph.draw(icon, Self.headerPageIconStyle(),
                          cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
     }
-    if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),
+    if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
                                                      cache: nil, offline: false, appearance: appearance, scale: scale) {
       s.headerIcon = Shown.Drawn(glyph: drawn, safari: headerSpec == .symbol("safari"))
       s.headerIconSpec = headerDrawn != nil ? headerSpec : .symbol("magnifyingglass")
@@ -756,7 +759,7 @@ final class LazySearch: NSView {
     let ghostText = NSMutableAttributedString(string: g.typed, attributes: [.font: DewType.font(fieldFontSize), .foregroundColor: NSColor.clear])
     if !(g.completion.isEmpty && hint == nil) {
       ghostText.append(NSAttributedString(string: g.completion + (hint ?? ""),
-                                          attributes: [.font: DewType.font(fieldFontSize), .foregroundColor: quietInk(0.5)]))
+                                          attributes: [.font: DewType.font(fieldFontSize), .foregroundColor: quietInk]))
       s.ghost = ghostText
     }
     s.historyResultCount = model.historyResultCount
@@ -831,11 +834,12 @@ final class LazySearch: NSView {
     let active = model.activeModifiers
     if active.contains(.side) { return theme.accentAlt }
     if active.contains(.here) { return theme.here }
-    guard let option else { return .labelColor }
-    guard option.colorOnHighlight else { return NSColor.secondaryLabelColor.opacity(0.5) }
+    guard let option else { return .textPrimary }
+    guard option.colorOnHighlight else { return .textDisabled }
     if option.shiftOption { return .accentSide }
     if theme.isMagic {
-      return option.icon.imageURL.flatMap { system.imageCache.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? .labelColor
+      // color: a favicon's own color
+      return option.icon.imageURL.flatMap { system.imageCache.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? .textPrimary
     }
     return theme.accent
   }
@@ -1149,6 +1153,7 @@ final class LazySearch: NSView {
 
   /// A site's or an extension's color, from its icon (the accent until it's read).
   private func iconTint(_ icon: IconSpec?) -> NSColor {
+    // color: a favicon's own color
     icon?.imageURL.flatMap { system.imageCache.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? (palette?.accent ?? .accentMain)
   }
 
@@ -1192,11 +1197,11 @@ final class LazySearch: NSView {
   /// An agent's own color, for its chip (from its logo, `LazySearchAgent.logo`).
   static func agentBrandColor(asset: String?) -> NSColor? {
     switch asset {
-    case "agent-claude": return NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)
-    case "agent-codex": return NSColor(srgbRed: 0.06, green: 0.64, blue: 0.5, alpha: 1)
-    case "agent-openclaw": return NSColor(srgbRed: 0.9, green: 0.28, blue: 0.3, alpha: 1)
-    case "agent-muse": return NSColor(srgbRed: 0.18, green: 0.42, blue: 1, alpha: 1)
-    case "agent-hermes", "agent-grokbot", "agent-cursor", "agent-opencode", "agent-t3code": return .systemGray
+    case "agent-claude": return NSColor(srgbRed: 0.85, green: 0.47, blue: 0.34, alpha: 1)  // color: the agent's logo color
+    case "agent-codex": return NSColor(srgbRed: 0.06, green: 0.64, blue: 0.5, alpha: 1)  // color: the agent's logo color
+    case "agent-openclaw": return NSColor(srgbRed: 0.9, green: 0.28, blue: 0.3, alpha: 1)  // color: the agent's logo color
+    case "agent-muse": return NSColor(srgbRed: 0.18, green: 0.42, blue: 1, alpha: 1)  // color: the agent's logo color
+    case "agent-hermes", "agent-grokbot", "agent-cursor", "agent-opencode", "agent-t3code": return .textTertiary
     default: return nil
     }
   }
@@ -1425,7 +1430,7 @@ final class LazySearch: NSView {
           return label
         }()
         header.stringValue = place.title
-        header.textColor = quietInk(0.7)
+        header.textColor = quietInk
         let h = header.intrinsicContentSize.height
         // 12 pt medium at 70 %, 24 pt in (the label's own 2 pt inset taken off), 10 above and 4 below its line.
         LayerMotion.set(header, frame: CGRect(x: 24 - 2, y: target.minY + 10 + (Self.sectionLineHeight - h) / 2,
@@ -1534,7 +1539,7 @@ final class LazySearch: NSView {
     LayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
     LayerMotion.set(outline, frame: bounds, animation: cardMotion)
     LayerMotion.set(outline, path: Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let shadowPath = Shapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
     if let layer, layer.shadowPath != shadowPath {
       let from = layer.presentation()?.shadowPath ?? layer.shadowPath
@@ -1796,13 +1801,13 @@ final class LazySearch: NSView {
          let match = suggestion.range(of: prefix, options: [.anchored, .caseInsensitive]),
          match.upperBound < suggestion.endIndex {
         let out = NSMutableAttributedString(string: suggestion, attributes: [
-          .font: semibold, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+          .font: semibold, .foregroundColor: NSColor.textPrimary, .paragraphStyle: style,
         ])
         out.addAttributes([.font: regular, .foregroundColor: secondaryInk], range: NSRange(match, in: suggestion))
         return out
       }
       return NSAttributedString(string: suggestion, attributes: [
-        .font: semibold, .foregroundColor: NSColor.labelColor, .paragraphStyle: style,
+        .font: semibold, .foregroundColor: NSColor.textPrimary, .paragraphStyle: style,
       ])
     }
 
@@ -1851,7 +1856,7 @@ final class LazySearch: NSView {
         rim.isHidden = false
         rim.frame = tile
         rim.path = Shapes.continuous(CGRect(origin: .zero, size: tile.size).insetBy(dx: 0.25, dy: 0.25), radius: 4.75)
-        rim.strokeColor = NSColor.labelColor.opacity(0.14).cgColor(in: appearance)
+        rim.strokeColor = NSColor.line.cgColor(in: appearance)
       } else {
         rim.isHidden = true
       }
@@ -1952,7 +1957,7 @@ final class LazySearch: NSView {
       if let rightText = option.rightText {
         right.isHidden = false
         right.stringValue = rightText
-        right.textColor = option.disabled ? barSecondaryInk.opacity(0.8) : .labelColor
+        right.textColor = option.disabled ? .textDisabled : .textPrimary
         let s = right.intrinsicContentSize
         right.frame = CGRect(x: slot(s.width - 4) - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
       } else {
@@ -1962,7 +1967,7 @@ final class LazySearch: NSView {
       if let label, !highlighted {
         kind.isHidden = false
         kind.stringValue = label
-        kind.textColor = barQuietInk(0.6)
+        kind.textColor = barQuietInk
         let s = kind.intrinsicContentSize
         kind.frame = CGRect(x: slot(s.width - 4) - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
       } else {
@@ -1975,7 +1980,7 @@ final class LazySearch: NSView {
       } else {
         DewType.track(title, 13)
         title.stringValue = option.title
-        title.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .labelColor
+        title.textColor = option.disabled ? NSColor.textDisabled : .textPrimary
       }
       let ts = title.intrinsicContentSize
       let available = max(0, end - x)
@@ -1989,7 +1994,7 @@ final class LazySearch: NSView {
       if let sub, !sub.isEmpty {
         subtitle.isHidden = false
         subtitle.stringValue = sub
-        subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : barSecondaryInk
+        subtitle.textColor = option.disabled ? NSColor.textDisabled : barSecondaryInk
         let ss = subtitle.intrinsicContentSize
         let sx = title.frame.maxX - 2 + LazySearchRow.subtitleGap - 2
         // Its icon 3 pt after it (`IconGlyph`, 12 pt in a 16 pt box, secondary): a workspace's, after its name.
@@ -2125,7 +2130,7 @@ final class LazySearch: NSView {
       layer?.addSublayer(hat)
       DewType.track(name, 12, weight: .bold)
       DewType.track(note, 12)
-      note.textColor = .secondaryLabelColor
+      note.textColor = .textSecondary
       note.lineBreakMode = .byTruncatingTail
       addSubview(name)
       addSubview(note)
@@ -2165,7 +2170,7 @@ final class LazySearch: NSView {
       if let image = hatImage {
         let scale = window?.backingScaleFactor ?? 2
         // `SymbolImages`' bitmap at its own size on whole pixels; the text after it spaced by the symbol's own width.
-        if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 13, color: NSColor.labelColor, appearance: appearance, scale: scale) {
+        if let drawn = SymbolImages.image(DewSymbol.incognito.rawValue, pointSize: 13, color: NSColor.textPrimary, appearance: appearance, scale: scale) {
           drawn.apply(to: hat)
           hat.frame = Pixel.origin(CGRect(x: x, y: (bounds.height - drawn.size.height) / 2, width: drawn.size.width, height: drawn.size.height),
                                    scale: scale)
@@ -2213,8 +2218,8 @@ final class LazySearch: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.12 : 0.07).cgColor(in: appearance)
-      if let image = SymbolImages.image("xmark", pointSize: 11, weight: .bold, color: NSColor.labelColor.opacity(hovering ? 0.7 : 0.45),
+      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .background2Glass).cgColor(in: appearance)
+      if let image = SymbolImages.image("xmark", pointSize: 11, weight: .bold, color: hovering ? NSColor.textSecondary : .textTertiary,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
@@ -2295,7 +2300,7 @@ final class LazySearch: NSView {
 
     /// The passage with each typed word marked where it starts a word (case and accents ignored, as Hindsight matches).
     private static func marked(_ text: String, query: String) -> NSAttributedString {
-      let out = NSMutableAttributedString(string: text, attributes: [.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor])
+      let out = NSMutableAttributedString(string: text, attributes: [.font: DewType.font(12), .foregroundColor: NSColor.textSecondary])
       let words = HindsightWords.query(query).allWords.filter { $0.count >= 2 }
       for word in words {
         var from = text.startIndex
@@ -2303,7 +2308,7 @@ final class LazySearch: NSView {
           let startsWord = found.lowerBound == text.startIndex || !text[text.index(before: found.lowerBound)].isLetter
           if startsWord {
             let range = NSRange(found, in: text)
-            out.addAttributes([.foregroundColor: NSColor.labelColor, .backgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)], range: range)
+            out.addAttributes([.foregroundColor: NSColor.textPrimary, .backgroundColor: NSColor.warning.tint(.medium)], range: range)
           }
           from = found.upperBound
         }
@@ -2364,7 +2369,7 @@ final class LazySearch: NSView {
       }
       // Two lines, 2 pt apart, centered.
       title.stringValue = option.title
-      title.textColor = .labelColor
+      title.textColor = .textPrimary
       let ts = title.intrinsicContentSize
       passage.attributedStringValue = Self.marked(option.passage ?? "", query: context.searchText)
       let ps = passage.intrinsicContentSize
@@ -2659,7 +2664,7 @@ extension LazySearch {
       let size: CGFloat = natural > room && natural > 0 ? max(11, 22 * room / natural) : 22
       answer.font = Self.answerFont(size)
       answer.stringValue = option.title
-      answer.textColor = .labelColor
+      answer.textColor = .textPrimary
       let a = answer.intrinsicContentSize
       let answerWidth = min(a.width - 4, room)
       let answerX = end - answerWidth
@@ -2776,8 +2781,8 @@ extension LazySearch {
     func show(open: Bool, appearance: NSAppearance, scale: CGFloat) {
       let key: [AnyHashable] = [open, appearance.name, scale]
       if key != drawnKey, let symbol = SymbolImages.image(open ? "info.circle.fill" : "info.circle", pointSize: 12,
-                                                         // 0.8 closed: at 0.6 it fell under 3:1 in dark and in Magic.
-                                                         color: NSColor.secondaryLabelColor.opacity(open ? 1 : 0.8),
+                                                         // Tertiary: it keeps 3:1 in dark and in Magic.
+                                                         color: NSColor.textTertiary,
                                                          appearance: appearance, scale: scale) {
         drawnKey = key
         symbol.apply(to: glyph)
@@ -2834,7 +2839,7 @@ extension LazySearch {
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineBreakMode = .byWordWrapping
       paragraph.lineBreakStrategy = .standard
-      text.addAttributes([.font: DewType.font(12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph],
+      text.addAttributes([.font: DewType.font(12), .foregroundColor: NSColor.textSecondary, .paragraphStyle: paragraph],
                          range: all)
       for (range, _, _) in found { text.addAttribute(.foregroundColor, value: accent, range: range) }
       storage.setAttributedString(text)
@@ -2948,8 +2953,8 @@ extension LazySearch {
 /// gate's 62 % on a New Page.
 @MainActor
 extension NSView {
-  fileprivate var barSecondaryInk: NSColor { enclosingLazySearch?.secondaryInk ?? .secondaryLabelColor }
-  fileprivate func barQuietInk(_ share: CGFloat) -> NSColor { enclosingLazySearch?.quietInk(share) ?? NSColor.secondaryLabelColor.opacity(share) }
+  fileprivate var barSecondaryInk: NSColor { enclosingLazySearch?.secondaryInk ?? .textSecondary }
+  fileprivate var barQuietInk: NSColor { enclosingLazySearch?.quietInk ?? .textTertiary }
   private var enclosingLazySearch: LazySearch? {
     var next = superview
     while let view = next {
@@ -3238,12 +3243,12 @@ extension LazySearch {
       picked.frame = pill
       lane.frame = pill
       picked.isHidden = highlighted || !isPicked
-      picked.backgroundColor = context.accent.opacity(0.14).cgColor(in: appearance)
+      picked.backgroundColor = context.accent.tint(.soft).cgColor(in: appearance)
       // The icon, or the box in the favicon's 20 pt slot (the 25 pt box hangs over it).
       let slot = CGRect(x: 8 + 16, y: 0, width: 20, height: height)
       if showsBox, case .historyVisit = option.action,
          let image = SymbolImages.image(isPicked ? "xmark.square.fill" : "square", pointSize: 13, weight: .bold,
-                                       color: NSColor.labelColor.opacity(0.6), appearance: appearance, scale: scale) {
+                                       color: NSColor.textTertiary, appearance: appearance, scale: scale) {
         icon.isHidden = true
         pickBox.isHidden = false
         image.apply(to: box)
@@ -3305,7 +3310,7 @@ extension LazySearch {
       let gap: CGFloat = highlighted ? 24 : 6
       let x = slot.maxX + 12
       title.stringValue = option.title
-      title.textColor = .labelColor
+      title.textColor = .textPrimary
       let passage = option.id.hasPrefix(LazySearchModel.keptRowIDPrefix)
       let address: String = {
         guard let url = option.url else { return option.subtitle ?? "" }
@@ -3419,7 +3424,7 @@ extension LazySearch {
       guard on != hovering else { return }
       hovering = on
       let motion = AnimationPolicy.app(.easeInOut(duration: 0.1))
-      LayerMotion.replace(layer!, "backgroundColor", to: NSColor.labelColor.opacity(on ? 0.08 : 0).cgColor(in: effectiveAppearance), animation: motion)
+      LayerMotion.replace(layer!, "backgroundColor", to: (on ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance), animation: motion)
       LayerMotion.replace(glyph, "opacity", to: on ? 1 : 0.85, animation: motion)
     }
 
@@ -3487,7 +3492,7 @@ extension LazySearch {
       layer?.cornerRadius = style == .removeResults ? Metrics.tabActionCornerRadius : 5
       layer?.cornerCurve = .continuous
       DewType.track(label, 13, weight: style == .pick ? .medium : .regular)
-      label.attributedStringValue = text(color: .secondaryLabelColor)
+      label.attributedStringValue = text(color: .textSecondary)
       addSubview(label)
       setAccessibilityRole(.button)
       Pointer.button(self)
@@ -3501,14 +3506,19 @@ extension LazySearch {
       setAccessibilityHelp(text)
     }
 
-    /// The title, then the suffix at 70 % 4 pt on, in `color`.
+    /// The title in `color`, then the suffix 4 pt on, a text level quieter (`suffixColor`).
+    /// A suffix's words: the text level after the title's (secondary after primary, tertiary after secondary).
+    static func suffixColor(after color: NSColor) -> NSColor {
+      color == .textPrimary ? .textSecondary : color == .textSecondary ? .textTertiary : .textDisabled
+    }
+
     private func text(color: NSColor) -> NSAttributedString {
       let font = DewType.font(13, weight: style == .pick ? .medium : .regular)
       guard let suffix else { return NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color]) }
       // The 4 pt after the title's last letter only: on every letter it spaced "Remove" out.
       let out = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
       if let last = title.indices.last { out.addAttribute(.kern, value: 4, range: NSRange(last..., in: title)) }
-      out.append(NSAttributedString(string: suffix, attributes: [.font: font, .foregroundColor: color.opacity(0.7)]))
+      out.append(NSAttributedString(string: suffix, attributes: [.font: font, .foregroundColor: Self.suffixColor(after: color)]))
       return out
     }
 
@@ -3530,14 +3540,14 @@ extension LazySearch {
       let fill: NSColor?, ink: NSColor
       switch style {
       case .pick:
-        fill = tint.map { $0.opacity(hovering ? 0.3 : 0.12) } ?? NSColor.labelColor.opacity(hovering ? 0.08 : 0)
-        ink = hovering ? .labelColor : .secondaryLabelColor
+        fill = tint.map { $0.tint(hovering ? .medium : .faint) } ?? (hovering ? NSColor.background3Glass : .clear)
+        ink = hovering ? .textPrimary : .textSecondary
       case .link:
         fill = nil
-        ink = .secondaryLabelColor
+        ink = .textSecondary
       case .removeResults:
-        fill = NSColor.labelColor.opacity(hovering ? 0.08 : 0)
-        ink = NSColor.secondaryLabelColor.opacity(hovering ? 1 : 0.8)
+        fill = hovering ? NSColor.background3Glass : .clear
+        ink = .textTertiary
       }
       let hoverChanged = shownHover.map { $0 != hovering } ?? false
       shownHover = hovering
@@ -3620,12 +3630,14 @@ enum LazySearchRow {
   static func stylePlate(_ plate: CALayer) {
     plate.cornerRadius = 5
     plate.cornerCurve = .continuous
+    // color: a light plate under a favicon's own colors
     plate.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
   }
 
   /// A near-black favicon (its accent's luminance under 0.08) in dark mode: it sits on the plate (`stylePlate`).
   @MainActor static func wantsPlate(_ glyph: IconSpec, cache: CommandImageCache?, appearance: NSAppearance) -> Bool {
     ColorMath.isDark(appearance)
+      // color: a favicon's own color
       && glyph.imageURL.flatMap { cache?.accentColor(for: $0, offline: true) }.map { luminance($0, in: appearance) < 0.08 } == true
   }
 

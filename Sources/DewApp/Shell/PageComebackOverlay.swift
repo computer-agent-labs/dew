@@ -15,7 +15,7 @@ final class PageComebackOverlay: NSView {
   /// phase, and the palette's background: read in its observation; `layout()` reads only these.
   private var candidate: PageComeback?
   private var phase: PageComeback.Phase?
-  private var background: NSColor = .windowBackgroundColor
+  private var background: NSColor = .background1
 
   init(app: AppState, tab: BrowserTab) {
     self.app = app

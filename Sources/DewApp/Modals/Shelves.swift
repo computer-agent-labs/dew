@@ -158,7 +158,7 @@ final class Shelves: NSView {
     booksIcon.zPosition = 10
     DewType.track(title, 22, weight: .bold)
     DewType.track(subtitle, 13)
-    subtitle.textColor = .secondaryLabelColor
+    subtitle.textColor = .textSecondary
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
     export.action = { [weak self] in self?.env.run(.exportShelves) }
     export.setAccessibilityLabel("Export bookmarks")
@@ -309,7 +309,7 @@ final class Shelves: NSView {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     var y: CGFloat = 35
     // The header: the books and the title together (8 pt apart), centered, as tall as the taller of them.
     let ts = title.intrinsicContentSize
@@ -398,7 +398,7 @@ final class Shelves: NSView {
 
 /// A shelf's card (`ShelfCardView`, Unsorted's too): "3 pages" over it (caption medium, secondary at 50 %, after the doc.on.doc
 /// symbol; Unsorted's "3 pages · fades after a week" after the clock), then the card, 20 pt in, on the background color
-/// (r15, a 0.5 pt outline in secondary at 20 %): its title (title 2 medium, primary at 80 %; renamed in place, a plain
+/// (r15, a 0.5 pt `line`): its title (title 2 medium, secondary; renamed in place, a plain
 /// field at title 2 medium) and its icon on a 28 pt chip (the accent's complement at 15 %, r10) that opens the folder icon
 /// picker (Unsorted's doesn't); its pages, the shelf's loose ones then each folder's under a divider (14 pt medium in the
 /// accent, a deep one's path cut at its head), 36 pt rows 5 apart of the icon and the title (secondary at 80 %) with ✓
@@ -495,7 +495,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     captionIcon.actions = ["contents": NSNull(), "frame": NSNull()]
     layer?.addSublayer(captionIcon)
     caption.font = Shelves.captionFont
-    caption.textColor = NSColor.secondaryLabelColor.opacity(0.5)
+    caption.textColor = .textTertiary
     caption.isSelectable = false
     addSubview(caption)
     // The card's shadow: its own shape only (not the caption's), lifted with it.
@@ -509,7 +509,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     card.layer?.masksToBounds = true
     addSubview(card)
     DewType.track(title, 17, weight: .medium)
-    title.textColor = NSColor.labelColor.opacity(0.8)
+    title.textColor = .textSecondary
     title.lineBreakMode = .byTruncatingTail
     title.isSelectable = false
     card.addSubview(title)
@@ -536,7 +536,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     emptyIcon.actions = ["contents": NSNull(), "frame": NSNull()]
     card.layer?.addSublayer(emptyIcon)
     DewType.track(emptyText, 12)
-    emptyText.textColor = .secondaryLabelColor
+    emptyText.textColor = .textSecondary
     emptyText.alignment = .center
     emptyText.isSelectable = false
     card.addSubview(emptyText)
@@ -774,7 +774,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     // ascender down; the symbol on it as a symbol sits on a baseline (centered on its font's cap height).
     let baseline = Shelves.captionFont.ascender
     var x: CGFloat = 0
-    let captionColor = NSColor.secondaryLabelColor.opacity(0.5)
+    let captionColor = NSColor.textTertiary
     if let image = SymbolImages.image(isUnsorted ? "clock" : "doc.on.doc", pointSize: 10, weight: .semibold, color: captionColor,
                                      appearance: appearance, scale: scale) {
       image.apply(to: captionIcon)
@@ -790,10 +790,10 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     card.layer?.backgroundColor = background.cgColor(in: appearance)
     border.frame = bounds
     border.path = Shapes.continuous(cardFrame, radius: 15)
-    border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
+    border.strokeColor = NSColor.line.cgColor(in: appearance)
     shadowLayer.frame = cardFrame
     shadowLayer.shadowPath = Shapes.continuous(CGRect(origin: .zero, size: cardFrame.size), radius: 15)
-    shadowLayer.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
+    shadowLayer.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)  // color: a shadow's black
     shadowLayer.shadowRadius = 3
     shadowLayer.shadowOffset = Shadow.offset(down: 2, for: shadowLayer)
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
@@ -821,7 +821,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let textWidth = area.width - 20
       emptyText.preferredMaxLayoutWidth = textWidth + 4
       let es = emptyText.intrinsicContentSize
-      let symbol = SymbolImages.image(isUnsorted ? "tray" : "books.vertical", pointSize: 22, color: NSColor.secondaryLabelColor.opacity(0.5),
+      let symbol = SymbolImages.image(isUnsorted ? "tray" : "books.vertical", pointSize: 22, color: NSColor.textTertiary,
                                      appearance: appearance, scale: scale)
       let iconHeight = symbol?.size.height ?? 0
       let block = iconHeight + 6 + es.height
@@ -848,6 +848,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fade.frame = CGRect(x: inner.minX, y: area.maxY - 40, width: inner.width, height: 40)
+    // color: a mask, the fade's clear end in the background's own color
     fade.colors = [background.opacity(0).cgColor(in: appearance), background.cgColor(in: appearance)]
     CATransaction.commit()
     // The buttons: Open takes the room ⋯ (44 pt, 8 pt after it) leaves.
@@ -945,7 +946,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     field.cell?.isScrollable = true
     field.cell?.wraps = false
     DewType.track(field, 17, weight: .medium)
-    field.textColor = .labelColor
+    field.textColor = .textPrimary
     field.placeholderString = "Shelf name"
     field.stringValue = draft ?? shownTitle
     field.delegate = self
@@ -1174,7 +1175,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       icon.actions = ["contents": NSNull(), "frame": NSNull()]
       layer?.addSublayer(icon)
       DewType.track(title, 13)
-      title.textColor = NSColor.secondaryLabelColor.opacity(0.8)
+      title.textColor = .textTertiary
       title.lineBreakMode = .byTruncatingTail
       title.isSelectable = false
       addSubview(title)
@@ -1255,7 +1256,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       field.cell?.isScrollable = true
       field.cell?.wraps = false
       DewType.track(field, 13)
-      field.textColor = .labelColor
+      field.textColor = .textPrimary
       field.placeholderString = "The page's own title"
       field.stringValue = draft
       field.delegate = self
@@ -1391,7 +1392,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
     override func layout() {
       super.layout()
-      guard let image = SymbolImages.image(symbol, pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: effectiveAppearance,
+      guard let image = SymbolImages.image(symbol, pointSize: 11, weight: .semibold, color: .textSecondary, appearance: effectiveAppearance,
                                           scale: window?.backingScaleFactor ?? 2) else { return }
       image.apply(to: glyph)
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
@@ -1475,7 +1476,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         drawn.apply(to: glyph)
         glyph.contentsScale = scale
       }
-      layer?.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
+      layer?.backgroundColor = NSColor.accentComplement.tint(.soft).cgColor(in: appearance)
       needsLayout = true
     }
 
@@ -1504,8 +1505,8 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     /// The card's colors (its background under the fill): the fills and inks are made from them once, as they change.
     var colors = PaletteColors() { didSet { if colors != oldValue { recolor() } } }
     /// The ellipsis's ink at rest, and while hovered or pressed.
-    private var ink: NSColor = .secondaryLabelColor
-    private var hoveredInk: NSColor = .secondaryLabelColor
+    private var ink: NSColor = .textSecondary
+    private var hoveredInk: NSColor = .textSecondary
     private let glyph = StillLayer()
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -1544,7 +1545,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
   }
 
-  /// Open (a `StandardButton`: the accent desaturated, the accent hovered, r10, the background's color on it):
+  /// Open (a `StandardButton`: the accent, a highlight step hovered, r10, the background's color on it):
   /// folder.badge.plus (folder.fill.badge.plus while hovered) and, once the card's been hovered for a second, "Open"
   /// fading in over half a second (rounded, body), as Archived's Revive. Disabled: no hover fill (`hovered` is the
   /// pointer on it and enabled), no press, the arrow; its folder (and word) drawn faint on the fill (`disabledInk`).
@@ -1574,9 +1575,9 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         guard isEnabled != oldValue else { return }
         content.layer?.opacity = isEnabled ? 1 : Self.disabledInk
         guard let colors, let layer else { return }
-        let rest = colors.accent.saturate(by: -30)
-        hoveredColor = isEnabled ? colors.accent : rest
-        let fill = hovering && isEnabled ? colors.accent : rest
+        let rest = colors.accent
+        hoveredColor = isEnabled ? rest.highlighted(.low) : rest
+        let fill = hovering && isEnabled ? rest.highlighted(.low) : rest
         LayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: effectiveAppearance), animation: AnimationPolicy.app(.interactiveSpring()))
       }
     }
@@ -1665,14 +1666,14 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
     override func layout() {
       if let colors {
-        let rest = colors.accent.saturate(by: -30)
+        let rest = colors.accent
         color = rest
-        hoveredColor = isEnabled ? colors.accent : rest
+        hoveredColor = isEnabled ? rest.highlighted(.low) : rest
       }
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let ink = colors?.background ?? .white
+      let ink = colors?.background ?? .background1
       word.textColor = ink
       let ws = word.intrinsicContentSize
       let image = SymbolImages.image(pointerInside ? "folder.fill.badge.plus" : "folder.badge.plus", pointSize: 16, weight: .semibold, color: ink,
@@ -1748,7 +1749,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     plus.actions = ["contents": NSNull(), "frame": NSNull()]
     card.layer?.addSublayer(plus)
     DewType.track(label, 15, weight: .medium)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     label.isSelectable = false
     card.addSubview(label)
     card.setAccessibilityElement(true)
@@ -1789,12 +1790,12 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     let lit = hovering || naming
     let cardFrame = CGRect(x: 0, y: Shelves.headHeight, width: bounds.width, height: Shelves.cardHeight)
     card.frame = cardFrame
-    card.layer?.backgroundColor = colors.background.opacity(lit ? 1 : 0.6).cgColor(in: appearance)
+    card.layer?.backgroundColor = (lit ? colors.levels.background1 : colors.levels.background2Glass).cgColor(in: appearance)
     dashes.frame = bounds
     // `strokeBorder`: the line inside the shape, its corners 0.5 pt tighter.
     dashes.path = Shapes.continuous(cardFrame.insetBy(dx: 0.5, dy: 0.5), radius: 14.5)
-    dashes.strokeColor = NSColor.secondaryLabelColor.opacity(0.3).cgColor(in: appearance)
-    let symbol = SymbolImages.image("plus", pointSize: 26, weight: .medium, color: colors.accent.opacity(lit ? 1 : 0.6),
+    dashes.strokeColor = NSColor.line.cgColor(in: appearance)
+    let symbol = SymbolImages.image("plus", pointSize: 26, weight: .medium, color: colors.accent,
                                    appearance: appearance, scale: scale)
     let plusHeight = symbol?.size.height ?? 0
     let textHeight: CGFloat
@@ -1807,6 +1808,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     let top = (cardFrame.height - (plusHeight + 12 + textHeight)) / 2
     if let symbol {
       symbol.apply(to: plus)
+      plus.opacity = lit ? 1 : 0.6
       plus.frame = CGRect(x: (cardFrame.width - symbol.size.width) / 2, y: top, width: symbol.size.width, height: symbol.size.height)
     }
     label.isHidden = field != nil
@@ -1874,7 +1876,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     field.cell?.wraps = false
     field.alignment = .center
     DewType.track(field, 15, weight: .medium)
-    field.textColor = .labelColor
+    field.textColor = .textPrimary
     field.placeholderString = "Shelf name"
     field.stringValue = draft
     field.delegate = self
@@ -1938,7 +1940,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
 /// A faint card that keeps the strip from looking empty with no shelves yet (`ShelfPlaceholderCard`): a blank caption
 /// line, then bars in secondary at 10 % where a card's title (70 × 12, r2) and icon chip (28, r10, at the right) go, 6 pt
 /// above and below them, then six 36 pt rows 13 apart of an icon (15, r3.2) and a title (50 × 8, r2) 12 pt after it, 20 pt
-/// in; the bars at 70 %, all on the background color at brightness −0.02, r15, a 0.5 pt outline in secondary at 20 %.
+/// in; the bars at 70 %, all on Background 2, r15, a 0.5 pt outline in secondary at 20 %.
 @MainActor
 final class ShelfPlaceholder: NSView {
   private let app: AppState
@@ -1962,8 +1964,6 @@ final class ShelfPlaceholder: NSView {
     card.layer?.cornerRadius = 15
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
-    // `.brightness(-0.02)` is baked into the card's two colors (`dimmed`), not a Core Image filter on it at rest:
-    // brightness shifts every channel by the same amount, so shifting each color shifts what they compose.
     addSubview(card)
     bars.opacity = 0.7
     for l in [bars, border] as [CALayer] {
@@ -1992,10 +1992,10 @@ final class ShelfPlaceholder: NSView {
     let appearance = effectiveAppearance
     let frame = CGRect(x: 0, y: Shelves.headHeight, width: bounds.width, height: Shelves.cardHeight)
     card.frame = frame
-    card.layer?.backgroundColor = Self.dimmed(colors.background, by: 0.02, in: appearance).cgColor
+    card.layer?.backgroundColor = colors.levels.background2.cgColor(in: appearance)
     border.frame = bounds
     border.path = Shapes.continuous(frame, radius: 15)
-    border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
+    border.strokeColor = NSColor.line.cgColor(in: appearance)
     bars.frame = card.bounds
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     // Each bar its own layer, a filled rounded rectangle (Shapes.fills).
@@ -2010,22 +2010,9 @@ final class ShelfPlaceholder: NSView {
       shapes.append((CGRect(x: inner.minX + 15 + 12, y: y + (36 - 8) / 2, width: 50, height: 8), 2))
       y += 36 + 13
     }
-    Shapes.fills(bars, shapes, color: Self.dimmed(NSColor.secondaryLabelColor.opacity(0.1), by: 0.02, in: appearance).cgColor)
+    Shapes.fills(bars, shapes, color: colors.levels.background3.cgColor(in: appearance))
   }
 
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? { [] }
-
-  /// `color` with SwiftUI's `.brightness(-amount)` applied (each encoded sRGB channel less `amount`, clamped at 0; it was
-  /// worked in linear light, as Core Image's working space), alpha kept, resolved in `appearance`.
-  static func dimmed(_ color: NSColor, by amount: CGFloat, in appearance: NSAppearance) -> NSColor {
-    var rgb: NSColor?
-    appearance.performAsCurrentDrawingAppearance { rgb = color.usingColorSpace(.sRGB) }
-    guard let rgb else { return color }
-    // In the encoded sRGB values, as the reference captures show: the placeholder is 5 levels under Unsorted's card in
-    // light (255 → 250) and dark (29 → 24); in linear light a dark card went to black and a light one moved 2 (pixel
-    // sweep).
-    func shift(_ c: CGFloat) -> CGFloat { max(0, c - amount) }
-    return NSColor(srgbRed: shift(rgb.redComponent), green: shift(rgb.greenComponent), blue: shift(rgb.blueComponent), alpha: rgb.alphaComponent)
-  }
 }

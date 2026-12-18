@@ -170,8 +170,8 @@ final class PageCard: NSView {
   private let standIns = StandInClip()
   /// The card in the root's coordinates (`place`), for where the agent's label goes.
   private(set) var cardInRoot: CGRect = .zero
-  /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
-  /// the accent, 2 pt, with a 12 % glow) over it.
+  /// The card's faint fill (Background 2 see-through) under the page, and its outline (a line, 1 pt; the typing ring:
+  /// the accent, 2 pt, with a faint glow) over it.
   private let fill = CardEdges()
   private let outline = CardEdges()
   private var focusCorners: SplitFocusCorners?
@@ -311,7 +311,7 @@ final class PageCard: NSView {
     var tabID: UUID?
     var shows = false
     var fieldFocused = false
-    var accent: NSColor = .controlAccentColor
+    var accent: NSColor = .accentMain
     var look = TypingHaloLook.soft
   }
 
@@ -800,7 +800,7 @@ final class PageCard: NSView {
   private func updateCover() {
     let background = coverInputs.background
     let color = coverInputs.hold.map { hold -> NSColor in
-      hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .windowBackgroundColor
+      hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .background1
     }
     // Chosen as the cover comes or changes, kept as it fades.
     if let hold = coverInputs.hold { showCoverBackdrop(pane == .main ? hold.mainBackdrop : hold.sideBackdrop) }
@@ -913,13 +913,13 @@ final class PageCard: NSView {
 
   private func updateFillEdge() {
     let appearance = effectiveAppearance
-    let restOutline = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let restOutline = NSColor.line.cgColor(in: appearance)
     let typing = edgeInputs.typing && edgeInputs.accent != nil
     let outlineActive = typing || peekInset > 0
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     // Draw the resting 1 pt outline on `fill` behind `container` and hide the front `outline` layer at rest
     // (mirroring PaneCards.swift), letting WindowServer promote Chromium's `CALayerHost` to a hardware plane.
-    fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor(white: 0.1, alpha: 0.03).cgColor, lineWidth: 0,
+    fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor.background2Glass.cgColor(in: appearance), lineWidth: 0,
                                      glow: NSColor.clear.cgColor, cornerRadius: cornerRadius,
                                      fillBorderColor: restOutline,
                                      fillBorderWidth: outlineActive ? 0 : 1,
@@ -928,7 +928,7 @@ final class PageCard: NSView {
 
   private func updateOutlineEdge() {
     let appearance = effectiveAppearance
-    let restOutline = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let restOutline = NSColor.line.cgColor(in: appearance)
     let accent = edgeInputs.accent
     let typing = edgeInputs.typing && accent != nil
     let outlineActive = typing || peekInset > 0
@@ -936,7 +936,7 @@ final class PageCard: NSView {
     outline.show(PeekCardEdgesView.Look(filled: false,
                                         color: typing ? accent!.cgColor(in: appearance) : restOutline,
                                         lineWidth: typing ? 2 : 1,
-                                        glow: typing ? accent!.opacity(0.12).cgColor(in: appearance) : NSColor.clear.cgColor,
+                                        glow: typing ? accent!.tint(.faint).cgColor(in: appearance) : NSColor.clear.cgColor,
                                         cornerRadius: cornerRadius),
                  restingHidden: !outlineActive)
   }
@@ -1715,9 +1715,9 @@ extension PageCard {
 }
 
 /// A page that's in a mini-window or its HTML fullscreen window, in its card's place (Content/Feedback/
-/// ContentFeedbackViews.swift's `PoppedOutPlaceholderView`): the main (or side) accent at 30 % on the theme's background;
+/// ContentFeedbackViews.swift's `PoppedOutPlaceholderView`): the main (or side) accent's medium tint on the theme's background;
 /// its icon (30 pt medium, the pop-in icon mirrored) 10 pt round and "Page open in mini-window" (20 pt medium) 5 pt
-/// under it, in secondary at 40 % (80 % hovered: "Bring back page", the icon breathing 1 % on an undamped 1 s spring,
+/// under it, in Text tertiary (secondary hovered: "Bring back page", the icon breathing 1 % on an undamped 1 s spring,
 /// 0.3 s ease between). A click brings the page back (ends the fullscreen).
 @MainActor
 final class PoppedOutPlaceholder: NSView {
@@ -1801,8 +1801,8 @@ final class PoppedOutPlaceholder: NSView {
     let appearance = effectiveAppearance
     layer?.backgroundColor = shown.background.cgColor(in: appearance)
     tint.frame = bounds
-    tint.backgroundColor = (shown.side ? NSColor.accentSide : NSColor.accentMain).opacity(0.3).cgColor(in: appearance)
-    let color = NSColor.secondaryLabelColor.opacity(hovering ? 0.8 : 0.4)
+    tint.backgroundColor = (shown.side ? NSColor.accentSide : NSColor.accentMain).tint(.medium).cgColor(in: appearance)
+    let color: NSColor = hovering ? .textSecondary : .textTertiary
     let symbol = fullscreen ? (hovering ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") : (hovering ? "pip.exit" : "pip")
     iconSymbol = symbol
     let words = fullscreen ? (hovering ? "Exit full screen" : "Playing in full screen") : (hovering ? "Bring back page" : "Page open in mini-window")

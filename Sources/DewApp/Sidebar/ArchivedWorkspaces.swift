@@ -108,7 +108,7 @@ final class ArchivedWorkspaces: NSView {
     trayIcon.zPosition = 10
     DewType.track(title, 22, weight: .bold)
     DewType.track(subtitle, 13)
-    subtitle.textColor = .secondaryLabelColor
+    subtitle.textColor = .textSecondary
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
     addSubview(deleteAll)
     addSubview(allWorkspaces)
@@ -123,7 +123,7 @@ final class ArchivedWorkspaces: NSView {
     addSubview(stripHost)
     DewType.track(empty, 13, weight: .bold)
     DewType.track(emptyHint, 13)
-    emptyHint.textColor = .secondaryLabelColor
+    emptyHint.textColor = .textSecondary
     for label in [empty, emptyHint] { label.isSelectable = false; addSubview(label) }
     outline.fillColor = nil
     outline.lineWidth = 1
@@ -370,7 +370,7 @@ final class ArchivedWorkspaces: NSView {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     var y: CGFloat = 35
     // The header: the tray and the title together, centered; Delete all at the right, 35 pt in. The row is as tall as
     // its tallest piece: All workspaces' button when it's taller than the title's 28 pt (the content sat 4 px high and
@@ -440,7 +440,7 @@ final class ArchivedWorkspaces: NSView {
 /// incognito one), then the card, 20 pt in: its title (title 2 medium, primary at 80 %, struck through while the trash
 /// is hovered) and its icon on a 28 pt chip (the accent's complement at 15 %, r10); its pages (Main, then Side, each
 /// with its label when both are there), 36 pt rows of the icon and the title (secondary at 80 %), a sub-page 14 pt in,
-/// a pin for a pinned one, under a 40 pt fade of the card's color; Revive (the accent desaturated, the accent
+/// a pin for a pinned one, under a 40 pt fade of the card's color; Revive (the accent, a highlight step
 /// hovered, its word coming in after a second on the card) and the trash (the quiet delete, `TrashButton`). At
 /// rest what's on the card is at 70 % and nearly gray (saturation 0.2) over the card's color, all of it 2 % darker;
 /// hovered it lifts 2 pt with a soft shadow, at full color and opacity, the 2 % back while Revive is hovered. No Core
@@ -529,7 +529,7 @@ final class ArchivedWorkspaceCard: NSView {
     clock.actions = ["contents": NSNull(), "frame": NSNull()]
     layer?.addSublayer(clock)
     DewType.track(when, 10, weight: .medium)
-    when.textColor = NSColor.secondaryLabelColor.opacity(0.5)
+    when.textColor = .textTertiary
     addSubview(when)
     // An incognito workspace keeps no times (`SessionStore.record(for:)`): no "archived …" for it.
     if let archivedAt = workspace.archivedAt, !workspace.isPrivate {
@@ -725,11 +725,11 @@ final class ArchivedWorkspaceCard: NSView {
     }
   }
 
-  /// The title: title 2 medium, primary at 80 %, struck through in secondary at 70 % while the trash is hovered.
+  /// The title: title 2 medium, text secondary, struck through in text disabled while the trash is hovered.
   private func setTitle(struck: Bool) {
     titleStruck = struck
-    Self.setStruck(title, workspace.title, font: DewType.font(17, weight: .medium), color: NSColor.labelColor.opacity(0.8),
-                   struck: struck, strikeColor: NSColor.secondaryLabelColor.opacity(0.7))
+    Self.setStruck(title, workspace.title, font: DewType.font(17, weight: .medium), color: .textSecondary,
+                   struck: struck, strikeColor: .textDisabled)
   }
 
   /// Struck through in `strikeColor`: the line is the words' own, drawn with them at once, and the words keep their
@@ -759,7 +759,7 @@ final class ArchivedWorkspaceCard: NSView {
     // The head.
     if !when.isHidden {
       var x: CGFloat = 0
-      if let image = SymbolImages.image("clock", pointSize: 10, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.5), appearance: appearance, scale: scale) {
+      if let image = SymbolImages.image("clock", pointSize: 10, weight: .semibold, color: .textTertiary, appearance: appearance, scale: scale) {
         image.apply(to: clock)
         clock.frame = CGRect(x: 0, y: (16 - image.size.height) / 2, width: image.size.width, height: image.size.height)
         x = image.size.width + 4
@@ -780,12 +780,12 @@ final class ArchivedWorkspaceCard: NSView {
     rest.frame = card.bounds
     border.frame = bounds
     border.path = Shapes.continuous(cardFrame, radius: 15)
-    border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
+    border.strokeColor = NSColor.line.cgColor(in: appearance)
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     // Title and icon.
     let chip = CGRect(x: inner.maxX - 28, y: inner.minY, width: 28, height: 28)
     iconChip.frame = chip
-    iconChip.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
+    iconChip.backgroundColor = NSColor.accentComplement.tint(.soft).cgColor(in: appearance)
     if let drawn = IconGlyph.draw(workspace.iconSpec, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
                                       cache: cache, offline: workspace.isPrivate, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
@@ -961,6 +961,7 @@ final class ArchivedWorkspaceCard: NSView {
     guard let c = color.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, c.count >= 4 else { return color }
     let luminance = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
     func channel(_ v: CGFloat) -> CGFloat { min(1, max(0, luminance + saturation * (v - luminance) + brightness)) }
+    // color: the card's filtered look, computed from its own color
     return CGColor(srgbRed: channel(c[0]), green: channel(c[1]), blue: channel(c[2]), alpha: c[3])
   }
 
@@ -1007,7 +1008,7 @@ final class ArchivedWorkspaceCard: NSView {
     materializeRows()
     LayerMotion.replace(layer!, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DMakeTranslation(0, on ? -2 : 0, 0)), animation: spring)
     let appearance = effectiveAppearance
-    layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)
+    layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor(in: appearance)  // color: a shadow's black
     layer?.shadowRadius = 3
     layer?.shadowOffset = Shadow.offset(down: 2, for: layer)
     LayerMotion.set(layer!, "shadowOpacity", to: on ? 0.1 : 0, animation: spring)
@@ -1089,10 +1090,10 @@ final class ArchivedWorkspaceCard: NSView {
       setTitle()
       addSubview(title)
     }
-    /// Secondary at 80 %, struck through in secondary while the trash is hovered.
+    /// Tertiary, struck through in secondary while the trash is hovered.
     private func setTitle() {
-      ArchivedWorkspaceCard.setStruck(title, tab.rowTitle, font: DewType.font(13), color: NSColor.secondaryLabelColor.opacity(0.8),
-                                          struck: struck, strikeColor: .secondaryLabelColor)
+      ArchivedWorkspaceCard.setStruck(title, tab.rowTitle, font: DewType.font(13), color: .textTertiary,
+                                          struck: struck, strikeColor: .textSecondary)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1110,7 +1111,7 @@ final class ArchivedWorkspaceCard: NSView {
       }
       var right = bounds.width
       pin.isHidden = !tab.isPinned
-      if tab.isPinned, let image = SymbolImages.image("dew.pin.fill", pointSize: 11, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      if tab.isPinned, let image = SymbolImages.image("dew.pin.fill", pointSize: 11, color: .textSecondary, appearance: appearance, scale: scale) {
         image.apply(to: pin)
         pin.frame = CGRect(x: right - image.size.width, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
         right -= image.size.width + 10
@@ -1122,10 +1123,10 @@ final class ArchivedWorkspaceCard: NSView {
   }
 
   /// Revive: the tray (its filled one hovered) and, once the card's been hovered for a second, "Revive" fading in over
-  /// half a second (rounded semibold 16 pt), on the accent desaturated (the accent hovered), r10, the background's color.
+  /// half a second (rounded semibold 16 pt), on the accent (a highlight step hovered), r10, the background's color.
   final class ReviveButton: StandardButton {
     /// The theme's background, its words' and glyphs' color.
-    private var ink: NSColor = .white
+    private var ink: NSColor = .background1
     var onHoverChange: ((Bool) -> Void)?
     var cardHovered = false {
       didSet {
@@ -1195,10 +1196,10 @@ final class ArchivedWorkspaceCard: NSView {
       LayerMotion.set(empty, "opacity", to: hovering ? 0 : 1, animation: motion)
     }
 
-    /// The accent desaturated (the accent hovered) under the background's color.
+    /// The accent (a highlight step hovered) under the background's color.
     func setColors(accent: NSColor, ink: NSColor) {
-      color = accent.saturate(by: -30)
-      hoveredColor = accent
+      color = accent
+      hoveredColor = accent.highlighted(.low)
       self.ink = ink
       needsLayout = true
     }
@@ -1238,8 +1239,8 @@ final class ArchivedWorkspaceCard: NSView {
     var colors = PaletteColors() { didSet { if colors != oldValue { recolor() } } }
     var onHoverChange: ((Bool) -> Void)?
     /// The glyph's ink at rest, and while hovered or pressed.
-    private var ink: NSColor = .secondaryLabelColor
-    private var hoveredInk: NSColor = .white
+    private var ink: NSColor = .textSecondary
+    private var hoveredInk: NSColor = .background1
     private let glyph = StillLayer()
 
     override init(frame: NSRect) {
@@ -1280,7 +1281,7 @@ final class ArchivedWorkspaceCard: NSView {
   }
 }
 
-/// An empty card's place: bars and chips in secondary at 10 % where a card's title, icon, six pages and buttons go, at
+/// An empty card's place: bars and chips in Background 2 where a card's title, icon, six pages and buttons go, at
 /// 70 % and nearly gray over the card's color, all 2 % darker. None archived, the strip's blurred 2 pt: each
 /// placeholder is then one picture of itself blurred, drawn once per look and screen scale (Core Image off screen, no
 /// filter on a layer), reaching `blurMargin` past the card as the blur spreads. The placeholders are 20 pt apart, so
@@ -1350,11 +1351,11 @@ final class ArchivedWorkspacePlaceholder: NSView {
   private var cardFrame: CGRect { CGRect(x: 0, y: 16 + 5, width: bounds.width, height: ArchivedWorkspaces.cardHeight) }
 
   /// The card's fill, bars and border: the card's color 2 % darker (`.brightness(-0.02)`, not grayed); the bars
-  /// secondary at 10 % (gray, so saturation 0.2 keeps it) 2 % darker, at 70 % (their layer's or the picture's).
+  /// Background 2, 2 % darker, at 70 % (their layer's or the picture's).
   private func fills(_ appearance: NSAppearance) -> (card: CGColor, bars: CGColor, border: CGColor) {
     (ArchivedWorkspaceCard.look(background.cgColor(in: appearance), brightness: -0.02),
-     ArchivedWorkspaceCard.look(NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance), brightness: -0.02),
-     NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance))
+     ArchivedWorkspaceCard.look(ThemeLevels.of(background).background2.cgColor(in: appearance), brightness: -0.02),
+     NSColor.line.cgColor(in: appearance))
   }
 
   /// The bars and chips, in the card's own top-down points.

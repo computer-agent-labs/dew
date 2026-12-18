@@ -642,7 +642,7 @@ final class HintPresenter {
         placement.targetRadius = Self.cornerRadius(of: id, frame: frame)
         // As much as a selected row has; a page row already carries its selection's tint: a light extra touch, never a
         // double slab.
-        placement.plate = id == .activePageRow || id == .folderTarget ? 0.08 : 0.25
+        placement.plate = id == .activePageRow || id == .folderTarget ? .faint : .medium
       }
       return placement.rounded()
     case .ring:

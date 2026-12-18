@@ -243,7 +243,7 @@ enum SignInReveal {
     let mask = (layer.mask as? CAGradientLayer) ?? {
       let gradient = StillGradientLayer()
       gradient.type = .radial
-      gradient.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+      gradient.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]  // color: a mask's coverage
       layer.mask = gradient
       return gradient
     }()
@@ -290,6 +290,7 @@ enum SignInReveal {
   static func ink(glyph i: Int, frame: IntroFrame, dark: Bool) -> NSColor? {
     guard frame.ink != nil else { return nil }
     let k = dark ? 0 : IntroTiming.current.inkGlyph(i, at: frame.rippleTime)
+    // color: the intro's ink in motion, white on the ripple turning to the words' color
     return dark ? NSColor.white.withAlphaComponent(0.92) : NSColor(srgbRed: 1 - k, green: 1 - k, blue: 1 - k, alpha: 1 - 0.15 * k)
   }
 }
@@ -356,6 +357,7 @@ final class SignInWelcomeButton: NSView {
     CGRect(x: Metrics.signInWindowSize.width / 2 - size.width / 2, y: centerY - size.height / 2, width: size.width, height: size.height)
   }
 
+  // color: the intro's own art, its dark brown on the gold glass
   private static let ink = NSColor(srgbRed: 0.24, green: 0.15, blue: 0.08, alpha: 1)
   private let app: AppState
   private let face = PreviewFlipped()
@@ -376,6 +378,7 @@ final class SignInWelcomeButton: NSView {
     wantsLayer = true
     face.wantsLayer = true
     addSubview(face)
+    // color: the intro's own art, its warm brown shadow
     fill.shadowColor = NSColor(srgbRed: 0.3, green: 0.15, blue: 0.02, alpha: 1).cgColor
     fill.shadowOpacity = 0.25
     fill.shadowRadius = 10
@@ -461,7 +464,7 @@ final class SignInWelcomeButton: NSView {
     fill.frame = bounds
     fill.path = shape
     fill.shadowPath = shape
-    fill.fillColor = NSColor.white.withAlphaComponent(hovering ? 1 : 0.9).cgColor
+    fill.fillColor = NSColor.white.withAlphaComponent(hovering ? 1 : 0.9).cgColor   // color: the intro's own art, its paper
     // text-size: intro
     let text = PreviewInk.text("Get started", font: .systemFont(ofSize: 14, weight: .semibold), color: Self.ink, appearance: appearance, scale: scale)
     let glyph = PreviewInk.symbol("arrow.right", pointSize: 12, weight: .semibold, color: Self.ink, appearance: appearance, scale: scale)
@@ -513,6 +516,7 @@ final class SignInWelcomeButton: NSView {
     guard on != hovering else { return }
     hovering = on
     let motion: Animation = .easeOut(duration: 0.15)
+    // color: the intro's own art, its paper
     LayerMotion.replace(fill, "fillColor", to: NSColor.white.withAlphaComponent(on ? 1 : 0.9).cgColor, animation: motion, gated: false)
     LayerMotion.set(arrow, "position.x", to: arrow.position.x + (on ? 2 : -2), animation: motion, gated: false)
   }
@@ -606,7 +610,7 @@ final class SignInIntroGlass: NSView {
     guard let root = over.layer else { return }
     darkRim.fillColor = nil
     darkRim.lineWidth = 0.75
-    darkRim.strokeColor = NSColor.black.withAlphaComponent(0.3).cgColor
+    darkRim.strokeColor = NSColor.black.withAlphaComponent(0.3).cgColor   // color: the glass rim recipe's dark rim
     lightRimMask.fillColor = nil
     lightRimMask.lineWidth = 1
     lightRimMask.strokeColor = NSColor.black.cgColor
@@ -615,7 +619,7 @@ final class SignInIntroGlass: NSView {
     lightRim.endPoint = CGPoint(x: 0.5, y: 1)
     lightRim.locations = [0, 0.25, 0.7, 1]
     // `GlassRim` in dark (the only appearance the frost's path runs in).
-    lightRim.colors = [0.32, 0.32 * 0.45, 0.32 * 0.2, 0.32 * 0.35].map { NSColor.white.withAlphaComponent($0).cgColor }
+    lightRim.colors = [0.32, 0.32 * 0.45, 0.32 * 0.2, 0.32 * 0.35].map { NSColor.white.withAlphaComponent($0).cgColor }   // color: the glass rim recipe's stops
     clipMask.fillColor = NSColor.black.cgColor
     clip.mask = clipMask
     band.startPoint = CGPoint(x: 0, y: 0.5)
@@ -733,6 +737,7 @@ final class SignInIntroGlass: NSView {
       let amount = timing.darkTint(at: frame.rippleTime, glass: frame.glass), w = amount * amount
       let violet = (r: 0.26, g: 0.2, b: 0.45), ink = Self.darkInk
       tint.isHidden = false
+      // color: the intro's tint ramp, mixed from violet to the ink frame by frame
       tint.fillColor = NSColor(srgbRed: CGFloat(violet.r + (ink.r - violet.r) * w), green: CGFloat(violet.g + (ink.g - violet.g) * w),
                                blue: CGFloat(violet.b + (ink.b - violet.b) * w), alpha: CGFloat(Palette.glassFillOpacity(dark: true))).cgColor
       tint.opacity = Float(amount)
@@ -748,6 +753,7 @@ final class SignInIntroGlass: NSView {
     if let crossing = timing.band(at: frame.rippleTime, dark: dark), size.width > 0 {
       clip.isHidden = false
       band.isHidden = false
+      // color: the intro's band of light, its stop
       band.colors = [NSColor.clear.cgColor, NSColor.white.withAlphaComponent(CGFloat(crossing.strength)).cgColor, NSColor.clear.cgColor]
       let width = CGFloat(crossing.width)
       band.bounds = CGRect(x: 0, y: 0, width: width, height: size.height * 2)
@@ -762,7 +768,9 @@ final class SignInIntroGlass: NSView {
       clip.isHidden = false
       glow.isHidden = false
       let colors: [NSColor] = sun.dark
+        // color: the sunrise's glow, art
         ? [NSColor(srgbRed: 1, green: 0.56, blue: 0.37, alpha: 1), NSColor(srgbRed: 1, green: 0.56, blue: 0.37, alpha: 0.3), .clear]
+        // color: the sunrise's glow, art
         : [NSColor(srgbRed: 1, green: 0.62, blue: 0.3, alpha: 1), NSColor(srgbRed: 1, green: 0.45, blue: 0.4, alpha: 0.5), .clear]
       glow.colors = colors.map(\.cgColor)
       let start = CGPoint(x: CGFloat(timing.sunGlowX), y: CGFloat(timing.sunGlowY))
@@ -788,7 +796,7 @@ final class SignInIntroGlass: NSView {
     for i in 0...count {
       let r = end * CGFloat(i) / CGFloat(count)
       let alpha = 0.5 * (1 + erf(Double((radius - r) / blur) / 2.0.squareRoot()))
-      colors.append(NSColor.black.withAlphaComponent(alpha).cgColor)
+      colors.append(NSColor.black.withAlphaComponent(alpha).cgColor)   // color: a mask's coverage
       locations.append(NSNumber(value: Double(r / end)))
     }
     radialMask.colors = colors

@@ -268,7 +268,7 @@ final class HintSpotlightView: NSView {
       plate.isHidden = false
       plate.frame = bounds
       plate.path = Shapes.continuousAsSwiftUI(target, radius: min(placement.targetRadius, target.height / 2))
-      plate.fillColor = content.color(palette).opacity(fill).cgColor(in: appearance)
+      plate.fillColor = content.color(palette).tint(fill).cgColor(in: appearance)
       // motion: the tip cards' timing is hand-tuned (card, then circle, then arrow), and paced by the tour's own waits
       LayerMotion.set(plate, "opacity", to: stage == .shown || stage == .mastered ? 1 : 0,
                           animation: animated ? .easeOut(duration: 0.2) : nil, gated: false)
@@ -517,7 +517,7 @@ final class HintSpotlightView: NSView {
         // A breath of the color inside, as the ring closes.
         let fill = CAShapeLayer()
         fill.path = Shapes.continuousAsSwiftUI(target, radius: r)
-        fill.fillColor = color.opacity(0.08).cgColor(in: appearance)
+        fill.fillColor = color.tint(.faint).cgColor(in: appearance)
         group.addSublayer(fill)
       }
       // The ring as a line of points starting opposite where the line meets it, so its drawn part (centered on 0.5)
@@ -738,6 +738,7 @@ final class HintSpotlightView: NSView {
     guard let host = layer, bounds.width > 0 else { return }
     onActiveChanged?(true)
     let dark = ColorMath.isDark(effectiveAppearance)
+    // color: the sweep's light, a recipe gradient's stop with no token
     let color = NSColor.white.withAlphaComponent(dark ? 0.12 : 0.45).cgColor
     let width = max(188, bounds.width * 0.2)
     let band = CAGradientLayer()

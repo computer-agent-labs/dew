@@ -16,6 +16,8 @@ final class ModalKeyFace: NSView {
   var fill = NSColor.clear { didSet { if fill != oldValue { needsLayout = true } } }
   /// A gray face (`isNeutral`): in light the emboss's light goes to full white (design rule G14), as Lazy Search's row.
   var neutral = false { didSet { if neutral != oldValue { needsLayout = true } } }
+  /// The theme's levels the key lies on: its top light is the theme's on its face (`ThemeLevels.rim(dark:on:)`).
+  var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
 
   /// Its face is the window's gray, not a color: Cancel, and the surprise delete until hovered turns it red
   /// (`ModalKeyButtonBody.isNeutral`).
@@ -64,7 +66,8 @@ final class ModalKeyFace: NSView {
     face.path = Shapes.continuous(bounds, radius: radius)
     face.fillColor = fill.cgColor(in: appearance)
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !pressed, scale: scale, darkFoot: true)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !pressed, scale: scale, peak: neutral && !dark ? 1 : nil)
+    let rim = levels.rim(dark: dark, on: fill.rgba(for: appearance))
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !pressed, scale: scale, rim: rim)
   }
 }
 

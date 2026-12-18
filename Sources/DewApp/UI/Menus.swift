@@ -71,7 +71,7 @@ enum Menus {
     if case .symbol(let name) = chosen, CommandIcons.symbolExists(name) { return (name, nil) }
     // text-size: an NSMenu's item, at the menu's own size (macOS draws native menus; they never scale).
     let pointSize = NSFont.menuFont(ofSize: 0).pointSize
-    let style = IconGlyph.Style(color: .labelColor, fontSize: pointSize, weight: .regular, size: 16, height: 16)
+    let style = IconGlyph.Style(color: .textPrimary, fontSize: pointSize, weight: .regular, size: 16, height: 16)
     guard let drawn = IconGlyph.draw(chosen, style, cache: nil, offline: true, appearance: NSApp.effectiveAppearance, scale: 2) else {
       return (defaultSymbol, nil)
     }
@@ -583,14 +583,15 @@ final class SwatchRow: NSView {
     CATransaction.setDisableActions(true)
     for (k, item) in items.enumerated() {
       let r = dotRect(k)
-      let color = item.swatch ?? .labelColor
+      let color = item.swatch ?? .textPrimary
       dots[k].frame = r
       dots[k].backgroundColor = color.cgColor(in: appearance)
       dots[k].opacity = item.enabled ? 1 : 0.5
       rings[k].frame = bounds
       rings[k].path = CGPath(ellipseIn: r.insetBy(dx: -3, dy: -3), transform: nil)
-      rings[k].strokeColor = NSColor.labelColor.opacity(hovered == k ? 0.35 : 0).cgColor(in: appearance)
+      rings[k].strokeColor = (hovered == k ? NSColor.lineStrong : .clear).cgColor(in: appearance)
       ticks[k].isHidden = !item.checked
+      // color: a check on the color's own fill
       if item.checked, let tick = SymbolImages.image("checkmark", pointSize: 9, weight: .bold, color: NSColor.white.readable(on: color),
                                                      appearance: appearance, scale: scale) {
         tick.apply(to: ticks[k])

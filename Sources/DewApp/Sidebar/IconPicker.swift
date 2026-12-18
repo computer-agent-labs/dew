@@ -90,7 +90,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       tabButtons.append(button)
     }
     defaultButton.isBordered = false
-    defaultButton.attributedTitle = NSAttributedString(string: "Default", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.secondaryLabelColor])
+    defaultButton.attributedTitle = NSAttributedString(string: "Default", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.textSecondary])
     defaultButton.target = self
     defaultButton.action = #selector(pickDefault)
     defaultButton.isHidden = !hasDefault
@@ -228,7 +228,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       button.frame = CGRect(x: side + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
       button.show(selected: i == tab, accent: accent, appearance: appearance)
     }
-    tabHighlight.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
+    tabHighlight.backgroundColor = accent.tint(.faint).cgColor(in: appearance)
     if tabButtons.indices.contains(tab) {
       let slides = sections && laidOutTab != nil && laidOutTab != tab
       LayerMotion.set(tabHighlight, frame: tabButtons[tab].frame, animation: slides ? AnimationPolicy.app(.interactiveSpring()) : nil)
@@ -274,8 +274,8 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     let fh = field.intrinsicContentSize.height
     let box = CGRect(x: side, y: y, width: bounds.width - 2 * side, height: fh + 12)
     searchBox.frame = box
-    searchBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
-    if let image = SymbolImages.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+    searchBox.backgroundColor = ThemeLevels.of(shown.background).background2.cgColor(in: appearance)
+    if let image = SymbolImages.image("magnifyingglass", pointSize: 12, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glass)
       glass.frame = CGRect(x: box.minX + 6, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
@@ -341,7 +341,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override func layout() {
       super.layout()
-      if let image = SymbolImages.image("xmark.circle.fill", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
+      if let image = SymbolImages.image("xmark.circle.fill", pointSize: 13, color: .textSecondary, appearance: effectiveAppearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
@@ -377,7 +377,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     /// Its fill is the picker's `tabHighlight`, under it.
     func show(selected: Bool, accent: NSColor, appearance: NSAppearance) {
-      label.textColor = selected ? accent : .secondaryLabelColor
+      label.textColor = selected ? accent : .textSecondary
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
@@ -502,7 +502,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       for (glyph, cell) in zip(glyphLayers, symbols) {
-        guard let drawn = SymbolImages.image(cell.value, pointSize: pointSize, color: .labelColor, appearance: effectiveAppearance, scale: scale) else {
+        guard let drawn = SymbolImages.image(cell.value, pointSize: pointSize, color: .textPrimary, appearance: effectiveAppearance, scale: scale) else {
           glyph.isHidden = true
           continue
         }
@@ -603,12 +603,12 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       let emojiFont = NSFont.systemFont(ofSize: 22)
       for (rect, title) in headers where rect.intersects(dirtyRect) {
         (title as NSString).draw(in: rect, withAttributes: [.font: DewType.font(11, weight: .medium),  // subheadline
-                                                            .foregroundColor: NSColor.secondaryLabelColor])
+                                                            .foregroundColor: NSColor.textSecondary])
       }
       for (k, cell) in cells.enumerated() where cell.rect.intersects(dirtyRect) {
         let isSelected = current == cell.value
         if isSelected || hovered == k {
-          accent.withAlphaComponent(isSelected ? 0.5 : 0.2).setFill()
+          accent.tint(isSelected ? .strong : .soft).setFill()
           NSBezierPath(roundedRect: cell.rect, xRadius: 8, yRadius: 8).fill()
         }
         if isEmoji {
@@ -826,7 +826,7 @@ final class IconCustomDrop: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let accent = self.accent
-    layer?.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
+    layer?.backgroundColor = accent.tint(.faint).cgColor(in: appearance)
     label.textColor = accent
     let image = SymbolImages.image("photo.badge.plus.fill", pointSize: 55, color: accent, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
     let gs = image?.size ?? .zero

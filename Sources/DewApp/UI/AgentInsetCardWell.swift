@@ -49,7 +49,7 @@ final class AgentInsetCardWell: NSView {
     let path = Shapes.continuous(bounds, radius: r)
     shape.frame = bounds
     shape.path = path
-    shape.fillColor = app.palette.frameHighlight.opacity(0.6).cgColor(in: appearance)
+    shape.fillColor = (app.palette.glassFrame ? app.palette.levels.background2Glass : app.palette.levels.background2).cgColor(in: appearance)
     // The carve, baked once a size (no Core Image filter at rest), cut to the shape.
     carve.frame = bounds
     let scale = window?.backingScaleFactor ?? 2
@@ -57,11 +57,12 @@ final class AgentInsetCardWell: NSView {
     if key != carveKey {
       carveKey = key
       carve.contents = CardSlice.bakeCarve(size: bounds.size, scale: scale, outline: path, clip: path,
-                                               ink: NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)
+                                               ink: NSColor.shadowBlack.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)  // color: a shadow's black
       carve.contentsScale = scale
     }
     // The bottom light: a 0.75 pt line inside the edge (`strokeBorder`), from clear at the middle to white at the bottom.
     light.frame = bounds
+    // color: the bottom light, a recipe gradient's stops with no token
     light.colors = [NSColor.white.withAlphaComponent(0).cgColor, NSColor.white.withAlphaComponent(dark ? 0.09 : 0.6).cgColor]
     light.startPoint = CGPoint(x: 0.5, y: 0.5)
     light.endPoint = CGPoint(x: 0.5, y: 1)

@@ -26,8 +26,10 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accentComplement, .accentComplement)
     XCTAssertEqual(palette.accentHereModifier, Swatch.raspberry)
     XCTAssertEqual(palette.preferredColorScheme, .light)
-    assertHex(palette.titleBar.rgba(for: Appearances.light), "FFF2E8")
-    assertHex(palette.titleBar.rgba(for: Appearances.dark), "232630")
+    // The title bar is Background 2, a soft gray a step from the background, never a tint of it (design rule C16).
+    assertHex(palette.titleBar.rgba(for: Appearances.light), "F5F2EF", tolerance: 0)
+    assertHex(palette.titleBar.rgba(for: Appearances.dark), "1C1E27", tolerance: 0)
+    XCTAssertEqual(palette.levels, .fixed)
 
     palette.setting = .dark
     XCTAssertEqual(palette.preferredColorScheme, .dark)
@@ -159,7 +161,8 @@ final class PaletteTests: XCTestCase {
     palette.apply(page: nil)
     XCTAssertNil(palette.preferredColorScheme)
     assertHex(palette.background.rgba(for: Appearances.light), "FFFCFA", tolerance: 0)
-    assertHex(palette.titleBar.rgba(for: Appearances.light), "FFF2E8")
+    assertHex(palette.titleBar.rgba(for: Appearances.light), "F5F2EF", tolerance: 0)
+    XCTAssertEqual(palette.levels, .fixed, "no page: the fixed levels")
   }
 
   func testWallpaperDrivesColorsWhileShown() {
@@ -177,8 +180,8 @@ final class PaletteTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(palette.accent.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass), 2.99)
     XCTAssertEqual(palette.accent.rgba(for: Appearances.light).hsluv.hue, RGBA(hex: "FF6600")!.hsluv.hue, accuracy: 1)
     // The title bar takes the dark neutral, with its appearance, whatever appearance resolves it.
-    assertHex(palette.titleBar.rgba(for: Appearances.light), RGBA(hex: "1F2536")!.highlighted(.low).hex)
-    assertHex(palette.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)
+    assertHex(palette.titleBar.rgba(for: Appearances.light), ColorLevels(base: RGBA(hex: "1F2536")!).backgrounds[1].hex)
+    assertHex(palette.titleBar.rgba(for: Appearances.dark), ColorLevels(base: RGBA(hex: "1F2536")!).backgrounds[1].hex)
     XCTAssertEqual(palette.titleBarColorScheme, .dark)
 
     // Two backgrounds on screen (a Dew Agent chat's tab and the one replacing it): the first going away leaves the
@@ -284,7 +287,7 @@ final class PaletteTests: XCTestCase {
     dark.apply(wallpaper: wallpaper)
     XCTAssertEqual(dark.preferredColorScheme, .dark)
     assertHex(dark.background.rgba(for: Appearances.dark), "1F2536", tolerance: 0)
-    assertHex(dark.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)
+    assertHex(dark.titleBar.rgba(for: Appearances.dark), ColorLevels(base: RGBA(hex: "1F2536")!).backgrounds[1].hex)
     XCTAssertEqual(dark.titleBarColorScheme, .dark)
 
     let light = Palette(setting: .magic, systemIsDark: false, showsWallpaper: true)
@@ -397,27 +400,35 @@ final class PaletteTests: XCTestCase {
 
   // MARK: Liquid Glass frame
 
-  /// On the solid frame, views drawn on it paint the frame color and highlight with it a step lighter / darker; on the
-  /// glass frame they leave the glass clear and highlight with a translucent black in a light window and a translucent
-  /// white in a dark one, whatever the page's color.
+  /// On the solid frame, views drawn on it paint the frame color and highlight with Background 2; on the glass frame
+  /// they leave the glass clear and highlight with Background 3 see-through: a shade in the frame's hue that over the
+  /// frame is Background 3 (a dark page's in any window).
   func testFrameFillAndHighlightFollowTheGlassFrame() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
     XCTAssertFalse(palette.glassFrame, "off until the app turns it on")
     XCTAssertEqual(palette.frameFill, palette.background)
-    assertHex(palette.frameHighlight.rgba(for: Appearances.light), palette.background.highlighted(.low).rgba(for: Appearances.light).hex)
+    let page = palette.background.rgba(for: Appearances.light)
+    assertHex(palette.frameHighlight.rgba(for: Appearances.light), ColorLevels(base: page).backgrounds[1].hex, tolerance: 0)
 
     palette.glassFrame = true
     XCTAssertEqual(palette.frameFill, .clear)
-    let light = palette.frameHighlight.rgba(for: Appearances.light), dark = palette.frameHighlight.rgba(for: Appearances.dark)
-    XCTAssertEqual(light.a, 0.08, accuracy: 0.01)
-    XCTAssertEqual(dark.a, 0.1, accuracy: 0.01)
-    assertHex(light, "000000")
-    assertHex(dark, "FFFFFF")
+    let onPage = palette.frameHighlight.rgba(for: Appearances.light)
+    XCTAssertFalse(page.prefersLightScheme, "a dark page")
+    XCTAssertLessThan(onPage.a, 0.5, "see-through")
+    assertHex(onPage.composited(over: page), ColorLevels(base: page).backgrounds[2].hex, tolerance: 1)
+
+    let fixed = Palette(setting: .system)
+    fixed.glassFrame = true
+    for (appearance, levels) in [(Appearances.light, ThemeLevels.fixed.light), (Appearances.dark, ThemeLevels.fixed.dark)] {
+      let chip = fixed.frameHighlight.rgba(for: appearance)
+      XCTAssertLessThan(chip.a, 0.5, "see-through")
+      assertHex(chip.composited(over: levels.base), levels.backgrounds[2].hex, tolerance: 1)
+    }
   }
 
-  /// The glass chip changes the frame's lightness at least as much as the solid frame's step (`highlighted(.low)`,
-  /// a step in HSLuv lightness): on the static theme in either appearance and on Magic frames from page colors of every
+  /// The glass chip changes the frame's lightness at least as much as the solid frame's step (Background 2, in HSLuv
+  /// lightness): on the static theme in either appearance and on Magic frames from page colors of every
   /// lightness (snapped to dark or light ones, `roundedToHPLuv`), each over a white and a black desktop. The white chip
   /// it replaced changed a light window's near-white glass by under half a point (found: hovering a workspace
   /// showed nothing).
@@ -430,7 +441,7 @@ final class PaletteTests: XCTestCase {
     func check(_ palette: Palette, dark: Bool, _ name: String) {
       let appearance = dark ? Appearances.dark : Appearances.light
       let theme = palette.background.rgba(for: appearance)
-      let solidStep = change(palette.background.highlighted(.low).rgba(for: appearance), theme)
+      let solidStep = change(palette.levels.background2.rgba(for: appearance), theme)
       var tint = theme
       tint.a = Palette.glassFillOpacity(dark: dark)
       for desktop in [RGBA(r: 1, g: 1, b: 1), RGBA(r: 0, g: 0, b: 0)] {

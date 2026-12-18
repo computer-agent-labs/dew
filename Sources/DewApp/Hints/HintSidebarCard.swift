@@ -248,8 +248,9 @@ final class LazySearchSideTip: NSView {
     let alpha: Double = liveGlass
       ? (palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark))
       : 1.0
+    // color: the frame glass's fill (glassFillOpacity)
     let fill = palette.background.opacity(alpha).cgColor(in: appearance)
-    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil
+    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.lineStrong.cgColor(in: appearance) : nil
     let contrastLook = liveGlass && MaxGlassRimView.drawsNow
       ? MaxGlassContrastLook.make(increase: increaseContrast, dark: dark, reduceTransparency: reduceTransparency)
       : nil

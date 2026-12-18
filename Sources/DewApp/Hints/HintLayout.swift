@@ -110,8 +110,8 @@ struct HintPlacement: Equatable {
   /// The ring round the control, and its corner radius; nil: none.
   var target: CGRect?
   var targetRadius: CGFloat = 0
-  /// The control is lit with the rows' tint instead of ringed, this much of it; nil: ringed.
-  var plate: Double?
+  /// The control is lit with the rows' tint instead of ringed, at this step; nil: ringed.
+  var plate: TintStep?
   var line: HintLine?
   /// Where the card is tied to its control, in the card's unit square: the card grows out of there, and a mastered hint
   /// shrinks back to it.

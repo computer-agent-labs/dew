@@ -950,6 +950,7 @@ final class RootView: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
+      // color: the not-key dim's gray, a veil over the whole window
       layer?.backgroundColor = NSColor(white: 0.37, alpha: 0.12).cgColor
     }
 

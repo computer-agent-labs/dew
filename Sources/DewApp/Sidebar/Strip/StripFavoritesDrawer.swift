@@ -32,7 +32,7 @@ final class StripMoreFavoritesTile: NSView {
     fill.cornerCurve = .continuous
     layer?.addSublayer(fill)
     DewType.track(label, 12, weight: .medium)
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     label.alignment = .center
     addSubview(label)
     ViewAnchors.tag(self, "strip.moreFavorites")

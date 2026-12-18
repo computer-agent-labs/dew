@@ -3,8 +3,8 @@ import DewCore
 
 /// The sign-in card's list of the accounts whose data is on this Mac (`AccountDataFolders.StoredAccount`), last used
 /// first, with "Use another account" at its end: one surface (r10, the card buttons' fill and edge, 4 pt in on every
-/// side), rows 48 pt (r6, concentric), a hairline under the words between rows. A row under the pointer is primary at 5 %,
-/// pressed or keyed (the arrows) 8 %, the press 98.5 %. An account row shows its ⋯ (Remove from this Mac) under the
+/// side), rows 48 pt (r6, concentric), a hairline under the words between rows. A row under the pointer is Background 3,
+/// pressed or keyed (the arrows) 4, the press 98.5 %. An account row shows its ⋯ (Remove from this Mac) under the
 /// pointer, and a spinner while its sign-in waits. This Mac's own data, used without an account, is a row after the
 /// accounts when the card is over an account's data (`SignInCard`). More than `visibleAccounts` rows scroll inside, "Use
 /// another account" staying under them.
@@ -115,14 +115,13 @@ final class SignInAccountList: NSView, ListRow {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     // The card buttons' fill and edge (`SignInButton`'s Google and secondary kinds).
-    layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.1 : 0.75).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     CATransaction.commit()
     let inner = bounds.insetBy(dx: Self.inset, dy: Self.inset)
     let h = Self.rowHeight
@@ -133,12 +132,12 @@ final class SignInAccountList: NSView, ListRow {
     placeLines()
   }
 
-  /// A hairline (1 pt, primary 7 %) under the words between two rows, but not beside a row that's lit (hovered,
+  /// A hairline (1 pt, `line`) under the words between two rows, but not beside a row that's lit (hovered,
   /// pressed or keyed): its fill is the divide there.
   private func placeLines() {
     let appearance = effectiveAppearance
     let all = allRows
-    let color = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+    let color = NSColor.line.cgColor(in: appearance)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     var used = 0
@@ -235,9 +234,9 @@ final class SignInAccountRow: NSView {
       label.maximumNumberOfLines = 1
       addSubview(label)
     }
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     DewType.track(subtitle, 12)
-    subtitle.textColor = .secondaryLabelColor
+    subtitle.textColor = .textSecondary
     switch kind {
     case .account(let stored):
       if let name = stored.name {
@@ -353,7 +352,7 @@ final class SignInAccountRow: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fill.frame = bounds
-    fill.backgroundColor = isLit ? NSColor.labelColor.opacity(pressed || isKeyed ? 0.08 : 0.05).cgColor(in: appearance) : nil
+    fill.backgroundColor = isLit ? (pressed || isKeyed ? NSColor.background4Glass : NSColor.background3Glass).cgColor(in: appearance) : nil
     let slot = CGRect(x: 10, y: (bounds.height - Self.avatarSize) / 2, width: Self.avatarSize, height: Self.avatarSize)
     let glyph: SymbolImages.Rendered?
     switch kind {
@@ -362,9 +361,9 @@ final class SignInAccountRow: NSView {
       glyph = SymbolImages.image(symbol, pointSize: Self.avatarSize, color: AccountProfileRow.tint(for: stored.email),
                                  appearance: appearance, scale: scale)
     case .thisMac:
-      glyph = SymbolImages.image("laptopcomputer", pointSize: 20, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+      glyph = SymbolImages.image("laptopcomputer", pointSize: 20, color: .textSecondary, appearance: appearance, scale: scale)
     case .another:
-      glyph = SymbolImages.image("person.crop.circle.badge.plus", pointSize: 22, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+      glyph = SymbolImages.image("person.crop.circle.badge.plus", pointSize: 22, color: .textSecondary, appearance: appearance, scale: scale)
     }
     if let glyph {
       glyph.apply(to: avatar)

@@ -213,7 +213,7 @@ final class ReportMediaStrip: NSView, DialogContent {
   /// A chip for each one still being made ready, at a chip's size, a small spinner on its tile and its name
   /// (design rule K26).
   private var waiting: [(id: UUID, chip: DewAgentChip)] = []
-  private let problem = reportLabel("", size: 13, color: .alertRed)
+  private let problem = reportLabel("", size: 13, color: .failureInk)
   /// How much of them has gone while a send uploads them (design rule K26's 3 pt bar under the chips); nil: no bar.
   var progress: Double? {
     didSet {

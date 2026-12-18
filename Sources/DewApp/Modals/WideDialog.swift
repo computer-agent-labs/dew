@@ -82,7 +82,7 @@ final class WideDialog: NSView {
     DewType.track(self.title, 22, weight: .bold)
     self.title.alignment = .left
     DewType.track(self.text, 13)
-    self.text.textColor = .secondaryLabelColor
+    self.text.textColor = .textSecondary
     self.text.alignment = .left
     self.text.attributedStringValue = Self.leading(PromptCard.markdown(rawText, link: colors.accent, strong: Self.strong))
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
@@ -266,7 +266,7 @@ final class WideDialog: NSView {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let m = measure()
     var y: CGFloat = 35
     let x: CGFloat = 40
@@ -438,7 +438,7 @@ final class CappedScroll: NSScrollView, DialogContent {
 /// (`.standard`). Plain strings only.
 @MainActor
 final class WrappingLabel: NSTextField, DialogContent {
-  convenience init(_ string: String, font: NSFont, color: NSColor = .labelColor) {
+  convenience init(_ string: String, font: NSFont, color: NSColor = .textPrimary) {
     self.init(wrappingLabelWithString: string)
     lineBreakStrategy = .standard
     self.font = font
@@ -452,14 +452,14 @@ final class WrappingLabel: NSTextField, DialogContent {
   }
 }
 
-/// A link-styled text button (`.buttonStyle(.link)`): the accent's link color, a pointing hand, no fill.
+/// A link-styled text button (`.buttonStyle(.link)`): the accent, a pointing hand, no fill.
 @MainActor
 final class LinkButton: NSButton {
   private let run: () -> Void
   /// Makes its words again at the Text size now.
   private var rewords: () -> Void = {}
   /// The quiet look: its words (and symbol) in the secondary color on glass (`Settings.secondaryText`), primary under the
-  /// pointer: a way back, not a link out (a report's "‹ Your reports"). Off: the link color, as always.
+  /// pointer: a way back, not a link out (a report's "‹ Your reports"). Off: the accent, as always.
   private let neutral: Bool
   private var hovering = false { didSet { if hovering != oldValue { rewords() } } }
   private var tracking: NSTrackingArea?
@@ -482,7 +482,7 @@ final class LinkButton: NSButton {
     // (design rule S6, `LinkButtonCell`).
     let words = { [weak self] in
       guard let self else { return }
-      let color = !self.neutral ? NSColor.linkColor : self.hovering ? NSColor.labelColor : Settings.secondaryText
+      let color = !self.neutral ? NSColor.accentMain : self.hovering ? NSColor.textPrimary : Settings.secondaryText
       self.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: color, .font: DewType.font(12)])
       if symbol != nil { self.contentTintColor = color }
       if let symbol {

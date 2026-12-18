@@ -134,14 +134,16 @@ extension PromptCard {
       arrow.frame = CGRect(x: w - 32, y: 0, width: 32, height: bounds.height)
       answer.titleCenter = stacked ? max((w - 32) / 2, min(w / 2, w - 32 - 32 - answer.titleWidth / 2)) : nil
       line.frame = CGRect(x: w - 32, y: 8, width: 1, height: max(0, bounds.height - 16))
-      // White on the main button's fill; the label's color, faint, on a quiet one, where white vanishes.
+      // White on the main button's fill; a line on a quiet one, where white vanishes.
+      // color: white on the accent
       line.backgroundColor = spec.role == .mainAction ? NSColor.white.withAlphaComponent(0.45).cgColor
-        : NSColor.labelColor.opacity(0.16).cgColor(in: effectiveAppearance)
+        : NSColor.line.cgColor(in: effectiveAppearance)
       guard let face else { return }
       layer?.masksToBounds = false
       if face.frame != bounds { face.frame = bounds }
       face.fill = ActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent).fill
       face.neutral = ModalKeyFace.isNeutral(spec.role, hovered: false)
+      face.levels = ThemeLevels.of(palette.background)
       face.pressed = answer.isDown || arrow.isDown
     }
 
@@ -246,18 +248,17 @@ extension PromptCard {
         // The quiet role draws as the agents' way out (`AgentDialogDecline`): its words in the label's color on a
         // light fill, never looking switched off.
         let quiet = role == .cancelAction && !raised
-        let dark = ColorMath.isDark(appearance)
-        let quietFill = NSColor.labelColor.opacity((dark ? 0.11 : 0.07) + (pressed || held ? 0.08 : hovering ? 0.04 : 0))
+        let quietFill = pressed || held ? palette.levels.background4Glass : hovering ? palette.levels.background3Glass : palette.levels.background2Glass
         // Raised: the key draws the role's fill; the part only darkens it (7 % hovered, 14 % pressed or held).
+        // color: darkens the raised key's own fill, the role's 7 % / 14 % recipe
         let fill = raised ? NSColor.black.withAlphaComponent(pressed || held ? 0.14 : hovering ? 0.07 : 0)
-          : quiet ? quietFill : pressed || held ? c.fill.darken(by: 14, invertInDarkMode: false)
-          : hovering ? c.fill.darken(by: 7, invertInDarkMode: false) : c.fill
+          : quiet ? quietFill : pressed || held ? c.pressed : hovering ? c.hovered : c.fill
         // `.animation(.interactiveSpring(), value: hovered)`: only a change of the hover eases; the press and the rest at once.
         let hoverChanged = shownHovering.map { $0 != hovering } ?? false
         shownHovering = hovering
         LayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance),
                                 animation: hoverChanged ? AnimationPolicy.app(.interactiveSpring()) : nil)
-        let ink = quiet ? NSColor.labelColor : hovering ? c.hoveredInk : c.ink
+        let ink = quiet ? NSColor.textPrimary : hovering ? c.hoveredInk : c.ink
         label.textColor = ink
         let s = label.intrinsicContentSize
         let room = bounds.width - 2 * inset

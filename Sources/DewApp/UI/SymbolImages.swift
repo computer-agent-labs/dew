@@ -78,7 +78,7 @@ enum SymbolImages {
                         appearance: NSAppearance) -> CGFloat? {
     let key = InkKey(name: name, pointSize: pointSize, weight: weight.rawValue, scale: 2)
     if let known = inkAboveBottom[key] { return height - known }
-    guard let rendered = render(name, pointSize: pointSize, weight: weight, color: .labelColor, appearance: appearance, scale: 2) else { return nil }
+    guard let rendered = render(name, pointSize: pointSize, weight: weight, color: .textPrimary, appearance: appearance, scale: 2) else { return nil }
     let above = rendered.size.height - inkMiddle(name, pointSize: pointSize, weight: weight, of: rendered).y
     inkAboveBottom[key] = above
     return height - above
@@ -151,6 +151,7 @@ enum SymbolImages {
     let probe = max(scale, 2)
     // Measured in opaque black, so the size found doesn't depend on which color asks first.
     func measured(_ size: CGFloat, at scale: CGFloat) -> (rendered: Rendered, ink: (whole: CGRect, exact: CGRect))? {
+      // color: a measuring render, never drawn
       render(name, pointSize: size, weight: weight, color: .black, appearance: appearance, scale: scale).flatMap { r in ink(of: r).map { (r, $0) } }
     }
     guard let start = measured(pointSize, at: probe)?.ink.whole, start.width > 0, start.height > 0 else { return nil }

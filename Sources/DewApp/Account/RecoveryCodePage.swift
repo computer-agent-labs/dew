@@ -126,7 +126,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   // MARK: Rows
 
-  private func text(_ string: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .labelColor,
+  private func text(_ string: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, color: NSColor = .textPrimary,
                     mono: Bool = false) -> NSTextField {
     let label = UnpackedText.wrapping(string, size: size, weight: weight, color: color)
     if mono { DewType.track(label, size, weight: weight, design: .monospaced) }
@@ -177,11 +177,11 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   }
 
   private func step(_ number: String, _ title: String, done: Bool = false) -> NSTextField {
-    text("\(number)  \(title)", size: 15, weight: .semibold, color: done ? .secondaryLabelColor : .labelColor)
+    text("\(number)  \(title)", size: 15, weight: .semibold, color: done ? .textSecondary : .textPrimary)
   }
 
   private func failure(_ string: String, id: String? = nil) -> NSTextField {
-    let label = text(string, color: .alert)
+    let label = text(string, color: NSColor.failureInk)
     if let id { ViewAnchors.tag(label, id) }
     return label
   }
@@ -202,18 +202,18 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     let heading = text(waits ? KeyAskText.title : RecoveryCodePageModel.title, size: 20, weight: .semibold)
     add(heading, gap: 12)
     // Not over "isn't encrypted yet" or "Sync is off".
-    if waits {} else if case .off = r.section {} else { add(text(RecoveryCodePageModel.intro, color: .secondaryLabelColor), gap: 12) }
+    if waits {} else if case .off = r.section {} else { add(text(RecoveryCodePageModel.intro, color: .textSecondary), gap: 12) }
     // The model's text in the fields: a new code clears the check, a used code the entry.
     // Read at each rebuild (a new code, a section), not observed: typing doesn't rebuild the page.
     if checkField.stringValue != model.check { checkField.stringValue = model.check }
     if entryField.stringValue != model.entry { entryField.stringValue = model.entry }
     switch r.section {
     case .off(let syncOn):
-      let line = text(syncOn ? RecoveryCodePageModel.notSealed : RecoveryCodePageModel.syncOff, color: .secondaryLabelColor)
+      let line = text(syncOn ? RecoveryCodePageModel.notSealed : RecoveryCodePageModel.syncOff, color: .textSecondary)
       ViewAnchors.tag(line, "recovery.off")
       add(line, gap: 24)
     case .notReady:
-      let line = text(RecoveryCodePageModel.notReady, color: .secondaryLabelColor)
+      let line = text(RecoveryCodePageModel.notReady, color: .textSecondary)
       ViewAnchors.tag(line, "recovery.notReady")
       add(line, gap: 24)
     case .make: addMake(r)
@@ -230,15 +230,15 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       label.frame = CGRect(x: 0, y: 0, width: ceil(size.width), height: ceil(size.height))
       spinner.frame = CGRect(x: ceil(size.width) + 8, y: (ceil(size.height) - 16) / 2, width: 16, height: 16)
       add(head, gap: 24, height: { _ in ceil(size.height) })
-      let line = text(RecoveryCodePageModel.savingLine, color: .secondaryLabelColor)
+      let line = text(RecoveryCodePageModel.savingLine, color: .textSecondary)
       ViewAnchors.tag(line, "recovery.saving")
       add(line, gap: 12)
     case .done(let made):
       add(step("③", RecoveryCodePageModel.doneStep), gap: 24)
       // `Label(…, systemImage: "checkmark.circle.fill")`: the glyph, then the words.
       let line = UnpackedFlipped()
-      let mark = SymbolGlyph(name: "checkmark.circle.fill", pointSize: 13, color: .secondaryLabelColor)
-      let words = text(RecoveryCodePageModel.saved(made), color: .secondaryLabelColor)
+      let mark = SymbolGlyph(name: "checkmark.circle.fill", pointSize: 13, color: .textSecondary)
+      let words = text(RecoveryCodePageModel.saved(made), color: .textSecondary)
       line.addSubview(mark)
       line.addSubview(words)
       ViewAnchors.tag(line, "recovery.done")
@@ -273,7 +273,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       let print = button(RecoveryCodePageModel.printTitle, role: .cancelAction, id: "recovery.print") { [weak self] in self?.model.print() }
       let copy = button(RecoveryCodePageModel.copyTitle, role: .cancelAction, id: "recovery.copy") { [weak self] in self?.model.copy() }
       add(buttonRow([print, copy], paired: true), gap: 12)
-      add(text(RecoveryCodePageModel.keepIt, color: .secondaryLabelColor), gap: 12)
+      add(text(RecoveryCodePageModel.keepIt, color: .textSecondary), gap: 12)
       // ② Check you kept it.
       add(step("②", RecoveryCodePageModel.checkStep), gap: 24)
       let line = UnpackedFlipped()
@@ -292,7 +292,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       add(line, gap: 12, height: { _ in 40 })
       if r.checkFailed { add(failure(RecoveryCodePageModel.notThatGroup), gap: 12) }
     } else {
-      if r.hadCode { add(text(RecoveryCodePageModel.replaces, color: .secondaryLabelColor), gap: 12) }
+      if r.hadCode { add(text(RecoveryCodePageModel.replaces, color: .textSecondary), gap: 12) }
       let make = button(RecoveryCodePageModel.make, role: .mainAction, id: "recovery.make") { [weak self] in self?.model.makeCode() }
       add(buttonRow([make], paired: false), gap: 12)
     }
@@ -300,12 +300,12 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   /// Another Mac's Allow: the join section, under the page's heading (`title`), which says what it's for.
   private func addJoin(_ r: Reads, title: NSView) {
-    let line = text(r.joinLine, color: .secondaryLabelColor)
+    let line = text(r.joinLine, color: .textSecondary)
     ViewAnchors.tag(line, "recovery.joinLine")
     add(line, gap: 12)
     if r.showsJoinDigits {
       let digits = text(r.joinDigits ?? KeyAskText.noDigits, size: 20, weight: .medium,
-                        color: r.joinDigits == nil ? .secondaryLabelColor : .labelColor, mono: true)
+                        color: r.joinDigits == nil ? .textSecondary : .textPrimary, mono: true)
       digits.alignment = .center
       digits.setAccessibilityLabel(r.joinDigits.map { "Numbers: \($0)" } ?? "No numbers yet")
       let box = well(digits, height: 48)
@@ -318,7 +318,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       spinner.style = .spinning
       spinner.controlSize = .small
       spinner.startAnimation(nil)
-      let words = text(KeyAskText.waitingForMac, color: .secondaryLabelColor)
+      let words = text(KeyAskText.waitingForMac, color: .textSecondary)
       row.addSubview(spinner)
       row.addSubview(words)
       add(row, gap: 12, height: { _ in 18 })
@@ -342,7 +342,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   private func addEntry(_ r: Reads, heading: NSView) {
     addJoin(r, title: heading)
     add(text(RecoveryCodePageModel.entryTitle, size: 15, weight: .semibold), gap: 32)
-    add(text(RecoveryCodePageModel.entryLine, color: .secondaryLabelColor), gap: 12)
+    add(text(RecoveryCodePageModel.entryLine, color: .textSecondary), gap: 12)
     let line = UnpackedFlipped()
     let use = button(RecoveryCodePageModel.useCode, role: .mainAction, id: "recovery.use", enabled: r.canUse) { [weak self] in
       guard let self else { return }
@@ -361,7 +361,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     }
     if let error = r.entryError { add(failure(error, id: "recovery.entryError"), gap: 12) }
     add(text(RecoveryCodePageModel.lostIt, weight: .semibold), gap: 24)
-    add(text(RecoveryCodePageModel.resetLine, color: .secondaryLabelColor), gap: 12)
+    add(text(RecoveryCodePageModel.resetLine, color: .textSecondary), gap: 12)
     let reset = button(RecoveryCodePageModel.resetTitle, role: .cancelAction, id: "recovery.reset", enabled: true) { [weak self] in
       self?.model.askReset()
     }

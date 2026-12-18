@@ -230,7 +230,7 @@ final class ModalSearchList: NSView {
     guard let iconName else { headerDrawn = nil; return }
     let scale = window?.backingScaleFactor ?? 2
     let options = searched
-    let color = iconColorOverride?(options.indices.contains(highlight) ? options[highlight] : nil) ?? .labelColor
+    let color = iconColorOverride?(options.indices.contains(highlight) ? options[highlight] : nil) ?? .textPrimary
     headerDrawn = IconGlyph.draw(.symbol(iconName), .init(color: color, fontSize: 20, weight: .medium, size: 20, height: 20),
                                  cache: nil, offline: false, appearance: effectiveAppearance, scale: scale)
       .map { ($0.image, scale, $0.frame) }
@@ -405,7 +405,7 @@ final class ModalSearchList: NSView {
         addSubview(row, positioned: .below, relativeTo: scroll)
         emptyRow = row
       }
-      row.show(ModalOption(title: message, icon: emptyIcon, iconColor: .secondaryLabelColor, action: {}), highlighted: false,
+      row.show(ModalOption(title: message, icon: emptyIcon, iconColor: .textSecondary, action: {}), highlighted: false,
                cache: cache, appearance: appearance, scale: scale)
       row.setAccessibilityRole(.staticText)
       row.isHidden = false
@@ -421,6 +421,7 @@ final class ModalSearchList: NSView {
     iconObservation = urls.isEmpty || cache == nil ? nil : StateObservation(value: { [weak cache] () -> [String] in
       urls.map { url in
         let image = cache?.image(for: url, offline: false)
+        // color: a favicon's own color
         let accent = dark && cache?.accentColor(for: url, offline: true) != nil
         return "\(image.map { ObjectIdentifier($0).hashValue } ?? 0)|\(cache?.foundNothing(for: url) == true)|\(accent)"
       }
@@ -483,7 +484,7 @@ final class ModalSearchList: NSView {
     glass.frame = card
     outline.frame = bounds
     outline.path = Shapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     // Lazy Search's header, in the card (Lazy Search lays it out 1 pt in, inside its rim): the icon in its 20 pt box,
     // centered on the 60 pt band, on a pixel; the field 12 pt after the icon's 29 pt, 5 pt back.
     let header = LazySearch.headerHeight
@@ -501,7 +502,7 @@ final class ModalSearchList: NSView {
     if let fixedPlaceholder {
       fixed.isHidden = false
       fixed.stringValue = fixedPlaceholder + (fixedPlaceholder.last == "#" ? "" : " ")
-      fixed.textColor = text.isEmpty ? NSColor.secondaryLabelColor.opacity(0.5) : .labelColor
+      fixed.textColor = text.isEmpty ? NSColor.textTertiary : .textPrimary
       let fs = fixed.intrinsicContentSize
       fixed.frame = Pixel.origin(CGRect(x: x - 2, y: rowMid - fs.height / 2, width: fs.width, height: fs.height), scale: scale)
       x += fs.width - 4
@@ -520,7 +521,7 @@ final class ModalSearchList: NSView {
       if showSettings {
         let h = settingsView.fittingSize.height
         settingsView.frame = CGRect(x: card.minX, y: card.minY + header, width: card.width, height: h)
-        settingsDivider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+        settingsDivider.backgroundColor = NSColor.line.cgColor(in: appearance)
         settingsDivider.frame = CGRect(x: card.minX, y: card.minY + header + h, width: card.width, height: 1)
       }
     }
@@ -590,8 +591,8 @@ final class ModalSearchList: NSView {
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
-      subtitle.textColor = .secondaryLabelColor
-      right.textColor = .labelColor
+      subtitle.textColor = .textSecondary
+      right.textColor = .textPrimary
     }
 
     @available(*, unavailable)
@@ -672,14 +673,14 @@ final class ModalSearchList: NSView {
       if placed { end -= LazySearchRow.textGap }
       // The title, then the subtitle in what's left (labels carry 2 pt of their own each side): the subtitle gives way.
       title.stringValue = option.title
-      title.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : quiet ? .secondaryLabelColor : .labelColor
+      title.textColor = option.disabled ? NSColor.textDisabled : quiet ? .textSecondary : .textPrimary
       let ts = title.intrinsicContentSize
       let available = max(0, end - x)
       title.frame = CGRect(x: x - 2, y: (height - ts.height) / 2, width: min(ts.width, available + 4), height: ts.height)
       if let sub = option.subtitle, !sub.isEmpty {
         subtitle.isHidden = false
         subtitle.stringValue = sub
-        subtitle.textColor = option.disabled ? NSColor.secondaryLabelColor.opacity(0.4) : .secondaryLabelColor
+        subtitle.textColor = option.disabled ? NSColor.textDisabled : .textSecondary
         let ss = subtitle.intrinsicContentSize
         let sx = title.frame.maxX - 2 + LazySearchRow.subtitleGap - 2
         subtitle.frame = CGRect(x: sx, y: (height - ss.height) / 2, width: max(0, min(ss.width, end - sx + 2)), height: ss.height)
@@ -777,7 +778,7 @@ final class ModalSearchList: NSView {
         out.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: DewType.size(14)) ?? DewType.font(14), range: range)
       }
       out.enumerateAttribute(.link, in: all) { value, range, _ in
-        if value == nil { out.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range) }
+        if value == nil { out.addAttribute(.foregroundColor, value: NSColor.textPrimary, range: range) }
       }
       let paragraph = NSMutableParagraphStyle()
       paragraph.alignment = .left
@@ -800,7 +801,7 @@ final class ModalSearchList: NSView {
       let appearance = effectiveAppearance
       outline.frame = bounds
       outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
-      outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+      outline.strokeColor = NSColor.line.cgColor(in: appearance)
       if let drawn = IconGlyph.draw(.symbol(hint.icon), .init(color: nil, fontSize: 24, size: 30, height: 30), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         drawn.apply(to: icon)
@@ -1101,7 +1102,7 @@ final class RenameTabModal: NSView {
     let tab = env.context.tab(tabID)
     let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
     let scale = window?.backingScaleFactor ?? 2
-    iconDrawn = IconGlyph.draw(spec, LazySearch.headerPageIconStyle(color: text.isEmpty ? .secondaryLabelColor : .labelColor),
+    iconDrawn = IconGlyph.draw(spec, LazySearch.headerPageIconStyle(color: text.isEmpty ? .textSecondary : .textPrimary),
                                cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: effectiveAppearance,
                                scale: scale)
       .map { ($0, scale, spec == .symbol("safari")) }
@@ -1151,7 +1152,7 @@ final class RenameTabModal: NSView {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     // Lazy Search's header, 1 pt in as it lays it out inside its rim: the icon in its 20 pt box centered on the 60 pt
     // band, on a pixel; the field 12 pt after the icon's 29 pt, 5 pt back, to the trailing edge.
     let mid = bounds.height / 2
@@ -1212,7 +1213,7 @@ final class Spinner: NSView {
     DewType.track(label, 28, weight: .bold)
     label.alignment = .center
     DewType.track(note, 15, weight: .light)
-    note.textColor = .secondaryLabelColor
+    note.textColor = .textSecondary
     note.alignment = .center
     note.alphaValue = 1
     addSubview(label)
@@ -1274,10 +1275,11 @@ final class Spinner: NSView {
     fill.frame = glass?.bounds ?? bounds
     if glass != nil {
       // The opacity in the color, not on the view.
+      // color: the frame glass's fill (frameGlassFillOpacity)
       fill.layer?.backgroundColor = colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))).cgColor(in: appearance)
       fill.alphaValue = 1
     } else {
-      fill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
+      fill.layer?.backgroundColor = NSColor.scrimStrong.cgColor
     }
     label.stringValue = reason.text + String(repeating: ".", count: dots)
     let ls = label.intrinsicContentSize

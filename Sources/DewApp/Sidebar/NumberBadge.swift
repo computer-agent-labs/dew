@@ -32,8 +32,8 @@ final class NumberBadge: NSView {
     self.number = number
     let appearance = superview?.effectiveAppearance ?? effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let back = SymbolImages.image("circle.fill", pointSize: 15, color: NSColor.staticBackground.highlighted(.low), appearance: appearance, scale: scale)
-    let front = SymbolImages.image("\(number).circle.fill", pointSize: 14, color: .labelColor, appearance: appearance, scale: scale)
+    let back = SymbolImages.image("circle.fill", pointSize: 15, color: NSColor.background2, appearance: appearance, scale: scale)
+    let front = SymbolImages.image("\(number).circle.fill", pointSize: 14, color: .textPrimary, appearance: appearance, scale: scale)
     let size = CGSize(width: max(back?.size.width ?? 0, front?.size.width ?? 0), height: max(back?.size.height ?? 0, front?.size.height ?? 0))
     frame = CGRect(x: corner.maxX - 1 - size.width, y: corner.maxY - 1 - size.height, width: size.width, height: size.height)
     for (l, image) in [(disc, back), (digit, front)] {

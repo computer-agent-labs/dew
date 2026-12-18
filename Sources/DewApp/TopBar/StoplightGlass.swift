@@ -42,6 +42,7 @@ enum StoplightGlass {
   }
 
   private static func color(_ rgb: [CGFloat], _ alpha: CGFloat) -> CGColor {
+    // color: macOS's own stoplights' glass, worked out
     CGColor(colorSpace: space, components: rgb.map { min(max($0, 0), 1) } + [alpha])!
   }
 
@@ -156,7 +157,7 @@ enum StoplightGlass {
                            startCenter: center, startRadius: radius - 1, endCenter: center, endRadius: radius,
                            options: [.drawsAfterEndLocation])
     ctx.setBlendMode(.destinationIn)
-    let shown = CGColor(gray: 0, alpha: 1), hidden = CGColor(gray: 0, alpha: 0)
+    let shown = CGColor(gray: 0, alpha: 1), hidden = CGColor(gray: 0, alpha: 0)   // color: a mask's coverage
     let fade = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2), colors: [shown, shown, hidden, hidden, shown, shown] as CFArray,
                           locations: [0, 0.08, 0.28, 0.72, 0.92, 1])!
     let (from, to) = recipe.rimOnSides

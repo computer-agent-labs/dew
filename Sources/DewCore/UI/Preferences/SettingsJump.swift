@@ -120,7 +120,7 @@ final class SettingsJumpMark: NSView {
     let radius = min(10, frame.height / 2)
     let bounds = CGRect(origin: .zero, size: frame.size)
     fill.path = CGPath(roundedRect: bounds.insetBy(dx: 1.25, dy: 1.25), cornerWidth: radius, cornerHeight: radius, transform: nil)
-    fill.fillColor = color.withAlphaComponent(0.06).cgColor
+    fill.fillColor = color.tint(.faint).cgColor
     shape.path = SettingsJump.bracketPath(in: bounds, radius: radius)
     shape.strokeColor = color.cgColor
     shape.fillColor = nil

@@ -384,6 +384,8 @@ final class Favorites: NSView {
     private let chip = StillLayer()
     private let tint = StillLayer()
     private let emboss = Emboss()
+    /// The page rows' key under the tile (design rule G14): its side under the face and its foot along the face's bottom.
+    private let keyEdge = KeyEdge()
     private let favicon: Favicon
     private var hovered = false
     private var tracking: NSTrackingArea?
@@ -424,9 +426,12 @@ final class Favorites: NSView {
       wantsLayer = true
       layerUsesCoreImageFilters = true
       for l in [chip, tint] { l.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()] }
+      // As a page row's: the emboss's shadow, the key's side, the face, the key's foot, the emboss's light.
       layer?.addSublayer(emboss.shadow)
+      layer?.addSublayer(keyEdge.side)
       layer?.addSublayer(chip)
       layer?.addSublayer(tint)
+      layer?.addSublayer(keyEdge.foot)
       layer?.addSublayer(emboss.light)
       favicon.tab = tab
       favicon.size = FaviconLoader.favoriteTileIconSize
@@ -465,7 +470,7 @@ final class Favorites: NSView {
       let dark = ColorMath.isDark(appearance)
       let radius = Metrics.tabRowCornerRadius
       Shapes.fill(chip, bounds, radius: radius)
-      chip.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+      chip.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
       Shapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
       // `favoriteTint`: the accent in Magic, else Main's color (the accent). Eased on `value: hovered || active` (and
@@ -474,10 +479,13 @@ final class Favorites: NSView {
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
       shownLit = now
       let fill: NSColor = lit == 0 ? .clear
-        : look.plain.map { plain in look.active ? plain.open ?? .clear : plain.hover } ?? look.accent.opacity(lit)
+        : look.plain.map { plain in look.active ? plain.open ?? .clear : plain.hover } ?? look.accent.tint(look.active ? .medium : .soft)
       LayerMotion.replace(tint, "backgroundColor", to: fill.cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
-      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
+      let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
+      keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale, darkFoot: true)
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale,
+                    rim: app.palette.levels.rim(dark: dark, on: NSColor.raisedWhite.rgba(for: appearance)))
       let icon = FaviconLoader.favoriteTileIconSize
       favicon.frame = CGRect(x: (bounds.width - icon) / 2, y: (bounds.height - icon) / 2, width: icon, height: icon)
       // On the tile's own top-right corner, across its edge, as on a page row's icon.
@@ -606,7 +614,7 @@ final class Favorites: NSView {
       let k = RestScaledWords.enabled && !press.isPressed ? RestScaledWords.restScale : 1
       outline.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
       outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Metrics.tabRowCornerRadius - 0.5)
-      outline.strokeColor = NSColor.labelColor.opacity(hovered ? 0.32 : 0.2).cgColor(in: effectiveAppearance)
+      outline.strokeColor = (hovered ? NSColor.lineStrong : .line).cgColor(in: effectiveAppearance)
       outline.lineDashPattern = hovered ? nil : [3, 3]
     }
 
@@ -670,7 +678,7 @@ final class Favorites: NSView {
 
     override func layout() {
       super.layout()
-      if let image = SymbolImages.image("plus", pointSize: 13, color: NSColor.labelColor.opacity(hovered ? 0.5 : 0.28),
+      if let image = SymbolImages.image("plus", pointSize: 13, color: hovered ? .textSecondary : .textTertiary,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: plus)
         plus.bounds = CGRect(origin: .zero, size: image.size)

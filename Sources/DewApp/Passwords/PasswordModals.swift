@@ -423,7 +423,7 @@ final class ImportPasswordsModal: SizedModal {
   final class Content: NSView {
     private let app: AppState
     var pick: ((Source) -> Void)?
-    private let lead = wrappingLabel("Instructions for:", size: 13, color: .secondaryLabelColor, lines: 1)
+    private let lead = wrappingLabel("Instructions for:", size: 13, color: .textSecondary, lines: 1)
     private var buttons: [SourceButton] = []
     private var rows: [StepRow] = []
     private let other = wrappingLabel(ImportPasswordsModal.otherText, size: 13)
@@ -506,7 +506,7 @@ final class ImportPasswordsModal: SizedModal {
       }
       var y: CGFloat = 35 + 8 + 3
       if !other.isHidden {
-        other.textColor = .labelColor
+        other.textColor = .textPrimary
         other.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: bodyHeight(bounds.width))
       }
       for row in rows {
@@ -520,7 +520,7 @@ final class ImportPasswordsModal: SizedModal {
   /// One numbered step (`ImportPasswordsView.stepRow`): its number (11 pt bold, the panel's color) in an 18 pt accent
   /// circle (the Select file button's colors) on the first line, 8 pt before the step's words and tags, which wrap at the
   /// dialog's width as units 4 pt apart (`DewAgentChipFlow(spacing: 4)`, `units`): words (13 pt, primary, **bold** as
-  /// markdown), tags (13 pt medium on the primary at 8 %, 5 pt in, 20 pt high, r5 continuous), and "›" (gray) between a
+  /// markdown), tags (13 pt medium on Background 2, 5 pt in, 20 pt high, r5 continuous), and "›" (gray) between a
   /// menu path's tags; 4 pt before a piece in a unit, 1 pt before punctuation that hugs its tag. The words and the tags share
   /// a 20 pt line, so their text sits on one baseline. VoiceOver reads it as one line (`spoken`).
   final class StepRow: NSView {
@@ -558,7 +558,7 @@ final class ImportPasswordsModal: SizedModal {
             let label = wrappingLabel("")
             // 13 pt words, made again at a new Text size (the bold runs are sized with them).
             let fill: @MainActor () -> Void = { [weak label] in
-              label?.attributedStringValue = markdownLabel(text, font: DewType.font(13), color: .labelColor)
+              label?.attributedStringValue = markdownLabel(text, font: DewType.font(13), color: .textPrimary)
             }
             fill()
             DewType.observe(label, fill)
@@ -572,7 +572,7 @@ final class ImportPasswordsModal: SizedModal {
             bits.append(Bit(kind: .tag, label: wrappingLabel(text, size: 13, weight: .medium, lines: 1), plate: plate,
                             lead: lead))
           case .chevron:
-            bits.append(Bit(kind: .chevron, label: wrappingLabel("›", size: 13, color: .secondaryLabelColor, lines: 1), plate: nil, lead: lead))
+            bits.append(Bit(kind: .chevron, label: wrappingLabel("›", size: 13, color: .textSecondary, lines: 1), plate: nil, lead: lead))
           }
         }
         for bit in bits {
@@ -695,7 +695,7 @@ final class ImportPasswordsModal: SizedModal {
       let d = digit.intrinsicContentSize
       digit.frame = CGRect(x: (18 - d.width) / 2, y: circle.frame.minY + ((18 - d.height) / 2).rounded(), width: d.width, height: d.height)
       for unit in units {
-        for bit in unit { bit.plate?.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance) }
+        for bit in unit { bit.plate?.backgroundColor = colors.levels.background2Glass.cgColor(in: appearance) }
       }
       _ = place(width: bounds.width, apply: true)
     }
@@ -785,7 +785,7 @@ final class ImportPasswordsModal: SizedModal {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let fill = chosen ? accent.opacity(0.3) : hovered ? accent.opacity(0.1) : NSColor.clear
+      let fill = chosen ? accent.tint(.medium) : hovered ? accent.tint(.faint) : NSColor.clear
       // Only when the choice or the hover changed: a theme switch, a new accent or any other layout gives the new color
       // at once, as does the first layout.
       let changed = shownState.map { $0.chosen != chosen || $0.hovered != hovered } ?? false
@@ -811,7 +811,7 @@ final class CardFace: NSView {
   private let app: AppState
   private let symbol = StillLayer()
   private let name = wrappingLabel("", lines: 1)
-  private let details = wrappingLabel("", size: 10, color: .secondaryLabelColor, lines: 1)
+  private let details = wrappingLabel("", size: 10, color: .textSecondary, lines: 1)
   /// The theme's colors, read by `paletteObservation` (not in `layout()`).
   private var colors: PaletteColors
   private var paletteObservation: StateObservation?
@@ -850,7 +850,7 @@ final class CardFace: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+    layer?.backgroundColor = colors.levels.background2Glass.cgColor(in: appearance)
     var x: CGFloat = 10
     if let image = SymbolImages.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
@@ -993,7 +993,7 @@ final class SaveAddressModal: SizedModal {
 
   private static func linesView(_ address: SavedAddress) -> NSView {
     // Verbatim: an email isn't turned into a link.
-    VerticalStack(lines(address).map { wrappingLabel($0, size: 12, color: .secondaryLabelColor, alignment: .center, lines: 2) },
+    VerticalStack(lines(address).map { wrappingLabel($0, size: 12, color: .textSecondary, alignment: .center, lines: 2) },
                 spacing: 2)
   }
 
@@ -1054,7 +1054,7 @@ final class AddCardModal: SizedModal {
   private let name: ModalField
   private let expiry: ModalField
   private let nickname: ModalField
-  private let error = wrappingLabel("", size: 10, color: .mildDanger)
+  private let error = wrappingLabel("", size: 10, color: .failureInk)
   private var card: PromptCard!
   override var promptCard: PromptCard? { card }
 

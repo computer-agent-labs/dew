@@ -637,7 +637,7 @@ final class SidebarChoiceRow: NSView, ListRow {
 private final class AddressBarPicture: NSView {
   var sidebar = false
   var right = false
-  var accent = NSColor.controlAccentColor
+  var accent = NSColor.accentMain
   override var isFlipped: Bool { true }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -650,14 +650,14 @@ private final class AddressBarPicture: NSView {
     let column = floor(bounds.width * 0.39)
     let x = right ? bounds.width - column : 0
     let page = CGRect(x: right ? 4 : column, y: 4, width: max(0, bounds.width - column - 4), height: bounds.height - 8)
-    fill(bounds, .quaternaryLabelColor, 6)
-    fill(page, .textBackgroundColor, 4)
+    fill(bounds, .background3, 6)
+    fill(page, .background1, 4)
     let address = CGRect(x: sidebar ? x + 4 : page.minX + 4, y: 8, width: (sidebar ? column : page.width) - 8, height: 8)
     fill(address, accent, 3)
     for i in 0..<3 {
       let y = CGFloat(i) * 9 + (sidebar ? 22 : 10)
-      fill(CGRect(x: x + 5, y: y, width: 4, height: 4), .tertiaryLabelColor, 2)
-      fill(CGRect(x: x + 12, y: y + 1, width: max(3, column - (i == 1 ? 21 : 17)), height: 2), .tertiaryLabelColor, 1)
+      fill(CGRect(x: x + 5, y: y, width: 4, height: 4), .textTertiary, 2)
+      fill(CGRect(x: x + 12, y: y + 1, width: max(3, column - (i == 1 ? 21 : 17)), height: 2), .textTertiary, 1)
     }
   }
 }
@@ -672,7 +672,7 @@ extension Settings.Row {
 // MARK: - The kit's pieces
 
 /// A row's title and gray subtitle (SettingsComponents.swift's `SettingsRowText`): the title (13 pt, primary), 3 pt over
-/// the subtitle (11 pt, primary 62 %, wrapping), in the Settings kit's fonts and colors.
+/// the subtitle (11 pt, text tertiary, wrapping), in the Settings kit's fonts and colors.
 @MainActor
 final class SettingsRowText: NSView {
   private let title = Label(labelWithString: "")
@@ -716,7 +716,7 @@ final class SettingsRowText: NSView {
 
   override func layout() {
     super.layout()
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     subtitle.textColor = Settings.secondaryText
     let ts = title.intrinsicContentSize
     let pad: CGFloat = 4
@@ -734,13 +734,13 @@ struct SettingsChoiceColors: Equatable {
 
   /// Before its row has read the palette.
   init() {
-    accent = .controlAccentColor
-    background = .windowBackgroundColor
+    accent = .accentMain
+    background = .background1
   }
 
   @MainActor init(app: AppState?) {
-    accent = app?.palette.accent ?? .controlAccentColor
-    background = app?.palette.background ?? .windowBackgroundColor
+    accent = app?.palette.accent ?? .accentMain
+    background = app?.palette.background ?? .background1
   }
 }
 
@@ -769,7 +769,7 @@ final class PaletteFeed {
 /// One card to pick in a row of them (ThemePickerRow's and AppIconPickerRow's `Button { … } label: { tile(…) }`,
 /// `.buttonStyle(.plain)`, with `settingsChoiceTile(on:hovered:)`): 9 pt in, the picture (117 pt wide) at the top, 2 pt
 /// under it an 18 pt line 5 pt down with the name (13 pt semibold, one line) and, when picked, the check on the right,
-/// then 2 pt under that the line on what it is (11 pt, primary 62 %, one line); 135 pt wide. Hover (`cmdHover`) brightens
+/// then 2 pt under that the line on what it is (11 pt, text tertiary, one line); 135 pt wide. Hover (`cmdHover`) brightens
 /// an unpicked card; a click runs `action`.
 @MainActor
 final class SettingsChoiceTile: NSView {
@@ -865,7 +865,7 @@ final class SettingsChoiceTile: NSView {
     picture.frame = CGRect(x: pad, y: pad, width: inner, height: pictureHeight)
     // The name's line (`nameLine`), 5 pt under the picture's 2 pt gap; the name and the check centered in it.
     let line = CGRect(x: pad, y: pad + pictureHeight + 2 + 5, width: inner, height: nameLine)
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     let ts = SetupText.size(titleLabel)
     SetupText.place(titleLabel, x: line.minX, y: line.minY + (line.height - ts.height) / 2,
                         width: min(ts.width, inner - (on ? 16 : 0)))
@@ -963,9 +963,9 @@ final class SettingsChoiceTile: NSView {
   }
 }
 
-/// A picked-from card's background, as the setup's cards, r12 continuous: unpicked, faint (white 6 %, 10 % hovered,
-/// dark; white 55 %, 75 % hovered, light) with a 0.5 pt edge (white 10 % / black 7 %); picked, raised (white 13 % /
-/// 85 % with a black 25 % / 8 % shadow, r4, 1 down) with the accent's 1.5 pt ring. Changes show at once.
+/// A picked-from card's background, as the setup's cards, r12 continuous: unpicked, the raised face (`raisedWhite`,
+/// `raisedWhiteHover` hovered) with a 0.5 pt edge (`line`); picked, raised (`raisedWhiteSelected` with a black 25 % / 8 %
+/// shadow, r4, 1 down) with the accent's 1.5 pt ring. Changes show at once.
 @MainActor
 final class SettingsChoiceTileBackground {
   private let fill = SetupLayers.quiet(StillLayer())
@@ -993,19 +993,19 @@ final class SettingsChoiceTileBackground {
     Shapes.fill(fill, bounds, radius: radius)
     edge.frame = bounds
     if on {
-      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor
+      fill.backgroundColor = NSColor.raisedWhiteSelected.cgColor(in: appearance)
       fill.shadowPath = shape
       fill.shadowOpacity = dark ? 0.25 : 0.08
       edge.lineWidth = 1.5
       edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 1.5)
       edge.strokeColor = accent.cgColor(in: appearance)
     } else {
-      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? (hovered ? 0.1 : 0.06) : (hovered ? 0.75 : 0.55)).cgColor
+      fill.backgroundColor = (hovered ? NSColor.raisedWhiteHover : .raisedWhite).cgColor(in: appearance)
       fill.shadowPath = nil
       fill.shadowOpacity = 0
       edge.lineWidth = 0.5
       edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 0.5)
-      edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      edge.strokeColor = NSColor.line.cgColor(in: appearance)
     }
   }
 }
@@ -1058,7 +1058,7 @@ final class SettingsChoiceCheck: NSView {
 
 /// A look as a flat swatch, when the row has no app pictures (ThemePickerRow's `picture(_:)` without `thumbnail`: tests,
 /// previews): Light's light gray (0.95, 0.95, 0.94), Dark's near black (0.13, 0.14, 0.15), System half each, Magic the
-/// accent at 35 %, Custom its frame (`CustomThemeSwatch`); r7 continuous with a primary 10 % edge (1 pt, inside).
+/// accent at 35 %, Custom its frame (`CustomThemeSwatch`); r7 continuous with a `line` edge (1 pt, inside).
 @MainActor
 final class LookSwatch: NSView {
   private let app: AppState
@@ -1071,7 +1071,7 @@ final class LookSwatch: NSView {
   private let edge = SetupLayers.quiet(StillShapeLayer())
   private var grainSize: CGSize = .zero
   /// Magic's accent and Custom's colors, as its row last read them.
-  private var accent: NSColor = .controlAccentColor
+  private var accent: NSColor = .accentMain
   private var custom: CustomTheme = .default
 
   func show(accent: NSColor, custom: CustomTheme) {
@@ -1081,8 +1081,8 @@ final class LookSwatch: NSView {
     needsLayout = true
   }
 
-  static let light = NSColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1)
-  static let dark = NSColor(srgbRed: 0.13, green: 0.14, blue: 0.15, alpha: 1)
+  static let light = NSColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1)  // color: a theme picker's swatch
+  static let dark = NSColor(srgbRed: 0.13, green: 0.14, blue: 0.15, alpha: 1)  // color: a theme picker's swatch
 
   init(app: AppState, look: ColorSchemeSetting) {
     self.app = app
@@ -1129,7 +1129,7 @@ final class LookSwatch: NSView {
     case .dark:
       left.backgroundColor = Self.dark.cgColor
     case .magic:
-      left.backgroundColor = accent.opacity(0.35).cgColor(in: appearance)
+      left.backgroundColor = accent.tint(.strong).cgColor(in: appearance)
     case .custom:
       // `CustomThemeSwatch`: the frame's gradient (or color), top-leading to bottom-trailing, with its grain, in the
       // theme's appearance (the window's when it's auto).
@@ -1152,7 +1152,7 @@ final class LookSwatch: NSView {
     }
     edge.frame = bounds
     edge.path = SetupLayers.border(bounds, radius: 7, lineWidth: 1)
-    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -1175,7 +1175,7 @@ final class LookSwatch: NSView {
 
 /// An app icon's card picture (AppIconPickerRow's `picture(_:)`): Light | Dark, as Theme's "Follows your Mac" swatch,
 /// the icon's Light look (56 pt, high-quality scaling) centered on the light half (0.95, 0.95, 0.94) and its Dark look on
-/// the dark half (0.13, 0.14, 0.15); r7 continuous with a primary 10 % edge (1 pt, inside).
+/// the dark half (0.13, 0.14, 0.15); r7 continuous with a `line` edge (1 pt, inside).
 @MainActor
 final class AppIconPicture: NSView {
   private let light: NSImage?
@@ -1239,7 +1239,7 @@ final class AppIconPicture: NSView {
     }
     edge.frame = bounds
     edge.path = SetupLayers.border(bounds, radius: 7, lineWidth: 1)
-    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
   }
 
   /// The scale and appearance each icon's picture was drawn for.
@@ -1286,7 +1286,7 @@ final class SidebarSpacingPicture: NSView {
   private let spacing: SidebarSpacing
   private var look: ColorSchemeSetting = .system
   private var custom: CustomTheme = .default
-  private var accent: NSColor = .controlAccentColor
+  private var accent: NSColor = .accentMain
 
   private let frameShadow = SetupLayers.quiet(StillLayer())
   private let clip = SetupLayers.quiet(StillLayer())
@@ -1434,10 +1434,11 @@ final class SidebarSpacingPicture: NSView {
       base.isHidden = false
       gradient.isHidden = true
       grain.isHidden = true
+      // color: a theme picker's swatch
       base.backgroundColor = NSColor(white: dark ? 0.15 : 0.95, alpha: 1).cgColor
       if look == .magic {
         tint.isHidden = false
-        tint.backgroundColor = SetupLookThumbnail.defaultMagicTint.opacity(dark ? 0.3 : 0.26).cgColor(in: faceAppearance)
+        tint.backgroundColor = SetupLookThumbnail.defaultMagicTint.tint(.medium).cgColor(in: faceAppearance)
       } else {
         tint.isHidden = true
       }
@@ -1449,14 +1450,17 @@ final class SidebarSpacingPicture: NSView {
     pageShadow.shadowPath = Shapes.continuous(CGRect(origin: .zero, size: pageRect.size), radius: 4.5)
     pageShadow.shadowOpacity = dark ? 0.22 : 0.08
     pageCard.frame = pageRect
+    // color: a picture of a web page
     pageCard.backgroundColor = NSColor(white: dark ? 0.22 : 1.0, alpha: 1).cgColor
     pageBar.frame = CGRect(x: 5, y: 3.5, width: 12, height: 2)
+    // color: a picture of a web page
     pageBar.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.16) : NSColor.black.withAlphaComponent(0.11)).cgColor
     pageRule.frame = CGRect(x: 4, y: 8.5, width: 20, height: 0.5)
+    // color: a picture of a web page
     pageRule.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.06)).cgColor
     pageEdge.frame = pageRect
     pageEdge.path = SetupLayers.border(CGRect(origin: .zero, size: pageRect.size), radius: 4.5, lineWidth: 0.5)
-    pageEdge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08)).cgColor
+    pageEdge.strokeColor = NSColor.line.cgColor(in: faceAppearance)
 
     // Sidebar rows: identical 5 × 5 pt favicon and 2.5 pt title bar in both cards, contrasting 4 compact rows
     // (9 pt pill, 11.5 pt pitch) against 3 spacious rows (13 pt pill, 16.5 pt pitch).
@@ -1470,12 +1474,12 @@ final class SidebarSpacingPicture: NSView {
     let iconSize: CGFloat = 5
     let barHeight: CGFloat = 2.5
 
-    let activeFill = accent.opacity(dark ? 0.28 : 0.16).cgColor(in: faceAppearance)
-    let activeBorder = accent.opacity(dark ? 0.45 : 0.30).cgColor(in: faceAppearance)
-    let activeIcon = accent.opacity(dark ? 0.92 : 0.88).cgColor(in: faceAppearance)
-    let mutedIcon = (dark ? NSColor.white.withAlphaComponent(0.24) : NSColor.black.withAlphaComponent(0.17)).cgColor
-    let activeTitle = (dark ? NSColor.white.withAlphaComponent(0.88) : NSColor.black.withAlphaComponent(0.76)).cgColor
-    let mutedTitle = (dark ? NSColor.white.withAlphaComponent(0.36) : NSColor.black.withAlphaComponent(0.28)).cgColor
+    let activeFill = accent.tint(dark ? .medium : .soft).cgColor(in: faceAppearance)
+    let activeBorder = accent.tint(dark ? .strong : .medium).cgColor(in: faceAppearance)
+    let activeIcon = accent.cgColor(in: faceAppearance)
+    let mutedIcon = NSColor.textDisabled.cgColor(in: faceAppearance)
+    let activeTitle = NSColor.textPrimary.cgColor(in: faceAppearance)
+    let mutedTitle = NSColor.textDisabled.cgColor(in: faceAppearance)
 
     for (idx, row) in rows.enumerated() {
       let y = startY + CGFloat(idx) * (rowHeight + gap)
@@ -1504,7 +1508,7 @@ final class SidebarSpacingPicture: NSView {
 
     edge.frame = bounds
     edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 1)
-    edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.10)).cgColor
+    edge.strokeColor = NSColor.line.cgColor(in: faceAppearance)
   }
 
   override func viewDidChangeEffectiveAppearance() {

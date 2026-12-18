@@ -33,9 +33,9 @@ struct HintInk {
   @MainActor
   static func onCard(_ palette: Palette, color: NSColor? = nil, increasedContrast: Bool) -> HintInk {
     let color = color ?? palette.accent
-    return HintInk(title: .labelColor, body: NSColor.labelColor.opacity(increasedContrast ? 1 : 0.8), mainFill: color,
+    return HintInk(title: .textPrimary, body: increasedContrast ? NSColor.textPrimary : .textSecondary, mainFill: color,
                    mainLabel: onAccentFill(palette, on: color, increasedContrast: increasedContrast),
-                   quietLabel: NSColor.labelColor.opacity(increasedContrast ? 1 : 0.7),
+                   quietLabel: increasedContrast ? NSColor.textPrimary : .textSecondary,
                    discInk: color.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
@@ -44,7 +44,7 @@ struct HintInk {
   @MainActor
   static func onAccentFill(_ palette: Palette, on fill: NSColor? = nil, increasedContrast: Bool = false) -> NSColor {
     if palette.setting == .custom && !palette.incognito {
-      return NSColor.labelColor.readable(on: fill ?? palette.accent, minimum: increasedContrast ? 7 : Contrast.text)
+      return NSColor.textPrimary.readable(on: fill ?? palette.accent, minimum: increasedContrast ? 7 : Contrast.text)
     }
     let base: NSColor = palette.setting == .magic && !palette.incognito ? .staticBackground : palette.background
     return increasedContrast ? base.readable(on: fill ?? palette.accent, minimum: 7) : base
@@ -351,7 +351,7 @@ private enum HintCardPlanner {
         for i in 1...max(model.stepCount, 1) {
           let w: CGFloat = i == model.stepIndex ? 24 : 7
           plan.drawn.append(.capsule(CGRect(x: x, y: y, width: w, height: 7),
-                                     i == model.stepIndex ? color : NSColor.labelColor.opacity(0.35)))
+                                     i == model.stepIndex ? color : NSColor.textDisabled))
           x += w + 6
         }
         plan.dots = CGRect(x: inset.x, y: y, width: x - 6 - inset.x, height: 7)
@@ -368,7 +368,7 @@ private enum HintCardPlanner {
       if model.resumed {
         let sub = NSAttributedString(string: "Picking up where you left off",
                                      attributes: [.font: DewType.font(13),
-                                                  .foregroundColor: NSColor.labelColor.opacity(more ? 1 : 0.55)])
+                                                  .foregroundColor: more ? NSColor.textPrimary : .textTertiary])
         let h = ceil(sub.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                       options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
         plan.drawn.append(.text(sub, CGRect(x: inset.x, y: y + 6, width: width, height: h)))
@@ -586,7 +586,7 @@ enum HintGlassKey {
     // The side, under the face.
     context.saveGState()
     context.addPath(Shapes.continuousAsSwiftUI(face.offsetBy(dx: 0, dy: travel).insetBy(dx: -0.5, dy: -0.5), radius: radius + 0.5))
-    context.setFillColor(NSColor.black.withAlphaComponent(dark ? 0.24 : 0.10).cgColor)
+    context.setFillColor(NSColor.keycapSide.cgColor)
     context.fillPath()
     context.restoreGState()
     // The rows' emboss: its shadow outside the face, its light inside the top and the right side.
@@ -598,7 +598,7 @@ enum HintGlassKey {
     context.saveGState()
     context.addPath(outline)
     context.clip()
-    let top = NSColor.white.withAlphaComponent(dark ? 0.22 : 0.95), bottom = NSColor.white.withAlphaComponent(dark ? 0.10 : 0.62)
+    let top = NSColor.keycapTop, bottom = NSColor.keycapBottom
     if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [top.cgColor, bottom.cgColor] as CFArray,
                                  locations: [0, 1]) {
       context.drawLinearGradient(gradient, start: CGPoint(x: face.midX, y: face.minY), end: CGPoint(x: face.midX, y: face.maxY), options: [])
@@ -606,14 +606,14 @@ enum HintGlassKey {
     context.restoreGState()
     let line: CGFloat = more ? 1 : 0.5
     context.addPath(Shapes.continuousAsSwiftUI(face.insetBy(dx: line / 2, dy: line / 2), radius: radius - line / 2))
-    context.setStrokeColor(NSColor.labelColor.opacity(more ? 0.4 : dark ? 0.16 : 0.10).cgColor)
+    context.setStrokeColor((more ? NSColor.lineStrong : .line).cgColor)
     context.setLineWidth(line)
     context.strokePath()
     if let light = Emboss.lightImage(size: face.size, cornerRadius: radius, dark: dark, scale: scale) {
       HintArt.drawUpright(light, in: face)
     }
     // The glyph, its box the face's middle, the cap height tall.
-    let ink = NSColor.labelColor.opacity(more ? 1 : 0.85)
+    let ink = NSColor.textPrimary
     let box = face.insetBy(dx: m.room, dy: m.room)
     switch KeyGlyph.face(for: key) {
     case .symbol(let symbol):
@@ -677,7 +677,7 @@ enum HintArt {
         context.scaleBy(x: scale, y: -scale)
         context.translateBy(x: dx, y: dy)
         context.setAlpha(alpha)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         context.addPath(path)
         context.fillPath()
         return true
@@ -713,8 +713,8 @@ enum HintArt {
   static let surfaceReach: CGFloat = 8
 
   /// The card's surface (`HintCardSurface` with `HintEmboss`): the fill in the card's shape, the quiet shadow outside it
-  /// (down and a little right), an optional light-mode solid hairline (`lightHairline`), and the thin light just inside
-  /// its top edge and right side, the tip left unlit. Drawn `surfaceReach` past the card all round.
+  /// (down and a little right), an optional light-mode solid hairline (`lightHairline`), and the emboss's top light just
+  /// inside its top edge, the tip left unlit. Drawn `surfaceReach` past the card all round.
   /// A needs-you card (`HintCardSurface(outline:darkOutline:)`): `darkRim` its dark hairline as design rule G7's card
   /// outline (1 pt primary 5 %: 2 pt cut to the shape) instead of the tips' 16 % 1.5 pt, and `lightOutline` that outline
   /// in light glass (2 pt cut to the shape, over the light).
@@ -750,7 +750,7 @@ enum HintArt {
       context.addPath(outline)
       context.clip()
       context.addPath(outline)
-      context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: darkRim.opacity))
+      context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: darkRim.opacity))  // color: the emboss's white rim
       context.setLineWidth(darkRim.width)
       context.strokePath()
       context.restoreGState()
@@ -765,32 +765,25 @@ enum HintArt {
       context.strokePath()
       context.restoreGState()
     }
-    // The light: a line twice its width on the outline, cut to its inner half, over the top and the right side only
-    // (what's above the diagonal from the top left to the bottom right), the tip's part left out.
-    let light = CGMutablePath()
-    light.move(to: CGPoint(x: card.minX - 20, y: card.minY - 20))
-    light.addLine(to: CGPoint(x: card.maxX + 20, y: card.minY - 20))
-    light.addLine(to: CGPoint(x: card.maxX + 20, y: card.maxY + 20))
-    light.addLine(to: CGPoint(x: card.maxX, y: card.maxY))
-    light.addLine(to: CGPoint(x: card.minX, y: card.minY))
-    light.closeSubpath()
-    var region: CGPath = light
-    if let tip = tipRect(shape, size: size) { region = light.subtracting(CGPath(rect: tip.offsetBy(dx: reach, dy: reach), transform: nil)) }
-    context.saveGState()
-    context.addPath(outline)
-    context.clip()
-    context.addPath(region)
-    context.clip()
-    context.addPath(outline)
-    context.setLineWidth(1.5)
-    context.replacePathWithStrokedPath()
-    context.clip()
-    let stops = Emboss.lightStops(for: size, peak: dark ? 0.28 : 0.55)
-    if let gradient = CGGradient(colorsSpace: space, colors: stops.map { CGColor(srgbRed: 1, green: 1, blue: 1, alpha: CGFloat($0.opacity)) } as CFArray,
-                                 locations: stops.map { $0.location }) {
-      context.drawLinearGradient(gradient, start: card.origin, end: CGPoint(x: card.maxX, y: card.maxY), options: [])
+    // The light: the emboss's top light (`Emboss.lightImage`) on the card's body, cut to the outline, the tip's part left
+    // out.
+    let body = HintCardShape.body(in: card, side: shape.side)
+    if let light = Emboss.lightImage(size: body.size, cornerRadius: HintCardMetrics.cornerRadius, dark: dark, scale: scale,
+                                     peak: dark ? 0.28 : 0.55, cached: false) {
+      context.saveGState()
+      context.addPath(outline)
+      context.clip()
+      if let tip = tipRect(shape, size: size) {
+        context.addPath(CGPath(rect: CGRect(origin: .zero, size: canvas), transform: nil)
+          .subtracting(CGPath(rect: tip.offsetBy(dx: reach, dy: reach), transform: nil)))
+        context.clip()
+      }
+      // The light's picture is top-down already: drawn upright into the top-down space.
+      context.translateBy(x: body.minX, y: body.maxY)
+      context.scaleBy(x: 1, y: -1)
+      context.draw(light, in: CGRect(origin: .zero, size: body.size))
+      context.restoreGState()
     }
-    context.restoreGState()
     if !dark, let lightOutline {
       // Design rule G7's outline over the glass, 2 pt cut to the shape (1 pt shows inside), as the card's last layer.
       context.saveGState()
@@ -1111,8 +1104,9 @@ final class HintCardView: NSView {
     let alpha: Double = liveGlass
       ? (palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark))
       : 1.0
+    // color: the frame glass's fill (glassFillOpacity)
     let fill = palette.background.opacity(alpha).cgColor(in: appearance)
-    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil
+    let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.lineStrong.cgColor(in: appearance) : nil
     let contrastLook = liveGlass && MaxGlassRimView.drawsNow
       ? MaxGlassContrastLook.make(increase: increaseContrast, dark: dark, reduceTransparency: reduceTransparency)
       : nil
@@ -1409,7 +1403,7 @@ private final class HintWordsView: NSView {
       case .icon(let name, let rect, let ink, let size):
         // The control's own icon, as its button lights on hover: the ⋯ upright and bold, a row's ✓.
         NSGraphicsContext.current?.cgContext.addPath(Shapes.continuousAsSwiftUI(rect, radius: 5))
-        NSGraphicsContext.current?.cgContext.setFillColor(ink.opacity(0.1).cgColor)
+        NSGraphicsContext.current?.cgContext.setFillColor(NSColor.background3Glass.cgColor(in: effectiveAppearance))
         NSGraphicsContext.current?.cgContext.fillPath()
         let done = name == "done"
         HintArt.drawSymbol(done ? "checkmark" : "ellipsis", pointSize: size, weight: .bold, color: ink, centeredOn: CGPoint(x: rect.midX, y: rect.midY),
@@ -1671,12 +1665,12 @@ final class HintQuietButton: NSView {
 
   var fittingWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 16 }
 
-  /// `HintLink`'s look (`HintLook.quiet`'s default, "light"): 13 pt regular at 60 %; with Increase Contrast, 13 pt medium
+  /// `HintLink`'s look (`HintLook.quiet`'s default, "light"): 13 pt regular in tertiary; with Increase Contrast, 13 pt medium
   /// in full ink.
   func restyle(palette: Palette) {
     let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     DewType.track(label, 13, weight: more ? .medium : .regular)
-    label.textColor = more ? HintInk.onCard(palette, increasedContrast: true).quietLabel : NSColor.labelColor.opacity(0.6)
+    label.textColor = more ? HintInk.onCard(palette, increasedContrast: true).quietLabel : NSColor.textTertiary
     look()
     needsLayout = true
   }
@@ -1740,7 +1734,7 @@ final class HintQuietButton: NSView {
 
   private func look(animated: Bool = false) {
     let alpha: Double = pressed ? 0.12 : hovering ? 0.07 : 0
-    fill.fillColor = NSColor.labelColor.opacity(max(alpha, 0.0001)).cgColor(in: effectiveAppearance)
+    fill.fillColor = (pressed ? NSColor.background4Glass : .background3Glass).cgColor(in: effectiveAppearance)
     // motion: the setup's quiet button lights under the pointer over 0.12 s at the app's length
     LayerMotion.set(fill, "opacity", to: alpha > 0 ? 1 : 0, animation: animated ? .easeOut(duration: Motion.duration(0.12)) : nil, gated: false)
   }
@@ -1830,7 +1824,7 @@ final class HintStripView: NSView {
   /// The strip's height at `width`: the first row, 5 pt, the words.
   static func height(_ model: HintCardModel, width: CGFloat) -> CGFloat {
     var drawn: [HintDrawn] = []
-    let words = HintCardPlanner.body(model.bodyParts, ink: .labelColor, emphasis: .labelColor, size: bodySize, width: width, origin: .zero, more: false, into: &drawn)
+    let words = HintCardPlanner.body(model.bodyParts, ink: .textPrimary, emphasis: .textPrimary, size: bodySize, width: width, origin: .zero, more: false, into: &drawn)
     return headerHeight + 5 + ceil(words)
   }
 
@@ -2010,16 +2004,15 @@ final class HintStripCheck: NSView {
 
   func restyle() {
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let ink = HintInk.onCard(palette, increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
     if mastered {
       base.fillColor = ink.mainFill.cgColor(in: appearance)
       wash.isHidden = true
     } else {
-      base.fillColor = NSColor.white.withAlphaComponent(dark ? (hovering ? 0.10 : 0.06) : (hovering ? 0.56 : 0.42)).cgColor
+      base.fillColor = (hovering ? NSColor.raisedWhiteHover : .raisedWhite).cgColor(in: appearance)
       wash.isHidden = false
-      wash.fillColor = palette.accent.opacity(hovering ? 0.34 : 0.22).cgColor(in: appearance)
+      wash.fillColor = palette.accent.tint(hovering ? .strong : .medium).cgColor(in: appearance)
     }
     let color = (mastered ? ink.mainLabel : ink.discInk).resolved(in: appearance)
     if let symbol = SymbolImages.image("checkmark", pointSize: 10.5, weight: .bold, color: color, appearance: appearance, scale: scale) {

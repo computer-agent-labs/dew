@@ -92,7 +92,7 @@ final class MoveLinkRulesModal: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       DewType.track(empty, 13)
-      empty.textColor = .secondaryLabelColor
+      empty.textColor = .textSecondary
       empty.isHidden = true
       addSubview(empty)
       scroll.drawsBackground = false
@@ -113,19 +113,19 @@ final class MoveLinkRulesModal: NSView {
       for (g, group) in groups.enumerated() {
         let ids = Set(group.rules.map(\.id))
         let title = NSMutableAttributedString(string: group.workspace.titleWithIcon(),
-                                              attributes: [.font: DewType.font(13, weight: .medium), .foregroundColor: NSColor.labelColor])
+                                              attributes: [.font: DewType.font(13, weight: .medium), .foregroundColor: NSColor.textPrimary])
         if group.isArchived {
           title.append(NSAttributedString(string: "  archived · its links are paused",
                                           attributes: [.font: DewType.font(10),
-                                                       .foregroundColor: NSColor.secondaryLabelColor]))
+                                                       .foregroundColor: NSColor.textSecondary]))
         }
         add(title, on: ids.isSubset(of: picked), indent: 0, gap: g == 0 ? 0 : 10, id: "moveLinkRules.group.\(group.workspace.displayTitle)") { [weak self] on in
           self?.toggle?(ids, on)
         }
         for rule in group.rules {
-          let text = NSMutableAttributedString(string: "\(rule.match.title) ", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.secondaryLabelColor])
+          let text = NSMutableAttributedString(string: "\(rule.match.title) ", attributes: [.font: DewType.font(13), .foregroundColor: NSColor.textSecondary])
           text.append(NSAttributedString(string: rule.text, attributes: [.font: DewType.font(12, design: .monospaced),
-                                                                         .foregroundColor: NSColor.labelColor]))
+                                                                         .foregroundColor: NSColor.textPrimary]))
           add(text, on: picked.contains(rule.id), indent: 22, gap: 4, id: "moveLinkRules.rule.\(rule.text)") { [weak self] on in
             self?.toggle?([rule.id], on)
           }

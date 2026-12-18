@@ -23,6 +23,7 @@ struct FaviconInk: Sendable {
     let surface = onDark ? 0.03 : 0.85
     let contrast = (max(luminance, surface) + 0.05) / (min(luminance, surface) + 0.05)
     guard contrast < Contrast.icon else { return nil }
+    // color: a plate under a favicon's own colors
     return luminance < 0.18 ? NSColor.white.withAlphaComponent(0.8) : NSColor.black.withAlphaComponent(0.7)
   }
 
@@ -45,7 +46,7 @@ struct FaviconInk: Sendable {
       guard alpha >= 0.5 else { continue }
       let r = Double(pixels[i * 4]) / 255 / alpha, g = Double(pixels[i * 4 + 1]) / 255 / alpha, b = Double(pixels[i * 4 + 2]) / 255 / alpha
       if max(r, g, b) - min(r, g, b) > 0.2 { colorful += 1 }
-      let color = RGBA(r: r, g: g, b: b)
+      let color = RGBA(r: r, g: g, b: b)  // color: a favicon's own pixels
       luminances.append(color.relativeLuminance)
       lightnesses.append(color.lab.l)
     }

@@ -24,9 +24,9 @@ enum ProfileModal {
   }
 }
 
-/// `AccountInfoRow(copyable: true)` at full size: its title (subheadline, rounded, gray at 60 %, 5 pt in) with the sub text
-/// at the end (subheadline italic, gray at 40 %), 2 pt over the value: rounded body at 80 % and a clipboard at the end
-/// (20 %, 40 % hovered), 5 pt in, on gray at 5 % (10 % hovered), r5; a click copies it (✓ for 1.5 s), "Copy" in a tooltip.
+/// `AccountInfoRow(copyable: true)` at full size: its title (subheadline, rounded, text tertiary, 5 pt in) with the sub text
+/// at the end (subheadline italic, text tertiary), 2 pt over the value: rounded body in text secondary and a clipboard at the end
+/// (20 %, 40 % hovered), 5 pt in, on Background 2 (3 hovered), r5; a click copies it (✓ for 1.5 s), "Copy" in a tooltip.
 @MainActor
 final class AccountInfoRow: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -80,7 +80,7 @@ final class AccountInfoRow: NSView {
   private var fieldHeight: CGFloat {
     let symbol = copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard"
     let scale = window?.backingScaleFactor ?? 2
-    let glyph = SymbolImages.image(symbol, pointSize: 13, weight: .medium, color: .secondaryLabelColor, appearance: effectiveAppearance,
+    let glyph = SymbolImages.image(symbol, pointSize: 13, weight: .medium, color: .textSecondary, appearance: effectiveAppearance,
                                   scale: scale)?.size.height ?? 16
     return Pixel.round(max(ceil(value.intrinsicContentSize.height), glyph) + 10, scale: scale)
   }
@@ -93,10 +93,10 @@ final class AccountInfoRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let ts = title.intrinsicContentSize
-    title.textColor = NSColor.secondaryLabelColor.opacity(0.6)
+    title.textColor = NSColor.textTertiary
     title.frame = CGRect(x: 5 - 2, y: headerHeight - ceil(ts.height), width: ts.width, height: ceil(ts.height))
     if !sub.isHidden {
-      sub.textColor = NSColor.secondaryLabelColor.opacity(0.4)
+      sub.textColor = NSColor.textTertiary
       let ss = sub.intrinsicContentSize
       sub.frame = CGRect(x: bounds.width - ss.width + 2, y: headerHeight - ceil(ss.height), width: ss.width, height: ceil(ss.height))
     }
@@ -107,11 +107,11 @@ final class AccountInfoRow: NSView {
     shownHovering = hovering
     let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
     fill.frame = field
-    LayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0.05).cgColor(in: appearance), animation: motion)
+    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? NSColor.background3Glass : NSColor.background2Glass).cgColor(in: appearance), animation: motion)
     var end = field.maxX - 5
     let symbol = copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard"
     if let g = SymbolImages.image(symbol, pointSize: 13, weight: .medium,
-                                 color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+                                 color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       let opacity: CGFloat = hovering ? 0.4 : 0.2
       let icon = self.icon, right = end
       let place = {
@@ -132,7 +132,7 @@ final class AccountInfoRow: NSView {
       shownSymbol = symbol
       end = icon.frame.minX - 5
     }
-    value.textColor = NSColor.labelColor.opacity(0.8)
+    value.textColor = NSColor.textSecondary
     let vs = value.intrinsicContentSize
     value.frame = CGRect(x: field.minX + 5 - 2, y: field.midY - vs.height / 2, width: min(vs.width, end - field.minX - 5 + 4), height: vs.height)
   }

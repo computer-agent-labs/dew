@@ -87,7 +87,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.focusHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
-    container.layer?.backgroundColor = NSColor.white.cgColor  // until the page reports its own (`refresh`)
+    container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
     let web = DewWebView(frame: container.bounds, configuration: configuration)
     web.autoresizingMask = [.width, .height]
     // `underPageBackgroundColor` is never set: WebKit derives it from each document (its root's or body's background,
@@ -125,7 +125,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     watch(\.hasOnlySecureContent, .url)
     watch(\.serverTrust, .url)
     watch(\.themeColor, .colors)
-    watch(\.underPageBackgroundColor, .colors)
+    watch(\.underPageBackgroundColor, .colors)   // color: the page's own color, read from WebKit
     watch(\.fullscreenState, .fullscreen)
   }
 
@@ -173,7 +173,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     s.isSecure = certificateWarningURL == nil && webView.url?.scheme == "https" && webView.hasOnlySecureContent
     s.passedCertificateError = certificateWarningURL == nil && webView.url?.scheme == "https" && passedCertificateError()
     s.themeColor = webView.themeColor.flatMap(Self.rgba)
-    s.pageBackgroundColor = webView.underPageBackgroundColor.flatMap(Self.rgba)
+    s.pageBackgroundColor = webView.underPageBackgroundColor.flatMap(Self.rgba)   // color: the page's own, from WebKit
     if fields.contains(.colors) { updateContainerBackground(s.pageBackgroundColor) }
     s.isFullscreen = webView.fullscreenState == .inFullscreen || webView.fullscreenState == .enteringFullscreen
     // WebKit presents fullscreen itself: the web view moves to its own window, in a Space of its own, and back.
@@ -194,12 +194,14 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// Not behind `set`'s equal-state check: a refresh with no change still brings the layer up to date. A view's own
   /// layer: no implicit animation.
   private func updateContainerBackground(_ color: RGBA?) {
+    // color: the page's own color, else its white
     let opaque = color.flatMap { $0.a >= 1 ? $0 : nil } ?? RGBA(r: 1, g: 1, b: 1)
     view.layer?.backgroundColor = opaque.nsColor.cgColor
   }
 
   private static func rgba(_ color: NSColor) -> RGBA? {
     guard let c = color.usingColorSpace(.sRGB) else { return nil }
+    // color: the page's own color, read from WebKit
     return RGBA(r: Double(c.redComponent), g: Double(c.greenComponent), b: Double(c.blueComponent), a: Double(c.alphaComponent))
   }
 

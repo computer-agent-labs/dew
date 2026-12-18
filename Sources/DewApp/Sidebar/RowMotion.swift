@@ -100,7 +100,7 @@ final class PinToggle: TabActionButton {
     shown = (isOn, hovered)
     let motion = AnimationPolicy.app(change)
     let scale = window?.backingScaleFactor ?? 2
-    let ink = NSColor.labelColor.opacity(0.6)
+    let ink = NSColor.textTertiary
     let solid = SymbolImages.image("dew.pin.fill", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
     let line = SymbolImages.image("dew.pin", pointSize: pointSize, weight: .bold, color: ink, appearance: appearance, scale: scale)
     pinFaces.bounds = CGRect(origin: .zero, size: bounds.size)
@@ -166,7 +166,7 @@ final class DropIn {
     glow.frame = bounds
     glow.path = pill
     glow.shadowPath = pill
-    glow.fillColor = color.opacity(0.2).cgColor(in: appearance)
+    glow.fillColor = color.tint(.soft).cgColor(in: appearance)
     glow.shadowColor = color.cgColor(in: appearance)
     guard let last = landings, count > last else { return }
     FolderDropIn.mark("bounce")
@@ -205,12 +205,12 @@ final class CountRoll {
   /// Lays the row out again once a roll is over (its number back in its label).
   var finished: (() -> Void)?
 
-  /// The count's text: "· " in primary at 45 % (35 % in light), the rest secondary; the number left clear while it rolls.
+  /// The count's text: "· " in text disabled, the rest secondary; the number left clear while it rolls.
   func text(_ count: Int, words: Bool, size: CGFloat, dark: Bool) -> NSAttributedString {
     let font = DewType.font(size)
-    let text = NSMutableAttributedString(string: "· ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(dark ? 0.45 : 0.35)])
-    text.append(NSAttributedString(string: "\(count)", attributes: [.font: font, .foregroundColor: roll == nil ? NSColor.secondaryLabelColor : .clear]))
-    if words { text.append(NSAttributedString(string: " page\(count == 1 ? "" : "s")", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+    let text = NSMutableAttributedString(string: "· ", attributes: [.font: font, .foregroundColor: NSColor.textDisabled])
+    text.append(NSAttributedString(string: "\(count)", attributes: [.font: font, .foregroundColor: roll == nil ? NSColor.textSecondary : .clear]))
+    if words { text.append(NSAttributedString(string: " page\(count == 1 ? "" : "s")", attributes: [.font: font, .foregroundColor: NSColor.textSecondary])) }
     return text
   }
 
@@ -235,7 +235,7 @@ final class CountRoll {
       for (number, comingIn) in [(roll.from, false), (roll.to, true)] {
         let digits = Label(labelWithString: "\(number)")
         digits.font = font
-        digits.textColor = .secondaryLabelColor
+        digits.textColor = .textSecondary
         digits.wantsLayer = true
         label.addSubview(digits)
         labels.append(digits)

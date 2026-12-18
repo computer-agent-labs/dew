@@ -279,15 +279,17 @@ final class SignInAppPreview: SetupAppPreview {
 @MainActor
 struct PreviewTheme {
   let dark: Bool
-  var text: NSColor { dark ? .white.withAlphaComponent(0.88) : .black.withAlphaComponent(0.85) }
-  var muted: NSColor { dark ? .white.withAlphaComponent(0.45) : .black.withAlphaComponent(0.42) }
-  var icon: NSColor { dark ? .white.withAlphaComponent(0.6) : .black.withAlphaComponent(0.55) }
+  var text: NSColor { .textPrimary }
+  var muted: NSColor { .textTertiary }
+  var icon: NSColor { .textSecondary }
   /// The selected page's embossed pill and the lit workspace (the accent from the page: Airbnb's rose).
+  // color: the example page's own accent (Airbnb's rose)
   var selected: NSColor { dark ? NSColor(srgbRed: 0.36, green: 0.19, blue: 0.23, alpha: 1) : NSColor(srgbRed: 0.98, green: 0.84, blue: 0.86, alpha: 1) }
-  var tile: NSColor { dark ? NSColor(srgbRed: 37 / 255, green: 38 / 255, blue: 44 / 255, alpha: 1) : .white.withAlphaComponent(0.72) }
-  var folderCard: NSColor { dark ? .white.withAlphaComponent(0.05) : .black.withAlphaComponent(0.045) }
+  var tile: NSColor { .background2Glass }
+  var folderCard: NSColor { .background2Glass }
+  // color: the example page's own background
   var page: NSColor { dark ? NSColor(srgbRed: 0.12, green: 0.12, blue: 0.14, alpha: 1) : .white }
-  var pageBar: NSColor { dark ? NSColor(srgbRed: 0.16, green: 0.16, blue: 0.18, alpha: 1) : NSColor(srgbRed: 0.965, green: 0.96, blue: 0.955, alpha: 1) }
+  var pageBar: NSColor { .background2 }
 
   /// The setup's paper and ink (SetupPieces.swift's `SetupColors.paper` / `.ink`: the card's static backgrounds).
   static let paper = BrandColor.zero.nsColor(dark: false)
@@ -766,7 +768,7 @@ final class PreviewWindow: NSView {
 
   private func askButton(_ key: String, in parent: CALayer, x: CGFloat, y: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
     let frame = CGRect(x: x, y: y - Metrics.dewAgentKeyHeight / 2, width: Self.askWidth, height: Metrics.dewAgentKeyHeight)
-    PreviewFavoriteEmboss.draw(key, in: parent, frame: frame, fill: PreviewFavoriteEmboss.fill(dark: t.dark),
+    PreviewFavoriteEmboss.draw(key, in: parent, frame: frame, fill: PreviewFavoriteEmboss.fill,
                                cornerRadius: Metrics.dewAgentKeyCornerRadius, d: d)
     d.ink(key + ".words", d.text(DewAgentButton.ask, size: 13, weight: .medium, color: t.text),
           in: parent, center: CGPoint(x: frame.midX, y: frame.midY))
@@ -827,8 +829,8 @@ final class PreviewWindow: NSView {
     let chipFrame = CGRect(x: x, y: centered(30), width: chipWidth, height: 30)
     let chip = d.group("strip.chip", in: g, frame: chipFrame)
     let chipLocal = CGRect(origin: .zero, size: chipFrame.size)
-    d.shape("strip.chip.fill", in: chip, frame: chipLocal, path: Shapes.continuous(chipLocal, radius: radius), fill: PreviewFavoriteEmboss.fill(dark: t.dark))
-    if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .labelColor, d: d) }) {
+    d.shape("strip.chip.fill", in: chip, frame: chipLocal, path: Shapes.continuous(chipLocal, radius: radius), fill: PreviewFavoriteEmboss.fill)
+    if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .textPrimary, d: d) }) {
       d.ink("strip.chip.icon", icon, in: chip, center: CGPoint(x: StripWorkspaceChip.tileInset + 11, y: 15))
     }
     d.ink("strip.chip.name", name, in: chip, origin: CGPoint(x: StripWorkspaceChip.tileInset + 28, y: 15 - (name?.size.height ?? 0) / 2))
@@ -884,10 +886,10 @@ final class PreviewWindow: NSView {
       PreviewFavicon.draw("strip.pinned.\(i)", icon, in: g, origin: CGPoint(x: at + (36 - Metrics.faviconSize) / 2, y: centered(Metrics.faviconSize)), d: d)
     }
     if !pinned.isEmpty {
-      // The Pinned section's line: a 1 × 18 rule (primary 12 %) in its 9 pt place.
+      // The Pinned section's line: a 1 × 18 rule (`line`) in its 9 pt place.
       let at = advance(9)
       let rule = d.group("strip.pinnedRule", in: g, frame: CGRect(x: at + 4, y: centered(18), width: 1, height: 18))
-      d.layers.color(rule, "backgroundColor", d.cg(t.text.withAlphaComponent(t.text.alphaComponent * 0.12)))
+      d.layers.color(rule, "backgroundColor", d.cg(.line))
     }
     for (i, pill) in pills.enumerated() {
       let w = pill.shown ? shownWidth : even
@@ -951,7 +953,7 @@ final class PreviewWindow: NSView {
       PreviewEmbossed.draw("\(key).lit", in: g, frame: local, fill: accent(t), d: d)
     } else {
       d.shape("\(key).edge", in: g, frame: local, path: Shapes.continuous(local.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5), fill: nil,
-              stroke: t.text.withAlphaComponent(t.text.alphaComponent * 0.06), lineWidth: 1)
+              stroke: .line, lineWidth: 1)
     }
     let iconOnly = frame.width < 60
     let box: CGFloat = pill.folderIcon == nil ? Metrics.faviconSize : 16
@@ -969,7 +971,7 @@ final class PreviewWindow: NSView {
       let width = 5 + (chevron?.size.width ?? 0) + 2 + number.size.width + 5
       let capsule = CGRect(x: trailing - width, y: ((frame.height - 18) / 2).rounded(), width: width, height: 18)
       d.shape("\(key).count", in: g, frame: capsule, path: Shapes.continuous(CGRect(origin: .zero, size: capsule.size), radius: Metrics.tabActionCornerRadius),
-              fill: t.text.withAlphaComponent(t.text.alphaComponent * 0.07))
+              fill: .background2Glass)
       if let chevron {
         d.ink("\(key).count.chevron", chevron, in: g, origin: CGPoint(x: capsule.minX + 5, y: capsule.midY - chevron.size.height / 2))
       }
@@ -995,7 +997,7 @@ final class PreviewWindow: NSView {
         let lit = accent(t)
         d.shape("ws.0.lit", in: g, frame: CGRect(x: 0, y: 0, width: tile, height: tile),
                 path: Shapes.continuous(CGRect(x: 0, y: 0, width: tile, height: tile), radius: 10),
-                fill: lit.withAlphaComponent(lit.alphaComponent * 0.9))
+                fill: lit)
       }
       d.ink("ws.\(i).icon", PreviewWorkspaceIcon.drawn(icon, size: 21, color: t.icon, d: d), in: g, center: middle)
     }
@@ -1041,7 +1043,7 @@ final class PreviewWindow: NSView {
         // The app's own tile: the light chip over the sidebar's glass (white 6 % dark, 42 % light),
         // in the favorites' emboss (`Emboss`'s pictures).
         let chip = d.group("\(key).chip", in: g, frame: local, opacity: spec.dropSlot == index && !Motion.reduceMotion ? 0 : 1)
-        PreviewFavoriteEmboss.draw("\(key).tile", in: chip, frame: local, fill: PreviewFavoriteEmboss.fill(dark: t.dark), d: d)
+        PreviewFavoriteEmboss.draw("\(key).tile", in: chip, frame: local, fill: PreviewFavoriteEmboss.fill, d: d)
         PreviewFavicon.draw("\(key).icon", icon, size: 18, in: chip, origin: CGPoint(x: (width - 18) / 2, y: (height - 18) / 2), d: d)
       } else {
         PreviewCarvedCard.draw("\(key).well", in: g, frame: local, fill: t.folderCard, cornerRadius: radius, d: d)
@@ -1058,7 +1060,7 @@ final class PreviewWindow: NSView {
       // Keyed by place under Reduce Motion: it fades from place to place instead of moving (design rule M7).
       let key = Motion.reduceMotion ? "applet.drop.\(slot)" : "applet.drop"
       let outline = d.shape(key, in: root, frame: frame, path: Shapes.continuous(local.insetBy(dx: 1, dy: 1), radius: radius + 2),
-                            fill: accent.opacity(0.12), stroke: accent, lineWidth: 2)
+                            fill: accent.tint(.faint), stroke: accent, lineWidth: 2)
       outline.lineCap = .round
       outline.lineDashPattern = [4, 6]
     }
@@ -1073,7 +1075,7 @@ final class PreviewWindow: NSView {
       let g = d.group("title", in: base.content, frame: frame)
       targets.append((part: .previewTitle, layer: g))
       var x = Metrics.tabPadding
-      if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .labelColor, d: d) }) {
+      if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .textPrimary, d: d) }) {
         // text-size: intro (plays at Default)
         d.ink("title.icon", icon, in: g, origin: CGPoint(x: x + (Metrics.leftIconWidth - icon.size.width) / 2, y: (frame.height - icon.size.height) / 2))
         x += Metrics.leftIconWidth + 8  // text-size: intro
@@ -1086,7 +1088,7 @@ final class PreviewWindow: NSView {
     let frame = CGRect(x: 69 + sx, y: 151.5 + bandOffset, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)  // text-size: intro
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
-    let icon = spec.titleIcon.flatMap { PreviewWorkspaceIcon.drawn($0, size: 15, color: .labelColor, d: d) }
+    let icon = spec.titleIcon.flatMap { PreviewWorkspaceIcon.drawn($0, size: 15, color: .textPrimary, d: d) }
     let room = frame.width - (icon.map { $0.size.width + 6 } ?? 0)
     let text = d.text(spec.title, size: 15, weight: .medium, color: t.text, maxWidth: room)
     var x: CGFloat = 0
@@ -1171,7 +1173,7 @@ final class PreviewWindow: NSView {
     let room = SetupPreviewSpec.pinLineRoomAround
     let lineH = SetupPreviewSpec.pinLineHeight
     let mid = room + lineH / 2
-    let ink = t.text.withAlphaComponent(t.text.alphaComponent * 0.65)
+    let ink = NSColor.textSecondary
     var x = Metrics.tabContentInset - 7
     if spec.pinsAboveLine {
       x += 7
@@ -1199,7 +1201,7 @@ final class PreviewWindow: NSView {
     let lineEnd = end - 8
     if lineEnd > lineStart {
       let hair = d.group("line.hair", in: g, frame: CGRect(x: lineStart, y: mid - 0.25, width: lineEnd - lineStart, height: 0.5))
-      d.layers.color(hair, "backgroundColor", d.cg(t.text.withAlphaComponent(t.text.alphaComponent * 0.14)))
+      d.layers.color(hair, "backgroundColor", d.cg(.line))
     }
   }
 
@@ -1341,7 +1343,7 @@ final class PreviewWindow: NSView {
     let width = area.width - 2 * margin
     d.shape("page.ad.dot", in: page, frame: CGRect(x: margin, y: (52 - 14) / 2, width: 14, height: 14),
             path: CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil),
-            fill: NSColor(srgbRed: 0.93, green: 0.66, blue: 0.24, alpha: 1))
+            fill: NSColor(srgbRed: 0.93, green: 0.66, blue: 0.24, alpha: 1))  // color: the made-up blog's logo, its art
     let serif = { (size: CGFloat, weight: NSFont.Weight) -> NSFont in
       let font = NSFont.systemFont(ofSize: size, weight: weight)
       return font.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? font
@@ -1355,7 +1357,7 @@ final class PreviewWindow: NSView {
       d.ink("page.ad.link\(k)", drawn, in: page, origin: CGPoint(x: x, y: (52 - drawn.size.height) / 2))
       x -= 8
     }
-    d.group("page.ad.rule", in: page, frame: CGRect(x: margin, y: 52, width: width, height: 1)).backgroundColor = d.cg(t.text.withAlphaComponent(0.08))
+    d.group("page.ad.rule", in: page, frame: CGRect(x: margin, y: 52, width: width, height: 1)).backgroundColor = d.cg(.line)
     var y: CGFloat = 53 + 26
     let title = PreviewInk.text(PreviewAdPage.pageTitle, font: serif(31, .bold), color: t.text, maxWidth: width, appearance: d.appearance, scale: d.ink)
     d.ink("page.ad.title", title, in: page, origin: CGPoint(x: margin, y: y))
@@ -1379,6 +1381,7 @@ final class PreviewWindow: NSView {
     let hero = d.layers.layer("page.ad.hero", in: page, frame: CGRect(x: margin, y: y, width: width, height: 176)) { StillGradientLayer() }
     hero.cornerRadius = 14
     hero.cornerCurve = .continuous
+    // color: the made-up blog's picture, its art
     hero.colors = [d.cg(NSColor(srgbRed: 0.96, green: 0.86, blue: 0.7, alpha: 1)), d.cg(NSColor(srgbRed: 0.87, green: 0.66, blue: 0.45, alpha: 1))]
     hero.startPoint = CGPoint(x: 0, y: 0)
     hero.endPoint = CGPoint(x: 1, y: 1)
@@ -1393,19 +1396,19 @@ final class PreviewWindow: NSView {
     }
     y += 176 + 20
     for (k, text) in PreviewAdPage.copy.enumerated() {
-      let drawn = PreviewInk.text(text, font: serif(15, .regular), color: t.text.withAlphaComponent(0.78), maxWidth: width,
+      let drawn = PreviewInk.text(text, font: serif(15, .regular), color: t.text, maxWidth: width,
                                       multiline: true, appearance: d.appearance, scale: d.ink)
       d.ink("page.ad.copy\(k)", drawn, in: page, origin: CGPoint(x: margin, y: y))
       y += (drawn?.size.height ?? 0) + 12
     }
     // "Ad blocked" on the byline's line at the page's right edge, for a moment after the pop.
     if adNoteShown {
-      let check = PreviewInk.symbol("checkmark.shield.fill", pointSize: 13, weight: .semibold, color: .systemGreen, appearance: d.appearance, scale: d.ink)
+      let check = PreviewInk.symbol("checkmark.shield.fill", pointSize: 13, weight: .semibold, color: .successMark, appearance: d.appearance, scale: d.ink)
       let label = PreviewInk.text("Ad blocked", font: .systemFont(ofSize: 13, weight: .semibold), color: t.text, appearance: d.appearance, scale: d.ink)
       let w = 12 + (check?.size.width ?? 0) + 6 + (label?.size.width ?? 0) + 12
       let note = d.group("page.ad.note", in: page, frame: CGRect(x: margin + width - w, y: adTop - 58 - 15, width: w, height: 30))
       note.cornerRadius = 15
-      note.backgroundColor = d.cg(t.dark ? NSColor(white: 0.22, alpha: 1) : .white)
+      note.backgroundColor = d.cg(.background2)
       note.shadowColor = NSColor.black.cgColor
       note.shadowOpacity = 0.16
       note.shadowRadius = 8
@@ -1426,7 +1429,7 @@ final class PreviewWindow: NSView {
     clip.cornerRadius = 10
     clip.cornerCurve = .continuous
     let white = d.group("veil.white", in: clip, frame: CGRect(x: 0, y: barHeight, width: pageRect.width, height: pageRect.height - barHeight))
-    d.layers.color(white, "backgroundColor", d.cg(NSColor.white.withAlphaComponent(spec.pageVeil)))
+    d.layers.color(white, "backgroundColor", d.cg(NSColor.white.withAlphaComponent(spec.pageVeil)))   // color: the example page's own white
   }
 
   /// The rings around what the step sets up, each with its badge touching it (`Highlight.badgeCenter`): green once it
@@ -1444,15 +1447,15 @@ final class PreviewWindow: NSView {
       let local = CGRect(x: 0, y: 0, width: size, height: size)
       let circle = CGPath(ellipseIn: local, transform: nil)
       let badge = d.shape("badge.\(i)", in: root, frame: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size),
-                          path: circle, fill: spec.checkBadges ? NSColor.systemGreen : SetupColors.accent)
+                          path: circle, fill: spec.checkBadges ? NSColor.success : SetupColors.accent)
       badge.shadowPath = circle
       badge.shadowColor = NSColor.black.cgColor
       badge.shadowOpacity = 0.2
       badge.shadowRadius = 3
       badge.shadowOffset = CGSize(width: 0, height: PreviewShadow.down)
       d.shape("badge.\(i).edge", in: badge, frame: local, path: CGPath(ellipseIn: local.insetBy(dx: 1, dy: 1), transform: nil), fill: nil,
-              stroke: NSColor.white.withAlphaComponent(0.9), lineWidth: 2)
-      d.ink("badge.\(i).glyph", d.symbol(highlight.badge, size: 13.5, weight: .heavy, color: spec.checkBadges ? NSColor.white : NSColor.staticBackground),
+              stroke: NSColor.white.withAlphaComponent(0.9), lineWidth: 2)   // color: the badge's cut ring over the page
+      d.ink("badge.\(i).glyph", d.symbol(highlight.badge, size: 13.5, weight: .heavy, color: spec.checkBadges ? NSColor.onSuccess : NSColor.staticBackground),
             in: badge, center: CGPoint(x: size / 2, y: size / 2))
     }
   }
@@ -1471,10 +1474,11 @@ final class PreviewWindow: NSView {
     if let text = spec.toast {
       let pane = toast ?? insert(PreviewGlassPane(), below: marks, animation: motion)
       toast = pane
-      let check = PreviewInk.symbol("checkmark.circle.fill", pointSize: 22, color: .systemGreen, appearance: appearance, scale: inkScale)
+      let check = PreviewInk.symbol("checkmark.circle.fill", pointSize: 22, color: .successMark, appearance: appearance, scale: inkScale)
       let label = PreviewInk.text(text, font: .systemFont(ofSize: 21, weight: .semibold), color: t.text, appearance: appearance, scale: inkScale)
       let width = 18 + (check?.size.width ?? 0) + 8 + (label?.size.width ?? 0) + 18
-      pane.style(cornerRadius: 24, fill: (dark ? NSColor(white: 0.24, alpha: 1) : PreviewTheme.paper).withAlphaComponent(dark ? 0.92 : 0.9),
+      // color: the toast's glass fill recipe, pictured
+      pane.style(cornerRadius: 24, fill: NSColor.background1.withAlphaComponent(dark ? 0.92 : 0.9),
                  shadow: PreviewGlassPane.Shadow(opacity: 0.22, radius: 14, y: 5))
       pane.place(CGRect(x: pageRect.minX + (pageRect.width - width) / 2, y: 64, width: width, height: 48), scale: scale, animation: motion)
       pane.draw(ink: inkScale, appearance: appearance) { content, _ in
@@ -1661,7 +1665,7 @@ enum PreviewFavicon {
     box.masksToBounds = true
     box.cornerRadius = Metrics.faviconCornerRadius * size / Metrics.faviconSize  // text-size: intro
     box.cornerCurve = .continuous
-    d.layers.color(box, "backgroundColor", plate ? NSColor.white.cgColor : nil)
+    d.layers.color(box, "backgroundColor", plate ? NSColor.white.cgColor : nil)  // color: a light plate under a favicon's own colors
     let inner = plate ? size * plateInset : size
     let points = CGSize(width: inner, height: inner)
     var opacity: CGFloat = 1
@@ -1678,7 +1682,7 @@ enum PreviewFavicon {
         contents = PreviewInk.picture(image, points: points, appearance: d.appearance, scale: d.ink)
       case .loading:
         opacity = 0.1
-        contents = SymbolImages.image("app.fill", pointSize: inner, color: .labelColor, appearance: d.appearance, scale: d.ink)?.image
+        contents = SymbolImages.image("app.fill", pointSize: inner, color: .textPrimary, appearance: d.appearance, scale: d.ink)?.image
       case .none:
         contents = dewMark(points: inner, d: d)
       }
@@ -1742,7 +1746,7 @@ enum PreviewEmbossed {
     body.shadowRadius = 1.5
     body.shadowOffset = CGSize(width: 0.5, height: PreviewShadow.down)
     let light = PreviewStroke.gradient("\(key).light", in: body, frame: local, cornerRadius: cornerRadius, lineWidth: 1,
-                                           colors: [NSColor.white.withAlphaComponent(0.55), NSColor.white.withAlphaComponent(0)], d: d)
+                                           colors: [NSColor.white.withAlphaComponent(0.55), NSColor.white.withAlphaComponent(0)], d: d)   // color: the emboss rim's stops
     light.startPoint = CGPoint(x: 0.5, y: 0)
     light.endPoint = CGPoint(x: 0.5, y: 0.5)
   }
@@ -1756,8 +1760,8 @@ enum PreviewEmbossed {
 /// parted (19–20 % of Light's, Magic's and Personal's pixels).
 @MainActor
 enum PreviewFavoriteEmboss {
-  /// The chip's light fill over the sidebar's glass: white 42 % light, 6 % dark.
-  static func fill(dark: Bool) -> NSColor { NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42) }
+  /// The chip's light fill over the sidebar's glass: a raised face.
+  static let fill = NSColor.raisedWhite
 
   static func draw(_ key: String, in parent: CALayer, frame: CGRect, fill: NSColor, cornerRadius: CGFloat = Metrics.tabRowCornerRadius,
                    d: PreviewDraw) {
@@ -1803,10 +1807,10 @@ enum PreviewCarvedCard {
       mask.fillColor = NSColor.black.cgColor
     }
     let line = d.shape("\(key).inner.line", in: inner, frame: local, path: Shapes.continuous(local.offsetBy(dx: 0.6, dy: 1.1), radius: cornerRadius),
-                       fill: nil, stroke: NSColor.black.withAlphaComponent(d.dark ? 0.55 : 0.13), lineWidth: 3)
+                       fill: nil, stroke: NSColor.black.withAlphaComponent(d.dark ? 0.55 : 0.13), lineWidth: 3)   // color: a shadow's black (inset)
     if line.filters == nil { line.filters = PreviewInk.blur(1.6).map { [$0] } }
     let rim = PreviewStroke.gradient("\(key).rim", in: body, frame: local, cornerRadius: cornerRadius, lineWidth: 0.75,
-                                         colors: [NSColor.white.withAlphaComponent(0), NSColor.white.withAlphaComponent(d.dark ? 0.09 : 0.6)], d: d)
+                                         colors: [NSColor.white.withAlphaComponent(0), NSColor.white.withAlphaComponent(d.dark ? 0.09 : 0.6)], d: d)   // color: the inset rim's stops
     rim.startPoint = CGPoint(x: 0.5, y: 0.5)
     rim.endPoint = CGPoint(x: 0.5, y: 1)
   }
@@ -1837,19 +1841,18 @@ enum PreviewStroke {
 }
 
 /// The ring around what a setup step sets up (SignInAppPreview.swift's `PreviewHighlightRing`): a soft glow (its color
-/// at 30 %, r6) and a 1.5 pt line inside the shape, the brand's mandarin (green once it landed). In dark, brighter and
-/// solid: at 65 % the orange went amber-brown and the green olive on the dark sidebar.
+/// at 30 %, r6) and a solid 1.5 pt line inside the shape, the brand's mandarin (green once it landed).
 @MainActor
 enum PreviewHighlightRing {
-  static let doneColor = NSColor(srgbRed: 0.2, green: 0.78, blue: 0.35, alpha: 1)
+  static let doneColor = NSColor.successMark
 
   static func draw(_ key: String, in parent: CALayer, frame: CGRect, cornerRadius: CGFloat = 14, done: Bool = false, d: PreviewDraw) {
     let color = done ? doneColor : SetupColors.accent
     let local = CGRect(origin: .zero, size: frame.size)
     let ring = d.shape(key, in: parent, frame: frame, path: Shapes.continuous(local.insetBy(dx: 0.75, dy: 0.75), radius: max(0, cornerRadius - 0.75)),
-                       fill: nil, stroke: color.opacity(d.dark ? 1 : 0.65), lineWidth: 1.5)
-    d.layers.color(ring, "shadowColor", d.cg(color.opacity(0.3)))
-    ring.shadowOpacity = 1
+                       fill: nil, stroke: color, lineWidth: 1.5)
+    d.layers.color(ring, "shadowColor", d.cg(color))
+    ring.shadowOpacity = 0.3
     ring.shadowRadius = 6
     ring.shadowOffset = .zero
   }
@@ -1878,6 +1881,7 @@ enum PreviewNewPage {
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     gradient.colors = (0..<count).map { index -> CGColor in
       let c = look.color(at: Double(index) / Double(count - 1))
+      // color: the new page's gradient, its own pixels
       return CGColor(colorSpace: space, components: [CGFloat(c.r), CGFloat(c.g), CGFloat(c.b), CGFloat(c.a)]) ?? CGColor(gray: 0, alpha: 1)
     }
     gradient.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
@@ -2110,6 +2114,7 @@ final class PreviewGlassPane: NSView {
     fill.layer?.masksToBounds = false
     if let shadow = paneShadow, let layer = fill.layer {
       // The fill's own shadow color: the shadow's black at its opacity times the fill's alpha.
+      // color: a shadow's black
       layer.shadowColor = NSColor.black.withAlphaComponent(CGFloat(shadow.opacity) * fillCG.alpha).cgColor
       layer.shadowOpacity = 1
       layer.shadowRadius = shadow.radius * scale

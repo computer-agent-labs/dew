@@ -63,7 +63,7 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
   /// in the quiet color (secondary), which their tile grays further.
   @MainActor static func ink(for workspace: Workspace, accent: @autoclosure () -> NSColor) -> NSColor {
     let idle = workspace.isGrayedOut && !workspace.agentsNeedYou
-    return workspace.isAgents && !idle ? accent() : idle ? .secondaryLabelColor : .labelColor
+    return workspace.isAgents && !idle ? accent() : idle ? .textSecondary : .textPrimary
   }
 }
 

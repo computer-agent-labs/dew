@@ -296,7 +296,7 @@ enum AgentDialogs {
 /// session lasts (12 pt gray, 12 pt down); then 22 pt down, the modals' row (`ModalButtonRow`): "Don't allow" with its
 /// esc, where it applies, and the main answer (its list of rarer answers joined to it), each a modal's raised key
 /// (`ModalKeyFace`) on its role's fill.
-/// 524 pt wide, 24 pt in; a solid card in the theme's background (a step lighter in dark) with a 1 pt outline at 10 %, r18,
+/// 524 pt wide, 24 pt in; a solid card in the theme's background (a step lighter in dark) with a 1 pt outline (`line`), r18,
 /// raised with a soft shadow. No button answers Return; Esc is the way out.
 /// Inline (an outside agent's ask in its chat in Agents): the chat cards' embossed glass (r10) as wide as the
 /// column, 14 pt in, its title and text 14 pt, 14 pt down to the buttons; where it applies on a line of its own above the
@@ -420,7 +420,7 @@ final class AgentDialogCard: SizedModal {
         }
       }
       marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
-      marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
+      marked.addAttribute(.foregroundColor, value: NSColor.textPrimary, range: all)
       textLabel.attributedStringValue = marked
     }
     textLabel.isHidden = text == nil
@@ -452,7 +452,7 @@ final class AgentDialogCard: SizedModal {
       func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool) {
         let label = Label(labelWithString: words)
         DewType.track(label, size)
-        label.textColor = gray ? .secondaryLabelColor : .labelColor
+        label.textColor = gray ? .textSecondary : .textPrimary
         label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
@@ -594,9 +594,8 @@ final class AgentDialogCard: SizedModal {
     let content = contentWidth(bounds.width)
     let shape = Shapes.continuous(bounds, radius: 18)
     fill.frame = bounds
-    // The background with white at 5 % over it in dark, composited in sRGB (`NSColor.blended` mixes in calibrated RGB,
-    // several levels off in dark).
-    let card = dark ? NSColor.white.withAlphaComponent(0.05).flattened(over: background) : background
+    // The background in light; Background 2 in dark, a level above it.
+    let card = dark ? app.palette.levels.background2 : background
     fill.backgroundColor = card.cgColor(in: appearance)
     fill.cornerRadius = 18
     fill.cornerCurve = .continuous
@@ -607,26 +606,26 @@ final class AgentDialogCard: SizedModal {
     fill.shadowPath = shape
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let x = pad
     var y = pad
     // The title row: the icon's bottom 4 pt under the title's first baseline.
     let th = titleRowHeight(content)
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     titleLabel.frame = CGRect(x: x + 30 - 2, y: y + titleLead, width: content - 30 + 4, height: th - titleLead)
     let font = titleLabel.font ?? DewType.font(inline ? SelectableText.chatFontSize : 15, weight: .semibold)
     let baseline = y + titleLead + 1 + font.ascender
     // Inline, the icon starts the row (the title sits `titleLead` under it); in the dialog it hangs from the title's baseline.
     let tile = CGRect(x: x, y: titleLead > 0 ? y : (baseline + 4 - 20).rounded(), width: 20, height: 20)
     iconTile.frame = tile
-    iconTile.borderColor = NSColor.labelColor.opacity(0.16).cgColor(in: appearance)
+    iconTile.borderColor = NSColor.line.cgColor(in: appearance)
     switch icon {
     case .image(let image):
       iconTile.backgroundColor = nil
       iconLayer.contents = image
       iconLayer.frame = tile
     case .symbol(let name):
-      iconTile.backgroundColor = NSColor.labelColor.opacity(0.09).cgColor(in: appearance)
+      iconTile.backgroundColor = (inline ? app.palette.levels.background3Glass : app.palette.levels.background3).cgColor(in: appearance)
       if let glyph = SymbolImages.image(name, pointSize: DewType.icon(15), weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
         iconLayer.contents = glyph.image
         iconLayer.contentsScale = scale
@@ -635,7 +634,7 @@ final class AgentDialogCard: SizedModal {
     }
     y += th
     if !noticeLabel.isHidden {
-      noticeLabel.textColor = .labelColor
+      noticeLabel.textColor = .textPrimary
       let h = wrapped(noticeLabel, width: content)
       noticeLabel.frame = CGRect(x: x - 2, y: y + 14, width: content + 4, height: h)
       y += 14 + h
@@ -651,7 +650,7 @@ final class AgentDialogCard: SizedModal {
       y += textLabel.isHidden ? 14 : 10
       let lh = listHeight()
       listWell.frame = CGRect(x: x, y: y, width: content, height: lh)
-      listWell.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+      listWell.backgroundColor = (inline ? app.palette.levels.background2Glass : app.palette.levels.background2).cgColor(in: appearance)
       var ly = y + 8
       for (k, label) in listLabels.enumerated() {
         if k > 0 { ly += 3 }
@@ -662,7 +661,7 @@ final class AgentDialogCard: SizedModal {
       y += lh
     }
     if !footnoteLabel.isHidden {
-      footnoteLabel.textColor = .secondaryLabelColor
+      footnoteLabel.textColor = .textSecondary
       let h = wrapped(footnoteLabel, width: content)
       footnoteLabel.frame = CGRect(x: x - 2, y: y + 12, width: content + 4, height: h)
       y += 12 + h
@@ -709,7 +708,7 @@ final class AgentDialogCard: SizedModal {
 
 /// The way out (`AgentDialogDecline`): as quiet as the main choice is loud but never looking switched off: its title
 /// (13 pt medium, the label's color) and "esc" 8 pt after it (12 pt medium, gray: no key cap on a button) only when Esc
-/// answers it (an agent's own prompt's Deny takes clicks only), 12 pt in, on the primary at 7 % (11 % in dark), r8, at
+/// answers it (an agent's own prompt's Deny takes clicks only), 12 pt in, on Background 2 see-through (4 pressed), r8, at
 /// least 28 pt tall (as tall as the main answer in its row). Compact (Edit's card in Dew Agent's chat: small enough for a
 /// title's line): 9 pt in, at least 24 pt tall, never stretched taller.
 @MainActor
@@ -814,12 +813,11 @@ final class AgentDialogDecline: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
     fill.frame = bounds
     // (`.buttonStyle(.dewPlain)`: its press dims it a touch.)
-    fill.backgroundColor = NSColor.labelColor.opacity((dark ? 0.11 : 0.07) + (pressed ? 0.04 : 0)).cgColor(in: appearance)
-    label.textColor = .labelColor
-    esc.textColor = .secondaryLabelColor
+    fill.backgroundColor = (pressed ? NSColor.background4Glass : .background2Glass).cgColor(in: appearance)
+    label.textColor = .textPrimary
+    esc.textColor = .textSecondary
     if stacked, wrapsTitle(bounds.width) {
       // Two lines, centered on each other and on the room left of "esc"; "esc" where a stacked button's goes, at its
       // padding (the title takes the room it needs).
@@ -871,7 +869,7 @@ final class AgentDialogDecline: NSView {
 }
 
 /// A button in the dialog's row that opens Dew's list of choices ("This site ⌄"; `AgentDialogDropdown`): a pop-up's
-/// outline (1 pt, the primary at 18 %, 24 % in dark, r8) on no fill (the primary at 6 % while its list is open), its
+/// outline (1 pt, `line`, r8) on no fill (Background 4 see-through while its list is open), its
 /// words (13 pt medium, never cut) and a gray ⌄ (10 pt semibold) 6 pt after them, 12 pt in, at least 28 pt tall. Its list
 /// ticks the current choice; it's hidden from agents. Raised (a modal's row): the other way's raised key
 /// (`ModalKeyFace`, `.secondaryAction`'s fill and words), no outline, flat while pressed or its list is open.
@@ -954,12 +952,12 @@ final class AgentDialogDropdown: NSView {
   }
 
   /// Raised: `.secondaryAction`'s fill and words, as a modal's other way.
-  private var keyColors: (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
+  private var keyColors: ActionColors.Colors {
     ActionColors.colors(for: .secondaryAction, background: palette.background, accent: palette.accent, onAccent: palette.onAccent)
   }
 
   private var glyph: SymbolImages.Rendered? {
-    let ink = face == nil ? NSColor.secondaryLabelColor : hovering ? keyColors.hoveredInk : keyColors.ink
+    let ink = face == nil ? NSColor.textSecondary : hovering ? keyColors.hoveredInk : keyColors.ink
     return SymbolImages.image("chevron.down", pointSize: DewType.icon(10), weight: .semibold, color: ink, appearance: effectiveAppearance,
                               scale: window?.backingScaleFactor ?? 2)
   }
@@ -972,23 +970,22 @@ final class AgentDialogDropdown: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
     fill.frame = bounds
     if let face {
       layer?.masksToBounds = false
       if face.frame != bounds { face.frame = bounds }
       let c = keyColors
-      face.fill = pressed || list != nil ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      face.fill = pressed || list != nil ? c.pressed : hovering ? c.hovered : c.fill
       face.pressed = pressed || list != nil
       fill.backgroundColor = nil
       border.isHidden = true
       title.textColor = hovering ? c.hoveredInk : c.ink
     } else {
-      fill.backgroundColor = NSColor.labelColor.opacity(list != nil ? 0.06 : 0).cgColor(in: appearance)
+      fill.backgroundColor = (list != nil ? palette.levels.background4Glass : .clear).cgColor(in: appearance)
       border.frame = bounds
       border.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 7.5)
-      border.strokeColor = NSColor.labelColor.opacity(dark ? 0.24 : 0.18).cgColor(in: appearance)
-      title.textColor = .labelColor
+      border.strokeColor = NSColor.line.cgColor(in: appearance)
+      title.textColor = .textPrimary
     }
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: 12 - 2, y: (bounds.height - ts.height) / 2, width: ts.width, height: ts.height)

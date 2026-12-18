@@ -124,8 +124,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     super.init(frame: .zero)
     wantsLayer = true
     iconButton.radius = 10
-    iconButton.hoveredColor = NSColor.labelColor.opacity(0.08)
-    iconButton.pressedColor = NSColor.labelColor.opacity(0.05)
+    iconButton.hoveredColor = app.palette.levels.background3Glass
+    iconButton.pressedColor = app.palette.levels.background4Glass
     iconButton.scaleAmount = 0.97
     iconButton.content.layer?.addSublayer(iconLayer)
     iconButton.action = { [weak self] in
@@ -162,12 +162,12 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     action.action = { [weak self] in self?.mainAction() }
     addSubview(action)
     DewType.track(preferences, 11, weight: .medium)  // subheadline
-    preferences.textColor = .secondaryLabelColor
+    preferences.textColor = .textSecondary
     for label in [profileLabel, incognitoLabel, themeLabel] { DewType.track(label, 13, weight: .medium) }
     incognitoBox.wantsLayer = true
     incognitoBox.addSubview(incognito)
     DewType.track(themeValue, 13)
-    themeValue.textColor = .secondaryLabelColor
+    themeValue.textColor = .textSecondary
     themeValue.lineBreakMode = .byTruncatingTail
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox,
                  themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { addSubview(view) }
@@ -395,7 +395,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// The field's text: kerned 0.1, in its font, in the label color.
   private func setField(_ value: String) {
     let font = field.font ?? DewType.font(15, weight: .medium)
-    field.attributedStringValue = NSAttributedString(string: value, attributes: [.kern: 0.1, .font: font, .foregroundColor: NSColor.labelColor])
+    field.attributedStringValue = NSAttributedString(string: value, attributes: [.kern: 0.1, .font: font, .foregroundColor: NSColor.textPrimary])
   }
 
   func controlTextDidBeginEditing(_ notification: Notification) { field.configureEditor() }
@@ -509,7 +509,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     let fillForPicker = editing == .icon
     let fillMotion = iconFillForPicker != nil && iconFillForPicker != fillForPicker ? AnimationPolicy.app(.easeInOut(duration: 0.15)) : nil
     iconFillForPicker = fillForPicker
-    iconButton.setColor(NSColor.labelColor.opacity(fillForPicker ? 0.08 : 0), animation: fillMotion)
+    iconButton.setColor(fillForPicker ? app.palette.levels.background4Glass : .clear, animation: fillMotion)
     iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)
     if let icon = shown.icon {
       let key = IconKey(icon: icon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
@@ -524,7 +524,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     let box = CGRect(x: iconButton.frame.maxX + 8, y: y, width: Self.width - 15 - iconButton.frame.maxX - 8, height: h)
     nameBox.frame = box
-    nameBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
+    nameBox.backgroundColor = ThemeLevels.of(shown.background).background2.cgColor(in: appearance)
     action.isHidden = !showsAction
     var end = box.maxX - 5
     if showsAction {
@@ -567,14 +567,14 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (height - size.height) / 2, width: size.width, height: size.height)
       y += height + 12
     }
-    profileLabel.textColor = .labelColor
+    profileLabel.textColor = .textPrimary
     row(profileLabel, profileHelp, dimmed: shown.isPrivate, profileButton, profileButton.fittingSize, height: profileRowHeight)
-    incognitoLabel.textColor = (shown.isPrivate ? NSColor.labelColor : .secondaryLabelColor).opacity(shown.playground ? 0.5 : 1)
+    incognitoLabel.textColor = shown.playground ? .textDisabled : shown.isPrivate ? .textPrimary : .textSecondary
     let ss = incognito.intrinsicContentSize
     row(incognitoLabel, incognitoHelp, dimmed: false, incognitoBox, ss, height: incognitoRowHeight)
     incognito.frame = CGRect(origin: .zero, size: ss)
     if showsThemeRow {
-      themeLabel.textColor = .labelColor
+      themeLabel.textColor = .textPrimary
       let vs = themeValue.intrinsicContentSize
       row(themeLabel, themeHelp, dimmed: shown.isPrivate, themeValue, CGSize(width: min(ceil(vs.width), 150), height: ceil(vs.height)),
           height: themeLineHeight)
@@ -795,7 +795,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       switch kind {
       case .app:
         DewType.track(label, 11, weight: .medium)
-        label.textColor = .labelColor
+        label.textColor = .textPrimary
         content.addSubview(label)
         setAccessibilityRole(.radioButton)
         setAccessibilityLabel("App theme")
@@ -828,8 +828,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       case .color: setAccessibilityValue(NSNumber(value: selected))
       }
       if fills.isEmpty {
-        color = NSColor.labelColor.opacity(0.06)
-        hoveredColor = NSColor.labelColor.opacity(0.1)
+        color = app.palette.levels.background2Glass
+        hoveredColor = app.palette.levels.background3Glass
         pressedColor = nil
       } else {
         color = .clear
@@ -865,7 +865,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       }
       veil.frame = CGRect(origin: .zero, size: size)
       // Hovered, a step lighter, as `StandardButton`'s own color goes.
-      veil.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
+      veil.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor  // color: a theme swatch's hover light
       switch kind {
       case .app:
         let ls = label.intrinsicContentSize
@@ -877,6 +877,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         // On its colors: whichever of near-black and white reads best over every band. On the plate: three of the
         // picker's hues at full color (HSLuv saturation 100), never darkened toward the plate's contrast, which turned
         // them brown and gray on a tinted popover.
+        // color: near-black or white, whichever reads on the picker's own colors
         let inks = [RGBA(r: 0.1, g: 0.1, b: 0.1), RGBA(r: 1, g: 1, b: 1)]
         let ink = inks.max { $0.minimumContrast(over: fills) < $1.minimumContrast(over: fills) } ?? inks[0]
         let x0 = ((size.width - (3 * 5 + 2 * 3)) / 2).rounded(), y = ((size.height - 5) / 2).rounded()
@@ -916,7 +917,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override func layout() {
       super.layout()
-      if let image = SymbolImages.image("questionmark.circle.fill", pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.5),
+      if let image = SymbolImages.image("questionmark.circle.fill", pointSize: 13, color: .textTertiary,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = Pixel.centered(image.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
@@ -982,12 +983,12 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       let color = Self.color(profile.color)
       badge.backgroundColor = color.cgColor(in: appearance)
       initial.stringValue = profile.initial
-      letterColor = NSColor.white.readable(on: color)
+      letterColor = NSColor.white.readable(on: color)  // color: words on the profile's own color
       name.stringValue = profile.name
-      name.textColor = NSColor.labelColor.opacity(hovering ? 0.9 : 0.7)
+      name.textColor = hovering ? .textPrimary : .textSecondary
       fadePieces()
       setAccessibilityLabel(profile.name)
-      if let image = SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+      if let image = SymbolImages.image("chevron.up.chevron.down", pointSize: 9, weight: .semibold, color: .textSecondary, appearance: appearance,
                                        scale: scale) {
         image.apply(to: chevron)
         chevron.bounds = CGRect(origin: .zero, size: image.size)
@@ -999,13 +1000,13 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     /// `ProfileColor.color`: the tag color of the same name.
     static func color(_ color: ProfileColor) -> NSColor {
       switch color {
-      case .red: return .brandRed
-      case .orange: return .brandOrange
+      case .red: return Swatch.raspberry
+      case .orange: return Swatch.mandarin
       case .yellow: return Swatch.yellow
       case .green: return Swatch.green
       case .teal: return Swatch.teal
       case .blue: return Swatch.blue
-      case .purple: return .brandPurple
+      case .purple: return Swatch.fig
       case .pink: return Swatch.pink
       }
     }
@@ -1037,9 +1038,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9); fadePieces() }
+    override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = .textPrimary; fadePieces() }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7); fadePieces() }
+    override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = .textSecondary; fadePieces() }
 
     /// `.buttonStyle(.basic)`: the label at 70 % (90 % hovered), each piece faded on its own: the badge, its letter
     /// over it and the ⇕ each at that opacity, the name in its color. With only the name faded, the ⇕ read 148 for the
@@ -1051,9 +1052,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       badge.opacity = a
       chevron.opacity = a
       CATransaction.commit()
-      // The letter's opacity in its color (a fade by alphaValue rounds a level apart).
-      initial.textColor = letterColor.opacity(Double(a))
+      // The letter (words on its badge's color) faded on its view, as the badge is.
+      initial.textColor = letterColor
+      initial.alphaValue = CGFloat(a)
     }
+    // color: words on the profile's own color
     private var letterColor: NSColor = .white
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { if isEnabledButton { action?() } }

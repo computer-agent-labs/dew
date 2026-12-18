@@ -21,6 +21,6 @@ enum AgentAskIcon {
   /// The symbol's color (nil: the accent's, for an agent's own mark it's not used).
   static func color(for agent: AgentIdentity) -> NSColor? {
     if AgentPermissions.isDewAgent(agent) { return .dewAgent }
-    return KnownAgent.logoAsset(for: agent) == nil ? .secondaryLabelColor : nil
+    return KnownAgent.logoAsset(for: agent) == nil ? .textSecondary : nil
   }
 }

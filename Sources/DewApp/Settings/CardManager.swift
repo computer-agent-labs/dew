@@ -68,7 +68,7 @@ final class CardManager: NSView {
     addSubview(lockView)
     DewType.track(caption, 11)
     addSubview(caption)
-    newButton.hoveredColor = NSColor.labelColor.opacity(0.06)
+    newButton.hoveredColor = NSColor.background3Glass
     newButton.content.wantsLayer = true
     newButton.content.layer?.addSublayer(newGlyph)
     newButton.action = { [weak self] in self?.startNew() }
@@ -256,11 +256,11 @@ final class CardManager: NSView {
     newButton.frame = CGRect(x: bounds.width - 32, y: 0, width: 32, height: 32)
     newGlass.frame = newButton.frame
     newButton.radius = 5
-    if let g = SymbolImages.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+    if let g = SymbolImages.image("plus", pointSize: 13, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: newGlyph)
       newGlyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
-    caption.textColor = .secondaryLabelColor
+    caption.textColor = .textSecondary
     let cw = newButton.frame.minX - 6 - 4
     let ch = ceil(caption.sizeThatFits(NSSize(width: cw + 4, height: .greatestFiniteMagnitude)).height)
     caption.frame = CGRect(x: 4 - 2, y: (32 - ch) / 2, width: cw + 4, height: ch)
@@ -285,7 +285,7 @@ final class CardManager: NSView {
     let listRect = CGRect(x: inner.minX, y: listTop, width: max(0, inner.width - detailWidth), height: max(0, card.bounds.height - listTop))
     LayerMotion.set(listScroll, frame: listRect, animation: animation)
     detail?.frame = CGRect(x: listRect.maxX + 10, y: 10, width: detailSize, height: max(0, card.bounds.height - 20))
-    header.textColor = .labelColor
+    header.textColor = .textPrimary
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
     LayerMotion.set(headerLine, frame: CGRect(x: headerRect.minX + 10, y: headerRect.maxY, width: max(0, headerRect.width - 20), height: 1),
@@ -295,7 +295,7 @@ final class CardManager: NSView {
     var y: CGFloat = 0
     let w = listRect.width
     if !empty.isHidden {
-      empty.textColor = .secondaryLabelColor
+      empty.textColor = .textSecondary
       let es = empty.sizeThatFits(NSSize(width: w - 20 + 4, height: .greatestFiniteMagnitude))
       empty.frame = CGRect(x: 10 - 2, y: y + 10, width: w - 20 + 4, height: es.height)
       y += es.height + 20 + 3
@@ -344,7 +344,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
   var colors: PaletteColors {
     didSet {
       guard colors != oldValue else { return }
-      if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      if let save = buttons.last { save.color = colors.accent.tint(.medium); save.hoveredColor = colors.accent.tint(.soft) }
       needsLayout = true
     }
   }
@@ -444,7 +444,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
     buttons = []
     if editing {
       if original != nil { buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() }) }
-      buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in
+      buttons.append(button("Cancel", color: .textSecondary) { [weak self] in
         guard let self else { return }
         self.deleteIntention = false
         self.onSaved(self.original)
@@ -459,8 +459,9 @@ final class CardDetail: NSView, NSTextFieldDelegate {
     let l = Label(labelWithString: title)
     DewType.track(l, 13)
     b.content.addSubview(l)
-    b.color = color.opacity(0.3)
-    b.hoveredColor = color.opacity(0.2)
+    let quiet = color == .textSecondary
+    b.color = quiet ? colors.levels.background2Glass : color.tint(.medium)
+    b.hoveredColor = quiet ? colors.levels.background3Glass : color.tint(.soft)
     b.action = action
     b.setAccessibilityLabel(title)
     addSubview(b)
@@ -543,7 +544,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
     heading.stringValue = value("Number").isEmpty ? "New card" : preview.displayName
-    heading.textColor = .labelColor
+    heading.textColor = .textPrimary
     let hs = heading.intrinsicContentSize
     heading.frame = CGRect(x: inner.minX + 40 - 2, y: inner.minY + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
     var y = inner.minY + 32 + 4 + 10
@@ -554,7 +555,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
       var lineHeight: CGFloat = 0
       for v in line {
         var fx = x
-        if let symbol = v.field.icon, let g = SymbolImages.image(symbol, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
+        if let symbol = v.field.icon, let g = SymbolImages.image(symbol, pointSize: 13, color: .textTertiary, appearance: appearance, scale: scale) {
           g.apply(to: v.iconLayer)
           v.iconLayer.frame = CGRect(x: x + (20 - g.size.width) / 2, y: y + 8, width: g.size.width, height: g.size.height)
           iconHosts.first { $0.identifier?.rawValue == "icon.\(v.field.title)" }?.frame = CGRect(x: x, y: y, width: 20, height: v.iconLayer.frame.maxY - y + 8)
@@ -570,7 +571,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
           v.copy.frame = CGRect(x: textEnd - cs.width, y: y + (h - cs.height) / 2, width: cs.width, height: cs.height)
           textEnd = v.copy.frame.minX - 4
         }
-        v.text.textColor = .labelColor
+        v.text.textColor = .textPrimary
         v.text.frame = CGRect(x: fx + 8 - 2, y: y + 6, width: max(0, textEnd - fx - 8 + 4), height: th)
         lineHeight = max(lineHeight, h)
         x += fieldWidth + 6
@@ -579,7 +580,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
     }
     statusLabel.isHidden = status == nil
     statusLabel.stringValue = status ?? ""
-    statusLabel.textColor = .mildDanger
+    statusLabel.textColor = .failureInk
     let ss = statusLabel.intrinsicContentSize
     statusLabel.frame = CGRect(x: inner.minX - 2, y: y + 4, width: min(ss.width, inner.width + 4), height: ss.height)
     var bx = inner.maxX
@@ -590,12 +591,12 @@ final class CardDetail: NSView, NSTextFieldDelegate {
       let s = CGSize(width: ls.width - 4 + 20, height: ls.height + 16)
       bh = s.height
       b.frame = CGRect(x: bx - s.width, y: inner.maxY - s.height, width: s.width, height: s.height)
-      l.textColor = .labelColor
+      l.textColor = .textPrimary
       l.frame = CGRect(x: 8, y: 8, width: ls.width, height: ls.height)
       bx = b.frame.minX - 8
     }
     if editing, original != nil, let first = buttons.first { first.frame.origin.x = inner.minX }
-    warning.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+    warning.textColor = NSColor.textTertiary
     warning.alphaValue = deleteIntention ? 1 : 0
     let ws = warning.intrinsicContentSize
     warning.frame = CGRect(x: inner.minX - 2, y: inner.maxY - bh - 3 - ws.height, width: ws.width, height: ws.height)

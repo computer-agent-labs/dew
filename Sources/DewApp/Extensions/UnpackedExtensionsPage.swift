@@ -8,8 +8,8 @@ import DewCore
 
 /// "From folders on your Mac" (`UnpackedExtensionsPageView`): in a scroll view, a column up to 640 pt wide, 32 pt in at the
 /// sides, 64 pt down and 40 pt over the bottom, centered: the header (26 pt bold; 10 pt; which browsers and why nothing is
-/// added until picked, 14 pt gray), 18 pt, then the list on a card (the text background at 78 %, r14, a 0.5 pt line of
-/// primary at 6 % inside its edge) with a row per extension, 18 pt, and two lines under it (12.5 pt gray, 4 pt apart); with
+/// added until picked, 14 pt gray), 18 pt, then the list on a card (Background 2, r14, a 0.5 pt `line` inside its
+/// edge) with a row per extension, 18 pt, and two lines under it (12.5 pt gray, 4 pt apart); with
 /// none, one line saying where they come from (13.5 pt gray).
 @MainActor
 final class UnpackedExtensionsPage: NSView {
@@ -18,15 +18,15 @@ final class UnpackedExtensionsPage: NSView {
   private let scroll = NSScrollView()
   private let document = UnpackedFlipped()
   private let title = UnpackedText.wrapping("From folders on your Mac", size: 26, weight: .bold)
-  private let intro = UnpackedText.wrapping("", size: 14, color: .secondaryLabelColor)
+  private let intro = UnpackedText.wrapping("", size: 14, color: .textSecondary)
   private let empty = UnpackedText.wrapping(
     "No extensions from folders on this Mac. When you import from another browser, the ones you loaded there with developer mode show up here.",
-    size: 13.5, color: .secondaryLabelColor)
+    size: 13.5, color: .textSecondary)
   private let card = UnpackedCard()
   private let note1 = UnpackedText.wrapping("Nothing is copied: each stays in its folder, and your changes there show up after Dew restarts.",
-                                                size: 12.5, color: .secondaryLabelColor)
+                                                size: 12.5, color: .textSecondary)
   private let note2 = UnpackedText.wrapping("Back here any time from the Extensions manager.", size: 12.5,
-                                                color: .secondaryLabelColor)
+                                                color: .textSecondary)
   private var rows: [UnpackedRow] = []
   /// The Add button under the pointer, by its extension's id (`ScrollHover`): AppKit sends no entry or exit to a button
   /// the page scrolled under or out from under a still pointer (one kept "Remove", or the one under it stayed plain), so
@@ -175,7 +175,7 @@ final class UnpackedExtensionsPage: NSView {
     let width = max(0, min(640, full - 64))
     let x = (full - width) / 2
     var y: CGFloat = 64
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let th = UnpackedText.height(title, width: width)
     UnpackedText.place(title, x: x, y: y, width: width, height: th)
     y += th + 10
@@ -219,7 +219,7 @@ final class UnpackedFlipped: NSView {
   override var isFlipped: Bool { true }
 }
 
-/// The list's card: the text background at 78 %, r14, a 0.5 pt line of primary at 6 % inside its edge (`strokeBorder`).
+/// The list's card: Background 2, r14, a 0.5 pt `line` inside its edge (`strokeBorder`).
 /// Drawn by its own layer, so its edge follows its frame as the rows open and close.
 @MainActor
 final class UnpackedCard: NSView {
@@ -241,8 +241,8 @@ final class UnpackedCard: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = NSColor.textBackgroundColor.opacity(0.78).cgColor(in: appearance)
-    layer?.borderColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2.cgColor(in: appearance)
+    layer?.borderColor = NSColor.line.cgColor(in: appearance)
     CATransaction.commit()
   }
 
@@ -268,9 +268,9 @@ final class UnpackedRow: NSView {
   private let app: AppState
   private let icon = StillLayer()
   private let name = UnpackedText.line("", size: 14.5, weight: .semibold)
-  private let off = UnpackedText.line("", size: 12, color: .tertiaryLabelColor)
-  private let summary = UnpackedText.line("", size: 12.5, color: .secondaryLabelColor)
-  private let failed = UnpackedText.wrapping("", size: 12.5, color: .systemOrange)
+  private let off = UnpackedText.line("", size: 12, color: .textTertiary)
+  private let summary = UnpackedText.line("", size: 12.5, color: .textSecondary)
+  private let failed = UnpackedText.wrapping("", size: 12.5, color: .warningInk)
   private let chevron: UnpackedChevron
   private let add: UnpackedAddButton
   /// Add, whose hover the page keeps (`ScrollHover`).
@@ -385,7 +385,7 @@ final class UnpackedRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let header = headerHeight
     let midY = 12 + header / 2
-    // The icon: its own image fitted in 32 pt and cut to r8, or the puzzle piece on primary at 6 %.
+    // The icon: its own image fitted in 32 pt and cut to r8, or the puzzle piece on Background 3.
     let box = CGRect(x: 16, y: midY - 16, width: 32, height: 32)
     icon.frame = box
     icon.cornerRadius = 8
@@ -405,8 +405,8 @@ final class UnpackedRow: NSView {
       icon.backgroundColor = nil
     } else {
       iconKey = key
-      icon.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
-      if let g = SymbolImages.image("puzzlepiece.extension.fill", pointSize: 17, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      icon.backgroundColor = NSColor.background3.cgColor(in: appearance)
+      if let g = SymbolImages.image("puzzlepiece.extension.fill", pointSize: 17, color: .textSecondary, appearance: appearance, scale: scale) {
         icon.contents = Raster.draw(size: box.size, scale: scale, appearance: appearance) {
           NSImage(cgImage: g.image, size: g.size).draw(in: CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2,
                                                                   width: g.size.width, height: g.size.height))
@@ -425,17 +425,17 @@ final class UnpackedRow: NSView {
     let ns = UnpackedText.size(name)
     let offW = off.isHidden ? 0 : UnpackedText.size(off).width + 6
     let nameW = min(ns.width, max(0, tw - offW))
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     UnpackedText.place(name, x: tx, y: top, width: nameW)
     if !off.isHidden {
       let os = UnpackedText.size(off)
       UnpackedText.place(off, x: tx + nameW + 6, y: top + (nameH - os.height) / 2, width: min(os.width, max(0, tw - nameW - 6)))
     }
     if failed.isHidden {
-      summary.textColor = .secondaryLabelColor
+      summary.textColor = .textSecondary
       UnpackedText.place(summary, x: tx, y: top + nameH + 2, width: tw)
     } else {
-      failed.textColor = .systemOrange
+      failed.textColor = app.palette.levels.ink(.warning)
       UnpackedText.place(failed, x: tx, y: top + nameH + 2, width: tw, height: second)
     }
     if isOpen {
@@ -445,7 +445,7 @@ final class UnpackedRow: NSView {
     }
     divider.isHidden = last
     divider.frame = CGRect(x: 60, y: bounds.height - 0.5, width: max(0, bounds.width - 60), height: 0.5)
-    divider.layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+    divider.layer?.backgroundColor = NSColor.line.cgColor(in: appearance)
   }
 }
 
@@ -497,7 +497,7 @@ final class UnpackedChevron: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    guard let g = SymbolImages.image("chevron.down", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, appearance: appearance, scale: scale)
+    guard let g = SymbolImages.image("chevron.down", pointSize: 11, weight: .semibold, color: .textSecondary, appearance: appearance, scale: scale)
     else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -536,7 +536,7 @@ final class UnpackedAddButton: NSView {
   var itemID: String? { item?.id }
   private var removable = false
   /// Add's capsule (`theme.accent`), read by the page's observation (`update`), not in `layout()`.
-  private var accent: NSColor = .controlAccentColor
+  private var accent: NSColor = .accentMain
   private var tip: ToolTip?
   private var tracking: NSTrackingArea?
 
@@ -655,13 +655,13 @@ final class UnpackedAddButton: NSView {
       label.isHidden = false
       if item.state == .added {
         let removing = removable && hovering
-        let color: NSColor = removing ? .systemRed : .systemGreen
+        let color: NSColor = removing ? app.palette.levels.ink(.error) : app.palette.levels.ink(.success)
         label.stringValue = removing ? "Remove" : item.landsOn ? "✓ Added" : "✓ Added, off"
         label.textColor = color
-        capsule.backgroundColor = color.opacity(0.12).cgColor(in: appearance)
+        capsule.backgroundColor = (removing ? NSColor.failure : .success).tint(.faint).cgColor(in: appearance)
       } else {
         label.stringValue = "Add"
-        label.textColor = .white
+        label.textColor = .white // color: words on the accent
         capsule.backgroundColor = accent.cgColor(in: appearance)
       }
       let s = UnpackedText.size(label)
@@ -675,7 +675,7 @@ final class UnpackedAddButton: NSView {
 
 /// Chrome's lines (`details`): each "•  <line>" (12.5 pt, wrapping), or "It asks for no special access."; then the folder
 /// (12 pt gray, one line, cut in the middle) and "Show in Finder" (12 pt medium, the accent, a `.dewPlain` button), 8 apart,
-/// 2 pt further down; 5 pt between them all, 10 pt in, on primary at 4 %, r8.
+/// 2 pt further down; 5 pt between them all, 10 pt in, on Background 3, r8.
 @MainActor
 final class UnpackedDetails: NSView {
   override func viewDidChangeEffectiveAppearance() {
@@ -685,7 +685,7 @@ final class UnpackedDetails: NSView {
 
   private let fill = StillLayer()
   private var lines: [NSTextField] = []
-  private let path = UnpackedText.line("", size: 12, color: .secondaryLabelColor)
+  private let path = UnpackedText.line("", size: 12, color: .textSecondary)
   private let finder = UnpackedLink(title: "Show in Finder")
   private var folder: URL?
   private var shownLines: [String]?
@@ -738,13 +738,13 @@ final class UnpackedDetails: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     Shapes.fill(fill, bounds, radius: 8)
-    fill.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
+    fill.backgroundColor = NSColor.background3.cgColor(in: appearance)
     CATransaction.commit()
     let inner = max(0, bounds.width - 20)
     var y: CGFloat = 10
     for (k, line) in lines.enumerated() {
       if k > 0 { y += 5 }
-      line.textColor = .labelColor
+      line.textColor = .textPrimary
       let h = UnpackedText.height(line, width: inner)
       UnpackedText.place(line, x: 10, y: y, width: inner, height: h)
       y += h
@@ -755,7 +755,7 @@ final class UnpackedDetails: NSView {
       let ps = UnpackedText.size(path)
       let rowH = max(ps.height, fs.height)
       let pathW = min(ps.width, max(0, inner - 8 - fs.width))
-      path.textColor = .secondaryLabelColor
+      path.textColor = .textSecondary
       UnpackedText.place(path, x: 10, y: y + (rowH - ps.height) / 2, width: pathW)
       finder.frame = CGRect(x: 10 + pathW + 8, y: y + (rowH - fs.height) / 2, width: fs.width, height: fs.height)
     }
@@ -774,7 +774,7 @@ final class UnpackedLink: NSView {
 
   private let label: NSTextField
   var action: (() -> Void)?
-  var color: NSColor = .controlAccentColor { didSet { label.textColor = color } }
+  var color: NSColor = .accentMain { didSet { label.textColor = color } }
 
   init(title: String) {
     label = UnpackedText.line(title, size: 12, weight: .medium)
@@ -810,20 +810,20 @@ final class UnpackedLink: NSView {
 @MainActor
 enum UnpackedText {
   /// One line at `size(base)`, following Text size.
-  static func line(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+  static func line(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .textPrimary) -> NSTextField {
     let label = line(text, font: DewType.font(base, weight: weight), color: color)
     DewType.track(label, base, weight: weight)
     return label
   }
 
   /// Wrapping text at `size(base)`, following Text size.
-  static func wrapping(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .labelColor) -> NSTextField {
+  static func wrapping(_ text: String, size base: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .textPrimary) -> NSTextField {
     let label = wrapping(text, font: DewType.font(base, weight: weight), color: color)
     DewType.track(label, base, weight: weight)
     return label
   }
 
-  static func line(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
+  static func line(_ text: String, font: NSFont, color: NSColor = .textPrimary) -> NSTextField {
     let label = Label(labelWithString: text)
     label.font = font
     label.textColor = color
@@ -832,7 +832,7 @@ enum UnpackedText {
     return label
   }
 
-  static func wrapping(_ text: String, font: NSFont, color: NSColor = .labelColor) -> NSTextField {
+  static func wrapping(_ text: String, font: NSFont, color: NSColor = .textPrimary) -> NSTextField {
     // The standard line breaking (`lineBreakStrategy = .standard`).
     let label = WrapLabel(wrappingLabelWithString: text)
     label.font = font

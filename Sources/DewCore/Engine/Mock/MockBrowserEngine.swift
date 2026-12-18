@@ -1151,6 +1151,7 @@ final class MockPageView: NSView {
     bounds.fill()
     if let url, MockPage.hasThemeColor(url) {
       let theme = MockPage.themeColor(for: url)
+      // color: the mock page's own theme color
       NSColor(srgbRed: theme.r, green: theme.g, blue: theme.b, alpha: 1).setFill()
       NSRect(x: 0, y: 0, width: bounds.width, height: 64).fill()
     }
@@ -1164,7 +1165,7 @@ final class MockPageView: NSView {
               withAttributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.gray])
     for (i, text) in Self.linkTitles.enumerated() {
       (text as NSString).draw(at: Self.linkRect(i).origin, withAttributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium),
-                                                                           .foregroundColor: NSColor.linkColor, .underlineStyle: 1])
+                                                                           .foregroundColor: NSColor.linkColor, .underlineStyle: 1])   // color: the mock page's own links
     }
   }
 
@@ -1235,12 +1236,14 @@ public enum MockPage {
   }
 
   public static func themeColor(for url: URL) -> RGBA {
+    // color: the mock page's own theme color
     let c = NSColor(calibratedHue: hue(for: url), saturation: 0.55, brightness: 0.92, alpha: 1).usingColorSpace(.sRGB)!
     return RGBA(r: c.redComponent, g: c.greenComponent, b: c.blueComponent)
   }
 
   public static func favicon(for url: URL) -> NSImage {
     let letter = String(title(for: url).prefix(1))
+    // color: the mock page's favicon, its own pixels
     let color = NSColor(calibratedHue: hue(for: url), saturation: 0.7, brightness: 0.8, alpha: 1)
     return NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
       color.setFill()
@@ -1513,6 +1516,7 @@ public final class MockExtensionsController: ExtensionsController {
 
   public static func icon(hue: Double) -> Data? {
     let image = NSImage(size: NSSize(width: 32, height: 32), flipped: false) { rect in
+      // color: the mock extension's icon, its own pixels
       NSColor(calibratedHue: hue, saturation: 0.7, brightness: 0.85, alpha: 1).setFill()
       NSBezierPath(ovalIn: rect.insetBy(dx: 2, dy: 2)).fill()
       return true

@@ -8,7 +8,7 @@ import DewCore
 /// The page: in a scroll view, a column up to 680 pt wide, 32 pt in at the sides, 64 pt down and 40 pt over the bottom,
 /// centered. The header (26 pt bold; 10 pt; one line on why, 14 pt gray; 16 pt; the filter box), then the list: Dew's
 /// section, the currency rates, the other sections. Each section is a title (17 pt semibold, its count, "Source code")
-/// and a card of rows (the text background at 78 %, r14) that start closed; an open row has its details and its license
+/// and a card of rows (Background 2, r14) that start closed; an open row has its details and its license
 /// in pieces (`Acknowledgements.chunks`) under it.
 ///
 /// Only the lines in sight are made: a license's pieces are lines like the rows (ScreenAI's 721,000 characters in one
@@ -22,12 +22,12 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   private let title = UnpackedText.wrapping("Acknowledgements", size: 26, weight: .bold)
   private let intro = UnpackedText.wrapping(
     "Dew is built on open-source software and public data. Their licenses ask that these notices go with it.",
-    size: 14, color: .secondaryLabelColor)
-  private let filterBox = AckBox(radius: 9, edge: 0.08)
+    size: 14, color: .textSecondary)
+  private let filterBox = AckBox(radius: 9)
   private let filterIcon = StillLayer()
   private let filter = NSTextField()
   /// "This build of Dew has no list of its licenses." or "Nothing here matches …" under the list.
-  private let note = UnpackedText.wrapping("", size: 13.5, color: .secondaryLabelColor)
+  private let note = UnpackedText.wrapping("", size: 13.5, color: .textSecondary)
 
   // What the page shows (`layout()` reads only these, set outside it).
   private var data: Acknowledgements?
@@ -261,7 +261,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     var textX: CGFloat = 10
     // The magnifying glass at the body size (13 pt), not the field's 13.5: at 13.5 it was wider and put the field's
     // words 0.6 px right.
-    if let glyph = SymbolImages.image("magnifyingglass", pointSize: DewType.icon(NSFont.systemFontSize), color: .secondaryLabelColor,
+    if let glyph = SymbolImages.image("magnifyingglass", pointSize: DewType.icon(NSFont.systemFontSize), color: .textSecondary,
                                      appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -395,8 +395,8 @@ enum AckItem {
   }
 }
 
-/// A line of the list: its height at a column width, and its part of its section's card (`slice`): the text background
-/// at 78 %, the card's r14 corners on its first and last lines, a divider (primary 6 %, 14 pt in) under an entry's last
+/// A line of the list: its height at a column width, and its part of its section's card (`slice`): Background 2,
+/// the card's r14 corners on its first and last lines, a divider (a line, 14 pt in) under an entry's last
 /// line.
 @MainActor
 class AckLine: NSView {
@@ -438,7 +438,7 @@ class AckLine: NSView {
       slice.frame = bounds
       slice.masksToBounds = true
       slice.path = Shapes.continuous(rect, radius: card.top || card.bottom ? 14 : 0)
-      slice.fillColor = NSColor.textBackgroundColor.opacity(0.78).cgColor(in: appearance)
+      slice.fillColor = NSColor.background2.cgColor(in: appearance)
       // A 0.5 pt line: at 1x it isn't drawn at all, else a 1 px line showed under every row. The
       // row can sit on a fraction in the window (its words snap, its frame doesn't: the dark look's dividers still
       // showed), so 1x is decided by the scale alone.
@@ -449,7 +449,7 @@ class AckLine: NSView {
       } else {
         divider.isHidden = true
       }
-      divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+      divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
     CATransaction.commit()
   }
@@ -473,7 +473,7 @@ final class AckDisclosure: AckLine {
 
   init(id: String, name: String, subtitle: String, isOpen: Bool, action: @escaping () -> Void) {
     self.name = UnpackedText.line(name, size: 13.5, weight: .medium)
-    self.subtitle = UnpackedText.line(subtitle, size: 12, color: .secondaryLabelColor)
+    self.subtitle = UnpackedText.line(subtitle, size: 12, color: .textSecondary)
     self.isOpen = isOpen
     self.action = action
     super.init(frame: .zero)
@@ -503,7 +503,7 @@ final class AckDisclosure: AckLine {
     // The chevron's frame is the symbol's own size: the name follows it 10 pt on (a fixed 7 pt put every name 2 px
     // left at 1x), and it's centered in the row on a whole pixel, a half going down (on the half it drew 0.5 px high).
     var chevronWidth: CGFloat = 7
-    if let g = SymbolImages.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor,
+    if let g = SymbolImages.image("chevron.right", pointSize: 10, weight: .semibold, color: .textTertiary,
                                  appearance: effectiveAppearance, scale: scale) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -538,7 +538,7 @@ final class AckSectionTitle: AckLine {
 
   init(section: Acknowledgements.Section, accent: NSColor, open: @escaping (URL) -> Void) {
     name = UnpackedText.line(section.title, size: 17, weight: .semibold)
-    count = UnpackedText.line("\(section.entries.count)", size: 13, color: .tertiaryLabelColor)
+    count = UnpackedText.line("\(section.entries.count)", size: 13, color: .textTertiary)
     super.init(frame: .zero)
     addSubview(name)
     addSubview(count)
@@ -576,7 +576,7 @@ final class AckDetail: AckLine {
   init(entry: Acknowledgements.Entry, accent: NSColor, open: @escaping (URL) -> Void) {
     super.init(frame: .zero)
     if let text = entry.note {
-      let label = UnpackedText.wrapping(text, size: 12.5, color: .secondaryLabelColor)
+      let label = UnpackedText.wrapping(text, size: 12.5, color: .textSecondary)
       addSubview(label)
       note = label
     }
@@ -614,9 +614,9 @@ final class AckDetail: AckLine {
   }
 }
 
-/// One piece of a license (`piece`), in the gray box the pieces make together (primary 4 %, r8 at its top and bottom):
+/// One piece of a license (`piece`), in the gray box the pieces make together (Background 3, r8 at its top and bottom):
 /// 34 pt in, 14 pt from the right, the text 10 pt inside (11 pt monospaced, gray, selectable); a paragraph's 13 pt above
-/// where the text had one, and between the entry's texts a rule (primary 10 %) with 10 pt either side. Its frame is
+/// where the text had one, and between the entry's texts a rule (a line) with 10 pt either side. Its frame is
 /// `acknowledgements.piece.<id>.<index>`.
 @MainActor
 final class AckPiece: AckLine {
@@ -638,7 +638,7 @@ final class AckPiece: AckLine {
     // `.textSelection(.enabled)`: the license's text can be selected and copied.
     text = WrapLabel(wrappingLabelWithString: chunk.text)
     DewType.track(text, 11, design: .monospaced)
-    text.textColor = .secondaryLabelColor
+    text.textColor = .textSecondary
     text.selectsText = true
     super.init(frame: .zero)
     layer?.addSublayer(box)
@@ -683,11 +683,11 @@ final class AckPiece: AckLine {
     box.frame = CGRect(x: 34, y: 0, width: max(0, bounds.width - 48), height: boxHeight)
     box.masksToBounds = true
     box.path = Shapes.continuous(rect, radius: first || last ? 8 : 0)
-    box.fillColor = NSColor.labelColor.opacity(0.04).cgColor(in: appearance)
+    box.fillColor = NSColor.background3.cgColor(in: appearance)
     let top = Self.topPad(chunk, first: first)
     rule.isHidden = Self.ruleSpace(chunk, first: first) == 0
     rule.frame = CGRect(x: 44, y: top + 10, width: w, height: 0.5)
-    rule.backgroundColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+    rule.backgroundColor = NSColor.line.cgColor(in: appearance)
     CATransaction.commit()
     let y = top + Self.ruleSpace(chunk, first: first)
     UnpackedText.place(text, x: 44, y: y, width: w, height: UnpackedText.height(text, width: w))
@@ -702,10 +702,10 @@ final class AckCurrency: AckLine {
   private let heading = UnpackedText.line("Currency rates", size: 17, weight: .semibold)
   private let about = UnpackedText.wrapping(
     "Lazy Search converts currencies on your Mac with these rates. Conversions are for information only, not for transactions.",
-    size: 12.5, color: .secondaryLabelColor)
-  private let box = AckBox(radius: 14, edge: 0.06)
+    size: 12.5, color: .textSecondary)
+  private let box = AckBox(radius: 14)
   private let none = UnpackedText.wrapping("Dew hasn't fetched currency rates yet, so it converts with none.",
-                                               size: 13, color: .secondaryLabelColor)
+                                               size: 13, color: .textSecondary)
   /// The card's parts top down: a row, then its open details, with a divider under each source but the last.
   private var parts: [(view: NSView, divider: Bool)] = []
   private let isEmpty: Bool
@@ -728,9 +728,9 @@ final class AckCurrency: AckLine {
                                     isOpen: open.contains(id)) { toggle(id) }
         parts.append((row, false))
         if open.contains(id) {
-          var texts: [(String, CGFloat, NSColor)] = [(source.currencies.joined(separator: ", "), 12, .secondaryLabelColor)]
-          texts += source.lines.map { ($0, 12.5, .labelColor) }
-          if let notice = source.notice { texts.append((notice, 12.5, .labelColor)) }
+          var texts: [(String, CGFloat, NSColor)] = [(source.currencies.joined(separator: ", "), 12, .textSecondary)]
+          texts += source.lines.map { ($0, 12.5, .textPrimary) }
+          if let notice = source.notice { texts.append((notice, 12.5, .textPrimary)) }
           var links: [AckLink] = []
           if let page = source.page { links.append(AckLink(title: "Their page", size: 12.5, color: accent) { link(page) }) }
           if let terms = source.terms { links.append(AckLink(title: "Terms of use", size: 12.5, color: accent) { link(terms) }) }
@@ -750,10 +750,10 @@ final class AckCurrency: AckLine {
                                     isOpen: open.contains(id)) { toggle(id) }
         parts.append((row, false))
         if open.contains(id) {
-          let texts: [(String, CGFloat, NSColor)] = [("Fixed rates, set by law or treaty, each cited to the bank that holds it.", 12, .secondaryLabelColor)]
+          let texts: [(String, CGFloat, NSColor)] = [("Fixed rates, set by law or treaty, each cited to the bank that holds it.", 12, .textSecondary)]
           // Each peg: a link to its bank's page, or its name.
           let rows: [[AckLink]] = rates.pegs.map { peg in
-            [AckLink(title: peg.name, size: 12.5, color: peg.page == nil ? .labelColor : accent,
+            [AckLink(title: peg.name, size: 12.5, color: peg.page == nil ? .textPrimary : accent,
                          enabled: peg.page != nil) { if let page = peg.page { link(page) } }]
           }
           let details = AckStack(texts: texts, links: rows)
@@ -856,18 +856,16 @@ final class AckStack: NSView {
   }
 }
 
-/// A box drawn by its own layer (the text background at 78 %, a 0.5 pt line of primary inside its edge): the filter's
-/// (r9, 8 %) and the currency card (r14, 6 %), with the card's dividers (primary 6 %, 14 pt in) at the given heights.
+/// A box drawn by its own layer (Background 2, a 0.5 pt line inside its edge): the filter's (r9) and the currency
+/// card (r14), with the card's dividers (14 pt in) at the given heights.
 @MainActor
 final class AckBox: NSView {
   private let radius: CGFloat
-  private let edge: Double
   private var dividerLayers: [CALayer] = []
   var dividers: [CGFloat] = [] { didSet { if dividers != oldValue { needsLayout = true } } }
 
-  init(radius: CGFloat, edge: Double) {
+  init(radius: CGFloat) {
     self.radius = radius
-    self.edge = edge
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = radius
@@ -890,8 +888,8 @@ final class AckBox: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = NSColor.textBackgroundColor.opacity(0.78).cgColor(in: appearance)
-    layer?.borderColor = NSColor.labelColor.opacity(edge).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.background2.cgColor(in: appearance)
+    layer?.borderColor = NSColor.line.cgColor(in: appearance)
     while dividerLayers.count < dividers.count {
       let line = StillLayer()
       layer?.addSublayer(line)
@@ -901,7 +899,7 @@ final class AckBox: NSView {
       line.isHidden = k >= dividers.count
       guard k < dividers.count else { continue }
       line.frame = CGRect(x: 14, y: dividers[k] - 0.5, width: max(0, bounds.width - 14), height: 0.5)
-      line.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+      line.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
     CATransaction.commit()
   }

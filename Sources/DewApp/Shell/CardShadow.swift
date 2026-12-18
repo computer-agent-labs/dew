@@ -382,7 +382,7 @@ final class CardShadow: NSView {
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: CGFloat(width) / frame.width, y: -CGFloat(height) / frame.height)
         context.translateBy(x: -frame.minX, y: -frame.minY)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         for item in near { context.addPath(item.path) }
         context.fillPath(using: .evenOdd)  // as the live mask's even-odd cut
         return true
@@ -590,7 +590,7 @@ final class CardShadow: NSView {
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
         context.scaleBy(x: scale, y: scale)
         context.setAlpha(alpha)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         context.addPath(path)
         context.fillPath()
         return true
@@ -648,7 +648,7 @@ final class CardShadow: NSView {
                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
         context.scaleBy(x: scale, y: scale)
         context.setAlpha(alpha)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         context.addPath(path)
         context.fillPath()
         return true
@@ -862,7 +862,7 @@ final class CardShadow: NSView {
         // Points from the top left (rows from the top).
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: scale, y: -scale)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))  // color: a mask's coverage
         context.addPath(cornerRadius > 0 ? Shapes.continuous(rect, radius: cornerRadius) : CGPath(rect: rect, transform: nil))
         context.fillPath()
         return true

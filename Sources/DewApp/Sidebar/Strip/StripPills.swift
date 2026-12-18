@@ -34,7 +34,7 @@ final class StripPills: NSView {
   private var pillViews: [UUID: StripPill] = [:]
   private let pinnedRule = StripRule()
   /// The line after the pinned pages, between them and Main: it must read clearly (2026-12-07; as a hairline, 1 pt at
-  /// primary 12 %, it read as faint on the bar's glass). 2 × 18 with round ends, primary at 26 %, in the middle of its
+  /// primary 12 %, it read as faint on the bar's glass). 2 × 18 with round ends, `lineStrong`, in the middle of its
   /// 9 pt place; the accent while the stuck "Drop here to pin" is lit.
   // Design exception G7: a section's line on the bar's glass, wider and stronger than a hairline divider (decided 2026-12-07)
   static let lineSize = CGSize(width: 2, height: 18)
@@ -228,6 +228,7 @@ final class StripPills: NSView {
       ViewAnchors.tag(pinnedRule, "strip.pinnedRule")
     }
     // The row fades out at an end only where more pills lie past it (`updateFade`): none at the end of the list.
+    // color: a mask's coverage
     fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
     fade.locations = [0, 0.04, 0.96, 1]
     fade.startPoint = CGPoint(x: 0, y: 0.5)
@@ -559,7 +560,7 @@ final class StripPills: NSView {
     let moreAfter = visible.maxX < total - 1
     let moreBefore = visible.minX > 1
     let edge = min(0.2, 24 / max(1, fade.bounds.width))
-    let black = NSColor.black.cgColor, clear = NSColor.clear.cgColor
+    let black = NSColor.black.cgColor, clear = NSColor.clear.cgColor  // color: a mask's coverage
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fade.colors = [moreBefore ? clear : black, black, black, moreAfter ? clear : black]
@@ -781,7 +782,7 @@ final class StripPills: NSView {
     if let at = pinnedRuleAt {
       let line = Self.lineSize
       pinnedRule.frame = CGRect(x: at + 4.5 - line.width / 2, y: 2 + (30 - line.height) / 2, width: line.width, height: line.height)
-      let color = shown.stuckPinLit ? shown.accent : NSColor.labelColor.opacity(Self.lineOpacity)
+      let color = shown.stuckPinLit ? shown.accent : NSColor.lineStrong
       pinnedRule.color = { color }
       pinnedRule.needsDisplay = true
     }
@@ -1104,7 +1105,7 @@ final class StripDropSlot: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { false }
 
-  var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
+  var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   var lit = false { didSet { if lit != oldValue { needsLayout = true } } }
 
   override func layout() {
@@ -1146,7 +1147,7 @@ final class StripDropTile: NSView {
   private let glyph = StillLayer()
   private let label: Label?
   private var lit = false
-  private var accent: NSColor = .controlAccentColor
+  private var accent: NSColor = .accentMain
   private var radius: CGFloat = 9
 
   init(symbol: String, title: String?, identifier: String) {
@@ -1196,7 +1197,7 @@ final class StripDropTile: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let ink = accent.opacity(lit ? 1 : 0.8)
+    let ink = accent
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     outline.update(bounds, in: bounds, color: accent, lit: lit, cornerRadius: radius, appearance: appearance)

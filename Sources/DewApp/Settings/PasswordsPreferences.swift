@@ -45,7 +45,7 @@ final class PasswordsPage: NSView {
     addSubview(scroll)
     // The last 24 pt fade to clear while the page scrolls (the mask is on only then: a page that fits keeps its views
     // as they were, the lock's Touch ID glyph, macOS's own view, included).
-    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+    fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]  // color: a mask's coverage
     scroll.wantsLayer = true
     rebuildGroup()
     // Back from installing a manager's Mac app: the list gains or loses it and moves it under Dew Keychain.
@@ -276,7 +276,7 @@ final class AutofillTab: NSView {
   override func layout() {
     super.layout()
     DewType.track(label, 13, weight: isSelected ? .semibold : .regular)
-    label.textColor = isSelected ? .labelColor : .secondaryLabelColor
+    label.textColor = isSelected ? .textPrimary : .textSecondary
     key.frame = bounds
     key.accent = accent
     key.state = isSelected ? .chosen : hovering ? .hovered : .rest
@@ -416,7 +416,7 @@ final class PasswordManager: NSView {
       button.content.layer?.addSublayer(glyph)
       button.setAccessibilityLabel(label)
       toolbarTips.append(ToolTip(on: button, app: app, text: { label }))  // `.dewToolTip(help)`
-      button.hoveredColor = NSColor.labelColor.opacity(0.06)
+      button.hoveredColor = NSColor.background3Glass
       toolbar.append(button)
       let glass = SettingsEmbossFace()
       toolbarGlass.append(glass)
@@ -730,7 +730,7 @@ final class PasswordManager: NSView {
       button.radius = 5
       x -= 6
       if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
-         let g = SymbolImages.image(name, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+         let g = SymbolImages.image(name, pointSize: 13, color: .textSecondary, appearance: appearance, scale: scale) {
         g.apply(to: glyph)
         glyph.frame = CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
       }
@@ -766,7 +766,7 @@ final class PasswordManager: NSView {
       openCard.frame = CGRect(x: listRect.maxX + 10, y: 10, width: detailSize, height: max(0, card.bounds.height - 20))
     }
     // The header: 10 pt from the top, 10 pt in, title 3 semibold, a hairline under it (design rule G7).
-    header.textColor = .labelColor
+    header.textColor = .textPrimary
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     headerBack.frame = card.bounds
     LayerMotion.set(headerLine, frame: CGRect(x: headerRect.minX + 10, y: headerRect.maxY, width: max(0, headerRect.width - 20), height: 1),
@@ -777,7 +777,7 @@ final class PasswordManager: NSView {
     var y: CGFloat = 0
     let w = listRect.width
     if !empty.isHidden {
-      empty.textColor = .secondaryLabelColor
+      empty.textColor = .textSecondary
       let es = empty.sizeThatFits(NSSize(width: w - 20 + 4, height: .greatestFiniteMagnitude))
       empty.frame = CGRect(x: 10 - 2, y: y + 10, width: w - 20 + 4, height: es.height)
       y += es.height + 20 + 3
@@ -790,7 +790,7 @@ final class PasswordManager: NSView {
     // "Passkeys" (a header of the same look, with its hairline (design rule G7), not pinned) and their rows, once there
     // are any.
     if !passkeyRows.isEmpty {
-      passkeyHeader.textColor = .labelColor
+      passkeyHeader.textColor = .textPrimary
       let ps = passkeyHeader.intrinsicContentSize
       let rect = CGRect(x: 0, y: y + 10, width: w, height: ps.height + 20)
       passkeyHeaderLine.frame = CGRect(x: rect.minX + 10, y: rect.maxY, width: max(0, rect.width - 20), height: 1)
@@ -972,8 +972,8 @@ final class PasswordsLock: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     glass.frame = bounds
-    title.textColor = .labelColor
-    text.textColor = .secondaryLabelColor
+    title.textColor = .textPrimary
+    text.textColor = .textSecondary
     let hero = TouchIDGlyph.size(for: .regular)
     let ts = title.intrinsicContentSize
     let xs = text.intrinsicContentSize
@@ -986,7 +986,7 @@ final class PasswordsLock: NSView {
     var y = ((bounds.height - total) / 2).rounded()
     if usesTouchID, let glyph = shownGlyph {
       glyph.frame = CGRect(x: ((bounds.width - hero) / 2).rounded(), y: y, width: hero, height: hero)
-    } else if let g = SymbolImages.image(symbol, pointSize: 40, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    } else if let g = SymbolImages.image(symbol, pointSize: 40, color: .textSecondary, appearance: appearance, scale: scale) {
       g.apply(to: symbolLayer)
       symbolLayer.frame = CGRect(x: ((bounds.width - hero) / 2).rounded(), y: y, width: hero, height: hero)
     }
@@ -1062,7 +1062,7 @@ final class CredentialRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
+    layer?.backgroundColor = (isSelected ? accent.tint(.strong) : hovering ? accent.tint(.medium) : .clear).cgColor(in: appearance)
     let spec: IconSpec = URL(string: "https://\(credential.host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
     if let drawn = IconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
@@ -1070,8 +1070,8 @@ final class CredentialRow: NSView {
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: (bounds.height - 20) / 2)
     }
-    site.textColor = .labelColor
-    user.textColor = .secondaryLabelColor
+    site.textColor = .textPrimary
+    user.textColor = .textSecondary
     let ss = site.intrinsicContentSize
     let us = user.intrinsicContentSize
     let x: CGFloat = 10 + 20 + 10
@@ -1161,7 +1161,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   var colors: PaletteColors {
     didSet {
       guard colors != oldValue else { return }
-      if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      if let save = buttons.last { save.color = colors.accent.tint(.medium); save.hoveredColor = colors.accent.tint(.soft) }
       dewAgentRow?.accent = colors.accent
       needsLayout = true
     }
@@ -1344,7 +1344,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       if original != nil {
         buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() })
       }
-      buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in self?.cancel() })
+      buttons.append(button("Cancel", color: .textSecondary) { [weak self] in self?.cancel() })
       ViewAnchors.tag(buttons[buttons.count - 1], "passwords.detail.cancel")
     }
     buttons.append(button(editing ? "Save" : "Edit", color: colors.accent) { [weak self] in self?.save() })
@@ -1352,14 +1352,15 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     needsLayout = true
   }
 
-  /// `.simple(color)`: the color at 30 %, 20 % while hovered; 10 × 8 pt in.
+  /// `.simple(color)`: its medium tint, soft while hovered (Cancel a quiet key); 10 × 8 pt in.
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
     DewType.track(l, 13)
     b.content.addSubview(l)
-    b.color = color.opacity(0.3)
-    b.hoveredColor = color.opacity(0.2)
+    let quiet = color == .textSecondary
+    b.color = quiet ? colors.levels.background2Glass : color.tint(.medium)
+    b.hoveredColor = quiet ? colors.levels.background3Glass : color.tint(.soft)
     b.action = action
     b.setAccessibilityLabel(title)
     addSubview(b)
@@ -1524,16 +1525,16 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       icon.frame = drawn.frame.offsetBy(dx: inner.minX, dy: y + 1)
     }
     heading.stringValue = host.isEmpty ? "New credential" : "\(SavedCredential(host: host, username: username).prettyHost) (\(label.isEmpty ? username : label))"
-    heading.textColor = .labelColor
+    heading.textColor = .textPrimary
     let hs = heading.intrinsicContentSize
     heading.frame = CGRect(x: inner.minX + 30 + 10 - 2, y: y + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
     y += 32 + 7 + 10
-    // The fields, 6 pt apart: the icon (20 pt, gray at 70 %), 8 pt, the field's chrome (8 × 6 pt in, r7).
+    // The fields, 6 pt apart: the icon (20 pt, text tertiary), 8 pt, the field's chrome (8 × 6 pt in, r7).
     for f in fields {
       let th = max(16, ceil(f.text.intrinsicContentSize.height))
       let h = th + 12
       let sym = f.icon.name ?? ""
-      if let g = SymbolImages.image(sym, pointSize: 13, color: NSColor.secondaryLabelColor.opacity(0.7), appearance: appearance, scale: scale) {
+      if let g = SymbolImages.image(sym, pointSize: 13, color: .textTertiary, appearance: appearance, scale: scale) {
         g.apply(to: f.icon)
         f.icon.frame = CGRect(x: inner.minX + (20 - g.size.width) / 2, y: y + (h - g.size.height) / 2, width: g.size.width, height: g.size.height)
         iconHosts[f.key]?.frame = CGRect(x: inner.minX, y: y, width: 20, height: h)
@@ -1572,12 +1573,12 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         let now = Date()
         f.text.stringValue = OneTimeCodeSeed.spaced(seed.code(at: now))
         codeSeconds.stringValue = "\(seed.secondsLeft(at: now))s"
-        codeSeconds.textColor = .secondaryLabelColor
+        codeSeconds.textColor = .textSecondary
         let ss = codeSeconds.intrinsicContentSize
         codeSeconds.frame = CGRect(x: textEnd - ss.width + 2, y: chrome.midY - ss.height / 2, width: ss.width, height: ss.height)
         textEnd = codeSeconds.frame.minX - 4 + 2
       }
-      f.text.textColor = .labelColor
+      f.text.textColor = .textPrimary
       f.text.frame = CGRect(x: chrome.minX + 8 - 2, y: chrome.midY - th / 2, width: max(0, textEnd - chrome.minX - 8 + 4), height: th)
       y += h + 6
     }
@@ -1590,7 +1591,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
     statusLabel.isHidden = status == nil
     statusLabel.stringValue = status ?? ""
-    statusLabel.textColor = .mildDanger
+    statusLabel.textColor = .failureInk
     let ss = statusLabel.intrinsicContentSize
     statusLabel.frame = CGRect(x: inner.minX - 2, y: y, width: min(ss.width, inner.width + 4), height: ss.height)
     // The footer at the bottom: the warning (shown once Delete was pressed), 3 pt, the buttons at the end.
@@ -1602,7 +1603,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       let s = CGSize(width: ls.width - 4 + 20, height: ls.height + 16)
       bh = s.height
       b.frame = CGRect(x: bx - s.width, y: inner.maxY - s.height, width: s.width, height: s.height)
-      l.textColor = .labelColor
+      l.textColor = .textPrimary
       l.frame = CGRect(x: 8, y: 8, width: ls.width, height: ls.height)
       bx = b.frame.minX - 8
     }
@@ -1610,7 +1611,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     if editing, original != nil, let first = buttons.first {
       first.frame.origin.x = inner.minX
     }
-    warning.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+    warning.textColor = NSColor.textTertiary
     warning.alphaValue = deleteIntention ? 1 : 0
     let ws = warning.intrinsicContentSize
     warning.frame = CGRect(x: inner.minX - 2, y: inner.maxY - bh - 3 - ws.height, width: ws.width, height: ws.height)
@@ -1782,22 +1783,22 @@ final class PasswordGeneratorView: NSView {
       place(toggle, CGRect(x: 15 + inner - ss.width + room.right, y: y + (rowHeight - trackHeight) / 2 - room.vertical,
                            width: ss.width, height: ss.height))
       place(label, CGRect(x: 15 - 2, y: y + (rowHeight - lh.height) / 2, width: lh.width, height: lh.height))
-      if apply { label.textColor = .labelColor }
+      if apply { label.textColor = .textPrimary }
       y += rowHeight + 5
     }
     y += 8
     if apply {
       divider.frame = CGRect(x: 15, y: y, width: inner, height: 1)
-      divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+      divider.backgroundColor = NSColor.line.cgColor(in: appearance)
     }
     y += 1 + 5
     let os = output.intrinsicContentSize
-    if apply { output.textColor = .labelColor }
+    if apply { output.textColor = .textPrimary }
     place(output, CGRect(x: 15 - 2, y: y, width: min(os.width, inner + 4), height: os.height))
     y += os.height + 5
     var bx = 15 + inner
     var bh: CGFloat = 0
-    for (b, color) in [(save, accent), (cancel, NSColor.secondaryLabelColor)] {
+    for (b, color) in [(save, accent), (cancel, NSColor.textSecondary)] {
       guard let l = b.content.subviews.first as? NSTextField else { continue }
       let s = l.intrinsicContentSize
       let size = CGSize(width: s.width - 4 + 20, height: s.height + 16)
@@ -1805,9 +1806,10 @@ final class PasswordGeneratorView: NSView {
       place(b, CGRect(x: bx - size.width, y: y, width: size.width, height: size.height))
       if apply {
         l.frame = CGRect(x: 8, y: 8, width: s.width, height: s.height)
-        l.textColor = .labelColor
-        b.color = color.opacity(0.3)
-        b.hoveredColor = color.opacity(0.2)
+        l.textColor = .textPrimary
+        let quiet = color == .textSecondary
+        b.color = quiet ? NSColor.background2Glass : color.tint(.medium)
+        b.hoveredColor = quiet ? NSColor.background3Glass : color.tint(.soft)
       }
       bx -= size.width + 5
     }

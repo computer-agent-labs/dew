@@ -5,7 +5,7 @@ import DewCore
 /// page inside a drawer; a main page with its side page is one pill in two halves. It shows the page you're on inside
 /// it, as a closed folder does in the list. 30 tall, r10 (a page row's): lit while it holds a shown page, the hover
 /// tint hovered, both raised as the selected page row is (the emboss and a key's bottom, design rule G14; pressed, flat);
-/// at rest a page's and a folder's alike, a 1 pt primary 6 % hairline. Dragged, it's carried as the sidebar's row card
+/// at rest a page's and a folder's alike, a 1 pt `line` hairline. Dragged, it's carried as the sidebar's row card
 /// is: the frame's color under it and a soft shadow (`lifted`). While it takes what's dragged (a folder its pages go
 /// into, a page held for a folder of the two) it's lit as the column's held row is: the folder card, solid, the accent
 /// at 16 % with a 1.5 pt line of it (`StripHeldOutline`). A page that lands in a folder's pill goes into its icon, which
@@ -45,7 +45,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
   private let strike = Strikethrough()
   // A pair's second half: its rule, the side page's icon and title.
   /// A pair's tiles, as the column's paired row draws them (`PairTile`): the main page's and the side page's, each 3 pt in
-  /// from the pill and 4 pt apart at its middle, faint (primary 6 %) at rest, the half in front in its accent at 25 %
+  /// from the pill and 4 pt apart at its middle, Background 2 at rest, the half in front in its accent at 25 %
   /// (the side's accentAlt) while the pair shows; on a plain pill a faint outer pill (5 %) holds them.
   private let pairRule = StillLayer()
   private let mainTile = StillLayer()
@@ -167,7 +167,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     for label in [title, sideTitle] {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       DewType.track(label, 13)
       addSubview(label)
     }
@@ -184,7 +184,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     layer?.addSublayer(capsule)
     layer?.addSublayer(chevron)
     DewType.track(count, 11, weight: .medium, design: .monospacedDigit)
-    count.textColor = .labelColor
+    count.textColor = .textPrimary
     addSubview(count)
     layer?.addSublayer(closeGlyph)
     slotEdge.isHidden = true
@@ -489,7 +489,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
 
   /// A symbol's own width at that size and weight.
   static func symbolWidth(_ name: String, size: CGFloat, weight: NSFont.Weight, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
-    SymbolImages.image(name, pointSize: size, weight: weight, color: .labelColor, appearance: appearance, scale: scale)?.size.width ?? size
+    SymbolImages.image(name, pointSize: size, weight: weight, color: .textPrimary, appearance: appearance, scale: scale)?.size.width ?? size
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -512,12 +512,12 @@ final class StripPill: NSView, NSTextFieldDelegate {
     CATransaction.setDisableActions(true)
     layer?.masksToBounds = false
     fill.frame = bounds
-    // At rest a page's and a folder's pill alike: no fill, a 1 pt hairline (design rule G7, primary 6 %), so the even slots read as
+    // At rest a page's and a folder's pill alike: no fill, a 1 pt hairline (design rule G7, `line`), so the even slots read as
     // pills; a folder says what it is by its icon and count, never by more weight.
     // A pair: two tiles, titled when there's room; shrunk to icons, its two favicons side by side, attached (`iconPair`).
     let pairedLook = l.side != nil
     // A pair at rest: the faint outer pill holding its two tiles (the column's), not the even slot's hairline.
-    let color: NSColor = selected ? l.selectedTint : hovering ? l.hoverTint : pairedLook ? NSColor.labelColor.opacity(0.05) : .clear
+    let color: NSColor = selected ? l.selectedTint : hovering ? l.hoverTint : pairedLook ? app.palette.levels.background2Glass : .clear
     fill.backgroundColor = color.cgColor(in: appearance)
     let raised = (selected || hovering) && !pressed && !l.dropIn && !l.foldTarget && !l.slotIn
     let dark = ColorMath.isDark(appearance)
@@ -528,13 +528,13 @@ final class StripPill: NSView, NSTextFieldDelegate {
       edge.frame = bounds
       let r = Metrics.tabRowCornerRadius - 0.5
       edge.path = CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: r, cornerHeight: r, transform: nil)
-      edge.strokeColor = NSColor.labelColor.opacity(0.06).cgColor(in: appearance)
+      edge.strokeColor = NSColor.line.cgColor(in: appearance)
     }
-    // Carried: on the frame's color, the row card's shadow (labelColor 20 %, blur 3, no offset).
+    // Carried: on the frame's color, the row card's shadow (textPrimary 20 %, blur 3, no offset).
     layer?.backgroundColor = lifted ? app.palette.background.cgColor(in: appearance) : nil
     layer?.cornerRadius = lifted ? Metrics.tabRowCornerRadius : 0
     layer?.cornerCurve = .continuous
-    layer?.shadowColor = lifted ? NSColor.labelColor.cgColor(in: appearance) : nil
+    layer?.shadowColor = lifted ? NSColor.textPrimary.cgColor(in: appearance) : nil
     layer?.shadowOpacity = lifted ? 0.2 : 0
     layer?.shadowRadius = 3
     layer?.shadowOffset = .zero
@@ -601,10 +601,10 @@ final class StripPill: NSView, NSTextFieldDelegate {
       let rect = CGRect(x: trailing - width, y: ((bounds.height - 18) / 2).rounded(), width: width, height: 18)
       capsule.frame = rect
       capsule.cornerRadius = Metrics.tabActionCornerRadius
-      capsule.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+      capsule.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       chevron.isHidden = compact
       if !compact {
-        Self.showSymbol(l.chevron, size: 8, weight: .bold, color: .labelColor,
+        Self.showSymbol(l.chevron, size: 8, weight: .bold, color: .textPrimary,
                         in: CGRect(x: rect.minX + 5, y: rect.minY, width: chevronWidth, height: rect.height), layer: chevron,
                         appearance: appearance, scale: scale)
       }
@@ -617,7 +617,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     if showsClose {
       let w = Self.symbolWidth("xmark", size: 9, weight: .bold, appearance: appearance, scale: scale)
       let rect = CGRect(x: trailing - w, y: 0, width: w, height: bounds.height)
-      Self.showSymbol("xmark", size: 9, weight: .bold, color: .secondaryLabelColor, in: rect, layer: closeGlyph,
+      Self.showSymbol("xmark", size: 9, weight: .bold, color: .textSecondary, in: rect, layer: closeGlyph,
                       appearance: appearance, scale: scale)
       closeButton.frame = rect
       trailing = rect.minX - 4
@@ -627,12 +627,12 @@ final class StripPill: NSView, NSTextFieldDelegate {
     favicon.peekBadgeAtBottom = !pin.isHidden && iconOnly
     if !pin.isHidden, iconOnly {
       // The pinned icon pill's mark: a 7 pt pin tucked into its top-right corner, clear of the 15 pt favicon's middle.
-      Self.showSymbol("dew.pin.fill", size: 7, weight: .semibold, color: .secondaryLabelColor,
+      Self.showSymbol("dew.pin.fill", size: 7, weight: .semibold, color: .textSecondary,
                       in: CGRect(x: bounds.width - 12, y: 2, width: 10, height: 10), layer: pin, appearance: appearance, scale: scale)
     } else if !pin.isHidden {
       let w = Self.symbolWidth("dew.pin.fill", size: 9, weight: .regular, appearance: appearance, scale: scale)
       let rect = CGRect(x: trailing - w, y: 0, width: w, height: bounds.height)
-      Self.showSymbol("dew.pin.fill", size: 9, weight: .regular, color: .secondaryLabelColor, in: rect, layer: pin,
+      Self.showSymbol("dew.pin.fill", size: 9, weight: .regular, color: .textSecondary, in: rect, layer: pin,
                       appearance: appearance, scale: scale)
       trailing = rect.minX - 6
     }
@@ -659,10 +659,10 @@ final class StripPill: NSView, NSTextFieldDelegate {
       let y = ((bounds.height - side) / 2).rounded()
       mainTile.frame = CGRect(x: pairStart, y: y, width: side, height: side)
       sideTile.frame = CGRect(x: pairStart + side + 1, y: y, width: side, height: side)
-      let faint = NSColor.labelColor.opacity(0.06)
+      let faint = app.palette.levels.background2Glass
       for (tile, lit, tint) in [(mainTile, selected && !l.sideLit, l.accent), (sideTile, selected && l.sideLit, l.accentAlt)] {
         tile.cornerRadius = 6
-        tile.backgroundColor = (lit ? tint.opacity(0.25) : faint).cgColor(in: appearance)
+        tile.backgroundColor = (lit ? tint.tint(.medium) : faint).cgColor(in: appearance)
       }
       CATransaction.commit()
       sideFavicon.tab = l.side
@@ -677,12 +677,12 @@ final class StripPill: NSView, NSTextFieldDelegate {
       mainTile.frame = CGRect(x: inset, y: inset, width: max(0, mid - gap / 2 - inset), height: tileHeight)
       sideTile.frame = CGRect(x: mid + gap / 2, y: inset, width: max(0, bounds.width - inset - mid - gap / 2), height: tileHeight)
       let tileRadius = Metrics.tabRowCornerRadius - inset
-      let faint = NSColor.labelColor.opacity(0.06)
+      let faint = app.palette.levels.background2Glass
       let mainLit = selected && !l.sideLit
       let sideLit = selected && l.sideLit
       for (tile, lit, tint) in [(mainTile, mainLit, l.accent), (sideTile, sideLit, l.accentAlt)] {
         tile.cornerRadius = tileRadius
-        tile.backgroundColor = (lit ? tint.opacity(0.25) : faint).cgColor(in: appearance)
+        tile.backgroundColor = (lit ? tint.tint(.medium) : faint).cgColor(in: appearance)
       }
       CATransaction.commit()
       let sideIcon = CGRect(x: mid + gap / 2 + 6, y: iconRect.minY, width: 15, height: 15)
@@ -701,7 +701,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
       renameField?.frame = CGRect(x: x - 2, y: ((bounds.height - 16) / 2).rounded(), width: max(0, titleEnd - x) + 4, height: 16)
     }
     // As the page row draws it: across the title's own text (not past it), secondary, the title at half.
-    strike.update(l.struck && !iconOnly && !lifted && !l.renaming, over: title, color: .secondaryLabelColor, appearance: appearance,
+    strike.update(l.struck && !iconOnly && !lifted && !l.renaming, over: title, color: .textSecondary, appearance: appearance,
                   textWidth: min(title.frame.width, ceil(title.intrinsicContentSize.width)))
     mainButton.frame = CGRect(x: 0, y: 0, width: paired ? (bounds.width / 2).rounded() : iconPair ? sideTile.frame.minX
                                 : showsCount ? countButton.frame.minX : bounds.width, height: bounds.height)

@@ -62,7 +62,7 @@ final class PasskeyRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
+    layer?.backgroundColor = (isSelected ? accent.tint(.strong) : hovering ? accent.tint(.medium) : .clear).cgColor(in: appearance)
     let spec: IconSpec = URL(string: "https://\(passkey.rpID)").map { .favicon(page: $0, fallback: "person.badge.key.fill") }
       ?? .symbol("person.badge.key.fill")
     if let drawn = IconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: imageCache, offline: false,
@@ -72,13 +72,13 @@ final class PasskeyRow: NSView {
       icon.frame = drawn.frame.offsetBy(dx: 10, dy: (bounds.height - 20) / 2)
     }
     var end = bounds.width - 10
-    if let g = SymbolImages.image("person.badge.key.fill", pointSize: 10, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+    if let g = SymbolImages.image("person.badge.key.fill", pointSize: 10, color: .textSecondary, appearance: appearance, scale: scale) {
       g.apply(to: badge)
       badge.frame = CGRect(x: end - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       end = badge.frame.minX - 8
     }
-    site.textColor = .labelColor
-    user.textColor = .secondaryLabelColor
+    site.textColor = .textPrimary
+    user.textColor = .textSecondary
     let ss = site.intrinsicContentSize
     let us = user.intrinsicContentSize
     let x: CGFloat = 10 + 20 + 10
@@ -117,7 +117,7 @@ final class PasskeyRow: NSView {
 }
 
 /// A passkey's card (`PasskeyDetailView`): its site's icon (30 pt) and "site (account)" (headline); Username, Name (when
-/// it differs), Created and Kept, each a row (5 × 8 pt in, r7, the background a step lighter at 70 %); the note; Delete
+/// it differs), Created and Kept, each a row (5 × 8 pt in, r7, on Background 2); the note; Delete
 /// Passkey (→ "Delete permanently", the warning above it, and Cancel). 20 pt in, the panel's outline and shadow.
 @MainActor
 final class PasskeyDetail: NSView {
@@ -146,7 +146,7 @@ final class PasskeyDetail: NSView {
     layer?.cornerRadius = 10
     layer?.cornerCurve = .continuous
     layer?.borderWidth = 1
-    layer?.shadowOpacity = 1
+    layer?.shadowOpacity = 0.15
     layer?.shadowRadius = 10
     layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -197,7 +197,7 @@ final class PasskeyDetail: NSView {
     for b in buttons { b.removeFromSuperview() }
     buttons = [button(deleteIntention ? "Delete permanently" : "Delete Passkey", color: .mildDanger) { [weak self] in self?.delete() }]
     if deleteIntention {
-      buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in
+      buttons.append(button("Cancel", color: .textSecondary) { [weak self] in
         self?.deleteIntention = false
         self?.rebuildButtons()
       })
@@ -205,14 +205,15 @@ final class PasskeyDetail: NSView {
     needsLayout = true
   }
 
-  /// `.simple(color)`: the color at 30 %, 20 % while hovered; 10 × 8 pt in.
+  /// `.simple(color)`: its medium tint, soft while hovered (Cancel a quiet key); 10 × 8 pt in.
   private func button(_ title: String, color: NSColor, action: @escaping () -> Void) -> StandardButton {
     let b = StandardButton()
     let l = Label(labelWithString: title)
     DewType.track(l, 13)
     b.content.addSubview(l)
-    b.color = color.opacity(0.3)
-    b.hoveredColor = color.opacity(0.2)
+    let quiet = color == .textSecondary
+    b.color = quiet ? colors.levels.background2Glass : color.tint(.medium)
+    b.hoveredColor = quiet ? colors.levels.background3Glass : color.tint(.soft)
     b.action = action
     b.setAccessibilityLabel(title)
     addSubview(b)
@@ -233,8 +234,8 @@ final class PasskeyDetail: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     layer?.backgroundColor = colors.background.cgColor(in: appearance)
-    layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-    layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
+    layer?.borderColor = NSColor.line.cgColor(in: appearance)
+    layer?.shadowColor = NSColor.shadowBlack.cgColor
     let inner = bounds.insetBy(dx: 20, dy: 20)
     var y = inner.minY
     let spec: IconSpec = URL(string: "https://\(passkey.rpID)").map { .favicon(page: $0, fallback: "person.badge.key.fill") }
@@ -245,7 +246,7 @@ final class PasskeyDetail: NSView {
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: inner.minX, dy: y + 1)
     }
-    heading.textColor = .labelColor
+    heading.textColor = .textPrimary
     let hs = heading.intrinsicContentSize
     heading.frame = CGRect(x: inner.minX + 30 + 10 - 2, y: y + (32 - hs.height) / 2, width: min(hs.width, inner.width - 40 + 4), height: hs.height)
     y += 32 + 7 + 10
@@ -255,21 +256,21 @@ final class PasskeyDetail: NSView {
       let h = th + 10
       let chrome = CGRect(x: inner.minX, y: y, width: inner.width, height: h)
       row.chrome.frame = chrome
-      row.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
-      if let g = SymbolImages.image(row.symbol, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      row.chrome.backgroundColor = colors.levels.background2Glass.cgColor(in: appearance)
+      if let g = SymbolImages.image(row.symbol, pointSize: 13, color: .textSecondary, appearance: appearance, scale: scale) {
         g.apply(to: row.glyph)
         row.glyph.frame = CGRect(x: chrome.minX + 8 + (18 - g.size.width) / 2, y: chrome.midY - g.size.height / 2,
                                  width: g.size.width, height: g.size.height)
       }
-      row.title.textColor = .secondaryLabelColor
+      row.title.textColor = .textSecondary
       let ts = row.title.intrinsicContentSize
       row.title.frame = CGRect(x: chrome.minX + 8 + 18 + 8 - 2, y: chrome.midY - ts.height / 2, width: 80, height: ts.height)
-      row.value.textColor = .labelColor
+      row.value.textColor = .textPrimary
       let vx = chrome.minX + 8 + 18 + 8 + 80 + 8
       row.value.frame = CGRect(x: vx - 2, y: chrome.midY - th / 2, width: max(0, chrome.maxX - 8 - vx + 4), height: th)
       y += h + 6
     }
-    note.textColor = .secondaryLabelColor
+    note.textColor = .textSecondary
     let ns = note.sizeThatFits(NSSize(width: inner.width + 4, height: .greatestFiniteMagnitude))
     note.frame = CGRect(x: inner.minX - 2, y: y + 4, width: inner.width + 4, height: ns.height)
     // The footer: Delete Passkey at the start, Cancel at the end; the warning 3 pt above them.
@@ -281,10 +282,10 @@ final class PasskeyDetail: NSView {
       bh = s.height
       let x = index == 0 ? inner.minX : inner.maxX - s.width
       b.frame = CGRect(x: x, y: inner.maxY - s.height, width: s.width, height: s.height)
-      l.textColor = .labelColor
+      l.textColor = .textPrimary
       l.frame = CGRect(x: 8, y: 8, width: ls.width, height: ls.height)
     }
-    warning.textColor = NSColor.secondaryLabelColor.opacity(0.7)
+    warning.textColor = NSColor.textTertiary
     warning.alphaValue = deleteIntention ? 1 : 0
     let ws = warning.sizeThatFits(NSSize(width: inner.width + 4, height: .greatestFiniteMagnitude))
     warning.frame = CGRect(x: inner.minX - 2, y: inner.maxY - bh - 3 - ws.height, width: inner.width + 4, height: ws.height)

@@ -32,8 +32,8 @@ extension AgentErrorCard.Readout {
     defer { NSGraphicsContext.current = previous }
 
     let background = colors.background
-    let primary = NSColor.labelColor
-    let secondary = NSColor.secondaryLabelColor
+    let primary = NSColor.textPrimary
+    let secondary = NSColor.textSecondary
     background.setFill()
     CGRect(origin: .zero, size: size).fill()
 
@@ -55,6 +55,7 @@ extension AgentErrorCard.Readout {
     // padding.
     let shown = waysOut.filter { $0.command != "dew wait" && $0.onCard }
     let labels = shown.enumerated().map { pair in
+      // color: words on the accent
       attributed(pair.element.button, .systemFont(ofSize: 12, weight: .medium), pair.offset == 0 ? .white : secondary)
     }
     let buttonPadding: CGFloat = 8
@@ -93,7 +94,7 @@ extension AgentErrorCard.Readout {
       let labelSize = label.size()
       let frame = CGRect(x: (size.width - buttonWidth) / 2, y: top - buttonHeight, width: buttonWidth, height: buttonHeight)
       // Its own button in the accent; the others quiet, on a shade of the background (`.cancelOn(background)`).
-      (index == 0 ? colors.accent : background.blended(withFraction: 0.06, of: .labelColor) ?? background).setFill()
+      (index == 0 ? colors.accent : ThemeLevels(base: background).background2).setFill()
       NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6).fill()
       label.draw(at: CGPoint(x: frame.midX - labelSize.width / 2, y: frame.midY - labelSize.height / 2))
       top -= buttonHeight + 10

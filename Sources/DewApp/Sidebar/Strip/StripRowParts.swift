@@ -84,7 +84,7 @@ final class StripSubpageDots: NSView {
     dots.frame = bounds
     dots.path = SubpageDots.path(at: SubpageDots.origin(slotStart: 0, rowHeight: bounds.height, scale: scale), active: look.active)
     dots.fillColor = SubpageDots.color(active: look.active, accent: look.accent).cgColor(in: effectiveAppearance)
-    dots.opacity = Float(SubpageDots.opacity(active: look.active, hovered: look.hovered))
+    dots.opacity = Float(SubpageDots.opacity(active: look.active, hovered: look.hovered))   // color: a layer's opacity, not a color
   }
 }
 

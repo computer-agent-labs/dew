@@ -10,7 +10,7 @@ import QuartzCore
 
 /// `.syncBrowserView` (SyncBrowserViews.swift's `SyncBrowserModalView`): the import flow (`MigrateBrowserView`) 28 pt
 /// in at the sides, 20 from the top and 18 from the bottom, on the panel's glass (r18, its rim 1 pt in) with the setup's
-/// neutral frost over it unless `-setupGlass tinted`, the panel's 1 pt primary 5 % outline and its resting shadow. 432 pt
+/// neutral frost over it unless `-setupGlass tinted`, the panel's 1 pt `line` outline and its resting shadow. 432 pt
 /// wide (`ModalLayout`), 568 pt high on every step (the sheet never grows or shrinks; tall lists scroll inside), less in
 /// a short window, where it stops 24 pt above the window's bottom (at least 240). Closing it tells the importer
 /// (`importViewDidClose`).
@@ -44,7 +44,7 @@ final class SyncBrowserModalView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     // `panelOverlay`'s resting shadow: gray 3 % (r3, 1 pt down).
-    layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor
+    layer?.shadowColor = NSColor(white: 0.1, alpha: 1).cgColor // color: a shadow's black
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
     layer?.shadowOffset = Shadow.offset(down: 1, for: layer)
@@ -97,10 +97,10 @@ final class SyncBrowserModalView: NSView {
     let panel = bounds
     glass.frame = panel
     frost?.frame = panel
-    // `.smoothCornerRadius(18, insetBy: 1)` with the outline `RoundedRectangle(18).inset(by: 0.5).stroke(primary 5 %)`.
+    // `.smoothCornerRadius(18, insetBy: 1)` with the outline `RoundedRectangle(18).inset(by: 0.5).stroke(line)`.
     outline.frame = bounds
     outline.path = Shapes.continuous(panel.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     layer?.shadowPath = Shapes.continuous(panel, radius: Self.cornerRadius)
     content.frame = CGRect(x: 28, y: 20, width: max(0, panel.width - 56), height: max(0, panel.height - 38))
   }
@@ -665,7 +665,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
 
 /// The browser on steps 2–4 (`browserPill`): its icon (18 pt), 6 pt, its name (12 pt semibold), and "· 2 of 3 profiles"
 /// (11.5 pt, even digits, gray) when it has several; 5 pt in on the left, 9 on the right, 26 pt high, on a capsule of
-/// primary at 5.5 % with a 0.5 pt primary 8 % line.
+/// Background 2 see-through with a 0.5 pt `line`.
 @MainActor
 final class ImportBrowserPill: SetupDecor {
   struct State: Equatable {
@@ -689,7 +689,7 @@ final class ImportBrowserPill: SetupDecor {
     icon = SetupAppIcon(image: state.image, size: 18, fallback: state.browser.iconFallback)
     name = SetupText.line(state.browser.displayName, size: 12, weight: .semibold)
     note = state.note.map {
-      SetupText.line("· \($0)", size: 11.5, design: .monospacedDigit, color: .secondaryLabelColor)
+      SetupText.line("· \($0)", size: 11.5, design: .monospacedDigit, color: .textSecondary)
     }
     super.init(frame: .zero)
     line.fillColor = nil
@@ -715,13 +715,13 @@ final class ImportBrowserPill: SetupDecor {
     let h = bounds.height
     capsule.frame = bounds
     capsule.path = CGPath(roundedRect: bounds, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
-    capsule.fillColor = NSColor.labelColor.opacity(0.055).cgColor(in: appearance)
+    capsule.fillColor = NSColor.background2Glass.cgColor(in: appearance)
     line.frame = bounds
     let inner = bounds.insetBy(dx: 0.25, dy: 0.25)
     line.path = CGPath(roundedRect: inner, cornerWidth: inner.height / 2, cornerHeight: inner.height / 2, transform: nil)
-    line.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    line.strokeColor = NSColor.line.cgColor(in: appearance)
     icon.frame = CGRect(x: 5, y: (h - 18) / 2, width: 18, height: 18)
-    name.textColor = .labelColor
+    name.textColor = .textPrimary
     var x: CGFloat = 5 + 18 + 6
     let room = max(0, bounds.width - 9 - x)
     let ns = SetupText.size(name)
@@ -729,7 +729,7 @@ final class ImportBrowserPill: SetupDecor {
     SetupText.place(name, x: x, y: (h - ns.height) / 2, width: nw)
     x += nw
     if let note {
-      note.textColor = .secondaryLabelColor
+      note.textColor = .textSecondary
       let s = SetupText.size(note)
       SetupText.place(note, x: x + 6, y: (h - s.height) / 2, width: min(s.width, max(0, bounds.width - 9 - x - 6)))
     }
@@ -1007,7 +1007,7 @@ final class ImportChooserPart: SetupBox {
     let images = rest.prefix(3).map(\.image)
     let caption = Self.moreCaption(names)
     let content = SetupChoiceRow(title: "More browsers", detail: caption, leading: SetupIconCluster(images: images),
-                                     trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .secondaryLabelColor, frameWidth: 18))
+                                     trailing: SetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary, frameWidth: 18))
     let button = SetupHostButton(press: .signIn, child: content) { [weak self] in self?.send(.moreBrowsers) }
     button.setAccessibilityLabel("More browsers, \(caption)")
     ViewAnchors.tag(button, "import.moreBrowsers")
@@ -1037,7 +1037,7 @@ final class ImportEmpty: SetupBox {
   private let well = SetupListWell()
   private let title = SetupText.line("No supported browsers found", size: 13.5, weight: .semibold)
   private let detail = SetupText.wrapping("Install a supported browser on this Mac to bring over your tabs, bookmarks, passwords, and history.",
-                                              size: 12, color: .secondaryLabelColor, lineSpacing: 2)
+                                              size: 12, color: .textSecondary, lineSpacing: 2)
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1057,7 +1057,7 @@ final class ImportEmpty: SetupBox {
   override func layout() {
     super.layout()
     well.frame = bounds
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let w = max(0, bounds.width - 28)
     let ts = SetupText.size(title)
     SetupText.place(title, x: 14, y: 14, width: min(w, ts.width))
@@ -1134,12 +1134,12 @@ final class ImportProfilesPart: SetupBox {
 }
 
 /// One profile (`profileRow`): its person symbol (16 pt, gray, 20 wide), 10 pt, its name (13.5 pt medium, one line, cut in
-/// the middle), then the 15 pt tick; 12 pt in on the left, 16 on the right, 42 pt high, a hairline under it (primary at 6
-/// %, 42 pt in) unless it's the last; at 55 % while it's off. A `.dewPlain` button.
+/// the middle), then the 15 pt tick; 12 pt in on the left, 16 on the right, 42 pt high, a hairline under it (`line`,
+/// 42 pt in) unless it's the last; at 55 % while it's off. A `.dewPlain` button.
 @MainActor
 final class ImportProfileRow: SetupButton {
   private let line = SetupBox()
-  private let symbol = SetupSymbol("person.crop.circle", pointSize: 16, weight: .regular, color: .secondaryLabelColor, frameWidth: 20)
+  private let symbol = SetupSymbol("person.crop.circle", pointSize: 16, weight: .regular, color: .textSecondary, frameWidth: 20)
   private let nameLabel: NSTextField
   private let checkbox: SetupCheckbox
   private let divider = SetupLayers.quiet(StillLayer())
@@ -1177,7 +1177,7 @@ final class ImportProfileRow: SetupButton {
   override func layout() {
     super.layout()
     line.frame = bounds
-    nameLabel.textColor = .labelColor
+    nameLabel.textColor = .textPrimary
     let h = bounds.height
     let ss = symbol.intrinsicContentSize
     symbol.frame = CGRect(x: 12, y: (h - ss.height) / 2, width: 20, height: ss.height)
@@ -1189,11 +1189,11 @@ final class ImportProfileRow: SetupButton {
     SetupText.place(nameLabel, x: x, y: (h - ns.height) / 2, width: min(ns.width, max(0, boxX - 10 - 8 - 10 - x)))
     divider.isHidden = last
     divider.frame = CGRect(x: 42, y: h - 0.5, width: max(0, bounds.width - 42), height: 0.5)
-    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
   }
 }
 
-/// The sheet's own scroll bar (`modalScrollIndicator`), over a list that overflows: a 4 pt capsule (primary at 22 %), 4 pt
+/// The sheet's own scroll bar (`modalScrollIndicator`), over a list that overflows: a 4 pt capsule (`lineStrong`), 4 pt
 /// in from the right, on a track 6 pt short of each end, as long as the share shown (at least 20 % and 24 pt), as far down
 /// as the list is scrolled. Never hit.
 @MainActor
@@ -1221,7 +1221,7 @@ final class ImportScrollIndicator: SetupDecor {
     let progress = min(1, max(0, offset / max(1, content - visible)))
     thumb.frame = CGRect(x: bounds.width - 4 - 4, y: (bounds.height - track) / 2 + progress * (track - length), width: 4, height: length)
     thumb.cornerRadius = 2
-    thumb.backgroundColor = NSColor.labelColor.opacity(0.22).cgColor(in: effectiveAppearance)
+    thumb.backgroundColor = NSColor.lineStrong.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1432,7 +1432,7 @@ final class ImportItems: SetupBox {
 /// name (13 pt semibold) with Dew's word after an arrow (9 pt bold, tertiary; 13 pt gray), or, done, Dew's word alone;
 /// then its count (12 pt, even digits, gray) and 10 pt on the tick (15 pt, 2 pt in), the spinner on the kind being read
 /// or a green check on one read; done, what happened instead. 12 pt in on the left, 16 on the right, 34 pt high, a
-/// hairline under it (primary at 6 %, 42 pt in) unless it's the last; at 52 % unless it's on (done: unless it landed). A
+/// hairline under it (`line`, 42 pt in) unless it's the last; at 52 % unless it's on (done: unless it landed). A
 /// `.dewPlain` button that takes clicks only while the kinds can be picked. A new state changes its parts in place: a
 /// spinner still on this kind keeps turning, a tick flips. VoiceOver hears its name, Dew's word and what's on the right
 /// (its count, or done, what happened: `.accessibilityElement(children: .combine)`), then On or Off.
@@ -1442,9 +1442,9 @@ final class ImportItemRow: SetupButton {
   private let line = SetupBox()
   private var leading: NSView
   private let titleLabel: NSTextField
-  private let arrow = SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .tertiaryLabelColor)
-  private let landsLabel = SetupText.line("", size: 13, color: .secondaryLabelColor)
-  private let trailingLabel = SetupText.line("", size: 12, color: .secondaryLabelColor)
+  private let arrow = SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .textTertiary)
+  private let landsLabel = SetupText.line("", size: 13, color: .textSecondary)
+  private let trailingLabel = SetupText.line("", size: 12, color: .textSecondary)
   private var control: NSView?
   private let divider = SetupLayers.quiet(StillLayer())
   /// The last row has no hairline under it.
@@ -1468,13 +1468,13 @@ final class ImportItemRow: SetupButton {
 
   private static func leading(_ state: ImportBody.Item) -> NSView {
     state.badge ? SetupRowBadge(symbol: state.symbol, done: true)
-      : SetupSymbol(state.symbol, pointSize: 14, weight: .medium, color: .secondaryLabelColor, frameWidth: 20)
+      : SetupSymbol(state.symbol, pointSize: 14, weight: .medium, color: .textSecondary, frameWidth: 20)
   }
 
   private static func control(_ control: ImportBody.Control?) -> NSView? {
     switch control {
     case .check?:
-      return SetupSymbol("checkmark.circle.fill", pointSize: 15, color: .systemGreen)
+      return SetupSymbol("checkmark.circle.fill", pointSize: 15, color: .successMark)
     case .spinner?:
       let indicator = NSProgressIndicator()
       indicator.style = .spinning
@@ -1534,7 +1534,7 @@ final class ImportItemRow: SetupButton {
   override func layout() {
     super.layout()
     line.frame = bounds
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     let h = bounds.height
     if leading is SetupRowBadge {
       leading.frame = CGRect(x: 12 + 1, y: (h - 18) / 2, width: 18, height: 18)
@@ -1588,7 +1588,7 @@ final class ImportItemRow: SetupButton {
     }
     divider.isHidden = last
     divider.frame = CGRect(x: 42, y: h - 0.5, width: max(0, bounds.width - 42), height: 0.5)
-    divider.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+    divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -1598,7 +1598,7 @@ final class ImportItemRow: SetupButton {
 @MainActor
 final class ImportFoldersRow: SetupButton {
   private let well = SetupListWell()
-  private let symbol = SetupSymbol("folder", pointSize: 14, weight: .medium, color: .secondaryLabelColor, frameWidth: 20)
+  private let symbol = SetupSymbol("folder", pointSize: 14, weight: .medium, color: .textSecondary, frameWidth: 20)
   private let label: NSTextField
   private let review = SetupText.line("Review", size: 12, weight: .semibold, color: SetupColors.accent)
   private let chevron = SetupSymbol("chevron.right", pointSize: 10, weight: .bold, color: SetupColors.accent)
@@ -1619,7 +1619,7 @@ final class ImportFoldersRow: SetupButton {
   override func layout() {
     super.layout()
     well.frame = bounds
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     review.textColor = SetupColors.accent
     let h = bounds.height
     let ss = symbol.intrinsicContentSize
@@ -1640,7 +1640,7 @@ final class ImportFoldersRow: SetupButton {
 final class ImportDragTile: SetupBox {
   private let well = SetupListWell()
   private let icon = ImportIconDrag()
-  private let label = SetupText.wrapping("Not in the list? Drag this icon into it.", size: 11.5, color: .secondaryLabelColor)
+  private let label = SetupText.wrapping("Not in the list? Drag this icon into it.", size: 11.5, color: .textSecondary)
   private var tip: ToolTip?
 
   override init(frame: NSRect) {
@@ -1797,8 +1797,8 @@ final class ImportFolderGuide {
 
 /// The strip's look (ImportFolderGuide.swift's `ImportFolderGuideView`, in AppKit; `PermissionGuideView`'s card): one line
 /// (13.5 pt, primary), the folder's step, and the accent arrow at Authorize on the right (`HStack(spacing: 9)`, at least
-/// 6 pt between the line and what follows), 14 pt in at the sides and 12 above and below, on the window background (r16,
-/// a primary 12 % edge inside it). `width` nil: as wide as the line on one line.
+/// 6 pt between the line and what follows), 14 pt in at the sides and 12 above and below, on the theme's background (r16,
+/// a `line` edge inside it). `width` nil: as wide as the line on one line.
 @MainActor
 final class ImportFolderGuideView: NSView {
   private let line: String
@@ -1816,7 +1816,7 @@ final class ImportFolderGuideView: NSView {
     self.line = line
     self.step = step
     self.palette = palette
-    label = PermissionGuideContent.wrapping(PermissionGuideContent.markdown(line, size: 13.5, color: .labelColor))
+    label = PermissionGuideContent.wrapping(PermissionGuideContent.markdown(line, size: 13.5, color: .textPrimary))
     dots = step.map { StepDots(index: $0.index, count: $0.count, accent: palette?.accent ?? .accentMain) }
     super.init(frame: .zero)
     wantsLayer = true
@@ -1872,10 +1872,10 @@ final class ImportFolderGuideView: NSView {
     super.layout()
     let appearance = effectiveAppearance
     Shapes.fill(fill, bounds, radius: 16)
-    fill.backgroundColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    fill.backgroundColor = (palette?.levels.background1 ?? .background1).cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     let tw = textWidth(width)
     let th = PermissionGuideContent.height(label, width: tw)
     let mid = bounds.height / 2

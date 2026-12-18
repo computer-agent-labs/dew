@@ -19,8 +19,9 @@ final class EmbossedCard: NSView {
   var embossed = true { didSet { if embossed != oldValue { needsLayout = true } } }
   /// Ask Dew's key in the sidebar's row (`EmbossedCardBackground.raisedKey`): the key's foot (`KeyEdge`, in dark too)
   /// along the face's bottom and the page rows' light, with no side under the face and no shadow, so it sits with the
-  /// flat sidebar toggle and Lazy Search beside it (design rule X13).
-  var raisedKey = false { didSet { if raisedKey != oldValue { needsLayout = true } } }
+  /// flat sidebar toggle and Lazy Search beside it (design rule X13). Its face is the favorites' (white over the panel's
+  /// glass), never a glass of its own.
+  var raisedKey = false { didSet { if raisedKey != oldValue { sync(shown); needsLayout = true } } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = StillShapeLayer()
   var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
@@ -207,7 +208,10 @@ final class EmbossedCard: NSView {
   private func sync(_ new: Shown) {
     shown = new
     let frosted = frostedLook
-    if new.glassFrame || liveGlass, !(frosted && onCard) {
+    // Ask Dew's key has no glass of its own: a second glass over the sidebar's took the theme's color twice and lost the
+    // panel's own (the desktop through it), so on a Magic or Personal theme the key stood out in another color. It's
+    // the favorites' face instead: white over the panel's glass, a step lighter in the panel's own color.
+    if new.glassFrame || liveGlass, !(frosted && onCard), !raisedKey {
       let view: GlassView
       if let made = glass {
         view = made
@@ -314,13 +318,16 @@ final class EmbossedCard: NSView {
       fill.frame = view.bounds
       // The opacity in the color; white over the frosted picture.
       if frosted {
+        // color: the frosted card's white recipe
         fill.layer?.backgroundColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
         if onPanel {
           let face = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
+          // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
           fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
         } else {
           let fillOpacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
+          // color: the frame glass's fill (glassFillOpacity)
           fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
         }
       }
@@ -330,12 +337,15 @@ final class EmbossedCard: NSView {
       chip.isHidden = false
       chip.frame = bounds
       chip.path = path
-      let white = frosted ? EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp) : (dark ? 0.06 : 0.42)
       if onPanel, !frosted {
         let face = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
+        // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
         chip.fillColor = face.color.opacity(face.opacity).cgColor(in: appearance)
+      } else if frosted {
+        // color: the frosted card's white recipe
+        chip.fillColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
-        chip.fillColor = NSColor.white.withAlphaComponent(white).cgColor
+        chip.fillColor = NSColor.raisedWhite.cgColor(in: appearance)
       }
     }
     wash.isHidden = washColor == nil
@@ -347,7 +357,15 @@ final class EmbossedCard: NSView {
     // X13).
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2,
                    darkFoot: true, withSide: false)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle, withShadow: !raisedKey)
+    // The theme's light on the face it lies on: the white chip, or the theme's color at the glass's opacity.
+    let face: RGBA? = frosted || pageGlass != nil || onPanel ? nil
+      : glass == nil ? NSColor.raisedWhite.rgba(for: appearance)
+      : { let c = look.background.rgba(for: appearance)
+          let opacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
+          // color: the theme's background at its glass's opacity
+          return RGBA(r: c.r, g: c.g, b: c.b, a: opacity) }()
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle,
+                  rim: face.map { app.palette.levels.rim(dark: dark, on: $0) }, withShadow: !raisedKey)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -564,7 +582,7 @@ final class UpdateReadyCard: NSView {
     }
     DewType.track(label, chosen.size)
     // Couldn't download or check: the failure color (design rule K27).
-    label.textColor = retries ? .alert : NSColor.labelColor.opacity(0.8)
+    label.textColor = retries ? app.palette.levels.ink(.error) : .textSecondary
     let ls = label.intrinsicContentSize
     icon.frame = CGRect(x: chosen.inset, y: UpdateReadyIcon.sketchTop(inRowOf: bounds.height, scale: window?.backingScaleFactor ?? 2),
                         width: UpdateReadyIcon.size.width, height: UpdateReadyIcon.size.height)
@@ -629,7 +647,7 @@ final class UpdateReadyCard: NSView {
 
     override func layout() {
       super.layout()
-      if let image = SymbolImages.image("checkmark", pointSize: 12, weight: .bold, color: .secondaryLabelColor,
+      if let image = SymbolImages.image("checkmark", pointSize: 12, weight: .bold, color: .textSecondary,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: mark)
         mark.bounds = CGRect(origin: .zero, size: image.size)
@@ -657,7 +675,7 @@ final class UpdateReadyCard: NSView {
     static let period: CFTimeInterval = 1.6
     private let ring = StillShapeLayer()
     /// The accent, set by the card from its observation.
-    var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
+    var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
 
     var waiting = false {
       didSet {
@@ -784,13 +802,11 @@ final class UpdateReadyCard: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let dark = ColorMath.isDark(appearance)
       circle.frame = bounds
       circle.cornerRadius = bounds.height / 2
       circle.isCircle = true
-      // The accent's wash, and hovered a little more light: one layer of their sum (white over the wash).
-      let wash = self.accent.opacity(0.22)
-      circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: wash) : wash
+      // The accent's wash, a step stronger hovered.
+      circle.washColor = self.accent.tint(hovering ? .strong : .medium)
       if let image = SymbolImages.image(symbol, pointSize: 12, weight: .bold, color: self.accent, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: arrow)
@@ -851,7 +867,7 @@ final class UpdateReadyIcon: NSView {
   // The catalog's mandarin and fig, their light values, blended unclamped (Display P3).
   private static let mandarin = NSColor.composable(BrandColor.mandarin.nsColor(dark: false).cgColor)
   private static let fig = NSColor.composable(BrandColor.fig.nsColor(dark: false).cgColor)
-  private static let paper = CGColor(gray: 0.984, alpha: 1)
+  private static let paper = CGColor(gray: 0.984, alpha: 1)   // color: the art's own paper
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -892,7 +908,7 @@ final class UpdateReadyIcon: NSView {
     arrow.addLine(to: CGPoint(x: 55.4, y: 15.2))
     arrowLayer.path = arrow
     arrowLayer.fillColor = nil
-    arrowLayer.strokeColor = NSColor.white.cgColor
+    arrowLayer.strokeColor = NSColor.white.cgColor  // color: the art's white arrow
     arrowLayer.lineWidth = 4.2
     arrowLayer.lineCap = .round
     arrowLayer.lineJoin = .round

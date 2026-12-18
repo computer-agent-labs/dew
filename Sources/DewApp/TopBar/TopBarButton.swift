@@ -210,7 +210,7 @@ final class TopBarButton: NSView {
   private func updateKeyFace() {
     guard let keyFace else { return }
     keyFace.embossed = !keyPressed
-    keyFace.washColor = hovering && !keyPressed ? NSColor(name: nil) { ColorMath.isDark($0) ? .white.withAlphaComponent(0.08) : .black.withAlphaComponent(0.05) } : nil
+    keyFace.washColor = hovering && !keyPressed ? NSColor.background3Glass : nil
   }
 
   /// The words' own label: draws them, takes no clicks (the button does).
@@ -286,9 +286,9 @@ final class TopBarButton: NSView {
   private let bar = StillLayer()
   private var platePressed = false { didSet { if platePressed != oldValue { updatePlate(animated: true) } } }
   private let pressBounce = PressBounce(scale: 0.97)
-  /// A 25 × 2 pt capsule 2 pt under the glyph, gray at 40 %, filled to `progress` in `progressTint`; nil: none.
+  /// A 25 × 2 pt capsule 2 pt under the glyph, a line, filled to `progress` in `progressTint`; nil: none.
   var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
-  var progressTint: NSColor = .controlAccentColor { didSet { if progressTint != oldValue { needsLayout = true } } }
+  var progressTint: NSColor = .accentMain { didSet { if progressTint != oldValue { needsLayout = true } } }
   /// The fill's E2E id (`DownloadsGlyph`'s `.e2eFrame("topbar.downloads.progress")` on the fill capsule): a view over the
   /// fill carries it while the bar shows, made under E2E only (`UIAnchors.underE2E`); nil: none.
   var progressFrameID: String?
@@ -372,7 +372,7 @@ final class TopBarButton: NSView {
 
   /// The glyph, drawn in the ink resolved in this view's appearance (a layer's contents don't follow it by themselves).
   private func updateLook(animated: Bool) {
-    let ink: NSColor = tint ?? (self.ink?.strong == true ? .labelColor : .secondaryLabelColor)
+    let ink: NSColor = tint ?? (self.ink?.strong == true ? .textPrimary : .textSecondary)
     keyLabel?.textColor = ink
     // A glyph (a symbol, an emoji) at its own size, in no box; an image in a 16 pt one. Its width is the button's ideal
     // width, which decides what folds into the "…" (a 20 pt box made each of the person's own commands 30 pt or more,
@@ -464,8 +464,8 @@ final class TopBarButton: NSView {
     if let progress {
       let x = (size.width - 25) / 2
       Shapes.fill(track, CGRect(x: x, y: glyphSize.height + 2, width: 25, height: 2), radius: 1)
-      // `Color.gray.opacity(0.4)`: the system gray at 40 %, resolved in this view's appearance.
-      track.backgroundColor = NSColor.systemGray.opacity(0.4).cgColor(in: effectiveAppearance)
+      // The track, a line, resolved in this view's appearance.
+      track.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
       Shapes.fill(bar, CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2), radius: 1)
       bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)
     }
@@ -546,7 +546,8 @@ final class TopBarButton: NSView {
     } else {
       opacity = 0
     }
-    let color = NSColor.labelColor.opacity(opacity).cgColor(in: effectiveAppearance)
+    // color: a plate on the page's own band (ToolbarInk)
+    let color = NSColor.textPrimary.opacity(opacity).cgColor(in: effectiveAppearance)
     LayerMotion.replace(plate, "backgroundColor", to: color,
                         animation: animated ? AnimationPolicy.app(.easeOut(duration: 0.1)) : nil)
   }

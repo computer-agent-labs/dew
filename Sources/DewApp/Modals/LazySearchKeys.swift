@@ -4,11 +4,12 @@ import DewCore
 /// One of the bar's glass keycaps (CommandBar/LazySearchRowViews.swift's `BarKeycap`) on Core Animation: a little
 /// mechanical key made of glass. The key as the shared key table draws it (`KeyGlyph.face`: an SF Symbol at 10 pt
 /// semibold, else its word or upper-cased character at 11 pt rounded medium; a saved "arrow.right" is an arrow, "\t" is
-/// "tab"), primary at 85 % emphasized else secondary, 5 pt each side, at least 20 × 18; its
-/// top a r5 continuous rect of white from 95 % to 55 % top to bottom (17 % to 6 % dark), a tint through the glass (45 %,
-/// 55 % dark), a 0.5 pt rim of primary at 8 % (10 % dark) and the page rows' emboss; under it the key's side, 2 pt
-/// taller, a r5.5 rect of black at 14 % (40 % dark). Pressed, the top travels the 2 pt down onto its side and loses its
-/// emboss; nothing around it moves. 85 % opaque unless emphasized. Pressing springs (response 0.22, damping 0.82).
+/// "tab"), primary emphasized else secondary, 5 pt each side, at least 20 × 18; its
+/// top a r5 continuous rect of white from 95 % to 55 % top to bottom (17 % to 6 % dark), a tint through the glass
+/// (its strong tint, the color itself in dark), a 0.5 pt rim (`line`) and the page rows' emboss; under it the key's
+/// side, 2 pt taller, a r5.5 rect of black at 14 % (40 % dark). Pressed, the top travels the 2 pt down onto its side
+/// and loses its emboss; nothing around it moves. 85 % opaque unless emphasized. Pressing springs (response 0.22,
+/// damping 0.82).
 @MainActor
 final class BarKeycap {
   /// How tall the key's side shows under its top: the travel a press takes up.
@@ -85,7 +86,7 @@ final class BarKeycap {
               metrics: Metrics = .standard) {
     let dark = ColorMath.isDark(appearance)
     let m = metrics
-    let ink: NSColor = emphasized ? NSColor.labelColor.opacity(0.85) : .secondaryLabelColor
+    let ink: NSColor = emphasized ? NSColor.textPrimary : .textSecondary
     var content = CGSize.zero
     glyph.contents = nil
     // The shared key table (`KeyGlyph`), as `BarKeycap.face`.
@@ -108,20 +109,20 @@ final class BarKeycap {
     layer.bounds = CGRect(origin: .zero, size: size)
     // The side, the whole key's size.
     Shapes.fill(side, layer.bounds, radius: m.radius + 0.5)
-    side.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor
+    side.backgroundColor = NSColor.keycapSide.cgColor(in: appearance)
     // The top, on it (moved by its transform when pressed).
     top.bounds = CGRect(origin: .zero, size: box)
     top.position = CGPoint(x: box.width / 2, y: box.height / 2)
     let topRect = top.bounds
     glass.frame = topRect
     glass.cornerRadius = m.radius
-    glass.colors = [NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor, NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor]
+    glass.colors = [NSColor.keycapTop.cgColor(in: appearance), NSColor.keycapBottom.cgColor(in: appearance)]
     Shapes.fill(tintFill, topRect, radius: m.radius)
     // Tinted: the color through the glass (kept while it fades out).
-    if let tint { tintFill.backgroundColor = tint.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
+    if let tint { tintFill.backgroundColor = (dark ? tint : tint.tint(.strong)).cgColor(in: appearance) }
     rim.frame = topRect
     rim.path = Shapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: m.radius - 0.25)
-    rim.strokeColor = NSColor.labelColor.opacity(dark ? 0.1 : 0.08).cgColor(in: appearance)
+    rim.strokeColor = NSColor.line.cgColor(in: appearance)
     emboss.update(rect: topRect, cornerRadius: m.radius, dark: dark, isOn: true)
     glyph.frame = CGRect(x: (box.width - content.width) / 2, y: (box.height - content.height) / 2, width: content.width, height: content.height)
     // `.animationWrapper(.spring(response: 0.22, dampingFraction: 0.82), value: pressed)`.
@@ -236,8 +237,8 @@ final class BarKeys {
     let key = SpecKey(tokens: tokens, appearance: appearance.name.rawValue, scale: scale)
     if let cached = specs[key] { return cached }
     let dark = ColorMath.isDark(appearance)
-    let quietInk = NSColor.secondaryLabelColor
-    let loudInk = NSColor.labelColor.opacity(0.85)
+    let quietInk = NSColor.textSecondary
+    let loudInk = NSColor.textPrimary
     var keys: [KeyStripSpec.Key] = []
     var shadows: [KeyStripShadow?] = []
     var lights: [CGImage?] = []
@@ -268,10 +269,10 @@ final class BarKeys {
     }
     let spec = KeyStripSpec(
       keys: keys, size: CGSize(width: max(0, x - CommandBarKeys.spacing), height: height), scale: scale, bleed: KeyStripLayer.reach,
-      side: NSColor.black.withAlphaComponent(dark ? 0.4 : 0.14).cgColor,
-      glassTop: NSColor.white.withAlphaComponent(dark ? 0.17 : 0.95).cgColor,
-      glassBottom: NSColor.white.withAlphaComponent(dark ? 0.06 : 0.55).cgColor,
-      rim: NSColor.labelColor.opacity(dark ? 0.1 : 0.08).cgColor(in: appearance),
+      side: NSColor.keycapSide.cgColor(in: appearance),
+      glassTop: NSColor.keycapTop.cgColor(in: appearance),
+      glassBottom: NSColor.keycapBottom.cgColor(in: appearance),
+      rim: NSColor.line.cgColor(in: appearance),
       shadows: shadows, lights: lights)
     if specs.count >= 128 { specs.removeAll() }
     specs[key] = spec
@@ -283,7 +284,7 @@ final class BarKeys {
     let spec = Self.spec(tokens, appearance: appearance, scale: scale)
     let downs = tokens.map { pressed.contains($0) }
     // Tinted: the color through the glass of the pressed keys (kept while it fades out).
-    let tintColor = tint.map { $0.opacity(dark ? 0.55 : 0.45).cgColor(in: appearance) }
+    let tintColor = tint.map { (dark ? $0 : $0.tint(.strong)).cgColor(in: appearance) }
     let key = StripKey(tokens: tokens, emphasized: emphasized, pressed: downs,
                        tint: tintColor.map { "\($0.components ?? [])" } ?? "", appearance: appearance.name.rawValue, scale: scale)
     let layer = strip ?? {
@@ -338,7 +339,7 @@ final class BarKeys {
 extension LazySearch {
   /// A field chip (`ModifierChip`, `FieldTabHint` and their `ChipKeyLabel`): its key as a glass keycap, then its word
   /// (body medium, kerned 0.3, primary while down, else secondary) 7 pt after it; 8 pt each side and 4 above and below, on
-  /// primary at 6 % hovered (r7; the hover on fastSnap). What Tab does is one ("⇥ Search YouTube", its key never down; a
+  /// Background 3 hovered (r7; the hover on fastSnap). What Tab does is one ("⇥ Search YouTube", its key never down; a
   /// click does what Tab does), before ⌥ Replace and ⇧ Side Page. Held or locked the key is down and tinted; it
   /// never changes size. As it locks the key shakes (1.2, −1, 0.7, −0.4, 0 pt, 30 ms each, linear; not with Reduce Motion)
   /// and the trackpad ticks (`NSHapticFeedbackManager`, `.levelChange`). A click runs `action`; held, the chip shrinks to
@@ -398,7 +399,7 @@ extension LazySearch {
       shownWord = (text, down)
       word.attributedStringValue = NSAttributedString(string: text, attributes: [
         .font: DewType.font(13, weight: .medium), .kern: 0.3,
-        .foregroundColor: down ? NSColor.labelColor : NSColor.secondaryLabelColor,
+        .foregroundColor: down ? NSColor.textPrimary : NSColor.textSecondary,
       ])
     }
 
@@ -406,7 +407,7 @@ extension LazySearch {
       keys.update([token], emphasized: down, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale)
       setWord(text, down: down)
       setAccessibilityLabel(text)
-      hoverFill.backgroundColor = NSColor.labelColor.opacity(hovered ? 0.06 : 0).cgColor(in: appearance)
+      hoverFill.backgroundColor = (hovered ? NSColor.background3Glass : .clear).cgColor(in: appearance)
       // `onChange(of: locked)`: only a change to locked, never the first showing.
       if let shown = shownLocked, !shown, locked { lockFeedback() }
       shownLocked = locked
@@ -455,7 +456,7 @@ extension LazySearch {
     private func setHovered(_ on: Bool) {
       guard on != hovered else { return }
       hovered = on
-      LayerMotion.replace(hoverFill, "backgroundColor", to: NSColor.labelColor.opacity(on ? 0.06 : 0).cgColor(in: effectiveAppearance),
+      LayerMotion.replace(hoverFill, "backgroundColor", to: (on ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance),
                               animation: animatesHover ? AnimationPolicy.app(.fastSnap) : nil)
     }
 
@@ -484,7 +485,7 @@ extension LazySearch {
     func startOver() {
       if hovered {
         hovered = false
-        LayerMotion.replace(hoverFill, "backgroundColor", to: NSColor.labelColor.opacity(0).cgColor(in: effectiveAppearance), animation: nil)
+        LayerMotion.replace(hoverFill, "backgroundColor", to: NSColor.clear.cgColor(in: effectiveAppearance), animation: nil)
       }
       shownLocked = nil
       keys.layer.removeAnimation(forKey: "dew.lockShake")
@@ -494,8 +495,8 @@ extension LazySearch {
 
   /// A mode in the field (`ModeChip`: Site Search, Commands, History, Agents, Ask Dew, an agent, an app, an extension's
   /// keyword): its icon (13 pt medium in 16 pt, r3 for an image) and name (15 pt medium, primary) 6 apart, 8 pt each side,
-  /// 28 pt tall, on its tint at 22 % (32 % dark), r8 continuous, embossed. Hovered, it grows 16 pt to the right and an ✕
-  /// (9 pt bold, secondary) slides in from 6 to 16 pt past the name, fading in, on a spring (response 0.26, damping
+  /// 28 pt tall, on its tint's medium step (strong in dark), r8 continuous, embossed. Hovered, it grows 16 pt to the
+  /// right and an ✕ (9 pt bold, secondary) slides in from 6 to 16 pt past the name, fading in, on a spring (response 0.26, damping
   /// 0.86; none with Reduce Motion). A click leaves the mode; "Leave <name>" ⌫ in its tooltip; the pointing hand.
   final class ModeChipView: NSView {
     /// A tap area takes no click into a window that isn't key or with Dew behind (the window-activating click only
@@ -529,7 +530,7 @@ extension LazySearch {
       layer?.addSublayer(emboss.light)
       layer?.addSublayer(icon)
       DewType.track(label, 15, weight: .medium)
-      label.textColor = .labelColor
+      label.textColor = .textPrimary
       label.lineBreakMode = .byClipping
       // The button reads its words as its name: no text of their own.
       label.setAccessibilityElement(false)
@@ -565,9 +566,9 @@ extension LazySearch {
       // the chip had no help).
       setAccessibilityHelp(name.isEmpty ? nil : "Leave \(name)")
       let dark = ColorMath.isDark(appearance)
-      fill.backgroundColor = tint.opacity(dark ? 0.32 : 0.22).cgColor(in: appearance)
+      fill.backgroundColor = tint.tint(dark ? .strong : .medium).cgColor(in: appearance)
       hasIcon = false
-      if let spec, let drawn = IconGlyph.draw(spec, .init(color: .labelColor, fontSize: 13, weight: .medium, size: 16, height: 16, imageCornerRadius: 3),
+      if let spec, let drawn = IconGlyph.draw(spec, .init(color: .textPrimary, fontSize: 13, weight: .medium, size: 16, height: 16, imageCornerRadius: 3),
                                                    cache: cache, offline: offline, appearance: appearance, scale: scale) {
         hasIcon = true
         icon.isHidden = false
@@ -579,7 +580,7 @@ extension LazySearch {
       } else {
         icon.isHidden = true
       }
-      if let image = SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+      if let image = SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: .textSecondary, appearance: appearance, scale: scale) {
         image.apply(to: xmark)
         xmark.bounds = CGRect(origin: .zero, size: image.size)
       }
@@ -645,7 +646,7 @@ extension LazySearch {
 
   /// "Duplicate ⌘⏎" on the highlighted row of an open page (`DuplicateHint`): "Duplicate" (12 pt, primary while ⌘ is held
   /// or under the pointer, else secondary), then ⌘ ⏎ as glass keycaps 8 pt after it, emphasized; held ⌘ presses its key
-  /// in, tinted with the accent, as ⌥ and ⇧ do in their chips. 6 pt each side and 3 above and below, on primary at 6 %
+  /// in, tinted with the accent, as ⌥ and ⇧ do in their chips. 6 pt each side and 3 above and below, on Background 3
   /// hovered (r7, at once); that fill hangs 6 pt past the word and keys each side (`.padding(.horizontal, -6)`), so the word
   /// lines up with the row's other hints. A click duplicates; held, it shrinks to 98 % (`.modifier`), with the pointing
   /// hand.
@@ -702,8 +703,8 @@ extension LazySearch {
     }
 
     private func restyle(_ appearance: NSAppearance) {
-      word.textColor = active || hovered ? .labelColor : .secondaryLabelColor
-      hoverFill.backgroundColor = NSColor.labelColor.opacity(hovered ? 0.06 : 0).cgColor(in: appearance)
+      word.textColor = active || hovered ? .textPrimary : .textSecondary
+      hoverFill.backgroundColor = (hovered ? NSColor.background3Glass : .clear).cgColor(in: appearance)
     }
 
     override func layout() {
@@ -752,8 +753,8 @@ extension LazySearch {
   }
 
   /// Where a row's page is on Shelves (`ShelfPathChip`: "★ Recipes › Baking"), in the tag chip's shape: a star (8 pt
-  /// bold) and the path (11 pt medium, cut at its head when short of room) 3 pt apart, both primary at 90 % on the
-  /// highlighted row (75 % otherwise), 6 pt each side, 18 pt tall, on the accent at 20 % (32 % dark), r5 continuous,
+  /// bold) and the path (11 pt medium, cut at its head when short of room) 3 pt apart, both primary on the
+  /// highlighted row (secondary otherwise), 6 pt each side, 18 pt tall, on the accent at 20 % (32 % dark), r5 continuous,
   /// embossed. The row shows it after the tags, at 70 % unless highlighted.
   @MainActor
   final class RowShelfChip {
@@ -773,7 +774,7 @@ extension LazySearch {
     @discardableResult
     func update(path: String, selected: Bool, accent: NSColor, maxWidth: CGFloat, appearance: NSAppearance, scale: CGFloat) -> CGSize? {
       let dark = ColorMath.isDark(appearance)
-      let ink = NSColor.labelColor.opacity(selected ? 0.9 : 0.75)
+      let ink = selected ? NSColor.textPrimary : .textSecondary
       let starImage = SymbolImages.image("star.fill", pointSize: DewType.icon(8), weight: .bold, color: ink, appearance: appearance, scale: scale)
       let starSize = starImage?.size ?? .zero
       let style = NSMutableParagraphStyle()
@@ -790,7 +791,7 @@ extension LazySearch {
       layer.bounds = CGRect(origin: .zero, size: size)
       let rect = layer.bounds
       Shapes.fill(fill, rect, radius: 5)
-      fill.backgroundColor = accent.opacity(dark ? 0.32 : 0.2).cgColor(in: appearance)
+      fill.backgroundColor = accent.tint(dark ? .strong : .soft).cgColor(in: appearance)
       emboss.update(rect: rect, cornerRadius: 5, dark: dark, isOn: true)
       if let starImage {
         starImage.apply(to: star)
@@ -812,8 +813,8 @@ extension LazySearch {
     }
   }
 
-  /// The ✕ on the highlighted page row under the pointer (`RemoveSuggestionButton`): a 9 pt bold ✕, primary at 60 % (90 %
-  /// hovered), on a 22 pt r6 continuous plate of primary at 8 % (16 % hovered); a click takes a saved page off Shelves (★
+  /// The ✕ on the highlighted page row under the pointer (`RemoveSuggestionButton`): a 9 pt bold ✕, tertiary (primary
+  /// hovered), on a 22 pt r6 continuous plate of Background 2 (3 hovered); a click takes a saved page off Shelves (★
   /// Bookmarks), removes the page from history or closes the open page. Its tooltip, the pointing hand.
   final class PageRemoveButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
@@ -859,8 +860,8 @@ extension LazySearch {
       super.layout()
       let appearance = effectiveAppearance
       plate.frame = bounds
-      plate.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.16 : 0.08).cgColor(in: appearance)
-      if let image = SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: NSColor.labelColor.opacity(hovering ? 0.9 : 0.6),
+      plate.backgroundColor = (hovering ? NSColor.background3Glass : .background2Glass).cgColor(in: appearance)
+      if let image = SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: hovering ? NSColor.textPrimary : .textTertiary,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,

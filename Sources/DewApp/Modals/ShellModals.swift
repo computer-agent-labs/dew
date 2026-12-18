@@ -382,6 +382,7 @@ class ShellModalLayer: NSView {
       path.addRect(bounds)
       if !hole.isEmpty { path.addRect(hole) }
       tone.path = path
+      // color: the backdrop's dim, a luminosity blend recipe
       tone.fillColor = NSColor(white: 0.6, alpha: 0.3).cgColor(in: appearance)
     }
 
@@ -451,7 +452,7 @@ final class PeekBlur: NSView {
     blur.alphaValue = Self.blurStrength(flat: MaxGlass.drawsFlat)
     blur.autoresizingMask = [.width, .height]
     dim.wantsLayer = true
-    dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+    dim.layer?.backgroundColor = NSColor.scrim.cgColor
     dim.layer?.cornerRadius = cornerRadius
     dim.layer?.cornerCurve = .continuous
     dim.autoresizingMask = [.width, .height]
@@ -472,7 +473,7 @@ final class PeekBlur: NSView {
   static func roundedMask(_ radius: CGFloat) -> NSImage {
     let side = 2 * radius + 1
     let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-      NSColor.black.setFill()
+      NSColor.black.setFill()  // color: a mask's coverage
       NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
       return true
     }
@@ -783,7 +784,7 @@ final class Peek: NSView {
     let appearance = effectiveAppearance
     ground.backgroundColor = groundColor.cgColor(in: appearance)
     ground.cornerRadius = cornerRadius
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     let pageBefore = pageHold?.size ?? page.frame.size
     LayerMotion.set(page, frame: card, animation: move)
     page.layer?.cornerRadius = cornerRadius
@@ -821,7 +822,7 @@ final class Peek: NSView {
     popupDim.layer?.cornerRadius = cornerRadius
     if inMiniWindow {
       popupDim.showTone(nil, hole: .zero)
-      popupDim.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
+      popupDim.layer?.backgroundColor = NSColor.scrim.cgColor
     } else {
       popupDim.layer?.backgroundColor = nil
       popupDim.showTone(appearance, hole: .zero)
@@ -1177,7 +1178,7 @@ final class PeekButtons: NSView {
 
     private func takeColors() {
       fillColor = app.palette.background
-      tintColor = app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)
+      tintColor = app.palette.neutralSelection?.page ?? app.palette.accent.tint(.medium)
       needsLayout = true
     }
 
@@ -1193,13 +1194,13 @@ final class PeekButtons: NSView {
       face(animation: nil)
       let scale = window?.backingScaleFactor ?? 2
       if let chosenSpec = chosen.flatMap(CommandIcons.spec),
-         let drawn = IconGlyph.draw(chosenSpec, .init(color: .labelColor, fontSize: 14, weight: .semibold, size: 0, height: 0),
+         let drawn = IconGlyph.draw(chosenSpec, .init(color: .textPrimary, fontSize: 14, weight: .semibold, size: 0, height: 0),
                                     cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         let frame = Pixel.centered(drawn.frame.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
         glyph.position = CGPoint(x: frame.midX, y: frame.midY)
-      } else if let image = SymbolImages.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
+      } else if let image = SymbolImages.image(symbol, pointSize: 14, weight: .semibold, color: .textPrimary, appearance: appearance,
                                                scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -1222,7 +1223,7 @@ final class PeekButtons: NSView {
       }
       LayerMotion.set(pressedIn, "opacity", to: pressed ? 1 : 0, animation: animation)
       for l in [emboss.shadow, emboss.light] { LayerMotion.set(l, "opacity", to: pressed ? 0 : 1, animation: animation) }
-      LayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance),
+      LayerMotion.replace(hover, "backgroundColor", to: (hovering && !pressed ? NSColor.background3Glass : .clear).cgColor(in: appearance),
                               animation: animation)
     }
 
@@ -1509,7 +1510,7 @@ final class PopupStack: NSView {
       outline.lineWidth = 1
       outline.zPosition = 5
       layer?.addSublayer(outline)
-      dim.backgroundColor = NSColor.black.withAlphaComponent(0.22).cgColor
+      dim.backgroundColor = NSColor.scrimStrong.cgColor
       dim.zPosition = 6
       layer?.addSublayer(dim)
       // Its page id comes as it's shown (`AppEffects.presentPopup`), before its card.
@@ -1556,7 +1557,7 @@ final class PopupStack: NSView {
       ground.shadowPath = Shapes.continuous(bounds, radius: cornerRadius)
       outline.frame = bounds
       outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5)
-      outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+      outline.strokeColor = NSColor.line.cgColor(in: appearance)
       dim.frame = bounds
       dim.cornerRadius = cornerRadius
       LayerMotion.set(dim, "opacity", to: behind ? 1 : 0, animation: motion)
@@ -1632,10 +1633,9 @@ final class PopupStack: NSView {
     static let buttonWidth: CGFloat = 35
     override var fittingSize: NSSize { NSSize(width: 3 * Self.buttonWidth + 2, height: Self.height) }
 
-    /// The dividers: the separator color at half its own alpha, in the bar's appearance (`withAlphaComponent(0.5)` set
-    /// it to 50 %, several times the separator's own: strong lines where they should be faint).
+    /// The dividers: a `line`, in the bar's appearance.
     private func paintDividers() {
-      let color = NSColor.separatorColor.opacity(0.5).cgColor(in: effectiveAppearance)
+      let color = NSColor.line.cgColor(in: effectiveAppearance)
       for d in dividers { d.backgroundColor = color }
     }
 

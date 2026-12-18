@@ -64,7 +64,7 @@ final class SetupSectionLabel: SetupDecor {
   private let label: NSTextField
 
   init(_ text: String) {
-    label = SetupText.line(text, size: 12, weight: .medium, color: .secondaryLabelColor)
+    label = SetupText.line(text, size: 12, weight: .medium, color: .textSecondary)
     super.init(frame: .zero)
     addSubview(label)
   }
@@ -76,7 +76,7 @@ final class SetupSectionLabel: SetupDecor {
 
   override func layout() {
     super.layout()
-    label.textColor = .secondaryLabelColor
+    label.textColor = .textSecondary
     let s = SetupText.size(label)
     SetupText.place(label, x: 0, y: 0, width: min(s.width, bounds.width))
   }
@@ -120,7 +120,7 @@ final class SetupWideTile: SetupButton {
   override func layout() {
     super.layout()
     card.frame = bounds
-    label.textColor = .labelColor
+    label.textColor = .textPrimary
     favicon.frame = CGRect(x: 14, y: (bounds.height - 22) / 2, width: 22, height: 22)
     let ls = SetupText.size(label)
     let x = favicon.frame.maxX + 10
@@ -161,11 +161,11 @@ final class SetupSettingRow: SetupButton {
     self.state = state
     icon = SetupSymbol(state.symbol, pointSize: 17, weight: .medium, color: state.symbolColor, frameWidth: 24)
     titleLabel = SetupText.line(title, size: 13.5, weight: .semibold)
-    detailLabel = SetupText.line(state.detail, size: SetupRowDetail.size, color: .secondaryLabelColor)
-    valueLabel = SetupText.line(state.value ?? "", size: 13, color: .secondaryLabelColor)
+    detailLabel = SetupText.line(state.detail, size: SetupRowDetail.size, color: .textSecondary)
+    valueLabel = SetupText.line(state.value ?? "", size: 13, color: .textSecondary)
     toggleSwitch = state.toggle.map { SetupSwitch(on: $0) }
     self.chevron = state.toggle == nil && chevron
-      ? SetupSymbol("chevron.up.chevron.down", pointSize: 10, weight: .bold, color: .secondaryLabelColor) : nil
+      ? SetupSymbol("chevron.up.chevron.down", pointSize: 10, weight: .bold, color: .textSecondary) : nil
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(icon)
@@ -214,7 +214,7 @@ final class SetupSettingRow: SetupButton {
     } else if let chevron {
       let disc = CGRect(x: trailing - 22, y: (bounds.height - 22) / 2, width: 22, height: 22)
       chevronDisc.path = CGPath(ellipseIn: disc, transform: nil)
-      chevronDisc.fillColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
+      chevronDisc.fillColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
       let s = chevron.intrinsicContentSize
       chevron.frame = CGRect(x: disc.midX - s.width / 2, y: disc.midY - s.height / 2, width: s.width, height: s.height)
       trailing -= 22
@@ -225,15 +225,15 @@ final class SetupSettingRow: SetupButton {
     let hasValue = chevron != nil && !(state.value ?? "").isEmpty
     valueLabel.isHidden = !hasValue
     if hasValue {
-      valueLabel.textColor = .secondaryLabelColor
+      valueLabel.textColor = .textSecondary
       let vs = SetupText.size(valueLabel)
       let width = min(vs.width, max(0, trailing - 8 - 6 - 11 - x - titleWidth))
       SetupText.place(valueLabel, x: trailing - 8 - width, y: (bounds.height - vs.height) / 2, width: width)
       trailing -= 8 + width
     }
     let room = max(0, trailing - 6 - 11 - x)
-    titleLabel.textColor = .labelColor
-    detailLabel.textColor = .secondaryLabelColor
+    titleLabel.textColor = .textPrimary
+    detailLabel.textColor = .textSecondary
     let ts = SetupText.size(titleLabel), ds = SetupText.size(detailLabel)
     // No line under the name: the name alone, centered.
     let hasDetail = !state.detail.isEmpty
@@ -244,8 +244,8 @@ final class SetupSettingRow: SetupButton {
   }
 }
 
-/// A key as a keycap (`SetupKeycap`): 10.5 pt semibold rounded at 80 %, 5 pt either side, at least 18 × 18, on primary 7 %
-/// with a 0.5 pt primary 12 % edge, 4.5 pt continuous corners.
+/// A key as a keycap (`SetupKeycap`): 10.5 pt semibold rounded, secondary, 5 pt either side, at least 18 × 18, on Background 2
+/// with a 0.5 pt line edge, 4.5 pt continuous corners.
 @MainActor
 final class SetupKeycap: SetupDecor {
   private let label: NSTextField
@@ -277,10 +277,10 @@ final class SetupKeycap: SetupDecor {
     Shapes.fill(fill, bounds, radius: 4.5)
     fill.path = Shapes.continuous(bounds, radius: 4.5)
     fill.fillColor = nil
-    fill.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-    fill.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    fill.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    fill.strokeColor = NSColor.line.cgColor(in: appearance)
     fill.lineWidth = 0.5
-    label.textColor = NSColor.labelColor.opacity(0.8)
+    label.textColor = .textSecondary
     let s = SetupText.size(label)
     SetupText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width)
   }
@@ -389,9 +389,9 @@ final class SetupAIGroupRow: SetupDecor {
   private let detailLabel: NSTextField
 
   init(symbol: String, title: String, detail: String) {
-    icon = SetupSymbol(symbol, pointSize: 15, weight: .medium, color: .secondaryLabelColor, frameWidth: 24)
+    icon = SetupSymbol(symbol, pointSize: 15, weight: .medium, color: .textSecondary, frameWidth: 24)
     titleLabel = SetupText.line(title, size: 13.5, weight: .semibold)
-    detailLabel = SetupText.line(detail, size: SetupRowDetail.size, color: .secondaryLabelColor)
+    detailLabel = SetupText.line(detail, size: SetupRowDetail.size, color: .textSecondary)
     super.init(frame: .zero)
     addSubview(card)
     addSubview(icon)
@@ -408,10 +408,10 @@ final class SetupAIGroupRow: SetupDecor {
   override func layout() {
     super.layout()
     card.frame = bounds
-    icon.color = .secondaryLabelColor
+    icon.color = .textSecondary
     icon.frame = CGRect(x: 12, y: (bounds.height - 24) / 2, width: 24, height: 24)
-    titleLabel.textColor = .labelColor
-    detailLabel.textColor = .secondaryLabelColor
+    titleLabel.textColor = .textPrimary
+    detailLabel.textColor = .textSecondary
     let x: CGFloat = 12 + 24 + 11
     let room = max(0, bounds.width - 12 - x)
     let ts = SetupText.size(titleLabel), ds = SetupText.size(detailLabel)
@@ -476,7 +476,7 @@ final class BrowsingColumn: SetupPageColumn {
 
   private static func adBlockerState(_ system: OnboardingSystem) -> SetupSettingRow.State {
     let on = system.adBlockerOn
-    return .init(detail: "", toggle: on, symbol: on ? "checkmark.shield" : "shield.slash", symbolColor: on ? .systemGreen : .secondaryLabelColor)
+    return .init(detail: "", toggle: on, symbol: on ? "checkmark.shield" : "shield.slash", symbolColor: on ? .successMark : .textSecondary)
   }
 
   override func readState() {
@@ -509,7 +509,7 @@ final class SetupShortcutCard: SetupButton {
     self.on = on
     title = SetupText.line(mode.title, size: 13.5, weight: .semibold)
     keycaps = SetupShortcutExample.keys(mode).map { SetupKeycap($0) }
-    does = SetupText.line(SetupShortcutExample.does, size: 11.5, color: .secondaryLabelColor)
+    does = SetupText.line(SetupShortcutExample.does, size: 11.5, color: .textSecondary)
     super.init(press: .signIn, action: pick)
     addSubview(card)
     for view in [title, does] as [NSView] { addSubview(view) }
@@ -537,8 +537,8 @@ final class SetupShortcutCard: SetupButton {
   override func layout() {
     super.layout()
     card.frame = bounds
-    title.textColor = .labelColor
-    does.textColor = .secondaryLabelColor
+    title.textColor = .textPrimary
+    does.textColor = .textSecondary
     let room = bounds.width - 20
     let ts = SetupText.size(title)
     SetupText.place(title, x: 10, y: 10, width: min(ts.width, room))
@@ -677,7 +677,7 @@ final class SetupGlassMenu: NSView {
   private func pick(_ index: Int) { picked(choices[index].pick) }
 
   /// A row: its icon (Dew's logo, or the choice's, in 18 pt), its name (13 pt medium) over its subtitle (11 pt gray), the
-  /// tick (11 pt bold, the accent) when it's the current one; 9 pt in, 32 tall (40 with a subtitle), lit at primary 8 %.
+  /// tick (11 pt bold, the accent) when it's the current one; 9 pt in, 32 tall (40 with a subtitle), lit at Background 3.
   @MainActor
   final class Row: SetupButton {
     let height: CGFloat
@@ -697,7 +697,7 @@ final class SetupGlassMenu: NSView {
       iconSpec = choice.icon
       logo = choice.logo
       titleLabel = SetupText.line(choice.title, size: 13, weight: .medium)
-      subtitleLabel = choice.subtitle.map { SetupText.line($0, size: 11, color: .secondaryLabelColor) }
+      subtitleLabel = choice.subtitle.map { SetupText.line($0, size: 11, color: .textSecondary) }
       tick = choice.selected ? SetupSymbol("checkmark", pointSize: 11, weight: .bold, color: .accentMain) : nil
       super.init(press: .plain, action: action)
       layer?.addSublayer(fill)
@@ -730,7 +730,7 @@ final class SetupGlassMenu: NSView {
     }
 
     private func applyLit() {
-      let color = NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: effectiveAppearance)
+      let color = (lit ? NSColor.background3Glass : NSColor.clear).cgColor(in: effectiveAppearance)
       LayerMotion.replace(fill, "fillColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
     }
 
@@ -738,7 +738,7 @@ final class SetupGlassMenu: NSView {
       super.layout()
       let appearance = effectiveAppearance
       Shapes.fill(fill, bounds, radius: Metrics.tabRowCornerRadius - 2)
-      fill.backgroundColor = NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance)
+      fill.backgroundColor = (lit ? NSColor.background3Glass : NSColor.clear).cgColor(in: appearance)
       let box = CGRect(x: 9, y: (bounds.height - 18) / 2, width: 18, height: 18)
       iconLayer.frame = box
       let scale = window?.backingScaleFactor ?? 2
@@ -759,10 +759,10 @@ final class SetupGlassMenu: NSView {
         trailing -= s.width + 8
       }
       let room = max(0, trailing - x)
-      titleLabel.textColor = .labelColor
+      titleLabel.textColor = .textPrimary
       let ts = SetupText.size(titleLabel)
       if let subtitleLabel {
-        subtitleLabel.textColor = .secondaryLabelColor
+        subtitleLabel.textColor = .textSecondary
         let ss = SetupText.size(subtitleLabel)
         let top = (bounds.height - ts.height - ss.height) / 2
         SetupText.place(titleLabel, x: x, y: top, width: min(ts.width, room))
@@ -910,7 +910,7 @@ final class SetupAppIconTile: SetupButton {
   override func layout() {
     super.layout()
     card.frame = bounds
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     let ts = SetupText.size(title)
     let top = (bounds.height - (58 + 4 + ts.height)) / 2
     picture.frame = CGRect(x: (bounds.width - 58) / 2, y: top, width: 58, height: 58)
@@ -934,12 +934,12 @@ final class SetupPersonalTile: SetupButton {
   private let titleLabel: NSTextField
   private let detailLabel: NSTextField
   private let radio = SetupRadio(on: true, size: 16)
-  private let chevron = SetupSymbol("chevron.right", pointSize: 12, weight: .semibold, color: .secondaryLabelColor)
+  private let chevron = SetupSymbol("chevron.right", pointSize: 12, weight: .semibold, color: .textSecondary)
 
   init(app: AppState, spec: SetupPreviewSpec, magicTint: NSColor, action: @escaping () -> Void) {
     thumbnail = SetupLookThumbnail(app: app, look: .custom, spec: spec, magicTint: magicTint)
     titleLabel = SetupText.line(ColorSchemeSetting.custom.title, size: 13.5, weight: .semibold)
-    detailLabel = SetupText.line("Your own colors", size: 11, color: .secondaryLabelColor)
+    detailLabel = SetupText.line("Your own colors", size: 11, color: .textSecondary)
     super.init(press: .signIn, action: action)
     addSubview(card)
     addSubview(thumbnail)
@@ -977,7 +977,7 @@ final class SetupPersonalTile: SetupButton {
     chevron.frame = CGRect(x: inner.maxX - cs.width, y: (bounds.height - cs.height) / 2, width: cs.width, height: cs.height)
     let x = thumbnail.frame.maxX + 14
     let room = max(0, chevron.frame.minX - 8 - x)
-    titleLabel.textColor = .labelColor
+    titleLabel.textColor = .textPrimary
     let tsz = SetupText.size(titleLabel)
     // One line (`.lineLimit(1)`).
     let dsz = SetupText.size(detailLabel)

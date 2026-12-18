@@ -434,6 +434,7 @@ final class NewPage: NSView {
     if veil.frame.size == .zero { veil.frame = bounds }
     if frosted {
       let dark = ColorMath.isDark(effectiveAppearance)
+      // color: the frost's veil, its recipe's opacity (`NewPageBackdrop.Frost`)
       veil.backgroundColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(Self.frostVeilOpacity(dark: dark)).cgColor
     }
     if let searchHost { searchHost.frame = bounds }
@@ -684,6 +685,7 @@ final class NewPage: NSView {
     let count = 33
     let colors = (0..<count).map { index -> CGColor in
       let c = look.color(at: Double(index) / Double(count - 1))
+      // color: the new page's gradient, its own pixels
       return CGColor(colorSpace: space, components: [CGFloat(c.r), CGFloat(c.g), CGFloat(c.b), CGFloat(c.a)]) ?? CGColor(gray: 0, alpha: 1)
     }
     let locations = (0..<count).map { CGFloat($0) / CGFloat(count - 1) }
@@ -755,6 +757,7 @@ final class NewPage: NSView {
     typingFrost.isHidden = false
     if typingFrost.frame.size != size { typingFrost.frame = CGRect(origin: .zero, size: size) }
     typingWash.frame = typingFrost.bounds
+    // color: the typing frost's wash, the picture's own color
     typingWash.backgroundColor = NSColor(red: wash.r, green: wash.g, blue: wash.b, alpha: TypingFrost.washOpacity).cgColor
     typingBlur.contentsScale = window?.backingScaleFactor ?? 2
     let blur = glassFrost

@@ -93,7 +93,7 @@ final class AllWorkspacesButton: NSView {
     // A box stuffed with pages, its lid up on the pile: lit, the lid lifts and the pages hop.
     let size: CGFloat = compact ? 20 * SidebarCornerButton.scale : 22
     glyph.place(CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size),
-                color: .secondaryLabelColor, appearance: appearance)
+                color: .textSecondary, appearance: appearance)
     glyph.layer.opacity = lit ? 1 : 0.5
     hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
     glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen)

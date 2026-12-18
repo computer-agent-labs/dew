@@ -79,7 +79,6 @@ enum SettingsSheetMetrics {
   /// Settings' blur behind a sheet, live (Core Animation's gaussian filter) and in a still (Core Image's, on a Mac
   /// without the filter): the same radius looks the same in both, at 1x and at 2x (`ui/settings sheet motion*`).
   static let blurRadius: CGFloat = 7
-  static let dimOpacity: CGFloat = 0.12
 }
 
 /// `PreferencesModalView`'s statics that shared code asks (DewCommands+Screen's `personsReading`): the tab a sub-page's
@@ -118,7 +117,7 @@ enum LinkRulesCopy {
 
 /// A panel sheet (`SettingsPanelSheet`): the title (15 pt semibold) and its gray subtitle (12 pt), ✕ on the cards' right
 /// edge, the content 20 pt in, the footer at the bottom 12 pt under it, 20 pt from the sheet's edge; on Settings' glass
-/// with its outline, a primary 12 % edge and a soft shadow (black 25 %, 24 pt, 10 pt down).
+/// with its outline, a `line` edge and a soft shadow (black 25 %, 24 pt, 10 pt down).
 @MainActor
 final class SettingsPanelSheet: NSView {
   private let shadowLayer = StillShapeLayer()
@@ -224,7 +223,7 @@ final class SettingsPanelSheet: NSView {
     shadowLayer.mask = outside
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: SettingsMetrics.sheetRadius - 0.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
+    edge.strokeColor = NSColor.line.cgColor(in: appearance)
     CATransaction.commit()
     glassClip.frame = bounds.insetBy(dx: 1, dy: 1)
     glassClip.layer?.cornerRadius = SettingsMetrics.sheetRadius - 1
@@ -524,7 +523,7 @@ final class SettingsSheetLayer: NSView {
       CATransaction.setDisableActions(true)
       fill.frame = bounds
       fill.path = Shapes.continuous(bounds, radius: SettingsMetrics.sheetRadius)
-      fill.fillColor = NSColor.black.withAlphaComponent(SettingsSheetMetrics.dimOpacity).cgColor
+      fill.fillColor = NSColor.scrim.cgColor
       CATransaction.commit()
     }
     /// A tap is a press and its release both on the dim itself (`ClickOut`): a release alone, from a press that went

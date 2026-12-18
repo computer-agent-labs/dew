@@ -197,8 +197,8 @@ class StandardButton: NSView {
 /// list on the panel's glass: Ask Dew (Dew Agent's mark), Extensions, Downloads and, under a hairline, Send page to side.
 /// Each row is the + menu's row (`SidebarCreateMenu`) at 120 %: 48 pt, 2 pt apart, its icon 18 pt in a 24 pt box 10 pt
 /// in, its name 16 medium at 46 pt, its keys as glass keys (`HintGlassKey`, 22 pt) 10 pt from its end; clear at rest,
-/// primary 8 % hovered and 14 % pressed. The button's keys are plain glyphs right after its words (design rule K4: a
-/// button's).
+/// Background 3 hovered and 4 pressed, see-through. The button's keys are plain glyphs right after its words (design
+/// rule K4: a button's).
 @MainActor
 final class SplitHome: NSView {
   private let app: AppState
@@ -245,7 +245,7 @@ final class SplitHome: NSView {
     plus.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     newSide.content.layer?.addSublayer(plus)
     DewType.track(newTitle, Self.textSize, weight: .semibold)
-    newTitle.textColor = .labelColor
+    newTitle.textColor = .textPrimary
     newTitle.lineBreakMode = .byTruncatingTail
     newSide.content.addSubview(newTitle)
     newSide.action = { [weak app] in app?.actions.newPage(inSide: true) }
@@ -382,7 +382,7 @@ final class SplitHome: NSView {
     let words = min(ts.width - 4, room)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if let image = SymbolImages.image("plus", pointSize: Self.iconSize, weight: .semibold, color: .labelColor, appearance: appearance, scale: scale) {
+    if let image = SymbolImages.image("plus", pointSize: Self.iconSize, weight: .semibold, color: .textPrimary, appearance: appearance, scale: scale) {
       image.apply(to: plus)
       plus.bounds = CGRect(origin: .zero, size: image.size)
       let ink = SymbolImages.inkMiddle("plus", pointSize: Self.iconSize, weight: .semibold, of: image)
@@ -418,7 +418,7 @@ final class SplitHome: NSView {
         y += 5 - Self.rowGap
         let line = 1 / scale
         hairline.frame = CGRect(x: x0 + Self.textX, y: y, width: max(0, column - Self.textX - Self.endRoom), height: line)
-        hairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        hairline.backgroundColor = NSColor.line.cgColor(in: appearance)
         y += line + 5
       }
       row.frame = CGRect(x: x0, y: y, width: column, height: Self.rowHeight)
@@ -428,7 +428,7 @@ final class SplitHome: NSView {
   }
 
   /// New Side Page's button: a dialog's key (`ModalKeyFace`, design rule G14: the emboss's light and shadow and the
-  /// key's side and foot), gray as the panel's controls (primary 5 %, 8 % hovered, 14 % pressed: the glass shows
+  /// key's side and foot), gray as the panel's controls (Background 2, 3 hovered, 4 pressed, see-through: the glass shows
   /// through, design rule G13), r8; pressed, the key goes flat, no shrink (as `SettingsMainButton` in the accent).
   final class NewSideButton: StandardButton {
     private let face = ModalKeyFace()
@@ -458,7 +458,7 @@ final class SplitHome: NSView {
       layer?.masksToBounds = false
       layer?.backgroundColor = nil
       face.frame = bounds
-      face.fill = NSColor.labelColor.opacity(held ? 0.14 : hovering ? 0.08 : 0.05)
+      face.fill = held ? NSColor.background4Glass : hovering ? .background3Glass : .background2Glass
     }
 
     override func hoverChanged() { needsLayout = true }
@@ -472,7 +472,7 @@ final class SplitHome: NSView {
 
   /// A side view's row (`SidebarCreateMenu`'s at 120 %): its icon 18 pt in a 24 pt box 10 pt in, its name 16 medium at
   /// 46 pt, its keys as 22 pt glass keys 10 pt from its end, 14 pt clear of the name (hidden first when the row runs
-  /// short, design rule W10); clear at rest, primary 8 % hovered, 14 % pressed, no scale.
+  /// short, design rule W10); clear at rest, Background 3 hovered, 4 pressed, see-through, no scale.
   final class Row: StandardButton {
     private let app: AppState
     let icon: String
@@ -506,12 +506,12 @@ final class SplitHome: NSView {
       radius = 8
       scaleAmount = nil
       color = .clear
-      hoveredColor = NSColor.labelColor.opacity(0.08)
-      pressedColor = NSColor.labelColor.opacity(0.14)
+      hoveredColor = .background3Glass
+      pressedColor = .background4Glass
       self.action = action
       self.title.stringValue = title
       DewType.track(self.title, SplitHome.textSize, weight: .medium)
-      self.title.textColor = .labelColor
+      self.title.textColor = .textPrimary
       self.title.lineBreakMode = .byTruncatingTail
       content.addSubview(self.title)
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -539,13 +539,13 @@ final class SplitHome: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       if let chosenIcon,
-         let drawn = IconGlyph.draw(chosenIcon, .init(color: .labelColor, fontSize: SplitHome.iconSize, weight: .regular, size: 0, height: 0),
+         let drawn = IconGlyph.draw(chosenIcon, .init(color: .textPrimary, fontSize: SplitHome.iconSize, weight: .regular, size: 0, height: 0),
                                     cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: drawn.frame.size)
         glyph.position = CGPoint(x: Pixel.round(SplitHome.iconX + SplitHome.iconBox / 2, scale: scale),
                                  y: Pixel.round(capitals, scale: scale))
-      } else if let image = SymbolImages.image(icon, pointSize: SplitHome.iconSize, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
+      } else if let image = SymbolImages.image(icon, pointSize: SplitHome.iconSize, weight: .regular, color: .textPrimary, appearance: appearance, scale: scale) {
         image.apply(to: glyph)
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         // The ink's middle on the box's middle and on the words' (a picture, the Dew mark, by its own middle).
@@ -666,7 +666,7 @@ final class DownloadsSide: NSView {
     // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Extensions; the three move to the
     // ladder together
     SidePanelHeader.trackTitle(title)
-    title.textColor = .labelColor
+    title.textColor = .textPrimary
     title.lineBreakMode = .byTruncatingTail
     clear.action = { [weak self] in self?.clearAll() }
     clear.setAccessibilityLabel("Clear all")
@@ -792,7 +792,7 @@ final class DownloadsSide: NSView {
 
   final class FlippedList: NSView { override var isFlipped: Bool { true } }
 
-  /// No downloads: the arrow (30 pt semibold, secondary at 60 %) and one line (13, secondary), 12 pt apart, a little
+  /// No downloads: the arrow (30 pt semibold, tertiary) and one line (13, secondary), 12 pt apart, a little
   /// above the middle of the room under the header: the Extensions panel's empty state's piece and line.
   final class EmptyState: NSView {
     private let glyph = StillLayer()
@@ -804,7 +804,7 @@ final class DownloadsSide: NSView {
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(glyph)
       DewType.track(line, 13)
-      line.textColor = .secondaryLabelColor
+      line.textColor = .textSecondary
       addSubview(line)
       setAccessibilityIdentifier("sideView.downloads.empty")
     }
@@ -822,7 +822,7 @@ final class DownloadsSide: NSView {
     override func layout() {
       super.layout()
       let scale = window?.backingScaleFactor ?? 2
-      let g = SymbolImages.image("arrow.down.circle", pointSize: 30, weight: .semibold, color: NSColor.secondaryLabelColor.opacity(0.6),
+      let g = SymbolImages.image("arrow.down.circle", pointSize: 30, weight: .semibold, color: NSColor.textTertiary,
                                  appearance: effectiveAppearance, scale: scale)
       let ls = line.intrinsicContentSize
       let block = (g?.size.height ?? 0) + 12 + ls.height
@@ -1015,7 +1015,7 @@ final class DownloadsSide: NSView {
       let textX = pad + Self.iconSize + Self.iconGap
       let textWidth = max(0, wordsEnd - textX)
       let nameText = NSMutableAttributedString(string: shown.filename, attributes: [.font: DewType.font(13, weight: .medium),
-                                                                                 .foregroundColor: NSColor.labelColor])
+                                                                                 .foregroundColor: NSColor.textPrimary])
       if shown.state == .cancelled {
         nameText.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: nameText.length))
       }
@@ -1028,7 +1028,7 @@ final class DownloadsSide: NSView {
       cut.lineBreakMode = said.struck ? .byTruncatingMiddle : .byTruncatingTail
       var attributes: [NSAttributedString.Key: Any] = [
         .font: DewType.font(13), .paragraphStyle: cut,
-        .foregroundColor: said.failure ? NSColor.alert : NSColor.secondaryLabelColor,
+        .foregroundColor: said.failure ? colors.levels.ink(.error) : NSColor.textSecondary,
       ]
       if said.struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
       detail.setIfChanged(NSAttributedString(string: said.text, attributes: attributes))
@@ -1045,7 +1045,7 @@ final class DownloadsSide: NSView {
       tint.isHidden = !shown.isFlagged
       if shown.isFlagged {
         tint.frame = CGRect(x: 0, y: 0, width: width, height: height)
-        tint.backgroundColor = NSColor.alert.opacity(0.12).cgColor(in: appearance)
+        tint.backgroundColor = NSColor.alert.tint(.faint).cgColor(in: appearance)
       }
       let mid = pad + content / 2
       let textTop = Pixel.round(mid - block / 2, scale: scale)
@@ -1055,7 +1055,7 @@ final class DownloadsSide: NSView {
       if let destination = shown.destination {
         icon.image = fileIcon(destination)
         icon.frame = slot
-      } else if let arrow = SymbolImages.image("arrow.down.circle", imageHeight: Self.iconSize - 4, color: .secondaryLabelColor,
+      } else if let arrow = SymbolImages.image("arrow.down.circle", imageHeight: Self.iconSize - 4, color: .textSecondary,
                                                appearance: appearance, scale: scale) {
         icon.image = NSImage(cgImage: arrow.image, size: arrow.size)
         icon.frame = Pixel.centered(arrow.size, on: CGPoint(x: slot.midX, y: slot.midY), scale: scale)
@@ -1071,7 +1071,7 @@ final class DownloadsSide: NSView {
         let y = textTop + words + 6
         let barWidth = max(0, width - pad - textX)
         track.frame = CGRect(x: textX, y: y, width: barWidth, height: 3)
-        track.backgroundColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+        track.backgroundColor = NSColor.line.cgColor(in: appearance)
         bar.frame = CGRect(x: textX, y: y, width: barWidth * max(0, min(1, shown.progress)), height: 3)
         bar.backgroundColor = colors.accent.cgColor(in: appearance)
       }

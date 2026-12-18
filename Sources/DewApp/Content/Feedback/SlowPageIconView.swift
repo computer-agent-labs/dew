@@ -33,7 +33,7 @@ final class SlowPageIconView: NSView {
   func update(stopped: Bool, dark: Bool, animates: Bool) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    shape.strokeColor = (dark ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.5)).cgColor
+    shape.strokeColor = NSColor.textTertiary.cgColor(in: NSAppearance(named: dark ? .darkAqua : .aqua) ?? effectiveAppearance)
     if self.stopped != stopped {
       shape.path = stopped ? Self.cross : Self.hourglass
     }

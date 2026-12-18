@@ -1166,7 +1166,7 @@ private final class MiniWindowEarlyContentView: NSView {
     layer?.masksToBounds = true
     layer?.cornerRadius = windowCornerRadius
     layer?.cornerCurve = WindowCorners.layerCurve
-    layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    layer?.backgroundColor = NSColor.background1.cgColor(in: effectiveAppearance)
     browserContainer.layer?.cornerRadius = pageRadius
     addSubview(browserContainer)
   }

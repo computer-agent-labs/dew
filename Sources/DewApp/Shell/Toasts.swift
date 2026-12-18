@@ -439,7 +439,7 @@ final class Toasts: NSView {
       guard let card = cards[toast.id] else { continue }
       let position = ToastStackLayout.position(index: index, count: toasts.count)
       let scale = ToastStackLayout.scale(position: position, hovered: hovered)
-      let opacity = ToastStackLayout.opacity(position: position, hovered: hovered)
+      let opacity = ToastStackLayout.opacity(position: position, hovered: hovered)  // color: none, the card's depth
       let target = CGRect(x: Self.clipMargin, y: top + frames.tops[index], width: width, height: heights[index])
       // `ToastPeekMask`: on glass an older card at rest shows only its strip above the next one (the rest would show
       // through it), revealed whole while the stack is hovered.
@@ -790,8 +790,8 @@ final class Toasts: NSView {
     override var isFlipped: Bool { true }
   }
 
-  /// "Clear all" (`ToastClearAllButton`): 12 pt secondary at 70 % (90 % hovered) in a capsule, 4 pt above and below and 8 at
-  /// the sides, the frame color with a 0.5 pt primary 30 % line; 2 % bigger hovered.
+  /// "Clear all" (`ToastClearAllButton`): 12 pt tertiary (secondary hovered) in a capsule, 4 pt above and below and 8 at
+  /// the sides, the frame color with a 0.5 pt strong line; 2 % bigger hovered.
   final class ClearAllButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -859,7 +859,7 @@ final class Toasts: NSView {
       let radius = fittingSize.height / 2
       layer?.cornerRadius = radius
       if palette.glassFrame {
-        // `Capsule().fill(background.opacity(frameGlassFillOpacity)).liquidGlass(in: Capsule())`, a 1 pt primary 5 % line.
+        // `Capsule().fill(background.opacity(frameGlassFillOpacity)).liquidGlass(in: Capsule())`, a 1 pt line.
         let view = glass ?? {
           let view = GlassView()
           glassFill.wantsLayer = true
@@ -871,19 +871,20 @@ final class Toasts: NSView {
         view.isHidden = false
         view.cornerRadius = radius
         glassFill.layer?.cornerRadius = radius
-        glassFill.layer?.backgroundColor = palette.background
-          .opacity(palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))).cgColor(in: appearance)
+        // color: the frame glass's fill, its codified opacity (`frameGlassFillOpacity`)
+        glassFill.layer?.backgroundColor = palette.background.opacity(palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance)))
+          .cgColor(in: appearance)
         layer?.backgroundColor = NSColor.clear.cgColor
         layer?.borderWidth = 1
-        layer?.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+        layer?.borderColor = NSColor.line.cgColor(in: appearance)
       } else {
         glass?.isHidden = true
         layer?.backgroundColor = palette.background.cgColor(in: appearance)
         layer?.borderWidth = 0.5
-        layer?.borderColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+        layer?.borderColor = NSColor.lineStrong.cgColor(in: appearance)
       }
       glass?.frame = bounds
-      label.textColor = NSColor.secondaryLabelColor.opacity(hovering ? 0.9 : 0.7)
+      label.textColor = hovering ? NSColor.textSecondary : .textTertiary
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: 8 - 2, y: 4, width: s.width, height: s.height)
     }
@@ -898,9 +899,9 @@ final class Toasts: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; label.textColor = NSColor.secondaryLabelColor.opacity(0.9); grow() }
+    override func mouseEntered(with event: NSEvent) { hovering = true; label.textColor = NSColor.textSecondary; grow() }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.secondaryLabelColor.opacity(0.7); grow() }
+    override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.textTertiary; grow() }
 
     /// `scaleEffect(hovering ? 1.02 : 1)` about its center, on `animationWrapper(.interactiveSpring(), value: hovering)`.
     private func grow() {
@@ -1087,7 +1088,7 @@ final class Toasts: NSView {
       // The ✕ counts at its symbol's height (a bare 13 pt semibold `multiply`), not the pill view's fitting size (the
       // key caps toast's row came out taller, its title 1-2 px low).
       let cross = toast?.showsDismissButton == true
-        ? SymbolImages.image("multiply", pointSize: 13, weight: .semibold, color: .labelColor, appearance: effectiveAppearance, scale: scale)?.size.height ?? 0
+        ? SymbolImages.image("multiply", pointSize: 13, weight: .semibold, color: .textPrimary, appearance: effectiveAppearance, scale: scale)?.size.height ?? 0
         : 0
       let tallest = max(icon.bounds.height, title.intrinsicContentSize.height, cross)
       return (tallest * scale).rounded(.up) / scale
@@ -1153,15 +1154,15 @@ final class Toasts: NSView {
         icon.bounds = CGRect(origin: .zero, size: symbol.size)
       }
       title.attributedStringValue = NSAttributedString(string: toast.title, attributes: [.font: DewType.font(13, weight: .semibold),
-                                                                                         .foregroundColor: NSColor.labelColor])
+                                                                                         .foregroundColor: NSColor.textPrimary])
       text.stringValue = toast.text
       DewType.track(text, 13)
-      text.textColor = .secondaryLabelColor
+      text.textColor = .textSecondary
       text.isHidden = toast.text.isEmpty
       if let s = toast.struckText, !s.isEmpty {
         struck.isHidden = false
         struck.attributedStringValue = NSAttributedString(string: s, attributes: [
-          .font: DewType.font(12), .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.tertiaryLabelColor,
+          .font: DewType.font(12), .strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: NSColor.textTertiary,
         ])
       } else {
         struck.isHidden = true
@@ -1169,7 +1170,7 @@ final class Toasts: NSView {
       keysLabel.isHidden = toast.keysLabel == nil || toast.keys.isEmpty
       keysLabel.stringValue = toast.keysLabel ?? ""
       DewType.track(keysLabel, 13)
-      keysLabel.textColor = .secondaryLabelColor
+      keysLabel.textColor = .textSecondary
       // `ContentKeyCapRow`: in macOS's order (⌥⌘←). A tip's toast has the Tips cards' keys: Lazy Search's clear glass
       // keys (`HintGlassKey`, 18 pt), in the same order.
       if toast.glassKeys {
@@ -1185,7 +1186,7 @@ final class Toasts: NSView {
         keysFrame.setAccessibilityElement(false)
       }
       dismiss.isHidden = !toast.showsDismissButton
-      dismiss.style(symbol: "multiply", title: nil, color: NSColor.secondaryLabelColor.opacity(0.9), appearance: appearance)
+      dismiss.style(symbol: "multiply", title: nil, color: NSColor.textSecondary, appearance: appearance)
       if let action = toast.action {
         primary.isHidden = false
         let keys = action.plain ? [] : action.shortcutHint
@@ -1196,7 +1197,7 @@ final class Toasts: NSView {
       }
       if let action = toast.secondaryAction {
         secondary.isHidden = false
-        secondary.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
+        secondary.style(symbol: nil, title: action.title, color: .textSecondary, appearance: appearance)
         secondary.showKeys([], colors: palette, appearance: appearance)
       } else {
         secondary.isHidden = true
@@ -1214,12 +1215,12 @@ final class Toasts: NSView {
         more.append(pill)
       }
       for (pill, action) in zip(more, moreActions) {
-        pill.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
+        pill.style(symbol: nil, title: action.title, color: .textSecondary, appearance: appearance)
         pill.showKeys([], colors: palette, appearance: appearance)
       }
       progressTrack.isHidden = toast.progress == nil
       progressBar.isHidden = toast.progress == nil
-      progressTrack.backgroundColor = palette.background.highlighted(.low).cgColor(in: appearance)
+      progressTrack.backgroundColor = palette.levels.background2.cgColor(in: appearance)
       progressBar.backgroundColor = palette.accent.cgColor(in: appearance)
       // The ground.
       let radius = Metrics.tabRowCornerRadius
@@ -1237,10 +1238,10 @@ final class Toasts: NSView {
         view.cornerRadius = radius
         // The opacity in the color.
         if overFrostedPicture, !palette.incognito {
-          view.contentView?.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.28).cgColor
+          view.contentView?.layer?.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
         } else {
-          let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-          view.contentView?.layer?.backgroundColor = palette.background.opacity(fillOpacity).cgColor(in: appearance)
+          view.contentView?.layer?.backgroundColor = palette.background
+            .opacity(palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)).cgColor(in: appearance)
         }
         view.contentView?.alphaValue = 1
         fill.removeFromSuperlayer()
@@ -1256,7 +1257,7 @@ final class Toasts: NSView {
         fill.backgroundColor = palette.background.cgColor(in: appearance)
         hairline.fillColor = nil
         hairline.lineWidth = 0.5
-        hairline.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+        hairline.strokeColor = NSColor.lineStrong.cgColor(in: appearance)
         if fill.superlayer == nil { content.layer?.insertSublayer(fill, at: 0); content.layer?.addSublayer(hairline) }
       }
       needsLayout = true

@@ -562,7 +562,7 @@ final class StripLandingFlight {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.transform = transform
-    layer.opacity = Float(FolderGulpPath.opacity(at: t))
+    layer.opacity = Float(FolderGulpPath.opacity(at: t))   // color: a layer's opacity on the path, not a color
     CATransaction.commit()
     if t >= 1 { finish() }
   }
@@ -722,7 +722,7 @@ final class StripHeldOutline {
     guard shows else { return }
     layer.frame = bounds
     layer.path = Shapes.continuous(bounds.insetBy(dx: 0.75, dy: 0.75), radius: Metrics.tabRowCornerRadius - 0.75)
-    layer.fillColor = accent.opacity(0.16).cgColor(in: appearance)
+    layer.fillColor = accent.tint(.soft).cgColor(in: appearance)
     layer.strokeColor = accent.cgColor(in: appearance)
   }
 }
@@ -734,7 +734,7 @@ final class StripFolderDropArea: NSView {
   private let outline = DropOutline()
   private let text = Label(labelWithString: "Drop pages here")
   private var lit = false
-  private var accent: NSColor = .controlAccentColor
+  private var accent: NSColor = .accentMain
 
   init() {
     super.init(frame: .zero)

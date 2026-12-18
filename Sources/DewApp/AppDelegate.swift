@@ -431,7 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           clipView.layer?.maskedCorners = geo.toolbarBand > 0
             ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-          clipView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+          clipView.layer?.backgroundColor = app.palette.levels.background1.cgColor(in: clipView.effectiveAppearance)
           if let browser = services.runtime.ensureBrowser(for: primary, beforeLoad: { browser in
             browser.view.frame = contentRect
             browser.view.autoresizingMask = []
@@ -643,7 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           clipView.layer?.maskedCorners = geo.toolbarBand > 0
             ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-          clipView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+          clipView.layer?.backgroundColor = app.palette.levels.background1.cgColor(in: clipView.effectiveAppearance)
           browser.view.frame = contentRect
           browser.view.autoresizingMask = []
           clipView.addSubview(browser.view)

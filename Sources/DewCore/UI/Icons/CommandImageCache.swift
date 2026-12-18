@@ -79,6 +79,7 @@ public final class CommandImageCache {
 
   /// Accent key color of a loaded image, used by the Magic color scheme. `nil`
   /// until the image is loaded and its accent extracted (off the main actor). `offline`: as in `image(for:offline:)`.
+  // color: a favicon's own accent, read from its pixels (a name, not a system color)
   public func accentColor(for url: URL, offline: Bool = false) -> ThemeAccentColor? {
     let entry = entry(url)
     if !entry.wantsAccent { entry.wantsAccent = true }

@@ -353,7 +353,7 @@ final class UIPointCardView: NSView {
     layer?.addSublayer(dot)
     header.lineBreakMode = .byTruncatingTail
     header.maximumNumberOfLines = 1
-    body.textColor = .labelColor
+    body.textColor = .textPrimary
     for view in [header, body] as [NSView] { addSubview(view) }
     for label in [header, body] as [NSTextField] { label.setAccessibilityElement(false) }
     setAccessibilityElement(false)
@@ -391,7 +391,7 @@ final class UIPointCardView: NSView {
     body.isHidden = !showsBody
     if showsBody {
       body.setIfChanged(NSAttributedString(string: shown.text ?? "", attributes: [
-        .font: DewType.font(13), .foregroundColor: NSColor.labelColor]))
+        .font: DewType.font(13), .foregroundColor: NSColor.textPrimary]))
     }
     glass.color = shown.color
     glass.notch = shown.notchEdge.map { ($0, shown.notchOffset) }

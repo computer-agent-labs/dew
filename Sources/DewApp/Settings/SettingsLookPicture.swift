@@ -245,13 +245,14 @@ final class SettingsLookPicture: NSView {
         face.gradient.isHidden = true
         face.grain.isHidden = true
         face.grain.contents = nil
+        // color: a theme picker's swatch
         face.base.backgroundColor = NSColor(white: shown.dark ? 0.15 : 0.965, alpha: 1).cgColor
       }
       face.tint.isHidden = shown.tint == nil
       if let tint = shown.tint {
         face.tint.backgroundColor = tint.cgColor(in: NSAppearance(named: shown.dark ? .darkAqua : .aqua) ?? effectiveAppearance)
       }
-      face.edge.strokeColor = (shown.dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.1)).cgColor
+      face.edge.strokeColor = NSColor.line.cgColor(in: NSAppearance(named: shown.dark ? .darkAqua : .aqua) ?? effectiveAppearance)
     }
     // System: the dark window (and its shadow) right of the sidebar's middle, over the light one.
     for (index, face) in faces.enumerated() { face.holder.mask = (look == .system && index == 1) ? splitMask : nil }
@@ -333,7 +334,7 @@ final class SettingsLookPicture: NSView {
     if key.sidebar != nil, key.look == .system { return [Face(dark: key.dark)] }
     switch key.look {
     case .magic:
-      return [Face(dark: key.dark, tint: SetupLookThumbnail.defaultMagicTint.opacity(key.dark ? 0.3 : 0.26))]
+      return [Face(dark: key.dark, tint: SetupLookThumbnail.defaultMagicTint.tint(.medium))]
     case .custom:
       // The Custom theme's own frame (its gradient and grain) round the little app, in its appearance.
       let theme = key.custom ?? .default

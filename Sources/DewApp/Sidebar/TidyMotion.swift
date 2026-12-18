@@ -50,12 +50,12 @@ final class TidyWave {
       .map { $0.offsetBy(dx: -frame.minX, dy: -frame.minY) }
     rest.frame = hair ?? CGRect(x: 0, y: mid, width: width, height: 0)
     rest.isHidden = hair == nil
-    rest.backgroundColor = NSColor.labelColor.opacity(Self.restInk).cgColor(in: appearance)
+    rest.backgroundColor = NSColor.line.cgColor(in: appearance)
     ahead.backgroundColor = rest.backgroundColor
     glow.frame = layer.bounds
     line.frame = layer.bounds
-    glow.strokeColor = accent.opacity(0.22).cgColor(in: appearance)
-    line.strokeColor = accent.opacity(0.9).cgColor(in: appearance)
+    glow.strokeColor = accent.tint(.medium).cgColor(in: appearance)
+    line.strokeColor = accent.cgColor(in: appearance)
   }
 
   /// The trace with its front at `front`, `t` seconds in, at `level` (1 running, ringing down to 0).
