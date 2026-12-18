@@ -139,6 +139,17 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
     super.paste(sender)
   }
 
+  /// Paste is on for pictures the owner takes too: a plain-text view turns it on only for what it reads itself (words,
+  /// links, file names), so a screenshot or a copied image alone (picture data, nothing else) would leave Paste off and
+  /// ⌘V would never reach `paste`.
+  override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+    if item.action == #selector(paste(_:)), isEditable, !refusesText, takesPictures?() == true,
+       AppExtras.chatField?.holdsPictures(.general) == true {
+      return true
+    }
+    return super.validateUserInterfaceItem(item)
+  }
+
   func textDidChange(_ notification: Notification) { onEdit?(AgentInput.isActive) }
 
   /// The field is off: it still takes the keyboard when clicked, so keys typed there stay in it rather than reaching the

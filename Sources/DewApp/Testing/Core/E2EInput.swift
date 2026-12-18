@@ -201,6 +201,18 @@ extension WindowInput {
       await settle(interval)
     }
   }
+
+  /// ⌘V into `view` as the Edit menu does it: the menu's Paste is checked with the view (`validateUserInterfaceItem`) and
+  /// sent to it only when that turns it on. False when Paste is off, as a person's ⌘V would beep. The menu would look
+  /// for the view through the key window, which a background run's window isn't, so the view is named instead.
+  @discardableResult
+  static func menuPaste(into view: NSView) -> Bool {
+    let paste = #selector(NSText.paste(_:))
+    let item = NSApp.mainMenu?.items.lazy.compactMap { $0.submenu?.items.first { $0.action == paste } }.first
+      ?? NSMenuItem(title: "Paste", action: paste, keyEquivalent: "v")
+    guard let validator = view as? NSUserInterfaceValidations, validator.validateUserInterfaceItem(item) else { return false }
+    return NSApp.sendAction(paste, to: view, from: item)
+  }
 }
 
 /// An interactive mouse drag made of posted events with real-time pacing, for drags whose target is only known once
