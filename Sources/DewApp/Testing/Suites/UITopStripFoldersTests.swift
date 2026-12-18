@@ -12,6 +12,7 @@ import DewCore
 extension UISuites {
   func addTopStripFolderTests(_ s: E2ESuite) {
     addTopStripPlacementTests(s)
+    addTopStripDragStillTests(s)
     // A HID fling under a still pointer: only the pill under it lights throughout the scroll and momentum.
     s.test("sidebar at the top scroll hover follows the pill under a stationary pointer",
            timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
