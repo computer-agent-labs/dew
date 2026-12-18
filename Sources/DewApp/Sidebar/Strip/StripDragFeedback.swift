@@ -166,7 +166,8 @@ extension StripDrag {
   }
 
   /// Where a release would go, as the strip shows it: the slot's place (an idle slot's room is no place), the page or
-  /// folder held, or the target lit. A new one ticks (`SidebarStrip`), and `track` holds it against a wobble at an edge.
+  /// folder held, or the target lit. A new landing ticks (`SidebarStrip`, `Place.landing`), and `track` holds it
+  /// against a wobble at an edge.
   struct Place: Equatable {
     var row: RowKind?
     var slotBefore: UUID?
@@ -184,8 +185,30 @@ extension StripDrag {
     var mainCell = false
     var mainCreate = false
 
+    /// The page whose chooser shows with no choice under the pointer: a release still goes where the slot is.
+    var chooser: UUID?
+    /// The slot stands at the Pinned section's end (`StripDrag.slotAtPinnedEnd`).
+    var pinnedEnd = false
+
     /// Not a held page or folder, nor the Subpage chooser: those keep their own timing and halves.
-    var holdsAtEdges: Bool { heldPage == nil && pageChoice == nil && heldFolder == nil }
+    var holdsAtEdges: Bool { heldPage == nil && pageChoice == nil && heldFolder == nil && chooser == nil }
+
+    /// Where a release lands, which is what ticks when it changes. A Subpage chooser with nothing picked under the
+    /// pointer isn't a place of its own: it comes over the place the slot showed and leaves it as it was (a release on
+    /// the pill goes by that pill's half; off it, nowhere), so it doesn't tick as it opens or closes; picking a choice
+    /// does. A folder lit by a hold takes what's carried at its end as its pill's outline does. Pin (the Pinned line,
+    /// its box, the trailing pin) puts what's carried at the end of Pinned, as the slot at the section's end does. Each
+    /// is one place. (A slow pass paused on a page and ticked as its chooser came, and again leaving; held on a folder,
+    /// it ticked as the hold lit the pill and again as the outline came back; across the Pinned line, it ticked from
+    /// the section's end onto the line for the same landing.)
+    var landing: Place {
+      if pin || pinnedEnd { return Place(pin: true) }
+      var at = self
+      at.chooser = nil
+      at.slotFolder = heldFolder ?? slotFolder
+      at.heldFolder = nil
+      return at
+    }
   }
 
   var place: Place {
@@ -199,11 +222,16 @@ extension StripDrag {
       at.slotDivider = slotDivider
       at.slotAfterDivider = slotAfterDivider
     }
-    at.heldPage = pageDropOffer?.pageID ?? heldPage?.id
+    if let offer = pageDropOffer, offer.selected == nil {
+      at.chooser = offer.pageID
+    } else {
+      at.heldPage = pageDropOffer?.pageID ?? heldPage?.id
+    }
     at.pageChoice = pageDropOffer?.selected
     at.heldFolder = heldFolder?.id
     at.slotFolder = slotFolder?.id
     at.pin = overPin
+    at.pinnedEnd = slotAtPinnedEnd
     at.favorites = overFavorites
     at.sideCell = overSideCell
     at.mainCell = overMainCell

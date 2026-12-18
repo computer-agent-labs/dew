@@ -967,15 +967,16 @@ final class StripRow: NSView, WindowMoveHolding {
     return DestinationKey(lifted: lifted.entry.id, at: drag.place)
   }
 
-  /// A tick for each new place, as the column's drags tick (`TabDragSession.move(to:)`'s new slot, a row lit or let go
-  /// of, a drop area come over): not for the place a pill is picked up at, and not for leaving
-  /// every place (nothing shows then).
+  /// A tick for each new landing, where a release would now go (`StripDrag.Place.landing`), as the column's drags tick
+  /// for a new slot or drop area (`TabDragSession.move(to:)`): not for a new look of the same landing, not for the
+  /// place a pill is picked up at, and not for leaving every place (nothing shows then).
   private func destinationChanged() {
     let now = destinationKey()
     let was = shownDestination
     shownDestination = (now.lifted, now.at)
     showCreateTarget(now.at.mainCreate)
-    guard now.lifted != nil, now.lifted == was.lifted, now.at != was.at, now.at != StripDrag.Place() else { return }
+    guard now.lifted != nil, now.lifted == was.lifted, now.at.landing != was.at.landing,
+          now.at.landing != StripDrag.Place() else { return }
 #if DEW_E2E
     StripFeedbackProbe.haptics += 1
 #endif

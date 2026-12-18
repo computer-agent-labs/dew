@@ -15,6 +15,20 @@ extension UISuites {
         try await self.stripDragHoldsStill(ctx, carrying: carried)
       }
     }
+    for carried in ["page", "pin", "folder's page", "folder"] {
+      s.test("sidebar at the top drag sweeps the strip with a \(carried): moved slowly from the strip's left end to its right end and back, with pauses, each place shows once, ticks once, and the slot moves only the way the pointer does",
+             timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+        try await self.stripSweep(ctx, carrying: carried)
+      }
+    }
+    s.test("sidebar at the top drag onto the Pinned line with a folder: with pins there, the line and the Pinned section's end are one place, and the folder let go there is pinned at the end",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      try await self.stripFolderOnPinnedLine(ctx)
+    }
+    s.test("sidebar at the top drag from the Pinned section's end onto empty Main: the move ticks once and the pin let go there is unpinned",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      try await self.stripPinOntoEmptyMain(ctx)
+    }
     s.test("sidebar at the top drag holds still with a subpage: carried up out of its drawer onto the strip and just off it toward the page, no place shows there and nothing ticks",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       try await self.stripSubpageLeavesQuietly(ctx)
@@ -219,5 +233,291 @@ extension UISuites {
     ctx.log("ticks at rest or wobble, all spots: \(total)")
     ctx.log("unsteady:\n  " + (unsteady.isEmpty ? "none" : unsteady.joined(separator: "\n  ")))
     ctx.expect(unsteady.isEmpty, "a rest or a 1-2 pt wobble keeps the place and ticks at most once", "\(unsteady.count)")
+  }
+}
+
+extension UISuites {
+  /// A pill carried from the strip's left end to its right end and back, one point an event at a hand's slow pace with
+  /// short pauses (none long enough to start a hold over a pill), the way a person looks for a place. Every place along
+  /// the way shows once and ticks once, and the slot only moves the way the pointer does: it never goes back, and
+  /// nothing between two places shows a place met before. Logs every place met (the pointer's x, the place, where the
+  /// slot stands, the ticks) and, with `DEW_E2E_RECORD_VIDEO=1`, films the strip with each tick marked.
+  @MainActor
+  fileprivate func stripSweep(_ ctx: E2EContext, carrying carried: String) async throws {
+    let pinnedMode = PinnedSection.isEnabled
+    ctx.onCleanup { PinnedSection.isEnabled = pinnedMode }
+    PinnedSection.isEnabled = true
+    let names = ["p1", "p2", "a", "b", "b1", "c", "d", "f1", "f2", "e", "g", "s1"]
+    let tree: [(String, [String])] = [("p1", []), ("p2", []), ("a", []), ("b", ["b1"]), ("c", []), ("d", []),
+                                      ("f1", []), ("f2", []), ("e", []), ("g", []), ("s1", [])]
+    let t = try await self.topStrip(ctx, tree: tree, folder: ["f1", "f2"])
+    let (app, w, workspace) = (t.app, t.w, t.workspace)
+    var byID: [UUID: String] = [t.folder.id: "F"]
+    for n in names { byID[try t.page(n).id] = n }
+    app.actions.pinTabs([try t.page("p1"), try t.page("p2")], pinned: true)
+    app.actions.toggleTabInSideView(try t.page("s1"))
+    if let fav = app.actions.addFavorite(url: try ctx.fixture("/nav/a.html"), title: "Fav", open: false) {
+      byID[fav.id] = "fav"
+      ctx.onCleanup { app.library.removeFavorite(fav) }
+    }
+    await ctx.sleep(0.8)
+    let d = try ctx.unwrap(app.dragController.strip?.row.drag, "the strip's drag")
+    @MainActor func name(_ id: UUID?) -> String { id.map { byID[$0] ?? "?" } ?? "-" }
+    @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+    @MainActor func pill(_ id: UUID) -> NSRect? { frame("strip.pill.\(id.uuidString)") }
+    @MainActor func ticks() -> Int { StripFeedbackProbe.haptics + app.dragController.hapticCount }
+    @MainActor func entries() -> [String] { SidebarStripRow.strip(for: workspace).entries.map { name($0.id) } }
+    /// What a release would do, in a word (a hold's wait over a pill's middle left out: it changes no place).
+    @MainActor func place() -> String {
+      guard d.isDragging else { return d.lifted == nil ? "none" : "handed" }
+      var parts: [String] = []
+      if d.overPin { parts.append("pin") }
+      if d.overPinCell { parts.append("pinCell") }
+      if d.overFavorites { parts.append("fav") }
+      if d.overSideCell { parts.append("sideCell") }
+      if d.overMainCell { parts.append("mainCell") }
+      if d.overMainCreate { parts.append("create") }
+      if let offer = d.pageDropOffer { parts.append("offer(\(name(offer.pageID)):\(offer.selected.map { "\($0)" } ?? "-"))") }
+      if let p = d.heldPage { parts.append("held(\(name(p.id)))") }
+      if let f = d.heldFolder { parts.append("heldFolder(\(name(f.id)))") }
+      if let f = d.slotFolder { parts.append("inFolder(\(name(f.id)))") }
+      if let row = d.slotRow, !d.slotIdle {
+        var s = "\(row == .strip ? "S" : "D")["
+        if let b = d.slotBefore { s += "<\(name(b))" }
+        if let a = d.slotAfter { s += ">\(name(a))" }
+        if d.slotInPinned { s += " pinned" }
+        if d.slotIndented { s += " sub" }
+        if d.slotAtPinnedEnd { s += " end" }
+        parts.append(s + "]")
+      }
+      return parts.isEmpty ? "nothing" : parts.joined(separator: " ")
+    }
+    /// Where the strip's slot stands on screen (window x), while it's shown.
+    @MainActor func slotSpan() -> ClosedRange<CGFloat>? {
+      guard d.isDragging, d.slotRow == .strip, !d.slotIdle, let slot = d.stripSlot, let space = d.space else { return nil }
+      let r = space.convert(slot, to: nil)
+      return r.minX...r.maxX
+    }
+
+    let strip = try ctx.unwrap(frame("sidebar"), "the strip")
+    let y = strip.midY
+    let initial = entries()
+    ctx.log("strip \(NSStringFromRect(strip)) entries \(initial)")
+    for (id, n) in byID.sorted(by: { $0.value < $1.value }) {
+      if let f = pill(id) { ctx.log("  pill \(n) \(Int(f.minX))-\(Int(f.maxX))") }
+    }
+    for id in ["strip.mainLabel", "strip.pinnedRule", "strip.sideLabel", "strip.newPage"] {
+      if let f = frame(id) { ctx.log("  \(id) \(Int(f.minX))-\(Int(f.maxX))") }
+    }
+
+    // Lift it: a page or a pin from its pill, a folder's page from its row in the folder's drawer, a folder by its pill.
+    let carriedPage: BrowserTab? = switch carried {
+    case "page": try t.page("e")
+    case "pin": try t.page("p1")
+    case "folder's page": try t.page("f1")
+    default: nil
+    }
+    let carriedID = carriedPage?.id ?? t.folder.id
+    let g: E2EDragGesture
+    if carried == "folder's page" {
+      app.sidebar.stripDropDown = t.folder.id
+      @MainActor func row() -> NSRect? {
+        guard let drawer = E2EViewFrames.visibleFrame("strip.drawer", in: w) else { return nil }
+        return E2EViewFrames.frames("strip.pill.\(carriedID.uuidString)", in: w).first { drawer.contains(NSPoint(x: $0.midX, y: $0.midY)) }
+      }
+      try await ctx.waitUntil("the folder's drawer with f1", timeout: 3) { row() != nil }
+      await ctx.sleep(0.5)
+      let r = try ctx.unwrap(row(), "f1's row in the drawer")
+      g = await E2EDragGesture.begin(at: NSPoint(x: r.minX + 14, y: r.midY), in: w)
+      await g.move(to: NSPoint(x: r.minX + 14, y: r.midY + (strip.midY > r.midY ? 14 : -14)), duration: 0.1)
+    } else {
+      let from = try ctx.unwrap(pill(carriedID), "\(carried)'s pill")
+      g = await E2EDragGesture.begin(at: NSPoint(x: from.minX + min(14, from.width / 3), y: from.midY), in: w)
+      await g.move(to: NSPoint(x: g.position.x + 14, y: from.midY), duration: 0.1)
+    }
+    try await ctx.waitUntil("\(carried) is lifted", timeout: 3) { d.lifted != nil }
+    let lo = strip.minX + 2, hi = strip.maxX - 2
+    await g.move(to: NSPoint(x: lo, y: y), duration: 0.6)
+    await g.hover(0.5)
+
+    let filmPart = NSRect(x: strip.minX, y: strip.minY - 70, width: strip.width, height: strip.height + 76)
+    let film = E2EVideoRecorder.isRequested
+      ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("sweep-video"), fps: 30,
+                      seconds: 150, alone: true, part: filmPart) : nil
+    // A hand's pace: a point an event, 10-14 ms apart, pausing 0.15-0.35 s every 23-41 pt.
+    let gaps: [Int] = [23, 37, 29, 41, 31], pauses: [Double] = [0.15, 0.3, 0.2, 0.35, 0.25]
+    var problems: [String] = []
+    /// The place as a release lands: a chooser with no choice under the pointer lands where the slot is, a folder lit
+    /// by a hold or outlined by the slot takes what's carried the same way, and Pin lands at the Pinned section's end as
+    /// the slot there does (`StripDrag.Place.landing`).
+    func landing(_ place: String) -> String {
+      let tokens = place.split(separator: " ")
+      if tokens.contains("pin") || tokens.contains("end]") { return "pinned end" }
+      return tokens.filter { !($0.hasPrefix("offer(") && $0.hasSuffix(":-)")) }
+        .map { $0.replacingOccurrences(of: "heldFolder(", with: "into(").replacingOccurrences(of: "inFolder(", with: "into(") }
+        .joined(separator: " ")
+    }
+    for rightward in [true, false] {
+      let arrow = rightward ? "→" : "←"
+      film?.mark("sweep \(arrow)")
+      var rows: [String] = []
+      var seen: [String] = []
+      var last = place(), lastTicks = ticks(), lastSlot = slotSpan()
+      var x = g.position.x, step = 0, untilPause = gaps[0], pauseIndex = 0, newPlaces = 0
+      let t0 = ticks()
+      // The ticks since the landing last changed, and whether that change was to a place (one tick) or to none (none):
+      // a tick comes with the row's next layout, an event or so after the change.
+      var since = (x: x, ticks: 0, expected: 0, row: 0)
+      @MainActor func settle() {
+        guard since.ticks != since.expected else { return }
+        let what = "\(arrow) x=\(Int(since.x)): \(since.ticks) ticks for \(since.expected == 0 ? "no new place" : "one new place")"
+        problems.append(what)
+        rows[since.row] += "  ✗ \(since.ticks) TICKS"
+      }
+      if landing(last) != "nothing", landing(last) != "handed" { seen.append(landing(last)) }
+      rows.append("x=\(Int(x)) \(last) slot \(lastSlot.map { "\(Int($0.lowerBound))-\(Int($0.upperBound))" } ?? "-")")
+      @MainActor func look() {
+        let now = place(), n = ticks(), slot = slotSpan()
+        var flags: [String] = []
+        let changed = landing(now) != landing(last)
+        if changed {
+          settle()
+          let isPlace = landing(now) != "nothing" && landing(now) != "handed"
+          if isPlace {
+            if seen.contains(landing(now)) { flags.append("BACK to a place met before") }
+            seen.append(landing(now))
+            newPlaces += 1
+          }
+          if let was = lastSlot, let slot, rightward ? slot.lowerBound < was.lowerBound - 2 : slot.lowerBound > was.lowerBound + 2 {
+            flags.append("SLOT BACK \(Int(was.lowerBound)) → \(Int(slot.lowerBound))")
+          }
+          since = (x, 0, isPlace ? 1 : 0, rows.count)
+        }
+        since.ticks += n - lastTicks
+        if now != last || n != lastTicks {
+          let line = "x=\(Int(x)) \(now) slot \(slot.map { "\(Int($0.lowerBound))-\(Int($0.upperBound))" } ?? "-") ticks \(n - t0)"
+            + (n > lastTicks ? " +\(n - lastTicks)" : "") + (flags.isEmpty ? "" : "  ✗ " + flags.joined(separator: ", "))
+          rows.append(line)
+          if !flags.isEmpty {
+            problems.append("\(arrow) \(line)")
+            // What the drag read over the last few events, to see which way it came to the place.
+            for entry in StripPillDragProbe.trace.suffix(6) { rows.append("      \(entry)") }
+          }
+          film?.mark("\(arrow) \(line)")
+          if n > lastTicks { film?.key("tick \(n - t0)") }
+        }
+        if let slot { lastSlot = slot }
+        last = now
+        lastTicks = n
+      }
+      while rightward ? x < hi : x > lo {
+        x += rightward ? 1 : -1
+        step += 1
+        await g.move(to: NSPoint(x: x, y: y), duration: step % 2 == 0 ? 0.010 : 0.014)
+        if step % 3 == 0 { film?.click(at: g.position) }
+        look()
+        untilPause -= 1
+        if untilPause == 0 {
+          let pause = pauses[pauseIndex % pauses.count]
+          var waited = 0.0
+          while waited < pause {
+            await g.hover(0.05)
+            waited += 0.05
+            look()
+          }
+          pauseIndex += 1
+          untilPause = gaps[pauseIndex % gaps.count]
+        }
+      }
+      await g.hover(0.4)
+      look()
+      settle()
+      ctx.log("sweep \(arrow): \(newPlaces) places, \(ticks() - t0) ticks\n    " + rows.joined(separator: "\n    "))
+    }
+    if let film { ctx.log("film: \(try await film.finish()) frames") }
+    await g.move(to: NSPoint(x: lo, y: y), duration: 0.1)
+    await g.release()
+    await ctx.sleep(0.6)
+    if entries() != initial || carriedPage.map({ $0.workspace !== workspace || $0.parent != nil }) == true { app.undo(); await ctx.sleep(0.5) }
+    ctx.log("problems:\n  " + (problems.isEmpty ? "none" : problems.joined(separator: "\n  ")))
+    ctx.expect(problems.isEmpty, "each place shows once and ticks once, and the slot moves only the way the pointer does", "\(problems.count)")
+  }
+}
+
+extension UISuites {
+  /// A folder carried onto the Pinned line with pins there lights Pin; moved a few points left, onto the section's end,
+  /// it shows its slot there with no tick (the same landing), and let go there it's pinned after the pins.
+  @MainActor
+  fileprivate func stripFolderOnPinnedLine(_ ctx: E2EContext) async throws {
+    let pinnedMode = PinnedSection.isEnabled
+    ctx.onCleanup { PinnedSection.isEnabled = pinnedMode }
+    PinnedSection.isEnabled = true
+    let t = try await self.topStrip(ctx, tree: ["p1", "p2", "a", "f1"].map { ($0, []) }, folder: ["f1"])
+    let (app, folder) = (t.app, t.folder)
+    let (p1, p2) = (try t.page("p1"), try t.page("p2"))
+    app.actions.pinTabs([p1, p2], pinned: true)
+    await ctx.sleep(0.6)
+    let r = StripMouseReview(t: t, ctx: ctx)
+    let d = try ctx.unwrap(app.dragController.strip?.row.drag, "the strip's drag")
+    @MainActor func ticks() -> Int { StripFeedbackProbe.haptics + app.dragController.hapticCount }
+    let g = try await r.lift(folder.id)
+    let line = try r.rule()
+    await g.move(to: NSPoint(x: line.midX + 15, y: line.midY), duration: 0.2)
+    for _ in 0..<3 {
+      let current = try r.rule()
+      await g.move(to: NSPoint(x: current.midX, y: current.midY), duration: 0.08)
+      await ctx.sleep(0.05)
+    }
+    try await ctx.waitUntil("the Pinned line lights Pin for the folder", timeout: 3) { d.overPin }
+    await ctx.sleep(0.3)
+    let onLine = ticks()
+    let rule = try r.rule()
+    await g.move(to: NSPoint(x: rule.minX - 6, y: rule.midY), duration: 0.05)
+    try await ctx.waitUntil("the folder's slot at the Pinned section's end", timeout: 3) { d.slotAtPinnedEnd && !d.overPin }
+    await ctx.sleep(0.3)
+    r.state("folder-pinned-end", g)
+    ctx.expectEqual(ticks(), onLine, "the line and the section's end are one place: no tick between them")
+    await g.release()
+    try await ctx.waitUntil("the folder is pinned after the pins", timeout: 3) { r.pinned == [p1.id, p2.id, folder.id] }
+  }
+
+  /// With Main empty, Main's place is drawn after the last pin, outside the section. A pin carried from the section's
+  /// end straight onto it in one move ticks (a new landing: unpinned), and let go there it's unpinned.
+  @MainActor
+  fileprivate func stripPinOntoEmptyMain(_ ctx: E2EContext) async throws {
+    let pinnedMode = PinnedSection.isEnabled
+    ctx.onCleanup { PinnedSection.isEnabled = pinnedMode }
+    PinnedSection.isEnabled = true
+    let t = try await self.topStrip(ctx, tree: ["p1", "p2", "s1"].map { ($0, []) }, folder: [])
+    let app = t.app
+    app.actions.removeFolder(t.folder)
+    let (p1, p2, s1) = (try t.page("p1"), try t.page("p2"), try t.page("s1"))
+    app.actions.pinTabs([p1, p2], pinned: true)
+    app.actions.toggleTabInSideView(s1)
+    await ctx.sleep(0.6)
+    let r = StripMouseReview(t: t, ctx: ctx)
+    let d = try ctx.unwrap(app.dragController.strip?.row.drag, "the strip's drag")
+    @MainActor func ticks() -> Int { StripFeedbackProbe.haptics + app.dragController.hapticCount }
+    let g = try await r.lift(p1.id)
+    for _ in 0..<3 {
+      let rule = try r.rule()
+      await g.move(to: NSPoint(x: rule.minX - 3, y: rule.midY), duration: 0.08)
+      await ctx.sleep(0.05)
+    }
+    try await ctx.waitUntil("the slot at the Pinned section's end", timeout: 3) { d.slotAtPinnedEnd }
+    await ctx.sleep(0.3)
+    let atEnd = ticks()
+    let rule = try r.rule()
+    let cell = try r.frame("strip.main.cell")
+    // One event, so nothing in between (the line is no place for a pin) can make the tick.
+    await g.move(to: NSPoint(x: (rule.maxX + cell.minX) / 2, y: rule.midY), duration: 0.001)
+    try await ctx.waitUntil("Main's place shows, outside the section", timeout: 3) {
+      !d.slotIdle && d.slotRow == .strip && !d.slotInPinned
+    }
+    await ctx.sleep(0.3)
+    r.state("pin-onto-empty-main", g)
+    ctx.expectEqual(ticks(), atEnd + 1, "the move to Main's place ticks once")
+    await g.release()
+    try await ctx.waitUntil("p1 is unpinned, p2 still pinned", timeout: 3) { !p1.pinned && p2.pinned }
   }
 }

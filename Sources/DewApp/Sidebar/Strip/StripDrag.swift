@@ -235,7 +235,8 @@ final class StripDrag {
   @ObservationIgnored var mainLabel: CGRect?
   /// The Main label's hit: on to where the reach of what follows it begins (`SidebarStripRow.sideReach` before the first
   /// pill or the slot, laid `StripPills.flagMargin` and the spacing after the label), so no point of nothing lies between
-  /// the label's place (Main's first) and the Pinned section's start. With one between them, a pointer resting there went
+  /// the label's place (the one right after it: the Pinned section's start when pins lead, else Main's first) and that
+  /// pill's. With one between them, a pointer resting there went
   /// from one to nothing to the other. It's measured from the label alone: the pills after it move as the slot opens.
   private var mainLabelHit: CGRect? {
     guard let label = mainLabel else { return nil }
@@ -859,6 +860,19 @@ final class StripDrag {
               divider: projectedRow == .drawer ? next?.divider : nil, afterDivider: next?.afterDivider == true, hover: hover)
   }
 
+  /// The slot stands at the Pinned section's end, at the root: a release there lands where Pin's does, at the end of
+  /// Pinned, so the two are one place (`Place.landing`).
+  var slotAtPinnedEnd: Bool {
+    // (With Main empty, Main's place is drawn after the last pin too, outside the section: not this place.)
+    guard !slotIdle, slotRow == .strip, slotInPinned, !slotIndented, slotDivider == nil, let row = stripRow,
+          !row.pinnedGaps.isEmpty else { return false }
+    // Where the slot is drawn (not the target, which a Subpage chooser's half can move on ahead of it).
+    let end = row.pinnedGaps.upperBound - 1
+    if let after = slotAfter { return row.entries.first { $0.id == after }?.gapAfter == end }
+    if let before = slotBefore { return row.entries.first { $0.id == before }?.gapBefore == end }
+    return false
+  }
+
   /// No place where the pointer is. `keepsRoom`: on the strip, the slot keeps its room (`slotIdle`).
   private func clearPlacement(_ session: TabDragSession, keepSpring: Bool = false, keepsRoom: Bool = false) {
     placement = nil
@@ -952,6 +966,17 @@ final class StripDrag {
       return visible.projectSession(session, in: workspace, library: actions.library, fallback: fallback)
     }
 
+    // A folder (or a divider's pages) let go at the Pinned section's end is pinned there, as on the Pinned line: the
+    // session puts a group placed after the last pin first in Main, so in the strip that gap goes through Pin, with the
+    // slot drawn at the section's end, whether the pointer is beside the last pin or on its right half. (Through the
+    // gap, it showed Main's first on both sides of the line, and Pin on it.)
+    func pinsAtEnd(_ gap: Int) -> StripPlacement? {
+      guard !drawer, session.movesGroup, pinnable, !current.pinnedGaps.isEmpty, gap == current.pinnedGaps.upperBound - 1,
+            StripSectionTarget.pin.accepts(session, in: workspace) else { return nil }
+      StripSectionTarget.pin.prepare(session, in: workspace)
+      return StripPlacement(target: .gap(gap), section: .pin)
+    }
+
     func fractionAcross(in frame: CGRect, at gap: Int, inset: CGFloat = 0) -> Double? {
       guard drawer else { return nil }
       // Opening a drawer gap can move its strip anchor. Keep the chosen depth if mouse-up still hits that gap (2026-12-07).
@@ -967,6 +992,16 @@ final class StripDrag {
       guard let gap = current.firstExposedGap(after: header.maxX, frames: ranges) else { return nil }
       return current.projectHeaderGap(gap, session: session, in: workspace, library: actions.library,
                                       openFolderID: app.sidebar.stripDropDown)
+    }
+    // The Main label stands before the Pinned section's pills: on it, the place right after it (before the first pin),
+    // not Main's first past the Pinned line, which drew the slot after the pins and took it back before them as the
+    // pointer came onto the first one.
+    if onMainLabel, let lead = current.entries.first(where: { e in
+      e.gapBefore >= 0 && frames[e.id].map { !$0.isEmpty && $0.maxX > pillsRect.minX } == true
+    }), current.pinnedGaps.contains(lead.gapBefore) {
+      session.clearAttach()
+      scheduleHold(nil)
+      return current.projectGap(lead.gapBefore, session: session, in: workspace, library: actions.library)
     }
     if onMainLabel || onSideLabel {
       session.clearAttach()
@@ -1001,7 +1036,9 @@ final class StripDrag {
       scheduleHold(nil)
       if rehitStripSlot {
         // Re-hit the slot's visible boundary. The pill's positional fallback may have changed while it stayed put.
-        return slotGap(in: current).flatMap { current.projectGap($0, session: session, in: workspace, library: actions.library) }
+        return slotGap(in: current).flatMap {
+          pinsAtEnd($0) ?? current.projectGap($0, session: session, in: workspace, library: actions.library)
+        }
       }
       guard let placement else { return nil }
       if drawer, placement.section == nil, placement.folder == nil, !placement.returnsHome, !workspace.isAgents,
@@ -1155,6 +1192,7 @@ final class StripDrag {
         }
         // A drawer row is its whole line: a subpage's label starts past its own indent too (2026-12-07).
         let inset = drawer ? StripDrawer.labelInset(of: entry, inFolder: inFolder) : 0
+        if let pinned = pinsAtEnd(gap) { return pinned }
         let result = current.projectGap(gap, session: session, in: workspace, library: actions.library,
                                         fractionAcross: fractionAcross(in: frame, at: gap, inset: inset))
         if result != nil, !workspace.isAgents, session.updateFolderExit(left: left) { return resolved(fallback: gap) }
@@ -1175,6 +1213,7 @@ final class StripDrag {
                              dragged: lifted.dragged, ruleX: drawer ? nil : pinnedRuleX,
                              sideLabelX: drawer ? nil : (sideBoundaryX ?? sideLabel?.minX), viewport: viewport,
                              canScrollBefore: edges.before, canScrollAfter: edges.after)
+    if case .gap(let gap)? = hit, let pinned = pinsAtEnd(gap) { return pinned }
     if case .gap(let gap) = hit {
       // Between a folder's rows its left gutter takes the page out of the folder, as on them (2026-12-07).
       let gutter = drawer && !workspace.isAgents && !session.movesGroup

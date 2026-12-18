@@ -433,6 +433,12 @@ final class SidebarStripRowTests: XCTestCase {
     let ends = [a.id: CGFloat(0)...40, b.id: CGFloat(44)...84]
     XCTAssertEqual(row.target(x: 126, frames: ends, slot: 88...124, current: last, dragged: .page(c), viewport: 0...300), last)
     XCTAssertNil(row.target(x: 130, frames: ends, slot: 88...124, current: last, dragged: .page(c), viewport: 0...300))
+    // Two pills far apart (a label between them): each point between is the nearer pill's side, never blank.
+    let apart = [a.id: CGFloat(0)...40, b.id: CGFloat(80)...120]
+    XCTAssertEqual(row.target(x: 59, frames: apart, slot: nil, current: nil, dragged: .page(c), viewport: 0...300),
+                   .gap(entry(row, "a").gapAfter))
+    XCTAssertEqual(row.target(x: 61, frames: apart, slot: nil, current: nil, dragged: .page(c), viewport: 0...300),
+                   .gap(entry(row, "b").gapBefore))
   }
 
   func testADropBetweenEmptyPinnedFoldersKeepsThemOnEachSideOfTheSlot() throws {
