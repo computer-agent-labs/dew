@@ -2135,6 +2135,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarSwitchRowsTests(s)
       // MARK: A workspace switch draws the pinned pages and Favorites as they end up (UISidebarSwitchFlickerTests.swift)
       addSidebarSwitchFlickerTests(s)
+      // MARK: Swipes across light and dark, filmed (UISwipeCrossingFilmTests.swift)
+      addSwipeCrossingFilmTests(s)
       addSidebarListGeometryTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)
