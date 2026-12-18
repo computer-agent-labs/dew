@@ -326,6 +326,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL strict;
 /// A certificate error's server certificate (DER), when Chromium gave it.
 @property(nonatomic, readonly, nullable, copy) NSData* serverCertificate;
+/// It and the certificates that issued it (DER, the server's own first): what the warning's Show certificate shows.
+@property(nonatomic, readonly, copy) NSArray<NSData*>* serverCertificateChain;
 @property(nonatomic, readonly, copy) NSString* host;
 @property(nonatomic, readonly, copy) NSArray<NSString*>* certificateSubjects;
 @property(nonatomic, readonly) DewFileChooserMode fileMode;
@@ -416,6 +418,19 @@ NS_SWIFT_UI_ACTOR
 @end
 
 NS_SWIFT_UI_ACTOR
+/// How a page's shown document reached Dew (`-[DewBrowser pageConnection]`), from Chromium's navigation entry (its SSL
+/// status): stock CEF, no patch.
+@interface DewPageConnection : NSObject
+/// It came over an encrypted connection (TLS).
+@property(nonatomic) BOOL encrypted;
+/// Its certificate had an error the person continued past (the certificate status's error bits).
+@property(nonatomic) BOOL certificateError;
+/// Parts of the page were shown or run from http (the entry's content status).
+@property(nonatomic) BOOL mixedContent;
+/// The server's certificate and the ones that issued it (DER, the server's own first).
+@property(nonatomic, copy) NSArray<NSData*>* certificates;
+@end
+
 @interface DewNavigationEntry : NSObject
 @property(nonatomic) NSInteger offset;
 @property(nonatomic, copy, nullable) NSURL* url;

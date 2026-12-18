@@ -460,6 +460,8 @@ public protocol CommandContext: AnyObject {
   func performAIAction(_ action: AIAction, tabID: UUID?)
   /// Lazy Search Reword filter: rewrite the page with a Dew Agent prompt (backend).
   func rewordPage(_ tabID: UUID?, prompt: String)
+  /// The page's certificate (or the one its certificate warning turned down), in macOS's certificate sheet on its window.
+  func showCertificate(tabID: UUID)
   /// `chrome.omnibox.onInputChanged` of an extension (typed after "{keyword} " in Lazy Search).
   func omniboxSuggestions(extensionID: String, text: String) async -> OmniboxResult
   /// Hindsight: History searches what it kept, Settings turns it on and off. Nil where there's
@@ -781,6 +783,7 @@ public extension CommandContext {
     showToast(ToastRequest(title: "Dew Agent is not available yet", subtitle: "This feature needs the Dew backend.", icon: DewMark.symbol, sentiment: .negative))
   }
   func rewordPage(_ tabID: UUID?, prompt: String) { performAIAction(.reword, tabID: tabID) }
+  func showCertificate(tabID: UUID) {}
   func omniboxSuggestions(extensionID: String, text: String) async -> OmniboxResult { OmniboxResult() }
   var hindsight: (any HindsightControlling)? { nil }
   func omniboxInputEntered(extensionID: String, text: String, currentTab: Bool, inSide: Bool) {}

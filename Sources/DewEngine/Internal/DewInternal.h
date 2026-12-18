@@ -85,6 +85,10 @@ void SetLogLimitForTesting(off_t bytes);
 std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
+/// A CEF binary value's bytes (nil for none).
+NSData* _Nullable DewBinaryData(CefRefPtr<CefBinaryValue> value);
+/// `cert` and the certificates that issued it, DER, the server's own first (empty for none).
+NSArray<NSData*>* DewCertificateChain(CefRefPtr<CefX509Certificate> cert);
 // The stand-in `url` opens instead of itself (`DewBlockedPages.h`), read as Chromium reads the address (any case,
 // escapes, view-source:), or nil to open it as it is.
 NSURL* _Nullable BlockedPageStandIn(NSURL* _Nullable url);
@@ -952,6 +956,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
                             description:(NSString*)description
                                  strict:(BOOL)strict
                       serverCertificate:(NSData* _Nullable)serverCertificate
+                 serverCertificateChain:(NSArray<NSData*>*)serverCertificateChain
                                callback:(CefRefPtr<CefCallback>)callback;
 + (instancetype)clientCertificateForHost:(NSString*)host
                                  isProxy:(BOOL)isProxy

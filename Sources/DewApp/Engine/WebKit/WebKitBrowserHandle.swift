@@ -123,9 +123,35 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     watch(\.canGoBack, .navigation)
     watch(\.canGoForward, .navigation)
     watch(\.hasOnlySecureContent, .url)
+    watch(\.serverTrust, .url)
     watch(\.themeColor, .colors)
     watch(\.underPageBackgroundColor, .colors)
     watch(\.fullscreenState, .fullscreen)
+  }
+
+  /// The page's trust and whether its certificate is one the person continued past (`WebKitSiteDecisions`), kept for the
+  /// trust it was worked out for: the state is refreshed often.
+  private var passedTrust: (trust: SecTrust, passed: Bool)?
+
+  /// The shown page came through on a certificate the person let through past its error (Continue anyway).
+  private func passedCertificateError() -> Bool {
+    guard let trust = webView.serverTrust, let host = webView.url?.host(), let engine,
+          engine.siteDecisions.hasCertificateException(host: host, profile: profile) else { return false }
+    if let kept = passedTrust, kept.trust === trust { return kept.passed }
+    let passed = Self.leafCertificate(of: trust).map { engine.siteDecisions.allowsCertificate($0, host: host, profile: profile) } ?? false
+    passedTrust = (trust, passed)
+    return passed
+  }
+
+  /// The shown page's connection, from WebKit's own trust (`serverTrust`), which goes to Show certificate as it is.
+  /// Nil while the certificate warning shows: that's the runtime's (`TabRuntime.shownCertificateWarning(on:)`).
+  func connection() -> PageConnection? {
+    guard certificateWarningURL == nil, let url = webView.url else { return nil }
+    let trust = webView.serverTrust
+    let encrypted = url.scheme?.lowercased() == "https" && trust != nil
+    return PageConnection(encrypted: encrypted, certificateError: encrypted && passedCertificateError(),
+                          mixedContent: encrypted && !webView.hasOnlySecureContent,
+                          certificates: trust.map(Self.certificateChain(of:)) ?? [])
   }
 
   private func refresh(_ fields: BrowserState.Fields) {
@@ -145,6 +171,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
       s.canGoForward = warningHistoryTarget(1) != nil
     }
     s.isSecure = certificateWarningURL == nil && webView.url?.scheme == "https" && webView.hasOnlySecureContent
+    s.passedCertificateError = certificateWarningURL == nil && webView.url?.scheme == "https" && passedCertificateError()
     s.themeColor = webView.themeColor.flatMap(Self.rgba)
     s.pageBackgroundColor = webView.underPageBackgroundColor.flatMap(Self.rgba)
     if fields.contains(.colors) { updateContainerBackground(s.pageBackgroundColor) }

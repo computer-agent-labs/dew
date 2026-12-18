@@ -183,6 +183,8 @@ public final class TabLiveState {
   public var zoomLevel: Double = 0
   public var pageWidthFitFactor: Double?
   public var isSecure = false
+  /// Its https page was let through past a certificate error (`BrowserState.passedCertificateError`).
+  public var passedCertificateError = false
   /// First navigation committed (hides the pre-paint color overlay).
   public var startedFirstLoad = false
 

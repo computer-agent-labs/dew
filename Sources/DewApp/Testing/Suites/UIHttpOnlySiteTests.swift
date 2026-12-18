@@ -12,6 +12,7 @@ import DewEngine
 /// page asks again. The sites are badssl.com's http-only ones, whose https addresses send the browser back to http
 /// (Chromium's own example of such a site): without the internet the test doesn't run. Without Chromium patch 0103 the
 /// engine's own dialog is off and the block is the plain error card: the test checks no Chrome window shows, then ENV.
+/// Under the warning the title pill has no "Not secure" tag, and the site's settings say Not secure, with no certificate.
 extension UISuites {
   func addHttpOnlySiteTests(_ s: E2ESuite) {
     s.test("http-only site: a link to it, an address typed for it and another app's link show Dew's insecure-site warning and no Chrome dialog, in the main window and a mini-window; Continue to site lets it through on both engines' pages, a private page asks again",
@@ -91,6 +92,16 @@ extension UISuites {
       // The main window: a link on a page, then the address typed. Each is the warning (nothing continued yet).
       try await open(site, main, typed: false, label: "main-link")
       expectWarning(main, site, warns: true, in: w, label: "main-link")
+      // The warning says it: no "Not secure" tag beside it, and the site's settings say Not secure in its words, with no
+      // certificate to show (there's none).
+      ctx.expect(PageProfileTag.connection(main, app: app) == nil && E2EViewFrames.frame("topbar.connectionTag", in: w) == nil,
+                 "main-link: no tag beside the warning")
+      let settings = try await ConnectionSpec.siteSettings(ctx, w, main)
+      ctx.expectEqual(settings.title, "Not secure", "main-link: the Connection line")
+      ctx.expectEqual(settings.detail, ErrorPageContent.insecureSiteDescription(host: site.host()), "main-link: the warning's words")
+      ctx.expect(!settings.showsCertificate, "main-link: no Show certificate")
+      E2EWindowHelpers.captureWithPopovers(ctx, w, "http-only-site-main-link-connection")
+      settings.close()
       app.runtime.navigate(main, to: try ctx.fixture("/nav/a.html", ["via": "http-only-back"]))
       try await ctx.waitUntil("main: back on a page", timeout: 10) { main.liveState.loadState == .loaded(nil) }
       try await open(site, main, typed: true, label: "main-typed")

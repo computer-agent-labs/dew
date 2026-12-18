@@ -41,6 +41,14 @@
 
 using namespace dew;
 
+/// A certificate status with an error, as Chromium counts one (net's `IsCertStatusError`, less its minor revocation
+/// errors).
+static BOOL DewCertStatusHasError(cef_cert_status_t status) {
+  const uint32_t allErrors = 0xFF00FFFF;
+  const uint32_t minor = CERT_STATUS_NO_REVOCATION_MECHANISM | CERT_STATUS_UNABLE_TO_CHECK_REVOCATION;
+  return (static_cast<uint32_t>(status) & allErrors & ~minor) != 0;
+}
+
 // A width change must have settled this long before the page top is captured (window drags, split-screen and sidebar
 // animations), and a settled change is measured once more. With patch 0037 (~3 ms native copy) + 40 ms settled grace,
 // 0.65 s matches BASE's ~665 ms total quiet margin so post-resize toolbar samples stay cleanly outside live-resize settle.
@@ -1579,6 +1587,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _failedLoadWasPost;
   NSInteger _loadFailureCount;
   BOOL _hasVideo, _hasPlayingVideo, _isInPictureInPicture, _isSecure, _isEditableFocused, _isMediaFocused;
+  BOOL _passedCertificateError;
   NSTimeInterval _extensionLeaseTypedAt;  // `leaseExtensionsTyping:`
   NSTimeInterval _personInputAt;          // the last click or key into this page (`notePersonInput`)
   NSUInteger _scriptedFocusLeaseDocument;  // _documentGeneration + 1 once a focus without input leased (once a document)
@@ -2006,6 +2015,45 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
 }
 - (BOOL)isSecure {
   return _isSecure;
+}
+
+- (BOOL)passedCertificateError {
+  return _passedCertificateError;
+}
+
+/// The visible entry's SSL status: an encrypted connection, the certificate error bits Chromium let through (Continue
+/// anyway), insecure content shown or run, and the certificate chain.
+- (DewPageConnection*)pageConnection {
+  CefRefPtr<CefBrowser> b = _cefBrowser;
+  CefRefPtr<CefNavigationEntry> entry = b ? b->GetHost()->GetVisibleNavigationEntry() : nullptr;
+  if (!entry || !entry->IsValid()) {
+    return nil;
+  }
+  DewPageConnection* connection = [[DewPageConnection alloc] init];
+  CefRefPtr<CefSSLStatus> ssl = entry->GetSSLStatus();
+  if (!ssl) {
+    return connection;
+  }
+  connection.encrypted = ssl->IsSecureConnection();
+  connection.certificateError = DewCertStatusHasError(ssl->GetCertStatus());
+  connection.mixedContent = (ssl->GetContentStatus() & (SSL_CONTENT_DISPLAYED_INSECURE_CONTENT | SSL_CONTENT_RAN_INSECURE_CONTENT)) != 0;
+  connection.certificates = DewCertificateChain(ssl->GetX509Certificate());
+  return connection;
+}
+
+/// The committed entry's certificate status has an error (the page was let through past one).
+- (void)readPassedCertificateError {
+  BOOL passed = NO;
+  if (CefRefPtr<CefBrowser> b = _cefBrowser) {
+    if (CefRefPtr<CefNavigationEntry> entry = b->GetHost()->GetVisibleNavigationEntry()) {
+      CefRefPtr<CefSSLStatus> ssl = entry->IsValid() ? entry->GetSSLStatus() : nullptr;
+      passed = ssl && ssl->IsSecureConnection() && DewCertStatusHasError(ssl->GetCertStatus());
+    }
+  }
+  if (passed != _passedCertificateError) {
+    _passedCertificateError = passed;
+    [self notify:DewStateFieldURL];
+  }
 }
 - (BOOL)isEditableFocused {
   return _isEditableFocused;
@@ -6123,6 +6171,10 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   _url = url;
   NSString* scheme = url.scheme.lowercaseString;
   _isSecure = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"wss"];
+  // Another host's address: its own document says again when it commits (`readPassedCertificateError`).
+  if (hostChanged) {
+    _passedCertificateError = NO;
+  }
   DewStateFields f = DewStateFieldURL;
   if (_errorCode != 0 && _failedURL && ![_failedURL isEqual:url]) {
     [self clearError];
@@ -6425,6 +6477,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     [self clearError];
   }
   [self mainDocumentCommitted:documentURL];
+  [self readPassedCertificateError];
   ++_documentGeneration;  // a screenshot of the previous document must never recolour this one
   _documentCommittedAt = DewUptime();
   _loadEndAt = 0;

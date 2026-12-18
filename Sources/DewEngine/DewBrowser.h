@@ -248,6 +248,12 @@ NS_SWIFT_UI_ACTOR
 /// (`-togglePictureInPicture` finds it): the player card offers it.
 @property(nonatomic, readonly) BOOL mediaSessionHasVideo;
 @property(nonatomic, readonly) BOOL isSecure;
+/// The shown document's https connection had a certificate error the person continued past: read from the committed
+/// entry's certificate status as the document commits, cleared when the address goes to another host.
+@property(nonatomic, readonly) BOOL passedCertificateError;
+/// How the shown document reached Dew, read now from Chromium's visible navigation entry (its SSL status). Nil with no
+/// entry.
+- (nullable DewPageConnection*)pageConnection;
 @property(nonatomic, readonly) BOOL isEditableFocused;
 /// The page's focus is a video or audio element, or a player holding one: the plain keys are its.
 @property(nonatomic, readonly) BOOL isMediaFocused;

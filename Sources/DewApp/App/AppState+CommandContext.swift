@@ -1595,6 +1595,9 @@ extension AppState: CommandContext {
     snapshot.keepLoaded = tab.keepLoaded
     snapshot.canKeepLoaded = BrowserActions.canKeepLoaded(tab)
     snapshot.isLoaded = tab.liveState.hasBrowser
+    if let error = tab.liveState.loadState.error {
+      snapshot.showsLoadFailure = AgentErrorCard.shows(error) && !ErrorPageContent.NetError.certErrors.contains(error.code)
+    }
     if let state = browser?.state {
       snapshot.isCapturingCamera = state.isCapturingCamera
       snapshot.isCapturingMicrophone = state.isCapturingMicrophone

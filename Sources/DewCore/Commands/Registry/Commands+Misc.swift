@@ -295,6 +295,20 @@ extension Commands {
         CommandRow(title: "Website settings", icon: .symbol("doc.badge.gearshape.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.preferencesList(), keyboardShortcut: inv.keyboardShortcut) },
 
+      // The page in front's certificate (a key mini-window's, else the focused page's): only on an https page, or one
+      // whose certificate warning shows (its address is the https one). Plain http has none: its site settings say so;
+      // nor does a page whose load failed for another reason (its error card shows: the server was never reached).
+      CommandDefinition(.showCertificate, row: { env in
+        guard let id = env.context.activeTabID, let tab = env.context.tab(id), let url = tab.url,
+              ["https", "wss"].contains(url.scheme?.lowercased() ?? ""), let host = url.host(), !host.isEmpty else { return nil }
+        guard !tab.showsLoadFailure else { return nil }
+        return CommandRow(title: "Show certificate", subtitle: host, icon: .symbol("checkmark.seal"), category: .settingsPrivacy,
+                          keywords: "certificate connection security secure https ssl tls lock site info", priority: .low)
+      }) { inv in
+        guard let tabID = inv.tabID(.activeTab) else { return }
+        inv.context.showCertificate(tabID: tabID)
+      },
+
       // No priority, so the commands it's named like keep leading: the cheat sheet for "shortcuts", Dew Settings for
       // "settings".
       CommandDefinition(.showShortcutsSettings, fixedRow: {

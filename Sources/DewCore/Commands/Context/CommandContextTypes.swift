@@ -39,6 +39,9 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var canKeepLoaded = false
   /// It has a browser (`TabLiveState.hasBrowser`): there's something for Free page to unload.
   public var isLoaded = false
+  /// Its load failed and Dew's error card shows, for anything but a certificate warning (refused, timed out, offline,
+  /// the http warning): the server's certificate was never reached.
+  public var showsLoadFailure = false
   public var pinnedURL: URL?
   /// Current URL differs from the pinned URL (fragment-only differences don't count).
   public var canGoBackToPinnedURL: Bool

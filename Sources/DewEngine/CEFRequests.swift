@@ -155,6 +155,7 @@ final class CEFCertificateErrorRequest: CertificateErrorRequest {
   var errorDescription: String { core.errorDescription }
   var canProceed: Bool { !core.strict }
   var certificate: Data? { core.serverCertificate }
+  var certificateChain: [Data] { core.serverCertificateChain }
   /// No: Chromium commits its error page at the failed address, Dew's warning over it (Chrome's committed interstitial).
   func respond(proceed: Bool) { core.respondProceed(proceed && canProceed) }
 }

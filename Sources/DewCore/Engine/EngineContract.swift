@@ -242,6 +242,9 @@ public struct BrowserState: Equatable, Sendable {
   /// The page's media session, nil when it has none (`PageMediaSession`). Told with `.mediaSession`.
   public var mediaSession: PageMediaSession?
   public var isSecure: Bool = false
+  /// The page's https connection had a certificate error the person continued past (Continue anyway): its title pill
+  /// says it isn't secure (`ConnectionStatus.tag`). Set as its document commits.
+  public var passedCertificateError: Bool = false
   /// An editable element (input/textarea/contenteditable) in the page has keyboard focus.
   /// Drives the shortcut pipeline (single-key shortcuts are suppressed while typing).
   public var isEditableFocused: Bool = false
@@ -560,9 +563,16 @@ public enum NavigationPolicy: Sendable, Equatable {
   /// The server's certificate (DER), when the engine gives it: Continue anyway lets through only the one its warning
   /// showed.
   var certificate: Data? { get }
+  /// The certificate and the ones that issued it (DER, the server's own first), when the engine gives them: what the
+  /// warning's Show certificate shows. Just `certificate` by default.
+  var certificateChain: [Data] { get }
   /// No: the load fails and its error is the warning (`TabRuntime.answerCertificateQuestion`, which answers every one at
   /// once, with no card). Yes: the site loads, its certificate let through for this run.
   func respond(proceed: Bool)
+}
+
+public extension CertificateErrorRequest {
+  var certificateChain: [Data] { certificate.map { [$0] } ?? [] }
 }
 
 @MainActor public protocol ClientCertificateRequest: AnyObject {
@@ -873,6 +883,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// `state`'s `url`, `documentURL` and `pendingNavigationURL` alone, for what reads them very often (every message a
   /// `dew cdp` client gets from a page).
   var addresses: BrowserAddresses { get }
+  /// How the shown document reached Dew (`PageConnection`), read now from the engine: for the site's Connection line
+  /// and Show certificate. Nil where the engine can't say (a default).
+  func connection() -> PageConnection?
 
   func load(_ url: URL)
   func goBack()

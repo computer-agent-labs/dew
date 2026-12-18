@@ -99,6 +99,8 @@ final class TitlePill: NSView {
   private let titleCover = CALayer()
   /// `PageProfileTag`, on a page on its own profile (never a private one: those take no page profile).
   private let profileTag = PageProfileTag()
+  /// `PageProfileTag.connection`: "Not secure" on a page that isn't; a click shows its site's settings, Connection on top.
+  private let connectionTag = PageProfileTag()
   /// The focus indicator's box, for its tooltip ("Currently typing" / "Currently on a video" / "Currently focused").
   private let focusHost = ClickThroughView()
   private lazy var translatorPopover = AppExtras.topBar?.translatorPopover(app: app)
@@ -303,6 +305,8 @@ final class TitlePill: NSView {
     var isPrivate = false
     /// The page's own profile, not its workspace's (`PageProfileTag`): nil on one that follows its workspace.
     var ownProfile: PageProfileTag.Shown?
+    /// "Not secure" on a page that isn't (`PageProfileTag.connection`): nil on a secure one.
+    var connection: PageProfileTag.Shown?
     var showsTranslator = false
     var hasVideo = false
     var inPictureInPicture = false
@@ -379,7 +383,7 @@ final class TitlePill: NSView {
     incognitoTag.onExpand = { [weak self] in self?.incognitoTagExpanded() }
     project.isHidden = true
     for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, widthFit, pip, passwords, project, incognitoTag,
-                  profileTag, focusHost] as [NSView?]).compactMap({ $0 }) {
+                  profileTag, connectionTag, focusHost] as [NSView?]).compactMap({ $0 }) {
       addSubview(view)
     }
     // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
@@ -389,6 +393,9 @@ final class TitlePill: NSView {
       guard let self, let tab = self.tab else { return }
       self.profileTag.showMenu(TabRowMenu.profileChoices(for: tab, app: self.app))
     }
+    connectionTag.action = { [weak self] in self?.showSitePreferences() }
+    connectionTag.setAccessibilityIdentifier("topbar.connectionTag")
+    ViewAnchors.tag(connectionTag, "topbar.connectionTag")
     widthFit.highlighted = true
     // Only while the page is still fitted: a fit that ended under a held press leaves the site's own zoom alone.
     widthFit.action = { [weak self] in
@@ -687,7 +694,7 @@ final class TitlePill: NSView {
   /// (`topbar.titleBar`).
   override func accessibilityChildren() -> [Any]? {
     guard !rowFade.leaving else { return [] }
-    let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, profileTag, titleArea] as [NSView?]).compactMap { $0 }
+    let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, profileTag, connectionTag, titleArea] as [NSView?]).compactMap { $0 }
     return AccessibilityFixes.ordered(super.accessibilityChildren() ?? []) { child in
       order.firstIndex { AccessibilityFixes.isIn(child, $0) } ?? order.count
     }
@@ -810,6 +817,7 @@ final class TitlePill: NSView {
     }
     s.isPrivate = app.runtime.isPrivate(tab)
     s.ownProfile = PageProfileTag.shown(tab, app: app)
+    s.connection = PageProfileTag.connection(tab, app: app)
     s.addressDragged = !miniWindow && app.sidebar.addressDragTabID == tab.id
     // TitlePill's `showsSummaryButton`: off for now (`TitlePill.summaryButtonShown`); else not in
     // a mini-window, not on a private page (its incognito tag's place); a report, or a page with summaries on.
@@ -1022,7 +1030,8 @@ final class TitlePill: NSView {
       + (summary ? plate + gap : 0)
       + (isPrivate ? IncognitoTag.width + IncognitoTag.leading + gap : 0)
       + (PageProfileTag.shown(tab, app: app) != nil ? PageProfileTag.room(PageProfileTag.shown(tab, app: app)) + gap : 0)
-      + (isPrivate || PageProfileTag.shown(tab, app: app) != nil ? identityTitleExtra : 0)
+      + (PageProfileTag.connection(tab, app: app) != nil ? PageProfileTag.room(PageProfileTag.connection(tab, app: app)) + gap : 0)
+      + (isPrivate || PageProfileTag.shown(tab, app: app) != nil || PageProfileTag.connection(tab, app: app) != nil ? identityTitleExtra : 0)
     let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
     let project = projectLabel(tab: tab, app: app) != nil
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
@@ -1101,7 +1110,8 @@ final class TitlePill: NSView {
       + (s.showsSummary ? plate + gap : 0)
       + (s.isPrivate ? IncognitoTag.width + IncognitoTag.leading + gap : 0)
       + (s.ownProfile != nil ? PageProfileTag.room(s.ownProfile) + gap : 0)
-      + (s.isPrivate || s.ownProfile != nil ? Self.identityTitleExtra : 0)
+      + (s.connection != nil ? PageProfileTag.room(s.connection) + gap : 0)
+      + (s.isPrivate || s.ownProfile != nil || s.connection != nil ? Self.identityTitleExtra : 0)
   }
 
   /// One way the pill's own part of the row shows: its buttons' fold (nil: it has none of its own), its project
@@ -1211,6 +1221,7 @@ final class TitlePill: NSView {
     let identityW: CGFloat = hideId ? 0 : (
       (s.isPrivate ? IncognitoTag.leading + IncognitoTag.width + gap : 0)
       + (s.ownProfile != nil ? PageProfileTag.room(s.ownProfile) + gap : 0)
+      + (s.connection != nil ? PageProfileTag.room(s.connection) + gap : 0)
     )
     let lW: CGFloat
     if hideAddr {
@@ -1353,6 +1364,7 @@ final class TitlePill: NSView {
       },
       ToolTip(on: translator, app: app) { [DewToolTip("Translate")] },
       ToolTip(on: profileTag, app: app) { [DewToolTip("Change page profile")] },
+      ToolTip(on: connectionTag, app: app) { [DewToolTip("Connection and certificate")] },
       ToolTip(on: reload, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
         return [DewToolTip(tab.liveState.displaysLoading ? "Stop loading" : "Reload page", shortcut: self.app.keycaps(.reloadPage))]
@@ -1903,7 +1915,16 @@ final class TitlePill: NSView {
       leftControlsEnd = tagX + PageProfileTag.width(own)
       left = tagX + PageProfileTag.width(own) + gap
     }
-    if !hideIdentity, s.isPrivate || s.ownProfile != nil {
+    Self.setHidden(connectionTag, s.connection == nil || hideIdentity)
+    if let connection = s.connection, !hideIdentity {
+      connectionTag.show(connection)
+      let tagX = separate && leftControlsEnd == nil ? addressInset : left + PageProfileTag.leading
+      put(connectionTag, PixelSnap.snap(CGRect(x: tagX, y: (height - 21) / 2, width: PageProfileTag.width(connection),
+                                               height: 21), in: self))
+      leftControlsEnd = tagX + PageProfileTag.width(connection)
+      left = tagX + PageProfileTag.width(connection) + gap
+    }
+    if !hideIdentity, s.isPrivate || s.ownProfile != nil || s.connection != nil {
       left += separate ? Self.sidebarTagGap - gap : Self.identityTitleExtra
     }
     if let agent = sidebarAgent {
@@ -1943,7 +1964,8 @@ final class TitlePill: NSView {
       let named: [(String, Bool)] = [
         ("back", s.hasBackForward && showBack), ("forward", s.hasBackForward && showForward), ("leading reload", showLeadingReload),
         ("puzzle", hasExt && !foldsExtensions), ("incognito", s.isPrivate && !hideIdentity),
-        ("profile", s.ownProfile != nil && !hideIdentity), ("address", !hideAddress), ("summary", s.showsSummary && !hideAddress),
+        ("profile", s.ownProfile != nil && !hideIdentity), ("connection", s.connection != nil && !hideIdentity),
+        ("address", !hideAddress), ("summary", s.showsSummary && !hideAddress),
         ("project icon", s.project != nil && step.project != .folded), ("project label", s.project != nil && step.project == .whole),
       ]
       for (name, on) in named where on { shownNow.insert(name) }
@@ -2898,7 +2920,13 @@ final class TitlePill: NSView {
       editor = SitePreferenceEditor(host: host, store: sites.store, engine: sites.engine, pageProfile: app.pageProfile(of: tab), pageURL: tab.url)
     }
     sitePopover?.close()
-    let content = SitePreferencesView(editor: editor, env: commands.env, app: app, showsWebsiteData: true, tabID: tab.id)
+    let content = SitePreferencesView(editor: editor, env: commands.env, app: app, showsWebsiteData: true, tabID: tab.id,
+                                      connection: PageConnectionReadout.read(tab, app: app))
+    // Show certificate: macOS's sheet over this pill's window (a mini-window's own), once the popover has closed.
+    content.showCertificate = { [weak self, weak app] in
+      guard let self, let app, let window = self.window, let tab = self.tab, let readout = PageConnectionReadout.read(tab, app: app) else { return }
+      DispatchQueue.main.async { CertificateSheet.show(readout, over: window) }
+    }
     content.setAccessibilityIdentifier("topbar.sitePreferences")
     ViewAnchors.tag(content, "topbar.sitePreferences")
     let size = CGSize(width: 350, height: content.height(width: 350))
@@ -3954,11 +3982,17 @@ final class PageProfileTag: NSView {
   struct Shown: Equatable {
     var name: String
     var color: ProfileColor
+    /// In the dot's place, an SF Symbol in the words' ink: the connection's tag (`ConnectionStatus.Tag`), not a profile.
+    var symbol: String? = nil
+    /// The words and symbol in the failure color (a certificate that isn't valid), with the words (design rule C6).
+    var alert = false
   }
 
   static let leading: CGFloat = 2
   static let fontSize: CGFloat = 11.5
   static let dot: CGFloat = 6
+  /// A symbol in the dot's place: an inline mark's 12 pt (design rule S9's table: 12 inline mark).
+  static let symbolSize: CGFloat = 12
   static let nameMax: CGFloat = 110
   private static var font: NSFont { DewType.font(fontSize, weight: .medium) }
 
@@ -3967,10 +4001,25 @@ final class PageProfileTag: NSView {
     app.library.shownOwnProfile(of: tab).map { Shown(name: $0.name, color: $0.color) }
   }
 
+  /// The page's "Not secure" tag, for a page that isn't (`ConnectionStatus.tag`): plain http in the neutral ink, a
+  /// certificate the person continued past in the failure color. None beside a warning page: it says so itself.
+  static func connection(_ tab: BrowserTab, app: AppState) -> Shown? {
+    guard !tab.isNativePage else { return nil }
+    let live = tab.liveState
+    // A page showing its error card (a certificate's, or the one for a site with no https) says it already.
+    let showsWarning = AgentErrorCard.shows(live.loadState.error)
+    guard let tag = ConnectionStatus.tag(url: tab.url, passedCertificateError: live.passedCertificateError, showsWarning: showsWarning) else {
+      return nil
+    }
+    return Shown(name: ConnectionStatus.Tag.words, color: .blue, symbol: "lock.slash", alert: tag == .certificateError)
+  }
+
   private static func nameWidth(_ name: String) -> CGFloat {
     min(nameMax, ceil((name as NSString).size(withAttributes: [.font: font]).width))
   }
-  static func width(_ shown: Shown) -> CGFloat { 7 + dot + 5 + nameWidth(shown.name) + 7 }
+  /// The dot's (or symbol's) width.
+  private static func leadWidth(_ shown: Shown) -> CGFloat { shown.symbol == nil ? dot : symbolSize }
+  static func width(_ shown: Shown) -> CGFloat { 7 + leadWidth(shown) + 5 + nameWidth(shown.name) + 7 }
   /// Its room in the pill: nothing without one, else its width and the 2 pt before it.
   static func room(_ shown: Shown?) -> CGFloat { shown.map { leading + width($0) } ?? 0 }
 
@@ -4012,7 +4061,8 @@ final class PageProfileTag: NSView {
     guard shown != self.shown else { return }
     self.shown = shown
     label.stringValue = shown.name
-    setAccessibilityLabel("Page profile: \(shown.name)")
+    setAccessibilityLabel(shown.symbol == nil ? "Page profile: \(shown.name)" : shown.name)
+    setAccessibilityRole(shown.symbol == nil ? .popUpButton : .button)
     needsLayout = true
   }
 
@@ -4046,21 +4096,35 @@ final class PageProfileTag: NSView {
     let appearance = effectiveAppearance
     let color = WorkspaceSettings.ProfileButton.color(shown.color)
     label.font = Self.font
-    label.textColor = NSColor.labelColor.opacity(hovering ? 1 : 0.75)
+    let ink = shown.alert ? NSColor.alertRed : NSColor.labelColor.opacity(hovering ? 1 : 0.75)
+    label.textColor = ink
     let ls = label.intrinsicContentSize
+    let lead = Self.leadWidth(shown)
     // The label's 2 pt inset before its words (NSTextField's cell) taken back.
-    label.frame = PixelSnap.snap(CGRect(x: 7 + Self.dot + 5 - 2, y: (bounds.height - ls.height) / 2,
+    label.frame = PixelSnap.snap(CGRect(x: 7 + lead + 5 - 2, y: (bounds.height - ls.height) / 2,
                                         width: Self.nameWidth(shown.name) + 4, height: ls.height), in: self)
     let scale = window?.backingScaleFactor ?? 2
-    // Design rule S6: the dot's middle on the middle of the name's capitals (half the cap height above the baseline; a
-    // profile's name most often starts with one), on whole pixels.
+    // Design rule S6: the dot's (or symbol's) middle on the middle of the name's capitals (half the cap height above the
+    // baseline; a profile's name most often starts with one, "Not secure" does), on whole pixels.
     let middle = label.frame.minY + label.firstBaselineOffsetFromTop - Self.font.capHeight / 2
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.1 : 0.06).cgColor(in: appearance)
-    // Design exception X15: the dot is the profile's own color, under 3:1 for pale ones; its name sits beside it.
-    dotLayer.backgroundColor = color.cgColor(in: appearance)
-    dotLayer.frame = CGRect(x: 7, y: Pixel.round(middle - Self.dot / 2, scale: scale), width: Self.dot, height: Self.dot)
+    if let symbol = shown.symbol {
+      dotLayer.backgroundColor = nil
+      dotLayer.cornerRadius = 0
+      if let drawn = IconGlyph.draw(.symbol(symbol), .init(color: ink, fontSize: 10, weight: .semibold, size: Self.symbolSize, height: Self.symbolSize),
+                                    cache: nil, offline: true, appearance: appearance, scale: scale) {
+        drawn.apply(to: dotLayer)
+        dotLayer.frame = drawn.frame.offsetBy(dx: 7, dy: Pixel.round(middle - Self.symbolSize / 2, scale: scale))
+      }
+    } else {
+      dotLayer.contents = nil
+      dotLayer.cornerRadius = Self.dot / 2
+      // Design exception X15: the dot is the profile's own color, under 3:1 for pale ones; its name sits beside it.
+      dotLayer.backgroundColor = color.cgColor(in: appearance)
+      dotLayer.frame = CGRect(x: 7, y: Pixel.round(middle - Self.dot / 2, scale: scale), width: Self.dot, height: Self.dot)
+    }
     CATransaction.commit()
   }
 

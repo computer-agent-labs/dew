@@ -625,14 +625,24 @@ final class SitePreferencesView: NSView {
     case buttons([(StandardButton, NSTextField)])
     /// A gray 11 pt line that wraps, with a button at the end (a login pop-up's grant and its Remove).
     case note(NSTextField, StandardButton, NSTextField)
+    /// The page's connection (`ConnectionStatus`): its title (13 pt) over what it means (12 pt, secondary, wrapping) 2 pt
+    /// apart, and Show certificate at the end when there's one to show.
+    case connection(title: NSTextField, detail: NSTextField, button: (StandardButton, NSTextField)?)
   }
 
-  init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState, showsWebsiteData: Bool = false, tabID: UUID? = nil) {
+  /// The page's connection, on top (the title pill's site menu only): Settings' list has no page.
+  private let connection: PageConnectionReadout?
+  /// Show certificate's action (the title pill shows it over its window).
+  var showCertificate: (() -> Void)?
+
+  init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState, showsWebsiteData: Bool = false, tabID: UUID? = nil,
+       connection: PageConnectionReadout? = nil) {
     self.editor = editor
     self.env = env
     self.app = app
     self.showsWebsiteData = showsWebsiteData
     self.tabID = tabID
+    self.connection = connection
     super.init(frame: .zero)
     wantsLayer = true
     favicon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -702,6 +712,7 @@ final class SitePreferencesView: NSView {
     case let .wrapped(l): l.removeFromSuperview()
     case let .buttons(pairs): for (b, _) in pairs { b.removeFromSuperview() }
     case let .note(l, b, _): l.removeFromSuperview(); b.removeFromSuperview()
+    case let .connection(t, d, b): t.removeFromSuperview(); d.removeFromSuperview(); b?.0.removeFromSuperview()
     }
   }
 
@@ -915,6 +926,7 @@ final class SitePreferencesView: NSView {
   private func build() {
     websiteData = nil
     title.stringValue = editor.title
+    if let connection { buildConnection(connection) }
     section("Preferences")
     // The ad blocker is an extension (uBlock Origin Lite, Dew's): its popup turns it off for this site.
     if tabID != nil, let provider = env.extensions as? any ExtensionDefaultsProviding,
@@ -954,6 +966,45 @@ final class SitePreferencesView: NSView {
       buildWebsiteData(site: site, profileID: profileID)
     }
     refresh()
+  }
+
+  /// Connection: what the page's connection is (`ConnectionStatus`), and its certificate in macOS's sheet. A certificate
+  /// that isn't valid has its title in the failure color, with its words (design rules C6 and K27).
+  private func buildConnection(_ readout: PageConnectionReadout) {
+    section("Connection")
+    let status = readout.status
+    let title = Label(labelWithString: status.title)
+    title.font = Settings.titleFont
+    title.textColor = status.isAlert ? .alertRed : .labelColor
+    title.setAccessibilityIdentifier("sitePreferences.connection")
+    ViewAnchors.tag(title, "sitePreferences.connection")
+    addSubview(title)
+    let detail = WrapLabel(wrappingLabelWithString: status.detail)
+    detail.font = Settings.subtitleFont
+    detail.textColor = .secondaryLabelColor
+    detail.setAccessibilityIdentifier("sitePreferences.connection.detail")
+    ViewAnchors.tag(detail, "sitePreferences.connection.detail")
+    addSubview(detail)
+    var button: (StandardButton, NSTextField)?
+    if readout.canShowCertificate {
+      button = slimButton("Show certificate", color: .secondaryLabelColor, id: "sitePreferences.showCertificate") { [weak self] in
+        self?.dismiss?()
+        self?.showCertificate?()
+      }
+    }
+    items.append(.connection(title: title, detail: detail, button: button))
+  }
+
+  /// A `.connection`'s button size and its title and detail's height beside it across `width`.
+  private func connectionMetrics(_ title: NSTextField, _ detail: NSTextField, _ button: (StandardButton, NSTextField)?,
+                                 width: CGFloat) -> (button: CGSize, text: CGFloat, height: CGFloat) {
+    let bs = button.map { pair -> CGSize in
+      let bl = pair.1.intrinsicContentSize
+      return CGSize(width: bl.width - 4 + 6 + 20, height: bl.height + 4)
+    } ?? .zero
+    let textWidth = max(0, width - (button == nil ? 0 : bs.width + 8))
+    let text = ceil(title.intrinsicContentSize.height) + 2 + wrappedHeight(detail, width: textWidth)
+    return (bs, textWidth, max(text, bs.height))
   }
 
   /// Third-party cookies on this site (`thirdPartyCookiesControls`; pending patch 0054): only while they're blocked
@@ -1023,7 +1074,7 @@ final class SitePreferencesView: NSView {
     case let .trailing(label, _, buttonLabel):
       return max(label.map { ceil($0.intrinsicContentSize.height) } ?? 0, buttonLabel.intrinsicContentSize.height + 4)
     case let .buttons(pairs): return pairs.map { $0.1.intrinsicContentSize.height + 4 }.max() ?? 0
-    case .section, .row, .wrapped, .note: return 0
+    case .section, .row, .wrapped, .note, .connection: return 0
     }
   }
 
@@ -1051,6 +1102,7 @@ final class SitePreferencesView: NSView {
       case .tweak, .text, .trailing, .buttons: h += 10 + itemHeight(item)
       case let .wrapped(label): h += 10 + wrappedHeight(label, width: width - 28)
       case let .note(label, _, buttonLabel): h += 10 + noteMetrics(label, buttonLabel, width: width - 28).height
+      case let .connection(title, detail, button): h += 10 + connectionMetrics(title, detail, button, width: width - 28).height
       }
     }
     // Rows under one section title are 10 pt apart too (one VStack's spacing): counted above.
@@ -1164,6 +1216,20 @@ final class SitePreferencesView: NSView {
         let lw = max(0, inner - bs.width - 8)
         let lh = wrappedHeight(label, width: lw)
         label.frame = CGRect(x: 14 - 2, y: y + (h - lh) / 2, width: lw + 4, height: lh)
+        y += h
+      case let .connection(title, detail, button):
+        y += 10
+        let (bs, textWidth, h) = connectionMetrics(title, detail, button, width: inner)
+        if let (b, bl) = button {
+          b.frame = CGRect(x: 14 + inner - bs.width, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
+          let ls = bl.intrinsicContentSize
+          bl.frame = CGRect(x: (bs.width - ls.width) / 2, y: 2, width: ls.width, height: ls.height)
+          bl.textColor = .labelColor
+        }
+        let ts = title.intrinsicContentSize
+        title.frame = CGRect(x: 14 - 2, y: y, width: min(ts.width, textWidth + 4), height: ceil(ts.height))
+        let dh = wrappedHeight(detail, width: textWidth)
+        detail.frame = CGRect(x: 14 - 2, y: title.frame.maxY + 2, width: textWidth + 4, height: dh)
         y += h
       case let .buttons(pairs):
         // 10 pt in either side of the title (no extra 3 pt: these have no padding of their own), right to left.

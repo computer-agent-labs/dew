@@ -591,6 +591,10 @@ public final class TabRuntime {
     let code: Int
     /// The server's certificate, when the engine gave it.
     let certificate: Data?
+    /// It and the ones that issued it, for Show certificate (not compared: `certificate` is what Continue anyway allows).
+    var chain: [Data] = []
+
+    static func == (a: Self, b: Self) -> Bool { a.host == b.host && a.code == b.code && a.certificate == b.certificate }
 
     /// `request` is the shown error again: its host, its code, and its certificate when both sides have one.
     @MainActor func matches(_ request: any CertificateErrorRequest) -> Bool {
@@ -622,7 +626,8 @@ public final class TabRuntime {
     noWayPastCertificateHosts[id] = request.canProceed ? nil : host
     let proceeds = request.canProceed && certificatePasses.removeValue(forKey: id)?.shown.matches(request) == true
     if !proceeds, let host {
-      shownCertificateErrors[id] = ShownCertificateError(host: host, code: request.errorCode, certificate: request.certificate)
+      shownCertificateErrors[id] = ShownCertificateError(host: host, code: request.errorCode, certificate: request.certificate,
+                                                         chain: request.certificateChain)
     }
     request.respond(proceed: proceeds)
   }
@@ -655,6 +660,15 @@ public final class TabRuntime {
   public func continueToInsecureSite(_ tab: BrowserTab, url: URL?) {
     guard let browser = browsers[tab.id] else { return }
     continueToInsecureSite(browser, url: url)
+  }
+
+  /// The certificate warning `tab`'s page shows, if it shows one: its error and the certificates it turned down (the
+  /// server's own first; empty when the engine gave none). For its site's Connection line and Show certificate.
+  public func shownCertificateWarning(on tab: BrowserTab) -> (code: Int, certificates: [Data])? {
+    guard let browser = browsers[tab.id], let error = browser.state.lastError,
+          ErrorPageContent.NetError.certErrors.contains(error.code) else { return nil }
+    let shown = shownCertificateErrors[registeredID(of: browser)]
+    return (error.code, shown?.host == error.failedURL?.host() ? shown?.chain ?? [] : [])
   }
 
   /// `browser`'s certificate warning for `url` has no way past (its host only allows secure connections).
@@ -3777,6 +3791,7 @@ public final class TabRuntime {
       if live.isMediaFocused != state.isMediaFocused { live.isMediaFocused = state.isMediaFocused }
     }
     if live.isSecure != state.isSecure { live.isSecure = state.isSecure }
+    if live.passedCertificateError != state.passedCertificateError { live.passedCertificateError = state.passedCertificateError }
     // A coming-back page may be live now; a shown page's picture may be due once it settles, or held back (media).
     if live.comeback != nil || visibleTabIDs.contains(tab.id) {
       if !changed.isDisjoint(with: [.url, .content, .loading, .crash, .zoom, .audio, .media, .capture, .fullscreen]) {

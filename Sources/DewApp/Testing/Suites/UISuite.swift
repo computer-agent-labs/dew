@@ -2051,6 +2051,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The title pill's hover follows a quick pointer (UITitlePillHoverTests.swift)
       addTitlePillHoverTests(s)
 
+      // MARK: A page's connection: the Not secure tag and its site settings' Connection line (UIConnectionTests.swift)
+      addConnectionTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Reduce Motion: the sidebar crossfades in place, the page card snaps (UISidebarReduceMotionTests.swift)

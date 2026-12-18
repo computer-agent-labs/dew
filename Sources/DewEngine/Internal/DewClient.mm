@@ -820,21 +820,14 @@ bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
       dew::EngineExport(FrameworkImage(), "certificate_error_is_strict_v1"));
   const BOOL strict = isStrict && isStrict();
   // The certificate the warning shows: Continue anyway lets through only that one (`TabRuntime.answerCertificateQuestion`).
-  NSData* der = nil;
-  if (ssl_info) {
-    if (CefRefPtr<CefX509Certificate> cert = ssl_info->GetX509Certificate()) {
-      if (CefRefPtr<CefBinaryValue> bytes = cert->GetDEREncoded()) {
-        NSMutableData* data = [NSMutableData dataWithLength:bytes->GetSize()];
-        bytes->GetData(data.mutableBytes, data.length, 0);
-        der = data;
-      }
-    }
-  }
+  // The whole chain too, for the warning's Show certificate.
+  NSArray<NSData*>* chain = ssl_info ? DewCertificateChain(ssl_info->GetX509Certificate()) : @[];
   DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url)
                                                              code:cert_error
                                                       description:desc
                                                            strict:strict
-                                                serverCertificate:der
+                                                serverCertificate:chain.firstObject
+                                           serverCertificateChain:chain
                                                          callback:callback];
   [b onPrompt:req];
   return true;

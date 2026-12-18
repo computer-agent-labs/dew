@@ -272,6 +272,8 @@ public extension CommandID {
   static let accountPreferences: CommandID = "accountPreferences"
   static let setDefaultBrowser: CommandID = "setDefaultBrowser"
   static let showWebsiteSettings: CommandID = "showWebsiteSettings"
+  /// The page in front's certificate, in macOS's certificate sheet.
+  static let showCertificate: CommandID = "showCertificate"
   /// Settings › Shortcuts, opened on that tab.
   static let showShortcutsSettings: CommandID = "showShortcutsSettings"
   /// Settings › General › Site Search: Lazy Search's keywords, the built-in ones and the person's own.

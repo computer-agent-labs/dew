@@ -547,6 +547,7 @@ public final class PreviewCommandContext: CommandContext {
   public func openURLExternally(_ url: URL) { record("openExternally(\(url.absoluteString))") }
   public func performAIAction(_ action: AIAction, tabID: UUID?) { pagesActedOn += tabID.map { [$0] } ?? []; record("ai(\(action.rawValue))") }
   public func performBackendAction(_ action: BackendAction) { record("backend(\(action.rawValue))") }
+  public func showCertificate(tabID: UUID) { pagesActedOn.append(tabID); record("showCertificate") }
   public func rewordPage(_ tabID: UUID?, prompt: String) { record("reword(\(tabID?.uuidString ?? "nil"),\(prompt))") }
   /// Canned omnibox answers per extension id.
   public var omniboxResults: [String: OmniboxResult] = [:]

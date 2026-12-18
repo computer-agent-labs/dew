@@ -46,6 +46,7 @@ public extension BrowserHandleDelegate {
 
 public extension BrowserHandle {
   var extensionOpener: ExtensionOpener? { nil }
+  func connection() -> PageConnection? { nil }
 }
 
 public extension JSDialogRequest {

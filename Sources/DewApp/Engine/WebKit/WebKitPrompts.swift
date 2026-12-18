@@ -292,6 +292,23 @@ extension WebKitBrowserHandle {
     return (.useCredential, URLCredential(trust: trust))
   }
 
+  /// A failed load's server certificates (DER, the server's own first): its trust's chain, else its certificate chain.
+  static func peerCertificateChain(in error: NSError) -> [Data] {
+    if let peer = error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey].map({ $0 as AnyObject }), CFGetTypeID(peer) == SecTrustGetTypeID() {
+      return certificateChain(of: peer as! SecTrust)  // its type checked
+    }
+    return (error.userInfo["NSErrorPeerCertificateChainKey"] as? [Any] ?? []).compactMap { item in
+      let object = item as AnyObject
+      guard CFGetTypeID(object) == SecCertificateGetTypeID() else { return nil }
+      return SecCertificateCopyData(object as! SecCertificate) as Data  // its type checked
+    }
+  }
+
+  /// A trust's certificates (DER, the server's own first).
+  static func certificateChain(of trust: SecTrust) -> [Data] {
+    (SecTrustCopyCertificateChain(trust) as? [SecCertificate] ?? []).map { SecCertificateCopyData($0) as Data }
+  }
+
   static func leafCertificate(of trust: SecTrust) -> Data? {
     guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let leaf = chain.first else { return nil }
     return SecCertificateCopyData(leaf) as Data
@@ -321,6 +338,7 @@ extension WebKitBrowserHandle {
         delegate.browser(self, requestsCertificateDecision: WebKitCertificateErrorRequest(url: url, errorCode: mapped.code,
                                                                                           errorDescription: mapped.description,
                                                                                           canProceed: !strict, certificate: leaf,
+                                                                                          certificateChain: Self.peerCertificateChain(in: e),
                                                                                           answer: answered))
         return nil
       }
@@ -464,11 +482,13 @@ final class WebKitCertificateErrorRequest: CertificateErrorRequest {
   let errorDescription: String
   let canProceed: Bool
   let certificate: Data?
+  let certificateChain: [Data]
   private var answer: ((Bool) -> Void)?
   init(url: URL?, errorCode: Int, errorDescription: String, canProceed: Bool = true, certificate: Data? = nil,
-       answer: @escaping (Bool) -> Void) {
+       certificateChain: [Data] = [], answer: @escaping (Bool) -> Void) {
     self.url = url; self.errorCode = errorCode; self.errorDescription = errorDescription; self.canProceed = canProceed
     self.certificate = certificate; self.answer = answer
+    self.certificateChain = certificateChain.isEmpty ? certificate.map { [$0] } ?? [] : certificateChain
   }
   func respond(proceed: Bool) {
     let answer = self.answer

@@ -733,6 +733,42 @@ const ExtensionActionExports& ExtensionAction() {
 @implementation DewNavigationEntry
 @end
 
+@implementation DewPageConnection
+- (instancetype)init {
+  if ((self = [super init])) {
+    _certificates = @[];
+  }
+  return self;
+}
+@end
+
+NSData* dew::DewBinaryData(CefRefPtr<CefBinaryValue> value) {
+  if (!value) {
+    return nil;
+  }
+  NSMutableData* data = [NSMutableData dataWithLength:value->GetSize()];
+  value->GetData(data.mutableBytes, data.length, 0);
+  return data;
+}
+
+NSArray<NSData*>* dew::DewCertificateChain(CefRefPtr<CefX509Certificate> cert) {
+  NSMutableArray<NSData*>* chain = [NSMutableArray array];
+  if (!cert) {
+    return chain;
+  }
+  if (NSData* leaf = DewBinaryData(cert->GetDEREncoded())) {
+    [chain addObject:leaf];
+  }
+  CefX509Certificate::IssuerChainBinaryList issuers;
+  cert->GetDEREncodedIssuerChain(issuers);
+  for (const auto& issuer : issuers) {
+    if (NSData* data = DewBinaryData(issuer)) {
+      [chain addObject:data];
+    }
+  }
+  return chain;
+}
+
 @implementation DewUserScript
 - (instancetype)init {
   if ((self = [super init])) {
@@ -1117,6 +1153,7 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
                             description:(NSString*)description
                                  strict:(BOOL)strict
                       serverCertificate:(NSData*)serverCertificate
+                 serverCertificateChain:(NSArray<NSData*>*)serverCertificateChain
                                callback:(CefRefPtr<CefCallback>)callback {
   DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindCertificateError];
   r->_url = url;
@@ -1124,6 +1161,7 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   r->_errorDescription = [description copy] ?: @"";
   r->_strict = strict;
   r->_serverCertificate = [serverCertificate copy];
+  r->_serverCertificateChain = [serverCertificateChain copy] ?: @[];
   r->_certificate = callback;
   return r;
 }

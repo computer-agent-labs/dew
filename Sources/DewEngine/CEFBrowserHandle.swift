@@ -137,6 +137,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
                                         canGoPrevious: core.mediaSessionCanGoPrevious, hasVideo: core.mediaSessionHasVideo)
     }
     s.isSecure = core.isSecure && !showsCertificateWarning
+    s.passedCertificateError = core.passedCertificateError && !showsCertificateWarning
     s.isEditableFocused = core.isEditableFocused
     s.isMediaFocused = core.isMediaFocused
     s.isCapturingCamera = core.isCapturingCamera
@@ -653,6 +654,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
       updatePageWidthFitAvailability()
     }
     delegate?.browserDidUpdateState(self, changed: changed)
+  }
+
+  /// The shown document's connection, from Chromium's navigation entry (`-[DewBrowser pageConnection]`). Nil while a warning shows
+  /// at the failed address: a certificate warning's is the runtime's (`TabRuntime.shownCertificateWarning(on:)`).
+  func connection() -> PageConnection? {
+    guard !showsCertificateWarning, let c = core.pageConnection() else { return nil }
+    return PageConnection(encrypted: c.encrypted, certificateError: c.certificateError, mixedContent: c.mixedContent,
+                          certificates: c.certificates)
   }
 
   /// The page shows a certificate warning (its load failed on the server's certificate), or an insecure site's
