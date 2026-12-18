@@ -246,17 +246,36 @@ enum UIScenarios {
   /// the icon its row or tile asks the network for (Google's service; a favorite asks the site's own `/favicon.ico`
   /// first), so it draws the same icon every run. The network doesn't always send the same file: Google's service sent
   /// youtube.com's in two encodings, which differ along the icon's edge, and a pixel capture then differed between two
-  /// runs of one build.
+  /// runs of one build. Lazy Search's rows ask by another key (`FaviconURL.forPage`: a page's site, and Google's own
+  /// icon for every Google site), which gets the bundled icon of the site that key names, so it's what the network
+  /// would send there: Google's on Gmail's row, and nothing for a site Dew ships no icon for (nytimes.com, though
+  /// cooking.nytimes.com has one). The search engine's row asks the same way for its search page's icon.
   @MainActor
   static func giveKnownSitesFixedIcons(_ app: AppState) {
     let loader = FaviconLoader.shared
-    for tab in app.library.allTabs + app.library.allFavorites where tab.faviconURL == nil {
-      guard let url = tab.url, let name = SetupPreviewSpec.bundledFavicon(for: url),
-            let image = NSImage(named: "signin-fav-\(name)") else { continue }
-      if let site = FaviconLoader.faviconURL(forSite: url) { loader.store(image, for: site) }
-      // A favorite's own icon, where `FaviconLoader` looks first: `/favicon.ico` at the page's origin.
-      if tab.isFavorite, let host = url.host(), let own = URL(string: "\(url.scheme ?? "https")://\(host)/favicon.ico") {
-        loader.store(image, for: own)
+    func bundled(_ url: URL) -> NSImage? {
+      SetupPreviewSpec.bundledFavicon(for: url).flatMap { NSImage(named: "signin-fav-\($0)") }
+    }
+    var pages: [(url: URL, isFavorite: Bool)] = (app.library.allTabs + app.library.allFavorites)
+      .filter { $0.faviconURL == nil }.compactMap { tab in tab.url.map { ($0, tab.isFavorite) } }
+    if let engine = app.commandSystem?.env.settings.settings.preferredSearchEngine, case .favicon(let page, _) = engine.icon {
+      pages.append((page, false))
+    }
+    for (url, isFavorite) in pages {
+      if let image = bundled(url) {
+        if let site = FaviconLoader.faviconURL(forSite: url) { loader.store(image, for: site) }
+        // A favorite's own icon, where `FaviconLoader` looks first: `/favicon.ico` at the page's origin.
+        if isFavorite, let host = url.host(), let own = URL(string: "\(url.scheme ?? "https")://\(host)/favicon.ico") {
+          loader.store(image, for: own)
+        }
+      }
+      guard let key = FaviconURL.forPage(url), key != FaviconLoader.faviconURL(forSite: url) else { continue }
+      let named = key.host() == "www.google.com" && key.path == "/favicon.ico" ? "www.google.com"
+        : URLComponents(url: key, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "domain" }?.value
+      if let named, let site = URL(string: "https://\(named)"), let image = bundled(site) {
+        loader.store(image, for: key)
+        // Lazy Search keeps the icons it loaded: one an earlier step had from the network gives way too.
+        app.commandSystem?.imageCache.store(image, for: key)
       }
     }
   }
