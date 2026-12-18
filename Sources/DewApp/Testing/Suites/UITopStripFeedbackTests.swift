@@ -1316,8 +1316,13 @@ extension UISuites {
       let gesture = await E2EDragGesture.begin(at: NSPoint(x: at.minX + at.width * 0.30, y: at.midY), in: w, hold: 0.03)
       await gesture.move(to: NSPoint(x: at.minX + at.width * 0.75, y: at.midY), duration: 0.08)
       try ctx.require(app.dragController.strip?.row.drag.heldInList == true, "still over the held list row")
-      let held = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "b's held row")
-      ctx.expect(held.minX > at.minX, "b's held row is drawn at subpage depth")
+      // The move's last events can still be queued when it returns: the depth is drawn once the app has handled
+      // them, well inside the list's hold, which ends after about 0.3 s, so look for it until then, not once.
+      let deeper = await ctx.poll(timeout: 0.2, interval: 0.01) {
+        (E2EViewFrames.frame(rowID, in: w)?.minX ?? at.minX) > at.minX
+      }
+      ctx.expect(deeper, "b's held row is drawn at subpage depth", "\(E2EViewFrames.frame(rowID, in: w).map { "\($0)" } ?? "no row") from \(at)")
+      try ctx.require(app.dragController.strip?.row.drag.heldInList == true, "the list still holds b's row")
       await gesture.release(hold: 0.02)
       try await ctx.waitUntil("b is stored as a subpage of a", timeout: 2) { b.parent === a }
       ctx.expect(FolderLayout.divider(of: a) === divider && FolderLayout.divider(of: b) === divider, "both pages stay in their divider")
