@@ -186,12 +186,15 @@ final class SuggestionsOverlay: NSView {
   }
 }
 
-/// `CredentialsListView` / `AutofillListView`: 300 pt, 8 pt in, on the panel glass filled with the accent (dark), r14;
-/// the rows scroll (at most 200 pt), then a divider and the last row 6 pt apart. A row: its icon (13 pt in a 16 pt box,
-/// primary at 80 %), 7 pt, its title (medium) over its subtitle (subheadline, secondary) 2 pt apart, ⏎ on the highlighted
-/// one (or, where a touch picks it, the Touch ID glyph in ⏎'s place: `ListTouchID`), which sits on the ultra-dark surface
-/// (r6); 10 × 12 pt in. The ink is light on a dark accent and dark on a light
-/// one (the glass is nearly opaque). Hovering highlights; a click chooses.
+/// The list under a page's login, address or card field, drawn as a list modal (`ModalSearchList`, design rule K24):
+/// 300 pt, on the app's panel glass in the app's appearance, r14, rim 1 pt in and a 1 pt primary 5 % outline; no accent
+/// in the panel (design rule C2). The rows scroll (at most 200 pt shown) the panel's whole width, as Lazy Search's, with
+/// 8 pt of room above and below them inside the scroll, so a key at either end keeps its side and shadow (design rule S7);
+/// then a divider and the last row 6 pt apart. A row: its key 8 pt in from the panel's sides (`LazySearchRow.keyFrame`),
+/// its icon (13 pt in a 16 pt box, primary at 80 %), 7 pt, its title (medium) over its subtitle (secondary) 2 pt apart,
+/// 10 × 12 pt in from the key. The highlighted one is Lazy Search's raised glass key (`LazySearchRaisedRow`, r8, design
+/// rule G14) with ⏎ on the bar's glass key (`BarKeys`), or where a touch picks it the Touch ID glyph in ⏎'s place
+/// (`ListTouchID`). Hovering highlights; a click chooses.
 @MainActor
 final class SuggestionList: NSView {
   struct Row: Equatable {
@@ -201,7 +204,6 @@ final class SuggestionList: NSView {
   }
 
   static let cornerRadius: CGFloat = 14
-  static let rowCornerRadius: CGFloat = cornerRadius - 8
   static let width: CGFloat = 300
 
   private let app: AppState
@@ -238,39 +240,37 @@ final class SuggestionList: NSView {
     self.hover?(index)
   })
   private var tracking: NSTrackingArea?
-  private var observation: StateObservation?
-  /// The accent the panel is filled with, read by `observation` (not in `layout()`).
-  private var accent: NSColor
+  /// The panel's 1 pt outline, as a list modal's (`ModalSearchList`).
+  private let outline = StillShapeLayer()
 
   init(app: AppState) {
     self.app = app
-    accent = app.palette.accent
     glass = PanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     glass.cornerRadius = Self.cornerRadius
-    // `.environment(\.colorScheme, .dark)` around the glass.
-    glass.appearance = NSAppearance(named: .darkAqua)
+    glass.rimInset = 1
     addSubview(glass)
     clip.wantsLayer = true
-    clip.layer?.cornerRadius = Self.cornerRadius
+    // Inside the rim, as `PanelGlass` asks of a caller that clips itself (Lazy Search's, Settings'): a cut row never
+    // draws past the rim's edge.
+    clip.layer?.cornerRadius = Self.cornerRadius - 1
     clip.layer?.cornerCurve = .continuous
     clip.layer?.masksToBounds = true
     addSubview(clip)
     scroll.drawsBackground = false
-    scroll.hasVerticalScroller = true
-    scroll.autohidesScrollers = true
-    scroll.scrollerStyle = .overlay
+    // No scroller, as the list modals': it would run down the rim and the corners.
+    scroll.hasVerticalScroller = false
     scroll.documentView = document
     // A scroll reads the row under the pointer (`rowHover`).
     _ = rowHover
     clip.addSubview(scroll)
     clip.layer?.addSublayer(divider)
-    observation = StateObservation(value: { [weak app] in app.map { PaletteColors($0.palette) } }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.accent = self.app.palette.accent
-      self.needsLayout = true
-    })
+    outline.fillColor = nil
+    outline.lineWidth = 1
+    outline.zPosition = 5
+    outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(outline)
   }
 
   @available(*, unavailable)
@@ -278,17 +278,19 @@ final class SuggestionList: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// `inkScheme`.
-  private var ink: NSAppearance {
-    guard let dark = NSAppearance(named: .darkAqua) else { return NSAppearance(named: .darkAqua)! }
-    return accent.preferredColorScheme(for: dark) == .dark ? dark : NSAppearance(named: .aqua)!
+  /// The outline's and the divider's ink follow the app's appearance.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   /// `glyph`: the Touch ID glyph the highlighted row shows in ⏎'s place (a touch picks it); nil: ⏎.
   func show(_ rows: [Row], trailing: Row?, selected: Int, glyph: TouchIDGlyph? = nil) {
-    let scrollTo = selected != self.selected
-    // The keys (or the page) moved the selection: the pointer takes it again once it moves, at its next row.
-    if scrollTo, selected != rowHover.current {
+    // The keys (or the page) moved the selection: the pointer takes it again once it moves, at its next row, and the
+    // rows scroll to it. A row the pointer took is on screen already: scrolling to it would move the next row under a
+    // still pointer, and that one would take the selection in turn (`ModalSearchList.setHighlight`'s `!mouse`).
+    let scrollTo = selected != self.selected && selected != rowHover.current
+    if scrollTo {
       pointer.rest()
       rowHover.forget()
     }
@@ -323,44 +325,52 @@ final class SuggestionList: NSView {
     }
     needsLayout = true
     layoutSubtreeIfNeeded()
-    // `.onChange(of: selectedIndex) { scroller.scrollTo(index) }`: the highlighted row into view.
+    // `.onChange(of: selectedIndex) { scroller.scrollTo(index) }`: the highlighted row into view with its room, so its
+    // key's side and shadow show whole.
     if scrollTo, selected >= 0, selected < rowViews.count {
-      document.scrollToVisible(rowViews[selected].frame)
+      document.scrollToVisible(rowViews[selected].frame.insetBy(dx: 0, dy: -Self.inset))
     }
   }
 
   private var rowsHeight: CGFloat { CGFloat(rowViews.count) * RowView.height }
 
   override var fittingSize: NSSize {
-    var h = 8 + min(rowsHeight, 200) + 8
+    var h = Self.inset + min(rowsHeight, 200) + Self.inset
     if trailingView != nil { h += 6 + 1 + 6 + RowView.height }
     return NSSize(width: Self.width, height: h)
   }
 
+  /// The room above and below the rows, inside the scroll: a key at either end keeps its side and shadow (design rule
+  /// S7), whether the rows rest or scroll.
+  private static let inset: CGFloat = 8
+
   override func layout() {
     super.layout()
-    let appearance = ink
+    let appearance = effectiveAppearance
     glass.frame = bounds
-    // `PanelGlass(fill: theme.accent)`.
-    glass.fillColor = accent
-    clip.frame = bounds
+    outline.frame = bounds
+    outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
+    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    clip.frame = bounds.insetBy(dx: 1, dy: 1)
+    // `clip`'s parts in the list's own points: everything inside it sits 1 pt up and left.
+    let o: CGFloat = -1
     let shown = min(rowsHeight, 200)
-    scroll.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: shown)
-    document.frame = CGRect(x: 0, y: 0, width: bounds.width - 16, height: rowsHeight)
+    // Over the divider, 6 pt: the room there.
+    let below: CGFloat = trailingView == nil ? Self.inset : 6
+    scroll.frame = CGRect(x: o, y: o, width: bounds.width, height: Self.inset + shown + below)
+    document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: Self.inset + rowsHeight + below)
     for (index, view) in rowViews.enumerated() {
-      view.appearance = appearance
-      view.frame = CGRect(x: 0, y: CGFloat(index) * RowView.height, width: bounds.width - 16, height: RowView.height)
+      view.frame = CGRect(x: 0, y: Self.inset + CGFloat(index) * RowView.height, width: bounds.width, height: RowView.height)
     }
-    var y = 8 + shown
+    var y = Self.inset + shown
     if let trailingView {
       y += 6
       let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)
       divider.isHidden = false
       divider.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
-      divider.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: max(pixel, 1))
+      divider.frame = CGRect(x: 8 + o, y: y + o, width: bounds.width - 16, height: max(pixel, 1))
       y += 1 + 6
-      trailingView.appearance = appearance
-      trailingView.frame = CGRect(x: 8, y: y, width: bounds.width - 16, height: RowView.height)
+      trailingView.frame = CGRect(x: o, y: y + o, width: bounds.width, height: RowView.height)
     } else {
       divider.isHidden = true
     }
@@ -410,15 +420,18 @@ final class SuggestionList: NSView {
     var tap: (() -> Void)?
     var enter: (() -> Void)?
     var press: (() -> Void)?
-    private let surface = StillLayer()
-    private let luminosity = StillLayer()
-    private let burn = StillLayer()
+    /// The highlight, made the first time the row is highlighted.
+    private var raised: LazySearchRaisedRow?
     private let icon = StillLayer()
     private let title = wrappingLabel("", size: 13, weight: .medium, lines: 1)
+    // Design exception C10: the subtitle is in the list modals' secondary ink, as Lazy Search's: in light mode over a dark
+    // page it measures about 3.6:1 on the panel's glass, under 4.5:1. Kept to match the list modals, and still higher
+    // than the list's earlier look (2026-12-17).
     private let subtitle = wrappingLabel("", size: 11, color: .secondaryLabelColor, lines: 1)
-    private var caps: [CALayer] = []
+    /// ⏎ on the highlighted row, on the bar's glass key.
+    private let returnKey = BarKeys()
     /// ⏎ is drawn on the row (the specs check the slot is never empty).
-    var showsReturnKey: Bool { !caps.isEmpty }
+    var showsReturnKey: Bool { !returnKey.layer.isHidden }
     private var row: Row?
     private var picked = false
     /// The Touch ID glyph, in ⏎'s place on the highlighted row.
@@ -429,19 +442,10 @@ final class SuggestionList: NSView {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      // `UltraDarkSurface`: black 10 % in luminosity, then #DADADA 92 % color burn.
-      surface.cornerRadius = SuggestionList.rowCornerRadius
-      surface.cornerCurve = .continuous
-      surface.masksToBounds = true
-      luminosity.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
-      luminosity.compositingFilter = CommandSurfaces.ciName("luminosityBlendMode")  // the luminosity blend
-      burn.backgroundColor = NSColor(srgbRed: 0xDA / 255, green: 0xDA / 255, blue: 0xDA / 255, alpha: 0.92).cgColor
-      burn.compositingFilter = "colorBurnBlendMode"
-      surface.addSublayer(luminosity)
-      surface.addSublayer(burn)
-      for layer in [surface, luminosity, burn, icon] { layer.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull(), "contents": NSNull()] }
-      layer?.addSublayer(surface)
+      icon.actions = ["opacity": NSNull(), "bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
       layer?.addSublayer(icon)
+      returnKey.layer.isHidden = true
+      layer?.addSublayer(returnKey.layer)
       addSubview(title)
       addSubview(subtitle)
       setAccessibilityElement(true)
@@ -453,6 +457,12 @@ final class SuggestionList: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// The icon and ⏎ are drawn for the appearance.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
 
     func show(_ row: Row, selected: Bool, glyph: TouchIDGlyph? = nil) {
       guard row != self.row || selected != picked || glyph !== self.glyph else { return }
@@ -475,20 +485,17 @@ final class SuggestionList: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      surface.frame = bounds
-      luminosity.frame = bounds
-      burn.frame = bounds
-      surface.opacity = picked ? 1 : 0
+      // Lazy Search's highlighted row: the raised glass key (design rules G14 and K24).
+      let key = LazySearchRow.keyFrame(width: bounds.width, height: bounds.height)
+      LazySearchRaisedRow.place(&raised, in: self, app: app, frame: key, on: picked)
       title.textColor = .labelColor
       if let row, let drawn = IconGlyph.draw(.symbol(row.icon), .init(color: NSColor.labelColor.opacity(0.8), fontSize: 13, size: 16, height: 16),
                                                  cache: nil, offline: true, appearance: appearance, scale: scale) {
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: 12, dy: (bounds.height - 16) / 2)
+        icon.frame = drawn.frame.offsetBy(dx: key.minX + 12, dy: (bounds.height - 16) / 2)
       }
-      for cap in caps { cap.removeFromSuperlayer() }
-      caps = []
-      var right = bounds.width - 12
+      var right = key.maxX - 12
       if picked, let glyph {
         // A touch picks this row: the glyph in ⏎'s place (⏎ still picks it), 10 pt above and below it as in the cards'
         // strip, and clear of the words. Before macOS has drawn it once, nothing of it shows: ⏎ is drawn there meanwhile.
@@ -497,14 +504,18 @@ final class SuggestionList: NSView {
         if glyph.frame != frame { glyph.frame = frame }
       }
       if picked, let glyph, !glyph.showsNothing {
+        returnKey.layer.isHidden = true
         right -= ListTouchID.glyphSize + ListTouchID.glyphGap
-      } else if picked, let host = layer, let drawn = Keycap.image("return", highlighted: true, size: 20, style: .text,
-                                                                // `.text` caps take no theme color (no palette read here).
-                                                                colors: PaletteColors(), appearance: appearance, scale: scale) {
-        right -= drawn.layout.width
-        _ = Keycap.place([drawn], in: &caps, parent: host, x: right, midY: bounds.midY, scale: scale)
+      } else if picked {
+        // The bar's glass key, as Lazy Search's rows show their keys (design rule K16).
+        returnKey.update(["return"], emphasized: true, appearance: appearance, scale: scale)
+        returnKey.layer.isHidden = false
+        right -= returnKey.size.width
+        returnKey.place(at: CGPoint(x: right, y: ((bounds.height - returnKey.size.height) / 2).rounded()))
+      } else {
+        returnKey.layer.isHidden = true
       }
-      let x: CGFloat = 12 + 16 + 7
+      let x = key.minX + 12 + 16 + 7
       let t = title.intrinsicContentSize, s = subtitle.intrinsicContentSize
       let top = (bounds.height - (16 + 2 + 14)) / 2
       title.frame = CGRect(x: x - 2, y: top + (16 - t.height) / 2, width: max(0, min(t.width, right - x + 4)), height: t.height)

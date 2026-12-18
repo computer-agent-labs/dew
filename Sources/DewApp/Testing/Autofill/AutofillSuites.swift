@@ -561,6 +561,70 @@ final class AutofillSuites: E2ESuiteProvider {
         }
       }
 
+      // The list scrolls to a row the keys move to, never to one the pointer took: that would put the next row under a
+      // still pointer, which would take the highlight in turn, and the rows would run to the end on their own.
+      s.test("list: a still pointer in a scrolled list's top room takes the cut row under it, and the rows stay where they are",
+             timeout: 60, requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        // No glyph in ⏎'s place and no wait: only the rows and the pointer.
+        let touchID = ScriptedTouchIDAuthenticator()
+        touchID.available = false
+        let original = passwords.authenticator
+        passwords.authenticator = touchID
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "the page's host")
+        let users = (1...6).map { "e2e-scroll-\($0)" }
+        for user in users { try passwords.controller.store.save(host: host, username: user, password: "e2e-pass-\(user)", label: "") }
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          passwords.authenticator = original
+          for user in users { try? passwords.controller.store.delete(host: host, username: user) }
+          passwords.controller.storeDidChange()
+        }
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        try await clickInPage(ctx, browser, w, "document.getElementById('p')")
+        try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+        @MainActor func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+          guard let view else { return nil }
+          // Not a list still fading out.
+          if let match = view as? T, view.window != nil, (view.layer?.opacity ?? 1) > 0 { return match }
+          for sub in view.subviews { if let found = find(type, in: sub) { return found } }
+          return nil
+        }
+        let list = try ctx.unwrap(find(SuggestionList.self, in: w.contentView?.superview), "the list")
+        let scroll = try ctx.unwrap(find(NSScrollView.self, in: list), "the list's rows")
+        @MainActor func offset() -> CGFloat { scroll.contentView.bounds.origin.y }
+        @MainActor func highlighted() -> Int? { passwords.controller.suggestions[tab]?.selectedIndex }
+
+        try await ctx.step("↓ to the fifth login scrolls the rows part-way; a still pointer 4 pt under the panel's top takes the row cut there, once") {
+          passwords.controller.highlight(tabID: tab, index: 4)
+          try await ctx.waitUntil("the rows scrolled part-way", timeout: 3) { offset() > 20 }
+          await ctx.sleep(0.4)
+          let before = offset()
+          // The rows sit 8 pt down the scroll, which starts at the panel's top edge: the row under a point 4 pt down.
+          let under = Int((before + 4 - 8) / SuggestionList.RowView.height)
+          let point = list.convert(NSPoint(x: list.bounds.midX, y: 4), to: nil)
+          await E2EInput.hover(to: point, in: w)
+          try await ctx.waitUntil("the pointer takes the row cut at the top (\(under))", timeout: 3) { highlighted() == under }
+          await ctx.sleep(1.2)
+          ctx.expectEqual(offset(), before, "the rows stay where they are under a still pointer")
+          ctx.expectEqual(highlighted(), under, "the highlight stays on the row under the pointer")
+        }
+      }
+
       // Touch ID in the list (`ListTouchID`): the highlighted login or card shows the glyph in ⏎'s place and a touch
       // fills it with no sheet; ⏎ and a click still ask. E2E has no sensor: the scripted stand-in answers each wait.
       s.test("list touch: the highlighted login or card shows Touch ID in ⏎'s place and a touch fills it with no sheet; ↓ moves it, no touch fills nothing, Esc ends the wait, ⏎ asks in Dew's card, More Passwords keeps ⏎, Touch ID giving up brings ⏎ back",
