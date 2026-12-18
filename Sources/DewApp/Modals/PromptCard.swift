@@ -131,6 +131,8 @@ final class PromptCard: NSView {
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
+  /// Whether full-width card buttons use Dew's raised key surface. Skinny cards already raise their buttons.
+  private let raisedButtons: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two or more buttons).
   private let sideBySide: Bool
   /// Two buttons that share the row equally, the main one on the right (design rules K3, K8's opt-in row), rather than
@@ -148,7 +150,7 @@ final class PromptCard: NSView {
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, buttonsShareRow: Bool = false, keysOnly: [Button] = [],
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, buttonsShareRow: Bool = false, raisedButtons: Bool = false, keysOnly: [Button] = [],
        keyRowAlways: Bool = true,
        textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
     self.textTop = textTop
@@ -156,6 +158,7 @@ final class PromptCard: NSView {
     cardWidth = width
     widenedWidth = width
     self.fillsWidth = fillsWidth
+    self.raisedButtons = raisedButtons
     shareRow = buttonsShareRow && buttons.count == 2
     sideBySide = buttonsSideBySide && buttons.count >= 2 || buttonsShareRow && buttons.count == 2
     glass = PanelGlass(app: app)
@@ -254,8 +257,8 @@ final class PromptCard: NSView {
     }
     if let content { addSubview(content) }
     self.buttons = buttons.map { spec -> any PromptCardButtonView in
-      let button: any PromptCardButtonView = spec.more.isEmpty ? ActionButton(app: app, raised: !fillsWidth, spec: spec)
-        : SplitButton(app: app, spec: spec, raised: !fillsWidth)
+      let button: any PromptCardButtonView = spec.more.isEmpty ? ActionButton(app: app, raised: raisedButtons || !fillsWidth, spec: spec)
+        : SplitButton(app: app, spec: spec, raised: raisedButtons || !fillsWidth)
       addSubview(button)
       return button
     }
