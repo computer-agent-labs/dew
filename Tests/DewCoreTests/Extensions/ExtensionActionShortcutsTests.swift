@@ -91,4 +91,69 @@ final class ExtensionActionShortcutsTests: XCTestCase {
     _ = ask(Page(), inputs)
     XCTAssertEqual(made, count + 1, "a new page after one went away")
   }
+
+  // MARK: Clashes with Dew's own keys (`ExtensionShortcutClashes`)
+
+  /// An In Chromium key of an extension that's on somewhere clashes when Dew takes that key over a page; Global keys
+  /// (macOS gives them to the extension first), an extension that's off everywhere or gone, and keys Dew doesn't take
+  /// don't. Named by the manifest's description, "Activate the extension" for the action's, the command's name when it
+  /// has none; keys and scopes read from Chrome's entries.
+  func testAClashIsAnInChromiumKeyDewTakesOfAnExtensionThatIsOn() {
+    typealias Entry = ExtensionActionShortcut.BindingEntry
+    let bindings = ExtensionKeyBinding.keyBindings(from: [
+      Entry(key: "mac:Alt+Shift+D", extensionID: "tools", commandName: "toggle", profile: "p"),
+      Entry(key: "mac:Alt+Shift+A", extensionID: "tools", commandName: "addSite"),
+      Entry(key: "mac:Alt+Shift+D", extensionID: "tools", commandName: "toggle", profile: "p/w"),  // a workspace's, the same
+      Entry(key: "mac:Alt+Shift+D", extensionID: "tools", commandName: "toggle", profile: "p"),  // read twice
+      Entry(key: "mac:Command+Shift+Y", extensionID: "pm", commandName: "_execute_action"),
+      Entry(key: "mac:Command+Shift+L", extensionID: "pm", commandName: "autofill_login", isGlobal: true),
+      Entry(key: "mac:Command+Shift+9", extensionID: "pm", commandName: "untitled"),
+      Entry(key: "mac:Alt+Shift+D", extensionID: "off", commandName: "toggle"),
+      Entry(key: "windows:Alt+Shift+D", extensionID: "tools", commandName: "toggle"),
+    ])
+    XCTAssertEqual(bindings.filter(\.isGlobal).map(\.commandName), ["autofill_login"])
+    let dew: [Shortcut: CommandID] = [Shortcut("d", [.option, .shift]): .doneSideSubPages, Shortcut("y", [.command, .shift]): .newPage,
+                                      Shortcut("l", [.command, .shift]): .newPageInSide, Shortcut("9", [.command, .shift]): .goToFavorite(9)]
+    var asked: [String] = []
+    let clashes = ExtensionShortcutClashes.find(bindings: bindings, extensions: ["tools": "Page Tools", "pm": "Bitwarden"],
+                                                titles: { asked.append($0); return $0 == "tools" ? ["toggle": "Toggle"] : [:] },
+                                                dewTakes: { key in dew[key].map { ($0, key, false) } })
+    XCTAssertEqual(clashes.map(\.name), ["Bitwarden: Activate the extension", "Bitwarden: untitled", "Page Tools: Toggle"])
+    XCTAssertEqual(clashes.last?.profiles, ["p", "p/w"], "one clash, in each profile that has it")
+    XCTAssertEqual(clashes.map(\.dewCommand), [.newPage, .goToFavorite(9), .doneSideSubPages])
+    XCTAssertEqual(Set(asked), ["pm", "tools"], "each extension's names read once")
+    XCTAssertEqual(asked.count, 2)
+  }
+
+  /// A clash is told once while it lasts: told again only after it's gone (either key changed, made Global, the
+  /// extension gone) and back. Gone is seen only in a profile whose keys were read: a separate-cookies workspace's clash
+  /// isn't forgotten on a launch that hasn't opened that workspace yet, then told again when it opens. The same clash in
+  /// another profile isn't news either.
+  func testAClashIsToldOnceWhileItLasts() {
+    func clash(_ id: String, _ key: Character, in profiles: Set<String>) -> ExtensionShortcutClash {
+      ExtensionShortcutClash(extensionID: id, extensionName: id, commandName: "c", commandTitle: "C", shortcut: Shortcut(key, [.option, .shift]),
+                             dewCommand: .doneSideSubPages, dewShortcut: Shortcut(key, [.option, .shift]), profiles: profiles)
+    }
+    let account: Set<String> = ["p"], both: Set<String> = ["p", "p/w"]
+    var told: [String] = []
+    func check(_ clashes: [ExtensionShortcutClash], loaded: Set<String>, installed: Set<String>?, _ expected: [String],
+               _ what: String, line: UInt = #line) {
+      let result = ExtensionShortcutClashes.toAnnounce(clashes, announced: told, loadedProfiles: loaded, installed: installed)
+      XCTAssertEqual(result.announce.map(\.extensionID), expected, what, line: line)
+      told = result.announced
+    }
+    check([clash("a", "d", in: ["p/w"]), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], ["a", "b"], "new ones are told")
+    check([clash("a", "d", in: ["p/w"]), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], [], "and not again")
+    check([], loaded: [], installed: nil, [], "keys not read yet: nothing taken as gone")
+    check([clash("b", "e", in: ["p"])], loaded: account, installed: ["a", "b"], [], "a launch before the workspace opens")
+    check([clash("a", "d", in: ["p/w"]), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], [], "a still told once it does")
+    check([clash("a", "d", in: both), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], [], "the same clash in the account's")
+    check([clash("a", "d", in: ["p"]), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], [], "a's key changed in the workspace")
+    check([clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], [], "and in the account's")
+    check([clash("a", "d", in: ["p/w"]), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], ["a"], "and back: told again")
+    check([clash("b", "e", in: ["p"])], loaded: account, installed: ["b"], [], "a uninstalled, its workspace not open")
+    check([clash("a", "d", in: ["p/w"]), clash("b", "e", in: ["p"])], loaded: both, installed: ["a", "b"], ["a"], "a back with its key")
+    check([], loaded: [], installed: nil, [], "b's keys not read, Chrome's list not current")
+    check([clash("b", "e", in: ["p"])], loaded: account, installed: ["a", "b"], [], "so b stays told")
+  }
 }

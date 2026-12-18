@@ -536,6 +536,10 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     extensionsController.coreDidChange()
   }
 
+  func engineExtensionKeyBindingsDidChange(_ engine: DewEngineCore) {
+    extensionsController.keyBindingsDidChange()
+  }
+
   func engine(_ engine: DewEngineCore, passwordSavingControllersDidChange extensionIDs: Set<String>) {
     extensionsController.passwordSavingControllersDidChange(extensionIDs)
   }

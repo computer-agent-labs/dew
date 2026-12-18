@@ -1495,16 +1495,10 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
   return ExtensionAction().state != nullptr;
 }
 
-// Chrome registers an action's key ("Activate the extension", `_execute_action`) only from its toolbar's extensions
-// container (`ExtensionActionDelegateDesktop::RegisterCommand`); Dew's pages have no Chrome toolbar, so the app matches
-// those keys itself and reads them here. Named commands are registered per window by Chrome
-// (`ExtensionKeybindingRegistryViews`) and never need this.
-- (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsForTab:(DewBrowser*)tab {
+// A profile's extension key bindings (`extensions.commands`): each `{key: "mac:Command+Shift+X", extension: <id>,
+// command: <name>, global: "1" or "0"}`.
+NSArray<NSDictionary<NSString*, NSString*>*>* ExtensionKeyBindingsOf(CefRefPtr<CefRequestContext> context) {
   static const char* kPref = "extensions.commands";
-  if (tab.isClosed || !tab.cefBrowser) {
-    return @[];
-  }
-  CefRefPtr<CefRequestContext> context = tab.cefBrowser->GetHost()->GetRequestContext();
   if (!context || !context->HasPreference(kPref)) {
     return @[];
   }
@@ -1521,11 +1515,110 @@ static NSColor* _Nullable ColorFromARGB(uint32_t argb) {
     if (!binding || binding->GetType("extension") != VTYPE_STRING || binding->GetType("command_name") != VTYPE_STRING) {
       continue;
     }
+    const bool global = binding->GetType("global") == VTYPE_BOOL && binding->GetBool("global");
     [out addObject:@{
       @"key" : dew::ToNS(key),
       @"extension" : dew::ToNS(binding->GetString("extension")),
       @"command" : dew::ToNS(binding->GetString("command_name")),
+      @"global" : global ? @"1" : @"0",
     }];
+  }
+  return out;
+}
+
+// Chrome registers an action's key ("Activate the extension", `_execute_action`) only from its toolbar's extensions
+// container (`ExtensionActionDelegateDesktop::RegisterCommand`); Dew's pages have no Chrome toolbar, so the app matches
+// those keys itself and reads them here. Named commands are registered per window by Chrome
+// (`ExtensionKeybindingRegistryViews`) and never need this.
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsForTab:(DewBrowser*)tab {
+  if (tab.isClosed || !tab.cefBrowser) {
+    return @[];
+  }
+  return ExtensionKeyBindingsOf(tab.cefBrowser->GetHost()->GetRequestContext());
+}
+
+// Every loaded profile's that pages use (`forEachPageProfile:`: the account's, separate-cookies workspaces'; private
+// pages' are their profile's), each with its profile's name (`profile`).
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsInLoadedProfiles {
+  NSMutableArray* out = [NSMutableArray array];
+  [self forEachPageProfile:^(NSString* name, CefRefPtr<CefRequestContext> context) {
+    for (NSDictionary* binding in ExtensionKeyBindingsOf(context)) {
+      NSMutableDictionary* tagged = [binding mutableCopy];
+      tagged[@"profile"] = name;
+      [out addObject:tagged];
+    }
+  }];
+  return out;
+}
+
+// The profiles `-extensionKeyBindingsInLoadedProfiles` reads, by name.
+- (NSArray<NSString*>*)extensionKeyBindingProfiles {
+  NSMutableArray* out = [NSMutableArray array];
+  [self forEachPageProfile:^(NSString* name, CefRefPtr<CefRequestContext>) {
+    [out addObject:name];
+  }];
+  return out;
+}
+
+// A manifest string, `__MSG_name__` looked up in the extension's messages: the browser's language, then its default
+// locale (as Chrome shows it). Nil when it can't be resolved.
+static NSString* ResolvedManifestString(NSString* string, NSString* identifier, NSDictionary* manifest) {
+  if (![string hasPrefix:@"__MSG_"] || ![string hasSuffix:@"__"] || string.length <= 8) {
+    return string.length ? string : nil;
+  }
+  NSString* name = [[string substringWithRange:NSMakeRange(6, string.length - 8)] lowercaseString];
+  NSString* dir = g_paths[identifier];
+  if (!dir) {
+    return nil;
+  }
+  NSMutableArray<NSString*>* locales = [NSMutableArray array];
+  for (NSString* language in NSLocale.preferredLanguages) {
+    NSString* chrome = [language stringByReplacingOccurrencesOfString:@"-" withString:@"_"];
+    [locales addObject:chrome];
+    NSString* base = [chrome componentsSeparatedByString:@"_"].firstObject;
+    if (base.length && ![locales containsObject:base]) {
+      [locales addObject:base];
+    }
+  }
+  if ([manifest[@"default_locale"] isKindOfClass:NSString.class]) {
+    [locales addObject:manifest[@"default_locale"]];
+  }
+  for (NSString* locale in locales) {
+    NSString* file = [[[dir stringByAppendingPathComponent:@"_locales"] stringByAppendingPathComponent:locale]
+        stringByAppendingPathComponent:@"messages.json"];
+    NSData* data = [NSData dataWithContentsOfFile:file];
+    NSDictionary* messages = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![messages isKindOfClass:NSDictionary.class]) {
+      continue;
+    }
+    for (NSString* key in messages) {
+      if ([key isKindOfClass:NSString.class] && [key.lowercaseString isEqualToString:name]) {
+        NSDictionary* entry = messages[key];
+        NSString* message = [entry isKindOfClass:NSDictionary.class] ? entry[@"message"] : nil;
+        if ([message isKindOfClass:NSString.class] && message.length) {
+          return message;
+        }
+      }
+    }
+  }
+  return nil;
+}
+
+// What its manifest calls each of its commands (`commands.<name>.description`), as dew://extensions/shortcuts shows
+// them. A command with no description that can be read is left out.
+- (NSDictionary<NSString*, NSString*>*)extensionCommandTitlesForExtension:(NSString*)identifier {
+  NSDictionary* manifest = g_manifests[identifier];
+  NSDictionary* commands = [manifest[@"commands"] isKindOfClass:NSDictionary.class] ? manifest[@"commands"] : nil;
+  NSMutableDictionary* out = [NSMutableDictionary dictionary];
+  for (NSString* name in commands) {
+    NSDictionary* command = commands[name];
+    if (![name isKindOfClass:NSString.class] || ![command isKindOfClass:NSDictionary.class]) {
+      continue;
+    }
+    NSString* description = [command[@"description"] isKindOfClass:NSString.class] ? command[@"description"] : nil;
+    if (NSString* title = ResolvedManifestString(description, identifier, manifest)) {
+      out[name] = title;
+    }
   }
   return out;
 }

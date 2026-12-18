@@ -1560,6 +1560,19 @@ public struct ExtensionProcess: Sendable, Equatable {
   /// Goes up whenever `actionShortcuts` may answer differently for the same page (a key set, cleared or assigned at
   /// install, in any profile): an unchanged value means a read made before is still current.
   var keyBindingsRevision: Int { get }
+  /// Every extension command's key in the loaded profiles (`ExtensionKeyBinding`), as Chrome has them now: named commands
+  /// and "Activate the extension", In Chromium and Global. Empty when the engine has none to read.
+  func keyBindings() -> [ExtensionKeyBinding]
+  /// The profiles `keyBindings()` read (each binding's `profile`): the account's and its open separate-cookies
+  /// workspaces'. A profile not loaded yet has keys that weren't read.
+  func keyBindingProfiles() -> Set<String>
+  /// `keyBindings()` in `tab`'s profile only (what its dew://extensions/shortcuts shows).
+  func keyBindings(for tab: any BrowserHandle) -> [ExtensionKeyBinding]
+  /// What the extension's manifest calls its commands (as dew://extensions/shortcuts shows them), by command name.
+  func commandTitles(_ id: String) -> [String: String]
+  /// Called on main once for a run of key-binding changes (`keyBindingsRevision` went up: a key set, cleared or made
+  /// Global at dew://extensions/shortcuts, an install's suggested keys, an uninstall, a profile loading).
+  var onKeyBindingsChange: (@MainActor () -> Void)? { get set }
   /// Whether `actionState` is the extension's live state (setIcon, setBadgeText, …) and `onActionChange` reports its
   /// changes. False: the manifest's title and icon, no badge.
   var reportsActionChanges: Bool { get }

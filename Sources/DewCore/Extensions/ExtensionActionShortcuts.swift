@@ -20,16 +20,21 @@ public struct ExtensionActionShortcut: Hashable, Sendable {
   /// The command names Chrome runs as a click on the extension's action.
   public static let actionCommandNames: Set<String> = ["_execute_action", "_execute_browser_action", "_execute_page_action"]
 
-  /// One entry of a profile's key bindings, Chrome's `extensions.commands` preference: the key (`"mac:Command+Shift+X"`)
-  /// and the extension and command it's bound to.
+  /// One entry of a profile's key bindings, Chrome's `extensions.commands` preference: the key (`"mac:Command+Shift+X"`),
+  /// the extension and command it's bound to, and whether it's Global (dew://extensions/shortcuts' scope).
   public struct BindingEntry: Hashable, Sendable {
     public var key: String
     public var extensionID: String
     public var commandName: String
-    public init(key: String, extensionID: String, commandName: String) {
+    public var isGlobal: Bool
+    /// The profile it's in (`ExtensionKeyBinding.profile`), when read from more than one.
+    public var profile: String
+    public init(key: String, extensionID: String, commandName: String, isGlobal: Bool = false, profile: String = "") {
       self.key = key
       self.extensionID = extensionID
       self.commandName = commandName
+      self.isGlobal = isGlobal
+      self.profile = profile
     }
   }
 

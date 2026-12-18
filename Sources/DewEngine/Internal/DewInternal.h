@@ -553,6 +553,9 @@ class BrowserPipe {
 /// Account switch: the extension states and pending jobs of the last account's isolated profiles go (DewProfileExtensions).
 void DewForgetProfileExtensionStates(void);
 
+/// A profile's extension key bindings (`extensions.commands`), as `-extensionKeyBindingsForTab:` gives them.
+NSArray<NSDictionary<NSString*, NSString*>*>* ExtensionKeyBindingsOf(CefRefPtr<CefRequestContext> context);
+
 @interface DewEngineCore ()
 + (nullable DewEngineCore*)current;
 /// Set when shutdown starts: new Chrome-created browsers are closed immediately.
@@ -568,6 +571,13 @@ void DewForgetProfileExtensionStates(void);
 - (void)applyChromiumUIOffToLoadedProfiles;
 /// Works out `passwordSavingControllers` again (the Chromium UI prefs' observers call it).
 - (void)checkPasswordSavingControllers;
+/// Runs `block` for each profile Chromium has loaded: its global one, the account's, separate-cookies workspaces' and
+/// private pages' (`incognito`).
+- (void)forEachLoadedProfile:(void (^)(CefRefPtr<CefRequestContext> context, BOOL incognito))block;
+// The loaded profiles pages use, with a name that stays the same across launches: the account's, and its open
+// separate-cookies workspaces'. Not private pages', and not Chromium's own (global) profile unless it is the account's,
+// or no account is open (it holds the pages then).
+- (void)forEachPageProfile:(void (^)(NSString* name, CefRefPtr<CefRequestContext> context))block;
 @property(nonatomic, readonly) DewEngineSettings* settings;
 - (CefRefPtr<CefRequestContext>)requestContextForKind:(DewProfileKind)kind profileID:(nullable NSString*)profileID;
 /// Like -requestContextForKind:profileID: but never creates an incognito context (nullptr when it has no browser):

@@ -372,6 +372,66 @@ final class KeyEventPipelineTests: XCTestCase {
     var defaultPasswordManagerExtensionID: String? { nil }
   }
 
+  /// An extension's key clashes with Dew's when Dew takes it before the page (`commandTakingKeyOverPage`): exactly the keys
+  /// a press over a page runs a Dew command for, under each "When shortcuts clash", in and out of Focus mode, in both
+  /// styles, with fn or ⌃ as the override key, layer-behind keys (⌘S) among them; and Dew takes it `always` exactly when
+  /// a press while typing in a page runs it too. Under "Always the website", and in Focus mode by default (the sidebar
+  /// and top bar hidden), ⌥⇧D is the page's, and Chrome's reserved keys still run before the page. With ⌃ as the override
+  /// key, a key with ⌃ is the rest of the key held with it: ⌃⌥⇧D is Dew's ⌥⇧D, even while typing, and Dew's own ⌃U
+  /// (Free page) never runs.
+  func testTheKeysAClashCountsAreTheOnesDewRunsBeforeThePage() {
+    let keys: [(Character, NSEvent.ModifierFlags)] = [("d", [.option, .shift]), ("s", .command), ("s", [.command, .shift]),
+                                                      ("t", .command), ("k", [.option, .shift]), ("9", [.command, .shift]),
+                                                      ("d", [.control, .option, .shift]), ("u", .control)]
+    var taken: [String: Set<String>] = [:]
+    var always: [String: Set<String>] = [:]
+    for overrideKey in OverrideModifier.allCases {
+      env.settings.settings.overrideModifier = overrideKey
+      for style in [ShortcutMappingMode.modern, .classic] {
+        env.setMappingMode(style)
+        for preference in ShortcutModePreference.allCases {
+          env.settings.settings.shortcutPreference = preference
+          for focus in [false, true] {
+            // As the app enters it: the sidebar and top bar hidden (peeking at them gives Dew the keys for the moment).
+            context.setFocusMode(focus, curve: .fastSnap)
+            if focus { context.chrome.topBarShowing = false }
+            let setting = "\(overrideKey) \(style) \(preference) focus \(focus)"
+            for (character, flags) in keys {
+              let key = Shortcut(ShortcutKey(character), ShortcutModifiers(rawValue: flags.rawValue))
+              let what = "\(key.glyphDescription), \(setting)"
+              // Each press as the app has it in that mode (a command a key ran can show the sidebar), the override key
+              // held first when the key has it.
+              func pressed(_ snapshot: KeyboardFocusSnapshot) -> Bool {
+                if focus { context.chrome.leftPanelShowing = false; context.chrome.topBarShowing = false }
+                let held = ShortcutModifiers(rawValue: flags.rawValue).contains(env.overrideFlag)
+                if held { time += 1; self.flags(flags) }
+                let down = press(character, flags, snapshot).down
+                if held { time += 1; self.flags([]) }
+                env.modals.dismiss()  // ⌘T's Lazy Search, which would hold the next key
+                return down == .consume
+              }
+              let dew = env.commandTakingKeyOverPage(key)
+              let ran = env.lastExecutedCommandID
+              XCTAssertEqual(pressed(page), dew != nil, what)
+              if let dew { XCTAssertEqual(env.lastExecutedCommandID, dew.id, what) } else { XCTAssertEqual(env.lastExecutedCommandID, ran, what) }
+              XCTAssertEqual(pressed(typingInPage), dew?.always == true, "typing, \(what)")
+              if dew != nil { taken[setting, default: []].insert(key.glyphDescription) }
+              if dew?.always == true { always[setting, default: []].insert(key.glyphDescription) }
+            }
+          }
+        }
+      }
+    }
+    XCTAssertEqual(taken["function modern preferWebsiteInFocusMode focus false"]?.contains("⌥⇧D"), true, "Dew's own ⌥⇧D, by default")
+    XCTAssertFalse(taken["function modern preferWebsiteInFocusMode focus true", default: []].contains("⌥⇧D"), "in Focus mode the page has it first")
+    XCTAssertFalse(taken["function modern preferWebsite focus false", default: []].contains("⌥⇧D"), "Always the website")
+    XCTAssertEqual(taken["function modern preferDew focus true"]?.contains("⌥⇧D"), true, "Always Dew, in Focus mode too")
+    XCTAssertEqual(always["function classic preferWebsite focus false"]?.contains("⌘T"), true, "Chrome's reserved ⌘T, whatever the setting")
+    XCTAssertEqual(always["control modern preferWebsite focus true"]?.contains("⌃⌥⇧D"), true, "⌃ held gives Dew the keys")
+    XCTAssertEqual(taken["function modern preferDew focus false"]?.contains("⌃U"), true, "Dew's own ⌃U")
+    XCTAssertFalse(taken["control modern preferDew focus false", default: []].contains("⌃U"), "not with ⌃ the override key")
+  }
+
   /// Chrome runs an extension's action key from its toolbar, which Dew's pages don't have: Dew runs it where Chrome's
   /// window would have it: the page, its field (Chrome's window keys run before the page), the extension's popup, or the
   /// window itself (an open popup leaves the window focused), toggling the popup once per press. Dew's own fields and

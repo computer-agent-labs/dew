@@ -1053,6 +1053,23 @@ public final class ExtensionsModel {
     save()
   }
 
+  /// The clashes between an extension's key and one of Dew's to tell the person about now, remembered as told
+  /// (`ExtensionShortcutClashes.toAnnounce`). `loadedProfiles`: the profiles whose keys were read.
+  public func takeKeyClashesToAnnounce(_ clashes: [ExtensionShortcutClash], loadedProfiles: Set<String>) -> [ExtensionShortcutClash] {
+    let result = ExtensionShortcutClashes.toAnnounce(clashes, announced: settings.announcedKeyClashes, loadedProfiles: loadedProfiles,
+                                                     installed: isInstalledListCurrent ? Set(installed.map(\.id)) : nil)
+    if result.announced != settings.announcedKeyClashes {
+      settings.announcedKeyClashes = result.announced
+      save()
+    }
+    return result.announce
+  }
+
+  /// Whether the extension is on in any workspace (or everywhere): its keys work somewhere.
+  public func isActiveSomewhere(_ id: String) -> Bool {
+    settings.globalActiveIDs.contains(id) || settings.workspaceActiveIDs.values.contains { $0.contains(id) }
+  }
+
   /// Tests: extension `id`'s connect cards may show again (`notePasswordAppCardDismissed`).
   public func forgetPasswordAppCardDismissed(_ id: String) {
     guard settings.passwordAppCardDismissed.contains(where: { $0.hasPrefix("\(id).") }) else { return }

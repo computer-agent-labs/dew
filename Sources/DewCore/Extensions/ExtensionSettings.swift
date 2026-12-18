@@ -46,13 +46,17 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// The "connect its Mac app" cards the person ended here (`PasswordAppCard.key`: Done, Not now or its ✕), each never
   /// shown again. This Mac's own, not synced: the app and its trust in Dew are this Mac's.
   public var passwordAppCardDismissed: [String] = []
+  /// The clashes between an extension's key and one of Dew's the person was told about
+  /// (`ExtensionShortcutClash.announcementKey`): each is told once while it lasts (`ExtensionShortcutClashes.toAnnounce`).
+  /// This Mac's own, not synced: the keys are this Mac's.
+  public var announcedKeyClashes: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
     case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
-    case passwordDefaultAsked, passwordAppCardDismissed
+    case passwordDefaultAsked, passwordAppCardDismissed, announcedKeyClashes
   }
 
   public init(from decoder: any Decoder) throws {
@@ -72,6 +76,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     agentDebugIDs = c.lenient([String].self, forKey: .agentDebugIDs, in: decoder) ?? []
     passwordDefaultAsked = c.lenient([String].self, forKey: .passwordDefaultAsked, in: decoder) ?? []
     passwordAppCardDismissed = c.lenient([String].self, forKey: .passwordAppCardDismissed, in: decoder) ?? []
+    announcedKeyClashes = c.lenient([String].self, forKey: .announcedKeyClashes, in: decoder) ?? []
   }
 }
 

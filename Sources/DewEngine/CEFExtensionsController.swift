@@ -18,6 +18,7 @@ final class CEFExtensionsController: ExtensionsController {
   var onSidePanelOptionsChange: (@MainActor (_ extensionID: String, _ tab: (any BrowserHandle)?) -> Void)?
   private(set) var passwordSavingControllers: Set<String> = []
   var onPasswordSavingControllersChange: (@MainActor () -> Void)?
+  var onKeyBindingsChange: (@MainActor () -> Void)?
 
   init(engine: CEFBrowserEngine) {
     self.engine = engine
@@ -351,12 +352,34 @@ final class CEFExtensionsController: ExtensionsController {
 
   func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut] {
     guard let core = engine?.core, let h = tab as? CEFBrowserHandle else { return [] }
-    let entries = core.extensionKeyBindings(forTab: h.core).compactMap { binding -> ExtensionActionShortcut.BindingEntry? in
-      guard let key = binding["key"], let id = binding["extension"], let command = binding["command"] else { return nil }
-      return ExtensionActionShortcut.BindingEntry(key: key, extensionID: id, commandName: command)
-    }
-    return ExtensionActionShortcut.actionShortcuts(from: entries)
+    return ExtensionActionShortcut.actionShortcuts(from: Self.bindingEntries(core.extensionKeyBindings(forTab: h.core)))
   }
+
+  func keyBindings() -> [ExtensionKeyBinding] {
+    guard let core = engine?.core else { return [] }
+    return ExtensionKeyBinding.keyBindings(from: Self.bindingEntries(core.extensionKeyBindingsInLoadedProfiles()))
+  }
+
+  func keyBindingProfiles() -> Set<String> { Set(engine?.core.extensionKeyBindingProfiles() ?? []) }
+
+  func keyBindings(for tab: any BrowserHandle) -> [ExtensionKeyBinding] {
+    guard let core = engine?.core, let h = tab as? CEFBrowserHandle else { return [] }
+    return ExtensionKeyBinding.keyBindings(from: Self.bindingEntries(core.extensionKeyBindings(forTab: h.core)))
+  }
+
+  func commandTitles(_ id: String) -> [String: String] { engine?.core.extensionCommandTitles(forExtension: id) ?? [:] }
+
+  /// The engine's key bindings (`-extensionKeyBindingsForTab:`) as entries.
+  private static func bindingEntries(_ bindings: [[String: String]]) -> [ExtensionActionShortcut.BindingEntry] {
+    bindings.compactMap { binding in
+      guard let key = binding["key"], let id = binding["extension"], let command = binding["command"] else { return nil }
+      return ExtensionActionShortcut.BindingEntry(key: key, extensionID: id, commandName: command, isGlobal: binding["global"] == "1",
+                                                  profile: binding["profile"] ?? "")
+    }
+  }
+
+  /// The engine's key bindings changed (`engineExtensionKeyBindingsDidChange:`).
+  func keyBindingsDidChange() { onKeyBindingsChange?() }
 
   /// Patch 0013: an extension's action state changed on a page (its CEF browser id) or for every page (0).
   func actionDidChange(_ id: String, browser: Int) {

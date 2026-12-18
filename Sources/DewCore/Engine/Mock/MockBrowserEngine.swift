@@ -1495,6 +1495,18 @@ public final class MockExtensionsController: ExtensionsController {
     reloads.append((id, profile))
     return true
   }
+  /// The extensions' keys and their commands' names (`keyBindings`, `commandTitles`); setting the keys reports the change
+  /// (`onKeyBindingsChange`), as the engine does once for a run of changes.
+  public var mockKeyBindings: [ExtensionKeyBinding] = [] {
+    didSet { onKeyBindingsChange?() }
+  }
+  public var mockCommandTitles: [String: [String: String]] = [:]
+  public var onKeyBindingsChange: (@MainActor () -> Void)?
+  public func keyBindings() -> [ExtensionKeyBinding] { mockKeyBindings }
+  /// The profiles read: those `mockKeyBindings` name, unless set.
+  public var mockKeyBindingProfiles: Set<String>?
+  public func keyBindingProfiles() -> Set<String> { mockKeyBindingProfiles ?? Set(mockKeyBindings.map(\.profile)) }
+  public func commandTitles(_ id: String) -> [String: String] { mockCommandTitles[id] ?? [:] }
   /// Number of `isolatedProfileExtensionsDidChange()` calls (tests).
   public private(set) var isolatedProfileExtensionsChangeCount = 0
   public func isolatedProfileExtensionsDidChange() { isolatedProfileExtensionsChangeCount += 1 }

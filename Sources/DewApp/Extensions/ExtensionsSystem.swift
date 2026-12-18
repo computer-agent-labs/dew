@@ -78,6 +78,20 @@ final class ExtensionsSystem {
   @ObservationIgnored private var pendingOpen: UUID?
   /// The page in front's action keys between key presses (`actionShortcuts`).
   @ObservationIgnored private let actionShortcutCache = ExtensionActionShortcutCache()
+  /// The extensions' In Chromium keys that are also Dew's (`ExtensionKeyClashes.swift`).
+  /// Set by `checkKeyClashes` only.
+  var keyClashes: [ExtensionShortcutClash] = []
+  /// A look at the clashes is coming (`keyClashesMayChange`); `true`: it tells the person about new ones.
+  @ObservationIgnored var keyClashCheck: Bool?
+  /// Dew's side of the clashes: its keys, "When shortcuts clash", Focus mode (`watchDewKeysForClashes`).
+  @ObservationIgnored var dewKeysObservation: StateObservation?
+  /// Shows a toast in the window in front (set by the app).
+  @ObservationIgnored var postToast: ((Toast) -> Void)?
+  /// The address of the page in front (set by the app): no toast for a clash its dew://extensions/shortcuts shows.
+  @ObservationIgnored var frontPageURL: (() -> URL?)?
+  /// Where pages showing Chromium's extensions page are found (`installKeyClashPageLines`).
+  @ObservationIgnored weak var pageRuntime: TabRuntime?
+  @ObservationIgnored var pageTabs: (@MainActor () -> [BrowserTab])?
   /// Largest size the anchored popup's page may take in the window (it scrolls past it).
   @ObservationIgnored private var popupMaxSize = CGSize(width: 800, height: 600)
   /// Defaults chosen before their extension was installed (adopted when the install completes).
@@ -273,6 +287,7 @@ final class ExtensionsSystem {
     controller.onSidePanelRequest = { [weak self] request in self?.sidePanels.handle(request) }
     controller.onSidePanelOptionsChange = { [weak self] id, tab in self?.sidePanels.optionsDidChange(id, tab: tab) }
     controller.onPasswordSavingControllersChange = { [weak self] in self?.passwordDefaultMayAsk() }
+    controller.onKeyBindingsChange = { [weak self] in self?.keyClashesMayChange(announce: true) }
     // Every profile but Personal is its own Chromium profile (keyed by the profile's id): the engine installs the
     // extensions active in its workspaces (global ∪ each workspace's scope) into it and keeps it in sync.
     controller.isolatedProfileExtensions = { [weak self] profileID in
@@ -284,6 +299,7 @@ final class ExtensionsSystem {
       self?.passwordAppCardMayShow()
     }
     observeActivationForPasswordAppCard()
+    watchDewKeysForClashes()
     installLiveSyncHooks()
     writeIcons()
     model.activateDefaultsEverywhere()
@@ -519,6 +535,7 @@ final class ExtensionsSystem {
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
     announceNewPermissions()
+    keyClashesMayChange(announce: true)
     sidePanels.extensionsDidChange()
     activateDefaultsEverywhere()
     defer { passwordDefaultMayAsk() }
