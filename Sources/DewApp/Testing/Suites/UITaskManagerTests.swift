@@ -131,6 +131,7 @@ extension UISuites {
         }
         let builtIn = (controller.extensionProcesses() ?? []).filter(\.isComponent)
         ctx.log("built-in extensions running: \(Set(builtIn.map(\.name)).sorted())")
+        ctx.expect(!builtIn.contains { $0.extensionID == geminiInChromeID }, "Chromium's Gemini in Chrome extension isn't running")
         for p in builtIn where named.rows.contains(where: { $0.pids.contains(p.pid) }) {
           ctx.expect(named.rows.contains { $0.extensionID == p.extensionID && $0.label == "Extension: \(p.name)" },
                      "the built-in \(p.name) is named")
@@ -228,6 +229,7 @@ extension UISuites {
         let sharedPID = try ctx.unwrap(shared.endablePID, "the shared copy's process")
         let pid = try ctx.unwrap(row.endablePID, "the team copy's process")
         ctx.expect(named.runsInSeveralProfiles(probe), "the probe runs in two profiles")
+        ctx.expect(!named.rows.contains { $0.extensionID == geminiInChromeID }, "Gemini in Chrome runs in neither profile")
 
         // The window: one row for the probe, its copies' numbers together, closed; opened, a row a copy by its profile.
         let groupID = "extension:\(probe)"
@@ -300,3 +302,6 @@ extension UISuites {
     }.first
   }
 }
+
+/// Chromium's "Gemini in Chrome" built-in extension. Dew turns its switch (ApiGlicPrivate) off, so no profile loads it.
+private let geminiInChromeID = "admccjkmockfdflocgggjfgdacdodkdf"

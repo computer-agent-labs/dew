@@ -780,7 +780,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Cast/DIAL discovery triggers the macOS local-network TCC prompt and is not used.
     // GlicActorUi (default-on in 154 and 156) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
     // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
-    // Google-only UI we never host.
+    // Google-only UI we never host. ApiGlicPrivate is a switch of its own, not part of Glic: on, every profile loads
+    // Chromium's "Gemini in Chrome" built-in extension (admccjkmockfdflocgggjfgdacdodkdf), a service worker in a
+    // renderer of its own that pages on Google's sites can message. Off, no profile adds it.
     // FedCM, the one exception to showing none of Chromium's own UI besides print preview: on with Chromium patch 0055
     // only, and then only its core prompts (Chromium's bubble, its IdP pop-up as a Dew pop-up card); every other FedCM
     // feature is named off (dew::FedCmDisabledFeatures). An engine without 0055 keeps FedCm off: its button-mode dialog
@@ -811,7 +813,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // and its account chooser's CHECK(add_account_popup_) crashed the app. Off, the viewer shows no such button.
     const bool fedcmInEmbedder = dew::FedCmEnabled();
     Log("engine: FedCM %s", fedcmInEmbedder ? "on (patch 0055)" : "off (no patch 0055 in this framework, or DEW_ENGINE_NO_FEDCM)");
-    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic," +
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,ApiGlicPrivate," +
                            dew::FedCmDisabledFeatures(fedcmInEmbedder) + ","
                            "AimEnabled,PreconnectToSearch,FileChooserMinWindowSize,AutofillAiWalletPrivatePasses,"
                            "OptimizationHints,OptimizationGuideModelDownloading,SegmentationPlatform,"
