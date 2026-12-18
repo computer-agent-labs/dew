@@ -186,6 +186,9 @@ MainActor.assumeIsolated {
   // Before any window: Dew's own text fields take the keyboard with a content type, so macOS's AutoFill never flashes
   // its empty card over them (`NativeFieldAutoFill`).
   NativeFieldAutoFill.install()
+  // Before any web view: WebKit pages underline misspellings while typing, as Safari's do (`WebKitTextChecking`).
+  // WebKit reads this once.
+  WebKitTextChecking.registerDefaults()
   LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)

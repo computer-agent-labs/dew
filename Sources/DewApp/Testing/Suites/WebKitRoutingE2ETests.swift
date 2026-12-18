@@ -1664,12 +1664,17 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ctx.expectEqual(app.chrome.focusMode, focusModeWas, "\(label): F didn't toggle Focus mode")
         }
 
-        // macOS offers an autocorrection for what's typed into a field (a bubble under it: jkdf → Jkdf), and on macOS 27
-        // a click while it's up goes to the bubble, which applies it, and never reaches the page: the field keeps the
-        // focus. With spell checking off the field gets no autocorrection, so the click on plain text below reaches the
-        // page; the page counts its mousedowns there, so the check can't pass on a click it never got.
+        // With automatic correction on, WebKit has macOS capitalize what's typed (a bubble under the field: jkdf → Jkdf),
+        // and on macOS 27 a click while it's up goes to the bubble and never reaches the page. Dew's pages don't capitalize,
+        // as Safari's don't (`WebKitTextChecking`), so the click on plain text below reaches the page with spell checking
+        // on; the page counts its mousedowns there, so the check can't pass on a click it never got.
+        let pageConfiguration = (k as? WebKitBrowserHandle)?.webView.configuration
+        let capitalizes = pageConfiguration?.responds(to: NSSelectorFromString("_initialCapitalizationEnabled")) == true
+          ? pageConfiguration?.value(forKey: WebKitTextChecking.initialCapitalizationKey) as? Bool : nil
+        ctx.log("the page's initial capitalization: \(capitalizes.map { "\($0)" } ?? "not in this WebKit"); automatic correction \(UserDefaults.standard.object(forKey: "WebAutomaticSpellingCorrectionEnabled").map { "\($0)" } ?? "the Mac's") (NSSpellChecker \(NSSpellChecker.isAutomaticTextReplacementEnabled))")
+        ctx.expect(capitalizes != true, "the page doesn't capitalize what's typed")
         _ = try await ctx.js(k, """
-          (() => { document.getElementById('text').spellcheck = false; window.__plainDowns = 0;
+          (() => { window.__plainDowns = 0;
             window.addEventListener('mousedown', e => { if (e.target.id === 'plain') window.__plainDowns++ }, true); return true })()
           """)
         try await click("#text")

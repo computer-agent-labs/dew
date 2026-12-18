@@ -22,6 +22,7 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
     self.completion = completion
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
+    WebKitTextChecking.prepare(configuration)
     let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 500, height: 600), configuration: configuration)
     webView.navigationDelegate = self
     webView.uiDelegate = self
