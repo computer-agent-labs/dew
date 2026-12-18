@@ -133,6 +133,8 @@ final class PromptCard: NSView {
   private let fillsWidth: Bool
   /// Whether full-width card buttons use Dew's raised key surface. Skinny cards already raise their buttons.
   private let raisedButtons: Bool
+  /// Whether a full-width card uses natural-width buttons with Cancel on the left and actions on the right.
+  private let naturalWidthButtonRail: Bool
   /// `ContentModalCard.buttonsSideBySide` (with two or more buttons).
   private let sideBySide: Bool
   /// Two buttons that share the row equally, the main one on the right (design rules K3, K8's opt-in row), rather than
@@ -150,7 +152,8 @@ final class PromptCard: NSView {
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        titleKeysLabel: String? = nil, text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil,
        width: CGFloat = PromptCard.width,
-       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, buttonsShareRow: Bool = false, raisedButtons: Bool = false, keysOnly: [Button] = [],
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, buttonsShareRow: Bool = false, raisedButtons: Bool = false,
+       naturalWidthButtonRail: Bool = false, keysOnly: [Button] = [],
        keyRowAlways: Bool = true,
        textTop: CGFloat = 18, titleGlyph: (words: String, icon: IconSpec)? = nil, identifier: String) {
     self.textTop = textTop
@@ -159,6 +162,7 @@ final class PromptCard: NSView {
     widenedWidth = width
     self.fillsWidth = fillsWidth
     self.raisedButtons = raisedButtons
+    self.naturalWidthButtonRail = naturalWidthButtonRail
     shareRow = buttonsShareRow && buttons.count == 2
     sideBySide = buttonsSideBySide && buttons.count >= 2 || buttonsShareRow && buttons.count == 2
     glass = PanelGlass(app: app)
@@ -662,7 +666,7 @@ final class PromptCard: NSView {
   /// A modal card's row (`ModalButtonRow`): each button's frame, or nil to arrange them as before (a card that fills
   /// its width, or a row that doesn't fit; the buttons then go back to centering their titles).
   private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
-    guard leading, !buttons.isEmpty else { return nil }
+    guard (leading || naturalWidthButtonRail), !buttons.isEmpty else { return nil }
     let frames = ModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
                                        cancels: specs.prefix(buttons.count).map(\.isCancel), x: 20,
                                   inner: inner, y: y, height: ActionButton.height)
@@ -675,6 +679,7 @@ final class PromptCard: NSView {
   /// (design rule K3); else stacked, with key caps while the widest fits with them.
   private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
     guard sideBySide else { return (false, true) }
+    if naturalWidthButtonRail { return (false, true) }
     let widest = buttons.map(\.idealWidth).max() ?? 0
     let n = CGFloat(buttons.count)
     if (buttons.count > 2 ? max(widest, 128) : widest) * n + 8 * (n - 1) <= inner { return (true, true) }
