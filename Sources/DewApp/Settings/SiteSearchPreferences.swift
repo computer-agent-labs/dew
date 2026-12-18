@@ -881,15 +881,17 @@ final class SiteSearchPreferences: NSView {
   /// A keyword row's field (`SiteSearchField`): plain 13 pt, 8 pt in, 24 pt high, on primary 7 % (r6); its example text
   /// dim (primary 30 %) while it's empty. `commit` runs on ↩, and when it loses the keys too unless `commitsOnBlur` is off.
   final class Field: NSView, NSTextFieldDelegate {
-    private let field = NSTextField()
+    private let field: NSTextField
     private let placeholder = Label(labelWithString: "")
     private let plate = StillLayer()
     private let commitsOnBlur: Bool
     var commit: (() -> Void)?
     var edited: (() -> Void)?
 
-    init(placeholder text: String, label: String, id: String, commitsOnBlur: Bool = true) {
+    /// `secure`: what's typed shows as dots (a secret).
+    init(placeholder text: String, label: String, id: String, commitsOnBlur: Bool = true, secure: Bool = false) {
       self.commitsOnBlur = commitsOnBlur
+      field = secure ? NSSecureTextField() : NSTextField()
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(plate)

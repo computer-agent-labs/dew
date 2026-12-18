@@ -6,8 +6,9 @@ import CryptoKit
 final class HindsightRulesTests: XCTestCase {
   private let on = HindsightSettings(isOn: true)
 
-  private func skip(_ url: String, _ settings: HindsightSettings? = nil, isPrivate: Bool = false, agent: Bool = false) -> HindsightRules.Skip? {
-    HindsightRules.skip(url: URL(string: url), settings: settings ?? on, isPrivate: isPrivate, agent: agent)
+  private func skip(_ url: String, _ settings: HindsightSettings? = nil, isPrivate: Bool = false, agent: Bool = false,
+                    dewsOwn: Bool = false) -> HindsightRules.Skip? {
+    HindsightRules.skip(url: URL(string: url), settings: settings ?? on, isPrivate: isPrivate, agent: agent, dewsOwn: dewsOwn)
   }
 
   func testWhatsNeverKept() {
@@ -18,6 +19,7 @@ final class HindsightRulesTests: XCTestCase {
     XCTAssertEqual(skip("file:///Users/me/notes.txt"), .notWeb)
     XCTAssertEqual(skip("about:blank"), .notWeb)
     XCTAssertEqual(skip("https://example.com", isPrivate: true), .privatePage)
+    XCTAssertEqual(skip("https://accounts.example.com/authorize", dewsOwn: true), .privatePage, "a sign-in page Dew opened for itself")
     XCTAssertEqual(skip("https://example.com", agent: true), .agent)
     XCTAssertEqual(HindsightRules.skip(sensitiveField: true, characters: 5000), .sensitive)
     XCTAssertEqual(HindsightRules.skip(sensitiveField: false, characters: 120), .tooShort)

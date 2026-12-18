@@ -39,13 +39,14 @@ final class LoopbackSignIn<Answer: Sendable> {
 
   /// Listens, then hands `open` the page `page` makes for this sign-in's `state` (nil: it can't start). An answer,
   /// `fail` or the timeout calls `completion` once; `returned` is called first when the answer came to the listener
-  /// (not on `fail`, the timeout or `take`).
-  func start(timeout seconds: TimeInterval, page: @escaping @MainActor (_ state: String) -> URL?,
+  /// (not on `fail`, the timeout or `take`). `port`: listen there (for a server that matches its redirect exactly);
+  /// taken, it fails as it can't start. Nil: any free port.
+  func start(timeout seconds: TimeInterval, port fixed: UInt16? = nil, page: @escaping @MainActor (_ state: String) -> URL?,
              open: @escaping @MainActor (URL) -> Void, returned: @escaping @MainActor () -> Void, completion: @escaping Completion) {
     self.completion = completion
     self.returned = returned
     let parameters = NWParameters.tcp
-    parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+    parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: fixed.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any)
     parameters.acceptLocalOnly = true
     guard let listener = try? NWListener(using: parameters) else { return fail(couldNotStart) }
     self.listener = listener

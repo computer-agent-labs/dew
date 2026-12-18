@@ -30,14 +30,14 @@ enum HiddenFromAgents {
     NativePages.isNative(url) || DewPage.agentThreadID(url) != nil || DewPage.page(url) == .recoveryCode
   }
 
-  /// A page hidden by its address (`hides(_:)`), or one Dew opened for itself for a moment (`TabLiveState.isDewsOwn`: T3
-  /// Code's approval page, which holds Dew's sign-in code).
+  /// A page hidden by its address (`hides(_:)`), or one Dew opened for itself for a moment (`TabLiveState.isDewsOwn`: a
+  /// sign-in or approval page, which can hold a code or an account's sign-in).
   static func hides(_ tab: BrowserTab) -> Bool { hides(tab.url) || tab.liveState.isDewsOwn }
 
   /// Why a `dew` command can't do `what` on `tab`.
   static func refusal(_ what: String, tab: BrowserTab) -> String {
     tab.liveState.isDewsOwn && !hides(tab.url)
-      ? "\(what): it's T3 Code's approval page, open for Connect T3 Code, and hidden from agents. Only the person sees and uses it, in Dew"
+      ? "\(what): it's a page Dew opened for itself for a moment (a sign-in or an approval), and hidden from agents. Only the person sees and uses it, in Dew"
       : refusal(what)
   }
 

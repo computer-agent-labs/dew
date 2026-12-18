@@ -479,10 +479,11 @@ public final class BrowserLibrary {
   }
 
   /// A page's own profile, where it loads instead of its workspace's (`BrowserTab.profileID`): while per-page profiles
-  /// are on, in a workspace that can have one (`takesPageProfiles`), and only a profile the list has (one another Mac
-  /// named before its profile came, or a deleted one, isn't); nil otherwise.
+  /// are on, or for a page Dew opened for itself (`TabLiveState.isDewsOwn`: a sign-in page, in the profile of the window
+  /// it was asked from), in a workspace that can have one (`takesPageProfiles`), and only a profile the list has (one
+  /// another Mac named before its profile came, or a deleted one, isn't); nil otherwise.
   public func ownProfileID(of tab: BrowserTab) -> UUID? {
-    guard perPageProfiles, let id = tab.profileID, !tab.isFavorite, let ws = tab.workspace, Self.takesPageProfiles(ws),
+    guard perPageProfiles || tab.liveState.isDewsOwn, let id = tab.profileID, !tab.isFavorite, let ws = tab.workspace, Self.takesPageProfiles(ws),
           !deletedProfileIDs.contains(id), profiles.contains(where: { $0.id == id }) else { return nil }
     return id
   }

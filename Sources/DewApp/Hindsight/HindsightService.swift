@@ -615,7 +615,7 @@ final class HindsightService: HindsightControlling {
     let started = Date()
     // Private pages, incognito workspaces, and a shared favorite while a private workspace is current (`dewAgentIsOff`).
     let skip = HindsightRules.skip(url: tab.url, settings: preferences.settings, isPrivate: services.runtime.dewAgentIsOff(on: tab) || tab.isPrivatePage,
-                                   agent: isAgentPage(tab))
+                                   agent: isAgentPage(tab), dewsOwn: tab.liveState.isDewsOwn)
     if let skip { return note(Cost(milliseconds: 0, characters: 0, kept: nil, skipped: skip)) }
     guard let browser = services.runtime.browser(for: tab), !browser.state.isLoading else {
       reading.postpone(due.tabID)

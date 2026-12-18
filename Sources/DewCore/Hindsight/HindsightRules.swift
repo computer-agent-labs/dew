@@ -27,7 +27,7 @@ public enum HindsightRules {
     case excludedSite
     /// Not a web page (`dew://`, `chrome://`, a file, `about:`).
     case notWeb
-    /// A private page or an incognito workspace.
+    /// A private page or an incognito workspace, or a page Dew opened for itself for a moment (a sign-in, an approval).
     case privatePage
     /// An agent's session workspace, or a page an agent is acting on.
     case agent
@@ -40,13 +40,14 @@ public enum HindsightRules {
   }
 
   /// Before reading the page: what its address and where it is say.
-  public static func skip(url: URL?, settings: HindsightSettings, isPrivate: Bool, agent: Bool, now: Date = Date()) -> Skip? {
+  /// `dewsOwn`: a page Dew opened for itself for a moment (`TabLiveState.isDewsOwn`), which can hold a sign-in.
+  public static func skip(url: URL?, settings: HindsightSettings, isPrivate: Bool, agent: Bool, dewsOwn: Bool = false, now: Date = Date()) -> Skip? {
     guard settings.isOn else { return .off }
     if settings.isPaused(now: now) { return .paused }
     guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host?.isEmpty == false else {
       return .notWeb
     }
-    if isPrivate { return .privatePage }
+    if isPrivate || dewsOwn { return .privatePage }
     if let site = AgentSite.site(of: url), settings.excludedSites.contains(site) { return .excludedSite }
     if agent { return .agent }
     if let kind = HindsightSites.category(of: url), !settings.alsoKeep.contains(kind) { return .category }
