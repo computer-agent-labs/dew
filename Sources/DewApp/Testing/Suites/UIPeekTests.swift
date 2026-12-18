@@ -1137,7 +1137,7 @@ extension UISuites {
       //    Before it, one the Peek asked and was answered leaves nothing behind: the same request (so its card's id) asked
       //    by the page under the Peek is that page's and stays there, unanswered, as the Peek closes.
       let reused = AnsweredAuth()
-      @MainActor func isReused(_ m: ModalPresenter.Modal) -> Bool { if case .httpAuth(let r) = m { return r === reused } else { return false } }
+      @MainActor func isReused(_ m: ModalPresenter.Modal) -> Bool { cardAsks(m, reused) }
       app.effects.present(httpAuth: reused, for: tab, asking: p)
       try await ctx.waitUntil("3: the Peek's sign-in box shows", timeout: 3) { app.modals.current.map(isReused) == true }
       if let box = app.modals.all.first(where: isReused) { app.modals.remove(id: box.id) }
@@ -1170,7 +1170,7 @@ extension UISuites {
       kept = app.runtime.keepPeek(again)
       app.refreshDisplayedTabs(immediately: true)
       let keptTab = try ctx.unwrap(kept, "4: the kept page")
-      @MainActor func isAuth(_ m: ModalPresenter.Modal) -> Bool { if case .httpAuth(let r) = m { return r === auth } else { return false } }
+      @MainActor func isAuth(_ m: ModalPresenter.Modal) -> Bool { cardAsks(m, auth) }
       try await ctx.waitUntil("4: the Peek's sign-in box is the kept page's", timeout: 3) {
         PageCards.existingPresenter(for: keptTab.id)?.all.contains(where: isAuth) == true
       }
@@ -1292,6 +1292,13 @@ extension UISuites {
 }
 
 /// A sign-in request that counts its answers (`ui/peek: a pop-up its page opens*`, step 3).
+/// Whether `card` is the sign-in box asking `request`: the card holds it as asked, or wrapped in the request that offers
+/// Dew Keychain's logins for it (`KeychainHTTPAuthRequest`).
+@MainActor private func cardAsks(_ card: ModalPresenter.Modal, _ request: any HTTPAuthRequest) -> Bool {
+  guard case .httpAuth(let asked) = card else { return false }
+  return asked === request || (asked as? KeychainHTTPAuthRequest)?.inner === request
+}
+
 @MainActor private final class AnsweredAuth: HTTPAuthRequest {
   let origin = URL(string: "https://example.com")
   let realm = "Example"
