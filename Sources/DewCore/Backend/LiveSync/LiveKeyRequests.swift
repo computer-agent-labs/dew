@@ -89,6 +89,30 @@ public final class LiveKeyRequests {
     !inFront && !notifies && stillOpen && !alreadyBounced
   }
 
+  /// The notifications a Mac posts for other devices' requests: once a request, not once a device (a device that asks
+  /// again, with Ask again or after a relaunch, makes a new request, and it's notified too), and at most 3 an hour, so a
+  /// server making up requests can't fill the notification center.
+  public struct Notifications: Sendable {
+    public static let anHour = 3
+    /// The requests notified in the last hour (`key`), and when.
+    public private(set) var posted: [String: Date] = [:]
+
+    public init() {}
+
+    /// A request's own key: its device and its commitment.
+    public static func key(_ approval: Approval) -> String { "\(approval.id).\(approval.commit)" }
+
+    /// Notes `approval`'s notification: false when it was notified already, or the hour's 3 are used.
+    public mutating func mayPost(_ approval: Approval, now: Date) -> Bool {
+      posted = posted.filter { now.timeIntervalSince($0.value) < 3600 }
+      guard posted[Self.key(approval)] == nil, posted.count < Self.anHour else { return false }
+      posted[Self.key(approval)] = now
+      return true
+    }
+
+    public func wasPosted(_ approval: Approval) -> Bool { posted[Self.key(approval)] != nil }
+  }
+
   /// How many answers this Mac gives in an hour, across every request; how often it asks for the key.
   public nonisolated static let answersAnHour = 5
   public nonisolated static let asksAnHour = 5
@@ -96,12 +120,16 @@ public final class LiveKeyRequests {
   public nonisolated static let ownAsksAnHour = 1
   /// Forgets this device's counts of answers and requests (tests only: each E2E starts from none).
   public nonisolated static func forgetCounts(in defaults: UserDefaults) {
-    for key in [answersKey, asksKey, ownAsksKey, answeredRequestsKey] { defaults.removeObject(forKey: key) }
+    for key in [answersKey, asksKey, ownAsksKey, answeredRequestsKey, openRequestsKey] { defaults.removeObject(forKey: key) }
   }
   nonisolated static let answersKey = "sync.keyRequests.answered"
   /// The requests this Mac answered (Show numbers) and when, by asking device: kept across launches, so a request this
   /// Mac can't finish after a relaunch goes (`dropAnswersFromBefore`).
   nonisolated static let answeredRequestsKey = "sync.keyRequests.answeredRequests"
+  /// Other devices' requests this Mac pulled that may still be open, kept across launches: the server sends a row once,
+  /// so a relaunch would otherwise forget a request whose card or notification hadn't been answered yet
+  /// (`restoreOpenRequests`).
+  nonisolated static let openRequestsKey = "sync.keyRequests.open"
   nonisolated static let asksKey = "sync.keyRequests.asked"
   nonisolated static let ownAsksKey = "sync.keyRequests.askedByItself"
 
@@ -217,6 +245,33 @@ public final class LiveKeyRequests {
     for (id, at) in answered where at > since && answers[id] == nil { queueDelete(id) }
   }
 
+  /// Other devices' requests this Mac pulled before this launch (or before live sync last started): back, unless their
+  /// 15 minutes are up. A delete of one while the Mac was closed comes down with the next pull. Call once the defaults
+  /// are set.
+  public func restoreOpenRequests() {
+    guard let defaults, let data = defaults.data(forKey: Self.openRequestsKey),
+          let kept = try? JSONDecoder().decode([LiveRow].self, from: data) else { return }
+    for row in kept where row.id != device && rows[row.id] == nil && !isExpired(row) { rows[row.id] = row }
+  }
+
+  /// A new epoch: the requests kept for the next launch were the old one's.
+  public func forgetOpenRequests() {
+    defaults?.removeObject(forKey: Self.openRequestsKey)
+  }
+
+  private func keepOpenRequests() {
+    guard let defaults else { return }
+    let open = rows.values.filter { $0.id != device && !$0.deleted && !isExpired($0) }.sorted { $0.id < $1.id }
+    if open.isEmpty {
+      if defaults.object(forKey: Self.openRequestsKey) != nil { defaults.removeObject(forKey: Self.openRequestsKey) }
+      return
+    }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    guard let data = try? encoder.encode(open), data != defaults.data(forKey: Self.openRequestsKey) else { return }
+    defaults.set(data, forKey: Self.openRequestsKey)
+  }
+
   private func noteAnswered(_ id: String) {
     guard let defaults else { return }
     var answered = defaults.dictionary(forKey: Self.answeredRequestsKey) as? [String: Double] ?? [:]
@@ -312,6 +367,7 @@ public final class LiveKeyRequests {
     lastKey = key
     guard !incoming.isEmpty else { return nil }
     for row in incoming where row.collection == SyncJoin.collection { rows[row.id] = row }
+    keepOpenRequests()
     let got = takeOwn(account: account, keyID: keyID)
     showOthers(account: account, key: key)
     return got

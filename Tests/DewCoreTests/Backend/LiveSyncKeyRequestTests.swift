@@ -215,6 +215,51 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     XCTAssertFalse(LiveKeyRequests.bouncesDock(inFront: false, notifies: false, stillOpen: true, alreadyBounced: true), "once a request")
   }
 
+  /// A request is notified once, and the same device asking again (Ask again, or after a relaunch) is a new request that
+  /// is notified too; 3 an hour across every request.
+  func testEachRequestIsNotifiedOnceEvenFromTheSameDevice() {
+    var notifications = LiveKeyRequests.Notifications()
+    let at = Date(timeIntervalSince1970: 1_793_000_000)
+    func request(_ id: String, _ commit: String) -> LiveKeyRequests.Approval {
+      LiveKeyRequests.Approval(id: id, commit: commit, name: "iPhone", stage: .asking)
+    }
+    XCTAssertTrue(notifications.mayPost(request("anor-1", "c1"), now: at))
+    XCTAssertFalse(notifications.mayPost(request("anor-1", "c1"), now: at), "once a request")
+    XCTAssertTrue(notifications.mayPost(request("anor-1", "c2"), now: at), "the phone asked again")
+    XCTAssertTrue(notifications.mayPost(request("mac-x", "c3"), now: at))
+    XCTAssertFalse(notifications.mayPost(request("mac-y", "c4"), now: at), "3 an hour")
+    XCTAssertTrue(notifications.mayPost(request("mac-y", "c4"), now: at + 3601), "an hour on")
+  }
+
+  /// A request A pulled before it quit shows again after the relaunch (A's cursor is past it: the server doesn't send it
+  /// again), and Show numbers answers it. A delete that comes down ends it, and one whose 15 minutes ran out while A was
+  /// closed doesn't come back.
+  func testARequestPulledBeforeARelaunchStillShows() async throws {
+    server.serverNow = a.clock * 1000
+    try await a.start()
+    try await rounds(a)
+    server.plantJoin("mac-x")
+    server.plantJoin("mac-y")
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.id), ["mac-x", "mac-y"])
+    try await a.relaunch()
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.stage), [.asking, .asking], "both cards are back")
+    await a.live.showKeyRequestNumbers("mac-x")
+    XCTAssertEqual(server.row(SyncJoin.collection, "mac-x")?.fields["by"] as? String, "mac-a", "Show numbers answers")
+    server.expireJoin("mac-y")
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.id), ["mac-x"], "the delete ended mac-y's card")
+
+    server.plantJoin("mac-z")
+    try await rounds(a, n: 1)
+    XCTAssertTrue(a.live.keyRequests.approvals.contains { $0.id == "mac-z" })
+    a.clock += SyncJoin.lifetime + 120
+    try await a.relaunch()
+    try await rounds(a, n: 1)
+    XCTAssertFalse(a.live.keyRequests.approvals.contains { $0.id == "mac-z" }, "ran out while A was closed")
+  }
+
   /// Past the hour's 5 requests the page offers no Ask; once the hour has gone by it does again.
   func testTooManyRequestsOffersAskAgainOnceTheHourHasGone() {
     var now = Date(timeIntervalSince1970: 1_793_000_000)

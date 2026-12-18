@@ -111,7 +111,7 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         // With Dew in the background (a background run), the request goes to a notification too, from the app's own
         // watch (`NeedsYou`), not a window's.
         if !NSApp.isActive {
-          ctx.expect(KeyRequestNotification.posted["e2e-new-mac"] != nil, "the request was put to a notification")
+          ctx.expect(app.keyRequestShown.map(KeyRequestNotification.wasPosted) == true, "the request was put to a notification")
         }
         try await push("e2e-new-mac", set("e2e-new-mac", ["pub": asker.pub, "nonce": asker.nonce]))
         try await ctx.waitUntil("the card's digits", timeout: 30, poll: 0.3) {
