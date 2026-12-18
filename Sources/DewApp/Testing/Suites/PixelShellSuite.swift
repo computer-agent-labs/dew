@@ -1085,10 +1085,12 @@ enum PixelShell {
       }
       try await ctx.waitUntil("Peek shows, loaded", timeout: 10) { peek().map { !$0.state.isLoading && $0.state.url != nil } ?? false }
       try await ctx.waitUntil("its buttons show", timeout: 3) { E2EViewFrames.frame("peek.close", in: r.w) != nil }
-      // Its page as still text (the fixture logs its events with times, which never match).
+      // Its page as still text (the fixture logs its events with times, which never match), and the page under it
+      // without its log, which shows the click's times beside the Peek.
       if let p = peek() {
         _ = try? await ctx.js(p, "(() => { document.body.innerHTML = '<h1 style=\"font:600 24px system-ui;margin:24px\">Peek</h1>'; document.body.style.background = '#f4f0e8'; return true })()")
       }
+      _ = try? await ctx.js(b, "(() => { const log = document.getElementById('log'); if (log) log.textContent = ''; return true })()")
       await ctx.sleep(1.0)
       await snap(r, "peek", "rest", looks: [.light, .dark, .magic])
       if let keep = E2EViewFrames.frame("peek.keep", in: r.w) {
