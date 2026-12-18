@@ -105,7 +105,11 @@ final class StripDrag {
   private struct PageHover {
     var pending: PageHold?
     var offer: StripPageDropOffer?
-    var freezesSlot: Bool { pending != nil || offer != nil }
+    /// The pending hold is over the pill's middle. On its edges the slot follows the pointer meanwhile, as it does off a
+    /// pill: crossing pills one after another, each starting its own wait, mustn't leave the slot where it last was (or
+    /// gone), the row closed up and the pill under the pointer not the one the pointer was aimed at.
+    var pendingInMiddle = false
+    var freezesSlot: Bool { offer != nil || (pending != nil && pendingInMiddle) }
   }
   @ObservationIgnored private var pageHold: PageHold?
   /// Over the empty Side section's cell (`sideCellTarget`): let go, the page goes to Side, as on the column's empty Side
@@ -1052,6 +1056,7 @@ final class StripDrag {
               guard onPill else { return nil }
             } else if onPill, !choices.isEmpty {
               let wait = pageHoldWait(on: tab, at: point, hover: &hover)
+              hover.pendingInMiddle = TabDragSession.isRowMiddle(fraction)
               if wait > 0 {
 #if DEW_E2E
                 StripPillDragProbe.waitingOnPage = true
