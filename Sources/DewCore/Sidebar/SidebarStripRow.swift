@@ -608,7 +608,6 @@ public struct SidebarStripRow {
     } else {
       x = input
     }
-    if let slot, slot.contains(x), case .gap = current { return current }
     let laid = entries.compactMap { entry in frames[entry.id].map { (entry, $0) } }
     for (entry, frame) in laid where frame.contains(x) {
       guard entry.gapBefore >= 0 else { return current }
@@ -619,13 +618,19 @@ public struct SidebarStripRow {
       }
       return .gap(fraction < 0.5 ? entry.gapBefore : entry.gapAfter)
     }
-    // Empty Main ends at the Side label, even when scrolling clips the hairline (2026-12-06).
+    // Empty Main ends at the Side label, even when scrolling clips the hairline (2026-12-06), wherever the slot's room
+    // stands (one kept from another place, such as Side's top before the row scrolled, stands there too).
     let sideStartX = sideLabelX ?? laid.first(where: { section(of: $0.0) == .side })?.1.lowerBound
     if !hasMainEntries, let main = firstMainGap,
        (ruleX.map { x >= $0 } ?? (sideLabelX != nil)),
        sideStartX.map({ x < $0 }) ?? true {
       return .gap(main)
     }
+    if let slot, slot.contains(x), case .gap = current { return current }
+    // Beside the slot's room: the slot's place, as beside a pill its side. The row opens for the slot, so the pills
+    // around the pointer move off as it shows: measured from them alone, the space the slot took read as nothing (or
+    // another place), the row closed up, and the place came back at the next move, under a still pointer too.
+    if let slot, case .gap = current, slotKeeps(x, slot: slot, laid: laid, ruleX: ruleX) { return current }
     guard !laid.isEmpty else {
       guard viewport == nil, let last = gaps.indices.last, emptyGroups[last] != nil else { return nil }
       return .gap(last)
@@ -671,6 +676,18 @@ public struct SidebarStripRow {
     if let viewport, distance(x, nearest.1) > 9,
        !(nearest.1.contains(viewport.lowerBound) || nearest.1.contains(viewport.upperBound)) { return nil }
     return .gap(x < nearest.1.lowerBound ? nearest.0.gapBefore : nearest.0.gapAfter)
+  }
+
+  /// `x`, off every pill, is nearer the slot's room than any pill on its side of the Pinned section's line, and as near
+  /// it as a pill's side reaches (9 pt; past the row's last thing, only its spacing, as past the last pill).
+  private func slotKeeps(_ x: CGFloat, slot: ClosedRange<CGFloat>, laid: [(StripRowEntry, ClosedRange<CGFloat>)],
+                         ruleX: CGFloat?) -> Bool {
+    if let ruleX, (x < ruleX) != (slot.lowerBound < ruleX) { return false }
+    let movable = laid.filter { e in e.0.gapBefore >= 0 && ruleX.map { r in (e.1.lowerBound < r) == (x < r) } ?? true }
+    let toSlot = distance(x, slot)
+    if let nearest = movable.map({ distance(x, $0.1) }).min(), nearest <= toSlot { return false }
+    let last = x > slot.upperBound && !movable.contains { $0.1.lowerBound > slot.upperBound }
+    return last ? toSlot < Self.pillSpacing : toSlot <= 9
   }
 
   private func distance(_ x: CGFloat, _ r: ClosedRange<CGFloat>) -> CGFloat {

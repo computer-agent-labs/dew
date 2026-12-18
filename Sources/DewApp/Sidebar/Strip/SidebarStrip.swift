@@ -983,9 +983,12 @@ final class StripRow: NSView, WindowMoveHolding {
   private func destinationKey() -> DestinationKey {
     guard drag.isDragging, let lifted = drag.lifted else { return DestinationKey() }
     var at = Destination()
-    at.row = drag.slotRow
-    at.slotBefore = drag.slotBefore
-    at.slotAfter = drag.slotAfter
+    // An idle slot (`StripDrag.slotIdle`) only keeps its room: no place.
+    if !drag.slotIdle {
+      at.row = drag.slotRow
+      at.slotBefore = drag.slotBefore
+      at.slotAfter = drag.slotAfter
+    }
     at.slotIndented = drag.slotIndented
     at.slotDivider = drag.slotDivider
     at.slotAfterDivider = drag.slotAfterDivider
