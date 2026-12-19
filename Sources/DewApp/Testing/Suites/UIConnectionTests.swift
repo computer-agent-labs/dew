@@ -30,8 +30,33 @@ extension UISuites {
         ctx.expectEqual(menu.detail, "\(server.host) doesn't support a secure connection, so others on your network could see or change what you send.",
                         "the http warning's words")
         ctx.expect(!menu.showsCertificate, "no certificate to show")
+        try ConnectionSpec.expectArrow(ctx, menu.view, on: "topbar.title.\(tab.id.uuidString)", in: w, "the title")
         E2EWindowHelpers.captureWithPopovers(ctx, w, "connection-http-popover-\(engine.rawValue)")
         menu.close()
+
+        // The tag's click: its arrow on the tag.
+        let fromTag = try await ConnectionSpec.siteSettings(ctx, w, tab, fromTag: true)
+        ctx.expectEqual(fromTag.title, "This site isn't secure", "the same settings")
+        try ConnectionSpec.expectArrow(ctx, fromTag.view, on: "topbar.connectionTag", in: w, "the Not secure tag")
+        E2EWindowHelpers.captureWithPopovers(ctx, w, "connection-http-popover-from-tag-\(engine.rawValue)")
+        fromTag.close()
+
+        // The website's address in the title's place, from the plate's start, not centered: the arrow follows it.
+        let showsURL = app.preferences.showURLInTitleBar
+        ctx.onCleanup { app.preferences.showURLInTitleBar = showsURL }
+        app.preferences.showURLInTitleBar = true
+        // The title's words are the address now, so the check below is the address's, not the page title's.
+        @MainActor func titleWords() -> [String] {
+          func fields(_ v: NSView) -> [NSTextField] { v.subviews.flatMap { (($0 as? NSTextField).map { [$0] } ?? []) + fields($0) } }
+          return ConnectionSpec.view("topbar.title.\(tab.id.uuidString)", in: w).map { fields($0).map(\.stringValue) } ?? []
+        }
+        try await ctx.waitUntil("the address in the title's place", timeout: 5) {
+          titleWords().contains { $0.contains(server.host) } && !titleWords().contains { $0.contains("Plain page") }
+        }
+        let address = try await ConnectionSpec.siteSettings(ctx, w, tab)
+        try ConnectionSpec.expectArrow(ctx, address.view, on: "topbar.title.\(tab.id.uuidString)", in: w, "the address")
+        E2EWindowHelpers.captureWithPopovers(ctx, w, "connection-http-popover-address-\(engine.rawValue)")
+        address.close()
       }
 
       s.test("connection (\(engine.rawValue)): a certificate warning's page has no tag and its site settings name the problem; continued past, Not secure in the failure color and Show certificate opens macOS's sheet",
@@ -145,6 +170,7 @@ extension UISuites {
         ctx.expectEqual(menu.title, "Secure connection", "its line")
         ctx.expect(menu.detail.hasPrefix("Verified by "), "who verified it", menu.detail)
         ctx.expect(menu.showsCertificate, "its certificate can be shown")
+        try ConnectionSpec.expectArrow(ctx, menu.view, on: "topbar.title.\(tab.id.uuidString)", in: w, "the title")
         E2EWindowHelpers.captureWithPopovers(ctx, w, "connection-secure-popover-\(engine.rawValue)")
         menu.close()
       }
@@ -222,6 +248,7 @@ extension UISuites {
       let view = try ctx.unwrap(ConnectionSpec.popover(mini), "the site settings")
       let window = try ctx.unwrap(view.window, "its window")
       await ctx.sleep(0.4)
+      try ConnectionSpec.expectArrow(ctx, view, on: "topbar.connectionTag", in: mini, "the mini-window's Not secure tag")
       E2EWindowHelpers.captureWithPopovers(ctx, mini, "connection-certificate-error-popover-mini-window")
       let button = try ctx.unwrap(ConnectionSpec.view("sitePreferences.showCertificate", in: window) as? StandardButton, "Show certificate")
       try await ConnectionSpec.checkSheet(ctx, over: mini, name: "connection-certificate-sheet-mini-window") {
@@ -324,6 +351,17 @@ enum ConnectionSpec {
     try await ctx.waitUntil("the sheet closed", timeout: 5) { window.attachedSheet == nil }
   }
 
+  /// The site settings' arrow on the middle of what opened them (the view tagged `id` in `window`), to the point: their
+  /// tip as drawn, on screen.
+  static func expectArrow(_ ctx: E2EContext, _ settings: SitePreferencesView, on id: String, in window: NSWindow,
+                          _ what: String) throws {
+    let anchor = try ctx.unwrap(view(id, in: window), what)
+    let middle = window.convertToScreen(anchor.convert(anchor.bounds, to: nil)).midX
+    let tip = try ctx.unwrap((settings.window as? DewPopoverWindow)?.owner?.tipOnScreen, "the site settings' arrow")
+    ctx.expect(abs(tip - middle) <= 1, "the site settings' arrow on the middle of \(what)",
+               "arrow at \(tip), \(what)'s middle at \(middle)")
+  }
+
   /// The site settings' popover (`topbar.sitePreferences`) over `w`, when it shows: a window of its own, not one of
   /// `w`'s child windows, so any of the app's on screen over `w`'s frame.
   static func popover(_ w: NSWindow) -> SitePreferencesView? {
@@ -344,11 +382,16 @@ enum ConnectionSpec {
     }
   }
 
-  /// The page's site settings from its title pill (its "Settings for <site>"), and their Connection line.
-  static func siteSettings(_ ctx: E2EContext, _ w: NSWindow, _ tab: BrowserTab) async throws -> Menu {
+  /// The page's site settings from its title pill (its "Settings for <site>", or with `fromTag` the Not secure tag's
+  /// click), and their Connection line.
+  static func siteSettings(_ ctx: E2EContext, _ w: NSWindow, _ tab: BrowserTab, fromTag: Bool = false) async throws -> Menu {
     // One closed a moment ago fades out first: read the new one, not it.
     try await ctx.waitUntil("no site settings left from before", timeout: 3) { popover(w) == nil }
-    NotificationCenter.default.post(name: TitlePill.showSiteSettings, object: tab.id)
+    if fromTag {
+      try ctx.unwrap(view("topbar.connectionTag", in: w) as? PageProfileTag, "the tag").action?()
+    } else {
+      NotificationCenter.default.post(name: TitlePill.showSiteSettings, object: tab.id)
+    }
     try await ctx.waitUntil("the site settings with a Connection line", timeout: 5) {
       popover(w).flatMap { $0.window }.flatMap { ConnectionSpec.view("sitePreferences.connection", in: $0) } != nil
     }

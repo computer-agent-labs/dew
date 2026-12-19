@@ -393,7 +393,7 @@ final class TitlePill: NSView {
       guard let self, let tab = self.tab else { return }
       self.profileTag.showMenu(TabRowMenu.profileChoices(for: tab, app: self.app))
     }
-    connectionTag.action = { [weak self] in self?.showSitePreferences() }
+    connectionTag.action = { [weak self] in self?.showSitePreferences(from: self?.connectionTag) }
     connectionTag.setAccessibilityIdentifier("topbar.connectionTag")
     ViewAnchors.tag(connectionTag, "topbar.connectionTag")
     widthFit.highlighted = true
@@ -1669,6 +1669,8 @@ final class TitlePill: NSView {
 
   override func layout() {
     super.layout()
+    // The site's settings, open, keep pointing at what opened them as the row moves it (a button arriving after).
+    defer { followSitePopoverOpener() }
     layoutRowClip()
     if inSidebar { layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor }
     let s = shown
@@ -2867,6 +2869,8 @@ final class TitlePill: NSView {
   // MARK: The right-click menu and the site's settings (`.contextMenu`, `.popover(isPresented: $showingSitePreferences)`)
 
   private var sitePopover: DewPopover?
+  /// What the open site settings point at: the tag that opened them, if any; the title otherwise (`sitePopoverRect`).
+  private weak var sitePopoverOpener: NSView?
   /// The page and site the popover is about: another page or site closes it (`.onChange(of: tab.url?.host())`, `tab.id`).
   private var sitePopoverFor: (tab: UUID, host: String?)?
 
@@ -2902,8 +2906,9 @@ final class TitlePill: NSView {
   }
 
   /// `commands.sitePreferencesPopover(host:isSideTab:privateProfile:pageProfile:pageURL:tabID:)`: the site's settings with
-  /// its page tweaks and Website data, 350 pt wide, under the pill (`arrowEdge: .bottom`).
-  private func showSitePreferences() {
+  /// its page tweaks and Website data, 350 pt wide, under the pill (`arrowEdge: .bottom`). Its arrow points at what opened
+  /// it: `anchor` (the "Not secure" tag), else the title (the title's menu), or the pill's middle while no title shows.
+  private func showSitePreferences(from anchor: NSView? = nil) {
     guard let tab, let host = tab.url?.host(), let commands = app.commandSystem, let sites = commands.sitePreferences, window != nil else { return }
     // An extension's own page: its camera and microphone in Website settings, by its name.
     if let extensionSettings = WebsitePreferences.extensionSettings(for: tab.url, app: app) {
@@ -2953,9 +2958,23 @@ final class TitlePill: NSView {
       content.frame.size = size
       popover?.contentSize = size
     }
-    popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .maxY : .minY)
+    sitePopoverOpener = anchor
+    popover.show(relativeTo: sitePopoverRect(), of: self, preferredEdge: isFlipped ? .maxY : .minY)
     sitePopover = popover
     sitePopoverFor = (tab.id, host)
+  }
+
+  /// Where the site settings point: the middle of what opened them (`sitePopoverOpener`), else of the title, else of the
+  /// pill while neither shows. Only across: the pill's whole height, so they hang at the same height whichever opened them.
+  private func sitePopoverRect() -> CGRect {
+    let opener = [sitePopoverOpener, titleGroup].compactMap { $0 }.first { !$0.isHidden && $0.superview === self && $0.frame.width > 0 }
+    return opener.map { CGRect(x: $0.frame.minX, y: bounds.minY, width: $0.frame.width, height: bounds.height) } ?? bounds
+  }
+
+  private func followSitePopoverOpener() {
+    guard let popover = sitePopover, popover.isShown, !popover.isClosing else { return }
+    let rect = sitePopoverRect()
+    if popover.positioningRect != rect { popover.positioningRect = rect }
   }
 
   /// Another page, or the page on another site: the popover goes.

@@ -287,6 +287,15 @@ final class DewPopover: NSObject {
   var window: NSWindow? { isShown ? panel : nil }
   /// What it points at, in the view it was shown from (`NSPopover`'s).
   var positioningRect = NSRect.zero { didSet { if positioningRect != oldValue { reposition() } } }
+  /// Where its tip points along the edge it's on, on screen as drawn: x for a tip on its top or bottom, y for one on a
+  /// side. Nil while it doesn't show, or with the tip at a corner.
+  var tipOnScreen: CGFloat? {
+    guard isShown, let panel, let placed = frameView?.placed, case .centered(let offset) = placed.tip else { return nil }
+    switch placed.side {
+    case .top, .bottom: return panel.frame.minX + offset
+    case .leading, .trailing: return panel.frame.maxY - offset
+    }
+  }
 
   private var panel: DewPopoverWindow?
   /// The bubble's shadow, in a window of its own under the panel that takes no clicks: a click next to the bubble goes
@@ -875,7 +884,7 @@ final class DewPopoverFrameView: NSView {
   private let edge = CAShapeLayer()
   private let edgeClip = CAShapeLayer()
   private var content: NSView?
-  private var placed: DewPopoverLayout?
+  private(set) var placed: DewPopoverLayout?
   private var body = CGSize.zero
   private var shape: PopoverBubbleShape?
   private var dark = false
