@@ -154,9 +154,11 @@ final class PeekBadge: NSView {
     plate.frame = bounds
     plate.contentsScale = scale
     // A small tile, as Dew's other marks sit on (design rule R4: a squircle, never a circle), lifted a little.
+    // color: an app icon's own tile under its picture, the same on every theme
     plate.backgroundColor = (dark ? NSColor(white: 0.22, alpha: 1) : NSColor.white).cgColor
     plate.cornerRadius = 3.2 + (bounds.width - size) / 2
     plate.borderWidth = 0.5
+    // color: the icon tile's own edge, the same on every theme
     plate.borderColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.12)).cgColor
     plate.shadowColor = NSColor.black.cgColor
     plate.shadowOpacity = dark ? 0.4 : 0.16
@@ -170,7 +172,7 @@ final class PeekBadge: NSView {
       icon.cornerRadius = size >= 12 ? 3.2 : 2
       icon.opacity = 1
     } else if shown.loading {
-      icon.contents = SymbolImages.image("app.fill", pointSize: size, color: .labelColor, appearance: appearance, scale: scale)?.image
+      icon.contents = SymbolImages.image("app.fill", pointSize: size, color: .textPrimary, appearance: appearance, scale: scale)?.image
       icon.cornerRadius = 0
       icon.opacity = 0.1
     } else {

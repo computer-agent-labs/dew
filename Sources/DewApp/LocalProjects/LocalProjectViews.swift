@@ -323,6 +323,7 @@ final class LocalProjectChip: NSView {
           LayerMotion.set(badge, frame: frame, animation: motion)
           for part in [wordsGhost ?? words.layer, dot].compactMap({ $0 }) {
             let cut = CALayer()
+            // color: a mask's coverage
             cut.backgroundColor = NSColor.black.cgColor
             func shown(_ edge: CGFloat) -> CGRect {
               CGRect(x: -4000, y: -40, width: max(0, edge - part.frame.minX + 4000), height: part.bounds.height + 80)

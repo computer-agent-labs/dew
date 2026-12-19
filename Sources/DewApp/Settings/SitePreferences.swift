@@ -977,19 +977,19 @@ final class SitePreferencesView: NSView {
     let status = readout.status
     let title = Label(labelWithString: status.title)
     title.font = Settings.titleFont
-    title.textColor = status.isAlert ? .alertRed : .labelColor
+    title.textColor = status.isAlert ? .alertRed : .textPrimary
     title.setAccessibilityIdentifier("sitePreferences.connection")
     ViewAnchors.tag(title, "sitePreferences.connection")
     addSubview(title)
     let detail = WrapLabel(wrappingLabelWithString: status.detail)
     detail.font = Settings.subtitleFont
-    detail.textColor = .secondaryLabelColor
+    detail.textColor = .textSecondary
     detail.setAccessibilityIdentifier("sitePreferences.connection.detail")
     ViewAnchors.tag(detail, "sitePreferences.connection.detail")
     addSubview(detail)
     var button: (StandardButton, NSTextField)?
     if readout.canShowCertificate {
-      button = slimButton("Show certificate", color: .secondaryLabelColor, id: "sitePreferences.showCertificate") { [weak self] in
+      button = slimButton("Show certificate", color: .textSecondary, id: "sitePreferences.showCertificate") { [weak self] in
         self?.dismiss?()
         self?.showCertificate?()
       }
@@ -1226,7 +1226,7 @@ final class SitePreferencesView: NSView {
           b.frame = CGRect(x: 14 + inner - bs.width, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
           let ls = bl.intrinsicContentSize
           bl.frame = CGRect(x: (bs.width - ls.width) / 2, y: 2, width: ls.width, height: ls.height)
-          bl.textColor = .labelColor
+          bl.textColor = .textPrimary
         }
         let ts = title.intrinsicContentSize
         title.frame = CGRect(x: 14 - 2, y: y, width: min(ts.width, textWidth + 4), height: ceil(ts.height))

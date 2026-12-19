@@ -350,7 +350,7 @@ final class SuggestionList: NSView {
     glass.frame = bounds
     outline.frame = bounds
     outline.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
-    outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    outline.strokeColor = NSColor.line.cgColor(in: appearance)
     clip.frame = bounds.insetBy(dx: 1, dy: 1)
     // `clip`'s parts in the list's own points: everything inside it sits 1 pt up and left.
     let o: CGFloat = -1
