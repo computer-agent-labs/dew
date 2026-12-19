@@ -4040,8 +4040,15 @@ final class PillIconButton: NSView {
     needsLayout = true
   }
 
+  override var isHidden: Bool {
+    didSet { if oldValue, !isHidden { needsLayout = true } }
+  }
+
   override func layout() {
     super.layout()
+    // Hidden (a button the page's row has no room or use for), it draws nothing: its glyph waits until it shows
+    // (`isHidden`), rather than drawn in every new ink or look it's given meanwhile.
+    guard !isHidden else { return }
     let appearance = effectiveAppearance
     plate.frame = bounds
     plate.cornerRadius = Metrics.topBarButtonCornerRadius
