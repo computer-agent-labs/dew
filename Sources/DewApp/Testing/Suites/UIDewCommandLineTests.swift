@@ -1936,34 +1936,30 @@ extension UISuites {
       ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (a row's …)")
 
       // A Settings picker (`DewPopUpPicker`: its menu holds the chosen item until it opens): listed whole, and a pick is
-      // the setting's. Settings › AI's Translate into, 83 languages.
-      let language = env.context.preferredLanguage
-      ctx.onCleanup { env.context.preferredLanguage = language }
-      let ai = try E2EDew.backend(ctx).ai
-      let aiWas = (ai.enabled, ai.isSwitchedOn(.rewrite))
-      ctx.onCleanup { ai.enabled = aiWas.0; ai.set(.rewrite, on: aiWas.1) }
-      ai.enabled = true
-      ai.set(.rewrite, on: true)  // the row is under Reword and translate
-      env.modals.present(.accountPreferences(.dewAgent))
-      let translate = try await ctx.visibleControl("preferences.picker.Preferred Language", in: w, "Translate into")
-      let translateAt = "\(Int(translate.midX)),\(Int(w.frame.height - translate.midY))"
+      // the setting's. Pages and links' When switching workspaces: not in Settings › AI, which takes no input from dew.
+      let landing = env.context.workspaceSwitchLanding
+      ctx.onCleanup { env.context.workspaceSwitchLanding = landing }
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      let picker = try await ctx.visibleControl("preferences.picker.When switching workspaces", in: w, "When switching workspaces",
+                                                scrollingIn: "preferences.pagesAndLinks.list")
+      let pickerAt = "\(Int(picker.midX)),\(Int(w.frame.height - picker.midY))"
       start = Date()
-      result = await dew("ui", "click", translateAt)
+      result = await dew("ui", "click", pickerAt)
       items = listed(result)
-      ctx.expectEqual(result.status, 0, "dew ui click on Translate into lists it: \(result.stderr)")
-      ctx.expectEqual(items.count, TranslationLanguage.settingsChoices(current: language).count, "every language, not only the chosen one")
+      ctx.expectEqual(result.status, 0, "dew ui click on When switching workspaces lists it: \(result.stderr)")
+      ctx.expectEqual(items.count, WorkspaceSwitchLanding.allCases.count, "every choice, not only the chosen one")
       ctx.expectEqual(items.filter { $0["checked"] as? Bool == true }.count, 1, "one of them chosen")
-      let target = language == "German" ? "French" : "German"
-      let targetTitle = try ctx.unwrap(TranslationLanguage.all.first { $0.name == target }.map { "\($0.icon) \($0.name)" }, "its title")
-      result = await dew("ui", "pick", translateAt, targetTitle)
-      ctx.expectEqual(result.status, 0, "dew ui pick \(target): \(result.stderr)")
-      try await ctx.waitUntil("the setting followed", timeout: 3) { env.context.preferredLanguage == target }
+      let target = try ctx.unwrap(WorkspaceSwitchLanding.allCases.first { $0 != landing }, "another choice")
+      result = await dew("ui", "pick", pickerAt, target.title)
+      ctx.expectEqual(result.status, 0, "dew ui pick \(target.title): \(result.stderr)")
+      try await ctx.waitUntil("the setting followed", timeout: 3) { env.context.workspaceSwitchLanding == target }
       seen = await Self.keyboard(since: start)
       ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (a Settings picker)")
       env.modals.dismiss()
       try await ctx.waitUntil("Settings closed", timeout: 3) { env.modals.modal == nil }
 
-      // A menu Dew draws itself (Settings › Profiles' …), listed from the items it's drawn from: a submenu's item.
+      // A menu Dew draws itself (Settings › Profiles' …), listed from the items it's drawn from: its row of color swatches
+      // (the profile's own ticked) as items of their own, then Rename.
       env.modals.present(.accountPreferences(.profiles))
       let profile = try ctx.unwrap(app.library.profiles.first, "a profile")
       let color = profile.color
@@ -1975,12 +1971,13 @@ extension UISuites {
       result = await dew("ui", "click", point)
       items = listed(result)
       ctx.expectEqual(result.status, 0, "dew ui click on the profile's … lists it: \(result.stderr)")
-      ctx.expectEqual(items.first?["title"] as? String, "Rename", "its items")
-      let colors = (items.first { $0["title"] as? String == "Color" }?["submenu"] as? [[String: Any]]) ?? []
-      ctx.expectEqual(colors.compactMap { $0["title"] as? String }, ProfileColor.allCases.map(\.title), "and the Color submenu's")
+      let colorTitles = ProfileColor.allCases.map(\.title)
+      let colors = Array(items.prefix(colorTitles.count))
+      ctx.expectEqual(colors.compactMap { $0["title"] as? String }, colorTitles, "its color swatches first")
       ctx.expectEqual(colors.filter { $0["checked"] as? Bool == true }.compactMap { $0["title"] as? String }, [color.title], "with its color checked")
-      result = await dew("ui", "pick", point, "Color > \(other.title)")
-      ctx.expectEqual(result.status, 0, "dew ui pick Color > \(other.title): \(result.stderr)")
+      ctx.expectEqual(items.dropFirst(colorTitles.count).first?["title"] as? String, "Rename", "then Rename")
+      result = await dew("ui", "pick", point, other.title)
+      ctx.expectEqual(result.status, 0, "dew ui pick \(other.title): \(result.stderr)")
       try await ctx.waitUntil("the profile's color changed", timeout: 3) { app.library.profile(withID: profile.id)?.color == other }
       seen = await Self.keyboard(since: start)
       ctx.expectEqual(seen?.taken, 0, "nothing took the keyboard (Settings › Profiles' …)")
