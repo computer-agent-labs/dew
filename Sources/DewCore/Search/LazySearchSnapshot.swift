@@ -367,6 +367,27 @@ public struct LazySearchSnapshot: Sendable {
   /// elsewhere and with `DEW_COMMAND_OPEN_OLD=1`: the new one is indexed in the capture.
   @MainActor public static var opensOnIndexedHistory = false
 
+  /// Minimal snapshot for an embedded New Page search opening empty (`NewPageSearchLook` shows 0 rows while empty):
+  /// skips summarizing tabs, mapping commands, scanning history/folders/shelves/agents, and offering suggestions until
+  /// the user types, enters a mode, chooses, or the post-commit pass runs (`LazySearchModel.makeSnapshotIndexes`).
+  @MainActor
+  public static func captureEmptyEmbedded(_ env: CommandEnvironment) -> LazySearchSnapshot {
+    let ctx = env.context
+    let cache = env.lazySearchCache
+    let cachedDomains = cache.lastRankedDomains
+    var snapshot = LazySearchSnapshot(
+      workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: [], recentlyClosedTabs: [],
+      primaryTabID: ctx.primaryTabID, secondaryTabID: ctx.secondaryTabID, history: [],
+      currentWorkspaceTopHits: [], commands: [],
+      extensions: env.activeExtensions, searchEngine: env.settings.settings.preferredSearchEngine,
+      walkthroughOnPagesStep: ctx.chrome.walkthroughOnPagesStep,
+      now: env.now(), historyTokens: [:], domains: cachedDomains?.domains ?? LazySearchRanking.defaultDomains,
+      precomputed: nil, tabIndexesLater: true, alreadyExcludedPrivate: false, historyAlreadySorted: true)
+    if let set = cachedDomains?.domainSet { snapshot.domainSet = set }
+    snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
+    return snapshot
+  }
+
   /// Captures the app state for a new Lazy Search presentation. What only depends on history (tokens, ranked domains,
   /// positions, candidates) and the tokens of unchanged tabs / command rows come from `env.lazySearchCache`.
   /// `tabIndexesLater`: the pages' search indexes are worked out on first read or `makeTabIndexes()` (same values).
@@ -401,7 +422,7 @@ public struct LazySearchSnapshot: Sendable {
     }
     cache.update(history)
     // (Filtered here too, so the cached history candidates are built for the tabs the snapshot keeps.)
-    let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs,
+    let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.searchTabs,
                                  recentlyClosedTabs: ctx.recentlyClosedTabs)
     let tabs = shown.tabs
     let closed = shown.recentlyClosedTabs

@@ -252,8 +252,30 @@ public enum NewPageSearchContrast {
     /// Where the typing tint was solved (dark: the cards' region in the pane), empty for the rest tint.
     var place = ""
   }
+  private struct FrostKey: Hashable {
+    var look: String
+    var widthBits: UInt64
+    var heightBits: UInt64
+    var regionXBits: UInt64
+    var regionYBits: UInt64
+    var regionWBits: UInt64
+    var regionHBits: UInt64
+    var samples: Int
+
+    init(look: String, size: CGSize, region: CGRect, samples: Int) {
+      self.look = look
+      widthBits = Double(size.width).bitPattern
+      heightBits = Double(size.height).bitPattern
+      regionXBits = Double(region.origin.x).bitPattern
+      regionYBits = Double(region.origin.y).bitPattern
+      regionWBits = Double(region.size.width).bitPattern
+      regionHBits = Double(region.size.height).bitPattern
+      self.samples = samples
+    }
+  }
   private static let lock = NSLock()
   nonisolated(unsafe) private static var kept: [Key: Tint] = [:]
+  nonisolated(unsafe) private static var frostKept: [FrostKey: [RGBA]] = [:]
 
   /// The glass's tint on `look` with the palette's `background` (opaque, as the window resolves it), in light or dark: the
   /// lowest level from `floor` to `start` where every ink passes over the background's own color; else that color's
@@ -414,18 +436,67 @@ public enum NewPageSearchContrast {
   /// The frost under the glass in the search's room (the pane, unit square, y down, of a `size` pane): one color per
   /// sampled spot. The blur is taken as the mean of the picture over the blur's reach (±2 sigma, 53 pt each way): a
   /// Gaussian never goes past its sharpest local mean, so this is the safe side.
+  /// Cached by `(lookKey, size, region, samples)` and resolves `look.picture` / gradient once outside the sample loop.
   public static func frost(_ look: NewPageBackdrop.Look, size: CGSize = paneSize, region: CGRect = wholePicture, samples: Int = 16) -> [RGBA] {
-    spots(size: size, region: region, samples: samples).map { mean(look, around: $0, in: size, reach: 53) }
+    let key = FrostKey(look: lookKey(look), size: size, region: region, samples: samples)
+    lock.lock()
+    if let hit = frostKept[key] {
+      lock.unlock()
+      return hit
+    }
+    lock.unlock()
+    let sampleColor = makeSampler(for: look, in: size)
+    let result = spots(size: size, region: region, samples: samples).map { mean(sampleColor, around: $0, in: size, reach: 53) }
+    lock.lock()
+    frostKept[key] = result
+    if frostKept.count > 32 { frostKept.removeAll() }
+    lock.unlock()
+    return result
   }
 
   /// The sharp picture under the glass while its blur is pending: every dot.
   public static func sharp(_ look: NewPageBackdrop.Look, size: CGSize = paneSize, region: CGRect = wholePicture, samples: Int = 16) -> [RGBA] {
-    spots(size: size, region: region, samples: samples).map { look.color(at: $0, in: size) }
+    let sampleColor = makeSampler(for: look, in: size)
+    return spots(size: size, region: region, samples: samples).map { sampleColor($0) }
+  }
+
+  /// Resolves `look.picture` (or the gradient's stops and geometry) once for `size` so sampling thousands of points
+  /// never re-acquires `BackdropArt`'s lock or rebuilds the gradient per sample.
+  private static func makeSampler(for look: NewPageBackdrop.Look, in size: CGSize) -> (CGPoint) -> RGBA {
+    if let picture = look.picture {
+      return { point in picture.color(at: point, in: size) }
+    }
+    let gradient = ToolbarAppearance.gradient(look.stops)
+    switch look.shape {
+    case .linear(let degrees):
+      let (ray, length) = NewPageBackdrop.Look.ray(degrees: degrees, in: size)
+      guard length > 0 else {
+        let fallback = gradient.color(at: 0)
+        return { _ in fallback }
+      }
+      let halfW = size.width / 2, halfH = size.height / 2
+      return { point in
+        let dx = point.x - halfW, dy = point.y - halfH
+        return gradient.color(at: Double((dx * ray.dx + dy * ray.dy) / length) + 0.5)
+      }
+    case let .radial(center, radii):
+      let rx = radii.width * size.width, ry = radii.height * size.height
+      guard rx > 0, ry > 0 else {
+        let fallback = gradient.color(at: 0)
+        return { _ in fallback }
+      }
+      let cx = center.x * size.width, cy = center.y * size.height
+      return { point in
+        let x = (point.x - cx) / rx, y = (point.y - cy) / ry
+        return gradient.color(at: Double((x * x + y * y).squareRoot()))
+      }
+    }
   }
 
   private static func spots(size: CGSize, region: CGRect, samples: Int) -> [CGPoint] {
     let step: CGFloat = 1 / CGFloat(max(1, samples - 1))
     var out: [CGPoint] = []
+    out.reserveCapacity(samples * samples)
     for row in 0..<samples {
       for column in 0..<samples {
         out.append(CGPoint(x: (region.minX + region.width * CGFloat(column) * step) * size.width,
@@ -441,15 +512,15 @@ public enum NewPageSearchContrast {
   }
 
   /// The mean of the picture (or gradient) over a square `reach` points each way of `point`.
-  private static func mean(_ look: NewPageBackdrop.Look, around point: CGPoint, in size: CGSize, reach: CGFloat) -> RGBA {
+  private static func mean(_ sampleColor: (CGPoint) -> RGBA, around point: CGPoint, in size: CGSize, reach: CGFloat) -> RGBA {
     var r = 0.0, g = 0.0, b = 0.0, n = 0.0
     let steps = 6
+    let maxX = size.width - 1, maxY = size.height - 1
     for dy in -steps...steps {
+      let py = min(maxY, max(0, point.y + reach * CGFloat(dy) / CGFloat(steps)))
       for dx in -steps...steps {
-        let px: CGFloat = point.x + reach * CGFloat(dx) / CGFloat(steps)
-        let py: CGFloat = point.y + reach * CGFloat(dy) / CGFloat(steps)
-        let p = CGPoint(x: min(size.width - 1, max(0, px)), y: min(size.height - 1, max(0, py)))
-        let c = look.color(at: p, in: size)
+        let px = min(maxX, max(0, point.x + reach * CGFloat(dx) / CGFloat(steps)))
+        let c = sampleColor(CGPoint(x: px, y: py))
         r += c.r; g += c.g; b += c.b; n += 1
       }
     }

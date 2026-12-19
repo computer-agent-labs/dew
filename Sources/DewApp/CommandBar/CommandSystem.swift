@@ -94,7 +94,7 @@ final class CommandSystem {
       }
       let model = self.lazySearchModel(modalID: modalID, request: request)
       self.monitor.commandBarPresented()
-      if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
+      if model.snapshotDeferred || !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
       if (request.createLastTab || request.filter == nil), !request.isPrivate, !request.opensInMiniWindow,
          let app = self.env.context as? AppState {
         let inSide = request.modifiers?.contains(.side) == true

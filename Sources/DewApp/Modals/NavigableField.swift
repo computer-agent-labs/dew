@@ -22,6 +22,9 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
     var fontWeight: NSFont.Weight = .regular
     var insertionColor: NSColor?
     var numberOfOptions: Int
+    /// Live option count read at key-handling time, so typing ahead of a view update or submitting on a deferred empty
+    /// snapshot never reads a stale 0 count.
+    var liveNumberOfOptions: (() -> Int)? = nil
     var wrapAround = true
     var highlightedIndex: () -> Int
     var setHighlightedIndex: (Int) -> Void
@@ -366,7 +369,7 @@ final class NavigableField: NSObject, NSTextFieldDelegate {
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     let options = parent
-    let count = options.numberOfOptions
+    let count = options.liveNumberOfOptions?() ?? options.numberOfOptions
     func setIndex(_ index: Int) { options.setHighlightedIndex(min(max(index, 0), max(count - 1, 0))) }
     switch selector {
     case #selector(NSResponder.moveUp(_:)):
