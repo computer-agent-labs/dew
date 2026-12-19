@@ -160,15 +160,46 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     let firstPage = try XCTUnwrap(runtime.browser(for: first) as? MockBrowserHandle)
     let secondPage = try XCTUnwrap(runtime.browser(for: second) as? MockBrowserHandle)
     runtime.setVisibleTabs([first])
-    firstPage.setZoomLevel(level150)
-    runtime.personDidZoom(first)
-
     library.defaultPagePreference.zoomFactor = 1.2
     runtime.sitePreferenceDidChange(host: nil)
+    firstPage.setZoomLevel(level150)
+    runtime.personDidZoom(first)
     runtime.setVisibleTabs([second])
 
     XCTAssertEqual(firstPage.state.zoomLevel, level150, accuracy: 0.0001)
     XCTAssertEqual(secondPage.state.zoomLevel, 0, accuracy: 0.0001)
+  }
+
+  func testSettingsZoomAppliesAfterAHiddenSinglePageRouteChange() throws {
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://spa.example/first")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([])
+    page.simulateSPARouteChange(to: URL(string: "https://spa.example/second")!)
+
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+    runtime.setVisibleTabs([tab])
+
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+  }
+
+  func testARecordedMismatchDoesNotForceSettingsZoomOnAHiddenPageLater() throws {
+    let row = PagePreference(host: "mismatch.example")
+    row.zoomFactor = 1.2
+    library.addPagePreference(row)
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://mismatch.example/first")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    engine.holdsLoads = true
+    page.load(URL(string: "https://mismatch.example/second")!)
+    page.setZoomLevel(level150)
+    engine.holdsLoads = false
+    page.simulateLateLoadingEndNotification()
+
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([tab])
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001)
   }
 
   func testPrivateBackgroundPageUsesTheDefaultZoomWithoutSavingAHostRecord() throws {

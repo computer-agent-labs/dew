@@ -2954,7 +2954,8 @@ public final class TabRuntime {
   private func applyPendingSiteZoomIfNeeded(to tab: BrowserTab) {
     guard pendingSiteZoomTabs.contains(tab.id), !tab.liveState.isDiscarded,
           let browser = browsers[tab.id], let url = browser.state.documentURL,
-          browser.state.url == url,
+          browser.state.navigationPendingSince == nil,
+          PagePreference.normalizedHost(browser.state.url?.host()) == PagePreference.normalizedHost(url.host()),
           PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()) else { return }
     pendingSiteZoomTabs.remove(tab.id)
     applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), force: true)
@@ -2986,7 +2987,7 @@ public final class TabRuntime {
     if shouldApply {
       if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
       applySiteZoom(to: browser, url: url, isPrivate: isPrivate, force: true)
-    } else if recorded == nil, abs(level) <= 0.0001 || finishedLoading {
+    } else if finishedLoading || (recorded == nil && abs(level) <= 0.0001) {
       if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
     }
   }
@@ -3756,7 +3757,9 @@ public final class TabRuntime {
           }
         }
       }
-      if !state.isLoading, state.documentURL == state.url, let url = state.documentURL,
+      if !state.isLoading, visibleTabIDs.contains(tab.id), state.navigationPendingSince == nil,
+         let url = state.documentURL,
+         PagePreference.normalizedHost(state.url?.host()) == PagePreference.normalizedHost(url.host()),
          PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()),
          let browser = browsers[tab.id] {
         reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), observedZoom: state.zoomLevel,
@@ -4178,7 +4181,8 @@ public final class TabRuntime {
         reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivateBrowser(browser), observedZoom: state.zoomLevel,
                                 allowObservedZoom: true)
       }
-      if changed.contains(.loading), !state.isLoading, state.documentURL == state.url, let url = state.documentURL {
+      if changed.contains(.loading), !state.isLoading, state.navigationPendingSince == nil, let url = state.documentURL,
+         PagePreference.normalizedHost(state.url?.host()) == PagePreference.normalizedHost(url.host()) {
         reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivateBrowser(browser), observedZoom: state.zoomLevel,
                                 allowObservedZoom: true, finishedLoading: true)
       }
