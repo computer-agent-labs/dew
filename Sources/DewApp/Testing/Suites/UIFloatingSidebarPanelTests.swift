@@ -11,6 +11,8 @@ private final class MenuTracking: @unchecked Sendable { var began = false }
 
 /// What the pin's run-loop observer read: when, and the controls drawn then (`drawn(in:)`).
 private final class PinSamples { var list: [(time: TimeInterval, controls: [(id: String, frame: NSRect)])] = [] }
+/// What a divider drag saw: the accent pill, the pointer and the panel's edge at one step, and the steps the panel wasn't out.
+@MainActor private final class Seen { var pill: NSRect?; var pointer = NSPoint.zero; var edge: CGFloat?; var hidden: [Int] = [] }
 private final class Moves { var worst: CGFloat = 0; var samples = 0; var parts: [String: CGPoint] = [:]; var drift: CGFloat = 0; var driftPart = "" }
 
 /// The floating sidebar comes out as a panel over the page instead of moving it (`SidebarContainer`,
@@ -986,6 +988,170 @@ extension UISuites {
               ctx.attach(png, name: String(format: "pin-%@-%03d-%.0fms.png", file, i, (frame.time - t0) * 1000))
             }
           }
+        }
+      }
+    }
+
+    // The floating panel's inner edge is the docked column's divider: the same pill (inside the panel, against its edge),
+    // live with the pointer, the same narrowest and widest, the same width (the docked column's when it comes out, the
+    // column keeps the panel's when it docks). Its outer half on the page keeps the panel out, and the press holds the
+    // panel out wherever the drag takes the pointer: the edge reveal hears a pointer off the panel mid-drag (the window's
+    // mouse exit comes in a drag too; a posted move stands for it here) and the panel stays, past the hover's 100 ms.
+    // In front: a drag in an inactive window only brings it forward, and the edge reveal listens only in the key window.
+    s.test("floating sidebar: dragging the panel's inner edge resizes it live and keeps it out mid-drag, at the docked column's width (left or right)",
+           timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let layout = app.layout
+      _ = try await ctx.workspace(d, "Floating Resize", tree: [("a", []), ("b", [])])
+      try await ctx.env.ensureForeground(w)
+      let sidebarLayout = E2ESidebarLayout(layout)
+      ctx.onCleanup { sidebarLayout.restore(layout) }
+      let placement = app.sidebarPlacement
+      ctx.onCleanup { app.sidebarPlacement = placement }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let (height, windowWidth) = (content.bounds.height, content.bounds.width)
+      let inset = ShellGeometry.floatingSidebarInset
+      @MainActor func divider() -> NSRect? { E2EViewFrames.frame("sidebar.divider", in: w) }
+      @MainActor func pill() -> NSRect? { E2EViewFrames.frame("sidebar.dividerPill", in: w) }
+      @MainActor func dragging() -> NSRect? { E2EViewFrames.frame("sidebar.dividerPill.dragging", in: w) }
+      @MainActor func out() -> Bool { layout.showLeftPanel && layout.leftPanelFloatingEnabled }
+      let scheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+      }
+
+      // The left in the light theme, the right in the dark one (both looks in the captures).
+      for side in [SidebarPlacement.left, .right] {
+        let onRight = side == .right
+        if app.sidebarPlacement != side { app.sidebarPlacement = side }
+        app.preferences.colorScheme = onRight ? .dark : .light
+        app.updatePalette()
+        /// Window x for `inFromEdge` points in from the sidebar's edge of the window.
+        func x(_ inFromEdge: CGFloat) -> CGFloat { onRight ? windowWidth - inFromEdge : inFromEdge }
+        /// Toward the page by `dx` (the panel widens).
+        func outward(_ point: NSPoint, _ dx: CGFloat, dy: CGFloat = 0) -> NSPoint {
+          NSPoint(x: point.x + (onRight ? -dx : dx), y: point.y + dy)
+        }
+        // Docked at the default width, then hidden: the floating sidebar.
+        layout.leftPanelFloatingEnabled = false
+        layout.showLeftPanel = true
+        layout.leftPanelWidth = Metrics.sidebarDefaultWidth
+        app.setLeftPanel(showing: false, floating: true)
+        try await ctx.waitUntil("\(side): hidden", timeout: 3) { !layout.showLeftPanel && layout.leftPanelFloatingEnabled }
+        await ctx.sleep(0.4)
+        for _ in 0..<3 where !layout.showLeftPanel {
+          await E2EInput.hover(to: NSPoint(x: x(0.5), y: height / 2), in: w)
+          _ = await ctx.poll(timeout: 0.6) { layout.showLeftPanel }
+        }
+        try await ctx.waitUntil("\(side): the edge reveals the panel", timeout: 2) { out() }
+        await E2EInput.hover(to: NSPoint(x: x(inset + Metrics.sidebarDefaultWidth / 2), y: height / 2), in: w)
+        try await ctx.waitUntil("\(side): the panel, at the docked column's width, has the divider on its edge", timeout: 3) {
+          divider().map { abs($0.midX - x(inset + Metrics.sidebarDefaultWidth)) < 0.5 && $0.height > 200 } == true
+        }
+        await ctx.sleep(0.3)
+        let edge = try ctx.unwrap(divider(), "the panel's divider")
+
+        // The left side's hover and drags, filmed (the window stream, as the docking test's) for a look: its frames go in
+        // the artifacts, the sidebar's side of the window, with their times.
+        let stream = onRight ? nil : try? await E2EWindowStream.start(w, maxFrames: 400, within: 3)
+        let filmStart = ProcessInfo.processInfo.systemUptime
+        // Hovered: the pill, inside the panel against its edge, under the pointer. On the edge's outer half (on the
+        // page), past the hover's 100 ms, the panel is still out.
+        let y = edge.midY
+        await E2EInput.hover(to: NSPoint(x: edge.midX, y: y), in: w)
+        await E2EInput.hover(to: outward(NSPoint(x: edge.midX, y: y), 3), in: w)
+        _ = await ctx.poll(timeout: 2) { pill() != nil }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "floating-divider-hover-\(side.rawValue)")
+        ctx.expect(out(), "\(side): the pointer on the edge's outer half keeps the panel out")
+        if let pill = pill() {
+          ctx.expect(abs((onRight ? pill.minX : pill.maxX) - edge.midX) < 0.5 && abs(pill.width - 6) < 0.5
+                       && abs(pill.midY - y) < 1, "\(side): the 6 pt pill is inside the panel against its edge, at the pointer",
+                     "pill \(pill), edge \(edge.midX), pointer y \(y)")
+        } else {
+          ctx.expect(false, "\(side): hovering the panel's edge shows the pill")
+        }
+
+        // Narrower by 60: the pill accent under the pointer, the panel's edge with the pointer.
+        let start = outward(NSPoint(x: edge.midX, y: y), -2)
+        let seen = Seen()
+        await E2EInput.drag(from: start, to: outward(start, -60, dy: -30), in: w, duration: 0.45, holdAtEnd: 0.2) { step, point in
+          guard step == 40, seen.pill == nil else { return }
+          // This step's move laid out: the panel's edge 2 pt past the pointer, where the press was.
+          let edgeX = outward(point, 2).x
+          _ = await ctx.poll(timeout: 1) { dragging() != nil && divider().map { abs($0.midX - edgeX) < 1 } == true }
+          seen.pill = dragging()
+          seen.pointer = point
+          seen.edge = divider()?.midX
+          ctx.capture(w, "floating-divider-dragging-\(side.rawValue)")
+        }
+        ctx.log("\(side), narrower: pointer \(seen.pointer), pill \(String(describing: seen.pill)), edge \(String(describing: seen.edge))")
+        ctx.expect(seen.pill.map { abs($0.midY - seen.pointer.y) < 3 } == true, "\(side): while dragging the accent pill is under the pointer")
+        ctx.expect(seen.edge.map { abs($0 - outward(seen.pointer, 2).x) < 1 } == true,
+                   "\(side): while dragging the panel's edge follows the pointer", "edge \(String(describing: seen.edge)), pointer \(seen.pointer.x)")
+        try await ctx.waitUntil("\(side): released, the width is 60 pt narrower", timeout: 3) {
+          abs(layout.savedLeftPanelWidth - (Metrics.sidebarDefaultWidth - 60)) < 2 && app.sidebar.liveResizeWidth == nil
+        }
+        ctx.expect(out(), "\(side): the panel is still out after the drag")
+
+        // Wider, past the widest and well onto the page: the panel stays out at every step, a move off it mid-drag
+        // included, and the release springs back to the widest.
+        await ctx.sleep(0.3)
+        let wideEdge = try ctx.unwrap(divider(), "the narrower panel's divider")
+        let wideStart = outward(NSPoint(x: wideEdge.midX, y: y), -2)
+        let offPanel = outward(wideStart, 160, dy: 80)
+        seen.hidden = []
+        await E2EInput.drag(from: wideStart, to: offPanel, in: w, duration: 0.45, holdAtEnd: 0.2) { step, point in
+          if !out() || !layout.sidebarVisible { seen.hidden.append(step) }
+          guard step == 50 else { return }
+          if let move = E2EInput.mouseEvent(.mouseMoved, at: point, in: w) { E2EInput.dispatch(move, via: .send) }
+          await ctx.sleep(0.25)
+          if !out() { seen.hidden.append(step) }
+          ctx.capture(w, "floating-divider-past-widest-\(side.rawValue)")
+        }
+        ctx.expect(seen.hidden.isEmpty, "\(side): the panel stays out through the drag, the pointer off it included",
+                   "hidden at steps \(seen.hidden)")
+        try await ctx.waitUntil("\(side): released past the widest, it springs back to it", timeout: 3) {
+          abs(layout.savedLeftPanelWidth - Metrics.sidebarMaxWidth) < 0.5 && app.sidebar.liveResizeWidth == nil
+        }
+        ctx.expect(out(), "\(side): released off the panel, it's still out until the pointer next moves")
+        if let stream {
+          await ctx.sleep(0.3)
+          let frames = await stream.stop().filter { $0.time >= filmStart }
+          var times: [String] = []
+          for (i, frame) in frames.enumerated() {
+            let scale = CGFloat(frame.image.width) / w.frame.width
+            let crop = CGRect(x: 0, y: 0, width: min(CGFloat(frame.image.width), 560 * scale), height: CGFloat(frame.image.height))
+            guard let part = frame.image.cropping(to: crop.integral), let png = E2ECapture.pngData(part) else { continue }
+            ctx.attach(png, name: String(format: "film-left-%03d.png", i))
+            times.append(String(format: "film-left-%03d.png %.4f", i, frame.time - filmStart))
+          }
+          ctx.attach(Data(times.joined(separator: "\n").utf8), name: "film-left-times.txt", allowedWhenPrivate: true)
+          ctx.log("left: \(frames.count) frames filmed")
+        }
+
+        // Narrower past the narrowest: it springs back to it, still out (the docked column would close).
+        await E2EInput.hover(to: NSPoint(x: x(inset + Metrics.sidebarMaxWidth / 2), y: y), in: w)
+        try await ctx.waitUntil("\(side): the widest panel's divider", timeout: 3) {
+          divider().map { abs($0.midX - x(inset + Metrics.sidebarMaxWidth)) < 0.5 } == true
+        }
+        let narrowEdge = try ctx.unwrap(divider(), "the widest panel's divider")
+        let narrowStart = outward(NSPoint(x: narrowEdge.midX, y: y), -2)
+        await E2EInput.drag(from: narrowStart, to: outward(narrowStart, -(Metrics.sidebarMaxWidth - Metrics.sidebarMinWidth + 60)),
+                            in: w, duration: 0.45, holdAtEnd: 0.2)
+        try await ctx.waitUntil("\(side): released under the narrowest, it springs back to it", timeout: 3) {
+          abs(layout.savedLeftPanelWidth - Metrics.sidebarMinWidth) < 0.5 && app.sidebar.liveResizeWidth == nil
+        }
+        ctx.expect(out(), "\(side): released under the narrowest, the panel is still out")
+
+        // Docked: the column keeps the panel's width.
+        app.setLeftPanel(showing: true, floating: false)
+        try await ctx.waitUntil("\(side): docked at the panel's width", timeout: 3) {
+          !layout.leftPanelFloatingEnabled && layout.showLeftPanel && abs(layout.leftPanelWidth - Metrics.sidebarMinWidth) < 0.5
+            && E2EViewFrames.frame("sidebar", in: w).map { abs($0.width - Metrics.sidebarMinWidth) < 0.5 } == true
         }
       }
     }

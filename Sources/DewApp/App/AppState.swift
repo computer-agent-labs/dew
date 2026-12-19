@@ -1704,6 +1704,9 @@ final class SidebarUIState {
   @ObservationIgnored var flashTask: Task<Void, Never>?
   /// Live width while the resize divider is dragged (nil otherwise).
   var liveResizeWidth: CGFloat?
+  /// The resize divider is pressed (from the press to the release, moved or not): the edge reveal doesn't hide a floating
+  /// panel meanwhile, wherever the pointer goes.
+  @ObservationIgnored var dividerDragging = false
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || favoriteDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()

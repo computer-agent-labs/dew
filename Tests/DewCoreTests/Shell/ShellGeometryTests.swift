@@ -334,7 +334,8 @@ final class ShellGeometryTests: XCTestCase {
   }
 
   /// The docked column's resize edge: on the left, across the column's edge; on the right, wholly inside its gap to
-  /// the page. The full right edge takes the pointer whether the Side Page is open or closed.
+  /// the page. The full right edge takes the pointer whether the Side Page is open or closed. The shown floating panel's
+  /// is its own, across the panel's inner edge on either side, down to its bottom corner's curve.
   func testResizeEdgeStaysInsideTheRightColumn() {
     let left = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: true, sidebarVisible: true))
     XCTAssertEqual(left.sidebarResizeEdge, CGRect(x: 311, y: 54, width: 8, height: 846))
@@ -350,6 +351,21 @@ final class ShellGeometryTests: XCTestCase {
     XCTAssertEqual(split.sidebarResizeHitAreas, [rightEdge], "the full edge works with the Side Page open")
     XCTAssertNil(ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true)).sidebarResizeEdge,
                  "a floating panel has none")
+
+    // The floating panel (4 … 319 on the left, radius 15): its edge from the column's top to its corner's curve.
+    XCTAssertNil(left.floatingSidebarResizeEdge, "a docked column has no floating edge")
+    let floating = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true))
+    XCTAssertEqual(floating.floatingSidebarResizeEdge, CGRect(x: 315, y: 54, width: 8, height: 896 - 15 - 54))
+    let floatingRight = ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true,
+                                            rightPanelWidth: 400, sidebarOnRight: true))
+    XCTAssertEqual(floatingRight.floatingSidebarResizeEdge, CGRect(x: 1440 - 319 - 4, y: 54, width: 8, height: 896 - 15 - 54),
+                   "on the right, across the panel's left edge, the Side Page open or not")
+    let narrow = ShellGeometry(.init(windowSize: size, sidebarWidth: 210, sidebarDocked: false, sidebarVisible: true))
+    XCTAssertEqual(narrow.floatingSidebarResizeEdge?.midX, narrow.floatingSidebarPanel.maxX, "it follows the width (a live drag's)")
+    XCTAssertNil(ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: false)).floatingSidebarResizeEdge,
+                 "none while the panel is hidden")
+    XCTAssertNil(ShellGeometry(.init(windowSize: size, sidebarWidth: 315, sidebarDocked: false, sidebarVisible: true, stripAtTop: true))
+      .floatingSidebarResizeEdge, "none for a strip")
   }
 
   /// The sidebar as a strip at the top (`SidebarPlacement.top`): docked, it takes the window's top and the title row and

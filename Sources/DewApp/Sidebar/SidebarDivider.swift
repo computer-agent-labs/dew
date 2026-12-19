@@ -1,14 +1,17 @@
 import AppKit
 import DewCore
 
-/// The docked sidebar's resize divider (ShellChrome.swift's `SidebarResizeDivider`, in AppKit and Core Animation): its hit
-/// area is `ShellGeometry.sidebarResizeEdge`, 8 pt across the sidebar's trailing edge, or with the sidebar on the right the
-/// column's own gap to the page card (dragging left widens it), less the rows it leaves to the split screen's handle
-/// (`sidebarResizeGap`). 50 ms of hover shows a pill under the pointer (easing in over 0.2 s, out over
-/// 0.1 s as the pointer leaves); dragging turns it accent and keeps it under the pointer. Dragging resizes the sidebar
-/// live with the pointer. Letting go keeps that width, with a spring only for collapse or overshoot.
-/// Double-clicking the divider shows or hides the sidebar (fastSnap). The
-/// frame-resize pointer over it (none in hidden-desktop tests).
+/// The sidebar's resize divider (ShellChrome.swift's `SidebarResizeDivider`, in AppKit and Core Animation): its hit
+/// area is `ShellGeometry.sidebarResizeEdge`, 8 pt across the docked sidebar's trailing edge, or with the sidebar on
+/// the right the column's own gap to the page card (dragging left widens it), less the rows it leaves to the split
+/// screen's handle (`sidebarResizeGap`). On the shown floating panel it is `floatingSidebarResizeEdge`, 8 pt across the
+/// panel's inner edge, and resizes the same width (`savedLeftPanelWidth`), live, with the same cursor and pill; there a
+/// release below the narrowest springs back to it rather than closing the panel, a double click does nothing, and the
+/// press holds the panel out until the release (`SidebarUIState.dividerDragging`, read by the edge reveal). 50 ms of
+/// hover shows a pill under the pointer (easing in over 0.2 s, out over 0.1 s as the pointer leaves); dragging turns it
+/// accent and keeps it under the pointer. Dragging resizes the sidebar live with the pointer. Letting go keeps that
+/// width, with a spring only for collapse or overshoot. Double-clicking the divider shows or hides the sidebar
+/// (fastSnap). The frame-resize pointer over it (none in hidden-desktop tests).
 ///
 /// The pill: 6 × 44 pt with round ends (`RoundedRectangle(cornerRadius: 3)`, continuous) and a soft shadow (black at 18 %,
 /// radius 1.5, 0.5 pt down), a little bolder than the split handle's (`SplitHandle`, 4 × 40). On hover it is the
@@ -40,6 +43,8 @@ final class SidebarDivider: NSView {
 
   /// The sidebar is on the right: the hit area is its leading edge, and dragging left widens it.
   private var onRight = false
+  /// On the floating panel's edge (`floatingSidebarResizeEdge`): the panel's edge is the hit area's middle on either side.
+  private var floating = false
   /// Rows it leaves to the split screen's handle, in its own y (top down), if they meet.
   private var gap: ClosedRange<CGFloat>?
 
@@ -120,6 +125,7 @@ final class SidebarDivider: NSView {
   private func endDrag() {
     if app.sidebar.liveResizeWidth != nil { (window as? MainWindow)?.setDividerResize(false) }
     dragStart = nil
+    app.sidebar.dividerDragging = false
   }
 
   @available(*, unavailable)
@@ -127,14 +133,16 @@ final class SidebarDivider: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// Over `edge` (window coordinates, top down), leaving `gap` (window y) to the split screen's handle.
-  func place(edge: CGRect, gap: ClosedRange<CGFloat>?, onRight: Bool) {
+  /// Over `edge` (window coordinates, top down), leaving `gap` (window y) to the split screen's handle; `floating`, on the
+  /// floating panel's edge.
+  func place(edge: CGRect, gap: ClosedRange<CGFloat>?, onRight: Bool, floating: Bool = false) {
     let localGap = gap.map { ($0.lowerBound - edge.minY)...($0.upperBound - edge.minY) }
     // The cursor's rects follow the side and the handle's rows (split screen opening or closing).
     let rectsChanged = self.onRight != onRight || self.gap != localGap || frame.size != edge.size
     frame = edge
     self.gap = localGap
     self.onRight = onRight
+    self.floating = floating
     if rectsChanged { window?.invalidateCursorRects(for: self) }
     if tracking == nil { updateTrackingAreas() }
     if (hoverIntent.isHovered || hoverIntent.isActive), dragStart == nil, let window {
@@ -149,7 +157,8 @@ final class SidebarDivider: NSView {
   /// The pill's center: on the pointer's height (the middle without one), clamped so the pill at its dragging height stays
   /// inside the divider and never across the split screen's handle where it waits in the same gap (it goes to the side
   /// of it the pointer is on); across, its right edge on the hit area's middle (`.position(x: 4 - pillWidth / 2, y:)`),
-  /// or on the right its left edge on the card's edge. Never animated (the pointer's moves aren't in a transaction).
+  /// or on the right its left edge on the card's edge; on the floating panel's edge, inside the panel against its edge, the
+  /// hit area's middle, on either side. Never animated (the pointer's moves aren't in a transaction).
   private func placePill() {
     let height = bounds.height
     let half = Self.pillHeight * Self.dragScale / 2
@@ -157,7 +166,9 @@ final class SidebarDivider: NSView {
     if let gap, y > gap.lowerBound - half, y < gap.upperBound + half {
       y = y < (gap.lowerBound + gap.upperBound) / 2 ? gap.lowerBound - half : gap.upperBound + half
     }
-    let center = CGPoint(x: onRight ? Self.pillWidth / 2 : 4 - Self.pillWidth / 2, y: y)
+    // The sidebar's edge in the hit area: its middle, but for the docked right column's, which is all inside the column.
+    let edgeX: CGFloat = onRight && !floating ? 0 : bounds.width / 2
+    let center = CGPoint(x: onRight ? edgeX + Self.pillWidth / 2 : edgeX - Self.pillWidth / 2, y: y)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     pill.position = center
@@ -292,14 +303,25 @@ final class SidebarDivider: NSView {
   /// How much a drag `dx` to the right widens the sidebar: as much on the left, as much narrower on the right.
   private func widening(_ dx: CGFloat) -> CGFloat { onRight ? -dx : dx }
 
+  /// The live width for a drag to `proposed`: rubber-banded past the widest; under the narrowest, down to nothing docked
+  /// (a release there closes it), rubber-banded floating (a release there springs back to it).
+  private func liveWidth(_ proposed: CGFloat) -> CGFloat {
+    let min = Metrics.sidebarMinWidth
+    guard floating, proposed < min else { return LayoutState.rubberBandedWidth(proposed) }
+    return min - (min - proposed).squareRoot()
+  }
+
   // Pointer action: sidebar-resize
   override func mouseDown(with event: NSEvent) {
     // Pointer action: sidebar-resize
     if event.clickCount == 2 {
+      // Docked, it closes or opens the sidebar; the floating panel's edge has nothing to toggle (the panel is out for now).
+      guard !floating else { return }
       if !app.toggleSidebarFocusIfNeeded() { withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() } }
       return
     }
     dragStart = (app.layout.savedLeftPanelWidth, event.locationInWindow.x)
+    app.sidebar.dividerDragging = true
     // The local drag gesture's first change: the pill under the press.
     pointerY = localY(event)
     placePill()
@@ -313,7 +335,7 @@ final class SidebarDivider: NSView {
     // While dragging the pill stays under the pointer (no hover comes during a drag).
     pointerY = localY(event)
     placePill()
-    let width = aligned(LayoutState.rubberBandedWidth(start.width + widening(event.locationInWindow.x - start.x)))
+    let width = aligned(liveWidth(start.width + widening(event.locationInWindow.x - start.x)))
     // The shell already coalesces writes before AppKit draws. Waiting for a second clock skips drag steps.
     if app.sidebar.liveResizeWidth == nil { (window as? MainWindow)?.setDividerResize(true) }
     if app.sidebar.liveResizeWidth != width { app.sidebar.liveResizeWidth = width }
@@ -324,7 +346,9 @@ final class SidebarDivider: NSView {
     guard let start = dragStart else { return }
     // The release is authoritative, including a last move between two display refreshes.
     let proposed = start.width + widening(event.locationInWindow.x - start.x)
-    let width = proposed < Metrics.sidebarMinWidth ? 0 : min(Metrics.sidebarMaxWidth, aligned(proposed))
+    // Floating, a release under the narrowest keeps the panel at it.
+    let width = proposed < Metrics.sidebarMinWidth ? (floating ? Metrics.sidebarMinWidth : 0)
+      : min(Metrics.sidebarMaxWidth, aligned(proposed))
     endDrag()
     var local = convert(event.locationInWindow, from: nil)
     if width > 0 {

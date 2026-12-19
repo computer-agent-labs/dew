@@ -836,10 +836,14 @@ final class RootView: NSView {
     step("sidebar") {
       if let strip { strip.place(geo, motion: motion, fade: fade) } else { sidebar.place(geo, motion: motion, fade: fade) }
     }
-    // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar (a strip has none).
-    sidebarDivider.isHidden = geo.sidebarResizeEdge == nil || strip != nil
-    if !sidebarDivider.isHidden, let edge = geo.sidebarResizeEdge {
-      sidebarDivider.place(edge: edge, gap: geo.sidebarResizeGap, onRight: geo.input.sidebarOnRight)
+    // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar, or on the shown floating panel's inner
+    // edge, but not while a drag or a popover alone holds a hidden one out (a strip has none).
+    let floatingEdge = state.sidebarShown ? geo.floatingSidebarResizeEdge : nil
+    let resizeEdge = geo.sidebarResizeEdge ?? floatingEdge
+    sidebarDivider.isHidden = resizeEdge == nil || strip != nil
+    if !sidebarDivider.isHidden, let edge = resizeEdge {
+      sidebarDivider.place(edge: edge, gap: geo.sidebarResizeEdge == nil ? nil : geo.sidebarResizeGap,
+                           onRight: geo.input.sidebarOnRight, floating: geo.sidebarResizeEdge == nil)
     }
     // "Customize Buttons": the pages' shields and the panel, centered on the main card under the top bar.
     buttonEditor.frame = bounds
@@ -986,6 +990,9 @@ final class RootView: NSView {
     var incognito: Bool
     var peek: Bool
     var showsStandInDesktop: Bool
+    /// The sidebar is shown, not only held out by a drag or a popover (`LayoutState.showLeftPanel`): the floating panel
+    /// takes its resize divider then.
+    var sidebarShown: Bool
 
     @MainActor init(_ app: AppState) {
       input = .shell(of: app, windowSize: .zero, hasNotch: false)
@@ -1001,6 +1008,7 @@ final class RootView: NSView {
       incognito = app.palette.incognito
       peek = ModalLayerPeek.peekShown(app)
       showsStandInDesktop = app.showsStandInDesktop
+      sidebarShown = app.layout.showLeftPanel
     }
 
     /// RootView's `input(size:)` for a window of `size` on the main screen (not observed: a layout pass may ask).

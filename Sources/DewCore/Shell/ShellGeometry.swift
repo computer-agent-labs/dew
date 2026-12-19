@@ -364,7 +364,27 @@ public struct ShellGeometry: Equatable, Sendable {
       sidebarResizeEdge = nil
       sidebarResizeGap = nil
     }
+    // The shown floating panel's: 8 pt across its inner edge, half on the panel and half on the page beside it (as the
+    // docked column's on the left), from its column's top down to where its bottom corner starts to curve. The page under
+    // the panel's outer half takes no pointer while the panel shows (the mouse shield), and the panel covers the split
+    // screen's handle, so nothing is left to it.
+    if !stripMode, !input.sidebarDocked, input.sidebarVisible {
+      let panel = floatingSidebarPanel
+      let top = floatingSidebarColumn.minY
+      let bottom = panel.maxY - Self.floatingSidebarCornerRadius(windowCornerRadius: input.windowCornerRadius)
+      floatingSidebarResizeEdge = CGRect(x: (onRight ? panel.minX : panel.maxX) - Self.floatingSidebarResizeReach, y: top,
+                                         width: 2 * Self.floatingSidebarResizeReach, height: max(0, bottom - top))
+    } else {
+      floatingSidebarResizeEdge = nil
+    }
   }
+
+  /// How far the floating panel's resize edge reaches out past the panel onto the page (and as far in): the edge reveal
+  /// counts it as on the panel, so the pointer on it doesn't hide the panel.
+  public static let floatingSidebarResizeReach: CGFloat = 4
+
+  /// The shown floating panel's resize edge (the same divider as the docked column's), nil unless the panel shows.
+  public var floatingSidebarResizeEdge: CGRect?
 
   /// The docked sidebar's resize edge (`SidebarResizeDivider`), nil without a docked shown column.
   public var sidebarResizeEdge: CGRect?

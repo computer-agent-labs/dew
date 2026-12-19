@@ -89,7 +89,10 @@ final class EdgeRevealController {
 
   private func handle(_ event: NSEvent) {
     pagesAtMove = pagesNow
-    guard let window, window.isKeyWindow, !(app.sidebar.isDragging || layout.isDraggingSidebarItem) else { return }
+    // A press on the resize divider holds the panel out until its release, wherever the drag takes the pointer: the
+    // window's `mouseExited` comes in a drag too.
+    guard let window, window.isKeyWindow, !(app.sidebar.isDragging || layout.isDraggingSidebarItem || app.sidebar.dividerDragging)
+    else { return }
     // Full screen: with the pointer held at the screen's edge, macOS hands the move to its title-bar window
     // (`NSToolbarFullScreenWindow`) instead of this one (seen on macOS 27: at x = 0 every move went there), and the
     // hidden sidebar never came in. Those moves count for the sidebar, in this window's coordinates.
@@ -155,7 +158,7 @@ final class EdgeRevealController {
     let inside = strip ? windowX >= 0 && windowX <= size.width : yFromTop >= 0 && yFromTop <= size.height
     let reach = top ? Self.topRevealReach
       : bottom ? ShellGeometry.floatingSidebarInset + ShellGeometry.stripHeight
-      : ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
+      : panelReach
     let across = strip ? size.height : size.width
     if !layout.showLeftPanel {
       // A window a few points past the screen's edge: the pointer stops at the screen's edge, so that edge counts.
@@ -361,7 +364,10 @@ final class EdgeRevealController {
     revealedByLease = false
     // Locked meanwhile (⌘S docks it), or hidden already: not the leases' to hide.
     guard byLease, layout.leftPanelFloatingEnabled, layout.showLeftPanel else { return }
-    if pointerOnPanel || layout.showingLeftPanelPopover || (app.sidebar.isDragging || layout.isDraggingSidebarItem) {
+    // A resize of the panel's edge going on: a ⌘ let go mid-drag hands the panel back to the edge's rules, which take it
+    // up again at the release, as a page drag does.
+    if pointerOnPanel || layout.showingLeftPanelPopover
+      || (app.sidebar.isDragging || layout.isDraggingSidebarItem || app.sidebar.dividerDragging) {
       revealedByHover = true
       return
     }
@@ -395,7 +401,14 @@ final class EdgeRevealController {
     }
     guard y >= 0, y <= size.height else { return false }
     let x = ShellGeometry.inFromSidebarEdge(p.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
-    return x >= -200 && x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: layout.savedLeftPanelWidth)
+    return x >= -200 && x <= panelReach
+  }
+
+  /// How far in from its edge of the window the column's panel holds the pointer: the panel at its width (a resize's live
+  /// one), and its resize edge's outer half on the page.
+  private var panelReach: CGFloat {
+    ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: app.sidebar.liveResizeWidth ?? layout.savedLeftPanelWidth)
+      + ShellGeometry.floatingSidebarResizeReach
   }
 
   // MARK: Top bar
