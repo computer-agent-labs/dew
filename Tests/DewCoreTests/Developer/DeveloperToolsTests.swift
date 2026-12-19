@@ -141,4 +141,23 @@ final class DeveloperToolsTests: XCTestCase {
     XCTAssertTrue(DeveloperExtensionReport.sees(privatePage, alpha) == (true, true))
     XCTAssertTrue(DeveloperExtensionReport.sees(.init(tabID: nil, host: "example.com", isPrivate: false), alpha) == (false, false))
   }
+
+  /// Slow motion reaches a WebKit page by script (it has no DevTools session for it): at the rate set, at each new rate, and
+  /// back to its own at Normal.
+  func testSlowMotionSlowsAWebKitPageByScript() {
+    let engine = MockBrowserEngine()
+    let page = engine.createBrowser(BrowserConfig(initialURL: nil, engine: .webkit)) as! MockBrowserHandle
+    let slowMotion = DeveloperSlowMotion()
+    slowMotion.slow(page)
+    XCTAssertEqual(page.animationRate, 1, "Normal: not slowed")
+    slowMotion.setRate(0.25)
+    slowMotion.slow(page)
+    XCTAssertEqual(page.animationRate, 0.25)
+    XCTAssertEqual(slowMotion.count, 1)
+    slowMotion.setRate(2)
+    XCTAssertEqual(page.animationRate, 2, "a new rate")
+    slowMotion.setRate(1)
+    XCTAssertEqual(page.animationRate, 1, "Normal: its own rate again")
+    XCTAssertEqual(slowMotion.count, 0)
+  }
 }

@@ -1389,8 +1389,12 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.paletteCommands().first { $0.id == .developerRunWithoutDew }?.row.title, "Run this page with Dew again")
     XCTAssertEqual(env.menuBarModel(), before, "the menu bar isn't built again for the page in front")
     context.activePageIsChromium = false
-    XCTAssertFalse(env.isMenuCommandEnabled(.developerCopyPageReport), "a WebKit page or none: the page tools wait")
+    XCTAssertFalse(env.isMenuCommandEnabled(.developerCopyPageReport), "a WebKit page or none: the page report waits")
+    XCTAssertTrue(env.isMenuCommandEnabled(.developerRunWithoutDew), "a WebKit page runs without Dew too")
     XCTAssertTrue(env.isMenuCommandEnabled(.developerExtensions), "the extension report is the engine's")
+    context.activePageHasPage = false
+    XCTAssertFalse(env.isMenuCommandEnabled(.developerRunWithoutDew), "no page: nothing to run without Dew")
+    context.activePageHasPage = true
     context.activePageIsChromium = true
     for id in ids { env.run(id) }
     XCTAssertEqual(context.developerActions, DeveloperAction.allCases)

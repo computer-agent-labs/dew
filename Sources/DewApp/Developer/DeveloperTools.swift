@@ -101,7 +101,7 @@ final class DeveloperTools {
     let handle = tab.flatMap { services.runtime.browser(for: $0) }
     switch action {
     case .runWithoutDew:
-      guard let handle, handle.pageEngine == .chromium else { return }
+      guard let handle else { return }
       let on = !handle.state.runsWithoutDew
       handle.setRunsWithoutDew(on)
       // Every window watches for it (the page could show in another), until no page runs without Dew.

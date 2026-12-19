@@ -5,7 +5,8 @@ import Foundation
 /// (`BrowserHandle.openDevToolsSession`), attached to its frames from other sites too (each its own target). The
 /// Animation domain is on in it so the rate holds in the page's next documents. Only while a speed other than Normal is
 /// set: at Normal every session sets the rate back to 1 and closes, and none is open. Script-driven animation
-/// (`requestAnimationFrame`, timers) and video keep their own clock.
+/// (`requestAnimationFrame`, timers) and video keep their own clock. WebKit pages are slowed by script instead
+/// (`BrowserHandle.setAnimationRate`).
 @MainActor
 public final class DeveloperSlowMotion {
   private final class Page {
@@ -37,9 +38,10 @@ public final class DeveloperSlowMotion {
     for page in pages.values { apply(page) }
   }
 
-  /// Slows `handle`'s page at the current rate (once; a WebKit page has no session and isn't slowed).
+  /// Slows `handle`'s page at the current rate (once). A WebKit page has no session: it's slowed by script
+  /// (`BrowserHandle.setAnimationRate`).
   public func slow(_ handle: any BrowserHandle) {
-    guard rate != 1, handle.pageEngine == .chromium else { return }
+    guard rate != 1 else { return }
     for (key, page) in pages where page.handle == nil {
       page.session?.close()
       pages[key] = nil
@@ -48,6 +50,10 @@ public final class DeveloperSlowMotion {
     guard pages[key] == nil else { return }
     let page = Page(handle: handle)
     pages[key] = page
+    guard handle.pageEngine == .chromium else {
+      handle.setAnimationRate(rate)
+      return
+    }
     Task { @MainActor [weak self, weak handle, weak page] in
       guard let handle, let page else { return }
       let session = try? await DeveloperMode.$bypassesNoDewGate.withValue(true) {
@@ -80,6 +86,10 @@ public final class DeveloperSlowMotion {
   }
 
   private func apply(_ page: Page) {
+    if let handle = page.handle, handle.pageEngine != .chromium {
+      handle.setAnimationRate(rate)
+      return
+    }
     for target in page.targets {
       send(page, "Animation.enable", [:], to: target)
       send(page, "Animation.setPlaybackRate", ["playbackRate": rate], to: target)
@@ -87,6 +97,10 @@ public final class DeveloperSlowMotion {
   }
 
   private func close(_ page: Page) {
+    if let handle = page.handle, handle.pageEngine != .chromium {
+      handle.setAnimationRate(1)
+      return
+    }
     for target in page.targets {
       send(page, "Animation.setPlaybackRate", ["playbackRate": 1], to: target)
       send(page, "Animation.disable", [:], to: target)

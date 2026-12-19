@@ -279,6 +279,7 @@ public extension BrowserHandle {
   func setDetachedSize(_ size: CGSize) {}
   func setRunsWithoutDew(_ on: Bool) {}
   var runsWithoutDewPressed: Bool { false }
+  func setAnimationRate(_ rate: Double) {}
 }
 
 /// An engine without an extension management page (developer mode's extension diagnostics).

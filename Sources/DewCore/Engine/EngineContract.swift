@@ -1084,6 +1084,9 @@ public struct PageSiteSettings: Equatable, Sendable {
   func setRunsWithoutDew(_ on: Bool)
   /// It runs without Dew, or an "on" press is still being carried out (developer mode turning off undoes either).
   var runsWithoutDewPressed: Bool { get }
+  /// Developer mode's Slow motion on an engine without a DevTools session for it (WebKit): the page's animations play at
+  /// `rate`, by script (1: as they were). Engines that slow pages through `openDevToolsSession` do nothing.
+  func setAnimationRate(_ rate: Double)
   func printPage()
   func viewSource()
   /// Toggle picture-in-picture for the page's primary playing video.

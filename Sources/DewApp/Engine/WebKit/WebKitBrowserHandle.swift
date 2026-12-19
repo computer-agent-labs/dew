@@ -926,16 +926,24 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   /// The result's JSON, as a Chromium page gives it (nil for undefined). WebKit gives every script a user gesture.
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
+    if refusesAppScripts { throw RefusedWithoutDew(description: DeveloperMode.refusedWithoutDew) }
     let value = try await webView.callAsyncJavaScript("const v = await (0, eval)(s); return v === undefined ? null : JSON.stringify(v);",
                                                       arguments: ["s": script], in: nil, contentWorld: .page)
     return value as? String
   }
 
+  /// An app script call on a page running without Dew (`refusesAppScripts`).
+  struct RefusedWithoutDew: Error, CustomStringConvertible { let description: String }
+
+  /// The calls that run a script in the page, refused while it runs without Dew.
+  private static let scriptMethods: Set<String> = ["Runtime.evaluate", "Runtime.callFunctionOn", "Runtime.compileScript", "Runtime.runScript",
+                                                   "Page.createIsolatedWorld", "Page.addScriptToEvaluateOnNewDocument"]
+
   /// The main frame, and unless `mainFrameOnly` each frame that said what its focus is (a frame that never had a field
   /// focused has none to leave). In the page's world, as the function's body, not an `eval`: a page's Content Security
   /// Policy has nothing to refuse.
   func runFocusScript(_ script: String, mainFrameOnly: Bool) {
-    guard !closed else { return }
+    guard !closed, !refusesAppScripts else { return }
     let frames: [WKFrameInfo?] = [nil] + (mainFrameOnly ? [] : focusFrames.values.filter { !$0.isMainFrame })
     for frame in frames {
       webView.callAsyncJavaScript(script, arguments: [:], in: frame, in: .page) { _ in }
@@ -943,7 +951,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   }
 
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
-    try await devTools.call(method, params)
+    if refusesAppScripts, Self.scriptMethods.contains(method) { throw RefusedWithoutDew(description: "\(method): \(DeveloperMode.refusedWithoutDew)") }
+    return try await devTools.call(method, params)
   }
 
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? {
@@ -1117,6 +1126,94 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     return kill(pid, SIGKILL) == 0
   }
 
+  // MARK: Developer mode
+
+  /// Dew's scripts for new documents, out of the page while it runs without Dew (`setRunsWithoutDew`).
+  private var heldScripts: [WKUserScript] = []
+  /// Slow motion's script for new documents (`setAnimationRate`); nil at Normal.
+  private var slowScript: WKUserScript?
+  private var animationRate: Double = 1
+
+  var runsWithoutDewPressed: Bool { state.runsWithoutDewSite != nil }
+
+  /// The app's script calls are refused while the page runs without Dew, but developer mode's own
+  /// (`DeveloperMode.bypassesNoDewGate`), as on a Chromium page.
+  private var refusesAppScripts: Bool { state.runsWithoutDewSite != nil && !DeveloperMode.bypassesNoDewGate }
+
+  /// On: Dew's scripts come out for the page's site of now (its documents in every frame get none, its own script calls are
+  /// refused) and the page reloads. Off, or a main-frame navigation to another site (`leavingNoDewSite`): they're back.
+  /// Dew's message handlers stay: nothing of Dew's in the page posts to them.
+  func setRunsWithoutDew(_ on: Bool) {
+    guard !closed else { return }
+    var site: String?
+    if on {
+      guard let host = (committedURL ?? state.url)?.host(), !host.isEmpty else { return }
+      site = DeveloperMode.site(of: host)
+    }
+    guard site != state.runsWithoutDewSite else { return }
+    runWithoutDew(site)
+    reload(ignoringCache: false)
+  }
+
+  private func runWithoutDew(_ site: String?) {
+    var s = state
+    s.runsWithoutDewSite = site
+    s.runsWithoutDew = site != nil
+    set(s, .developer)
+    rebuildUserScripts()
+    updateFitAvailability()
+  }
+
+  /// A main-frame navigation the page will take, to another site than the one it runs without Dew for: Dew's scripts are
+  /// back before its document starts.
+  private func leavingNoDewSite(to url: URL) {
+    guard let site = state.runsWithoutDewSite, let host = url.host(), !host.isEmpty, DeveloperMode.site(of: host) != site else { return }
+    runWithoutDew(nil)
+  }
+
+  /// Developer mode's Slow motion, by script: each frame's Web Animations (CSS animations and transitions too) play at
+  /// `rate` of their own rate, set again every animation frame, from Dew's world, in this document's main frame now and in
+  /// every frame of the documents after. An approximation of a Chromium page's: a frame's document from before keeps the
+  /// rate it had, and the page's own later rate changes are overruled. 1 sets them back.
+  func setAnimationRate(_ rate: Double) {
+    guard !closed, rate != animationRate else { return }
+    animationRate = rate
+    rebuildUserScripts()
+    webView.evaluateJavaScript(Self.slowMotionScript(rate: rate), in: nil, in: WebKitPageScripts.world) { _ in }
+  }
+
+  /// WebKit takes out user scripts only all together: the page's, minus Dew's while it runs without Dew, plus Slow motion's.
+  private func rebuildUserScripts() {
+    let controller = webView.configuration.userContentController
+    let dew = controller.userScripts.filter { $0 !== slowScript } + heldScripts
+    controller.removeAllUserScripts()
+    heldScripts = []
+    if state.runsWithoutDewSite != nil { heldScripts = dew } else { for script in dew { controller.addUserScript(script) } }
+    slowScript = animationRate == 1 ? nil : WKUserScript(source: Self.slowMotionScript(rate: animationRate), injectionTime: .atDocumentStart,
+                                                        forMainFrameOnly: false, in: WebKitPageScripts.world)
+    if let slowScript { controller.addUserScript(slowScript) }
+  }
+
+  static func slowMotionScript(rate: Double) -> String {
+    """
+    (() => {
+      const rate = \(rate);
+      const s = window.__dewSlow || (window.__dewSlow = { rate: 1, base: new WeakMap(), running: false });
+      s.rate = rate;
+      const tick = () => {
+        for (const a of document.getAnimations()) {
+          if (!s.base.has(a)) s.base.set(a, a.playbackRate);
+          const want = s.base.get(a) * s.rate;
+          if (a.playbackRate !== want) a.playbackRate = want;
+        }
+        s.running = s.rate !== 1;
+        if (s.running) requestAnimationFrame(tick);
+      };
+      if (!s.running) { s.running = true; requestAnimationFrame(tick); }
+    })()
+    """
+  }
+
   // MARK: Spare
 
   /// Lazy Search's spare: what it waits for until it's taken, at its first load (`WebKitBrowserEngine.makePage`).
@@ -1194,7 +1291,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     guard !closed else { return }
     let scheme = state.url?.scheme?.lowercased()
     if state.isFullscreen || abs(state.zoomLevel) > 0.0001 || state.isCrashed || state.isDiscarded || state.lastError != nil
-      || (scheme != "http" && scheme != "https") {
+      || (scheme != "http" && scheme != "https") || state.runsWithoutDew {
       widthFit.setAvailability(.suspended)
     } else {
       // Later loads in its frames don't take it away.
@@ -1498,6 +1595,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// extensions') in their order (`WebKitFieldScripts.pageScripts`).
   func setPageScripts(_ scripts: [WKUserScript]) {
     guard !closed else { return }
+    // Running without Dew: Dew's scripts are held out of the page (`rebuildUserScripts`), the new ones with them.
+    if state.runsWithoutDewSite != nil {
+      heldScripts = WebKitFieldScripts.pageScripts(heldScripts, replacing: fieldScripts, with: scripts)
+      fieldScripts = scripts
+      return
+    }
     let controller = webView.configuration.userContentController
     let all = WebKitFieldScripts.pageScripts(controller.userScripts, replacing: fieldScripts, with: scripts)
     fieldScripts = scripts
@@ -2021,6 +2124,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     if #available(macOS 15.4, *), policy == .allow, navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url {
       extensionHost(of: webView)?.pageNavigating(self, to: url)
     }
+    if policy == .allow, navigationAction.targetFrame?.isMainFrame == true, let url = navigationAction.request.url { leavingNoDewSite(to: url) }
     return (policy, preferences)
   }
 

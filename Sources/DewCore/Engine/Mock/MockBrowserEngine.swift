@@ -685,6 +685,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public private(set) var speculativePreload = false
   public private(set) var notificationsMuted = false
   public func setAudioMuted(_ muted: Bool) { state.isMuted = muted; notify(.audio) }
+  /// Slow motion's rate by script (`setAnimationRate`), as last set.
+  public private(set) var animationRate: Double = 1
+  public func setAnimationRate(_ rate: Double) { animationRate = rate }
   public func setSpeculativePreload(_ enabled: Bool) { speculativePreload = enabled }
   /// The last `setDetachedSize` (`.zero`: none).
   public private(set) var detachedSize: CGSize = .zero

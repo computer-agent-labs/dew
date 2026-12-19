@@ -733,6 +733,106 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         ctx.log("spare process kept: \(b.mainRendererProcessID == started)")
         ctx.expectEqual(b.mainRendererProcessID, started, "the page loads in the spare's own process")
       }
+
+      // Developer mode on a WebKit page: Run this page without Dew takes Dew's scripts out of its documents and refuses
+      // the app's script calls until it's turned off or the page goes to another site; Slow motion plays its animations
+      // slower, by script (before, both were for Chromium pages only).
+      s.test("developer mode: a WebKit page runs without Dew until it leaves the site, and Slow motion slows its animations",
+             timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let prefs = app.services.preferences
+        let routing = app.runtime.webKitRouting
+        let choice = routing.defaultChoice
+        let (wasOn, wasShown, speed) = (prefs.developerMode, prefs.developerModeShown, prefs.developerSpeedFactor)
+        let wholeClock = prefs.developerSlowsWholeClock
+        ctx.onCleanup {
+          app.setDeveloperSpeedFactor(speed)
+          app.setDeveloperSlowsWholeClock(wholeClock)
+          prefs.developerModeShown = wasShown
+          app.setBoolPreference(.developerMode, wasOn)
+          app.services.developer.settingChanged()
+          routing.setDefaultChoice(choice)
+        }
+        prefs.developerModeShown = true
+        app.setBoolPreference(.developerMode, true)
+        app.services.developer.settingChanged()
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
+        let scripts = { page.webView.configuration.userContentController.userScripts.count }
+        let withDew = scripts()
+        ctx.expect(withDew > 0, "Dew's scripts in its documents")
+        ctx.expect(app.activePageHasPage && !app.activePageIsChromium, "a WebKit page in front: Run this page without Dew is there for it")
+        // The command bar's Developer section on it (before, its rows were grayed on a WebKit page).
+        let system = try ctx.unwrap(app.commandSystem, "command system")
+        let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+        system.env.run(.lazySearchCommands)
+        try await ctx.waitUntil("the command bar", timeout: 3) { c.e2eIsCommandBarOpen }
+        system.currentLazySearchModel?.searchText = "developer"
+        try await ctx.waitUntil("its rows", timeout: 5) { c.e2eCommandBarResults().contains { $0.title == "Run this page without Dew" } }
+        do {
+          let wasKey = app.isKeyWindow
+          app.isKeyWindow = true
+          defer { app.isKeyWindow = wasKey }
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "webkit-developer-command-bar", always: true)
+        }
+        system.env.modals.dismiss()
+        await ctx.sleep(0.4)
+
+        app.performDeveloperAction(.runWithoutDew)
+        try await ctx.waitUntil("it runs without Dew", timeout: 5) { tab.liveState.runsWithoutDewSite != nil }
+        try await ctx.waitUntil("reloaded", timeout: 15) { !b.state.isLoading && b.state.mainContentLoadedAt != nil }
+        ctx.expectEqual(scripts(), 0, "none of Dew's scripts")
+        // Dew's field scripts given again meanwhile (a change to the passkey store, out and back): they wait with the rest,
+        // none in the page, and come back once each (`Dew's scripts back`, below).
+        let engineRouting = try ctx.unwrap(app.runtime.engine.routing, "WebKit routing")
+        let passwords = try ctx.unwrap(app.passwords, "the password manager")
+        ctx.onCleanup { engineRouting.setWebKitPasskeyStore(passwords.passkeyService) }
+        engineRouting.setWebKitPasskeyStore(nil)
+        engineRouting.setWebKitPasskeyStore(passwords.passkeyService)
+        ctx.expectEqual(scripts(), 0, "a change to Dew's scripts meanwhile puts none in the page")
+        var refused = false
+        do { _ = try await b.evaluateJavaScript("1") } catch { refused = "\(error)".contains(DeveloperMode.refusedWithoutDew) }
+        ctx.expect(refused, "the app's script calls refused")
+        let own = try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await b.evaluateJavaScript("location.pathname") }
+        ctx.expectEqual(own, "\"/nav/a.html\"", "developer mode's own still reads it")
+        try await ctx.waitUntil("its toast", timeout: 3) { app.toasts.toasts.contains { $0.id == DeveloperNoDewNotice.toastID(tab.id) } }
+        // As it looks in front (a background run's window isn't key, and the toasts draw only in the key window).
+        let wasKey = app.isKeyWindow
+        app.isKeyWindow = true
+        app.toasts.isHovered = true
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "webkit-run-without-dew-toast", always: true)
+        app.isKeyWindow = wasKey
+        app.toasts.isHovered = false
+
+        // Same site: still without Dew. Another site (WebKit for everything keeps it a WebKit page): Dew's scripts back.
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        // The test reads the page as developer mode does: a page without Dew refuses the app's own script calls.
+        try await DeveloperMode.$bypassesNoDewGate.withValue(true) {
+          _ = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: f.url("/nav/b.html"), in: .webkit)
+        }
+        ctx.expect(tab.liveState.runsWithoutDewSite != nil && scripts() == 0, "the same site: still without Dew")
+        routing.setDefaultChoice(.webkit)
+        // Another site: the fixtures' other host (their second origin is the same host on another port, the same site).
+        var elsewhere = try ctx.unwrap(URLComponents(url: f.url("/nav/a.html"), resolvingAgainstBaseURL: false), "the page's address")
+        elsewhere.host = elsewhere.host == "localhost" ? "127.0.0.1" : "localhost"
+        let otherSite = try ctx.unwrap(elsewhere.url, "the other site's page")
+        let other = try await DeveloperMode.$bypassesNoDewGate.withValue(true) {
+          try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: otherSite, in: .webkit)
+        }
+        try await ctx.waitUntil("back with Dew", timeout: 5) { tab.liveState.runsWithoutDewSite == nil }
+        ctx.expect(other === b, "the same WebKit page")
+        ctx.expectEqual(scripts(), withDew, "Dew's scripts back")
+        ctx.expectEqual(try await b.evaluateJavaScript("1"), "1", "the app's script calls answered")
+
+        // Slow motion: an animation in the page plays at a quarter of its rate, and at its own once Normal again.
+        _ = try await b.evaluateJavaScript("(window.__a = document.body.animate([{opacity: 0}, {opacity: 1}], {duration: 100000, iterations: Infinity}), true)")
+        app.setDeveloperSlowsWholeClock(true)
+        app.setDeveloperSpeedFactor(4)
+        try await ctx.waitUntil("the page slowed", timeout: 5) { app.services.developer.slowMotion.count >= 1 }
+        _ = try await ctx.waitForJS(b, "window.__a.playbackRate === 0.25", timeout: 5)
+        app.setDeveloperSpeedFactor(1)
+        _ = try await ctx.waitForJS(b, "window.__a.playbackRate === 1", timeout: 5)
+      }
     }]
   }
 

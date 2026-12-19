@@ -86,9 +86,11 @@ public enum DeveloperAction: String, CaseIterable, Sendable {
     }
   }
 
-  /// Acts on the page in front: unavailable without a Chromium page there. The extension report is the engine's own,
-  /// and the intro's replay needs no page.
-  var needsChromiumPage: Bool { self != .extensions && self != .replayIntro }
+  /// Acts on the page in front: unavailable without a page there, of either engine. The extension report is the engine's
+  /// own, and the intro's replay needs no page.
+  var needsPage: Bool { self == .runWithoutDew || needsChromiumPage }
+  /// The page report reads what the page sees through Chromium's own calls: a Chromium page only.
+  var needsChromiumPage: Bool { self == .copyPageReport }
 
   /// A row in the command bar's Developer section. Replay intro is the Developer menu's alone.
   var hasCommandBarRow: Bool { self != .replayIntro }
@@ -132,7 +134,7 @@ extension Commands {
         let ctx = env.context
         guard ctx.developerMode else { return nil }
         return CommandRow(title: action.title(runsWithoutDew: ctx.activePageRunsWithoutDew), icon: .symbol(action.symbol),
-                          disabled: action.needsChromiumPage && !ctx.activePageIsChromium, category: .developer,
+                          disabled: (action.needsPage && !ctx.activePageHasPage) || (action.needsChromiumPage && !ctx.activePageIsChromium), category: .developer,
                           keywords: action.keywords, priority: .low)
       }
     }

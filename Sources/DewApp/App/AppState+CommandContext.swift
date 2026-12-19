@@ -986,6 +986,7 @@ extension AppState: CommandContext {
     return tab.liveState.runsWithoutDewSite != nil
   }
   var activePageIsChromium: Bool { developerPage?.pageEngine == .chromium }
+  var activePageHasPage: Bool { developerPage != nil }
   func performDeveloperAction(_ action: DeveloperAction) { services.developer.perform(action, in: self) }
   func showTaskManager() { TaskManagerWindow.show(app: self) }
   var developerSpeedFactor: Double { preferences.developerSpeedFactor }

@@ -74,6 +74,7 @@ public final class PreviewCommandContext: CommandContext {
   public var nightlyUpdatesDefaults: UserDefaults?
   public var activePageRunsWithoutDew = false
   public var activePageIsChromium = true
+  public var activePageHasPage = true
   public var developerActions: [DeveloperAction] = []
   public func performDeveloperAction(_ action: DeveloperAction) { developerActions.append(action) }
   public var taskManagerShown = 0

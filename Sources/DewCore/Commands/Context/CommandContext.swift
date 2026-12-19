@@ -327,6 +327,8 @@ public protocol CommandContext: AnyObject {
   var developerMode: Bool { get }
   var activePageRunsWithoutDew: Bool { get }
   var activePageIsChromium: Bool { get }
+  /// The page in front has a web page of either engine (developer mode's Run this page without Dew).
+  var activePageHasPage: Bool { get }
   func performDeveloperAction(_ action: DeveloperAction)
   /// Task Manager's window: opened, or brought to the front.
   func showTaskManager()
@@ -692,6 +694,7 @@ public extension CommandContext {
   var activePageRunsWithoutDew: Bool { false }
   /// The page the tools act on is a Chromium page (the tools that read the engine need one).
   var activePageIsChromium: Bool { false }
+  var activePageHasPage: Bool { false }
   func performDeveloperAction(_ action: DeveloperAction) {}
   func showTaskManager() {}
   /// Developer mode's Speed (`DeveloperSpeed`), Normal and slowing the whole clock elsewhere.
