@@ -281,6 +281,66 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         _ = try await Self.pageWorld(b, "document.getElementById('end').click(), true")
         try await ctx.waitUntil("its handlers gone with its media, the session ends", timeout: 8) { tab.liveState.mediaSession == nil }
       }
+
+      // The camera, microphone and screen in use light a WebKit page's signs, as a Chromium page's: on while the page
+      // holds them, off once it stops; Stop sharing ends the screen share alone (WebKit's mock devices).
+      s.test("in use: a WebKit page's camera, microphone and screen light its signs and clear when they stop; Stop sharing ends the screen alone",
+             timeout: 90, requires: web) { ctx in
+        WebKitBrowserEngine.usesMockCaptureDevices = true
+        ctx.onCleanup { WebKitBrowserEngine.usesMockCaptureDevices = false }
+        try ctx.forgetMediaPermission()
+        ctx.onCleanup { try? ctx.forgetMediaPermission() }
+        let br = try await WebKitPromptsE2ESuites.webKitPage(ctx, "/nav/a.html")
+        guard try await ctx.js(br.handle, "!!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia)").bool == true else {
+          try ctx.envBlocked("this Mac's WebKit has no getDisplayMedia")
+        }
+        br.probe.mediaDecision = { $0 }
+        ctx.expect(!br.state.isCapturingCamera && !br.state.isCapturingMicrophone && !br.state.isCapturingScreen, "nothing in use at first")
+        ctx.expectEqual(try await ctx.js(br.handle, "navigator.mediaDevices.getUserMedia({video: true, audio: true}).then(s => { window.__cam = s; return 'live' }, e => e.name)").string,
+                        "live", "the camera and microphone allowed")
+        try await ctx.waitUntil("the camera and microphone signs", timeout: 10) { br.state.isCapturingCamera && br.state.isCapturingMicrophone }
+        ctx.expectEqual(try await ctx.js(br.handle, "navigator.mediaDevices.getDisplayMedia({video: true}).then(s => { window.__screen = s; return 'live' }, e => e.name)").string,
+                        "live", "the screen allowed")
+        try await ctx.waitUntil("the screen sign, with a share its row can stop", timeout: 10) {
+          br.state.isCapturingScreen && br.state.screenShare?.kind == .screen
+        }
+        br.handle.stopScreenShare()
+        try await ctx.waitUntil("Stop sharing ends the screen share", timeout: 10) { !br.state.isCapturingScreen && br.state.screenShare == nil }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__screen.getVideoTracks()[0].readyState").string, "ended", "the page's screen track ended")
+        ctx.expect(br.state.isCapturingCamera && br.state.isCapturingMicrophone, "the camera and microphone go on")
+        _ = try await ctx.js(br.handle, "window.__cam.getTracks().forEach(t => t.stop()), true")
+        try await ctx.waitUntil("stopped by the page, their signs clear", timeout: 10) { !br.state.isCapturingCamera && !br.state.isCapturingMicrophone }
+      }
+
+      // A WebKit page sharing its screen: its row has the share's Stop, as a Chromium page's (a picture of it), and Stop
+      // ends the page's track.
+      s.test("shots: a WebKit page sharing the screen has Stop on its row; Stop ends it", timeout: 120, requires: web) { ctx in
+        WebKitBrowserEngine.usesMockCaptureDevices = true
+        ctx.onCleanup { WebKitBrowserEngine.usesMockCaptureDevices = false }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        ctx.onCleanup { b.stopScreenShare(); app.cards.dismissAllInWindow() }
+        _ = try await ctx.js(b, """
+          navigator.mediaDevices.getDisplayMedia({video: true}).then(s => { window.__share = s; document.title = 'Shared'; },
+            e => { document.title = 'Refused ' + e.name; }), true
+          """, userGesture: true)
+        let screen = try await ctx.visibleControl("modal.screenShare.screen", in: w, "Dew's picker: Entire screen", timeout: 10)
+        // A site's question takes no click for a double-click interval after it comes up (the answer guard).
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.2)
+        await E2EInput.click(at: NSPoint(x: screen.midX, y: screen.midY), in: w)
+        await ctx.sleep(0.3)
+        let share = try await ctx.visibleControl("modal.screenShare.share", in: w, "Share")
+        await E2EInput.click(at: NSPoint(x: share.midX, y: share.midY), in: w)
+        try await ctx.waitUntil("the page shares the screen", timeout: 15) { b.state.title == "Shared" }
+        let stopID = "tabRow.screenShare.stop.\(tab.id.uuidString)"
+        let stop = try await ctx.visibleControl(stopID, in: w, "the row's Stop", timeout: 5)
+        await ctx.sleep(0.3)
+        ctx.capture(w, "webkit-screen-share-row")
+        await E2EInput.click(at: NSPoint(x: stop.midX, y: stop.midY), in: w)
+        try await ctx.waitUntil("the share ends", timeout: 10) { b.state.screenShare == nil }
+        ctx.expectEqual(try await ctx.js(b, "window.__share.getVideoTracks()[0].readyState").string, "ended", "the page's track")
+        ctx.expect(E2EViewFrames.frame(stopID, in: w) == nil, "the mark goes")
+      }
     }]
   }
 

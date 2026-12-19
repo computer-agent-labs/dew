@@ -11,5 +11,7 @@ enum WebKitPrivateCalls {
     "_findString:options:maxCount:", "_setFindDelegate:", "_hideFindUI",
     // Mute: the whole page, media it adds later and its frames included.
     "_mediaMutedState", "_setPageMuted:",
+    // In-use signs: the screen share's state, and its Stop (else every capture of the page stops).
+    "_displayCaptureState", "_setDisplayCaptureState:completionHandler:", "_stopMediaCapture",
   ]
 }

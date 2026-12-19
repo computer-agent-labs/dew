@@ -179,6 +179,59 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     watch(\.themeColor, .colors)
     watch(\.underPageBackgroundColor, .colors)   // color: the page's own color, read from WebKit
     watch(\.fullscreenState, .fullscreen)
+    // The camera and microphone in use; the screen through WebKit's private UI delegate call (`mediaCaptureStateDidChange`).
+    for path in [\DewWebView.cameraCaptureState, \DewWebView.microphoneCaptureState] {
+      observations.append(webView.observe(path, options: [.new]) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.refreshCapture() }
+      })
+    }
+  }
+
+  // MARK: Capture
+
+  /// What the person picked in Dew's picker for the page's latest screen share (`displayCapturePermission`).
+  var pickedDisplayKind: ScreenShareKind = .screen
+  /// The screen shares WebKit pages ran, for each one's id.
+  private static var screenShares: UInt64 = 0
+  private static let displayCaptureStateSelector = NSSelectorFromString("_displayCaptureState")
+  private static let setDisplayCaptureStateSelector = NSSelectorFromString("_setDisplayCaptureState:completionHandler:")
+  private static let stopMediaCaptureSelector = NSSelectorFromString("_stopMediaCapture")
+
+  /// WebKit's `WKDisplayCaptureState` for the page (private: none 0, active 1, muted 2), nil when this WebKit can't say.
+  private var displayCaptureState: Int? {
+    guard webView.responds(to: Self.displayCaptureStateSelector), let get = webView.method(for: Self.displayCaptureStateSelector) else { return nil }
+    typealias Get = @convention(c) (AnyObject, Selector) -> Int
+    return unsafeBitCast(get, to: Get.self)(webView, Self.displayCaptureStateSelector)
+  }
+
+  /// The page's camera, microphone and screen in use (muted counts: the page holds them), as a Chromium page reports
+  /// them: its row's marks, and a screen share its row can stop.
+  private func refreshCapture() {
+    guard !closed, !state.isDiscarded else { return }
+    var s = state
+    s.isCapturingCamera = webView.cameraCaptureState != .none
+    s.isCapturingMicrophone = webView.microphoneCaptureState != .none
+    s.isCapturingScreen = (displayCaptureState ?? 0) != 0
+    if !s.isCapturingScreen {
+      s.screenShare = nil
+    } else if s.screenShare == nil {
+      Self.screenShares += 1
+      s.screenShare = ScreenShareState(id: Self.screenShares, kind: pickedDisplayKind)
+    }
+    set(s, .capture)
+  }
+
+  /// Ends the page's screen share, as the page's own Stop would (WebKit's private display capture state set to none),
+  /// leaving its camera and microphone; without it, all of the page's capture ends.
+  func stopScreenShare() {
+    guard !closed, state.screenShare != nil else { return }
+    if webView.responds(to: Self.setDisplayCaptureStateSelector), let call = webView.method(for: Self.setDisplayCaptureStateSelector) {
+      // WebKit keeps the completion block: escaping (a non-escaping one that escapes traps).
+      typealias Set = @convention(c) (AnyObject, Selector, Int, @escaping @convention(block) () -> Void) -> Void
+      unsafeBitCast(call, to: Set.self)(webView, Self.setDisplayCaptureStateSelector, 0, {})
+    } else if webView.responds(to: Self.stopMediaCaptureSelector) {
+      webView.perform(Self.stopMediaCaptureSelector)
+    }
   }
 
   /// The page's trust and whether its certificate is one the person continued past (`WebKitSiteDecisions`), kept for the
@@ -1960,9 +2013,16 @@ extension WebKitBrowserHandle: BeforeUnloadAskingHandle {
   }
 }
 
-// MARK: Picture in Picture
+// MARK: Capture and Picture in Picture
 
 extension WebKitBrowserHandle {
+  /// WebKit's private UI delegate call: the page's capture changed (its camera, microphone or screen; the flags it
+  /// gives leave the screen out, so all three are read again).
+  @objc(_webView:mediaCaptureStateDidChange:)
+  func webView(_ webView: WKWebView, mediaCaptureStateDidChange flags: UInt) {
+    refreshCapture()
+  }
+
   /// WebKit's private UI delegate call (`WKUIDelegatePrivate`, macOS 10.13 on): a video of the page, in any frame, went
   /// into Picture in Picture or came back, whoever asked (Dew's toggle, the page's own button, WebKit's controls).
   @objc(_webView:hasVideoInPictureInPictureDidChange:)

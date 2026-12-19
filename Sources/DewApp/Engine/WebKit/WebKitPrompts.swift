@@ -269,6 +269,7 @@ extension WebKitBrowserHandle {
       PermissionGuide.shared.siteNeeds([.screenVideo], site: site) { _ in }
       return Self.displayCaptureDeny
     }
+    pickedDisplayKind = picked == .window ? .window : .screen
     return picked == .window ? Self.displayCaptureWindowPrompt : Self.displayCaptureScreenPrompt
   }
 
