@@ -325,7 +325,9 @@ final class ShelvesTests: XCTestCase {
   }
 
   /// 20,000 bookmarks (Unsorted, 20 shelves of 10 folders, two levels): the launch read and the busiest card. Times are
-  /// printed; the bounds (Debug, a busy Mac) catch something quadratic, not a few milliseconds.
+  /// printed; the bounds (Debug) catch something quadratic, not a few milliseconds. They're on this process's CPU time,
+  /// which a busy Mac doesn't stretch as it does the clock (printed beside it); the store is in memory, so there's no
+  /// disk wait to miss.
   func testTwentyThousandBookmarksLoadQuickly() throws {
     let db = try AppDatabase.inMemory()
     var rows: [BookmarkRecord] = []
@@ -355,28 +357,46 @@ final class ShelvesTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(rows.count, 20_000)
     try db.writer.write { db in for row in rows { try row.insert(db) } }
 
-    let start = Date()
+    var start = Self.clocks()
     let library = try SessionStore.loadLibrary(from: db)
-    let loaded = Date().timeIntervalSince(start)
+    let loaded = Self.clocks().since(start)
     XCTAssertEqual(library.shelfItems.count, rows.count)
 
-    let cardStart = Date()
+    start = Self.clocks()
     let sections = library.shelfSections("s0")
     let unsorted = library.unsortedPages
     let places = library.shelfPlaces
-    let card = Date().timeIntervalSince(cardStart)
+    let card = Self.clocks().since(start)
     XCTAssertEqual(sections.reduce(0) { $0 + $1.pages.count }, 970)
     XCTAssertEqual(unsorted.count, 500)
     XCTAssertEqual(places.count, 1 + 20 * 21)
 
-    let saveStart = Date()
+    start = Self.clocks()
     library.saveToUnsorted(url: url("https://new.example.com"), title: "New", at: t0)
     _ = library.unsortedPages
-    let save = Date().timeIntervalSince(saveStart)
-    print("ShelvesTests 20k: \(rows.count) rows, \(pages) pages; load \(Int(loaded * 1000)) ms, card+places \(Int(card * 1000)) ms, save \(Int(save * 1000)) ms")
-    XCTAssertLessThan(loaded, 1, "launch read")
-    XCTAssertLessThan(card, 1, "a card and the picker's places")
-    XCTAssertLessThan(save, 1, "a save, with the index rebuilt")
+    let save = Self.clocks().since(start)
+    print("ShelvesTests 20k: \(rows.count) rows, \(pages) pages; CPU (clock) load \(loaded), card+places \(card), save \(save)")
+    XCTAssertLessThan(loaded.cpu, 1, "launch read")
+    // CPU time misses a read that waits (on a lock, say), so the clock backs it. 5 s is about three times the 1.8 s it
+    // took a test Mac with 8 busy processes per core, so load alone doesn't fail it; a wait of seconds still does.
+    XCTAssertLessThan(loaded.wall, 5, "launch read, by the clock")
+    XCTAssertLessThan(card.cpu, 1, "a card and the picker's places")
+    XCTAssertLessThan(save.cpu, 1, "a save, with the index rebuilt")
+  }
+
+  /// This process's CPU time (user and system, every thread) and the clock, in seconds.
+  struct Clocks: CustomStringConvertible {
+    var cpu: TimeInterval
+    var wall: TimeInterval
+    func since(_ start: Clocks) -> Clocks { Clocks(cpu: cpu - start.cpu, wall: wall - start.wall) }
+    var description: String { "\(Int(cpu * 1000)) ms (\(Int(wall * 1000)) ms)" }
+  }
+
+  static func clocks() -> Clocks {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    func seconds(_ t: timeval) -> TimeInterval { TimeInterval(t.tv_sec) + TimeInterval(t.tv_usec) / 1e6 }
+    return Clocks(cpu: seconds(usage.ru_utime) + seconds(usage.ru_stime), wall: Date().timeIntervalSinceReferenceDate)
   }
 
   // MARK: Commands

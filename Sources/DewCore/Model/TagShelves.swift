@@ -166,21 +166,27 @@ extension BrowserLibrary {
     return (pages, tags.count)
   }
 
-  /// The same, letting the main actor go between slices (`TagShelves.settle`). Returns the rows it made, and how long the
-  /// longest slice held the main actor.
-  public func shelveTagsInSlices(_ source: TagShelves.Source, now: Date = Date()) async -> (ids: [String], longestSlice: TimeInterval) {
+  /// The same, letting the main actor go between slices (`TagShelves.settle`). Returns the rows it made, and the longest
+  /// one slice held the main actor: its thread's CPU time, which a busy Mac doesn't stretch as it does the clock, and the
+  /// clock, which also counts what a slice waits on (a save, a lock) while the window can't respond.
+  public func shelveTagsInSlices(_ source: TagShelves.Source, now: Date = Date()) async -> (ids: [String], longestSlice: (cpu: TimeInterval, clock: TimeInterval)) {
+    func read() -> (cpu: UInt64, clock: UInt64) { (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) }
+    var longest: (cpu: UInt64, clock: UInt64) = (0, 0)
+    func note(since begin: (cpu: UInt64, clock: UInt64)) {
+      let end = read()
+      longest = (max(longest.cpu, end.cpu - begin.cpu), max(longest.clock, end.clock - begin.clock))
+    }
     var ids: [String] = []
-    var longest: TimeInterval = 0
-    let start = Date()
+    let start = read()
     let slices = tagShelfSlices(source)
-    longest = Date().timeIntervalSince(start)
+    note(since: start)
     for slice in slices {
-      let begin = Date()
+      let begin = read()
       ids += shelveTagSlice(slice, now: now).map(\.id)
-      longest = max(longest, Date().timeIntervalSince(begin))
+      note(since: begin)
       await Task.yield()
     }
-    return (ids, longest)
+    return (ids, (TimeInterval(longest.cpu) / 1e9, TimeInterval(longest.clock) / 1e9))
   }
 
   /// The move's steps, in the tags' order (`TagShelves`): which pages each tag's shelf takes, in slices.

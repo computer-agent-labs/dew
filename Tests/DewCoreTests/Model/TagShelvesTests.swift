@@ -282,7 +282,8 @@ final class TagShelvesTests: XCTestCase {
 
   /// An older import of 20,000 bookmarks with folder and profile tags (60,000 links), moved onto Shelves
   /// that are empty, and onto Shelves a re-import already filled with the same tree; at launch it goes in slices, and no
-  /// slice holds the main actor long.
+  /// slice holds the main actor long: its CPU time, so a busy Mac doesn't fail it, and the clock, far looser, for a slice
+  /// that waits.
   func testTwentyThousandTaggedBookmarks() async {
     let chrome = tag("chrome", "orange", 0)
     let profiles = [tag("Personal", "blue", 1), tag("Work profile", "green", 2)]
@@ -315,11 +316,17 @@ final class TagShelvesTests: XCTestCase {
     let added = await reimported.shelveTagsInSlices(source, now: t0)
     let onFilled = Date().timeIntervalSince(again)
     XCTAssertEqual(added.ids.count - 2, 20_000, "only the profile shelves get pages: the folders' are there")
+    func ms(_ t: (cpu: TimeInterval, clock: TimeInterval)) -> String { "\(Int(t.cpu * 1000)) ms CPU (\(Int(t.clock * 1000)) ms)" }
     print("TagShelvesTests 20k: 60,000 links; onto empty Shelves \(Int(onEmpty * 1000)) ms in all, longest slice "
-          + "\(Int(moved.longestSlice * 1000)) ms; onto a re-import \(Int(onFilled * 1000)) ms, longest slice \(Int(added.longestSlice * 1000)) ms")
-    // (184 ms measured at load 40 on a test Mac: room for a busier one.)
-    XCTAssertLessThan(moved.longestSlice, 1)
-    XCTAssertLessThan(added.longestSlice, 1)
+          + "\(ms(moved.longestSlice)); onto a re-import \(Int(onFilled * 1000)) ms, longest slice \(ms(added.longestSlice))")
+    // (120 to 225 ms of a slice's CPU on a test Mac: a slip that does many times the work still fails it.)
+    XCTAssertLessThan(moved.longestSlice.cpu, 1)
+    XCTAssertLessThan(added.longestSlice.cpu, 1)
+    // CPU time misses a slice that waits (a save or a lock on the main actor), so the clock backs it. 5 s is about four
+    // times the 1.2 s a slice took a test Mac with 8 busy processes per core, so load alone doesn't fail it; a slice
+    // that waits seconds, with the window stuck, still does.
+    XCTAssertLessThan(moved.longestSlice.clock, 5)
+    XCTAssertLessThan(added.longestSlice.clock, 5)
   }
 
   /// A page on Shelves with a kept title gets it back when it's visited, from its shelf row, so a Clear
