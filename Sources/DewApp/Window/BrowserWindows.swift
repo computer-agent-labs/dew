@@ -613,6 +613,17 @@ final class BrowserWindows {
     SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible, hidingOthers: hidingOthers) }
   }
 
+  /// `ids`, pages a pane of a window stopped showing in this turn, are hidden now if no window or mini-window shows them
+  /// (`TabRuntime.hideNow`): their views leave the window in this turn.
+  func hideLeavingPanes(_ ids: Set<UUID>) {
+    guard !ids.isEmpty, !services.requiresSignIn, services.onboarding == nil else { return }
+    SwitchCost.measure("engine.hideLeaving") {
+      var shown = Set(services.miniWindows.tabs.map(\.id))
+      for entry in entries { shown.formUnion(entry.app.windowVisibleTabs.map(\.id)) }
+      services.runtime.hideNow(ids.subtracting(shown))
+    }
+  }
+
   // MARK: Saved windows
 
   struct SavedWindow: Codable, Equatable {

@@ -770,6 +770,12 @@ final class AppState {
             && $0.liveState.miniWindowID == nil && !$0.liveState.inFullscreenWindow
             && ($0.workspace.map { self.library.workspaces.contains($0) } ?? true)
         } == true
+      // The pages this window's panes left go off screen now, before their views leave it in this turn (the new main
+      // page's attach below, or the cards' swap): the rest of the engine's sync may wait for the commit, but a page still
+      // shown to the engine as its view goes is emptied by the engine ahead of that commit (`TabRuntime.hideNow`). Not
+      // for a refresh that puts the engine after the commit (⌘T, Quick, a New Page's click): its hide waits so the
+      // card's frame goes out first, and that frame never showed the page left behind emptied.
+      if !(engineAfterCommit && Self.defersEngineUntilCommitted) { self.services.windows.hideLeavingPanes(left) }
       if primaryChanged, let primary, !self.requiresSignIn, self.onboarding == nil, self.presentationHold == nil {
         // Release firstResponder from outgoing pages before BrowserContainerView detaches their host views,
         // avoiding AppKit's whole-window nextValidKeyView search and preventing focus from landing on an NSTextView.

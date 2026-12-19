@@ -1572,15 +1572,7 @@ public final class TabRuntime {
     let now = Date()
     for (id, handle) in browsers {
       let visible = ids.contains(id)
-      // Hidden now: an agent's page in the hub goes back to its one size once out of its window.
-      if !visible, visibleTabIDs.contains(id) {
-        leftAt[id] = now
-        if let tab = findTab(id) {
-          syncDetachedSize(of: tab, handle)
-          // Off screen, a video's plain keys go back to Dew: shown again, it takes them only after a click.
-          if tab.liveState.videoKeysClicked { tab.liveState.videoKeysClicked = false }
-        }
-      }
+      if !visible, visibleTabIDs.contains(id) { noteLeft(id, handle, at: now) }
       if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
@@ -1594,6 +1586,35 @@ public final class TabRuntime {
     errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
     onVisibleTabsChanged?(tabs)
     if changed { schedulePageAfterClosing() }
+  }
+
+  /// A page on screen until now going off it: when it left, and what goes with leaving.
+  private func noteLeft(_ id: UUID, _ handle: any BrowserHandle, at now: Date) {
+    leftAt[id] = now
+    guard let tab = findTab(id) else { return }
+    // An agent's page in the hub goes back to its one size once out of its window.
+    syncDetachedSize(of: tab, handle)
+    // Off screen, a video's plain keys go back to Dew: shown again, it takes them only after a click.
+    if tab.liveState.videoKeysClicked { tab.liveState.videoKeysClicked = false }
+  }
+
+  /// `ids`' pages leave the screen now, before the full `setVisibleTabs` (a switch's turn, whose pages left behind
+  /// otherwise stay shown until the window's commit): a pane's page whose view leaves its window in this turn. Shown to
+  /// the engine as its view went, the engine dropped the page's picture on its own, ahead of the window's commit that
+  /// puts the next page in its place, and the page's area showed blank for a frame or more. Hidden here, its hiding is in
+  /// that same commit. The rest of the full call (the lists told, the page after closing) waits for it as before.
+  public func hideNow(_ ids: Set<UUID>) {
+    let now = Date()
+    var hid = false
+    for id in ids where visibleTabIDs.contains(id) {
+      guard let handle = browsers[id] else { continue }
+      noteLeft(id, handle, at: now)
+      handle.setVisible(false)
+      hiddenSince[id] = now
+      visibleTabIDs.remove(id)
+      hid = true
+    }
+    if hid { schedulePageAfterClosing() }
   }
 
   /// An agent's page in the Agents hub is one size while its view is in no window (`AgentHub.hiddenPageSize`): every time

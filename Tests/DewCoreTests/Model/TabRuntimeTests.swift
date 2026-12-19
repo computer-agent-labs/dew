@@ -1649,6 +1649,25 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertGreaterThan(mock(other).setVisibleCalls, otherCalls, "the full call sets every hidden page hidden, as before")
   }
 
+  /// The page a pane leaves in a switch's turn goes hidden in that turn (`hideNow`), ahead of the full call; switched
+  /// back to before the full call, the show-only call shows it again.
+  func testHideNowHidesThePageLeftInTheTurnAndAShowOnlyCallBringsItBack() {
+    let old = openTab("https://a.com"), new = openTab("https://b.com")
+    runtime.setVisibleTabs([old])
+    runtime.setVisibleTabs([new], hidingOthers: false)
+    runtime.hideNow([old.id])
+    XCTAssertFalse(mock(old).isVisible, "hidden in the turn")
+    XCTAssertEqual(runtime.visibleTabIDs, [new.id])
+    runtime.hideNow([old.id])
+    XCTAssertFalse(mock(old).isVisible, "a page already hidden stays so")
+    runtime.setVisibleTabs([old], hidingOthers: false)
+    XCTAssertTrue(mock(old).isVisible, "switched back before the full call: shown again")
+    XCTAssertEqual(runtime.visibleTabIDs, [old.id, new.id])
+    runtime.setVisibleTabs([old])
+    XCTAssertTrue(mock(old).isVisible)
+    XCTAssertFalse(mock(new).isVisible)
+  }
+
   func testAShowOnlyCallReloadsAPageThatCrashedWhileHiddenAsItsShown() {
     let shown = openTab("https://a.com"), hidden = openTab("https://b.com")
     mock(hidden).load(URL(string: "https://b.com/two")!)

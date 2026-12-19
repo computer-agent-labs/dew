@@ -944,13 +944,44 @@ extension UISuites {
       try await ctx.waitUntil("the red page shown again", timeout: 5) { app.displayedPrimaryTab === red }
       await ctx.sleep(0.5)
 
-      // A click's or a key's switch back to a New Page (never held), as it lands and once it has.
+      // A click's or a key's switch back to a New Page (never held). Watched from just before it: until the New Page shows,
+      // no frame has the card blank (all white, the red page's picture gone before the New Page is on screen), which the
+      // engine did when the page was still shown to it as its view left the window. Once the switch has committed and the
+      // window no longer shows the red page, the card is the New Page's, rounded, in its color, and stays so.
+      let grid = (0..<5).flatMap { i in (0..<5).map { j in
+        NSPoint(x: card.bounds.width * (0.1 + 0.2 * CGFloat(i)), y: card.bounds.height * (0.1 + 0.2 * CGFloat(j))) } }
+      let stream: E2EWindowStream? = E2EWindowStream.isAvailable ? try? await E2EWindowStream.start(w, maxFrames: 300) : nil
+      if let stream { _ = await ctx.poll(timeout: 1) { stream.frameCount > 0 } }
+      let switchedAt = ProcessInfo.processInfo.systemUptime
       app.actions.goToWorkspace(spaces[1])
-      for (when, wait) in [("as it lands", 0.05), ("landed", 0.6)] {
-        await ctx.sleep(wait)
+      try await ctx.waitUntil("the switch commits the New Page", timeout: 3) {
+        app.displayedPrimaryTab == nil && card.showsNewPageBackdrop
+      }
+      _ = await ctx.poll(timeout: 1) { (try? look()).map { !zip($0.corners, onRed.corners).allSatisfy(near) } ?? false }
+      for when in ["as it lands", "landed"] {
+        if when == "landed" { await ctx.sleep(0.6) }
         let now = try look()
         ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
                    "a direct switch to a New Page, \(when): rounded, in its color (\(now.corners), \(now.middle))")
+      }
+      if let stream {
+        var blank: [String] = [], watched = 0, sawNewPage = false
+        for frame in await stream.stop() where frame.contentScale == 1 && frame.time >= switchedAt {
+          watched += 1
+          if let mid = E2ECapture.pixel(in: card, at: middle, image: frame.image), near(mid, before.middle) {
+            sawNewPage = true
+            break
+          }
+          let cells = grid.compactMap { E2ECapture.pixel(in: card, at: $0, image: frame.image) }
+          if cells.count == grid.count, cells.allSatisfy({ $0.r >= 248 && $0.g >= 248 && $0.b >= 248 }) {
+            blank.append(String(format: "+%.0f ms", (frame.time - switchedAt) * 1000))
+          }
+        }
+        // Frames after the switch, up to one with the New Page: a stream that gave none would rule nothing out.
+        ctx.expect(sawNewPage, "a direct switch to a New Page: its frames watched until it showed (\(watched) frames)")
+        ctx.expect(blank.isEmpty, "a direct switch to a New Page: no blank frame before it shows (\(blank))")
+      } else {
+        ctx.log("no window stream (no Screen Recording): the switch's frames weren't checked")
       }
       try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], other: spaces[0], web: red)
     }
