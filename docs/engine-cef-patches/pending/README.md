@@ -20,45 +20,14 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Waiting now:
+Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
 
-- `0098-pip-window-is-a-panel.patch`: the floating video window is a non-activating panel (`DewNativeWidgetMacNSPanel`,
-  a second compile of `NativeWidgetMacNSWindow`'s implementation on `NSPanel`; `DewNativeWidgetMacFramelessNSPanel`;
-  window class `kDewFramelessPanel`), as the system's own floating video is: a click, a drag or a key on it leaves the
-  app in front where it is. Casts to `NativeWidgetMacNSWindow` go through
-  `remote_cocoa::DewAsNativeWidgetMacNSWindow()`, which takes either. Its two new files are `dew_…`
-  (`dew_native_widget_mac_nspanel.mm` and `dew_native_widget_mac_nswindow_interface.inc`, which both classes'
-  `@interface` include), and so are its macros (`DEW_NWM_CLASS`). No export: the app finds the panel class by name and
-  falls back to the window it has always had; Chromium's windows by name are `NativeWidgetMac…` or
-  `DewNativeWidgetMac…`.
-- `0100-pip-controls-stay-under-pointer.patch`: the floating video window's controls stay up under the pointer when the
-  title's first 5 seconds end. Upstream hides them then (`OnInitialTitleTimerFired`) until a press on that window has
-  counted as interaction, so on a page's first float a pointer resting on back to tab, close or minimize across that
-  moment pressed the window's caption and dragged the float instead. One line in `video_overlay_window_views.cc`, no
-  export: on the release engine the old behaviour stays.
-
-- `0102-extension-processes-for-embedder.patch`: Task Manager names every extension process, and loads a stopped copy
-  again, from the engine itself, with no chrome://extensions page in any profile. `dew_extension_processes_v1(context,
-  done)` walks the live renderers (`RenderProcessHost::AllHostsIterator()`) and asks the extension `ProcessMap` of each
-  one's own BrowserContext which extension it runs (`GetExtensionIdForProcess`), as Chrome's own task manager does: one
-  JSON item a process with its id (`--renderer-client-id`), pid, profile folder (the original profile's for an
-  off-the-record process), off-the-record flag, extension id, name and whether it's a component extension (built into
-  the engine, which `developerPrivate.getExtensionsInfo` never lists). Hosted apps are left out.
-  `dew_extension_reload_stopped_v1(profile_path, id)` reloads an extension the profile's `ExtensionRegistry` has
-  terminated, with `ExtensionRegistrar::ReloadExtensionWithQuietFailure` (developerPrivate's `reload` with
-  `failQuietly`). Two new files under `cef/libcef/browser/chrome/extensions/` and their `cef/BUILD.gn` lines, after
-  0086's; no Chromium file is edited. On an engine without it, Task Manager lists extension processes unnamed and
-  can't load a stopped one again.
-- `0103-https-first-asks-embedder.patch`: HTTPS-First asks the embedder instead of showing Chrome's own "Continue to
-  site / Go back" dialog, which is a window of Chrome's for the page, never the embedder's. Where the navigation
-  throttle turns an http address away (the https try failed, or Back to an address that did), it calls the hook set
-  with `dew_set_https_first_hook_v1` (browser id, http URL, fallback reason) before its `ERR_BLOCKED_BY_CLIENT`, and
-  the tab helper shows no dialog while a hook is set. `dew_https_first_proceed_v1` is the dialog's Continue (the host
-  on the page's allowlist, its flags cleared, a reload); `dew_https_first_allow_v1` and `dew_https_first_allowed_v1`
-  read and write the same per-profile list by profile path, for the embedder's other pages. Without the exports the
-  app turns `HttpsFirstDialogUi` off, so the block is its plain error card.
-
-`0026-COVERAGE.md` stays here, which code links to.
+On 2026-12-18: 0098 (the floating video window is a non-activating panel, `DewNativeWidgetMacNSPanel`), 0100 (the
+floating video window's controls stay up under the pointer), 0102 (Task Manager names extension processes and loads a
+stopped one again, `dew_extension_processes_v1`, `dew_extension_reload_stopped_v1`) and 0103 (HTTPS-First asks the
+embedder, `dew_set_https_first_hook_v1`) moved to the top level, with the official 158 engine that holds them
+(`4C4C4481-5555-3144-A112-AB6E59A90602`, and `4C4C44D6-5555-3144-A1DE-F924E32492D9` for Intel); their stories are in
+`../README.md`.
 
 On 2026-12-14: 0089 (an extension can't move a Dew page's tab out of its window or put a tab into it: `tabs.move`,
 `windows.create({tabId})`, `tabs.group`, `tabGroups.move`) moved to the top level, with the official 158 engine that

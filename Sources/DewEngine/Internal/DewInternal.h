@@ -318,7 +318,7 @@ bool ChromeMadeBrowsersAfterGlobalReleaseSupported();
 // FedCmModalDialogView::ShowPopupWindow's OpenURLFromTab). FedCM on: the patch and no DEW_ENGINE_NO_FEDCM.
 bool FedCmInEmbedderSupported();
 bool FedCmEnabled();
-// Chromium patch 0103 (docs/engine-cef-patches/pending/0103-https-first-asks-embedder.patch): HTTPS-First tells Dew
+// Chromium patch 0103 (docs/engine-cef-patches/0103-https-first-asks-embedder.patch): HTTPS-First tells Dew
 // when it turns a site's http address away (the site has no secure connection) and shows none of Chrome's own warnings
 // while Dew has its hook; Dew shows its warning, whose Continue to site is Chrome's own. Without the patch, Chrome's
 // dialog is off (HttpsFirstDialogUi) and the block is Dew's usual error card.
