@@ -1,0 +1,179 @@
+diff --git a/cef/libcef/browser/browser_host_base.cc b/cef/libcef/browser/browser_host_base.cc
+--- a/cef/libcef/browser/browser_host_base.cc
++++ b/cef/libcef/browser/browser_host_base.cc
+@@ -1974,6 +1974,67 @@ dew_security_warning_command_v1(int browser_id, const char* url, int command) {
+                                                           command);
+ }
+ 
++// Dew (patch 0105): the safety tip asks the app. While the app has a hook, a
++// page Chrome would show its safety tip bubble for calls it instead, and no
++// bubble shows (the declarations are in
++// chrome/browser/lookalikes/safety_tip_web_contents_observer.h). The app looks
++// these up with dlsym (UI thread only).
++// Defined in chrome/browser/lookalikes/safety_tip_web_contents_observer.cc.
++using DewSafetyTipHook = void (*)(content::WebContents* contents,
++                                  const GURL& url,
++                                  const GURL& suggested_url);
++void DewSetSafetyTipHook(DewSafetyTipHook hook);
++bool DewSafetyTipCommand(content::WebContents* contents,
++                         const GURL& url,
++                         int command);
++
++using DewSafetyTipAppHook = void (*)(int browser_id,
++                                     const char* url,
++                                     const char* suggested_url);
++
++namespace {
++
++DewSafetyTipAppHook g_dew_safety_tip_app_hook = nullptr;
++
++void DewSafetyTipForApp(content::WebContents* contents,
++                        const GURL& url,
++                        const GURL& suggested_url) {
++  auto browser = CefBrowserHostBase::GetBrowserForContents(contents);
++  if (g_dew_safety_tip_app_hook && browser) {
++    g_dew_safety_tip_app_hook(
++        browser->GetIdentifier(), url.spec().c_str(),
++        suggested_url.is_valid() ? suggested_url.spec().c_str() : "");
++  }
++}
++
++}  // namespace
++
++// |hook| runs, on the UI thread, when Chrome would show its safety tip bubble
++// for the page |browser_id| (a site that looks a little like another), with
++// the page's committed |url| and the site Chrome suggests instead. It runs
++// again each time the page becomes visible, until the tip is dismissed. While
++// it's set, Chrome shows no bubble. Null takes it away.
++extern "C" __attribute__((visibility("default"))) void
++dew_set_safety_tip_hook_v1(DewSafetyTipAppHook hook) {
++  if (!CEF_CURRENTLY_ON_UIT()) {
++    return;
++  }
++  g_dew_safety_tip_app_hook = hook;
++  DewSetSafetyTipHook(hook ? &DewSafetyTipForApp : nullptr);
++}
++
++// The bubble's actions for the tip the page |browser_id| has at |url| (the
++// hook's |url|): |command| 0 opens the suggested site in the page's place, 1
++// dismisses the tip (the site is let through until its profile goes, the
++// lookalike warning's own list). False for an unknown browser or a page that
++// no longer has that tip.
++extern "C" __attribute__((visibility("default"))) bool
++dew_safety_tip_command_v1(int browser_id, const char* url, int command) {
++  content::WebContents* contents =
++      browser_id > 0 ? DewPageContents(browser_id) : nullptr;
++  return contents && url && DewSafetyTipCommand(contents, GURL(url), command);
++}
++
+ // Dew (patch 0087): a page asked about leaving before Dew closes it, moves it to
+ // other cookies or ends it otherwise. Dew closes pages with
+ // CloseBrowser(force_close=true), which skips beforeunload, and
+diff --git a/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc b/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc
+--- a/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc
++++ b/chrome/browser/lookalikes/safety_tip_web_contents_observer.cc
+@@ -15,6 +15,7 @@
+ #include "chrome/browser/lookalikes/lookalike_url_service.h"
+ #include "chrome/browser/lookalikes/lookalike_url_service_factory.h"
+ #include "chrome/browser/lookalikes/safety_tip_ui.h"
++#include "chrome/browser/lookalikes/safety_tip_ui_helper.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "components/lookalikes/core/lookalike_url_util.h"
+ #include "components/security_interstitials/content/security_interstitial_tab_helper.h"
+@@ -90,6 +91,9 @@ void OnSafetyTipClosed(SafetyTipCheckResult result,
+   }
+ }
+ 
++// Dew (patch 0105): the embedder's hook (safety_tip_web_contents_observer.h).
++DewSafetyTipHook g_dew_safety_tip_hook = nullptr;
++
+ }  // namespace
+ 
+ SafetyTipWebContentsObserver::~SafetyTipWebContentsObserver() = default;
+@@ -234,6 +238,19 @@ void SafetyTipWebContentsObserver::HandleSafetyTipCheckResult(
+     return;
+   }
+ 
++  // Dew (patch 0105): the embedder shows its own hint instead of the bubble,
++  // for the site the page is on now: a check that waited for the engaged sites
++  // can answer after the page moved on to another one.
++  if (g_dew_safety_tip_hook) {
++    if (result.url.GetHost() ==
++        web_contents()->GetLastCommittedURL().GetHost()) {
++      g_dew_safety_tip_hook(web_contents(), result.url, result.suggested_url);
++    }
++    FinalizeSafetyTipCheckWhenTipNotShown(record_ukm_if_tip_not_shown, result,
++                                          navigation_source_id);
++    return;
++  }
++
+   // Dew (patch 0104): no safety tip bubble while the embedder shows the
+   // security warnings (security_interstitial_tab_helper.h).
+   if (security_interstitials::DewSecurityWarningsHooked()) {
+@@ -291,3 +308,36 @@ void SafetyTipWebContentsObserver::FinalizeSafetyTipCheckWhenTipNotShown(
+ }
+ 
+ WEB_CONTENTS_USER_DATA_KEY_IMPL(SafetyTipWebContentsObserver);
++
++// Dew (patch 0105): the safety tip asks the embedder
++// (safety_tip_web_contents_observer.h).
++void DewSetSafetyTipHook(DewSafetyTipHook hook) {
++  g_dew_safety_tip_hook = hook;
++}
++
++bool DewSafetyTipCommand(content::WebContents* contents,
++                         const GURL& url,
++                         int command) {
++  if (!contents || !url.is_valid() || (command != 0 && command != 1) ||
++      contents->GetLastCommittedURL() != url) {
++    return false;
++  }
++  auto* observer = SafetyTipWebContentsObserver::FromWebContents(contents);
++  if (!observer) {
++    return false;
++  }
++  const security_state::SafetyTipInfo info =
++      observer->GetSafetyTipInfoForVisibleNavigation();
++  if (info.status != security_state::SafetyTipStatus::kLookalike ||
++      info.safe_url.is_empty()) {
++    return false;
++  }
++  if (command == 0) {
++    LeaveSiteFromSafetyTip(contents, info.safe_url);
++  } else {
++    LookalikeUrlServiceFactory::GetForProfile(
++        Profile::FromBrowserContext(contents->GetBrowserContext()))
++        ->SetUserIgnore(url);
++  }
++  return true;
++}
+diff --git a/chrome/browser/lookalikes/safety_tip_web_contents_observer.h b/chrome/browser/lookalikes/safety_tip_web_contents_observer.h
+--- a/chrome/browser/lookalikes/safety_tip_web_contents_observer.h
++++ b/chrome/browser/lookalikes/safety_tip_web_contents_observer.h
+@@ -123,4 +123,26 @@ class SafetyTipWebContentsObserver
+   WEB_CONTENTS_USER_DATA_KEY_DECL();
+ };
+ 
++// Dew (patch 0105): the safety tip asks the embedder. While a hook is set, a
++// page Chrome would show its safety tip bubble for (a site that looks a little
++// like another: two letters swapped, one letter off a site the person uses, a
++// site's name at the end of another's) calls it instead, on the UI thread, with
++// the page's committed URL and the site Chrome suggests, and no bubble shows.
++// Like the bubble, it comes again each time the page becomes visible until the
++// tip is dismissed. A check that answers after the page moved on to another
++// site doesn't call it. The embedder's exports are in
++// cef/libcef/browser/browser_host_base.cc.
++using DewSafetyTipHook = void (*)(content::WebContents* contents,
++                                  const GURL& url,
++                                  const GURL& suggested_url);
++void DewSetSafetyTipHook(DewSafetyTipHook hook);
++// The bubble's own actions for the tip the main frame of |contents| has at
++// |url|: |command| 0 leaves for the suggested site in the page's place (the
++// bubble's button), 1 dismisses it (its close: the site is let through until
++// the profile goes, the same list as the lookalike interstitial's proceed).
++// False, doing nothing, when the page is no longer at |url| with that tip.
++bool DewSafetyTipCommand(content::WebContents* contents,
++                         const GURL& url,
++                         int command);
++
+ #endif  // CHROME_BROWSER_LOOKALIKES_SAFETY_TIP_WEB_CONTENTS_OBSERVER_H_

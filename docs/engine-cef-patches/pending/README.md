@@ -20,7 +20,16 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+- `0105-safety-tip-asks-embedder.patch` (on top of 0104, which is in the release engine now): Chrome's safety tip, the
+  bubble it shows for a site that looks a little like another (two letters swapped, one letter off a site the person
+  uses, a site's name at the end of another's), asks the embedder. Where `SafetyTipWebContentsObserver` would show the
+  bubble, it calls the hook set with `dew_set_safety_tip_hook_v1` (browser id, the page's committed URL, the site Chrome
+  suggests) and shows none; like the bubble, it comes again each time the page becomes visible until the tip is
+  dismissed. A check that answers after the page moved on to another site calls nothing.
+  `dew_safety_tip_command_v1(browser id, url, command)` runs the bubble's own actions while the page still has that tip:
+  0 opens the suggested site in the page's place, 1 dismisses it (the site is let through until the browser quits, the
+  same per-profile list as the lookalike warning's Continue to site). One file in Chromium plus CEF's exports. Without
+  the exports the app shows nothing for such a site, and 0104 keeps the bubble off.
 
 On 2026-12-20: 0077 (one extension, Chromium's, for pages in another engine: `dew_extension_bridge_*_v1`,
 `dew_extension_storage_v1`, `dew_extension_state_v1`), 0101 (0077's stand-ins share one renderer process,
