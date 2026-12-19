@@ -39,7 +39,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       // First: "on before the first WebKit page" is before any of the suite's WebKit pages.
-      s.test("Chromium page loads: off, on before the first WebKit page, on with a live WebKit page (paired, no p95 regression)", timeout: 1500,
+      s.test("Chromium page loads: off, on before the first WebKit page, on with a live WebKit page, each held to an A/A arm laid out as it is", timeout: 1500,
              requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: false)
         // The alt origin isn't listed: these loads stay in Chromium whatever the switch says.
@@ -54,32 +54,41 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         @MainActor func loadOnce() async throws -> Double {
           n += 1
           let url = f.url("/nav/b.html", ["n": "p\(n)"], alt: true)
+          // 20 ms after the last load ended and the switch was set: a load started at once also took on the previous
+          // page's tail and the switch's change (the on arms 2-5 ms over the off ones with nothing between), not its own
+          // time.
+          await ctx.sleep(0.02)
           let t0 = Date()
           b.load(url)
-          try await ctx.waitUntil("load \(n)", timeout: 15) { !b.state.isLoading && b.state.url == url && b.state.mainContentLoadedAt != nil }
+          // Looked at every 2 ms: at the usual 20 ms a load's time is rounded up to the next look, coarser than the
+          // slowdowns the rule below is there to catch.
+          try await ctx.waitUntil("load \(n)", timeout: 15, poll: 0.002) {
+            !b.state.isLoading && b.state.url == url && b.state.mainContentLoadedAt != nil
+          }
           return Date().timeIntervalSince(t0) * 1000
         }
         @MainActor func q(_ a: [Double], _ p: Double) -> Double { let s = a.sorted(); return s[min(s.count - 1, Int(Double(s.count) * p))] }
-        let rounds = 120
-        var arms: [String: [Double]] = ["off": [], "on-cold": [], "off-aa": [], "off-2": [], "on-live": []]
-        var deltas: [String: [Double]] = ["on-cold": [], "off-aa": [], "on-live": []]
+        @MainActor func median(_ a: [Double]) -> Double { q(a, 0.5) }
+        let rounds = 240
+        var arms: [String: [Double]] = ["off": [], "on-cold": [], "off-aa": [], "off-2": [], "on-live": [], "off-2b": []]
         // 1. Off, on before the first WebKit page (Chromium's documents with the EME watch), and off again: an A/A arm in
-        // the same position, to show the rule's noise. The three take turns; the order rotates.
+        // the same position, which gives the rule below this run's own noise. The three take turns; the order rotates.
         let orders = [["off", "on-cold", "off-aa"], ["on-cold", "off-aa", "off"], ["off-aa", "off", "on-cold"]]
         for i in 0..<rounds {
           for arm in orders[i % orders.count] {
             Self.setSwitch(app, arm == "on-cold")
             arms[arm]!.append(try await loadOnce())
           }
-          deltas["on-cold"]!.append(arms["on-cold"]!.last! - arms["off"]!.last!)
-          deltas["off-aa"]!.append(arms["off-aa"]!.last! - arms["off"]!.last!)
         }
         ctx.expect(app.runtime.engine.routing?.webKit == nil, "no WebKit engine made by Chromium pages' loads, the switch off or on")
         // 2. Off with no WebKit page against on with a live WebKit page (a listed page loaded in the workspace's other
-        // tab), in blocks of 20 loads in ABBA order: a block starts 2 s after its WebKit page was made or closed, so it
-        // measures a live page, not one starting.
+        // tab), and off again (this layout's A/A arm), in short blocks of 20 loads taking turns, the order rotating, six
+        // blocks each: a block starts 2 s after its WebKit page was made or closed, so it measures a live page, not one
+        // starting; the three arms' j-th blocks come together, so the host's drift over the run falls on all three, and
+        // what is left of it between blocks is in the A/A arm too.
         let block = 20
-        for arm in ["off-2", "on-live", "on-live", "off-2", "off-2", "on-live"] {
+        let blockOrders = [["off-2", "on-live", "off-2b"], ["on-live", "off-2b", "off-2"], ["off-2b", "off-2", "on-live"]]
+        for arm in Array(repeating: blockOrders.joined(), count: 2).joined() {
           if arm == "on-live" {
             Self.setSwitch(app, true)
             let live = try ctx.unwrap(app.runtime.ensureBrowser(for: liveTab), "live WebKit page")
@@ -93,25 +102,52 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           await ctx.sleep(2)
           for _ in 0..<block { arms[arm]!.append(try await loadOnce()) }
         }
-        let offBlocks = arms["off-2"]!, liveBlocks = arms["on-live"]!
-        for k in 0..<min(offBlocks.count, liveBlocks.count) { deltas["on-live"]!.append(liveBlocks[k] - offBlocks[k]) }
         app.runtime.unload(liveTab)
-        for name in ["off", "on-cold", "off-aa", "off-2", "on-live"] {
+        if let data = try? JSONSerialization.data(withJSONObject: arms) { _ = ctx.attach(data, name: "loads.json") }
+        for name in ["off", "on-cold", "off-aa", "off-2", "on-live", "off-2b"] {
           let a = arms[name]!
           ctx.log("loads \(name): n \(a.count), p50 \(String(format: "%.1f", q(a, 0.5))) ms, p95 \(String(format: "%.1f", q(a, 0.95))) ms")
           ctx.metric("webkit_routing.load_\(name)_p50_ms", q(a, 0.5), unit: "ms")
           ctx.metric("webkit_routing.load_\(name)_p95_ms", q(a, 0.95), unit: "ms")
         }
-        // The rule: no p95 regression (the arm's p95 within 10% and 5 ms of its off arm's: fixture pages load in
-        // about 25 ms, and one slow load moves a p95 by more). The pairs' median difference is reported beside it, and the
-        // A/A arm against the same rule (reported only: what the rule gives when nothing differs).
-        for (name, off) in [("on-cold", "off"), ("off-aa", "off"), ("on-live", "off-2")] {
-          let p95 = q(arms[name]!, 0.95), off95 = q(arms[off]!, 0.95), median = q(deltas[name]!, 0.5)
-          let holds = p95 <= max(off95 * 1.10, off95 + 5)
-          ctx.metric("webkit_routing.load_\(name)_paired_median_delta_ms", median, unit: "ms")
-          ctx.log("\(name): p95 \(String(format: "%.1f", p95)) vs off \(String(format: "%.1f", off95)) ms (rule \(holds ? "holds" : "fails")); median paired delta \(String(format: "%.2f", median)) ms")
-          if name != "off-aa" {
-            ctx.expect(holds, "\(name): no p95 regression against its off arm", String(format: "%.1f vs %.1f ms", p95, off95))
+        // The rule: an arm regresses when either of two things is past what this run's own noise gives, in the arm's own
+        // layout (part 1's loads one by one in turn, part 2's in blocks), each at 99.5%:
+        // - its loads, paired with the off arm's (load i with load i: the same round, or the same turn of blocks), take
+        //   longer in the median than its layout's A/A arm's pairs do, by more than the bootstrap's spread of that median
+        //   and at least 2 ms (a slowdown of every load);
+        // - its p95 is over the off arm's by more than the bootstrap's spread of the difference of two p95s drawn from the
+        //   layout's off loads (a slowdown of some loads, which a median doesn't see).
+        // The bootstrap draws what the layout takes in one go: a load in part 1, a block of 20 in part 2, so the drift
+        // between blocks is in part 2's bars. A rule with a fixed margin (the p95 within 10% and 5 ms) failed its own A/A
+        // arm 2 runs in 10 on the test Macs: a p95 of 120 fixture loads moves by more than that from run to run. The A/A
+        // arms are held to the same rule, reported only: what the rule gives when nothing differs.
+        var rng = SplitMix64(seed: 0x5EED)
+        @MainActor func chunks(_ a: [Double], _ size: Int) -> [[Double]] { stride(from: 0, to: a.count, by: size).map { Array(a[$0..<min($0 + size, a.count)]) } }
+        @MainActor func drawn(_ chunks: [[Double]], _ n: Int) -> [Double] { (0..<n).flatMap { _ in chunks[Int(rng.next() % UInt64(chunks.count))] } }
+        // Each arm: its off arm, its layout's A/A arm, the loads its p95 bar draws from, and how many loads come in one go.
+        let rows: [(name: String, off: String, aa: String, pool: String, size: Int)] = [
+          ("on-cold", "off", "off-aa", "off-aa", 1), ("off-aa", "off", "off-aa", "on-cold", 1),
+          ("on-live", "off-2", "off-2b", "off-2b", block), ("off-2b", "off-2", "off-2b", "on-live", block),
+        ]
+        for row in rows {
+          let arm = arms[row.name]!, base = arms[row.off]!
+          let pairs = zip(arm, base).map { $0 - $1 }
+          let aaPairs = zip(arms[row.aa]!, base).map { $0 - $1 }
+          let aaChunks = chunks(aaPairs, row.size)
+          let aaMedian = median(aaPairs)
+          let medianSpread = q((0..<1000).map { _ in median(drawn(aaChunks, aaChunks.count)) - aaMedian }, 0.995)
+          let shift = median(pairs) - (row.name == row.aa ? 0 : aaMedian), medianBar = max(medianSpread, 2)
+          let pool = chunks(base, row.size) + chunks(arms[row.pool]!, row.size)
+          let p95Delta = q(arm, 0.95) - q(base, 0.95)
+          let n = arm.count / row.size, nBase = base.count / row.size
+          let p95Bar = q((0..<1000).map { _ in q(drawn(pool, n), 0.95) - q(drawn(pool, nBase), 0.95) }, 0.995)
+          let holds = shift <= medianBar && p95Delta <= p95Bar
+          let detail = String(format: "median paired delta %.1f ms past the A/A's (bar %.1f), p95 %.1f vs %.1f ms: %+.1f (bar %.1f)",
+                              shift, medianBar, q(arm, 0.95), q(base, 0.95), p95Delta, p95Bar)
+          ctx.metric("webkit_routing.load_\(row.name)_paired_median_delta_ms", median(pairs), unit: "ms")
+          ctx.log("\(row.name): \(detail) (rule \(holds ? "holds" : "fails"))")
+          if row.name != row.aa {
+            ctx.expect(holds, "\(row.name): no regression against its off arm past this run's own noise", detail)
           }
         }
       }
@@ -2845,4 +2881,17 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     ctx.expect((NSApp.delegate as? AppDelegate)?.agentPermissions?.hasOpenQuestion != true, "agents: nothing asked of the person")
   }
 
+}
+
+/// A seeded generator (SplitMix64): the page loads' bootstrap draws the same resamples every run.
+private struct SplitMix64: RandomNumberGenerator {
+  var state: UInt64
+  init(seed: UInt64) { state = seed }
+  mutating func next() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    return z ^ (z >> 31)
+  }
 }
