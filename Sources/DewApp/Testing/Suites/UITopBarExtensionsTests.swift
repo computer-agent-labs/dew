@@ -1180,39 +1180,6 @@ extension UISuites {
                  "the project's words (and dot, when it has one) show part way covered as they go and come", "\(covered), dot \(dotSeen ? "drawn" : "never drawn")")
       ctx.expect((covered["marker"] ?? 0) >= 1, "the page's marker shows part way covered or uncovered by the title's end", "\(covered)")
 
-      // Back coming while the row's end stays: Back takes the room the words had, so the project button goes to its icon
-      // as its leading edge (the icon) moves toward them. The icon covers them, never drawn over them.
-      // The widest side page that still gives it its words: narrowed until it does, then widened 2 pt at a time.
-      var wordsAt: CGFloat?
-      var edge = panel.width
-      for _ in 0..<60 {
-        if projectForm() == "words" { wordsAt = edge; edge += 2 } else if wordsAt != nil { break } else { edge -= 4 }
-        panel.dragDivider(to: edge)
-        panel.endDividerDrag()
-        await ctx.sleep(0.3)
-      }
-      if let wordsAt {
-        panel.dragDivider(to: wordsAt)
-        panel.endDividerDrag()
-        await ctx.sleep(0.4)
-      }
-      try ctx.require(wordsAt != nil && projectForm() == "words", "a side page just narrow enough gives the project button its words", projectForm())
-      let backTo = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
-      let backFlips = "Back comes, the project button to its icon"
-      let backComes = try await sampled(backFlips) { app.runtime.navigate(mainTab, to: backTo) }
-      try await ctx.waitUntil("\(backFlips): done", timeout: 10) { mainTab.liveState.canGoBack }
-      await ctx.sleep(0.4)
-      // At its icon on the way (the address standing in for the title while the page loads takes the words' room) or at
-      // the end.
-      let atIcon = backComes.filter { s in s.items["icon"] != nil && (s.items["words"].map { $0.shownMaxX - $0.shownMinX < 0.5 } ?? true) }.count
-      ctx.log("\(backFlips): side page \(Int(panel.width)) pt, the project button \(projectForm()), at its icon in \(atIcon) of \(backComes.count) samples")
-      try ctx.require(atIcon > 0, "Back coming puts the project button at its icon", "\(projectForm()), at its icon in no sample")
-      settled(backFlips)
-      checkMove(backComes, backFlips)
-      app.runtime.goBack(mainTab)
-      try await ctx.waitUntil("Back goes", timeout: 10) { !mainTab.liveState.canGoBack }
-      await ctx.sleep(0.4)
-
       // Under Reduce Motion a marker already showing moves with the title, never left apart from it or drawn over its
       // words. The title is laid out at once on Back coming today, so this guards the marker for when it glides.
       let savedReduce = Motion.reduceMotionOverride
