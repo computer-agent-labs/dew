@@ -879,13 +879,42 @@ public struct PageCapabilities: Sendable, Equatable {
   public var canReadPageContent: Bool
   /// DevTools protocol calls (`devToolsMethod`, `dew` page input and screenshots).
   public var hasDevTools: Bool
-  public init(canDiscard: Bool, canKeepPopupsInPage: Bool, canReadPageContent: Bool, hasDevTools: Bool) {
+  /// The browser's extensions run on the page, so an extension's pop-up (the ad blocker's pause for the site) acts on it.
+  public var runsExtensions: Bool
+  public init(canDiscard: Bool, canKeepPopupsInPage: Bool, canReadPageContent: Bool, hasDevTools: Bool, runsExtensions: Bool) {
     self.canDiscard = canDiscard; self.canKeepPopupsInPage = canKeepPopupsInPage; self.canReadPageContent = canReadPageContent
-    self.hasDevTools = hasDevTools
+    self.hasDevTools = hasDevTools; self.runsExtensions = runsExtensions
   }
   /// As far as the page goes: the engine's flags decide.
-  public static let engine = PageCapabilities(canDiscard: true, canKeepPopupsInPage: true, canReadPageContent: true, hasDevTools: true)
-  public static let none = PageCapabilities(canDiscard: false, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false)
+  public static let engine = PageCapabilities(canDiscard: true, canKeepPopupsInPage: true, canReadPageContent: true, hasDevTools: true,
+                                              runsExtensions: true)
+  public static let none = PageCapabilities(canDiscard: false, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false,
+                                            runsExtensions: false)
+}
+
+/// What a page's main-frame navigation takes from its site's settings in an engine that asks for them as it navigates
+/// (`BrowserHandleDelegate.browser(_:siteSettingsFor:)`, WebKit's pages): the site's row, else the default row's.
+public struct PageSiteSettings: Equatable, Sendable {
+  /// "User agent" as this engine sends it; nil: the engine's own.
+  public var userAgent: String?
+  /// "Auto-Play"; nil: the engine's default (media plays).
+  public var autoPlay: PagePreference.Permission?
+  public init(userAgent: String? = nil, autoPlay: PagePreference.Permission? = nil) {
+    self.userAgent = userAgent
+    self.autoPlay = autoPlay
+  }
+
+  /// "Auto-Play" as WebKit's per-page autoplay policy (`_WKWebsiteAutoplayPolicy`, Safari's per-site Auto-Play): Allow
+  /// 1, Silent only 2 (muted media only), Never 3; nil leaves WebKit's default. As on a Chromium page (patch 0073), a
+  /// click in the page lets its media play.
+  public var webKitAutoplayPolicy: Int? {
+    switch autoPlay {
+    case nil: return nil
+    case .always: return 1
+    case .denyWithSound, .ask: return 2
+    case .deny: return 3
+    }
+  }
 }
 
 // MARK: Browser handle
@@ -1264,6 +1293,9 @@ public struct ExtensionOpener: Equatable, Sendable {
 
   /// Every main-frame and sub-frame navigation before it starts (locked tabs, external schemes, per-site prefs).
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy
+  /// The site settings a main-frame navigation to `url` the engine is about to make takes (an engine that applies them
+  /// per navigation, WebKit's pages): asked once the navigation is allowed, redirect hops included. Default: none.
+  func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings
 
   func browserDidRequestClose(_ browser: any BrowserHandle)   // window.close() from the page
   func browserDidClose(_ browser: any BrowserHandle)

@@ -996,7 +996,7 @@ public final class TabRuntime {
     } else {
       tab.liveState.loadState = .loading(0)
       if pageEngine == .webkit {
-        // A WebKit page's user agent is Safari's shape, whatever "User agent" says; the sign-in carry-over first.
+        // The sign-in carry-over first; the navigation takes "User agent" as it starts (`siteSettings(_:for:)`).
         webKitRouting.willLoad(handle, in: tab, url: url)
       } else if let userAgent = customUA {
         // "User agent": the first request already carries the site's user agent.
@@ -3158,7 +3158,7 @@ public final class TabRuntime {
       applyUserAgent(to: browser, url: tab.url, isPrivate: privatePage)
     }
     // Pop-ups and Peeks aren't pages of their own: they follow their site's too.
-    for popup in popupHandles.values where popup.pageEngine != .webkit {
+    for popup in popupHandles.values {
       guard target == nil || PagePreference.normalizedHost(popup.state.url?.host()) == target else { continue }
       let privatePage = isPrivateBrowser(popup)
       if target != nil || canApplyDefaultZoom(to: popup, url: popup.state.url, isPrivate: privatePage) {
@@ -3169,11 +3169,31 @@ public final class TabRuntime {
   }
 
   /// `url`'s user agent for an open page or pop-up, applied and reloaded with when it isn't the one it has.
+  /// A WebKit page takes it at its next navigation (`siteSettings(_:for:)`): it's reloaded.
   private func applyUserAgent(to browser: any BrowserHandle, url: URL?, isPrivate: Bool) {
-    let wanted = userAgent(for: url, isPrivate: isPrivate)
+    let webKit = browser.pageEngine == .webkit
+    let wanted = webKit ? webKitUserAgent(for: url, isPrivate: isPrivate) : userAgent(for: url, isPrivate: isPrivate)
     guard wanted != userAgentState(of: browser).value else { return }
     setAppliedUserAgent(wanted, of: browser)
+    if webKit { return browser.reload(ignoringCache: false) }
     applyUserAgentOverride(wanted, to: browser) { [weak browser] in browser?.reload(ignoringCache: false) }
+  }
+
+  /// The site's "User agent" on a WebKit page (`SiteUserAgent.webKitValue`); nil: WebKit's own, Safari's shape.
+  private func webKitUserAgent(for url: URL?, isPrivate: Bool) -> UserAgentOverride? {
+    let title = library.pagePreference(for: url, isPrivate: isPrivate)?.userAgent ?? library.defaultPagePreference.userAgent
+    let major = SiteUserAgent.chromeMajorVersion(in: engineVersion) ?? SiteUserAgent.fallbackChromeMajorVersion
+    return SiteUserAgent.webKitValue(for: title, chromeMajorVersion: major).map { UserAgentOverride(userAgent: $0) }
+  }
+
+  /// What a WebKit page's main-frame navigation to `url` takes from its site's settings ("User agent", "Auto-Play"),
+  /// its site's row else the default row's, a private page's own rows first. The user agent is the page's from now on.
+  fileprivate func siteSettings(_ browser: any BrowserHandle, for url: URL) -> PageSiteSettings {
+    let isPrivate = isPrivateBrowser(browser)
+    let agent = webKitUserAgent(for: url, isPrivate: isPrivate)
+    setAppliedUserAgent(agent, of: browser)
+    let autoPlay = library.pagePreference(for: url, isPrivate: isPrivate)?.autoPlay ?? library.defaultPagePreference.autoPlay
+    return PageSiteSettings(userAgent: agent?.userAgent, autoPlay: autoPlay)
   }
 
   /// The DevTools override (`setUserAgentOverride`), then `then` once it applies; with an engine that decides pages'
@@ -5142,7 +5162,7 @@ public final class TabRuntime {
         return .handledByApp
       }
     }
-    // A WebKit page's user agent is Safari's shape: "User agent" doesn't change it.
+    // A WebKit page takes "User agent" in the navigation itself (`siteSettings(_:for:)`): nothing is held for it.
     // `seen`: the navigation as the page or the person sent it (a "User agent" replay carries the held one's flags).
     let (policy, seen): (NavigationPolicy, NavigationRequest) =
       browser.pageEngine == .webkit ? (.allow, request) : userAgentPolicy(browser, request)
@@ -5880,6 +5900,9 @@ public final class TabRuntime {
         runtime.onMainFrameNavigationStarting?(tab.id, request.url)
       }
       return policy
+    }
+    func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings {
+      runtime?.siteSettings(browser, for: url) ?? PageSiteSettings()
     }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }

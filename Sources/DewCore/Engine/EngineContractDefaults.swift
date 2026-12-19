@@ -11,6 +11,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {}
   func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool { false }
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
+  func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings { PageSiteSettings() }
   func browserDidRequestClose(_ browser: any BrowserHandle) {}
   func browserDidClose(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.dismissUnseen() }

@@ -909,6 +909,19 @@ final class SitePreferencesView: NSView {
     items.append(.section(label))
   }
 
+  /// "Ad blocker on this site": the blocker extension's pop-up, which pauses it for the site.
+  private func buildAdBlocker(_ title: String, id: String) {
+    let label = Label(labelWithString: "Ad blocker on this site")
+    label.font = Settings.titleFont
+    addSubview(label)
+    let (button, buttonLabel) = slimButton("\(title)", color: app.palette.accent, id: "sitePreferences.adBlocker") { [weak self, env] in
+      self?.dismiss?()
+      env.extensions?.toggleExtensionPopup(id)
+    }
+    button.setAccessibilityLabel("Ad blocker on this site")
+    items.append(.trailing(label, button, buttonLabel))
+  }
+
   private func row(_ text: String, control: NSView, width: CGFloat) {
     let label = Label(labelWithString: text)
     label.font = Settings.titleFont
@@ -933,17 +946,17 @@ final class SitePreferencesView: NSView {
     if let connection { buildConnection(connection) }
     section("Preferences")
     // The ad blocker is an extension (uBlock Origin Lite, Dew's): its popup turns it off for this site.
-    if tabID != nil, let provider = env.extensions as? any ExtensionDefaultsProviding,
+    if let tabID, let provider = env.extensions as? any ExtensionDefaultsProviding,
        let blocker = provider.adBlockerChoices.first(where: { $0.id == provider.currentAdBlocker && $0.isExtension }) {
-      let label = Label(labelWithString: "Ad blocker on this site")
-      label.font = Settings.titleFont
-      addSubview(label)
-      let (button, buttonLabel) = slimButton("\(blocker.title)", color: app.palette.accent, id: "sitePreferences.adBlocker") { [weak self, env] in
-        self?.dismiss?()
-        env.extensions?.toggleExtensionPopup(blocker.id)
+      if let page = app.runtime.browser(forTabID: tabID), page.pageEngine == .webkit, !page.capabilities.runsExtensions {
+        // Extensions don't run on this WebKit page: the blocker's pop-up would act on nothing here.
+        let value = textLabel("Not on WebKit pages", color: .textSecondary)
+        value.alignment = .right
+        ViewAnchors.tag(value, "sitePreferences.adBlocker.webKit")
+        row("Ad blocker on this site", control: value, width: 160)
+      } else {
+        buildAdBlocker(blocker.title, id: blocker.id)
       }
-      button.setAccessibilityLabel("Ad blocker on this site")
-      items.append(.trailing(label, button, buttonLabel))
     }
     let zooms = Array(5..<21).map { $0 * 10 }
     row("Zoom", control: popup(zooms.map { "\($0)%" }, selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5, label: "Zoom") { [editor] in

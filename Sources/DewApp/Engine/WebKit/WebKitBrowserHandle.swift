@@ -904,8 +904,23 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     let policy = await decidePolicy(for: navigationAction)
     if policy == .allow, navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
       tryHttpsFirst(url, method: navigationAction.request.httpMethod ?? "GET", preferences: preferences)
+      if let delegate { applySiteSettings(delegate.browser(self, siteSettingsFor: url), to: preferences) }
     }
     return (policy, preferences)
+  }
+
+  /// The site's "User agent" and "Auto-Play" for this navigation, as Safari applies its per-site settings: in the
+  /// navigation's own preferences (`_customUserAgent`, `_autoplayPolicy`; private, set only where this macOS's WebKit has
+  /// them). Without `_customUserAgent`, the page's own custom user agent instead, which its later loads send.
+  private func applySiteSettings(_ settings: PageSiteSettings, to preferences: WKWebpagePreferences) {
+    if preferences.responds(to: NSSelectorFromString("_setCustomUserAgent:")) {
+      if let agent = settings.userAgent { preferences.setValue(agent, forKey: "customUserAgent") }
+    } else {
+      webView.customUserAgent = settings.userAgent
+    }
+    if let policy = settings.webKitAutoplayPolicy, preferences.responds(to: NSSelectorFromString("_setAutoplayPolicy:")) {
+      preferences.setValue(policy, forKey: "autoplayPolicy")
+    }
   }
 
   /// HTTPS-First, as on a Chromium page (`HttpsFirst`): an http address is tried over https first, and a site whose https

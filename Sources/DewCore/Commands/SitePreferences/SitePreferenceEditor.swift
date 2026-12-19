@@ -223,6 +223,21 @@ public enum SiteUserAgent {
     }
   }
 
+  /// A preset's user agent on a WebKit page: nil (Dew, Safari) keeps WebKit's own, which is Safari's shape. Chrome and
+  /// Edge send what a Chromium page sends. Mobile is Safari on an iPhone, the phone browser WebKit is the engine of, so
+  /// sites send their pages for it (a Chromium page's Mobile is Chrome on Android).
+  public static func webKitValue(for title: String?, chromeMajorVersion: Int = fallbackChromeMajorVersion,
+                                 safariVersion: String = installedSafariVersion) -> String? {
+    switch title {
+    case "Edge", "Chrome": return value(for: title, chromeMajorVersion: chromeMajorVersion, safariVersion: safariVersion)
+    case "Mobile":
+      // Safari on an iPhone keeps "18_6" for the system's version in its user agent from iOS 26 on.
+      let version = safariVersion.split(separator: ".").prefix(2).joined(separator: ".")
+      return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version) Mobile/15E148 Safari/604.1"
+    default: return nil
+    }
+  }
+
   /// The Chromium version in the engine's `versionDescription` ("Chromium 158.0.8127.18 (CEF …)" → "158.0.8127.18").
   public static func chromiumFullVersion(in engineVersion: String) -> String? {
     guard let range = engineVersion.range(of: #"Chromium \d+\.\d+\.\d+\.\d+"#, options: .regularExpression) else { return nil }

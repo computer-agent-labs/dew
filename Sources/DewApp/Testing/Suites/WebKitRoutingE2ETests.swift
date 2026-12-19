@@ -195,6 +195,142 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(check.drew, "the first load's paint check saw two frames drawn, not its 1.5 s timeout", "\(check.ms) ms")
       }
 
+      // A site's "User agent" on a WebKit page (`TabRuntime.siteSettings(_:for:)`, the navigation's `_customUserAgent`):
+      // the page's request, navigator.userAgent, its fetch, its frame and its worker send the site's choice. Dew and
+      // Safari: WebKit's own (Safari's shape); Chrome and Edge: a Chromium page's strings; Mobile: Safari on an iPhone. A
+      // change in the site's row reloads the open page with it; with no row, the default row's.
+      s.test("site settings: a WebKit page sends its site's User agent from its first request, and a change reloads it with the new one",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+        let host = try ctx.unwrap(try ctx.fixture("/").host(), "fixture host")
+        let row = PagePreference(host: host)
+        sites.store.add(row)
+        let defaultAgent = app.library.defaultPagePreference.userAgent
+        ctx.onCleanup {
+          sites.store.remove(row)
+          app.library.defaultPagePreference.userAgent = defaultAgent
+          sites.store.didChange(nil)
+        }
+        let (_, b) = try await Self.open(ctx, app, d, w, "/ua-hints")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        @MainActor func sent(_ wanted: String?) async throws -> JSONValue {
+          let match = try wanted.map { "window.__ua.main.userAgent === " + String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? "true"
+          return try await ctx.waitForJS(b, "(window.__ua && window.__ua.main && \(match)) ? window.__ua : null", timeout: 20)
+        }
+        @MainActor func expectSent(_ ua: JSONValue, _ agent: String, _ what: String) {
+          ctx.expectEqual(ua["main"]["navigation"]["user-agent"].string, agent, "\(what): the page's request")
+          ctx.expectEqual(ua["main"]["userAgent"].string, agent, "\(what): navigator.userAgent")
+          ctx.expectEqual(ua["main"]["fetchHeaders"]["user-agent"].string, agent, "\(what): its fetch")
+          ctx.expectEqual(ua["frame"]["userAgent"].string, agent, "\(what): its frame")
+          ctx.expectEqual(ua["worker"]["userAgent"].string, agent, "\(what): its worker")
+          ctx.expect(ua["main"]["hasUserAgentData"] != .bool(true), "\(what): no client hints on WebKit")
+        }
+        let own = try ctx.unwrap(try await sent(nil)["main"]["userAgent"].string, "WebKit's own user agent")
+        ctx.log("WebKit's own: \(own)")
+        ctx.expect(own.contains("Version/") && !own.contains("Chrome/"), "Dew: WebKit's own, Safari's shape", own)
+        let major = SiteUserAgent.chromeMajorVersion(in: app.runtime.engine.versionDescription) ?? SiteUserAgent.fallbackChromeMajorVersion
+        for title in ["Chrome", "Mobile", "Edge", "Safari"] {
+          let agent = SiteUserAgent.webKitValue(for: title, chromeMajorVersion: major) ?? own
+          row.userAgent = title
+          sites.store.didChange(row)
+          let ua = try await sent(agent)
+          ctx.log("\(title): \(agent)")
+          expectSent(ua, agent, title)
+        }
+        ctx.expect(SiteUserAgent.webKitValue(for: "Mobile", chromeMajorVersion: major)?.contains("(iPhone;") == true, "Mobile: Safari on an iPhone")
+        row.userAgent = nil
+        app.library.defaultPagePreference.userAgent = "Edge"
+        sites.store.didChange(nil)
+        let edge = try ctx.unwrap(SiteUserAgent.webKitValue(for: "Edge", chromeMajorVersion: major), "Edge")
+        expectSent(try await sent(edge), edge, "the default row's Edge")
+      }
+
+      // A site's "Auto-Play" on a WebKit page (the navigation's `_autoplayPolicy`, as Safari's per-site Auto-Play), at its
+      // next load: Allow plays everything; Silent only plays the muted video, the one with sound and a `play()` without a
+      // click wait for a click; Never waits for a click, muted included. The fixture's cross-site and sandboxed frames are
+      // logged (WebKit's policy is the page's).
+      s.test("site settings: Auto-Play on a WebKit page: Allow plays all, Silent only plays muted video until a click, Never waits for a click",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let sites = try ctx.unwrap(app.commandSystem?.sitePreferences, "the site settings store")
+        let host = try ctx.unwrap(try ctx.fixture("/").host(), "fixture host")
+        let row = PagePreference(host: host)
+        sites.store.add(row)
+        ctx.onCleanup {
+          sites.store.remove(row)
+          sites.store.didChange(nil)
+        }
+        let (_, b) = try await Self.open(ctx, app, d, w, "/nav/a.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        @MainActor func load(_ permission: PagePreference.Permission) async throws {
+          row.autoPlay = permission
+          sites.store.didChange(row)
+          let label = "\(permission)"
+          b.load(try ctx.fixture("/media/autoplay.html", ["setting": label]))
+          try await ctx.waitForJS(b, "window.__ready === true && new URLSearchParams(location.search).get('setting') === '\(label)'", timeout: 15)
+        }
+        @MainActor func paused(_ id: String) async throws -> Bool {
+          try await ctx.js(b, "document.getElementById('\(id)').paused") == .bool(true)
+        }
+        @MainActor func frames() async throws -> String {
+          try await ctx.js(b, "JSON.stringify(window.__frames)").string ?? "-"
+        }
+        @MainActor func clickPlay() async throws {
+          _ = try await ctx.js(b, "document.getElementById('play').click(), true", userGesture: true)
+        }
+
+        try await load(.always)
+        try await ctx.waitForJS(b, "__playing('muted') && __playing('sound') && __playing('called') && window.__result.calledPlay === 'ok'", timeout: 10)
+        ctx.log("Allow, frames: \(try await frames())")
+
+        try await load(.denyWithSound)
+        try await ctx.waitForJS(b, "__playing('muted') && window.__result.calledPlay === 'NotAllowedError'", timeout: 10)
+        await ctx.sleep(1.5)
+        ctx.expect(try await paused("sound"), "Silent only: the video with sound waits")
+        ctx.expect(try await paused("called"), "Silent only: play() with sound and no click is refused")
+        ctx.log("Silent only, frames: \(try await frames())")
+        try await clickPlay()
+        try await ctx.waitForJS(b, "__playing('sound') && __playing('called')", timeout: 10)
+
+        try await load(.deny)
+        try await ctx.waitForJS(b, "window.__result.calledPlay === 'NotAllowedError'", timeout: 10)
+        await ctx.sleep(1.5)
+        ctx.expect(try await paused("muted"), "Never: the muted video waits too")
+        ctx.expect(try await paused("sound"), "Never: the video with sound waits")
+        ctx.log("Never, frames: \(try await frames())")
+        try await clickPlay()
+        try await ctx.waitForJS(b, "__playing('sound') && __playing('called')", timeout: 10)
+      }
+
+      // The site menu on a WebKit page: where extensions don't run on it, "Ad blocker on this site" says so instead of the
+      // blocker's button, whose pop-up would act on nothing there. Captured (the before shot comes from the same steps).
+      s.test("site settings: the site menu on a WebKit page says the ad blocker doesn't run there", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/nav/a.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        let commands = try ctx.unwrap(app.commandSystem, "commands")
+        let system = try ctx.unwrap(commands.env.extensions as? ExtensionsSystem, "the extensions")
+        let provider: any ExtensionDefaultsProviding = system
+        // The row shows for an ad blocker that's an extension: Dew's own, as once installed (only the choice is read).
+        let model = system.model
+        let chosen = model.settings.defaultAdBlocker
+        model.setDefaultAdBlocker(UBlockOriginLite.id)
+        ctx.onCleanup { model.setDefaultAdBlocker(chosen) }
+        let blocker = try ctx.unwrap(provider.adBlockerChoices.first { $0.id == provider.currentAdBlocker && $0.isExtension },
+                                     "the ad blocker's choice")
+        ctx.log("the ad blocker: \(blocker.title)")
+        NotificationCenter.default.post(name: TitlePill.showSiteSettings, object: tab.id)
+        try await ctx.waitUntil("the site settings", timeout: 5) { ConnectionSpec.popover(w) != nil }
+        let view = try ctx.unwrap(ConnectionSpec.popover(w), "the site settings")
+        let window = try ctx.unwrap(view.window, "its window")
+        await ctx.sleep(0.4)  // its appearance
+        E2EWindowHelpers.captureWithPopovers(ctx, w, "webkit-site-settings-ad-blocker")
+        ctx.expect(E2EViewFrames.tagged("sitePreferences.adBlocker.webKit", in: window) != nil, "the row says Not on WebKit pages")
+        ctx.expect(E2EViewFrames.tagged("sitePreferences.adBlocker", in: window) == nil, "no button for the blocker's pop-up")
+        view.dismiss?()
+      }
+
       // A message from a frame with an opaque origin (sandboxed, an empty protocol) made the app trap building the
       // frame's origin URL (`WebKitBrowserHandle.url(of:)`): here the media watcher's report of the frame's playing video.
       s.test("a WebKit page whose sandboxed frame plays a video: the frame's report arrives, and the app stays up", timeout: 60,

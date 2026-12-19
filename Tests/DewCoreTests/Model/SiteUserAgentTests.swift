@@ -45,6 +45,12 @@ final class SiteUserAgentTests: XCTestCase {
                    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Mobile Safari/537.36",
                    "Chrome's reduced Android user agent")
     XCTAssertEqual(SiteUserAgent.titles.compactMap { SiteUserAgent.value(for: $0) }.count, 4)
+    // A WebKit page: its own user agent for Dew and Safari, Chromium's strings for Chrome and Edge, Safari on an iPhone.
+    XCTAssertNil(SiteUserAgent.webKitValue(for: nil))
+    XCTAssertNil(SiteUserAgent.webKitValue(for: "Safari"), "WebKit's own is Safari's shape")
+    XCTAssertEqual(SiteUserAgent.webKitValue(for: "Edge", chromeMajorVersion: 154), SiteUserAgent.value(for: "Edge", chromeMajorVersion: 154))
+    XCTAssertEqual(SiteUserAgent.webKitValue(for: "Mobile", safariVersion: "26.2.1"),
+                   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1")
   }
 
   func testChromePresetsFollowTheEnginesChromiumVersion() {
@@ -346,6 +352,36 @@ final class SiteUserAgentTests: XCTestCase {
     XCTAssertEqual(page.loadedURLs.count, before + 1, "loaded again as its own navigation")
     XCTAssertEqual(page.state.url?.host(), "login.example.com")
     XCTAssertNil(page.userAgentOverrideValue, "still no DevTools override")
+  }
+
+  /// A WebKit page takes its site's "User agent" and "Auto-Play" in each main-frame navigation
+  /// (`browser(_:siteSettingsFor:)`), a private page's own row first: no DevTools override and no hold. A change of the
+  /// site's user agent reloads it once; the Auto-Play choice maps onto WebKit's per-page policy.
+  func testWebKitPagesTakeTheirSitesSettingsAsTheyNavigate() throws {
+    site("teams.microsoft.com", userAgent: "Mobile")
+    library.defaultPagePreference.autoPlay = .deny
+    let teams = URL(string: "https://teams.microsoft.com/v2")!
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: teams, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    runtime.switchEngine(tab, to: .webkit, url: teams)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    XCTAssertEqual(page.pageEngine, .webkit)
+    let delegate = try XCTUnwrap(page.delegate)
+    XCTAssertEqual(delegate.browser(page, siteSettingsFor: URL(string: "https://example.com/")!), PageSiteSettings(autoPlay: .deny),
+                   "the default row's: WebKit's own user agent, Never")
+    XCTAssertEqual(delegate.browser(page, siteSettingsFor: teams), PageSiteSettings(userAgent: SiteUserAgent.webKitValue(for: "Mobile"), autoPlay: .deny))
+    XCTAssertNil(page.userAgentOverrideValue, "no DevTools override on a WebKit page")
+
+    let reloads = page.reloadCount
+    library.pagePreference(for: teams)?.userAgent = "Chrome"
+    runtime.sitePreferenceDidChange(host: "teams.microsoft.com")
+    XCTAssertEqual(page.reloadCount, reloads + 1, "reloaded to take the new one")
+    runtime.sitePreferenceDidChange(host: "teams.microsoft.com")
+    XCTAssertEqual(page.reloadCount, reloads + 1, "the one it has: no reload")
+    XCTAssertNil(page.userAgentOverrideValue)
+
+    XCTAssertEqual([PagePreference.Permission?.none, .always, .denyWithSound, .deny].map { PageSiteSettings(autoPlay: $0).webKitAutoplayPolicy },
+                   [nil, 1, 2, 3], "WebKit's default, Allow, AllowWithoutSound, Deny")
   }
 
   func testChangingTheSiteUserAgentReloadsItsPages() throws {
