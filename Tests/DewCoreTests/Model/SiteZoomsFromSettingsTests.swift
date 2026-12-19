@@ -25,8 +25,8 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: prefs, history: nil)
   }
 
-  private func open(_ url: String) throws -> MockBrowserHandle {
-    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true))
+  private func open(_ url: String, in workspace: Workspace? = nil) throws -> MockBrowserHandle {
+    let tab = try XCTUnwrap(actions.createTab(in: workspace ?? ws, url: URL(string: url)!, switchToTab: true))
     runtime.ensureBrowser(for: tab)
     return try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
   }
@@ -96,6 +96,7 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     let first = try open("https://first.example/")
     let second = try open("https://second.example/")
     let level120 = Foundation.log(1.2) / Foundation.log(1.2)
+    runtime.setVisibleTabs(ws.tabs)
 
     library.defaultPagePreference.zoomFactor = 1.2
     runtime.sitePreferenceDidChange(host: nil)
@@ -104,17 +105,64 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     XCTAssertEqual(second.state.zoomLevel, level120, accuracy: 0.0001)
   }
 
-  func testSettingsZoomIsReappliedWhenABackgroundPageBecomesActive() throws {
+  func testSettingsZoomIsAppliedWhenABackgroundPageBecomesActive() throws {
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://background.example/")!, switchToTab: true))
     runtime.ensureBrowser(for: tab)
     let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([])
     library.defaultPagePreference.zoomFactor = 1.2
     runtime.sitePreferenceDidChange(host: nil)
 
-    // A hidden engine can report the old level until it is activated.
-    page.setZoomLevel(0)
-    runtime.ensureBrowser(for: tab)
+    XCTAssertEqual(page.state.zoomLevel, 0, accuracy: 0.0001, "hidden pages wait for visibility")
+    runtime.setVisibleTabs([tab])
 
     XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+  }
+
+  func testResetZoomIsAppliedWhenAHiddenPageBecomesActive() throws {
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://reset.example/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([])
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+    runtime.setVisibleTabs([tab])
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+
+    runtime.setVisibleTabs([])
+    library.defaultPagePreference.zoomFactor = nil
+    runtime.sitePreferenceDidChange(host: nil)
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001, "a hidden reset waits for visibility")
+    runtime.setVisibleTabs([tab])
+
+    XCTAssertEqual(page.state.zoomLevel, 0, accuracy: 0.0001)
+  }
+
+  func testManualZoomSurvivesAHiddenDefaultZoomChange() throws {
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://manual.example/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    page.setZoomLevel(level150)
+    runtime.personDidZoom(tab)
+    runtime.setVisibleTabs([])
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+    runtime.setVisibleTabs([tab])
+
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001)
+  }
+
+  func testPrivateBackgroundPageUsesTheDefaultZoomWithoutSavingAHostRecord() throws {
+    let privateWorkspace = actions.createWorkspace(title: "Private", icon: "p", isPrivate: true)
+    let tab = try XCTUnwrap(actions.createTab(in: privateWorkspace, url: URL(string: "https://private.example/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([])
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+    runtime.setVisibleTabs([tab])
+
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+    XCTAssertNil(runtime.siteZoomsFromSettings.level(for: "private.example", profile: page.profile))
   }
 }

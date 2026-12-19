@@ -252,6 +252,11 @@ public final class TabRuntime {
   var notificationClicks = SiteNotificationClicks.shared
 
   private var browsers: [UUID: any BrowserHandle] = [:]
+  /// Tabs whose settings zoom must be reconciled after they become visible. Hidden and discarded Chromium pages can
+  /// cache a requested level without applying it to the document that will actually draw.
+  private var pendingSiteZoomTabs: Set<UUID> = []
+  /// Pop-ups and Peeks whose settings zoom must wait for the committed document's URL and host zoom.
+  private var pendingSiteZoomBrowsers: Set<BrowserID> = []
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
   /// Demand-armed 1-entry spare hidden browser created while Lazy Search is open for a new non-private page and
   /// optionally preloaded with the top high-confidence HTTPS match (Option B). Discarded after dismissal if unused.
@@ -866,11 +871,6 @@ public final class TabRuntime {
     if let b = browsers[tab.id] {
       // Wanted loaded: a page freed in place loads its current entry again (with its history), shown or not.
       if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
-      // A hidden Chromium page can apply a settings zoom only after it becomes active. Reapply levels Dew owns when
-      // the page is requested again, while leaving a person's zoom alone because manual zoom drops this record.
-      if let url = tab.url, siteZoomsFromSettings.level(for: url.host(), profile: b.profile) != nil {
-        applySiteZoom(to: b, url: url, isPrivate: isPrivate(tab))
-      }
       return b
     }
     guard let url = tab.url, !tab.isNativePage else { return nil }
@@ -943,7 +943,6 @@ public final class TabRuntime {
       // empty-title history writes, and duplicate `onDocumentLoaded` callbacks.
       let committedURL = state.documentURL
       let hasCommittedDocument = CommandBarPreloadPolicy.isCommittedWebDocument(committedURL)
-      applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
       if hasCommittedDocument {
         // Replay start-of-document bookkeeping that `browserDidStartMainDocument` skipped while `tab(for:)` was nil.
         tab.liveState.documentGeneration &+= 1
@@ -956,6 +955,7 @@ public final class TabRuntime {
         if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }
         holdToolbar(of: tab)
         mainDocumentStarted(in: tab, url: committedURL)
+        pendingSiteZoomTabs.insert(tab.id)
         if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
         onDocumentLoadStarted?(tab.id, committedURL)
       }
@@ -972,7 +972,6 @@ public final class TabRuntime {
       }
     } else {
       tab.liveState.loadState = .loading(0)
-      applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
       if pageEngine == .webkit {
         // A WebKit page's user agent is Safari's shape, whatever "User agent" says; the sign-in carry-over first.
         webKitRouting.willLoad(handle, in: tab, url: url)
@@ -1311,6 +1310,7 @@ public final class TabRuntime {
   /// (`closeAfterCommit`): that close's teardown in the engine (Chromium's message pump) then comes after the frame that
   /// shows the next page, not before it.
   public func unload(_ tab: BrowserTab, afterCommit: Bool = false) {
+    pendingSiteZoomTabs.remove(tab.id)
     comebacks.unloaded(tab)
     retiringFocus.remove(tab.id)
     retiringFocusWindows[tab.id] = nil
@@ -1574,6 +1574,7 @@ public final class TabRuntime {
       if visible != visibleTabIDs.contains(id) || !visible { handle.setVisible(visible) }
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
+    for tab in tabs { applyPendingSiteZoomIfNeeded(to: tab) }
     let changed = ids != visibleTabIDs
     visibleTabIDs = ids
     for tab in tabs { extractFaviconAccentIfNeeded(for: tab) }
@@ -1604,6 +1605,7 @@ public final class TabRuntime {
       visibleTabIDs.insert(tab.id)
       added = true
     }
+    for tab in tabs { applyPendingSiteZoomIfNeeded(to: tab) }
     for tab in tabs { extractFaviconAccentIfNeeded(for: tab) }
     shownAfterLoadingAhead(tabs)
     if added { schedulePageAfterClosing() }
@@ -1666,6 +1668,7 @@ public final class TabRuntime {
   public func activate(_ tab: BrowserTab, notesAccess: Bool = true) {
     guard let handle = ensureBrowser(for: tab) else { return }
     handle.setVisible(true)
+    applyPendingSiteZoomIfNeeded(to: tab)
     shownAt[tab.id] = Date()
     if notesAccess { actions.noteAccessed(tab, settlesWalk: false) }
     guard lastActivatedHandle !== (handle as AnyObject) else { return }
@@ -1696,6 +1699,7 @@ public final class TabRuntime {
     if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
     // Blocked (an Agents thread whose sign-ins are gone): not in a browser that's still there either.
     if tab.workspace?.browsingBlocked(forPage: tab.id) == true { unload(tab); return }
+    pendingSiteZoomTabs.remove(tab.id)
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
@@ -1868,6 +1872,7 @@ public final class TabRuntime {
   public func closePopup(_ popup: any BrowserHandle) {
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
+    pendingSiteZoomBrowsers.remove(id)
     forgetPeek(id, browser: popup)
     peekPopups[id] = nil
     unparentedPopups.remove(id)
@@ -2932,21 +2937,55 @@ public final class TabRuntime {
   /// A level set here is recorded for the host (`siteZoomsFromSettings`, regular pages only: a private page's levels
   /// end with it), so a site whose setting went back to 100 % while none of its pages was open is put back to 100 % on
   /// its next visit, instead of opening at the level Chromium remembers Dew set. A person's own zoom is left alone.
-  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool, arriving: Bool = false) {
+  func applySiteZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool, force: Bool = false) {
     let own = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor
     let factor = own ?? library.defaultPagePreference.zoomFactor ?? 1
     let level = factor > 0 ? Foundation.log(factor) / Foundation.log(1.2) : 0
     // Private pages aren't kept (`SiteZoomsFromSettings`): their levels end with them.
     let host = isPrivate ? nil : url?.host()
-    if arriving {
-      // A level Dew set before is taken back once the page reports it (`takeBackSettingsZoom`): here the page's level
-      // is still the last site's, and a page not yet created takes its site's level when it first loads.
-      if own == nil, abs(level) <= 0.0001 { return }
+    if force || abs(browser.state.zoomLevel - level) > 0.0001 {
       browser.setZoomLevel(level)
       siteZoomsFromSettings.record(level, host: host, profile: browser.profile)
-    } else if abs(browser.state.zoomLevel - level) > 0.0001 {
-      browser.setZoomLevel(level)
-      siteZoomsFromSettings.record(level, host: host, profile: browser.profile)
+    }
+  }
+
+  /// Applies a settings zoom only after a hidden page is visible again. This also handles 100% resets, which have no
+  /// non-zero record to identify them after the setting is applied.
+  private func applyPendingSiteZoomIfNeeded(to tab: BrowserTab) {
+    guard pendingSiteZoomTabs.contains(tab.id), !tab.liveState.isDiscarded,
+          let browser = browsers[tab.id], let url = tab.url else { return }
+    pendingSiteZoomTabs.remove(tab.id)
+    applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), force: true)
+  }
+
+  /// A default-row edit may update a page that the person zoomed by hand. A recorded settings level proves Dew owns
+  /// that page. With no record, only an unzoomed page is safe to claim for the new default.
+  private func canApplyDefaultZoom(to browser: any BrowserHandle, url: URL?, isPrivate: Bool) -> Bool {
+    if isPrivate { return true }
+    if siteZoomsFromSettings.level(for: url?.host(), profile: browser.profile) != nil { return true }
+    return abs(browser.state.zoomLevel) <= 0.0001
+  }
+
+  /// Reconciles a queued page after the engine reports both its committed URL and the host's zoom. Applying earlier
+  /// can change the page being left because Chromium may still expose its old host during the commit callback.
+  private func reconcilePendingSiteZoom(to browser: any BrowserHandle, url: URL, isPrivate: Bool, observedZoom: Double,
+                                        allowObservedZoom: Bool) {
+    let browserID = registeredID(of: browser)
+    let tabID = tabIDByBrowser[browserID]
+    let pending = tabID.map { pendingSiteZoomTabs.contains($0) } ?? pendingSiteZoomBrowsers.contains(browserID)
+    guard pending else { return }
+    let own = library.pagePreference(for: url, isPrivate: isPrivate)?.zoomFactor
+    let defaultFactor = library.defaultPagePreference.zoomFactor ?? 1
+    let level = (own ?? defaultFactor) > 0 ? Foundation.log(own ?? defaultFactor) / Foundation.log(1.2) : 0
+    let recorded = isPrivate ? nil : siteZoomsFromSettings.level(for: url.host(), profile: browser.profile)
+    let shouldApply = own != nil
+      || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
+      || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
+    if shouldApply {
+      if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
+      applySiteZoom(to: browser, url: url, isPrivate: isPrivate, force: true)
+    } else if recorded == nil, abs(level) <= 0.0001 {
+      if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
     }
   }
 
@@ -2954,7 +2993,7 @@ public final class TabRuntime {
   /// whose setting has gone back to 100 % is put back to 100 %. Only that exact level: anything else on the page (a
   /// person's zoom, the last site's level before the new one is read) is left alone.
   private func takeBackSettingsZoom(_ tab: BrowserTab, state: BrowserState) {
-    guard !isPrivate(tab), let browser = browsers[tab.id], let host = state.url?.host() ?? tab.url?.host(),
+    guard !isPrivate(tab), let browser = browsers[tab.id], let host = state.documentURL?.host() ?? state.url?.host() ?? tab.url?.host(),
           let recorded = siteZoomsFromSettings.level(for: host, profile: browser.profile),
           abs(state.zoomLevel - recorded) <= 0.0001,
           library.pagePreference(for: tab.url, isPrivate: false)?.zoomFactor == nil,
@@ -2967,6 +3006,14 @@ public final class TabRuntime {
   /// host in that profile.
   public private(set) lazy var siteZoomsFromSettings = SiteZoomsFromSettings(defaults: preferences.store)
 
+  /// A person's zoom wins over a pending settings update for this tab.
+  public func personDidZoom(_ tab: BrowserTab) {
+    pendingSiteZoomTabs.remove(tab.id)
+    guard let browser = browsers[tab.id] else { return }
+    siteZoomsFromSettings.drop(host: browser.state.documentURL?.host() ?? browser.state.url?.host() ?? tab.url?.host(),
+                               profile: browser.profile)
+  }
+
   /// A site preference changed (nil host = the default row): re-apply zoom and "User agent" to the open pages it
   /// covers; a page whose user agent changes is reloaded with it. The content settings an edit on a private
   /// page wrote (`privateContentSettings`) go to every open private page's profile (`applyPrivateContentSettings`).
@@ -2978,13 +3025,24 @@ public final class TabRuntime {
     for (id, browser) in browsers {
       guard let tab = findTab(id) else { continue }
       guard target == nil || PagePreference.normalizedHost(tab.url?.host()) == target else { continue }
-      applySiteZoom(to: browser, url: tab.url, isPrivate: isPrivate(tab))
-      applyUserAgent(to: browser, url: tab.url, isPrivate: isPrivate(tab))
+      let privatePage = isPrivate(tab)
+      let mayApply = target != nil || canApplyDefaultZoom(to: browser, url: tab.url, isPrivate: privatePage)
+      if visibleTabIDs.contains(id), !tab.liveState.isDiscarded, mayApply {
+        pendingSiteZoomTabs.remove(id)
+        applySiteZoom(to: browser, url: tab.url, isPrivate: privatePage, force: true)
+      } else if mayApply {
+        pendingSiteZoomTabs.insert(id)
+      }
+      applyUserAgent(to: browser, url: tab.url, isPrivate: privatePage)
     }
     // Pop-ups and Peeks aren't pages of their own: they follow their site's too.
     for popup in popupHandles.values where popup.pageEngine != .webkit {
       guard target == nil || PagePreference.normalizedHost(popup.state.url?.host()) == target else { continue }
-      applyUserAgent(to: popup, url: popup.state.url, isPrivate: isPrivateBrowser(popup))
+      let privatePage = isPrivateBrowser(popup)
+      if target != nil || canApplyDefaultZoom(to: popup, url: popup.state.url, isPrivate: privatePage) {
+        applySiteZoom(to: popup, url: popup.state.url, isPrivate: privatePage, force: true)
+      }
+      applyUserAgent(to: popup, url: popup.state.url, isPrivate: privatePage)
     }
   }
 
@@ -3407,7 +3465,6 @@ public final class TabRuntime {
     handle.view.addSubview(cover)
     if wasVisible { handle.setVisible(true) }
     tab.liveState.loadState = .loading(0)
-    applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
     log.info("engine switch: \(old.pageEngine.rawValue, privacy: .public) → \(pageEngine.rawValue, privacy: .public)")
     let generation = tab.liveState.browserGeneration
     scheduleEngineSwitchCoverDeadline { [weak self, weak tab] in
@@ -3607,11 +3664,9 @@ public final class TabRuntime {
     let wasPlayingVideo = live.hasVideo && live.isPlayingAudio
     if changed.contains(.url), let url = state.url, !url.absoluteString.isEmpty, url.absoluteString != "about:blank" || tab.url == nil {
       if tab.url != url {
-        let hostChanged = PagePreference.normalizedHost(tab.url?.host()) != PagePreference.normalizedHost(url.host())
         tab.url = url
         urlChanged = true
         offerKeptName(to: tab, at: url)
-        if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), arriving: true) }
         if live.openingFromExternalLink {
           live.externalLinkRedirected = true
         } else if let clicked = live.miniWindowClickedURL, live.miniWindowID != nil {
@@ -3622,6 +3677,10 @@ public final class TabRuntime {
             self.host?.miniWindowPageDidNavigate(tab, clicked: clicked)
           }
         }
+      }
+      if state.documentURL == state.url, let browser = browsers[tab.id] {
+        reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), observedZoom: state.zoomLevel,
+                                allowObservedZoom: false)
       }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
@@ -3767,6 +3826,10 @@ public final class TabRuntime {
       takeBackSettingsZoom(tab, state: state)
       if live.zoomLevel != state.zoomLevel { live.zoomLevel = state.zoomLevel }
       if live.pageWidthFitFactor != state.pageWidthFitFactor { live.pageWidthFitFactor = state.pageWidthFitFactor }
+      if let url = state.documentURL, state.url == url, let browser = browsers[tab.id] {
+        reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), observedZoom: state.zoomLevel,
+                                allowObservedZoom: true)
+      }
     }
     if changed.contains(.crash) {
       if live.isCrashed != state.isCrashed { live.isCrashed = state.isCrashed }
@@ -4087,6 +4150,16 @@ public final class TabRuntime {
     if changed.contains(.preferredSize), unparentedPopups.contains(registeredID(of: browser)) { popupContentSizeChanged(browser) }
     let id = registeredID(of: browser)
     if changed.contains(.zoom) { peekFinds[id]?.pageWidthFitFactor = state.pageWidthFitFactor }
+    if tabIDByBrowser[id] == nil, pendingSiteZoomBrowsers.contains(id) {
+      if changed.contains(.url), let url = state.url, state.documentURL == url {
+        reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivateBrowser(browser), observedZoom: state.zoomLevel,
+                                allowObservedZoom: false)
+      }
+      if changed.contains(.zoom), let url = state.documentURL, state.url == url {
+        reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivateBrowser(browser), observedZoom: state.zoomLevel,
+                                allowObservedZoom: true)
+      }
+    }
     if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(id) { peekWentFullScreen(browser) }
     if !popupWarnings.isEmpty { popupWarnings[id]?.update(state) }
     if changed.contains(.loading) { certificatePassLoading(browser, state) }
@@ -4497,6 +4570,7 @@ public final class TabRuntime {
     webKitRouting.browserClosed(browser)
     pendingSubpages[ObjectIdentifier(browser as AnyObject)] = nil
     let registered = registeredID(of: browser)
+    pendingSiteZoomBrowsers.remove(registered)
     signInTrails[registered] = nil
     signInCloses.removeValue(forKey: registered)?.cancel()
     launcherPages.remove(registered)
@@ -5598,7 +5672,14 @@ public final class TabRuntime {
         if posted { runtime?.postedPopups.insert(id) } else { runtime?.postedPopups.remove(id) }
       }
       guard let runtime, let tab = runtime.tab(for: browser) else {
-        if let runtime, runtime.popupSource(of: browser) != nil { runtime.onPopupDocumentLoadStarted?(browser) }
+        if let runtime, runtime.popupSource(of: browser) != nil {
+          if let committedURL = browser.addresses.document,
+             committedURL.scheme?.lowercased() != "chrome-error",
+             !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
+            runtime.pendingSiteZoomBrowsers.insert(id)
+          }
+          runtime.onPopupDocumentLoadStarted?(browser)
+        }
         return
       }
       tab.liveState.documentGeneration &+= 1
@@ -5618,6 +5699,10 @@ public final class TabRuntime {
       if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: committedURL)
+      if let committedURL, committedURL.scheme?.lowercased() != "chrome-error",
+         !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
+        runtime.pendingSiteZoomTabs.insert(tab.id)
+      }
       // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`; a
       // Chromium page: `finishEngineSwitchWhenDrawn`).
       if browser.pageEngine == .chromium {
