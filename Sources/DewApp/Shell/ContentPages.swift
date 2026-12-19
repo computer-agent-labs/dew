@@ -460,6 +460,20 @@ final class ErrorPage: NSView {
     return Menus.menu([.button(Self.openInChromium) { [weak self] in self?.openInChromium() }])
   }
 
+  /// The card's menu while it's open, as `DewWebView.shownMenu` is a WebKit page's: a test reads and closes the menu it
+  /// opened (on macOS 26, AppKit's begin-tracking notification carries a stand-in, not this menu).
+  nonisolated(unsafe) static weak var shownMenu: NSMenu?
+
+  override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+    super.willOpenMenu(menu, with: event)
+    Self.shownMenu = menu
+  }
+
+  override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+    super.didCloseMenu(menu, with: event)
+    if Self.shownMenu === menu { Self.shownMenu = nil }
+  }
+
   private func perform(_ action: ErrorPageContent.Action) {
     if let popup {
       // A Peek's or pop-up's warning: on that page.

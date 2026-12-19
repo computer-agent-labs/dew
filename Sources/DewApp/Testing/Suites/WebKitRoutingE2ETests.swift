@@ -3361,10 +3361,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
 
   /// Opens a context menu (`open`), takes its picture once it shows (the menu and the window, as the window server
   /// composites them, at the backing scale; our own windows only, so no Screen Recording grant), and closes it.
-  /// The menu read and closed is the one the engine shows (Chromium's `testShownContextMenu`, WebKit's
-  /// `DewWebView.shownMenu`): on macOS 15 AppKit's begin-tracking notification carries a stand-in for it (its items all
-  /// titled "NSMenuItem"), which reads and closes nothing. Everything runs from run-loop timers: a Chromium page's menu
-  /// tracks inside a main-queue block, so no main-actor task runs until it closes. Escape closes a menu found neither way.
+  /// The menu read and closed is the one the engine or Dew's error card shows (Chromium's `testShownContextMenu`,
+  /// WebKit's `DewWebView.shownMenu`, the card's `ErrorPage.shownMenu`): from macOS 15 on, AppKit's begin-tracking
+  /// notification can carry a stand-in for it (its items all titled "NSMenuItem"), which reads and closes nothing.
+  /// Everything runs from run-loop timers: a Chromium page's menu tracks inside a main-queue block, so no main-actor
+  /// task runs until it closes. Escape closes a menu found neither way.
   @MainActor static func captureContextMenu(_ ctx: E2EContext, _ w: NSWindow, _ name: String,
                                             open: () async -> Void) async -> (titles: [String], saved: Bool) {
     let shot = MenuShot(ctx: ctx, window: w, name: name)
@@ -3396,8 +3397,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     private var seen = false
     init(ctx: E2EContext, window: NSWindow, name: String) { self.ctx = ctx; self.window = window; self.name = name }
 
-    /// The context menu a page shows now, as its engine shows it.
-    static var shownMenu: NSMenu? { DewEngineBootstrap.testShownContextMenu ?? DewWebView.shownMenu }
+    /// The context menu a page or Dew's error card shows now, as its engine or the card shows it.
+    static var shownMenu: NSMenu? { DewEngineBootstrap.testShownContextMenu ?? DewWebView.shownMenu ?? ErrorPage.shownMenu }
 
     /// A menu is up: its picture in 0.6 s.
     func found(_ menu: NSMenu) {
