@@ -145,7 +145,11 @@ final class PasswordsSystem {
     }
     applePasswordsPaired = applePasswords.state != .notConnected
     applePasswords.onStateChange = { [weak self] state in
-      Task { @MainActor in self?.applePasswordsPaired = state != .notConnected }
+      Task { @MainActor in
+        self?.applePasswordsPaired = state != .notConnected
+        // Apple Passwords' logins go with the pairing, so the list is read again (fills would find nothing otherwise).
+        self?.controller.storeDidChange()
+      }
     }
     controller.isActive = dewFills
     // A pairing a keeper kept from Dew's last run: no code this launch.
