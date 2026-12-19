@@ -1238,7 +1238,8 @@ extension UISuites {
     // The float's own minimize and close, pressed from another app: that app keeps the front, and no window of Dew's comes
     // forward over it, watched from before the press, every few milliseconds (a browser window brought forward and put back
     // shows for tens of milliseconds). The page then doesn't float again on its own until the person has come back to it.
-    // Needs the engine's float to ask before it closes (Chromium patch 0094).
+    // Needs the engine's float to ask before it closes (Chromium patch 0094); its last part, Finder's menu bar kept
+    // through the press, needs the float to be a non-activating panel (Chromium patch 0098).
     s.test("auto picture in picture: the float's minimize and close pressed from another app keep that app in front with no window of Dew's coming forward, the video playing on or paused; back to tab is as before; a minimized video doesn't float again while its page stays out of sight, and floats again once the person has come back and left",
            timeout: 300, requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
@@ -1380,7 +1381,12 @@ extension UISuites {
       ctx.expect(await ctx.poll(timeout: 3, interval: 0.05) { NSApp.isActive && p.w.isKeyWindow }, "back to tab brings Dew's window forward")
       try await done(cover)
 
-      // Finder in front, which has a menu bar of its own: minimize leaves it Finder's.
+      // Finder in front, which has a menu bar of its own: minimize leaves it Finder's. A click on an ordinary window of
+      // Dew's makes Dew the front app for the press (AppKit's own, at mouse-down), and the hand-back after can't undo
+      // that; a non-activating panel leaves Finder in front throughout.
+      guard NSClassFromString("DewNativeWidgetMacFramelessNSPanel") != nil else {
+        try ctx.skip("the engine's floating video isn't a non-activating panel (Chromium patch 0098): minimize from Finder isn't judged")
+      }
       if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
         try await backToDew()
         if await paused() { try await p.play() }
@@ -1409,10 +1415,10 @@ extension UISuites {
         ctx.expect(FrontSampler.hasCalls && answered * 10 >= looks.count * 9 && looks.count >= 100,
                    "minimize from Finder: who's in front was read through the press",
                    FrontSampler.hasCalls ? "\(answered) of \(looks.count) looks answered" : "no _CPSGetFrontProcess, CPSGetKeyFocusProcess or _CPSEqualProcess on this macOS")
-        // The click on the float makes Dew the front app for the press itself (as any click on a window of its own
-        // does), and it can stay so for a moment as the button comes up. A stretch of looks with Dew in front lasts at most
-        // from its first look to the next look without it; it can have ended as early as its own last look, so the gap after
-        // that last look is the reads' own slack (one look's worth, the longest such gap, allowed once, and no more than the run's usual gap: below).
+        // Dew may be read in front for a moment around the press and the release, within a frame. A stretch of looks with
+        // Dew in front lasts at most from its first look to the next look without it; it can have ended as early as its own
+        // last look, so the gap after that last look is the reads' own slack (one look's worth, the longest such gap,
+        // allowed once, and no more than the run's usual gap: below).
         var held = 0.0, longest = 0.0, slack = 0.0, from: Double?, lastDew = 0.0
         var stretches: [String] = []
         for (index, look) in looks.enumerated() {
