@@ -261,6 +261,7 @@ public final class TabRuntime {
   /// Pop-ups and Peeks whose settings zoom must wait for the committed document's URL and host zoom.
   private var pendingSiteZoomBrowsers: Set<BrowserID> = []
   private var pendingSiteZoomDocumentBrowserHosts: [BrowserID: String?] = [:]
+  private var lastDocumentHosts: [BrowserID: String?] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
   /// Demand-armed 1-entry spare hidden browser created while Lazy Search is open for a new non-private page and
   /// optionally preloaded with the top high-confidence HTTPS match (Option B). Discarded after dismissal if unused.
@@ -960,6 +961,8 @@ public final class TabRuntime {
         holdToolbar(of: tab)
         mainDocumentStarted(in: tab, url: committedURL)
         pendingSiteZoomTabs.insert(tab.id)
+        pendingSiteZoomDocuments.insert(tab.id)
+        pendingSiteZoomDocumentHosts[tab.id] = nil
         if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
         onDocumentLoadStarted?(tab.id, committedURL)
       }
@@ -1317,6 +1320,7 @@ public final class TabRuntime {
     pendingSiteZoomTabs.remove(tab.id)
     pendingSiteZoomDocuments.remove(tab.id)
     pendingSiteZoomDocumentHosts.removeValue(forKey: tab.id)
+    if let browser = browsers[tab.id] { lastDocumentHosts.removeValue(forKey: registeredID(of: browser)) }
     comebacks.unloaded(tab)
     retiringFocus.remove(tab.id)
     retiringFocusWindows[tab.id] = nil
@@ -1708,6 +1712,7 @@ public final class TabRuntime {
     pendingSiteZoomTabs.remove(tab.id)
     pendingSiteZoomDocuments.remove(tab.id)
     pendingSiteZoomDocumentHosts.removeValue(forKey: tab.id)
+    if let browser = browsers[tab.id] { lastDocumentHosts.removeValue(forKey: registeredID(of: browser)) }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
@@ -1882,6 +1887,7 @@ public final class TabRuntime {
     let id = registeredID(of: popup)
     pendingSiteZoomBrowsers.remove(id)
     pendingSiteZoomDocumentBrowserHosts.removeValue(forKey: id)
+    lastDocumentHosts.removeValue(forKey: id)
     forgetPeek(id, browser: popup)
     peekPopups[id] = nil
     unparentedPopups.remove(id)
@@ -3007,6 +3013,7 @@ public final class TabRuntime {
           (hostChanged || abs(observedZoom) <= 0.0001 || recorded.map { abs(observedZoom - $0) <= 0.0001 } == true))
       || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
       || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
+    lastDocumentHosts[browserID] = PagePreference.normalizedHost(url.host())
     if shouldApply {
       if let tabID {
         pendingSiteZoomTabs.remove(tabID)
@@ -3721,6 +3728,9 @@ public final class TabRuntime {
     let previousURL = tab.url
     let previousTitle = tab.title
     var urlChanged = false
+    if changed.contains(.url), let previousURL, state.url != previousURL, let browser = browsers[tab.id] {
+      lastDocumentHosts[registeredID(of: browser)] = PagePreference.normalizedHost(previousURL.host())
+    }
     let wasPlayingVideo = live.hasVideo && live.isPlayingAudio
     if changed.contains(.url), let url = state.url, !url.absoluteString.isEmpty, url.absoluteString != "about:blank" || tab.url == nil {
       if tab.url != url {
@@ -4645,6 +4655,7 @@ public final class TabRuntime {
     let registered = registeredID(of: browser)
     pendingSiteZoomBrowsers.remove(registered)
     pendingSiteZoomDocumentBrowserHosts.removeValue(forKey: registered)
+    lastDocumentHosts.removeValue(forKey: registered)
     signInTrails[registered] = nil
     signInCloses.removeValue(forKey: registered)?.cancel()
     launcherPages.remove(registered)
@@ -5751,7 +5762,7 @@ public final class TabRuntime {
              committedURL.scheme?.lowercased() != "chrome-error",
              !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
             runtime.pendingSiteZoomBrowsers.insert(id)
-            runtime.pendingSiteZoomDocumentBrowserHosts[id] = PagePreference.normalizedHost(browser.state.url?.host())
+            runtime.pendingSiteZoomDocumentBrowserHosts[id] = runtime.lastDocumentHosts[id] ?? nil
           }
           runtime.onPopupDocumentLoadStarted?(browser)
         }
@@ -5778,7 +5789,7 @@ public final class TabRuntime {
          !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
         runtime.pendingSiteZoomTabs.insert(tab.id)
         runtime.pendingSiteZoomDocuments.insert(tab.id)
-        runtime.pendingSiteZoomDocumentHosts[tab.id] = PagePreference.normalizedHost(tab.url?.host())
+        runtime.pendingSiteZoomDocumentHosts[tab.id] = runtime.lastDocumentHosts[runtime.registeredID(of: browser)] ?? nil
       }
       // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`; a
       // Chromium page: `finishEngineSwitchWhenDrawn`).
