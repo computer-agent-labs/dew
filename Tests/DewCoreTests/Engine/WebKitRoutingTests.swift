@@ -1522,6 +1522,29 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(stored?.count, 2)
   }
 
+  /// A WebKit store that loses its writes (macOS 15 and 26, before its first page, when nothing readies it): a port that
+  /// copied nothing isn't taken as done, so the sign-in reaches WebKit by the service's next page at the latest.
+  func testAPortWhoseWritesWereLostIsntTakenAsDone() async {
+    _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
+    webKit.coldCookieStores[.shared] = .init(dropsWrites: true)
+    let live = await openTab("https://example.com/")
+    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    _ = await openTab("https://www.netflix.com/watch/1")
+    _ = await openTab("https://www.netflix.com/watch/2")
+    XCTAssertEqual(webKit.cookieStores[.shared].map { Set($0.values.map(\.name)) }, ["NetflixId"], "the sign-in reached WebKit")
+  }
+
+  /// A port whose cookies WebKit can't take (none written) is done: it doesn't run again on each of the service's pages.
+  func testAPortThatWroteNothingIsDone() async {
+    _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)
+    webKit.rejectCookie = { _ in true }
+    let live = await openTab("https://example.com/")
+    page(live).devToolsAnswers["Network.getAllCookies"] = devToolsCookies
+    _ = await openTab("https://www.netflix.com/watch/1")
+    _ = await openTab("https://www.netflix.com/watch/2")
+    XCTAssertEqual(webKit.importCookiesCalls, 1, "one port, not one per page")
+  }
+
   /// A port begun for one account writes nothing once another account's profiles opened.
   func testTheSignInCarryOverStaysWithItsAccount() async {
     _ = await chromium.importCookies([cookie(".netflix.com", "NetflixId")], profile: .shared)

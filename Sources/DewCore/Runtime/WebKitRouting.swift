@@ -661,6 +661,16 @@ public final class WebKitRouting {
       guard !WebKitCookiePort.unchangedSinceRead([cookie], read: existing, now: now).isEmpty else { changed += 1; continue }
       stored += await webKit.importCookies([cookie], profile: profile)
     }
+    // A store that lost the writes has none of them: the port isn't done, and the service's next WebKit page runs it
+    // again. A store can lose them when it isn't ready for cookies yet (macOS 15 and 26, before its first page). Only
+    // cookies it wrote count: one WebKit can't take (no name) is never written, and its port is done.
+    if stored > 0 {
+      let after = await webKit.allCookies(profile: profile)
+      if !plan.cookies.contains(where: { cookie in after.contains { $0.key == cookie.key && $0.value == cookie.value } }) {
+        log?("webkit routing: cookie port wrote \(stored) and WebKit has none of them: not done")
+        return false
+      }
+    }
     log?("webkit routing: cookie port copied \(stored) of \(plan.cookies.count) (partitioned \(plan.partitioned), opaque \(plan.opaque), kept \(plan.alreadyInWebKit), changed since the read \(changed))")
     return true
   }
