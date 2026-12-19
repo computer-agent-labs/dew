@@ -88,6 +88,7 @@ enum ViewCounts {
     case is TopBar: "TopBar"
     case is TitlePill: "Pill"
     // Shell, window, page content
+    case is RootView.ShellViews: "Shell"
     case is ModalLayerHostingView: "ShellModalLayer"
     case is ShellModalLayer: "ShellModals"
     // Sidebar and workspaces
@@ -145,6 +146,11 @@ enum ViewCounts {
     }
   }
 
+  /// The `needsLayout` setters that only forward a request to the root.
+  private nonisolated static let forwarders: Set<String> = [
+    "RootView.ShellViews.needsLayout.setter", "SideCardHostView.needsLayout.setter",
+  ]
+
   /// The first two frames of Dew's own code in a stack (the app's binary, DewCore, DewEngine; past AppKit, the system's,
   /// Swift's thunks and this file's own swaps), demangled and short: who asked. a Debug `make build` doesn't strip, so internal and
   /// private functions keep their names; a small one inlined into its caller (a `didSet`) reads as that caller. A frame
@@ -164,6 +170,8 @@ enum ViewCounts {
       if name == "main" { break }  // the run loop: nothing of Dew's asked
       // The observation machinery: `@Site` already names it, so the slot goes to a real caller.
       if name.hasPrefix("StateObservation.") || name.hasPrefix("UpdateCycle.") { continue }
+      // The views that pass a layout request on to the root: the slot goes to the view that asked.
+      if forwarders.contains(name) { continue }
       if name != found.last { found.append(name) }  // an `@objc` thunk and the method it calls read as one
     }
     return found.isEmpty ? "(AppKit)" : found.joined(separator: "<")

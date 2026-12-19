@@ -62,6 +62,10 @@ final class RootView: NSView {
   private var modalLayer: ModalLayer?
   /// The window not key: gray 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
+  /// Every view of the shell, from the frame to the needs-you corner (`ShellViews`): the welcome card hides this one view
+  /// and never the views in it, so each keeps the hidden state it set itself, and a view added to it later, or made on
+  /// demand, comes back with it.
+  private let shell = ShellViews()
   private var keyDimFadeGeneration = 0
   private let toasts: Toasts
   /// The toast stack's own layer (`ToastHostingView`), nil with `AppState.toastsInRoot` (the root holds it then).
@@ -112,6 +116,8 @@ final class RootView: NSView {
   /// else meanwhile (a show turning it back, a resize) lays out at once and ends it.
   private var heldHide: (to: ShellGeometry, turn: Int)?
   private var heldHideTurns = 0
+  /// Tests only: Reduce Motion's hide holds the old layout now (`heldHide`).
+  var holdsHideForTesting: Bool { heldHide != nil }
   /// Until when the spring of a divider drag's last crossing of the minimum runs (its settling time at the app's motion
   /// speed). The drag's resizes meanwhile are plain, but leave it running (`LayerMotion.leavesMotionsRunning`): a change
   /// without motion stops the cards' springs at their ends, and the drag's next event would cut the crossing's spring
@@ -172,43 +178,48 @@ final class RootView: NSView {
     ViewCountsWrites.watch(app)
     wantsLayer = true
     followMaxGlassBackdrop()
-    addSubview(frameBackground)
-    addSubview(cardShadow)
-    addSubview(mainCard)
+    // The shell's views go in `shell`; the root holds only what lies under it (the desktop picture, the stand-in
+    // desktops) and over it (the sign-in and setup cards, the command modals, the not-key dim, the toasts).
+    // Anything that must show over the welcome or setup card goes on the root, beside these, not in the shell.
+    shell.frame = bounds
+    addSubview(shell)
+    shell.addSubview(frameBackground)
+    shell.addSubview(cardShadow)
+    shell.addSubview(mainCard)
     // The side card's host (`SideCardHostView`): the page card, the panel glass and its side view, over its shadow.
     sideHost.app = app
     sideHost.host([sideCard, sidePanel, sideViews])
     sideHost.onFinish = { [weak self] shown in self?.sideSlid(shown: shown) }
-    addSubview(sideHost)
+    shell.addSubview(sideHost)
     // The pair's drop area runs on under the side one (no strip of page between them).
-    addSubview(pairDropTarget)
-    addSubview(splitDropTarget)
-    addSubview(mainPaneDropTarget)
-    addSubview(sidePaneDropTarget)
-    addSubview(mainDim)
-    addSubview(sideDim)
-    addSubview(topBar)
-    if let agentGlows { addSubview(agentGlows) }
-    if let agentLabels { addSubview(agentLabels) }
-    addSubview(extensionMarkers)
-    addSubview(splitHandle)
-    addSubview(sidebar)
+    shell.addSubview(pairDropTarget)
+    shell.addSubview(splitDropTarget)
+    shell.addSubview(mainPaneDropTarget)
+    shell.addSubview(sidePaneDropTarget)
+    shell.addSubview(mainDim)
+    shell.addSubview(sideDim)
+    shell.addSubview(topBar)
+    if let agentGlows { shell.addSubview(agentGlows) }
+    if let agentLabels { shell.addSubview(agentLabels) }
+    shell.addSubview(extensionMarkers)
+    shell.addSubview(splitHandle)
+    shell.addSubview(sidebar)
     // A panel docked in place hands its header over to the top bar's left segment as it lands.
     topBar.addressSidebar = sidebar
     sidebar.onDockedInPlace = { [weak topBar] in topBar?.releaseHeldSegment() }
-    addSubview(sidebarDivider)
-    addSubview(buttonEditor)
-    addSubview(workspaceSwitcher)
-    if let extensionPopups { addSubview(extensionPopups) }
-    addSubview(hintOverlay)
-    addSubview(themePicker)
+    shell.addSubview(sidebarDivider)
+    shell.addSubview(buttonEditor)
+    shell.addSubview(workspaceSwitcher)
+    if let extensionPopups { shell.addSubview(extensionPopups) }
+    shell.addSubview(hintOverlay)
+    shell.addSubview(themePicker)
     // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlur`): over
     // the shell, under the layers beside it (Peek and the pages' questions, the command modals, the toasts, the not-key
     // dim).
     let missionControlBlur = MissionControlBlur { [weak app] in app?.missionControlBlur ?? false }
-    missionControlBlur.frame = bounds
-    addSubview(missionControlBlur)
-    addSubview(shellModals)
+    missionControlBlur.frame = shell.bounds
+    shell.addSubview(missionControlBlur)
+    shell.addSubview(shellModals)
     app.shellModalLayer = shellModals
     // The toast layer above the not-key dim (its layer sits beside the root, over everything in it); in the
     // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim.
@@ -247,12 +258,12 @@ final class RootView: NSView {
       guard strip == nil else { return }
       let view = SidebarStrip(app: app)
       sidebar.removeFromSuperview()
-      addSubview(view, positioned: .below, relativeTo: sidebarDivider)
+      shell.addSubview(view, positioned: .below, relativeTo: sidebarDivider)
       strip = view
     } else if let view = strip {
       view.removeFromSuperview()
       strip = nil
-      addSubview(sidebar, positioned: .below, relativeTo: sidebarDivider)
+      shell.addSubview(sidebar, positioned: .below, relativeTo: sidebarDivider)
     }
   }
 
@@ -260,7 +271,7 @@ final class RootView: NSView {
   func installCornerLayer() -> NSView {
     if let cornerLayer { return cornerLayer }
     let layer = NeedsYouLayer(app: app)
-    addSubview(layer, positioned: .above, relativeTo: shellModals)
+    shell.addSubview(layer, positioned: .above, relativeTo: shellModals)
     layer.place(size: bounds.size)
     cornerLayer = layer
     return layer
@@ -665,6 +676,7 @@ final class RootView: NSView {
       return holdHide(to: geo, fade: fade)
     }
     let previousMainCard = geometry?.mainCard
+    shell.frame = bounds
     geometry = geo
     standInDesktop?.frame = bounds
     setupDesktop?.frame = bounds
@@ -928,6 +940,40 @@ final class RootView: NSView {
       layer.removeFromSuperview()
       modalLayer = nil
     }
+  }
+
+  /// The shell's views (`shell`): the root's size, flipped as the root is, so their frames are the root's coordinates. It
+  /// stands in for the root to them: a click on none of them goes on to the root, a layout one asks of it is the root's,
+  /// and it is no accessibility element (the root stays one flat group of the shell's elements).
+  final class ShellViews: NSView {
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      autoresizingMask = [.width, .height]
+      setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let hit = super.hitTest(point)
+      return hit === self ? nil : hit
+    }
+
+    /// The shell's views ask the root for a layout (`superview?.needsLayout = true`): it lays them out.
+    override var needsLayout: Bool {
+      get { super.needsLayout }
+      set {
+        super.needsLayout = newValue
+        if newValue { superview?.needsLayout = true }
+      }
+    }
+
+    /// Whether the root has a layout pass to run (a view in here reading `superview?.needsLayout` reads this one's).
+    var rootNeedsLayout: Bool { superview?.needsLayout ?? needsLayout }
   }
 
   /// The not-key dim: gray 0.37 at 12 %, not hit.
@@ -1372,38 +1418,21 @@ final class RootView: NSView {
       card.removeFromSuperview()
       setupCard = nil
     }
+    // With the card, in the same turn: not in a layout pass, which Reduce Motion's held hide can put off until its fade
+    // ends, the shell showing around a new card or out of sight after the card went meanwhile.
+    shell.isHidden = presence.showsWelcomeCard
     updateModalLayer()
   }
 
-  /// The sign-in card (then the setup card) over the stand-in desktop, the shell out of sight under it; the shell back once
-  /// signed in and set up.
+  /// The sign-in card (then the setup card) over the stand-in desktop, the shell out of sight under it (`updatePresence`);
+  /// the shell back once signed in and set up. Only `shell` hides: the views in it keep the hidden state each set itself
+  /// (a closed side panel, an unopened menu, an idle drop target stay hidden; the corner, made on demand, comes back), and
+  /// what lies outside it stays as it is: the desktop picture and the stand-in desktops under the cards, the command
+  /// modals over the setup, the not-key dim and the toasts.
   private func placeWelcomeCard() {
-    let shows = presence.showsWelcomeCard
     signInCard?.frame = bounds
     setupCard?.cornerRadius = state.input.windowCornerRadius
     setupCard?.frame = bounds
-    // The command modals stay over the setup (RootView shows them whenever signed in). The desktop picture (max glass)
-    // stays under everything, the cards too, whether or not a welcome card shows: hidden here, it stayed hidden after
-    // sign-in and setup, and the frame showed the window's plain color.
-    for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
-      && view !== setupDesktop && view !== modalLayer && view !== themePicker && view !== hintOverlay && view !== extensionPopups
-      && !isDesktopPicture(view) {
-      view.isHidden = view.isHidden || shows
-      // A view that doesn't un-hide itself (one made on demand too, as the corner) belongs in this list.
-      // Self-hiding idle overlays (`sideHost`, `mainDim`, `sideDim`, `agentGlows`, `agentLabels`, `extensionMarkers`,
-      // `workspaceSwitcher`, `splitHandle`, `splitDropTarget`, `pairDropTarget`, `mainPaneDropTarget`, `sidePaneDropTarget`)
-      // stay hidden when unused and un-hide themselves on active state.
-      if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === strip || view === cornerLayer || view === buttonEditor
-        || view is MissionControlBlur {  // neither un-hides itself
-        view.isHidden = false
-      }
-    }
-  }
-
-  /// The desktop picture's view.
-  private func isDesktopPicture(_ view: NSView) -> Bool {
-    return view === maxGlassWallpaper
   }
 
   private var colorScheme: ColorScheme {

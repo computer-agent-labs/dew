@@ -252,14 +252,14 @@ final class SidebarDivider: NSView {
     if showPill { setShowPill(false, animation: .easeIn(duration: 0.1)) }
   }
 
-  /// Hidden (the sidebar closed or floats: a double click, a release below the narrowest) with the pointer on it: no
-  /// longer hovered, so the pill doesn't show on the next docked sidebar's edge before the pointer comes.
-  override var isHidden: Bool {
-    didSet {
-      guard isHidden, showPill || hoverIntent.isPending || hoverIntent.isHovered else { return }
-      hoverIntent.reset()
-      setShowPill(false, animation: nil)
-    }
+  /// Hidden with the pointer on it, itself (the sidebar closed or floats: a double click, a release below the narrowest)
+  /// or with the shell (the welcome card hides the view it sits in): no longer hovered, so the pill doesn't show on the
+  /// next docked sidebar's edge, or come back with the shell, before the pointer comes.
+  override func viewDidHide() {
+    super.viewDidHide()
+    guard showPill || hoverIntent.isPending || hoverIntent.isHovered else { return }
+    hoverIntent.reset()
+    setShowPill(false, animation: nil)
   }
 
   // Pointer action: sidebar-resize
