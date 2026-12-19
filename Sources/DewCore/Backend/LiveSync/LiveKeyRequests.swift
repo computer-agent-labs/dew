@@ -200,17 +200,18 @@ public final class LiveKeyRequests {
   /// the person's Ask; once an hour, else it waits for Ask (`notAsked`). False when it didn't ask.
   @discardableResult
   public func startAsking(byItself: Bool = false) -> Bool {
+    // The hour's limit first: past it, Ask would only be refused, so the page says so rather than offer it.
+    guard !overTheHour else {
+      asker = nil
+      ask = .limited
+      dropUnfinishable()
+      return false
+    }
     if byItself, recent(Self.ownAsksKey).count >= Self.ownAsksAnHour {
       if asker == nil {
         ask = .notAsked
         dropUnfinishable()
       }
-      return false
-    }
-    guard !overTheHour else {
-      asker = nil
-      ask = .limited
-      dropUnfinishable()
       return false
     }
     note(Self.asksKey)
@@ -258,6 +259,12 @@ public final class LiveKeyRequests {
     guard let defaults, let data = defaults.data(forKey: Self.openRequestsKey),
           let kept = try? JSONDecoder().decode([LiveRow].self, from: data) else { return }
     for row in kept where row.id != device && rows[row.id] == nil && !isExpired(row) { rows[row.id] = row }
+  }
+
+  /// The account's gone from this device (a log out): the server's limit was that account's, not the next one's. This
+  /// device's own counts stay.
+  public func forgetServerLimit() {
+    if let defaults { defaults.removeObject(forKey: Self.limitedKey) } else { counted[Self.limitedKey] = nil }
   }
 
   /// A new epoch: the requests kept for the next launch were the old one's.

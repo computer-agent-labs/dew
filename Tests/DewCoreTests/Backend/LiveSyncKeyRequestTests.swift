@@ -281,13 +281,16 @@ final class LiveSyncKeyRequestTests: XCTestCase {
 
     // The server's own limit (the account's, which other devices use up too): this device's count says nothing about
     // it, so its hour runs from the refusal.
-    requests.startAsking()
+    requests.startAsking(byItself: true)
     requests.sent([], rejected: [.init(collection: SyncJoin.collection, id: "mac-b", reason: "limited")])
     XCTAssertEqual(requests.ask, .limited)
     now += 60
     requests.tick(account: account, key: nil)
     XCTAssertEqual(requests.ask, .limited, "not offered again a minute on")
     XCTAssertFalse(requests.startAsking())
+    // A relaunch's own ask (it asked by itself this hour already): too many, not an Ask that can only be refused.
+    XCTAssertFalse(requests.startAsking(byItself: true))
+    XCTAssertEqual(requests.ask, .limited)
     now += 3_601
     requests.tick(account: account, key: nil)
     XCTAssertEqual(requests.ask, .notAsked, "an hour after the refusal")
