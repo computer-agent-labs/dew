@@ -941,6 +941,13 @@ extension UISuites {
               if let ghost = field("wordsGhost", of: chip) as? CALayer { add("words", ghost, clip: inside) }
               if let dot = field("dot", of: chip) as? CALayer { add("dot", dot, clip: inside) }
               if let badge = field("badge", of: chip) as? NSView, !badge.isHidden, let layer = badge.layer { add("errors", layer, clip: inside) }
+              // Its icon as drawn: the mark's picture, centered in its view.
+              if let mark = field("mark", of: chip) as? NSImageView, !mark.isHidden, let layer = mark.layer, let at = shownX(layer) {
+                let half = (mark.image?.size.width ?? 0) / 2, mid = (at.minX + at.maxX) / 2
+                let shown = (max(mid - half, inside.minX), min(mid + half, inside.maxX))
+                sample.items["icon"] = PageRowItem(minX: mid - half, maxX: mid + half, shownMinX: shown.0, shownMaxX: max(shown.0, shown.1),
+                                                   opacity: drawnOpacity(layer, in: pillLayer))
+              }
             }
             for view in pill.subviews {
               guard let button = view as? PillIconButton, !button.isHidden, let layer = button.layer else { continue }
@@ -978,6 +985,7 @@ extension UISuites {
         var partly: [String: Int] = [:]
         var markerX: Set<Int> = []
         var heldX: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
+        var underIcon: [String] = []
         for s in samples {
           let at = String(format: "%.3f", s.time)
           if let dot = s.items["dot"], dot.shownMaxX - dot.shownMinX > 0.5 { dotSeen = true }
@@ -1013,6 +1021,15 @@ extension UISuites {
               if overlap > 0.5 { overDots.append("at \(at) s: the \u{2026} drawn \(dots.shownMinX)-\(dots.shownMaxX), \(key) \(other.shownMinX)-\(other.shownMaxX)") }
             }
           }
+          // Nor under the button's icon: as the button's leading edge moves toward them, the icon covers them.
+          if let icon = s.items["icon"], icon.opacity > 0.05, icon.shownMaxX - icon.shownMinX > 0.5 {
+            for key in ["words", "dot"] {
+              guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
+              if min(part.shownMaxX, icon.shownMaxX) - max(part.shownMinX, icon.shownMinX) > 0.5 {
+                underIcon.append("at \(at) s: \(key) drawn \(part.shownMinX)-\(part.shownMaxX), the icon \(icon.shownMinX)-\(icon.shownMaxX)")
+              }
+            }
+          }
           if let count = s.items["errors"], count.opacity > 0.05 {
             for key in ["words", "dot"] {
               guard let part = s.items[key], part.shownMaxX - part.shownMinX > 0.5 else { continue }
@@ -1023,6 +1040,7 @@ extension UISuites {
         ctx.expect(fades.isEmpty, "\(name): nothing fades; an edge covers or uncovers it", fades.prefix(4).joined(separator: "; "))
         ctx.expect(overTitle.isEmpty, "\(name): nothing after the title is drawn over it", overTitle.prefix(4).joined(separator: "; "))
         ctx.expect(underCount.isEmpty, "\(name): the words and dot never show under the errors count", underCount.prefix(4).joined(separator: "; "))
+        ctx.expect(underIcon.isEmpty, "\(name): the words and dot never show under the project button's icon", underIcon.prefix(4).joined(separator: "; "))
         ctx.expect(atIcon.isEmpty, "\(name): the words and dot are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
         ctx.expect(markerX.count <= 1, "\(name): the marker stands still in its row while it's covered or uncovered", "\(markerX.count) places")
         if holds {
@@ -1161,6 +1179,30 @@ extension UISuites {
       ctx.expect((covered["words"] ?? 0) >= 2 && (dotSeen ? (covered["dot"] ?? 0) >= 1 : true),
                  "the project's words (and dot, when it has one) show part way covered as they go and come", "\(covered), dot \(dotSeen ? "drawn" : "never drawn")")
       ctx.expect((covered["marker"] ?? 0) >= 1, "the page's marker shows part way covered or uncovered by the title's end", "\(covered)")
+
+      // Back coming while the row's end stays: Back takes the room the words had, so the project button goes to its icon
+      // as its leading edge (the icon) moves toward them. The icon covers them, never drawn over them.
+      var wordsAt: CGFloat?
+      for _ in 0..<8 {
+        let width = panel.width - 10
+        panel.dragDivider(to: width)
+        panel.endDividerDrag()
+        await ctx.sleep(0.4)
+        if projectForm() == "words" { wordsAt = width; break }
+      }
+      try ctx.require(wordsAt != nil, "a side page a little narrower gives the project button its words", projectForm())
+      let backTo = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
+      let backFlips = "Back comes, the project button to its icon"
+      let backComes = try await sampled(backFlips) { app.runtime.navigate(mainTab, to: backTo) }
+      try await ctx.waitUntil("\(backFlips): done", timeout: 10) { mainTab.liveState.canGoBack }
+      await ctx.sleep(0.4)
+      ctx.log("\(backFlips): side page \(Int(panel.width)) pt, the project button \(projectForm())")
+      try ctx.require(projectForm() == "icon", "Back coming puts the project button at its icon", projectForm())
+      settled(backFlips)
+      checkMove(backComes, backFlips)
+      app.runtime.goBack(mainTab)
+      try await ctx.waitUntil("Back goes", timeout: 10) { !mainTab.liveState.canGoBack }
+      await ctx.sleep(0.4)
 
       // Under Reduce Motion a marker already showing moves with the title, never left apart from it or drawn over its
       // words. The title is laid out at once on Back coming today, so this guards the marker for when it glides.

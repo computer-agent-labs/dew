@@ -255,6 +255,8 @@ final class LocalProjectChip: NSView {
     for part in [words.layer, dot].compactMap({ $0 }) {
       LayerMotion.set(part, "opacity", to: 1, animation: nil)
       part.mask = nil
+      // Cut short, what held them still (`cutParts`) goes too, or they'd stay put while the button moves, then snap.
+      LayerMotion.stop(part, "position")
     }
     badgeMove = nil
     partsMove = nil
@@ -374,7 +376,9 @@ final class LocalProjectChip: NSView {
   }
 
   /// The words and dot on a `setLabel` move, cut at `edge` (button points, as drawn now and where it goes: the button's
-  /// trailing edge, or the count's leading edge) as it covers or uncovers them. They hold still on screen while the
+  /// trailing edge, or the count's leading edge) as it covers or uncovers them, and before the mark's trailing edge: when
+  /// the button's leading edge moves toward them (Back taking the row's room while its end stays), the mark covers them
+  /// rather than being drawn over them. They hold still on screen while the
   /// button moves under them with its row (`LayerMotion.holdStill`: its move undone), where they're drawn going and
   /// at their places coming, so only the edge moves over them. Turned back while going, they go from where they're
   /// drawn to their places.
@@ -385,6 +389,8 @@ final class LocalProjectChip: NSView {
     // The button's x in its row, as drawn now and where it goes.
     let buttonNow = (layer.presentation() ?? layer).frame.minX
     let buttonEnd = frame.minX
+    // The mark's drawn trailing edge (button points): it's at its place in the button from the start of the move.
+    let markEnd = mark.frame.midX + (mark.image?.size.width ?? 0) / 2
     var parts: [(layer: CALayer, view: NSView?, drawn: CGFloat?)] = []
     if let wordsGhost {
       parts.append((wordsGhost, nil, nil))
@@ -408,11 +414,12 @@ final class LocalProjectChip: NSView {
       }
       let cut = CALayer()
       cut.backgroundColor = NSColor.black.cgColor
-      // Everything before the edge, in the part's own points with it drawn at `x` (row points). The edge rides the
-      // button: on its own curve from its place in it now to its place at the end, and with the button's motions (an
-      // earlier one still running, turned back, included).
+      // Everything between the mark and the edge, in the part's own points with it drawn at `x` (row points). Both ride
+      // the button: the edge on its own curve from its place in it now to its place at the end, and both with the
+      // button's motions (an earlier one still running, turned back, included).
       func shown(_ edge: CGFloat, _ x: CGFloat) -> CGRect {
-        CGRect(x: -4000, y: -40, width: max(0, edge - x + 4000), height: place.height + 80)
+        let left = buttonEnd + markEnd - x
+        return CGRect(x: left, y: -40, width: max(0, edge - x - left), height: place.height + 80)
       }
       LayerMotion.set(cut, frame: shown(buttonEnd + edge.from, now), animation: nil)
       part.mask = cut

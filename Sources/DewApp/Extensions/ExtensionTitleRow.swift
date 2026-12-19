@@ -169,7 +169,13 @@ final class ExtensionPillCluster: NSView {
           // Turned back on its way in: from where it's drawn, as much of it uncovered as shows (`layout()`).
           icons[key] = view
           view.wake()
-          if fold != nil { wiped.append((view, into: false, back: true)) } else { view.layer?.mask = nil }
+          if fold != nil {
+            wiped.append((view, into: false, back: true))
+          } else if let layer = view.layer {
+            // At once: uncut, and no longer held still (`layout()`), or it would stay put while the row moves, then snap.
+            layer.mask = nil
+            LayerMotion.stop(layer, "position")
+          }
         }
         view.ink = ink
         view.show(info, isTemporary: temporary)

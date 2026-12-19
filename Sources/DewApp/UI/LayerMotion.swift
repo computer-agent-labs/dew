@@ -456,10 +456,11 @@ enum LayerMotion {
     addMotions(of: container, to: layer, sign: 1)
   }
 
-  /// Each of `container`'s position motions under way, added to `layer` along x (`sign` -1: the other way).
+  /// Each of `container`'s position motions under way, added to `layer` along x (`sign` -1: the other way). Not a motion
+  /// held at its end (`slide`'s, never removed): copied, it would hold `layer` there for good.
   private static func addMotions(of container: CALayer, to layer: CALayer, sign: CGFloat) {
     for key in container.animationKeys() ?? [] where key.hasPrefix("dew.position.") {
-      guard let running = container.animation(forKey: key) as? CABasicAnimation, running.isAdditive,
+      guard let running = container.animation(forKey: key) as? CABasicAnimation, running.isAdditive, running.isRemovedOnCompletion,
             let from = (running.fromValue as? NSValue)?.pointValue, let to = (running.toValue as? NSValue)?.pointValue,
             let copy = running.copy() as? CABasicAnimation else { continue }
       copy.fromValue = NSValue(point: CGPoint(x: sign * from.x, y: 0))
