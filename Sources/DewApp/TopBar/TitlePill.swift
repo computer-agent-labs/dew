@@ -1407,68 +1407,103 @@ final class TitlePill: NSView {
   /// The curve the next layout's moves run on (the top bar's, while it moves the pill with a shell change).
   var layoutMotion: Animation?
   /// The layout under way is the top bar's move (a shell change, a focus click's glide): buttons folding into the row's
-  /// "…" on it go to the "…"'s place as they fade, and buttons coming out of it start there (`mergeFolds`).
+  /// "…" on it stay where they are while the edges beside them cover them, and buttons coming out of it are uncovered at
+  /// their places (`merges`).
   var foldsMerge = false
   /// Where each right-hand button was last laid out (pill points).
   private var laidRightFrames: [PillButton: CGRect] = [:]
   /// What the row's "…" listed at the last layout, of the buttons that can show in the row.
   private var laidListed: Set<PillButton> = []
+  /// The extensions' fold into the row's "…" and back out (`merges`): leaving, the cluster is drawn until the edges
+  /// beside it have covered it (or it has faded, going some other way), taking no clicks.
+  private let extensionsFade = OpacityTransition()
 
-  /// Merged into the "…" as it folds: a button, the local project's among them. Not the pinned extensions (they fold into
-  /// their own puzzle), the "…" itself, or a space.
-  private static func merges(_ key: PillButton) -> Bool { key != .overflow && key != .extensions && !key.isSpace }
+  /// Folded into the "…" on the move by the edges beside it: a button, the local project's, copy link and the Extensions
+  /// button among them (the pinned extensions go into the Extensions button first, `ExtensionPillCluster.setInline`).
+  /// Going, it stays where it is, whole, and the edges of what stays beside it in the row (or the title's end) cover it
+  /// as they pass; coming back, it's at its place at once and they uncover it (`cutByEdges`, design rule M14's cut). Not
+  /// the "…" itself or a space.
+  private static func merges(_ key: PillButton) -> Bool { key != .overflow && !key.isSpace }
+
+  /// The gap after the title's end at which it cuts what stands after it on the move (`cutByEdges`).
+  private static let titleCutGap: CGFloat = 4
 
   /// Whether this layout lists `key` in the row's "…": one of the row's own buttons folded, the project's button folded,
-  /// or one of the side row's that gave way to the title (copy link, a reload placed after it).
+  /// one of the side row's that gave way to the title (copy link, a reload placed after it), or the extensions, as one
+  /// Extensions row.
   private func listedInOverflow(_ key: PillButton, _ s: Shown, fold: ButtonFold?, project: ProjectFold, copyLinkOff: Bool,
-                                trailingReloadOff: Bool) -> Bool {
+                                trailingReloadOff: Bool, extensionsOff: Bool) -> Bool {
     switch key {
     case .project: return project == .folded && s.project != nil && listsProject
-    case .copyLink where copyLinkOff, .reload where trailingReloadOff: return true
+    case .copyLink where copyLinkOff, .reload where trailingReloadOff, .extensions where extensionsOff: return true
     default: return key.item.map { fold?.folded.contains($0) == true } ?? false
     }
   }
 
-  /// Buttons folding into the "…" on this move (`folding`) go to its place as they fade, and a "…" coming with them
-  /// starts in the middle of where they were; buttons coming out of it (`unfolding`) start at its place, and a "…" going
-  /// with them ends in the middle of where they go. Each keeps its size; only its center moves. Run after the layout
-  /// placed and faded everything: a view that isn't on its way out (or in) is left where the layout put it, and so is one
-  /// turned back mid-way (`turnedBack`), which the layout's move takes back from where it's drawn.
-  private func mergeFolds(folding: Set<PillButton>, unfolding: Set<PillButton>, turnedBack: Set<PillButton>, from before: [PillButton: CGRect],
-                          to now: [PillButton: CGRect], fixed: [PillButton: PillIconButton], motion: Animation) {
-    func view(_ key: PillButton) -> NSView? { key == .project ? project : fixed[key] ?? ownViews[key] }
-    func shown(_ key: PillButton) -> Bool {
-      if key == .project { return project.isShown }
-      return (view(key) as? PillIconButton)?.isShown ?? false
+  /// `layer` (a view at `frame`, pill points) cut on the move at the edges beside it: everything of it before `left` and
+  /// past `right` is hidden, each edge going from where it shows now to where the move takes it (pill points). Nil for a
+  /// side with no edge. With no edge at all, nothing to cut by: whole (coming) or gone at once (`going`). The cut is gone
+  /// once the move ends.
+  private static func cutByEdges(_ layer: CALayer, frame: CGRect, left: (from: CGFloat, to: CGFloat)?,
+                                 right: (from: CGFloat, to: CGFloat)?, going: Bool, motion: Animation) {
+    func shown(_ l: CGFloat?, _ r: CGFloat?) -> CGRect {
+      let lo = (l ?? frame.minX - 4000) - frame.minX
+      let hi = (r ?? frame.maxX + 4000) - frame.minX
+      return CGRect(x: lo, y: -40, width: max(0, hi - lo), height: frame.height + 80)
     }
-    func centered(_ size: CGSize, on rect: CGRect) -> CGRect {
-      CGRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height)
+    guard left != nil || right != nil || going else {
+      layer.mask = nil
+      return
     }
-    func span(_ rects: [CGRect]) -> CGRect? { rects.dropFirst().reduce(rects.first) { $0?.union($1) } }
-    let dots = ownViews[.overflow]
-    if let target = now[.overflow] {
-      let going = folding.filter { !shown($0) }
-      for key in going {
-        guard let v = view(key), let old = before[key] else { continue }
-        LayerMotion.set(v, frame: centered(old.size, on: target), animation: motion)
-      }
-      if before[.overflow] == nil, !turnedBack.contains(.overflow), let dots, let from = span(going.compactMap { before[$0] }) {
-        LayerMotion.set(dots, frame: centered(target.size, on: from), animation: nil)
-        LayerMotion.set(dots, frame: target, animation: motion)
-      }
+    let mask = CALayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    layer.mask = mask
+    if left == nil, right == nil {
+      LayerMotion.set(mask, frame: .zero, animation: nil)
+    } else {
+      LayerMotion.set(mask, frame: shown(left?.from, right?.from), animation: nil)
+      LayerMotion.set(mask, frame: shown(left?.to, right?.to), animation: motion)
     }
-    if let source = before[.overflow] {
-      let coming = unfolding.filter { shown($0) && !turnedBack.contains($0) }
-      for key in coming {
-        guard let v = view(key), let end = now[key] else { continue }
-        LayerMotion.set(v, frame: centered(end.size, on: source), animation: nil)
-        LayerMotion.set(v, frame: end, animation: motion)
-      }
-      if now[.overflow] == nil, let dots, !shown(.overflow), let to = span(coming.compactMap { now[$0] }) {
-        LayerMotion.set(dots, frame: centered(source.size, on: to), animation: motion)
-      }
+    LayerMotion.after(motion, on: mask) { [weak layer, weak mask] in
+      guard let layer, let mask, layer.mask === mask else { return }
+      layer.mask = nil
     }
   }
+
+  /// A right-hand button's view: the project's, the extensions', a fixed one or one of its own.
+  private func rightView(_ key: PillButton, fixed: [PillButton: PillIconButton]) -> NSView? {
+    switch key {
+    case .project: return project
+    case .extensions: return extensionCluster
+    default: return fixed[key] ?? ownViews[key]
+    }
+  }
+
+  /// Shown, or on its way in (not gone, not fading out).
+  private func rightShown(_ key: PillButton, fixed: [PillButton: PillIconButton]) -> Bool {
+    switch key {
+    case .project: return project.isShown
+    case .extensions: return extensionCluster.map { extensionsFade.isShown($0) } ?? false
+    default: return (rightView(key, fixed: fixed) as? PillIconButton)?.isShown ?? false
+    }
+  }
+  /// Back, Forward and Reload arriving or leaving on the bar's move (`views`): what follows them slides over them or off
+  /// them, and its leading edge, `from` where it shows now `to` where it goes (pill points), covers or uncovers them as
+  /// it passes, a gap before it, so none is drawn over the title (design rule M14's cut, at a moving edge). A leaving one
+  /// is hidden once the move is over. Without an edge to follow (no title), at once.
+  private func wipeNav(_ views: [NSView], from: CGFloat?, to: CGFloat?, motion: Animation?) {
+    for view in views {
+      guard let layer = view.layer else { continue }
+      guard let from, let to, let motion else {
+        if let nav = view as? NavButton, !nav.isShown { nav.disappear(animation: nil) }
+        if let pill = view as? PillIconButton, !pill.isShown { pill.show(false, animation: nil) }
+        continue
+      }
+      Self.cutByEdges(layer, frame: view.frame, left: nil, right: (from - Self.unifiedNavGap, to - Self.unifiedNavGap),
+                      going: true, motion: motion)
+    }
+  }
+
   /// Where the row's clip cuts the pill off, in pill points (the row and its padding, leading-aligned in the room the
   /// top bar gives it): set by the top bar before it lays the pill out. Nothing outside it draws or takes the pointer.
   /// Nil: not cut (a mini-window's pill).
@@ -1691,6 +1726,11 @@ final class TitlePill: NSView {
     let separate = inSidebar
     var showBack = s.hasBackForward && !separate
     var showForward = s.hasBackForward && !separate
+    // The bar's move folds and unfolds on its curve, each by an edge passing over it: buttons into the row's "…" and back
+    // under the edges beside them (`merges`), pinned extensions into the Extensions button under its edge
+    // (`ExtensionPillCluster.setInline`), Back, Forward and Reload under the title's edge (`wipeNav`). Not while
+    // customizing: a button's editing surface goes straight to its place.
+    let foldsSlide = foldsMerge && FoldMotion.slides(layoutMotion) != nil && !separate && !s.editing
     // Shown at rest, so while customizing too: the bars keep the layout they have at rest.
     var showLeadingReload = reloadDefaultLeading && !separate
     var suppressTrailingReload = false
@@ -1838,26 +1878,45 @@ final class TitlePill: NSView {
       navX += navWidth + gap
     }
     var anyNav = false
+    // Back, Forward and Reload coming or going on the bar's move: uncovered or covered by the leading edge of what
+    // follows them (`wipeNav`), drawn from where that edge shows now.
+    var wiping: [NSView] = []
+    let followers = ([summary, incognitoTag, profileTag, titleGroup] as [NSView?]).compactMap { $0 }
+    let followersShown: [ObjectIdentifier: CGFloat] = foldsSlide ? Dictionary(uniqueKeysWithValues: followers.compactMap { view in
+      guard !view.isHidden, !view.frame.isEmpty else { return nil }
+      return (ObjectIdentifier(view), view.layer?.presentation()?.frame.minX ?? view.frame.minX)
+    }) : [:]
     for (button, shownNow, enabled) in [(back, showBack, s.canBack), (forward, showForward, s.canForward)] {
       button.ink = ink
       button.isEnabled = enabled
       if button.superview !== navHost { navHost.addSubview(button) }
       if separate && s.hasBackForward {
         placeAbove(button)
-        if !button.isShown { button.appear(animation: nil) }
+        if !button.isShown {
+          button.layer?.mask = nil
+          button.appear(animation: nil)
+        }
       } else if shownNow {
         if anyNav { left += gap }
         let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
         if !button.isShown {
           LayerMotion.set(button, frame: frame, animation: nil)
           button.appear(animation: nil)
+          // Uncovered on this move (a new cut), else whole at once: no cut left from a move still under way.
+          button.layer?.mask = nil
+          if foldsSlide { wiping.append(button) }
         } else {
           put(button, frame)
         }
         left += plate
         anyNav = true
       } else if button.isShown {
-        button.disappear(animation: nil)
+        if foldsSlide, let motion = layoutMotion, !button.frame.isEmpty {
+          button.disappear(animation: motion, fades: false)
+          wiping.append(button)
+        } else {
+          button.disappear(animation: nil)
+        }
       }
     }
     let reloadAbove = separate && hasReloadInBar
@@ -1869,6 +1928,7 @@ final class TitlePill: NSView {
       reload.ink = nil
       reload.accent = s.accent
       placeAbove(reload)
+      if !reload.isShown { reload.layer?.mask = nil }
       reload.show(true, animation: nil)
     } else if showLeadingReload {
       if anyNav { left += gap }
@@ -1876,8 +1936,10 @@ final class TitlePill: NSView {
       reload.accent = s.accent
       let frame = CGRect(x: left, y: navY, width: plate, height: Metrics.topBarButtonHeight)
       let arriving = !reload.isShown || reload.frame.isEmpty
+      if arriving { reload.layer?.mask = nil }
       reload.show(true, animation: nil)
       if arriving { LayerMotion.set(reload, frame: frame, animation: nil) } else { put(reload, frame) }
+      if arriving, foldsSlide { wiping.append(reload) }
       if showsOwnButtons {
         decor(.builtIn(.reload), host: reload).update(editing: s.editing, dragged: s.dragged == .builtIn(.reload),
                                                       visible: true, frame: frame, in: self, motion: layoutMotion)
@@ -1885,7 +1947,12 @@ final class TitlePill: NSView {
       left += plate
       anyNav = true
     } else if reloadDefaultLeading {
-      reload.show(false, animation: nil)
+      if foldsSlide, let motion = layoutMotion, reload.isShown, !reload.frame.isEmpty {
+        reload.show(false, animation: motion, fades: false)
+        wiping.append(reload)
+      } else {
+        reload.show(false, animation: nil)
+      }
       decors[.builtIn(.reload)]?.update(editing: false, dragged: false, visible: false, frame: .zero, in: self, motion: layoutMotion)
     }
     if anyNav {
@@ -1952,7 +2019,8 @@ final class TitlePill: NSView {
           maxInlinePins -= 1
         }
       }
-      cluster.maxInlinePins = maxInlinePins
+      // Not while it's handed between the pages' rows: that has its own move (`extensionsHandOff`).
+      cluster.setInline(maxInlinePins, fold: foldsSlide && extensionsHandOff == nil && extensionsFadeIn == nil ? layoutMotion : nil)
     }
     let fold = step.fold
     let buttons = rightButtons(fold, s, hovering: hoveringPill, project: step.project,
@@ -1984,47 +2052,59 @@ final class TitlePill: NSView {
     let fixed: [PillButton: PillIconButton] = [.reload: reload, .pip: pip, .passwords: passwords, .translator: translator, .copyLink: copyLink,
                                                    .widthFit: widthFit]
     let wanted = Set(buttons)
-    // The buttons going into this row's "…" on the bar's move, and those coming out of it (`mergeFolds`).
+    // The buttons going into this row's "…" on the bar's move, and those coming out of it (`merges`).
     func listed(_ key: PillButton) -> Bool {
-      listedInOverflow(key, s, fold: fold, project: step.project, copyLinkOff: suppressCopyLink, trailingReloadOff: suppressTrailingReload)
+      listedInOverflow(key, s, fold: fold, project: step.project, copyLinkOff: suppressCopyLink, trailingReloadOff: suppressTrailingReload,
+                       extensionsOff: foldsExtensions)
     }
-    // Not while customizing: a button's editing surface goes straight to its place, so a glyph sliding out of the "…"
-    // would trail its own badge.
-    let merges = foldsMerge && layoutMotion != nil && AnimationPolicy.app.enabled && !Motion.reduceMotion && !separate
-      && !s.editing
+    let merges = foldsSlide
+    // The extensions merge only as this pill's own (not handed between the pages' rows, `extensionsHandOff`).
+    func mergesHere(_ key: PillButton) -> Bool {
+      Self.merges(key) && (key != .extensions || (extensionsHandOff == nil && extensionsFadeIn == nil))
+    }
     let folding = merges && wanted.contains(.overflow)
-      ? Set(laidRightFrames.keys.filter { Self.merges($0) && !wanted.contains($0) && listed($0) }) : []
+      ? Set(laidRightFrames.keys.filter { mergesHere($0) && !wanted.contains($0) && listed($0) }) : []
     let unfolding = merges && laidRightFrames[.overflow] != nil
-      ? Set(buttons.filter { Self.merges($0) && laidRightFrames[$0] == nil && laidListed.contains($0) }) : []
-    // Buttons (and the "…") turned back while still fading out where the last move took them: each comes back from where
-    // it's drawn, its motion under way kept and the new one added on top, never set at once to its old place first, which
-    // stopped the slide and jumped it there (design rule M6).
+      ? Set(buttons.filter { mergesHere($0) && laidRightFrames[$0] == nil && laidListed.contains($0) }) : []
+    // Buttons (and the "…") turned back while still on their way out where the last move left them (`FoldMotion.turnedBack`).
     let turnedBack: Set<PillButton> = merges ? Set(buttons.filter { key in
-      guard key == .overflow || unfolding.contains(key) else { return false }
-      if key == .project { return !project.isShown && !project.isHidden && !project.frame.isEmpty }
-      guard let view = (fixed[key] ?? ownViews[key]) as? PillIconButton else { return false }
-      return !view.isShown && !view.isHidden && !view.frame.isEmpty
+      guard key == .overflow || unfolding.contains(key), let view = rightView(key, fixed: fixed) else { return false }
+      return FoldMotion.turnedBack(view, shown: rightShown(key, fixed: fixed))
     }) : []
-    /// A button's fade in or out of the row on this layout. Several folding into the "…" at once fade at twice the
-    /// move's speed, so they're nearly gone before they meet there; several coming out of it fade in at half its
-    /// speed, so they show once they're apart. One alone fades on the move's own curve.
+    // A "…" coming or going with the buttons folding into it or coming out of it: it stands at its place, whole, and the
+    // edges beside it that stay (the title's trailing edge, when no button stays before it) uncover or cover it as they
+    // pass, so it's never drawn over the title or under a button that slides over its place (`foldCuts`).
+    let dotsStill = layoutMotion != nil && !hideAddress
+      && ((laidRightFrames[.overflow] == nil && wanted.contains(.overflow) && !folding.isEmpty)
+        || (laidRightFrames[.overflow] != nil && !wanted.contains(.overflow) && !unfolding.isEmpty))
+    /// A button's way in or out of the row on this layout. One folding is held whole for the move (cut by the edges beside
+    /// it, then hidden); one coming out of the "…" is in at once (uncovered by them); any other fades on the move.
     func foldFade(_ key: PillButton) -> Animation? {
       guard let motion = layoutMotion else { return nil }
-      if folding.count > 1, folding.contains(key) { return motion.speed(2) }
-      if unfolding.count > 1, unfolding.contains(key) { return motion.speed(0.5) }
+      if folding.contains(key) { return motion }
+      if unfolding.contains(key) { return nil }
+      if key == .overflow, dotsStill, wanted.contains(.overflow) { return nil }
       return motion
     }
-    if !wanted.contains(.project), project.isShown { fadeProject(in: false, animation: foldFade(.project)) }
-    if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
+    if !wanted.contains(.project), project.isShown { fadeProject(in: false, animation: foldFade(.project), fades: !folding.contains(.project)) }
+    if !wanted.contains(.extensions), let cluster = extensionCluster, extensionsFade.isShown(cluster) {
+      // Into the "…" with the buttons folding there, cut by the edges beside it; else gone at once.
+      let folds = folding.contains(.extensions)
+      extensionsFade.show(cluster, false, animation: folds ? foldFade(.extensions) : nil, fades: !folds)
+      cluster.inert = extensionsFade.leaving
+    }
     for (key, button) in fixed {
       if key == .reload && (showLeadingReload || reloadAbove) { continue }
       button.ink = ink
       button.accent = s.accent
-      if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : foldFade(key)) }
+      if !wanted.contains(key) { button.show(false, animation: button.frame.isEmpty ? nil : foldFade(key), fades: !folding.contains(key)) }
     }
     for (key, view) in ownViews where !wanted.contains(key) {
       if let button = view as? PillIconButton {
-        button.show(false, animation: button.frame.isEmpty ? nil : foldFade(key))
+        // Folding, or a "…" standing still as it goes, it stays whole: the edges beside it (the title's trailing edge, for
+        // the "…") cover it.
+        button.show(false, animation: button.frame.isEmpty ? nil : foldFade(key),
+                    fades: !(folding.contains(key) || (key == .overflow && dotsStill)))
       } else {
         view.isHidden = true
       }
@@ -2058,25 +2138,35 @@ final class TitlePill: NSView {
         project.ink = ink
         project.accent = s.accent
         let arriving = !project.isShown || project.frame.isEmpty
-        // Its words and dot fade out or in on the row's move, as one change (`setLabel`); arriving, it shows as it is.
+        // Its words and dot are covered or uncovered on the row's move, as one change (`setLabel`); arriving, it shows as
+        // it is.
         project.setLabel(step.project == .icon ? s.project?.iconOnly : s.project, animation: arriving ? nil : layoutMotion)
         project.errors = s.projectErrors
         projectWidth = buttonWidth
         if arriving, !turnedBack.contains(.project) { LayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
+        if arriving, !unfolding.contains(.project) { project.layer?.mask = nil }
         if arriving { fadeProject(in: true, animation: foldFade(.project)) }
         project.needsLayout = true
         continue
       } else if button == .extensions {
         guard let cluster = extensionCluster else { continue }
-        let arriving = cluster.isHidden || cluster.frame.isEmpty
-        cluster.isHidden = false
+        let arriving = !extensionsFade.isShown(cluster) || cluster.frame.isEmpty
         let clusterFrame = CGRect(x: right, y: (height - 30) / 2, width: buttonWidth, height: 30)
-        if arriving { LayerMotion.set(cluster, frame: clusterFrame, animation: nil) } else { put(cluster, clusterFrame) }
-        if arriving, let fade = extensionsFadeIn { LayerMotion.fadeIn(cluster, animation: fade) }
+        laidNow[button] = clusterFrame
+        if arriving, !turnedBack.contains(button) { LayerMotion.set(cluster, frame: clusterFrame, animation: nil) } else { put(cluster, clusterFrame) }
+        if unfolding.contains(button) {
+          extensionsFade.show(cluster, true, animation: foldFade(button))
+        } else {
+          if arriving { cluster.layer?.mask = nil }
+          extensionsFade.show(cluster, true, animation: nil)
+          if arriving, let fade = extensionsFadeIn { LayerMotion.fadeIn(cluster, animation: fade) }
+        }
+        cluster.inert = false
         extensionsFadeIn = nil
         continue
       } else if let own = fixed[button] {
         let arriving = !own.isShown
+        if arriving, !unfolding.contains(button) { own.layer?.mask = nil }
         own.show(true, animation: own.frame.isEmpty && !laidButtons ? nil : foldFade(button))
         if arriving, !turnedBack.contains(button) { LayerMotion.set(own, frame: frame, animation: nil) } else { put(own, frame) }
         view = own
@@ -2096,6 +2186,9 @@ final class TitlePill: NSView {
         }
         if let pillButton = made as? PillIconButton {
           let arriving = !pillButton.isShown || made.frame.isEmpty
+          // Not uncovered on this move: whole, with no cut left from a fold still under way (the "…" standing still gets
+          // its own below, `foldCuts`).
+          if arriving, !unfolding.contains(button) { made.layer?.mask = nil }
           pillButton.show(true, animation: made.frame.isEmpty && !laidButtons ? nil : foldFade(button))
           if arriving, !turnedBack.contains(button) { LayerMotion.set(made, frame: frame, animation: nil) } else { put(made, frame) }
         } else {
@@ -2111,13 +2204,30 @@ final class TitlePill: NSView {
       }
     }
     laidButtons = true
-    if merges, let motion = layoutMotion {
-      mergeFolds(folding: folding, unfolding: unfolding, turnedBack: turnedBack, from: laidRightFrames, to: laidNow, fixed: fixed, motion: motion)
+    // Each button folding or unfolding on this move, and a "…" standing still as it comes or goes (`dotsStill`): the edges
+    // beside it in the row that stay (where they show now, and where they go), cut once the title is placed (its end is
+    // the edge before it when nothing else is).
+    var foldCuts: [(layer: CALayer, frame: CGRect, going: Bool, left: (from: CGFloat, to: CGFloat)?, right: (from: CGFloat, to: CGFloat)?)] = []
+    if layoutMotion != nil, !folding.isEmpty || !unfolding.isEmpty {
+      let stayers = Set(laidRightFrames.keys).intersection(laidNow.keys).filter { !$0.isSpace }
+      func shownNow(_ key: PillButton) -> CGRect {
+        rightView(key, fixed: fixed)?.layer?.presentation()?.frame ?? laidRightFrames[key] ?? .zero
+      }
+      for key in folding.union(unfolding).union(dotsStill ? [.overflow] : []) {
+        let going = key == .overflow ? !wanted.contains(.overflow) : folding.contains(key)
+        let side = going ? laidRightFrames : laidNow
+        guard let at = side[key], let layer = rightView(key, fixed: fixed)?.layer else { continue }
+        let others = stayers.subtracting([key])
+        let before = others.filter { side[$0]!.maxX <= at.minX + 1 }.max { side[$0]!.maxX < side[$1]!.maxX }
+        let after = others.filter { side[$0]!.minX >= at.maxX - 1 }.min { side[$0]!.minX < side[$1]!.minX }
+        foldCuts.append((layer, at, going, before.map { (shownNow($0).maxX, laidNow[$0]!.maxX) },
+                         after.map { (shownNow($0).minX, laidNow[$0]!.minX) }))
+      }
     }
     laidRightFrames = laidNow
     // What this row's "…" lists now, for the next layout's buttons coming out of it.
     let foldedKeys = (fold?.folded ?? []).compactMap(PillButton.init(item:))
-    laidListed = Set(foldedKeys + Array(fixed.keys) + Array(ownViews.keys) + [.project]).filter { !wanted.contains($0) && listed($0) }
+    laidListed = Set(foldedKeys + Array(fixed.keys) + Array(ownViews.keys) + [.project, .extensions]).filter { !wanted.contains($0) && listed($0) }
     foldsExtensionsNow = foldsExtensions
     reportFoldAnchor()
     let hasRightButtons = !buttons.isEmpty
@@ -2275,11 +2385,23 @@ final class TitlePill: NSView {
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
     let plateEnd = plateButtons?.maxX ?? (hasRightButtons ? right - gap : bounds.width)
     let x = min(maxX, s.showsURL ? left : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
-    // Where the title shows now (part way through a move, where the move has it), for the page's marker after it.
-    let groupShown = titleGroup.isHidden ? nil : titleGroup.layer?.presentation()?.frame ?? titleGroup.frame
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
+    // The title's end where it shows now, a gap after it: the edge that cuts what stands after it on the move.
+    let titleEndShown = titleGroup.isHidden || titleGroup.frame.isEmpty ? nil
+      : (titleGroup.layer?.presentation()?.frame ?? titleGroup.frame).maxX + Self.titleCutGap
     put(titleGroup, snappedGroup)
+    let titleEnd = titleGroup.isHidden ? nil : titleEndShown.map { (from: $0, to: snappedGroup.maxX + Self.titleCutGap) }
+    if let motion = layoutMotion {
+      for cut in foldCuts {
+        Self.cutByEdges(cut.layer, frame: cut.frame, left: cut.left ?? titleEnd, right: cut.right, going: cut.going, motion: motion)
+      }
+    }
+    if !wiping.isEmpty {
+      // The first of what follows the left-hand controls, shown now and before the move.
+      let edge = followers.first { !$0.isHidden && followersShown[ObjectIdentifier($0)] != nil }
+      wipeNav(wiping, from: edge.flatMap { followersShown[ObjectIdentifier($0)] }, to: edge?.frame.minX, motion: layoutMotion)
+    }
     if incognitoTag.expanded || titleGroup.layer?.mask === titleCover { coverTitle(nil) }
     var addressTrailingEnd = snappedGroup.maxX
     let focusBox: CGFloat = 20
@@ -2291,14 +2413,14 @@ final class TitlePill: NSView {
         let fx = addressTrailingEnd + 4
         let frame = PixelSnap.snap(CGRect(x: fx + (focusBox - image.size.width) / 2, y: (height - image.size.height) / 2,
                                               width: image.size.width, height: image.size.height), in: self)
-        placeMarker(frame, after: snappedGroup, shown: groupShown)
+        placeMarker(frame, titleEnd: titleEnd)
         let host = CGRect(x: fx, y: 0, width: focusBox, height: height)
         if focusHost.frame != host { focusHost.frame = host }
         addressTrailingEnd = fx + focusBox
       }
       Self.setHidden(focusHost, false)
     } else {
-      removeMarker(after: snappedGroup, shown: groupShown)
+      removeMarker(titleEnd: titleEnd)
       Self.setHidden(focusHost, true)
     }
     // The title's plate: from the left-hand controls (a plate's gap after reload) through copy link's end, 28 pt tall, the
@@ -2457,70 +2579,71 @@ final class TitlePill: NSView {
     }
   }
 
-  /// The page's marker after the title (its pane, typing, a video) leaving: it fades out as it goes with the title.
+  /// The page's marker after the title (its pane, typing, a video) leaving: it stands where it was while the title's end
+  /// covers it, then hides.
   private var markerLeaving = false
-  /// Each marker move: only the last one's end hides it.
+  /// Each marker change: only the last one's end hides it.
   private var markerToken = 0
 
-  /// The page's marker at `frame`, a few points after the title's group (`group`, where this layout puts it). On the
-  /// layout's move it goes with the title on the same curve, so it never lies over the words; coming in, it starts
-  /// beside where the title shows now (`shown`) and fades in as it goes. Without a move, at once.
-  private func placeMarker(_ frame: CGRect, after group: CGRect, shown: CGRect?) {
-    let wasLeaving = markerLeaving
-    let arriving = focusIndicator.isHidden || wasLeaving
+  /// The page's marker at `frame`, a few points after the title. Coming in on the layout's move, it stands at its place
+  /// from the start, whole, and the title's trailing edge (`titleEnd`, where it shows now and where it goes) uncovers it
+  /// as it passes, so it's never drawn over the title's words. Shown already, it moves with the title on the title's
+  /// curve, Reduce Motion or not (the title still moves under it, on the Back and Forward spring). Coming without a move
+  /// (or under Reduce Motion), at once.
+  private func placeMarker(_ frame: CGRect, titleEnd: (from: CGFloat, to: CGFloat)?) {
+    let arriving = focusIndicator.isHidden || markerLeaving
     markerLeaving = false
     markerToken &+= 1
-    guard let motion = layoutMotion, AnimationPolicy.app.enabled else {
+    if !arriving, let motion = layoutMotion, AnimationPolicy.app.enabled {
+      LayerMotion.set(focusIndicator, frame: frame, animation: motion)
+      return
+    }
+    guard let motion = FoldMotion.slides(layoutMotion) else {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
+      focusIndicator.mask = nil
       LayerMotion.set(focusIndicator, frame: frame, animation: nil)
-      LayerMotion.set(focusIndicator, "opacity", to: 1, animation: nil)
       focusIndicator.isHidden = false
       CATransaction.commit()
       return
     }
-    if arriving, !wasLeaving {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      LayerMotion.set(focusIndicator, frame: frame.offsetBy(dx: (shown?.maxX ?? group.maxX) - group.maxX, dy: 0), animation: nil)
-      LayerMotion.set(focusIndicator, "opacity", to: 0, animation: nil)
-      focusIndicator.isHidden = false
-      CATransaction.commit()
-    }
-    LayerMotion.set(focusIndicator, frame: frame, animation: motion)
-    LayerMotion.set(focusIndicator, "opacity", to: 1, animation: motion)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    LayerMotion.set(focusIndicator, frame: frame, animation: nil)
+    focusIndicator.isHidden = false
+    CATransaction.commit()
+    Self.cutByEdges(focusIndicator, frame: frame, left: titleEnd, right: nil, going: false, motion: motion)
   }
 
-  /// The page's marker going: on the layout's move it fades out as it goes with the title (to beside where `group` ends
-  /// up, from beside `shown`), then hides; without one, at once.
-  private func removeMarker(after group: CGRect, shown: CGRect?) {
+  /// The page's marker going: on the layout's move it stands where it is, whole, while the title's trailing edge
+  /// (`titleEnd`) covers it as it passes, then hides; without a move (or under Reduce Motion), at once.
+  private func removeMarker(titleEnd: (from: CGFloat, to: CGFloat)?) {
     guard !focusIndicator.isHidden, !markerLeaving else { return }
     markerToken &+= 1
-    guard let motion = layoutMotion, AnimationPolicy.app.enabled, window != nil else {
+    guard let motion = FoldMotion.slides(layoutMotion), window != nil else {
+      focusIndicator.mask = nil
       focusIndicator.isHidden = true
       return
     }
     markerLeaving = true
     let token = markerToken
-    let dx = group.maxX - (shown?.maxX ?? group.maxX)
-    LayerMotion.set(focusIndicator, frame: focusIndicator.frame.offsetBy(dx: dx, dy: 0), animation: motion)
-    LayerMotion.set(focusIndicator, "opacity", to: 0, animation: motion)
+    Self.cutByEdges(focusIndicator, frame: focusIndicator.frame, left: titleEnd, right: nil, going: true, motion: motion)
     LayerMotion.after(motion, on: focusIndicator) { [weak self] in
       guard let self, self.markerToken == token, self.markerLeaving else { return }
       self.markerLeaving = false
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       self.focusIndicator.isHidden = true
-      LayerMotion.set(self.focusIndicator, "opacity", to: 1, animation: nil)
+      self.focusIndicator.mask = nil
       CATransaction.commit()
     }
   }
 
   /// The project's button in or out on `.transition(.opacity)`, under `animation` (the layout's curve; at once without
-  /// one, or before the row's first layout). Folded into the "…", it's hidden once faded, as when its page has none, so
-  /// the row widening again fades it back in.
-  private func fadeProject(in shown: Bool, animation: Animation?) {
-    project.show(shown, animation: laidButtons ? animation : nil)
+  /// one, or before the row's first layout). Folding into the "…" (`fades` false), it stays whole for the move while the
+  /// edges beside it cover it, then hides, as when its page has none.
+  private func fadeProject(in shown: Bool, animation: Animation?, fades: Bool = true) {
+    project.show(shown, animation: laidButtons ? animation : nil, fades: fades)
   }
 
   /// The mini-window hover fill the last layout showed: it eases only when that changes.
@@ -3417,8 +3540,9 @@ final class NavButton: NSView {
 
   /// Taken away (nothing to go back or forward to): scaled and faded out under `animation`, else at once. Its hover and
   /// press end here, as a removed surface's would: without that, Back taken away under the pointer came back grown,
-  /// with no tooltip.
-  func disappear(animation: Animation?) {
+  /// with no tooltip. `fades` false: it stays as drawn, taking no clicks (something else covers it as it goes, the
+  /// title's edge), and is hidden once `animation` is over.
+  func disappear(animation: Animation?, fades: Bool = true) {
     generation += 1
     // Leaving first: the hover's and press's ends below don't spring the glyph back as it goes.
     leaving = animation != nil && layer != nil
@@ -3432,6 +3556,13 @@ final class NavButton: NSView {
       return
     }
     let current = generation
+    guard fades else {
+      return LayerMotion.after(animation, on: layer) { [weak self] in
+        guard let self, self.generation == current, self.leaving else { return }
+        self.leaving = false
+        self.isHidden = true
+      }
+    }
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak self] in
       MainActor.assumeIsolated {
@@ -3503,9 +3634,9 @@ final class PillIconButton: NSView {
   var isShown: Bool { fade.isShown(self) }
 
   /// Shown or hidden under `animation` (`.transition(.opacity)`). Gone, it's no longer hovered: shown again, it starts
-  /// unhovered.
-  func show(_ on: Bool, animation: Animation?) {
-    fade.show(self, on, animation: animation) { [weak self] in
+  /// unhovered. `fades` false: leaving, it stays as drawn until `animation` is over (`OpacityTransition`).
+  func show(_ on: Bool, animation: Animation?, fades: Bool = true) {
+    fade.show(self, on, animation: animation, fades: fades) { [weak self] in
       guard let self, self.hovering else { return }
       self.hovering = false
       self.needsLayout = true
