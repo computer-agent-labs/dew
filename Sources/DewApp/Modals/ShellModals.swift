@@ -1190,7 +1190,8 @@ final class PeekButtons: NSView {
       fill.backgroundColor = fillColor.cgColor(in: appearance)
       tint.backgroundColor = tintColor.cgColor(in: appearance)
       // The emboss stays laid out pressed too: the face fades it (`face`) instead of hiding it.
-      emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: true)
+      let rim = app.palette.levels.rim(dark: ColorMath.isDark(appearance), on: fillColor.rgba(for: appearance))
+      emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: true, rim: rim)
       face(animation: nil)
       let scale = window?.backingScaleFactor ?? 2
       if let chosenSpec = chosen.flatMap(CommandIcons.spec),
@@ -1223,7 +1224,7 @@ final class PeekButtons: NSView {
       }
       LayerMotion.set(pressedIn, "opacity", to: pressed ? 1 : 0, animation: animation)
       for l in [emboss.shadow, emboss.light] { LayerMotion.set(l, "opacity", to: pressed ? 0 : 1, animation: animation) }
-      LayerMotion.replace(hover, "backgroundColor", to: (hovering && !pressed ? NSColor.background3Glass : .clear).cgColor(in: appearance),
+      LayerMotion.replace(hover, "backgroundColor", to: (hovering && !pressed ? app.palette.levels.background3Glass : .clear).cgColor(in: appearance),
                               animation: animation)
     }
 

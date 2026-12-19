@@ -935,7 +935,8 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     let raised = (look.shown || hovering) && !pressed && !look.dropIn && !look.foldTarget
     let dark = ColorMath.isDark(appearance)
     keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
-    emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale)
+    emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
+                  rim: raised ? app.palette.levels.rim(dark: dark, on: color.rgba(for: appearance)) : nil)
     heldEdge.update(look.dropIn || look.foldTarget, in: bounds, accent: app.palette.accent, appearance: appearance)
     // A pair's two tiles: the main page's from the row's start to its middle, the side page's from there to its end.
     let paired = side != nil

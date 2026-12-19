@@ -100,6 +100,7 @@ final class CrashNoteCard: NSView {
       emoji.frame = CGRect(x: inner.minX - 2, y: rowMid - es.height / 2, width: es.width, height: es.height)
       title.frame = CGRect(x: lead - 2, y: y + (rowHeight - ts.height) / 2, width: min(ts.width, titleRoom + 4), height: ts.height)
       close.frame = CGRect(x: inner.maxX - 18, y: wraps ? y : y + (rowHeight - 18) / 2, width: 18, height: 18)
+      close.surface = app.palette.background
     }
     y += rowHeight + 3
     if apply { detail.frame = CGRect(x: lead - 2, y: y, width: min(ds.width, detailRoom + 4), height: ds.height) }
@@ -210,6 +211,7 @@ final class CrashNoteCard: NSView {
     var action: (() -> Void)?
     private let glyph = StillLayer()
     private var hovering = false
+    var surface = NSColor.clear { didSet { if surface != oldValue { needsLayout = true } } }
     private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
@@ -235,7 +237,8 @@ final class CrashNoteCard: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      // color: the card's themed surface supplies its hover level.
+      layer?.backgroundColor = (hovering ? ThemeLevels.of(surface).background3Glass : .clear).cgColor(in: appearance)
       if let image = SymbolImages.image("xmark", pointSize: 9.5, weight: .bold, color: .textTertiary,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)

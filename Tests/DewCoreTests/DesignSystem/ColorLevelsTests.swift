@@ -95,6 +95,37 @@ final class ColorLevelsTests: XCTestCase {
     }
   }
 
+  /// A raised face with no fill of its own: the recipe's white on Light, Dark and System, exactly; on a colorful base,
+  /// as see-through and as light as that white makes it, but keeping the base's color. White 42 % over a light green
+  /// frame came out cream (chroma 0.065 to 0.037).
+  func testARaisedFaceKeepsTheThemesColor() {
+    let recipe = [GlassRecipe.raised, GlassRecipe.raisedHover, GlassRecipe.raisedSelected]
+    for (levels, dark) in [(ColorLevels(base: ColorLevels.lightZero), false), (ColorLevels(base: ColorLevels.darkZero), true)] {
+      for (face, step) in zip(levels.raised, recipe) {
+        XCTAssertEqual(face, RGBA(r: 1, g: 1, b: 1, a: dark ? step.dark : step.light), "Brand zero: the recipe's white")
+      }
+    }
+    for hex in ["C5D3A4", "B3F0C7", "FCE4EC", "202536", "3A2440"] {
+      let levels = ColorLevels(base: RGBA(hex: hex)!), base = levels.base.oklch
+      for (face, step) in zip(levels.raised, recipe) {
+        let opacity = levels.isLight ? step.light : step.dark
+        let shown = face.composited(over: levels.base).oklch
+        let white = RGBA(r: 1, g: 1, b: 1, a: opacity).composited(over: levels.base).oklch
+        XCTAssertEqual(face.a, opacity, "\(hex): as see-through as the recipe's white")
+        XCTAssertEqual(shown.l, white.l, accuracy: 0.02, "\(hex): as light as the recipe's white makes it")
+        XCTAssertGreaterThanOrEqual(shown.c, white.c - 0.0005, "\(hex): no more drained than under white (\(face.hex))")
+        XCTAssertLessThan(abs(remainder(shown.h - base.h, 360)), 6, "\(hex): in the base's hue")
+      }
+    }
+    // The owner's light green frame (Personal) and a mint one, at rest: most of their color kept.
+    for hex in ["C5D3A4", "B3F0C7"] {
+      let levels = ColorLevels(base: RGBA(hex: hex)!)
+      XCTAssertGreaterThan(levels.raised[0].composited(over: levels.base).oklch.c, levels.base.oklch.c * 0.85, hex)
+    }
+    assertHex(ThemeLevels.fixed.raised.rgba(for: Appearances.light).composited(over: ColorLevels.lightZero),
+              RGBA(r: 1, g: 1, b: 1, a: GlassRecipe.raised.light).composited(over: ColorLevels.lightZero).hex, tolerance: 0)
+  }
+
   /// Each step goes the same way, away from the base, and text keeps its floor on Background 4, the
   /// deepest surface words sit on: primary 7:1, secondary 4.5:1, tertiary 3:1. On Light and Dark, the Ink glass, Magic
   /// frames from pages of every lightness and Personal's most colorful light and dark frames.

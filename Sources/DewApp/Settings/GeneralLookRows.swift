@@ -650,8 +650,8 @@ private final class AddressBarPicture: NSView {
     let column = floor(bounds.width * 0.39)
     let x = right ? bounds.width - column : 0
     let page = CGRect(x: right ? 4 : column, y: 4, width: max(0, bounds.width - column - 4), height: bounds.height - 8)
-    fill(bounds, .background3, 6)
-    fill(page, .background1, 4)
+    fill(bounds, .background3, 6) // color: no theme here: cached picture is drawn once per look
+    fill(page, .background1, 4) // color: no theme here: cached picture is drawn once per look
     let address = CGRect(x: sidebar ? x + 4 : page.minX + 4, y: 8, width: (sidebar ? column : page.width) - 8, height: 8)
     fill(address, accent, 3)
     for i in 0..<3 {
@@ -735,12 +735,12 @@ struct SettingsChoiceColors: Equatable {
   /// Before its row has read the palette.
   init() {
     accent = .accentMain
-    background = .background1
+    background = .background1 // color: no theme here: palette is not available before the row enters a window
   }
 
   @MainActor init(app: AppState?) {
     accent = app?.palette.accent ?? .accentMain
-    background = app?.palette.background ?? .background1
+    background = app?.palette.background ?? .background1 // color: no theme here: palette is unavailable during initial construction
   }
 }
 
@@ -859,7 +859,7 @@ final class SettingsChoiceTile: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    background.update(bounds: bounds, on: on, hovered: hovered, dark: dark, accent: colors.accent, appearance: appearance)
+    background.update(bounds: bounds, on: on, hovered: hovered, dark: dark, accent: colors.accent, colors: colors, appearance: appearance)
     let pad = ThemePickerRow.tilePadding
     let inner = max(0, bounds.width - 2 * pad)
     picture.frame = CGRect(x: pad, y: pad, width: inner, height: pictureHeight)
@@ -963,8 +963,8 @@ final class SettingsChoiceTile: NSView {
   }
 }
 
-/// A picked-from card's background, as the setup's cards, r12 continuous: unpicked, the raised face (`raisedWhite`,
-/// `raisedWhiteHover` hovered) with a 0.5 pt edge (`line`); picked, raised (`raisedWhiteSelected` with a black 25 % / 8 %
+/// A picked-from card's background, as the setup's cards, r12 continuous: unpicked, the raised face (the theme's raised face,
+/// its hover face hovered) with a 0.5 pt edge (`line`); picked, raised (the theme's selected raised face with a black 25 % / 8 %
 /// shadow, r4, 1 down) with the accent's 1.5 pt ring. Changes show at once.
 @MainActor
 final class SettingsChoiceTileBackground {
@@ -986,21 +986,21 @@ final class SettingsChoiceTileBackground {
     layer?.addSublayer(edge)
   }
 
-  func update(bounds: CGRect, on: Bool, hovered: Bool, dark: Bool, accent: NSColor, appearance: NSAppearance) {
+  func update(bounds: CGRect, on: Bool, hovered: Bool, dark: Bool, accent: NSColor, colors: SettingsChoiceColors, appearance: NSAppearance) {
     let radius: CGFloat = 12
     let shape = Shapes.continuous(bounds, radius: radius)
     // The fill: the layer's own background in Core Animation's continuous corner (Shapes.fill).
     Shapes.fill(fill, bounds, radius: radius)
     edge.frame = bounds
     if on {
-      fill.backgroundColor = NSColor.raisedWhiteSelected.cgColor(in: appearance)
+      fill.backgroundColor = ThemeLevels.of(colors.background).raisedSelected.cgColor(in: appearance)
       fill.shadowPath = shape
       fill.shadowOpacity = dark ? 0.25 : 0.08
       edge.lineWidth = 1.5
       edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 1.5)
       edge.strokeColor = accent.cgColor(in: appearance)
     } else {
-      fill.backgroundColor = (hovered ? NSColor.raisedWhiteHover : .raisedWhite).cgColor(in: appearance)
+      fill.backgroundColor = (hovered ? ThemeLevels.of(colors.background).raisedHover : ThemeLevels.of(colors.background).raised).cgColor(in: appearance)
       fill.shadowPath = nil
       fill.shadowOpacity = 0
       edge.lineWidth = 0.5

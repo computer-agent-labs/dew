@@ -28,11 +28,12 @@ final class NumberBadge: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   /// Shows `number` in the bottom-right corner of `corner` (its superview's coordinates), 1 pt in.
-  func show(_ number: Int, inCornerOf corner: CGRect) {
+  // color: no theme here: callers without a palette keep the neutral badge default.
+  func show(_ number: Int, inCornerOf corner: CGRect, background: NSColor = .background2) {
     self.number = number
     let appearance = superview?.effectiveAppearance ?? effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let back = SymbolImages.image("circle.fill", pointSize: 15, color: NSColor.background2, appearance: appearance, scale: scale)
+    let back = SymbolImages.image("circle.fill", pointSize: 15, color: background, appearance: appearance, scale: scale)
     let front = SymbolImages.image("\(number).circle.fill", pointSize: 14, color: .textPrimary, appearance: appearance, scale: scale)
     let size = CGSize(width: max(back?.size.width ?? 0, front?.size.width ?? 0), height: max(back?.size.height ?? 0, front?.size.height ?? 0))
     frame = CGRect(x: corner.maxX - 1 - size.width, y: corner.maxY - 1 - size.height, width: size.width, height: size.height)

@@ -1356,7 +1356,8 @@ final class StripPagesList: NSView {
       let dark = ColorMath.isDark(appearance)
       let scale = window?.backingScaleFactor ?? 2
       keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
-      emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale)
+      emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
+                    rim: raised ? app.palette.levels.rim(dark: dark, on: color.rgba(for: appearance)) : nil)
       let paired = side != nil
       mainTile.isHidden = !paired
       sideTile.isHidden = !paired

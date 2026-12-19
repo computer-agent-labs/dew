@@ -786,7 +786,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     if deferSwiftUIChrome {
       hasDeferredSwiftUIChrome = true
       let early = MiniWindowEarlyContentView(frame: NSRect(origin: .zero, size: size),
-                                             windowCornerRadius: app.layout.windowCornerRadius)
+                                             windowCornerRadius: app.layout.windowCornerRadius,
+                                             background: app.palette.levels.background1)
       early.onNeedFullChrome = { [weak self] in self?.installSwiftUIChromeIfNeeded() }
       earlyContentView = early
       window.contentView = early
@@ -1152,11 +1153,13 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 @MainActor
 private final class MiniWindowEarlyContentView: NSView {
   let browserContainer: BrowserContainerView
+  private let background: NSColor
   var onNeedFullChrome: (@MainActor () -> Void)?
   private let headerHeight = MiniWindowRegistry.headerHeight
   private var headerTracking: NSTrackingArea?
 
-  init(frame: NSRect, windowCornerRadius: CGFloat) {
+  init(frame: NSRect, windowCornerRadius: CGFloat, background: NSColor) {
+    self.background = background
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: windowCornerRadius)
     let pageRadius = max(0, radius - ShellGeometry.cardOutlineInset)
     let pageFrame = Self.pageRect(in: frame.size, header: MiniWindowRegistry.headerHeight)
@@ -1166,7 +1169,7 @@ private final class MiniWindowEarlyContentView: NSView {
     layer?.masksToBounds = true
     layer?.cornerRadius = windowCornerRadius
     layer?.cornerCurve = WindowCorners.layerCurve
-    layer?.backgroundColor = NSColor.background1.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = background.cgColor(in: effectiveAppearance)
     browserContainer.layer?.cornerRadius = pageRadius
     addSubview(browserContainer)
   }

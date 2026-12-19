@@ -738,7 +738,7 @@ final class ToolTipBubble: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let radius = DewToolTipMetrics.cornerRadius
     let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let background = palette?.background ?? .background1
+    let background = palette?.background ?? .background1 // color: no theme here: standalone tooltips have no owner palette
     // The background: the frame's glass, or the solid frame color and its hairline.
     let glassy = palette?.glassFrame ?? true
     if glassy {
@@ -777,7 +777,8 @@ final class ToolTipBubble: NSView {
     }
     if emboss.shadow.superlayer == nil { layer?.insertSublayer(emboss.shadow, at: 0) }
     if emboss.light.superlayer == nil { layer?.addSublayer(emboss.light) }
-    emboss.update(rect: bubble, cornerRadius: radius, dark: dark, isOn: true)
+    emboss.update(rect: bubble, cornerRadius: radius, dark: dark, isOn: true,
+                  rim: palette?.levels.rim(dark: dark, on: background.rgba(for: appearance)))
     // The body.
     content.subviews.forEach { $0.removeFromSuperview() }
     content.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }

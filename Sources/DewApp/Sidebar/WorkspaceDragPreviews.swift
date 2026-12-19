@@ -206,12 +206,14 @@ final class FavoriteDragPreview: NSView {
     let path = Shapes.continuous(tileFrame, radius: radius)
     chip.frame = bounds
     chip.path = path
-    chip.fillColor = NSColor.raisedWhite.cgColor(in: appearance)
+    let face = app.palette.levels.raised
+    chip.fillColor = face.cgColor(in: appearance)
     tint.frame = bounds
     tint.path = path
     // `favoriteTint`: the accent in Magic, else Main's color (the accent).
     tint.fillColor = accent.tint(.soft).cgColor(in: appearance)
-    emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true)
+    emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true,
+                  rim: app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance)))
     favicon.frame = CGRect(x: tileFrame.midX - 9, y: tileFrame.midY - 9, width: 18, height: 18)
   }
 }

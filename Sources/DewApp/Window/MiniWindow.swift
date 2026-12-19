@@ -946,7 +946,7 @@ final class MiniWindowBackground: NSView {
     let opacity = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     fill.alphaValue = 1
     // color: the frame glass's fill (glassFillOpacity)
-    fill.layer?.backgroundColor = NSColor.staticBackground.opacity(opacity).cgColor(in: appearance)
+    fill.layer?.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: appearance)
   }
 }
 

@@ -121,6 +121,7 @@ final class StripPillDropChoices: NSView {
     guard let offer else { return }
     // Each drop choice has its own key face (2026-12-07).
     // A quiet choice is a key at rest on the strip: its background's Background 2 (design rule C18).
+    // color: the choice's owner supplies its themed background.
     let quiet = ThemeLevels.of(background).background2
     for view in [folder, subpage] {
       let box = offer.frame(for: view.choice)

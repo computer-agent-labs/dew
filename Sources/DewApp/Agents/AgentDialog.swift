@@ -713,6 +713,7 @@ final class AgentDialogCard: SizedModal {
 /// title's line): 9 pt in, at least 24 pt tall, never stretched taller.
 @MainActor
 final class AgentDialogDecline: NSView {
+  private let app: AppState
   private let spec: PromptCard.Button
   private let compact: Bool
   private let fill = StillLayer()
@@ -723,6 +724,7 @@ final class AgentDialogDecline: NSView {
   private var tracking: NSTrackingArea?
 
   init(app: AppState, spec: PromptCard.Button, compact: Bool = false) {
+    self.app = app
     self.spec = spec
     self.compact = compact
     super.init(frame: .zero)
@@ -815,7 +817,7 @@ final class AgentDialogDecline: NSView {
     let appearance = effectiveAppearance
     fill.frame = bounds
     // (`.buttonStyle(.dewPlain)`: its press dims it a touch.)
-    fill.backgroundColor = (pressed ? NSColor.background4Glass : .background2Glass).cgColor(in: appearance)
+    fill.backgroundColor = (pressed ? app.palette.levels.background4Glass : app.palette.levels.background2Glass).cgColor(in: appearance)
     label.textColor = .textPrimary
     esc.textColor = .textSecondary
     if stacked, wrapsTitle(bounds.width) {

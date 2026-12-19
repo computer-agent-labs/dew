@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The sidebar cards' look (Rows/Embossed.swift's `EmbossedCardBackground`): the frame's glass in the pills' corners
-/// (the incognito frame's fill in a private window), else the favorite tiles' light chip (white 6 % dark / 42 % light);
+/// (the incognito frame's fill in a private window), else the favorite tiles' themed raised face;
 /// embossed. Over the new page's frosted picture (`OverFrostedPicture`: the Agents hub's pages, a Dew Agent chat's tab)
 /// it's white glass a step off the page instead (`EmbossedCardBackground.frostedWhite`), on glass
 /// that draws no second backdrop over the blur under it (`overFrostedUnderlay`).
@@ -19,8 +19,8 @@ final class EmbossedCard: NSView {
   var embossed = true { didSet { if embossed != oldValue { needsLayout = true } } }
   /// Ask Dew's key in the sidebar's row (`EmbossedCardBackground.raisedKey`): the key's foot (`KeyEdge`, in dark too)
   /// along the face's bottom and the page rows' light, with no side under the face and no shadow, so it sits with the
-  /// flat sidebar toggle and Lazy Search beside it (design rule X13). Its face is the favorites' (white over the panel's
-  /// glass), never a glass of its own.
+  /// flat sidebar toggle and Lazy Search beside it (design rule X13). Its face is the favorites' raised face over the
+  /// panel's glass, never a glass of its own.
   var raisedKey = false { didSet { if raisedKey != oldValue { sync(shown); needsLayout = true } } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = StillShapeLayer()
@@ -210,7 +210,7 @@ final class EmbossedCard: NSView {
     let frosted = frostedLook
     // Ask Dew's key has no glass of its own: a second glass over the sidebar's took the theme's color twice and lost the
     // panel's own (the desktop through it), so on a Magic or Personal theme the key stood out in another color. It's
-    // the favorites' face instead: white over the panel's glass, a step lighter in the panel's own color.
+    // the favorites' raised face instead, a step lighter in the panel's own color.
     if new.glassFrame || liveGlass, !(frosted && onCard), !raisedKey {
       let view: GlassView
       if let made = glass {
@@ -345,7 +345,7 @@ final class EmbossedCard: NSView {
         // color: the frosted card's white recipe
         chip.fillColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
-        chip.fillColor = NSColor.raisedWhite.cgColor(in: appearance)
+        chip.fillColor = app.palette.levels.raised.cgColor(in: appearance)
       }
     }
     wash.isHidden = washColor == nil
@@ -357,9 +357,9 @@ final class EmbossedCard: NSView {
     // X13).
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2,
                    darkFoot: true, withSide: false)
-    // The theme's light on the face it lies on: the white chip, or the theme's color at the glass's opacity.
+    // The theme's light on the face it lies on: the raised chip, or the theme's color at the glass's opacity.
     let face: RGBA? = frosted || pageGlass != nil || onPanel ? nil
-      : glass == nil ? NSColor.raisedWhite.rgba(for: appearance)
+      : glass == nil ? app.palette.levels.raised.rgba(for: appearance)
       : { let c = look.background.rgba(for: appearance)
           let opacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
           // color: the theme's background at its glass's opacity

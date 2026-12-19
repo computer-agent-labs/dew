@@ -462,7 +462,7 @@ final class ThemePickerContent: NSView {
       shown.useAppTheme()
       withAppAnimation(.fastSnap) { app?.showsThemePicker = false }
     })
-    scope = ScopeSwitch(all: { [weak app] in
+    scope = ScopeSwitch(levels: app.palette.levels, all: { [weak app] in
       // The default's colors: the app picker (already on Personal), the same panel.
       guard let app, app.themePickerWorkspaceID != nil else { return }
       app.showThemePicker()
@@ -696,13 +696,15 @@ final class ThemePickerContent: NSView {
   /// "All workspaces" and the window's workspace by name, each a text button half the row wide (13 pt medium), the one
   /// edited on AppearanceSwitch's soft chip (Background 4, r8) in text primary, the other in tertiary.
   final class ScopeSwitch: NSView {
+    private let levels: ThemeLevels
     private let allButton = StandardButton()
     private let workspaceButton = StandardButton()
     private let allLabel = Label(labelWithString: "All workspaces")
     private let workspaceLabel = Label(labelWithString: "")
     private var editsWorkspace = false
 
-    init(all: @escaping () -> Void, workspace: @escaping () -> Void) {
+    init(levels: ThemeLevels, all: @escaping () -> Void, workspace: @escaping () -> Void) {
+      self.levels = levels
       super.init(frame: .zero)
       wantsLayer = true
       for (button, label, id) in [(allButton, allLabel, "all"), (workspaceButton, workspaceLabel, "workspace")] {
@@ -711,7 +713,7 @@ final class ThemePickerContent: NSView {
         label.alignment = .center
         button.content.addSubview(label)
         button.radius = 8
-        button.hoveredColor = NSColor.background3Glass
+        button.hoveredColor = levels.background3Glass
         button.setAccessibilityRole(.button)
         button.setAccessibilityIdentifier("themePicker.scope.\(id)")
         ViewAnchors.tag(button, "themePicker.scope.\(id)")
@@ -738,7 +740,7 @@ final class ThemePickerContent: NSView {
       allButton.frame = CGRect(x: 0, y: 0, width: half, height: bounds.height)
       workspaceButton.frame = CGRect(x: half + 6, y: 0, width: half, height: bounds.height)
       for (button, label, on) in [(allButton, allLabel, !editsWorkspace), (workspaceButton, workspaceLabel, editsWorkspace)] {
-        button.color = on ? NSColor.background4Glass : .clear
+        button.color = on ? levels.background4Glass : .clear
         label.textColor = on ? NSColor.textPrimary : NSColor.textTertiary
         let ls = label.intrinsicContentSize
         label.frame = CGRect(x: 6, y: (bounds.height - ls.height) / 2, width: button.bounds.width - 12, height: ls.height)
@@ -761,7 +763,10 @@ final class ThemePickerContent: NSView {
 
     static let width: CGFloat = 3 * 36 + 2 * 6
 
+    private unowned let app: AppState
+
     init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void) {
+      self.app = app
       self.theme = theme
       self.set = set
       super.init(frame: .zero)
@@ -805,7 +810,7 @@ final class ThemePickerContent: NSView {
         let on = current == option
         button.frame = CGRect(x: CGFloat(k) * (36 + 6), y: 0, width: 36, height: 28)
         button.color = on ? NSColor.textPrimary : NSColor.textTertiary
-        button.chip = on ? NSColor.background4Glass : nil
+        button.chip = on ? app.palette.levels.background4Glass : nil
         button.setAccessibilitySelected(on)
         button.needsLayout = true
       }
@@ -921,7 +926,7 @@ final class ThemePickerContent: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let size = ThemePickerContent.canvasSize
       Shapes.fill(ground, CGRect(origin: .zero, size: size), radius: 16)
-      ground.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      ground.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       specks.frame = CGRect(origin: CGPoint(x: 0, y: -Self.lift), size: size)
       if specksKey.map({ $0.dark != dark || $0.scale != scale }) ?? true {
         specksKey = (dark, scale)
@@ -1296,7 +1301,10 @@ final class ThemePickerContent: NSView {
     static let lineInset: CGFloat = 12
     static let inset: CGFloat = 9
 
+    private unowned let app: AppState
+
     init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void, ended: @escaping () -> Void) {
+      self.app = app
       self.theme = theme
       self.set = set
       self.ended = ended
@@ -1345,7 +1353,7 @@ final class ThemePickerContent: NSView {
       let x = Self.inset + CGFloat(value) * (width - 2 * Self.inset)
       track.frame = bounds
       track.path = CGPath(roundedRect: CGRect(x: 0, y: mid - 14, width: width, height: 28), cornerWidth: 14, cornerHeight: 14, transform: nil)
-      track.fillColor = NSColor.background2Glass.cgColor(in: appearance)
+      track.fillColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       let path = wave(trackWidth: width, mid: mid)
       line.frame = bounds
       line.path = path
@@ -1443,7 +1451,10 @@ final class ThemePickerContent: NSView {
     static let size: CGFloat = 62
     static let ringRadius: CGFloat = 25
 
+    private unowned let app: AppState
+
     init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void, ended: @escaping () -> Void) {
+      self.app = app
       self.theme = theme
       self.set = set
       self.ended = ended
@@ -1526,7 +1537,7 @@ final class ThemePickerContent: NSView {
         speck.bounds = CGRect(x: 0, y: 0, width: d, height: d)
         speck.cornerRadius = d / 2
         speck.position = CGPoint(x: c.x + CGFloat(sin(angle)) * Self.ringRadius, y: c.y - CGFloat(cos(angle)) * Self.ringRadius)
-        speck.backgroundColor = (lit ? accent : NSColor.background4Glass).cgColor(in: appearance)
+        speck.backgroundColor = (lit ? accent : app.palette.levels.background4Glass).cgColor(in: appearance)
       }
       // The face.
       let faceRect = CGRect(x: c.x - 18, y: c.y - 18, width: 36, height: 36)
@@ -1535,7 +1546,7 @@ final class ThemePickerContent: NSView {
       let local = CGRect(x: 0, y: 0, width: 36, height: 36)
       faceFill.frame = local
       faceFill.cornerRadius = 18
-      faceFill.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      faceFill.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       grain.frame = local
       grain.opacity = Float(0.2 + 0.4 * value)
       // `Circle().stroke(black 10 %, lineWidth: 2).blur(radius: 1).offset(y: 0.5)`, clipped by the face.

@@ -9,14 +9,14 @@ import DewCore
 enum HindsightKeptPanel {
   private static var panel: NSPanel?
 
-  static func show(_ page: HindsightPage, forget: @escaping @MainActor () -> Void) {
+  static func show(_ page: HindsightPage, app: AppState, forget: @escaping @MainActor () -> Void) {
     panel?.close()
     let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 620), styleMask: [.titled, .closable, .resizable, .utilityWindow],
                         backing: .buffered, defer: false)
     panel.title = "What Hindsight kept"
     panel.isReleasedWhenClosed = false
     panel.contentMinSize = NSSize(width: 420, height: 360)
-    panel.contentView = KeptView(page: page, forget: { [weak panel] in
+    panel.contentView = KeptView(page: page, app: app, forget: { [weak panel] in
       forget()
       panel?.close()
     }, close: { [weak panel] in panel?.close() })
@@ -26,6 +26,7 @@ enum HindsightKeptPanel {
   }
 
   private final class KeptView: NSView {
+    private let app: AppState
     private let title = Label(labelWithString: "")
     private let site = Label(labelWithString: "")
     private let warning: NSTextField?
@@ -34,12 +35,13 @@ enum HindsightKeptPanel {
     private let text = NSTextView()
     /// What happens to what it kept (`HindsightExtras.keptNote`), wrapping in the room the buttons leave.
     private let note = WrapLabel(wrappingLabelWithString: AppExtras.hindsight?.keptNote ?? "Kept on this Mac.")
-    private let forgetButton = NSButton(title: "Forget this page", target: nil, action: nil)
-    private let closeButton = NSButton(title: "Close", target: nil, action: nil)
+    private var forgetButton: PromptCard.ActionButton!
+    private var closeButton: PromptCard.ActionButton!
     private let forget: () -> Void
     private let close: () -> Void
 
-    init(page: HindsightPage, forget: @escaping () -> Void, close: @escaping () -> Void) {
+    init(page: HindsightPage, app: AppState, forget: @escaping () -> Void, close: @escaping () -> Void) {
+      self.app = app
       self.forget = forget
       self.close = close
       warning = page.flags > 0
@@ -73,14 +75,10 @@ enum HindsightKeptPanel {
       box.addSubview(scroll)
       DewType.track(note, 12)
       note.textColor = .textSecondary
-      forgetButton.bezelStyle = .push
-      forgetButton.hasDestructiveAction = true
-      forgetButton.target = self
-      forgetButton.action = #selector(doForget)
-      closeButton.bezelStyle = .push
-      closeButton.keyEquivalent = "\r"
-      closeButton.target = self
-      closeButton.action = #selector(doClose)
+      forgetButton = PromptCard.ActionButton(app: app, raised: true,
+                                             spec: .init(title: "Forget this page", role: .mildDanger, shortcutEnabled: false) { forget() })
+      closeButton = PromptCard.ActionButton(app: app, raised: true,
+                                            spec: .init(title: "Close", role: .cancelAction, shortcutEnabled: false) { close() })
       for view in [title, site, warning, box, note, forgetButton, closeButton].compactMap({ $0 }) as [NSView] { addSubview(view) }
     }
 
@@ -89,12 +87,9 @@ enum HindsightKeptPanel {
 
     override var isFlipped: Bool { true }
 
-    @objc private func doForget() { forget() }
-    @objc private func doClose() { close() }
-
     override func layout() {
       super.layout()
-      box.layer?.backgroundColor = NSColor.background2.cgColor(in: effectiveAppearance)
+      box.layer?.backgroundColor = app.palette.levels.background2.cgColor(in: effectiveAppearance)
       let width = max(0, bounds.width - 32)
       var y: CGFloat = 16
       let th = ceil(title.intrinsicContentSize.height)

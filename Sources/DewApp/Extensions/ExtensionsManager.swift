@@ -1135,7 +1135,8 @@ final class ExtensionsManager: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       // The panel's neutral fill (Background 2 see-through, 3 hovered, 4 held), not a solid face on the glass (design rule G3).
-      layer?.backgroundColor = (held ? NSColor.background4Glass : hovering ? .background3Glass : .background2Glass).cgColor(in: appearance)
+      let levels = app.palette.levels
+      layer?.backgroundColor = (held ? levels.background4Glass : hovering ? levels.background3Glass : levels.background2Glass).cgColor(in: appearance)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       var x: CGFloat = 12
@@ -1286,7 +1287,8 @@ final class ExtensionsManager: NSView {
       guard !keys.isEmpty, let host = layer else { return }
       let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
       let drawn = ShortcutModifiers.menuOrdered(keys).compactMap {
-        HintGlassKey.drawn($0, height: Self.keyHeight, minWidth: 20, more: more, appearance: appearance, scale: scale)
+        HintGlassKey.drawn($0, height: Self.keyHeight, minWidth: 20, more: more, appearance: appearance, scale: scale,
+                          rim: ThemeLevels.keyLight(in: appearance))
       }
       let x = l.width - 4 + 8
       let width = drawn.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, drawn.count - 1)) * 4
@@ -1577,8 +1579,8 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   /// hover). Downloads' rows keep their r8 (`cornerRadius`); the tiles are r10 (`tileCornerRadius`, a small card).
   static let cornerRadius: CGFloat = 8
   static let tileCornerRadius: CGFloat = 10
-  static func fill(on background: NSColor, hovered: Bool) -> NSColor {
-    hovered ? ThemeLevels.of(background).background3Glass : ThemeLevels.of(background).background2Glass
+  static func fill(on background: NSColor, levels: ThemeLevels, hovered: Bool) -> NSColor {
+    hovered ? levels.background3Glass : levels.background2Glass
   }
   /// The room round the icon, the name and "Needs your OK": the same on every side (design rule S2).
   static let padding: CGFloat = 12
@@ -1587,6 +1589,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     var pinned = false
     var background: NSColor = .staticBackground
     var accent: NSColor = .accentMain
+    var levels: ThemeLevels = .fixed
   }
 
   init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo, scope: ExtensionScope, workspaceID: UUID?, draggable: Bool) {
@@ -1621,7 +1624,7 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
         self.system.model.setPinned(info.id, in: workspaceID, pinned: !self.isPinned)
       }
       // A 22 pt squircle plate while the pin itself is hovered (r6, the row actions'), Background 4 held.
-      pin.style = .standard(hovered: NSColor.background3Glass, pressed: NSColor.background4Glass)
+      pin.style = .standard(hovered: app.palette.levels.background3Glass, pressed: app.palette.levels.background4Glass)
       addSubview(pin)
       ViewAnchors.tag(pin, "extension.tile.pin.\(info.id)")
     }
@@ -1632,13 +1635,14 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     observation = StateObservation(value: { [weak self] in self?.readLook() }, changed: { [weak self] _ in
       guard let self else { return }
       self.look = self.readLook()
+      self.pin.style = .standard(hovered: self.app.palette.levels.background3Glass, pressed: self.app.palette.levels.background4Glass)
       self.needsLayout = true
     })
     look = readLook()
   }
 
   private func readLook() -> Look {
-    Look(pinned: system.model.isPinned(info.id, in: workspaceID), background: app.palette.background, accent: app.palette.accent)
+    Look(pinned: system.model.isPinned(info.id, in: workspaceID), background: app.palette.background, accent: app.palette.accent, levels: app.palette.levels)
   }
 
   @available(*, unavailable)
@@ -1723,10 +1727,11 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let fill = Self.fill(on: look.background, hovered: hovered && !held)
+    let fill = Self.fill(on: look.background, levels: look.levels, hovered: hovered && !held)
     layer?.backgroundColor = Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
+    let rim = ThemeLevels.of(look.background).rim(dark: ColorMath.isDark(appearance), on: fill.rgba(for: appearance))
     emboss.update(rect: bounds, cornerRadius: Self.tileCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered && !held,
-                  scale: window?.backingScaleFactor ?? 2)
+                  scale: window?.backingScaleFactor ?? 2, rim: rim)
     needs.textColor = Grayscale.color(ThemeLevels.of(look.background).ink(.warning), amount: grayscale, appearance: appearance)
     controlling.textColor = Grayscale.color(ExtensionsManager.quietInk, amount: grayscale, appearance: appearance)
     // The icon, the name as tall as its lines and the status line, centered in the tile on the row's tallest words (a

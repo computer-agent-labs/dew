@@ -120,9 +120,12 @@ struct PairShown: Equatable {
 extension TabRow {
   /// The tile color of `half` (`PairTile` / `TabRow.pairTileAccent`): the faint neutral tile, or the half in front's
   /// accent on a lit row.
+  // color: no theme here: callers without a palette keep the neutral tile default.
   static func pairTileColor(_ half: PairShown.Half, pair: PairShown, accent: NSColor, accentAlt: NSColor,
-                            magic: Bool, neutralPage: NSColor?) -> NSColor {
-    guard pair.litHalf == half else { return NSColor.background2Glass }
+                            magic: Bool, neutralPage: NSColor?,
+                            // color: no theme here: callers without a palette keep the neutral tile default.
+                            background: NSColor = .background2Glass) -> NSColor {
+    guard pair.litHalf == half else { return background }
     let base = magic ? accent : (half == .side ? accentAlt : accent)
     if TabRow.pairRowTinted { return pair.neutralTile ?? base.tint(PairTile.accentTint) }
     return neutralPage ?? base.tint(.medium)

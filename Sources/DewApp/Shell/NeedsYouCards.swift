@@ -130,7 +130,8 @@ final class CornerSurface: NSView {
     veil.isHidden = contrastLook?.veil == nil
     surfaceView.frame = cardRect
     if let image = HintArt.surface(size: size, shape: shape, fill: fill, dark: dark, scale: scale, lightHairline: lightHairline,
-                                   darkRim: rim, lightOutline: outline) {
+                                   darkRim: rim, lightOutline: outline,
+                                   rim: colors.levels.rim(dark: dark, on: colors.background.rgba(for: appearance))) {
       surface.contents = image
       surface.contentsScale = scale
     }
@@ -240,8 +241,10 @@ final class NeedsYouGoToArrow: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
   private var tip: ToolTip?
+  private let app: AppState
 
   init(app: AppState, id: String, action: @escaping () -> Void) {
+    self.app = app
     self.action = action
     super.init(frame: .zero)
     wantsLayer = true
@@ -273,7 +276,7 @@ final class NeedsYouGoToArrow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     Shapes.fill(plate, bounds, radius: 6)
-    let color = (pressed ? NSColor.background4Glass : hovering ? .background3Glass : .clear).cgColor(in: appearance)
+    let color = (pressed ? app.palette.levels.background4Glass : hovering ? app.palette.levels.background3Glass : .clear).cgColor(in: appearance)
     LayerMotion.replace(plate, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
     guard let image = SymbolImages.image("arrow.up.forward", pointSize: 12, weight: .semibold, color: .textSecondary,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) else { return }
@@ -1047,7 +1050,10 @@ final class CornerAgentBox: NSView, CornerPart {
       words.maxWidth = AgentDialogCard.textWidth
       add(words, gap: notice == nil ? 0 : 6, id: "agentDialog.text")
     }
-    if let list { add(CornerAgentList(list: list), gap: text == nil ? 14 : 10, id: "agentDialog.list") }
+    if let list {
+      let view = CornerAgentList(list: list, levels: app.palette.levels)
+      add(view, gap: text == nil ? 14 : 10, id: "agentDialog.list")
+    }
     if let footnote {
       add(CornerText(footnote, font: DewType.font(12), color: .textSecondary), gap: 12, id: "agentDialog.footnote")
     }
@@ -1127,9 +1133,11 @@ final class CornerAgentList: NSView, CornerPart {
   private let well = StillLayer()
   private var labels: [Label] = []
   private let hasHeading: Bool
+  var levels: ThemeLevels { didSet { if levels != oldValue { needsLayout = true } } }
 
-  init(list: AgentDialogList) {
+  init(list: AgentDialogList, levels: ThemeLevels = .fixed) {
     hasHeading = list.heading != nil
+    self.levels = levels
     super.init(frame: .zero)
     wantsLayer = true
     well.cornerRadius = 8
@@ -1168,7 +1176,7 @@ final class CornerAgentList: NSView, CornerPart {
   override func layout() {
     super.layout()
     well.frame = bounds
-    well.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+    well.backgroundColor = levels.background2Glass.cgColor(in: effectiveAppearance)
     var y: CGFloat = 8
     for (k, label) in labels.enumerated() {
       if k > 0 { y += 3 }

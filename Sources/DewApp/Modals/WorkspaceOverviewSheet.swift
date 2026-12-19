@@ -865,8 +865,9 @@ final class WorkspaceOverviewSheet: NSView {
     }
 
     override func layout() {
-      color = .background2Glass
-      hoveredColor = .background3Glass
+      let levels = app?.palette.levels ?? .fixed
+      color = levels.background2Glass
+      hoveredColor = levels.background3Glass
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
@@ -1465,7 +1466,7 @@ extension WorkspaceOverviewSheet {
       }
       lift.frame = clip.bounds
       lift.isHidden = !dark
-      lift.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
+      lift.backgroundColor = colors.levels.raised.cgColor(in: appearance)
       LayerMotion.set(lift, "opacity", to: raised ? 1 : 0, animation: motion)
       // The lift under it, and the rows' emboss around it.
       layer?.shadowPath = Shapes.continuous(bounds, radius: radius)
@@ -1474,7 +1475,9 @@ extension WorkspaceOverviewSheet {
       layer?.shadowRadius = 7
       layer?.shadowOffset = Shadow.offset(down: 3, for: layer)
       let embossOn = raised || embossFading
-      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossOn)
+      let face = raised ? colors.levels.background1 : colors.levels.background2Glass
+      let rim = colors.levels.rim(dark: dark, on: face.rgba(for: appearance))
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossOn, rim: rim)
       if embossOn {
         LayerMotion.set(emboss.shadow, "opacity", to: raised && !allowed ? 1 : 0, animation: motion)
         LayerMotion.set(emboss.light, "opacity", to: raised && !allowed ? 1 : 0, animation: motion)

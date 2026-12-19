@@ -2264,7 +2264,7 @@ final class TabRow: NSView {
     if renaming, let save {
       let trimmed = renameText.trimmingCharacters(in: .whitespaces)
       save.show(cancel: (shown.overriddenTitle?.isEmpty != false && trimmed.isEmpty) || trimmed == shown.overriddenTitle,
-                accent: shown.accent, appearance: appearance)
+                accent: shown.accent, background: app.palette.background, appearance: appearance)
       let ss = save.fittingSize
       save.frame = CGRect(x: pillRect.maxX - Metrics.tabPadding - ss.width, y: pillRect.midY - ss.height / 2, width: ss.width, height: ss.height)
       renameWidth = max(0, save.frame.minX - 5 - textX)
@@ -2401,7 +2401,8 @@ final class TabRow: NSView {
       tile.isHidden = false
       tile.cornerRadius = radius
       tile.backgroundColor = Self.pairTileColor(half, pair: pair, accent: shown.accent, accentAlt: shown.accentAlt,
-                                                magic: shown.magicScheme, neutralPage: shown.neutralPage).cgColor(in: appearance)
+                                                magic: shown.magicScheme, neutralPage: shown.neutralPage,
+                                                background: app.palette.levels.background2Glass).cgColor(in: appearance)
     }
     // The side page's half: from the pill's middle to its content's end, the content's height.
     let side = pair.side.page

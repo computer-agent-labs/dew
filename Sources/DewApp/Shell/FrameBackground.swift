@@ -37,6 +37,7 @@ final class FrameBackground: NSView {
   /// The palette's frame, read in its observation: `layout()` reads only this.
   struct Look: Equatable {
     var glassFrame = false
+    // color: no theme here: init(_:) supplies the palette's background before drawing.
     var background: NSColor = .background1
     var accent: NSColor = .accentMain
     /// `frameGlassFillOpacity(dark:)`, light and dark (incognito's and a bold Custom theme's boost in it).

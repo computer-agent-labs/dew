@@ -292,7 +292,7 @@ final class SitePreferencesList: NSView, SettingsSheetSideColumn {
     let pad = Self.columnInset
     let sideWidth: CGFloat = 162 + pad * 2
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
-    side.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    side.layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     side.layer?.borderColor = NSColor.line.cgColor(in: appearance)
     var y: CGFloat = pad
     let rowHeight = Self.rowHeight
@@ -479,6 +479,7 @@ final class SitePreferenceRow: NSView {
     let box = bounds.insetBy(dx: 0, dy: 2)
     key.frame = box
     key.accent = colorFeed.colors.accent
+    key.levels = app.palette.levels
     key.state = selected ? .chosen : hovering ? .hovered : .rest
     key.pressed = pressed
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
@@ -1133,8 +1134,8 @@ final class SitePreferencesView: NSView {
     reset.frame = CGRect(x: 14 + inner - rs.width, y: y, width: rs.width, height: rs.height)
     resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
     resetLabel.textColor = .textSecondary
-    reset.color = NSColor.background2Glass
-    reset.hoveredColor = canReset ? NSColor.mildDanger.tint(.soft) : NSColor.background3Glass
+    reset.color = app.palette.levels.background2Glass
+    reset.hoveredColor = canReset ? NSColor.mildDanger.tint(.soft) : app.palette.levels.background3Glass
     reset.alphaValue = canReset ? 1 : 0.5
     reset.isEnabled = canReset
     title.textColor = .textPrimary
@@ -1372,8 +1373,8 @@ final class ExtensionMediaPreferencesView: NSView, SiteSettingsEditorView {
     reset.frame = CGRect(x: 14 + inner - rs.width, y: y, width: rs.width, height: rs.height)
     resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
     resetLabel.textColor = .textSecondary
-    reset.color = NSColor.background2Glass
-    reset.hoveredColor = canReset ? NSColor.mildDanger.tint(.soft) : NSColor.background3Glass
+    reset.color = app.palette.levels.background2Glass
+    reset.hoveredColor = canReset ? NSColor.mildDanger.tint(.soft) : app.palette.levels.background3Glass
     reset.alphaValue = canReset ? 1 : 0.5
     reset.isEnabled = canReset
     title.textColor = .textPrimary
@@ -1459,8 +1460,8 @@ final class SiteSuggestionCard: NSView {
     }
     take.color = accent.tint(.medium)
     take.hoveredColor = accent.tint(.soft)
-    notNow.color = NSColor.background2Glass
-    notNow.hoveredColor = NSColor.background3Glass
+    notNow.color = app.palette.levels.background2Glass
+    notNow.hoveredColor = app.palette.levels.background3Glass
     take.action = { [weak self] in
       guard let self, let suggestion = self.suggestion else { return }
       self.suggestions.take(suggestion)
@@ -1547,7 +1548,7 @@ final class SiteSuggestionCard: NSView {
     let scale = window?.backingScaleFactor ?? 2
     fill.frame = bounds
     fill.path = Shapes.continuous(bounds, radius: 8)
-    fill.fillColor = NSColor.background2Glass.cgColor(in: appearance)
+    fill.fillColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     guard let suggestion else { return }
     if let drawn = SymbolImages.image(suggestion.icon, pointSize: 13, color: accent, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)

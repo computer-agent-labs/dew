@@ -4,8 +4,8 @@ import DewCore
 /// The favorites above the workspace's title: the set's tiles laid out by `FavoriteGrid` (rows of three, four sharing one
 /// row while they fit, columns that no longer fit hidden), then the "+" place while the last row has room; with no
 /// favorite, nothing at rest: while a page it can take is dragged, its drop area ("Drop here to add a favorite",
-/// `DropArea`). A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 % light / 6 % dark) with the rows'
-/// emboss, the open favorite's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the favorite; a right-click
+/// `DropArea`). A tile: the page's favicon (18 pt, r3.8) on the theme's raised face with the rows' emboss, the open
+/// favorite's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the favorite; a right-click
 /// its menu.
 ///
 /// ⌥ held, the current set's tiles show their number; a click bounces a tile (0.95).
@@ -470,7 +470,8 @@ final class Favorites: NSView {
       let dark = ColorMath.isDark(appearance)
       let radius = Metrics.tabRowCornerRadius
       Shapes.fill(chip, bounds, radius: radius)
-      chip.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
+      let face = app.palette.levels.raised
+      chip.backgroundColor = face.cgColor(in: appearance)
       Shapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
       // `favoriteTint`: the accent in Magic, else Main's color (the accent). Eased on `value: hovered || active` (and
@@ -485,14 +486,14 @@ final class Favorites: NSView {
       let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
       keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale, darkFoot: true)
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale,
-                    rim: app.palette.levels.rim(dark: dark, on: NSColor.raisedWhite.rgba(for: appearance)))
+                    rim: app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance)))
       let icon = FaviconLoader.favoriteTileIconSize
       favicon.frame = CGRect(x: (bounds.width - icon) / 2, y: (bounds.height - icon) / 2, width: icon, height: icon)
       // On the tile's own top-right corner, across its edge, as on a page row's icon.
       peekBadge.place(onCornerOf: bounds)
       badge.isHidden = number == nil
       if let number {
-        badge.show(number, inCornerOf: bounds)
+        badge.show(number, inCornerOf: bounds, background: app.palette.levels.background2)
         ViewAnchors.tag(badge, "applets.number.\(number)")
       }
     }

@@ -41,7 +41,10 @@ final class PressedInGlass: StillLayer {
   @MainActor
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool) {
     let scale = Picture.screenScale(of: self)
-    let key = Key(width: rect.width, height: rect.height, cornerRadius: cornerRadius, dark: dark, scale: scale)
+    let palette = (NSApp.delegate as? AppDelegate)?.appState?.palette
+    let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+    let rim = palette.map { $0.levels.rim(dark: dark, on: $0.background.rgba(for: appearance)) }
+    let key = Key(width: rect.width, height: rect.height, cornerRadius: cornerRadius, dark: dark, scale: scale, rim: rim)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     frame = rect
@@ -61,6 +64,7 @@ final class PressedInGlass: StillLayer {
     let cornerRadius: CGFloat
     let dark: Bool
     let scale: CGFloat
+    let rim: RimLight?
   }
 
   /// The baked pictures: drawn on the main thread, kept by look.
@@ -117,9 +121,10 @@ final class PressedInGlass: StillLayer {
       let axis = Axis(size: size, cornerRadius: key.cornerRadius)
       out.addPath(Shapes.continuous(local, radius: key.cornerRadius))
       out.clip()
+      let lightColor = key.rim.map { NSColor.theme($0.color) } ?? .white // color: fixed-theme fallback for a layer without a palette
       for (width, blur, dy, stops) in [
         (CGFloat(5), CGFloat(2), CGFloat(0.75), axis.shadowStops(peak: key.dark ? 0.5 : 0.14)),
-        (CGFloat(4), CGFloat(1.5), CGFloat(-0.5), axis.lightStops(peak: key.dark ? 0.16 : 0.9)),
+        (CGFloat(4), CGFloat(1.5), CGFloat(-0.5), axis.lightStops(peak: key.dark ? 0.16 : 0.9, color: lightColor)),
       ] {
         // The whole stroke is drawn and blurred (half of it lies outside the tile, and its blur bleeds back in), so its
         // surface is the tile grown by `pad`; the gradient keeps the tile's own unit points.
@@ -190,12 +195,12 @@ final class PressedInGlass: StillLayer {
        (NSColor.shadowBlack.withAlphaComponent(0).cgColor, line), (NSColor.shadowBlack.withAlphaComponent(0).cgColor, 1)]  // color: a shadow's black
     }
 
-    /// White: none on the line, three quarters of it a quarter of the way to the bottom-right corner, full there.
-    func lightStops(peak: Double) -> [(color: CGColor, location: CGFloat)] {
+    /// The themed light: none on the line, three quarters of it a quarter of the way to the bottom-right corner, full there.
+    func lightStops(peak: Double, color: NSColor) -> [(color: CGColor, location: CGFloat)] {
       // color: the light, a recipe gradient's stops with no token
-      [(NSColor.white.withAlphaComponent(0).cgColor, 0), (NSColor.white.withAlphaComponent(0).cgColor, line),
+      [(color.withAlphaComponent(0).cgColor, 0), (color.withAlphaComponent(0).cgColor, line),
        // color: the light, a recipe gradient's stops with no token
-       (NSColor.white.withAlphaComponent(peak * 0.75).cgColor, line + (1 - line) * 0.25), (NSColor.white.withAlphaComponent(peak).cgColor, 1)]
+       (color.withAlphaComponent(peak * 0.75).cgColor, line + (1 - line) * 0.25), (color.withAlphaComponent(peak).cgColor, 1)]
     }
   }
 }

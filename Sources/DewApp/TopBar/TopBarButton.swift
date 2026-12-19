@@ -96,6 +96,7 @@ final class TopBarButton: NSView {
   }
   /// The key's glass (`EmbossedCardBackground(stepsUp: false, raisedKey: true)`): what Tips ring.
   private var keyFace: EmbossedCard?
+  private weak var keyApp: AppState?
   private var keyLabel: KeyLabel?
   private var keyTitles = (primary: "", alternate: "")
   /// Pressed on its key: flat (`!pressed`) until the release.
@@ -113,6 +114,7 @@ final class TopBarButton: NSView {
     guard keyTitle == nil else { return }
     keyTitle = title
     keyTitles = (title, alternate)
+    keyApp = app
     layer?.masksToBounds = false
     let face = EmbossedCard(app: app)
     face.cornerRadius = Metrics.dewAgentKeyCornerRadius
@@ -210,7 +212,7 @@ final class TopBarButton: NSView {
   private func updateKeyFace() {
     guard let keyFace else { return }
     keyFace.embossed = !keyPressed
-    keyFace.washColor = hovering && !keyPressed ? NSColor.background3Glass : nil
+    keyFace.washColor = hovering && !keyPressed ? (keyApp?.palette.levels ?? ThemeLevels.app).background3Glass : nil
   }
 
   /// The words' own label: draws them, takes no clicks (the button does).

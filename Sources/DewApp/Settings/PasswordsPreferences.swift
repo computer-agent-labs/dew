@@ -279,6 +279,7 @@ final class AutofillTab: NSView {
     label.textColor = isSelected ? .textPrimary : .textSecondary
     key.frame = bounds
     key.accent = accent
+    key.levels = app.palette.levels
     key.state = isSelected ? .chosen : hovering ? .hovered : .rest
     key.pressed = pressed
     let s = label.intrinsicContentSize
@@ -416,9 +417,10 @@ final class PasswordManager: NSView {
       button.content.layer?.addSublayer(glyph)
       button.setAccessibilityLabel(label)
       toolbarTips.append(ToolTip(on: button, app: app, text: { label }))  // `.dewToolTip(help)`
-      button.hoveredColor = NSColor.background3Glass
+      button.hoveredColor = app.palette.levels.background3Glass
       toolbar.append(button)
       let glass = SettingsEmbossFace()
+      glass.levels = app.palette.levels
       toolbarGlass.append(glass)
       addSubview(glass)
       addSubview(button)
@@ -727,6 +729,7 @@ final class PasswordManager: NSView {
       x -= 32
       button.frame = CGRect(x: x, y: (bar - 32) / 2, width: 32, height: 32)
       glass.frame = button.frame
+      glass.levels = app.palette.levels
       button.radius = 5
       x -= 6
       if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
@@ -1283,6 +1286,7 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       iconLayer.name = symbol
       layer?.addSublayer(iconLayer)
       let chrome = SettingsFieldFill()
+      chrome.levels = colors.levels
       addSubview(chrome)
       let text: NSTextField
       if title == Self.codeKey && !editing {
@@ -1510,6 +1514,8 @@ final class CredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   override func layout() {
     super.layout()
+    removeCodeFill.levels = colors.levels
+    generatorFill.levels = colors.levels
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     divider.frame = CGRect(x: -5.5, y: 0, width: 1, height: bounds.height)
@@ -1808,8 +1814,8 @@ final class PasswordGeneratorView: NSView {
         l.frame = CGRect(x: 8, y: 8, width: s.width, height: s.height)
         l.textColor = .textPrimary
         let quiet = color == .textSecondary
-        b.color = quiet ? NSColor.background2Glass : color.tint(.medium)
-        b.hoveredColor = quiet ? NSColor.background3Glass : color.tint(.soft)
+        b.color = quiet ? app.palette.levels.background2Glass : color.tint(.medium)
+        b.hoveredColor = quiet ? app.palette.levels.background3Glass : color.tint(.soft)
       }
       bx -= size.width + 5
     }

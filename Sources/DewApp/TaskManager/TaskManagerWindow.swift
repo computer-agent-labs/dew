@@ -652,7 +652,7 @@ final class TaskManagerView: NSView {
     // The card: the column names over the list, a hairline between.
     let cardRect = CGRect(x: m, y: cardTop, width: bounds.width - 2 * m, height: max(0, by - 16 - cardTop))
     card.frame = cardRect
-    card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    card.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     edge.strokeColor = NSColor.line.cgColor(in: appearance)

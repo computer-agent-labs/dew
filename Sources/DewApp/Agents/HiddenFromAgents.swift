@@ -85,6 +85,7 @@ enum HiddenFromAgents {
     else { return image }
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     let appearance = window.effectiveAppearance
+    // color: no theme here: the screenshot placeholder has no themed view owner
     let fill = NSColor.background2.cgColor(in: appearance)
     let ink = NSColor(cgColor: NSColor.textTertiary.cgColor(in: appearance)) ?? .textTertiary
     NSGraphicsContext.saveGraphicsState()

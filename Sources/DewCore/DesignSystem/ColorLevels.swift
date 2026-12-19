@@ -28,6 +28,9 @@ public struct ColorLevels: Hashable, Sendable {
   public let glass: [RGBA]
   /// Text: primary, secondary, tertiary, disabled.
   public let texts: [RGBA]
+  /// A raised face with no fill of its own (a favorite, Ask Dew's key, a chip on the frame; design rule G13) at rest,
+  /// hovered and picked, see-through (`raisedFace`).
+  public let raised: [RGBA]
 
   public init(base: RGBA) {
     let base = RGBA(r: base.r, g: base.g, b: base.b)
@@ -58,6 +61,34 @@ public struct ColorLevels: Hashable, Sendable {
     self.backgrounds = backgrounds
     self.glass = glass
     self.texts = texts
+    let recipe = [GlassRecipe.raised, GlassRecipe.raisedHover, GlassRecipe.raisedSelected]
+    raised = recipe.map { Self.raisedFace(opacity: isLight ? $0.light : $0.dark, over: base) }
+  }
+
+  /// A raised face over `base`: the glass recipe's white at its own `opacity` (`GlassRecipe.raised` …), so it stays as
+  /// see-through, tinted so that over the base it is as light as the white makes it but in the base's own hue with its
+  /// color kept. White alone drains a colorful base: a light green frame (OKLCH chroma 0.065) came out cream under
+  /// white 42 % (0.037); tinted, 0.060. As far as the base is colorful (`rimTint`, as the emboss's light): Brand zero's
+  /// near-neutral bases keep the recipe's white, so Light, Dark and System draw exactly `NSColor.raisedWhite` and its
+  /// steps.
+  static func raisedFace(opacity: Double, over base: RGBA) -> RGBA {
+    let white = RGBA(r: 1, g: 1, b: 1, a: opacity)
+    let tone = base.oklch
+    let share = Swift.min(1, Swift.max(0, (tone.c - rimTint.from) / (rimTint.full - rimTint.from)))
+    guard share > 0 else { return white }
+    let lit = white.composited(over: base)
+    let shown = lit.oklch
+    // The white's lightness in the base's hue, at the base's chroma (or the white's, if more); mixed in OKLab by how
+    // colorful the base is.
+    let kept = RGBA(oklch: OKLCH(l: shown.l, c: Swift.max(shown.c, tone.c), h: tone.h)).oklab
+    let from = lit.oklab
+    let l = from.l + (kept.l - from.l) * share, a = from.a + (kept.a - from.a) * share
+    let b = from.b + (kept.b - from.b) * share
+    let hue = atan2(b, a) * 180 / .pi
+    let face = RGBA(oklch: OKLCH(l: l, c: (a * a + b * b).squareRoot(), h: hue < 0 ? hue + 360 : hue))
+    // The shade that, at the white's opacity, lies on the base as `face` (as near as sRGB holds).
+    func shade(_ to: Double, _ from: Double) -> Double { Swift.min(1, Swift.max(0, from + (to - from) / opacity)) }
+    return RGBA(r: shade(face.r, base.r), g: shade(face.g, base.g), b: shade(face.b, base.b), a: opacity)
   }
 
   /// `level` as a shade over `base`: the step from the base to the level carried on as far as sRGB allows, less
@@ -198,6 +229,12 @@ public struct ThemeLevels: Equatable, Sendable {
   public let textTertiary: NSColor
   /// What can't be used now.
   public let textDisabled: NSColor
+  /// A raised face with no fill of its own (a favorite, Ask Dew's key, a chip on the frame; design rule G13), at rest,
+  /// hovered and picked (`ColorLevels.raised`): the recipe's white on Light, Dark and System (`NSColor.raisedWhite`,
+  /// `raisedWhiteHover`, `raisedWhiteSelected`), the theme's own color lifted on Magic and Personal.
+  public let raised: NSColor
+  public let raisedHover: NSColor
+  public let raisedSelected: NSColor
   /// Each role's mark (3:1) and ink (4.5:1) on this theme's own four backgrounds (design rule C17, `Role`): a Magic or
   /// Personal base deeper than Light's takes them further than the fixed themes' (`NSColor.successMark` …).
   private let marks: [Role: NSColor]
@@ -242,6 +279,9 @@ public struct ThemeLevels: Equatable, Sendable {
     textSecondary = pair(l.texts[1], d.texts[1])
     textTertiary = pair(l.texts[2], d.texts[2])
     textDisabled = pair(l.texts[3], d.texts[3])
+    raised = pair(light.raised[0], dark.raised[0])
+    raisedHover = pair(light.raised[1], dark.raised[1])
+    raisedSelected = pair(light.raised[2], dark.raised[2])
     func roles(_ minimum: Double) -> [Role: NSColor] {
       Dictionary(uniqueKeysWithValues: Role.allCases.map { role in
         (role, pair(role.fill.light.reaching(minimum, over: l.backgrounds), role.fill.dark.reaching(minimum, over: d.backgrounds)))

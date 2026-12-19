@@ -1672,7 +1672,9 @@ private final class SetupPickCopy: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     chipShadow.contents = Emboss.shadowImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
-    chipLight.contents = Emboss.lightImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
+    // Setup's neutral glass (design rule C8): Light's and Dark's light, named.
+    chipLight.contents = Emboss.lightImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink,
+                                           rim: ThemeLevels.fixed.rim(dark: dark))
     CATransaction.commit()
   }
 }

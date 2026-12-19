@@ -584,9 +584,11 @@ final class StripCarriedCardEdges {
     layer.addSublayer(emboss.light)
   }
 
-  func update(in view: NSView) {
-    emboss.update(rect: view.bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: view.effectiveAppearance.isDark, isOn: true,
-                  scale: view.window?.backingScaleFactor)
+  func update(in view: NSView, face: NSColor) {
+    let dark = view.effectiveAppearance.isDark
+    emboss.update(rect: view.bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: true,
+                  scale: view.window?.backingScaleFactor,
+                  rim: ThemeLevels.of(face).rim(dark: dark, on: face.rgba(for: view.effectiveAppearance)))
   }
 }
 
@@ -613,7 +615,8 @@ final class StripCarriedCount {
       CATransaction.setDisableActions(true)
       layer?.backgroundColor = fill?.cgColor(in: effectiveAppearance)
       CATransaction.commit()
-      edges.update(in: self)
+      guard let fill else { return }
+      edges.update(in: self, face: fill)
     }
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
@@ -699,7 +702,7 @@ final class StripCarriedDivider: NSView {
     layer?.cornerRadius = Metrics.tabRowCornerRadius
     layer?.cornerCurve = .continuous
     CATransaction.commit()
-    edges.update(in: self)
+    edges.update(in: self, face: app.palette.background)
   }
 }
 

@@ -140,13 +140,15 @@ final class PixelModals {
     for tab in d.e2eWorkspaces().first(where: { $0.id == main })?.tabs ?? [] { await d.e2eCloseTab(id: tab.id) }
     env.modals.dismiss()
     // `DEW_PIXEL_THEME=<light|dark|system|magic|custom>` draws the run in that theme (Magic, the default, unless set):
-    // System shows the fixed levels in both looks; Personal (`custom`) is Sunrise's two colors, following the Mac's
-    // look. Put back when the test ends.
+    // System shows the fixed levels in both looks; Personal (`custom`) is Sunrise's two colors, or the preset
+    // `DEW_PIXEL_PRESET=<name>` names (Sage, a light green), following the Mac's look. Put back when the test ends.
     if let name = ProcessInfo.processInfo.environment["DEW_PIXEL_THEME"], let scheme = ColorSchemeSetting(rawValue: name),
        let app = (NSApp.delegate as? AppDelegate)?.appState {
       let saved = app.colorScheme, savedTheme = app.preferences.customTheme
       if scheme == .custom {
-        var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
+        let named = ProcessInfo.processInfo.environment["DEW_PIXEL_PRESET"]
+        let preset = CustomTheme.presetPages.joined().first { $0.name == named } ?? CustomTheme.gradientPresets[0]
+        var theme = CustomTheme.default.taking(preset)
         theme.appearance = .auto
         app.preferences.customTheme = theme
       }
@@ -508,7 +510,7 @@ final class PixelModals {
   /// The emboss's top light where it shows, in every kind of theme in one run: the favorites, the selected page among
   /// others, the sidebar's address field and Ask Dew's key (`components-<theme>/sidebar`), and a dialog's keys
   /// (`components-<theme>/alert`). System light and dark (the fixed levels), Magic on a green page (light) and on a navy
-  /// one (dark), and Personal (Sunrise's two colors) light and dark. The address goes in the sidebar, three favorites are
+  /// one (dark), and Personal (Sunrise's two colors, and Sage's green at full strength) light and dark. The address goes in the sidebar, three favorites are
   /// added, and the theme is put back at the end.
   func components() async throws {
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -533,15 +535,20 @@ final class PixelModals {
     _ = await shell.e2eCreateTabs(urls: others, parents: others.map { _ in nil }, workspaceID: main.uuidString)
     var personal = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
     personal.appearance = .auto
+    // Sage at full strength, a strong light green: where white faces read as cream and white lights as a white line.
+    var sage = CustomTheme.default.taking(CustomTheme.colorPresets.first { $0.name == "Sage" } ?? CustomTheme.colorPresets[3])
+    sage.intensity = 1
+    sage.appearance = .auto
     let noop: @MainActor () -> Void = {}
     let alertButtons = [ModalButton(title: "Got it!", style: .mainAction, action: noop), ModalButton(title: "Later", style: .cancelAction, action: noop)]
     let themes: [(name: String, scheme: ColorSchemeSetting, page: String, looks: [String])] = [
       ("system", .system, "fff", ["light", "dark"]), ("magic-green", .magic, "e8f5e9", ["light"]),
       ("magic-navy", .magic, "202536", ["dark"]), ("personal", .custom, "fff", ["light", "dark"]),
+      ("personal-sage", .custom, "fff", ["light", "dark"]),
     ]
     for theme in themes {
       try await ctx.step("components, \(theme.name)") {
-        if theme.scheme == .custom { app.preferences.customTheme = personal }
+        if theme.scheme == .custom { app.preferences.customTheme = theme.name == "personal-sage" ? sage : personal }
         app.colorScheme = theme.scheme
         app.updatePalette()
         try await repaint(theme.page, in: main)

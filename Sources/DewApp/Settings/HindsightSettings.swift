@@ -6,6 +6,7 @@ import DewCore
 /// apart, 8 × 3 pt in, a capsule of Background 2.
 @MainActor
 final class ChipsRow: NSView {
+  private let app: AppState
   struct Chip {
     var title: String
     var removeLabel: String
@@ -16,7 +17,8 @@ final class ChipsRow: NSView {
   private let subtitle = WrapLabel(wrappingLabelWithString: "")
   private var chips: [(view: ChipView, chip: Chip)] = []
 
-  init(title: String, subtitle: String?, chips: [Chip], id: String) {
+  init(app: AppState, title: String, subtitle: String?, chips: [Chip], id: String) {
+    self.app = app
     super.init(frame: .zero)
     self.title.stringValue = title
     self.title.font = Settings.titleFont
@@ -28,7 +30,7 @@ final class ChipsRow: NSView {
     addSubview(self.title)
     addSubview(self.subtitle)
     for chip in chips {
-      let view = ChipView(chip: chip)
+      let view = ChipView(app: app, chip: chip)
       addSubview(view)
       self.chips.append((view, chip))
     }
@@ -73,6 +75,7 @@ final class ChipsRow: NSView {
   }
 
   final class ChipView: NSView {
+    private let app: AppState
     /// Takes the first click into a window that isn't key (`StandardButton`'s note).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let chip: Chip
@@ -80,7 +83,8 @@ final class ChipsRow: NSView {
     private let cross = StillLayer()
     private let crossHit = NSView()
 
-    init(chip: Chip) {
+    init(app: AppState, chip: Chip) {
+      self.app = app
       self.chip = chip
       super.init(frame: .zero)
       wantsLayer = true
@@ -115,7 +119,7 @@ final class ChipsRow: NSView {
     override func layout() {
       super.layout()
       layer?.cornerRadius = bounds.height / 2
-      layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+      layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       if let image = crossImage {
@@ -338,7 +342,7 @@ enum HindsightSettings {
       }
       let sites = settings.excludedSites.sorted()
       let skipped = state.skippedSitesRow.show(sites) {
-        ChipsRow(title: "Sites you skip",
+        ChipsRow(app: app, title: "Sites you skip",
                  subtitle: sites.isEmpty ? "None yet." : nil,
                  chips: sites.map { site in ChipsRow.Chip(title: site, removeLabel: "Keep \(site) again") { hindsight.include(site: site) } },
                  id: "preferences.hindsight.skippedSites")

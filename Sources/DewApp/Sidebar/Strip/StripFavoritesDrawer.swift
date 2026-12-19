@@ -335,7 +335,8 @@ final class StripFavoritesDrawer: NSView {
       fill.backgroundColor = color.cgColor(in: appearance)
       let raised = (active || hovering) && !pressed
       keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
-      emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale)
+      emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
+                    rim: raised ? app.palette.levels.rim(dark: dark, on: color.rgba(for: appearance)) : nil)
       CATransaction.commit()
       let iconSlot = CGRect(x: Metrics.tabPadding, y: 0, width: RowSize.iconSlot, height: bounds.height)
       let side = RowSize.favicon

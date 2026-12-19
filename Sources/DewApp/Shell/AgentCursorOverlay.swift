@@ -293,7 +293,9 @@ final class AgentPointer: NSView {
     name.frame = CGRect(x: 8 + 6 + 5 - 2, y: (20 - ns.height) / 2, width: ns.width, height: ns.height)
     let size = CGSize(width: max(AgentShapes.dartSize.width, 9 + tagSize.width), height: AgentShapes.dartSize.height + 1 + 2 + 20)
     tagView.frame = CGRect(x: 9, y: AgentShapes.dartSize.height + 1 + 2, width: tagSize.width, height: tagSize.height)
-    emboss.update(rect: tagView.frame, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(effectiveAppearance), isOn: true)
+    let dark = ColorMath.isDark(effectiveAppearance)
+    let rim = ThemeLevels.of(background).rim(dark: dark, on: background.rgba(for: effectiveAppearance))
+    emboss.update(rect: tagView.frame, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: true, rim: rim)
     sway.frame = CGRect(origin: .zero, size: AgentShapes.dartSize)
     glyph.position = .zero
     // Where it goes: glides there, leaning into the move.

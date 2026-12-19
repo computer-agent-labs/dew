@@ -1650,8 +1650,10 @@ final class StripFavoriteTile: NSView {
     fill.frame = bounds
     let color = active ? colors.selected : hovering ? colors.highlight : .clear
     fill.backgroundColor = color.cgColor(in: effectiveAppearance)
-    emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: ColorMath.isDark(effectiveAppearance),
-                  isOn: active || hovering, scale: window?.backingScaleFactor ?? 2)
+    let dark = ColorMath.isDark(effectiveAppearance)
+    emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark,
+                  isOn: active || hovering, scale: window?.backingScaleFactor ?? 2,
+                  rim: (active || hovering) ? app.palette.levels.rim(dark: dark, on: color.rgba(for: effectiveAppearance)) : nil)
     CATransaction.commit()
     favicon.frame = CGRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2, width: 16, height: 16)
   }

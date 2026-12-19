@@ -253,7 +253,7 @@ final class LazySearch: NSView {
       banner = nil
     }
     if model.opensInMiniWindow, closeButton == nil {
-      let button = CloseButton()
+      let button = CloseButton(app: app)
       button.action = { [weak self] in self?.model.env.modals.clickOut(keyboardShortcut: true) }
       clip.addSubview(button)
       closeButton = button
@@ -1594,7 +1594,7 @@ final class LazySearch: NSView {
     if showsChips {
       var laidOut: [FieldKeyChip] = []
       if let tabHint {
-        tabChip.show(token: "tab", word: tabHint, down: false, tint: nil, locked: false, appearance: appearance, scale: scale)
+        tabChip.show(token: "tab", word: tabHint, down: false, tint: nil, locked: false, appearance: appearance, scale: scale, levels: shown.colors.levels)
         laidOut.append(tabChip)
       }
       if showsModifiers {
@@ -1608,7 +1608,7 @@ final class LazySearch: NSView {
           }
           if !shown.modifierChips.contains(modifier), CommandBarKeys.drawn {
             // Its room only (`ModifierChipRoom`), with the keys drawn in one pass.
-            chip.showRoom(token: token, word: modifier.shortText, appearance: appearance, scale: scale)
+            chip.showRoom(token: token, word: modifier.shortText, appearance: appearance, scale: scale, levels: shown.colors.levels)
             chip.setAccessibilityValue("")
             chip.isHidden = true
             laidOut.append(chip)
@@ -1619,7 +1619,7 @@ final class LazySearch: NSView {
           let down = locked || pressed
           let tint = modifier == .side ? shown.colors.accentAlt : shown.hereTint
           chip.show(token: token, word: modifier.shortText, down: down,
-                    tint: down ? tint : nil, locked: locked, appearance: appearance, scale: scale)
+                    tint: down ? tint : nil, locked: locked, appearance: appearance, scale: scale, levels: shown.colors.levels)
           chip.setAccessibilityValue(locked ? "locked" : pressed ? "held" : "")
           chip.isHidden = !shown.modifierChips.contains(modifier)
           laidOut.append(chip)
@@ -1937,7 +1937,7 @@ final class LazySearch: NSView {
         }()
         hint.isHidden = false
         hint.action = { [weak owner = self.owner] in owner?.model.chooseSecondary(option) }
-        hint.show(active: context.useSecondaryAction, accent: context.accent, appearance: appearance, scale: scale)
+        hint.show(active: context.useSecondaryAction, accent: context.accent, appearance: appearance, scale: scale, levels: ThemeLevels.of(context.background))
         // Its fill hangs 6 pt past the word and keys each side; they line up with the other hints.
         let hx = slot(hint.contentWidth)
         let hs = hint.fittingSize
@@ -1949,7 +1949,7 @@ final class LazySearch: NSView {
       let tokens = LazySearch.rowKeycaps(option)
       if !tokens.isEmpty {
         keycaps.layer.isHidden = false
-        keycaps.update(tokens, emphasized: highlighted, appearance: appearance, scale: scale)
+        keycaps.update(tokens, emphasized: highlighted, appearance: appearance, scale: scale, levels: ThemeLevels.of(context.background))
         keycaps.place(at: CGPoint(x: slot(keycaps.size.width), y: (height - keycaps.size.height) / 2))
       } else {
         keycaps.layer.isHidden = true
@@ -2023,7 +2023,7 @@ final class LazySearch: NSView {
       // unless the row is highlighted.
       if let shelfPath = option.shelfPath,
          shelfChip.update(path: shelfPath, selected: highlighted, accent: context.accent, maxWidth: end - (afterText + 5),
-                          appearance: appearance, scale: scale) != nil {
+                          appearance: appearance, scale: scale, levels: ThemeLevels.of(context.background)) != nil {
         shelfChip.layer.isHidden = false
         shelfChip.place(at: CGPoint(x: afterText + 5, y: (height - shelfChip.size.height) / 2))
         shelfChip.layer.opacity = highlighted ? 1 : 0.7
@@ -2193,9 +2193,11 @@ final class LazySearch: NSView {
     private let glyph = StillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
+    private weak var app: AppState?
 
-    override init(frame: NSRect) {
-      super.init(frame: frame)
+    init(app: AppState) {
+      self.app = app
+      super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = Metrics.tabActionCornerRadius
       layer?.cornerCurve = .continuous
@@ -2218,7 +2220,8 @@ final class LazySearch: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .background2Glass).cgColor(in: appearance)
+      let levels = app?.palette.levels ?? .fixed
+      layer?.backgroundColor = (hovering ? levels.background3Glass : levels.background2Glass).cgColor(in: appearance)
       if let image = SymbolImages.image("xmark", pointSize: 11, weight: .bold, color: hovering ? NSColor.textSecondary : .textTertiary,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
@@ -2626,7 +2629,7 @@ extension LazySearch {
         end -= s.width - 4
         action.frame = CGRect(x: end - 2, y: top + (height - s.height) / 2, width: s.width, height: s.height)
         end -= 8
-        copyKeys.update(["command", "c"], emphasized: highlighted, appearance: appearance, scale: scale)
+        copyKeys.update(["command", "c"], emphasized: highlighted, appearance: appearance, scale: scale, levels: app?.palette.levels ?? .fixed)
         end -= copyKeys.size.width
         copyKeys.place(at: CGPoint(x: end, y: Pixel.round(top + (height - copyKeys.size.height) / 2, scale: scale)))
         end -= 15 + 12
@@ -3424,7 +3427,8 @@ extension LazySearch {
       guard on != hovering else { return }
       hovering = on
       let motion = AnimationPolicy.app(.easeInOut(duration: 0.1))
-      LayerMotion.replace(layer!, "backgroundColor", to: (on ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance), animation: motion)
+      let levels = app?.palette.levels ?? .fixed
+      LayerMotion.replace(layer!, "backgroundColor", to: (on ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance), animation: motion)
       LayerMotion.replace(glyph, "opacity", to: on ? 1 : 0.85, animation: motion)
     }
 
@@ -3481,6 +3485,7 @@ extension LazySearch {
     private var tipRows: [DewToolTip] = []
     private var tipSide: DewToolTipSide = .below
     private weak var tipApp: AppState?
+    private var levels: ThemeLevels = .fixed
     private var tooltip: ToolTip?
 
     init(title: String, suffix: String? = nil, style: Style) {
@@ -3501,6 +3506,7 @@ extension LazySearch {
     /// Its tooltip and VoiceOver hint (`dewToolTip(_:shortcut:side:)`).
     func tip(app: AppState?, _ text: String, shortcut: [String] = [], side: DewToolTipSide = .below) {
       tipApp = app
+      levels = app?.palette.levels ?? .fixed
       tipRows = [DewToolTip(text, shortcut: shortcut)]
       tipSide = side
       setAccessibilityHelp(text)
@@ -3536,17 +3542,18 @@ extension LazySearch {
     }
 
     func restyle(tint: NSColor?, appearance: NSAppearance) {
+      levels = tipApp?.palette.levels ?? levels
       self.tint = tint
       let fill: NSColor?, ink: NSColor
       switch style {
       case .pick:
-        fill = tint.map { $0.tint(hovering ? .medium : .faint) } ?? (hovering ? NSColor.background3Glass : .clear)
+        fill = tint.map { $0.tint(hovering ? .medium : .faint) } ?? (hovering ? levels.background3Glass : .clear)
         ink = hovering ? .textPrimary : .textSecondary
       case .link:
         fill = nil
         ink = .textSecondary
       case .removeResults:
-        fill = hovering ? NSColor.background3Glass : .clear
+        fill = hovering ? levels.background3Glass : .clear
         ink = .textTertiary
       }
       let hoverChanged = shownHover.map { $0 != hovering } ?? false

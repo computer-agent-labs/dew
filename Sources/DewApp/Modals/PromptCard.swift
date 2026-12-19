@@ -834,7 +834,8 @@ final class PromptCard: NSView {
       // (macOS's order, ⌥⌘←; the glass keys 4 pt apart, the words 10 pt after them.)
       let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
       let drawn = ShortcutModifiers.menuOrdered(titleKeys).compactMap {
-        HintGlassKey.drawn($0, height: Self.titleKeyHeight, more: more, appearance: appearance, scale: scale)
+        HintGlassKey.drawn($0, height: Self.titleKeyHeight, more: more, appearance: appearance, scale: scale,
+                          rim: ThemeLevels.keyLight(in: appearance))
       }
       let w = drawn.reduce(0) { $0 + $1.layout.width } + 4 * CGFloat(max(drawn.count - 1, 0))
       let midY = y + Self.titleKeysTop + Self.titleKeyHeight / 2

@@ -675,7 +675,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     let showsNumber = shown.settledIdle && shown.showNumbers && (place.map { shown.fullyVisible.contains($0) } ?? true)
     badge.isHidden = !(showsNumber && number != nil)
     if showsNumber, let number {
-      badge.show(number, inCornerOf: box)
+      badge.show(number, inCornerOf: box, background: app.palette.levels.background2)
       let size = badge.frame.size
       var t = CATransform3DMakeTranslation(size.width / 2, size.height / 2, 0)
       t = CATransform3DScale(t, 0.8, 0.8, 1)

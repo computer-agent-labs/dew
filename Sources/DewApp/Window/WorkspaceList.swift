@@ -41,6 +41,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     var filtering = false
     var remember = false
     var site = "this website"
+    // color: no theme here: the session observation supplies the window palette before drawing.
     var background: NSColor = .background1
     var fillOpacity = (light: 1.0, dark: 1.0)
     var accent: NSColor = .accentMain

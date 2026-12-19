@@ -274,7 +274,8 @@ final class PageHoverCardBackground: NSView {
     if emboss.light.superlayer == nil { layer?.addSublayer(emboss.light) }
     // Over the glass's own layer (still under the body, a view after this one).
     emboss.light.zPosition = 5
-    emboss.update(rect: card, cornerRadius: radius, dark: dark, isOn: true)
+    emboss.update(rect: card, cornerRadius: radius, dark: dark, isOn: true,
+                  rim: ThemeLevels.of(color).rim(dark: dark, on: color.rgba(for: appearance)))
   }
 }
 
@@ -551,6 +552,7 @@ final class PageHoverCardBody: NSView {
       edge.isHidden = false
       slot.frame = rect
       slot.cornerRadius = radius
+      // color: the owner app supplies the theme, with a fixed fallback for an ownerless preview.
       let well = (app?.palette.levels ?? .fixed).background2Glass
       let backdrop = showsPicture
         // color: the picture's own backdrop

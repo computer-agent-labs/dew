@@ -510,6 +510,7 @@ final class TouchIDWait {
 /// elsewhere). Waits only as `TouchIDWait` lets it (Dew in front, the card's window uncovered).
 @MainActor
 final class TouchIDCardPart: NSView, CornerPart {
+  private let app: AppState
   /// The password way at the strip's trailing end, or under the words (a narrow card).
   enum PasswordPlacement { case trailing, below }
   /// The card's choice: `.trailing` goes under the words at a width where both don't fit (`placement(width:)`).
@@ -582,6 +583,7 @@ final class TouchIDCardPart: NSView, CornerPart {
   private var sheet: (@MainActor (String) async -> Bool)?
   /// The sheet while it shows: the card's no (or its request going away) takes it down where the asker can.
   private var sheetTask: Task<Bool, Never>?
+  private var paletteObservation: StateObservation?
   private var reason = ""
   private var continuation: CheckedContinuation<Bool?, Never>?
   /// Asks so far: the sheet's answer goes only to the ask it was opened in.
@@ -597,6 +599,7 @@ final class TouchIDCardPart: NSView, CornerPart {
   /// trailing way's words ("Use Password"); under the words it reads "Or use password" (`below`), as in a narrow card.
   init(app: AppState, id: String, title: String, password: String = "Use Password", below: String = "Or use password",
        placement: PasswordPlacement = .trailing) {
+    self.app = app
     self.id = id
     passwordWords = password
     touchTitle = title
@@ -628,6 +631,7 @@ final class TouchIDCardPart: NSView, CornerPart {
     returnKey.isHidden = true
     layer?.addSublayer(hoverTint)
     layer?.addSublayer(returnKey)
+    paletteObservation = StateObservation(value: { [weak app] in app.map { PaletteColors($0.palette) } ?? PaletteColors() }, changed: { [weak self] _ in self?.drawKey() })
     ViewAnchors.tag(link, "\(id).usePassword")
     ViewAnchors.tag(self, "\(id).touchID")
     showLink()
@@ -711,7 +715,7 @@ final class TouchIDCardPart: NSView, CornerPart {
       returnKey.bounds.size = image.size
     }
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      hoverTint.backgroundColor = NSColor.background3Glass.cgColor
+      hoverTint.backgroundColor = app.palette.levels.background3Glass.cgColor(in: effectiveAppearance)
     }
     hoverTint.isHidden = !(hovering && continuation != nil && !sheetShows)
     needsLayout = true

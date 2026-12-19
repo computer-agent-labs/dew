@@ -522,7 +522,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     let raised = (selected || hovering) && !pressed && !l.dropIn && !l.foldTarget && !l.slotIn
     let dark = ColorMath.isDark(appearance)
     keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
-    emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale)
+    emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
+                  rim: raised ? app.palette.levels.rim(dark: dark, on: color.rgba(for: appearance)) : nil)
     edge.isHidden = l.dropIn || l.foldTarget || l.slotIn || raised || iconOnly && l.pinnedPage || pairedLook
     if !edge.isHidden {
       edge.frame = bounds

@@ -524,11 +524,13 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     }
     let box = CGRect(x: iconButton.frame.maxX + 8, y: y, width: Self.width - 15 - iconButton.frame.maxX - 8, height: h)
     nameBox.frame = box
+    // color: the settings owner supplies its themed background.
     nameBox.backgroundColor = ThemeLevels.of(shown.background).background2.cgColor(in: appearance)
     action.isHidden = !showsAction
     var end = box.maxX - 5
     if showsAction {
-      action.show(surprise: showSurpriseMe, delete: showDelete, cancel: showCancel, accent: shown.accent, appearance: appearance)
+      action.show(surprise: showSurpriseMe, delete: showDelete, cancel: showCancel, accent: shown.accent,
+                  background: shown.background, appearance: appearance)
       let s = action.fittingSize
       end -= s.width
       action.frame = CGRect(x: end, y: box.midY - s.height / 2, width: s.width, height: s.height)

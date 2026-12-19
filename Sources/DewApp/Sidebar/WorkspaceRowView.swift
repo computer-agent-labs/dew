@@ -78,6 +78,7 @@ final class WorkspaceRowView: NSView {
   private var shownVisibleSlots: Range<Int>?
 
   struct Colors: Equatable {
+    // color: no theme here: Colors.current supplies the sidebar's themed surface before drawing.
     var surface: NSColor = .background1
     // color: the glass highlight's white, faded by its recipe
     var highlight: NSColor = .white
@@ -962,6 +963,8 @@ final class WorkspaceRowView: NSView {
     private var glass: GlassView?
     private let glassFill = GlassFillView()
     private var dark = false
+    /// The fill it shows (`show(fill:)`): the theme's frame color, whose light the emboss takes.
+    private var face: NSColor = .clear
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -989,6 +992,7 @@ final class WorkspaceRowView: NSView {
     /// `overFramePicture` (max glass): the row lays the frame's picture under itself now (`MaxGlassFrameUnderlay.canShow`).
     func show(fill color: NSColor, glassOpacity: Double?, dark: Bool, overFramePicture: Bool = false) {
       self.dark = dark
+      face = color
       let appearance = effectiveAppearance
       if let glassOpacity {
         let view = glass ?? {
@@ -1027,7 +1031,8 @@ final class WorkspaceRowView: NSView {
       Shapes.fill(fill, shape, radius: WorkspaceRowView.cornerRadius)
       glass?.frame = shape
       glassFill.frame = glass?.bounds ?? .zero
-      emboss.update(rect: shape, cornerRadius: WorkspaceRowView.cornerRadius, dark: dark, isOn: true)
+      emboss.update(rect: shape, cornerRadius: WorkspaceRowView.cornerRadius, dark: dark, isOn: true,
+                    rim: ThemeLevels.of(face).rim(dark: dark, on: face.rgba(for: effectiveAppearance)))
       CATransaction.commit()
     }
   }

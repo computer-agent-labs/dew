@@ -115,7 +115,7 @@ final class ShortcutsPage: NSView {
     if let optionsGroup { _ = optionsGroup.update(options()) }
     let accent = app.palette.accent
     for row in remapRows { row.takeAccent(accent) }
-    conflictButton.color = filterConflicts ? accent.tint(.medium) : NSColor.background2Glass
+    conflictButton.color = filterConflicts ? accent.tint(.medium) : app.palette.levels.background2Glass
     conflictButton.hoveredColor = accent.tint(.soft)
     needsLayout = true
   }
@@ -168,7 +168,7 @@ final class ShortcutsPage: NSView {
     parts.append(searchRow())
     for (category, commands) in sections(paletteCommands, conflicting: conflictingSet) {
       parts.append(PrefSectionLabel(category.sectionTitle, top: 12))
-      let card = ShortcutCard(commands: commands) { [unowned self] command in
+      let card = ShortcutCard(commands: commands, levels: app.palette.levels) { [unowned self] command in
         ShortcutRemapRow(page: self, command: command, conflicting: conflictingSet, titles: titles)
       }
       cards.append(card)
@@ -180,7 +180,7 @@ final class ShortcutsPage: NSView {
     conflictButton.isHidden = conflicting.isEmpty
     conflictText.stringValue = conflicting.count == 1 ? "1 shortcut shares its keys." : "\(conflicting.count) shortcuts share keys."
     conflictLabel.stringValue = filterConflicts ? "Clear filter" : "Show conflicts"
-    conflictButton.color = filterConflicts ? app.palette.accent.tint(.medium) : NSColor.background2Glass
+    conflictButton.color = filterConflicts ? app.palette.accent.tint(.medium) : app.palette.levels.background2Glass
     conflictButton.hoveredColor = app.palette.accent.tint(.soft)
     needsLayout = true
     // The rows in sight made now, laid out where the list is scrolled to: the popover below hangs from one of them.
@@ -234,7 +234,7 @@ final class ShortcutsPage: NSView {
     if search.superview !== row { row.addSubview(search) }
     if !store.isDefaultMapping {
       if reset.superview !== row { row.addSubview(reset) }
-      reset.color = NSColor.background2Glass
+      reset.color = app.palette.levels.background2Glass
       reset.hoveredColor = NSColor.alert.tint(.soft)
     } else {
       reset.removeFromSuperview()
@@ -360,15 +360,17 @@ final class ShortcutCard: NSView {
   static let rowHeight: CGFloat = 48
   let commands: [PaletteCommand]
   private let make: (PaletteCommand) -> ShortcutRemapRow
+  private let levels: ThemeLevels
   /// The rows made so far, by place.
   private var rows: [Int: ShortcutRemapRow] = [:]
   private let card = StillLayer()
   private let edge = StillShapeLayer()
   private var hairlines: [CALayer] = []
 
-  init(commands: [PaletteCommand], make: @escaping (PaletteCommand) -> ShortcutRemapRow) {
+  init(commands: [PaletteCommand], levels: ThemeLevels, make: @escaping (PaletteCommand) -> ShortcutRemapRow) {
     self.commands = commands
     self.make = make
+    self.levels = levels
     super.init(frame: .zero)
     wantsLayer = true
     // As `SettingsGroupView`'s (`SettingsCardLook`): the card, its edge, then a hairline over each row but the first.
@@ -426,7 +428,7 @@ final class ShortcutCard: NSView {
     card.isHidden = commands.isEmpty
     edge.isHidden = commands.isEmpty
     SettingsCardLook.layout(card: card, edge: edge, cardRect: CGRect(x: 0, y: 0, width: bounds.width, height: height), bounds: bounds,
-                                appearance: appearance)
+                                appearance: appearance, levels: levels)
   }
 }
 
@@ -465,6 +467,7 @@ final class PrefSectionLabel: NSView {
 /// glass under Magic), r5; a clear button (✕ circle) at the end while there's text.
 @MainActor
 final class PrefSearchField: NSView, NSTextFieldDelegate {
+  private let app: AppState
   private let glass = StillLayer()
   private let field = NSTextField()
   private let clear = BasicButton(symbol: "xmark.circle.fill")
@@ -539,6 +542,7 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
   }
 
   init(app: AppState, placeholder: String) {
+    self.app = app
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 5
@@ -591,7 +595,7 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
       layoutCompact(appearance: appearance, scale: scale)
       return
     }
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = SymbolImages.image("magnifyingglass", pointSize: 13, color: .textPrimary, appearance: appearance, scale: scale) {
       g.apply(to: glass)
@@ -607,7 +611,7 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
 
   /// `compactBody`: `HStack(spacing: 6)` of the glass, the field and (with text) the ✕, `compactInset` in on both sides.
   private func layoutCompact(appearance: NSAppearance, scale: CGFloat) {
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     var x: CGFloat = compactInset
     if let g = SymbolImages.image("magnifyingglass", pointSize: 12, color: .textSecondary, appearance: appearance, scale: scale) {
       g.apply(to: glass)

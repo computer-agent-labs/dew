@@ -56,7 +56,7 @@ final class AddressManager: NSView {
     newTip = ToolTip(on: newButton, app: app, text: { "New address" })
     search.changed = { [weak self] in self?.rebuildList() }
     addSubview(search)
-    newButton.hoveredColor = NSColor.background3Glass
+    newButton.hoveredColor = app.palette.levels.background3Glass
     newButton.content.wantsLayer = true
     newButton.content.layer?.addSublayer(newGlyph)
     newButton.action = { [weak self] in self?.startNew() }
@@ -200,11 +200,13 @@ final class AddressManager: NSView {
 
   override func layout() {
     super.layout()
+    newButton.hoveredColor = colors.levels.background3Glass
     let appearance = effectiveAppearance
     let fs = search.fittingSize
     let bar = max(32, fs.height)
     newButton.frame = CGRect(x: bounds.width - 32, y: (bar - 32) / 2, width: 32, height: 32)
     newGlass.frame = newButton.frame
+    newGlass.levels = app.palette.levels
     newButton.radius = 5
     if let g = SymbolImages.image("plus", pointSize: 13, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: newGlyph)
@@ -463,6 +465,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
       var line: [(spec: Spec, chrome: SettingsFieldFill, iconLayer: CALayer, text: NSTextField)] = []
       for spec in specs where editing || !draft[keyPath: spec.key].isEmpty {
         let chrome = SettingsFieldFill()
+        chrome.levels = colors.levels
         column.addSubview(chrome)
         let iconLayer = StillLayer()
         column.layer?.addSublayer(iconLayer)

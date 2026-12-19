@@ -57,6 +57,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
+    filterBox.levels = app.palette.levels
     wantsLayer = true
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
@@ -330,27 +331,31 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   }
 
   private func makeView(_ item: AckItem) -> NSView {
+    let levels = app.palette.levels
+    let view: NSView
     switch item {
     case .title(let section):
-      return AckSectionTitle(section: section, accent: accent, open: { [weak self] in self?.openLink($0) })
+      view = AckSectionTitle(section: section, accent: accent, open: { [weak self] in self?.openLink($0) })
     case .currency(let rates):
-      return AckCurrency(rates: rates, open: open, accent: accent, toggle: { [weak self] in self?.toggle($0, entry: nil) },
-                             link: { [weak self] in self?.openLink($0) })
+      view = AckCurrency(rates: rates, open: open, accent: accent, levels: levels, toggle: { [weak self] in self?.toggle($0, entry: nil) },
+                         link: { [weak self] in self?.openLink($0) })
     case .row(let entry, let card):
       let row = AckDisclosure(id: entry.id, name: entry.name, subtitle: entry.subtitle, isOpen: open.contains(entry.id)) { [weak self] in
         self?.toggle(entry.id, entry: entry)
       }
       row.card = card
-      return row
+      view = row
     case .detail(let entry, let card):
-      let view = AckDetail(entry: entry, accent: accent, open: { [weak self] in self?.openLink($0) })
-      view.card = card
-      return view
+      let detail = AckDetail(entry: entry, accent: accent, open: { [weak self] in self?.openLink($0) })
+      detail.card = card
+      view = detail
     case .piece(let entry, let index, let chunk, let card, let last):
-      let view = AckPiece(entryID: entry.id, index: index, chunk: chunk, last: last)
-      view.card = card
-      return view
+      let piece = AckPiece(entryID: entry.id, index: index, chunk: chunk, last: last)
+      piece.card = card
+      view = piece
     }
+    if let line = view as? AckLine { line.levels = levels }
+    return view
   }
 
   /// A line's height before it's made: fixed for the rows and titles, from the text's lines in the monospaced font for a
@@ -403,6 +408,7 @@ class AckLine: NSView {
   private let slice = StillShapeLayer()
   private let divider = StillLayer()
   var card: AckCard? { didSet { needsLayout = true } }
+  var levels: ThemeLevels = .fixed { didSet { needsLayout = true } }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -438,7 +444,7 @@ class AckLine: NSView {
       slice.frame = bounds
       slice.masksToBounds = true
       slice.path = Shapes.continuous(rect, radius: card.top || card.bottom ? 14 : 0)
-      slice.fillColor = NSColor.background2.cgColor(in: appearance)
+      slice.fillColor = levels.background2.cgColor(in: appearance)
       // A 0.5 pt line: at 1x it isn't drawn at all, else a 1 px line showed under every row. The
       // row can sit on a fraction in the window (its words snap, its frame doesn't: the dark look's dividers still
       // showed), so 1x is decided by the scale alone.
@@ -683,7 +689,7 @@ final class AckPiece: AckLine {
     box.frame = CGRect(x: 34, y: 0, width: max(0, bounds.width - 48), height: boxHeight)
     box.masksToBounds = true
     box.path = Shapes.continuous(rect, radius: first || last ? 8 : 0)
-    box.fillColor = NSColor.background3.cgColor(in: appearance)
+    box.fillColor = levels.background3.cgColor(in: appearance)
     let top = Self.topPad(chunk, first: first)
     rule.isHidden = Self.ruleSpace(chunk, first: first) == 0
     rule.frame = CGRect(x: 44, y: top + 10, width: w, height: 0.5)
@@ -703,17 +709,19 @@ final class AckCurrency: AckLine {
   private let about = UnpackedText.wrapping(
     "Lazy Search converts currencies on your Mac with these rates. Conversions are for information only, not for transactions.",
     size: 12.5, color: .textSecondary)
-  private let box = AckBox(radius: 14)
+  private let box: AckBox
   private let none = UnpackedText.wrapping("Dew hasn't fetched currency rates yet, so it converts with none.",
                                                size: 13, color: .textSecondary)
   /// The card's parts top down: a row, then its open details, with a divider under each source but the last.
   private var parts: [(view: NSView, divider: Bool)] = []
   private let isEmpty: Bool
 
-  init(rates: CurrencyAcknowledgements, open: Set<String>, accent: NSColor, toggle: @escaping (String) -> Void,
+  init(rates: CurrencyAcknowledgements, open: Set<String>, accent: NSColor, levels: ThemeLevels = .fixed, toggle: @escaping (String) -> Void,
        link: @escaping (URL) -> Void) {
     isEmpty = rates.isEmpty
+    box = AckBox(radius: 14, levels: levels)
     super.init(frame: .zero)
+    self.levels = levels
     addSubview(heading)
     addSubview(about)
     addSubview(box)
@@ -726,6 +734,7 @@ final class AckCurrency: AckLine {
         let row = AckDisclosure(id: id, name: source.name,
                                     subtitle: source.currencies.count == 1 ? source.currencies[0] : "\(source.currencies.count) currencies",
                                     isOpen: open.contains(id)) { toggle(id) }
+        row.levels = levels
         parts.append((row, false))
         if open.contains(id) {
           var texts: [(String, CGFloat, NSColor)] = [(source.currencies.joined(separator: ", "), 12, .textSecondary)]
@@ -748,6 +757,7 @@ final class AckCurrency: AckLine {
         let row = AckDisclosure(id: id, name: "Official pegs",
                                     subtitle: rates.pegs.count == 1 ? "1 currency" : "\(rates.pegs.count) currencies",
                                     isOpen: open.contains(id)) { toggle(id) }
+        row.levels = levels
         parts.append((row, false))
         if open.contains(id) {
           let texts: [(String, CGFloat, NSColor)] = [("Fixed rates, set by law or treaty, each cited to the bank that holds it.", 12, .textSecondary)]
@@ -861,11 +871,13 @@ final class AckStack: NSView {
 @MainActor
 final class AckBox: NSView {
   private let radius: CGFloat
+  var levels: ThemeLevels { didSet { if levels != oldValue { needsLayout = true } } }
   private var dividerLayers: [CALayer] = []
   var dividers: [CGFloat] = [] { didSet { if dividers != oldValue { needsLayout = true } } }
 
-  init(radius: CGFloat) {
+  init(radius: CGFloat, levels: ThemeLevels = .fixed) {
     self.radius = radius
+    self.levels = levels
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = radius
@@ -888,7 +900,7 @@ final class AckBox: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = NSColor.background2.cgColor(in: appearance)
+    layer?.backgroundColor = levels.background2.cgColor(in: appearance)
     layer?.borderColor = NSColor.line.cgColor(in: appearance)
     while dividerLayers.count < dividers.count {
       let line = StillLayer()

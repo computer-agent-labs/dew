@@ -926,8 +926,9 @@ final class Toasts: NSView {
   final class Card: NSView {
     private let app: AppState
     private var toast: Toast?
-    /// Over the Agents hub's composer: the hub chips' white glass (`show`).
+    /// Over the Agents hub's composer: the hub chips' raised glass face (`show`).
     private var overFrostedPicture = false
+    private var palette = PaletteColors()
     private var glass: GlassView?
     private let fill = StillLayer()
     private let hairline = StillShapeLayer()
@@ -1118,6 +1119,7 @@ final class Toasts: NSView {
     /// incognito, the hub chips' lighter white step (white 28 % in light, 6 % in dark), so its own blur shows through.
     func show(_ toast: Toast, colors palette: PaletteColors, appearance: NSAppearance, overFrostedPicture: Bool = false) {
       let onGlass = palette.glassFrame
+      self.palette = palette
       self.overFrostedPicture = overFrostedPicture
       self.toast = toast
       setAccessibilityIdentifier("toast.\(toast.id)")
@@ -1176,7 +1178,8 @@ final class Toasts: NSView {
       if toast.glassKeys {
         let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         capsDrawn = ShortcutModifiers.menuOrdered(toast.keys).compactMap {
-          HintGlassKey.drawn($0, height: 18, more: more, appearance: appearance, scale: scale)
+          HintGlassKey.drawn($0, height: 18, more: more, appearance: appearance, scale: scale,
+                          rim: ThemeLevels.keyLight(in: appearance))
         }
         keysFrame.setAccessibilityElement(true)
         keysFrame.setAccessibilityRole(.staticText)
@@ -1238,7 +1241,7 @@ final class Toasts: NSView {
         view.cornerRadius = radius
         // The opacity in the color.
         if overFrostedPicture, !palette.incognito {
-          view.contentView?.layer?.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
+          view.contentView?.layer?.backgroundColor = palette.levels.raised.cgColor(in: appearance)
         } else {
           view.contentView?.layer?.backgroundColor = palette.background
             .opacity(palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)).cgColor(in: appearance)
@@ -1273,7 +1276,12 @@ final class Toasts: NSView {
       fill.frame = bounds
       hairline.frame = bounds
       hairline.path = Shapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: radius - 0.25)
-      emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(effectiveAppearance), isOn: true)
+      let dark = ColorMath.isDark(effectiveAppearance)
+      let face: RGBA = overFrostedPicture && !palette.incognito
+        ? palette.levels.raised.rgba(for: effectiveAppearance)
+        : palette.background.rgba(for: effectiveAppearance)
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true,
+                    rim: palette.levels.rim(dark: dark, on: face))
       emboss.light.zPosition = 5
       let x: CGFloat = 18
       var y: CGFloat = 15

@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// `SettingsButton` by hand, for rows the kit doesn't make (13 pt, 24 pt tall at r6 and the pop-ups' fill,
-/// `Settings.buttonFill`; a prominent one the main action, `SettingsMainButton`), as the kit's `.button` control.
+/// `Settings.buttonFill(app.palette.levels)`; a prominent one the main action, `SettingsMainButton`), as the kit's `.button` control.
 @MainActor
 enum SettingsButton {
   static func make(app: AppState, title: String, prominent: Bool = false, id: String? = nil, action: @escaping () -> Void) -> StandardButton {
@@ -15,8 +15,8 @@ enum SettingsButton {
     if let main = button as? SettingsMainButton {
       main.tint(accent: app.palette.accent, background: app.palette.background, onAccent: HintInk.onAccentFill(app.palette))
     } else {
-      button.color = Settings.buttonFill
-      button.hoveredColor = Settings.buttonHoverFill
+      button.color = Settings.buttonFill(app.palette.levels)
+      button.hoveredColor = Settings.buttonHoverFill(app.palette.levels)
     }
     button.action = action
     button.setAccessibilityLabel(title)

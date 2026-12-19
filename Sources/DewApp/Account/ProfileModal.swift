@@ -32,6 +32,7 @@ final class AccountInfoRow: NSView {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let title = Label(labelWithString: "")
+  private let app: AppState
   private let sub = Label(labelWithString: "")
   private let value = Label(labelWithString: "")
   private let fill = StillLayer()
@@ -46,6 +47,7 @@ final class AccountInfoRow: NSView {
   private var tip: ToolTip?
 
   init(app: AppState, title: String, text: String, subText: String?) {
+    self.app = app
     super.init(frame: .zero)
     wantsLayer = true
     // `.subheadline` (11 pt) rounded, its italic sub line, and the value rounded at 13: all following Text size.
@@ -107,7 +109,7 @@ final class AccountInfoRow: NSView {
     shownHovering = hovering
     let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
     fill.frame = field
-    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? NSColor.background3Glass : NSColor.background2Glass).cgColor(in: appearance), animation: motion)
+    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? app.palette.levels.background3Glass : app.palette.levels.background2Glass).cgColor(in: appearance), animation: motion)
     var end = field.maxX - 5
     let symbol = copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard"
     if let g = SymbolImages.image(symbol, pointSize: 13, weight: .medium,

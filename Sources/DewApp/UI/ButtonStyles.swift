@@ -62,7 +62,8 @@ final class DewCloseButton: NSView {
     }
     if showsPlate {
       plate.frame = bounds
-      plate.backgroundColor = (pressed ? NSColor.background4Glass : hovering ? .background3Glass : .clear).cgColor(in: effectiveAppearance)
+      let levels = (NSApp.delegate as? AppDelegate)?.appState?.palette.levels ?? .fixed
+      plate.backgroundColor = (pressed ? levels.background4Glass : hovering ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance)
     }
   }
 

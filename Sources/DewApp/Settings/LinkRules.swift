@@ -116,7 +116,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     }
     addLabel.font = Settings.titleFont
     addButton.content.addSubview(addLabel)
-    addButton.color = NSColor.background2Glass
+    addButton.color = app.palette.levels.background2Glass
     addButton.action = { [weak self] in self?.add() }
     addButton.setAccessibilityLabel("Add")
     addButton.setAccessibilityIdentifier("preferences.linkRules.add")
@@ -160,7 +160,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     addButton.alphaValue = enabled ? 1 : 0.5
     addButton.scaleAmount = enabled ? 0.97 : nil
     addButton.animatesHover = enabled
-    addButton.hoveredColor = enabled ? NSColor.background3Glass : NSColor.background2Glass
+    addButton.hoveredColor = enabled ? app.palette.levels.background3Glass : app.palette.levels.background2Glass
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -241,7 +241,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     let arrowWidth = arrow?.size.width ?? 0
     let fieldWidth = max(40, inner - (m.matchWidth + m.gap) - (m.arrowGap + arrowWidth + m.arrowGap + m.workspaceWidth + m.gap + m.trailingWidth))
     addBox.frame = CGRect(x: x, y: y + (h - 24) / 2, width: fieldWidth, height: 24)
-    addBox.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    addBox.layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     addPrompt.textColor = NSColor.textTertiary
     let ps = addPrompt.intrinsicContentSize
     addPrompt.frame = CGRect(x: 8 - 2, y: (24 - ps.height) / 2, width: min(ps.width, fieldWidth - 12), height: ps.height)
@@ -291,7 +291,10 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
     private var targets: [Target] = []
     private var tips: [ToolTip] = []
 
+    private unowned let app: AppState
+
     init(app: AppState, rule: LinkRule, choices: [WorkspaceSummary], pausedIn: WorkspaceSummary?, context: any CommandContext) {
+      self.app = app
       self.rule = rule
       self.context = context
       var titles = choices.map { IconText.titleWithIcon($0) }
@@ -408,7 +411,7 @@ final class LinkRulesView: NSView, NSTextFieldDelegate {
       x += m.matchWidth + m.gap
       let fieldWidth = max(40, bounds.width - x - (m.arrowGap + arrowWidth + m.arrowGap + m.workspaceWidth + m.gap + m.trailingWidth))
       box.frame = CGRect(x: x, y: (h - 24) / 2, width: fieldWidth, height: 24)
-      box.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      box.layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       let fh = field.intrinsicContentSize.height
       field.frame = CGRect(x: 8 - 2, y: (24 - fh) / 2, width: fieldWidth - 16 + 4, height: fh)
       x += fieldWidth + m.arrowGap
@@ -732,7 +735,7 @@ enum Waypoints {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       card.frame = bounds
-      card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      card.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
       edge.frame = bounds
       edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
       edge.strokeColor = NSColor.line.cgColor(in: appearance)

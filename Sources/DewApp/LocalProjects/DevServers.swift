@@ -512,8 +512,7 @@ enum DevServerLook {
     }
   }
 
-  /// The drawer's ground and its plain text (the drawer is always dark).
-  static let ground = NSColor.background1
+  /// The drawer's plain text (the drawer uses the app's themed Background 1).
   static let text = NSColor.textPrimary
   static let height: CGFloat = 260
 

@@ -205,7 +205,7 @@ final class DewAgentChip: NSView {
       outline.path = Shapes.continuous(bounds, radius: Self.pictureRadius)
       let inset = Self.pictureInset, side = Self.pictureSide
       fileTile.layout(CGRect(x: inset, y: inset, width: side, height: side), radius: Self.pictureRadius - inset, appearance: appearance,
-                      scale: window?.backingScaleFactor ?? 2)
+                      scale: window?.backingScaleFactor ?? 2, palette: app.palette)
       let x = inset + side + 8
       let room = max(0, bounds.width - x - 10)
       // No detail (a report's picture still being made ready): the name alone, on the chip's middle.
@@ -461,7 +461,8 @@ final class DewAgentChipRemoveBadge: NSView {
     plate.path = Shapes.continuous(box, radius: 5)
     let dark = ColorMath.isDark(appearance)
     // Background 2, a level deeper under the pointer and another pressed.
-    plate.fillColor = (pressed ? NSColor.background4 : hovering ? .background3 : .background2).cgColor(in: appearance)
+    let levels = (NSApp.delegate as? AppDelegate)?.appState?.palette.levels ?? .fixed
+    plate.fillColor = (pressed ? levels.background4 : hovering ? levels.background3 : levels.background2).cgColor(in: appearance)
     plate.strokeColor = NSColor.line.cgColor(in: appearance)
     // color: a shadow's black
     plate.shadowColor = NSColor.shadowBlack.opacity(dark ? 0.5 : 0.25).cgColor(in: appearance)

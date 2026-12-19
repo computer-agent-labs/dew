@@ -818,7 +818,7 @@ final class WorkspaceColumn: NSView {
       if let drawn { icon.frame = Pixel.origin(drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2), scale: scale) }
       layoutCorner(selected: selected, hovered: hovered, settled: hoverSettled, appearance: appearance)
       badge.isHidden = number == nil
-      if let number { badge.show(number, inCornerOf: bounds) }
+      if let number { badge.show(number, inCornerOf: bounds, background: app.palette.levels.background2) }
     }
 
     private enum CornerBadge { case incognito }

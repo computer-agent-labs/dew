@@ -41,7 +41,7 @@ enum DewAgentFileLook {
 
     var layers: [CALayer] { [plate, page, glyph] }
 
-    func layout(_ rect: CGRect, radius: CGFloat, appearance: NSAppearance, scale: CGFloat) {
+    func layout(_ rect: CGRect, radius: CGFloat, appearance: NSAppearance, scale: CGFloat, palette: Palette? = nil) {
       plate.frame = rect
       plate.cornerRadius = radius
       page.frame = rect
@@ -49,7 +49,8 @@ enum DewAgentFileLook {
       page.isHidden = name != nil
       // A page on white, as paper; a symbol on a Background 2 plate.
       // color: a page's white paper
-      plate.backgroundColor = (name == nil ? NSColor.white : NSColor.background2Glass).cgColor(in: appearance)
+      // color: no theme here: a file tile can be rendered before its owner has a palette
+      plate.backgroundColor = (name == nil ? NSColor.white : palette?.levels.background2Glass ?? .background2Glass).cgColor(in: appearance) // color: no theme here: a file tile can be rendered before its owner has a palette
       glyph.isHidden = name == nil
       guard let name, let image = SymbolImages.image(name, pointSize: pointSize, color: .textSecondary, appearance: appearance,
                                                     scale: scale) else { return }

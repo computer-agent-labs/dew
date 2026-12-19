@@ -11,6 +11,7 @@ final class DevServerButton: StandardButton {
   private let words = Label(labelWithString: "")
   private let prominent: Bool
   private let app: AppState
+  private var paletteObservation: StateObservation?
 
   init(app: AppState, title: String, id: String, prominent: Bool = false, action: @escaping () -> Void) {
     self.app = app
@@ -26,14 +27,18 @@ final class DevServerButton: StandardButton {
     setAccessibilityIdentifier(id)
     ViewAnchors.tag(self, id)
     applyColors()
+    paletteObservation = StateObservation(value: { [weak app] in app.map { PaletteColors($0.palette) } ?? PaletteColors() }, changed: { [weak self] _ in
+      self?.applyColors()
+      self?.needsLayout = true
+    })
   }
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   private func applyColors() {
     let accent = app.palette.accent
-    color = prominent ? accent : NSColor.background3Glass
-    hoveredColor = prominent ? accent.highlighted(.low) : NSColor.background4Glass
+    color = prominent ? accent : app.palette.levels.background3Glass
+    hoveredColor = prominent ? accent.highlighted(.low) : app.palette.levels.background4Glass
     // color: words on the accent
     words.textColor = prominent ? .white : .textSecondary
   }
@@ -103,7 +108,7 @@ class DevServerPanel: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
   }
 
   func words(_ string: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .textSecondary) -> WrapLabel {
@@ -143,12 +148,14 @@ final class ButtonsRow: NSView {
 /// 8 pt across and 5 pt down.
 @MainActor
 final class CodeBlock: NSView {
+  private let app: AppState
   private let label = WrapLabel(wrappingLabelWithString: "")
   /// Long code scrolls (`DevServerLook.codeScrolls`), never cut: it's what the person agrees to run.
   private let scrolls: Bool
   private let scroll = NSScrollView()
   private let document = FlippedView()
-  init(_ text: String, id: String? = nil) {
+  init(app: AppState, _ text: String, id: String? = nil) {
+    self.app = app
     scrolls = DevServerLook.codeScrolls(text)
     super.init(frame: .zero)
     wantsLayer = true
@@ -184,7 +191,7 @@ final class CodeBlock: NSView {
   func height(width: CGFloat) -> CGFloat { scrolls ? DevServerLook.codeScrollHeight : wordsHeight(width: width) }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.background3Glass.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = app.palette.levels.background3Glass.cgColor(in: effectiveAppearance)
     scroll.frame = bounds
     let h = wordsHeight(width: bounds.width)
     document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
@@ -210,18 +217,18 @@ final class DevServerAgreement: DevServerPanel {
       stack(warning)
     }
     stack(words("Dew will run"))
-    stack(CodeBlock(plan.command, id: "devServer.agreement.command"))
+    stack(CodeBlock(app: app, plan.command, id: "devServer.agreement.command"))
     if !plan.script.isEmpty, plan.script != plan.command {
       stack(words("which runs"))
-      stack(CodeBlock(plan.script, id: "devServer.agreement.script"))
+      stack(CodeBlock(app: app, plan.script, id: "devServer.agreement.script"))
     }
     for hook in plan.hooks {
       stack(words(hook.hasPrefix("pre") ? "first:" : "then:"))
-      stack(CodeBlock(hook, id: "devServer.agreement.hook"))
+      stack(CodeBlock(app: app, hook, id: "devServer.agreement.hook"))
     }
     if !plan.settings.isEmpty {
       stack(words("with the project's settings:"))
-      stack(CodeBlock(plan.settings.joined(separator: "\n"), id: "devServer.agreement.settings"))
+      stack(CodeBlock(app: app, plan.settings.joined(separator: "\n"), id: "devServer.agreement.settings"))
     }
     stack(words("in \(ProjectReader.shortPath(plan.folder)). This runs the project's own code. "
                 + (keeps ? "It keeps running when Dew quits." : "It stops when Dew quits.")))
@@ -425,7 +432,7 @@ final class DevServerDrawer: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     appearance = NSAppearance(named: .darkAqua)
-    layer?.backgroundColor = DevServerLook.ground.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = app.palette.levels.background1.cgColor(in: effectiveAppearance)
     layer?.cornerRadius = 10
     layer?.cornerCurve = .continuous
     layer?.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
@@ -448,7 +455,7 @@ final class DevServerDrawer: NSView {
     divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
     layer?.addSublayer(divider)
     let defaults = app.services.machineDefaults
-    lines = DevServerLines(output: run.output, folder: run.folder, root: run.root) { url in
+    lines = DevServerLines(app: app, output: run.output, folder: run.folder, root: run.root) { url in
       guard let target = EditorLink.fromDrawerURL(url) else { return }
       ProjectApps.open(target.file, line: target.line, column: target.column, defaults: defaults)
     }
@@ -533,7 +540,7 @@ final class DrawerIcon: StandardButton {
   init(app: AppState, symbol: String, label: String, id: String, action: @escaping () -> Void) {
     super.init(frame: .zero)
     color = .clear
-    hoveredColor = .background3
+    hoveredColor = app.palette.levels.background3
     radius = 6
     let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
     let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) ?? NSImage())
@@ -562,6 +569,7 @@ final class DrawerIcon: StandardButton {
 /// taken once per run-loop turn (lines off the top removed, new ones inserted, an unfinished one again).
 @MainActor
 final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
+  private let app: AppState
   private let output: DevServerOutput
   private let folder: URL
   private let root: URL?
@@ -585,7 +593,8 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private static let inset = NSSize(width: 12, height: 8)
   private static let cellID = NSUserInterfaceItemIdentifier("devServer.line")
 
-  init(output: DevServerOutput, folder: URL, root: URL?, openLink: @escaping (URL) -> Void) {
+  init(app: AppState, output: DevServerOutput, folder: URL, root: URL?, openLink: @escaping (URL) -> Void) {
+    self.app = app
     self.output = output
     self.folder = folder
     self.root = root
@@ -766,7 +775,7 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
     let cell = tableView.makeView(withIdentifier: Self.cellID, owner: nil) as? DevServerLineCell ?? {
-      let cell = DevServerLineCell(openLink: openLink)
+      let cell = DevServerLineCell(app: app, openLink: openLink)
       cell.identifier = Self.cellID
       return cell
     }()
@@ -780,13 +789,15 @@ final class DevServerLines: NSView, NSTableViewDataSource, NSTableViewDelegate {
 /// One line of the drawer's output (`LogLine`): the line's text, selectable, its links opening the editor.
 @MainActor
 final class DevServerLineCell: NSView {
+  private let app: AppState
   private let text: SelectableText
 
-  init(openLink: @escaping (URL) -> Void) {
+  init(app: AppState, openLink: @escaping (URL) -> Void) {
+    self.app = app
     text = SelectableText(NSAttributedString(), openLink: openLink)
     super.init(frame: .zero)
     // A link: the accent, underlined, under a pointing hand.
-    text.linkTextAttributes = [.foregroundColor: NSColor.accentMain, .underlineStyle: NSUnderlineStyle.single.rawValue,
+    text.linkTextAttributes = [.foregroundColor: app.palette.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
                                .cursor: NSCursor.pointingHand]
     addSubview(text)
   }
@@ -795,6 +806,8 @@ final class DevServerLineCell: NSView {
   override var isFlipped: Bool { true }
 
   func show(_ line: NSAttributedString) {
+    text.linkTextAttributes = [.foregroundColor: app.palette.accent, .underlineStyle: NSUnderlineStyle.single.rawValue,
+                               .cursor: NSCursor.pointingHand]
     text.textStorage?.setAttributedString(line)
     // A reused row doesn't keep the selection it had in another line.
     text.setSelectedRange(NSRange(location: 0, length: 0))

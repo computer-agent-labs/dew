@@ -1673,7 +1673,7 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let ink = colors?.background ?? .background1
+      let ink = colors?.background ?? .clear
       word.textColor = ink
       let ws = word.intrinsicContentSize
       let image = SymbolImages.image(pointerInside ? "folder.fill.badge.plus" : "folder.badge.plus", pointSize: 16, weight: .semibold, color: ink,

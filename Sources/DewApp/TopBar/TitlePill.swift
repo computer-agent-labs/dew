@@ -1686,7 +1686,8 @@ final class TitlePill: NSView {
                         rim: app.palette.levels.rim(dark: dark, on: app.palette.levels.background2Glass.rgba(for: effectiveAppearance)),
                         bottom: Self.fieldBottomLight, withShadow: false)
     } else {
-      fieldLight.update(rect: bounds, cornerRadius: Metrics.appCornerRadius, dark: false, isOn: false)
+      // color: off, no light drawn
+      fieldLight.update(rect: bounds, cornerRadius: Metrics.appCornerRadius, dark: false, isOn: false, rim: nil)
     }
     let s = shown
     guard s.tabID != nil || keepsEmptyRow else {
@@ -1925,6 +1926,7 @@ final class TitlePill: NSView {
     }
     Self.setHidden(profileTag, s.ownProfile == nil || hideIdentity)
     if let own = s.ownProfile, !hideIdentity {
+      profileTag.levels = app.palette.levels
       profileTag.show(own)
       let tagX = separate && leftControlsEnd == nil ? addressInset : left + PageProfileTag.leading
       put(profileTag, PixelSnap.snap(CGRect(x: tagX, y: (height - 21) / 2, width: PageProfileTag.width(own),
@@ -4072,6 +4074,7 @@ final class PageProfileTag: NSView {
   private let label = Label(labelWithString: "")
   private var tracking: NSTrackingArea?
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+  var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
   private let press = PressBounce(scale: 0.95)
 
   override init(frame: NSRect) {
@@ -4152,7 +4155,7 @@ final class PageProfileTag: NSView {
     let middle = label.frame.minY + label.firstBaselineOffsetFromTop - Self.font.capHeight / 2
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = (hovering ? NSColor.background3Glass : .background2Glass).cgColor(in: appearance)
+    layer?.backgroundColor = (hovering ? levels.background3Glass : levels.background2Glass).cgColor(in: appearance)
     if let symbol = shown.symbol {
       dotLayer.backgroundColor = nil
       dotLayer.cornerRadius = 0

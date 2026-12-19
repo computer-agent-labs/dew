@@ -566,7 +566,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     guard state != pill?.state else { return }
     let old = pill
     if let state {
-      let view = ImportBrowserPill(state: state)
+      let view = ImportBrowserPill(app: app, state: state)
       addSubview(view)
       pill = view
       if old == nil { SetupTransition.insert(view, animation: animation) }
@@ -585,7 +585,7 @@ final class MigrateBrowserView: NSView, SetupKeyboardScope {
     }
     let old = body
     bodyKey = key
-    let view = ImportStageView(state: state) { [weak self] in self?.handle($0) }
+    let view = ImportStageView(app: app, state: state) { [weak self] in self?.handle($0) }
     addSubview(view, positioned: .below, relativeTo: primary)
     body = view
     layoutBody()
@@ -678,13 +678,16 @@ final class ImportBrowserPill: SetupDecor {
   }
 
   let state: State
+  private let app: AppState
   private let icon: SetupAppIcon
   private let name: NSTextField
   private let note: NSTextField?
   private let capsule = SetupLayers.quiet(StillShapeLayer())
   private let line = SetupLayers.quiet(StillShapeLayer())
+  private var paletteObservation: StateObservation?
 
-  init(state: State) {
+  init(app: AppState, state: State) {
+    self.app = app
     self.state = state
     icon = SetupAppIcon(image: state.image, size: 18, fallback: state.browser.iconFallback)
     name = SetupText.line(state.browser.displayName, size: 12, weight: .semibold)
@@ -696,6 +699,7 @@ final class ImportBrowserPill: SetupDecor {
     line.lineWidth = 0.5
     layer?.addSublayer(capsule)
     layer?.addSublayer(line)
+    paletteObservation = StateObservation(value: { [weak app] in app.map { PaletteColors($0.palette) } ?? PaletteColors() }, changed: { [weak self] _ in self?.needsLayout = true })
     addSubview(icon)
     addSubview(name)
     if let note { addSubview(note) }
@@ -715,7 +719,7 @@ final class ImportBrowserPill: SetupDecor {
     let h = bounds.height
     capsule.frame = bounds
     capsule.path = CGPath(roundedRect: bounds, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil)
-    capsule.fillColor = NSColor.background2Glass.cgColor(in: appearance)
+    capsule.fillColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     line.frame = bounds
     let inner = bounds.insetBy(dx: 0.25, dy: 0.25)
     line.path = CGPath(roundedRect: inner, cornerWidth: inner.height / 2, cornerHeight: inner.height / 2, transform: nil)
@@ -829,16 +833,18 @@ enum ImportBody: Equatable {
 /// A step's body, in the room between the title and the actions. Fading out after a change of step, it takes no clicks.
 @MainActor
 final class ImportStageView: SetupBox, SetupLeavable {
+  private let app: AppState
   /// Fading out: a focus inside it is given up.
   var isLeaving = false { didSet { if isLeaving { SetupKeyboardLoop.leaving(self) } } }
   private var state: ImportBody
   private let send: (ImportBody.Event) -> Void
   private var part: NSView
 
-  init(state: ImportBody, send: @escaping (ImportBody.Event) -> Void) {
+  init(app: AppState, state: ImportBody, send: @escaping (ImportBody.Event) -> Void) {
+    self.app = app
     self.state = state
     self.send = send
-    part = Self.make(state, send: send, scrolledTo: 0)
+    part = Self.make(app: app, state, send: send, scrolledTo: 0)
     super.init(frame: .zero)
     addSubview(part)
   }
@@ -846,11 +852,11 @@ final class ImportStageView: SetupBox, SetupLeavable {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private static func make(_ state: ImportBody, send: @escaping (ImportBody.Event) -> Void, scrolledTo: CGFloat) -> NSView {
+  private static func make(app: AppState, _ state: ImportBody, send: @escaping (ImportBody.Event) -> Void, scrolledTo: CGFloat) -> NSView {
     switch state {
     case .chooser(let chooser): return ImportChooserPart(state: chooser, send: send)
     case .profiles(let profiles): return ImportProfilesPart(state: profiles, send: send)
-    case .what(let what): return ImportWhatPart(state: what, send: send, scrolledTo: scrolledTo)
+    case .what(let what): return ImportWhatPart(app: app, state: what, send: send, scrolledTo: scrolledTo)
     }
   }
 
@@ -877,7 +883,7 @@ final class ImportStageView: SetupBox, SetupLeavable {
     let previous = part
     // What comes over keeps its scroll when its rows change (a ScrollView keeps its offset).
     let scrolledTo = (previous as? ImportWhatPart)?.scrolledTo ?? 0
-    part = Self.make(new, send: send, scrolledTo: scrolledTo)
+    part = Self.make(app: app, new, send: send, scrolledTo: scrolledTo)
     addSubview(part)
     part.frame = bounds
     part.layoutSubtreeIfNeeded()
@@ -1233,6 +1239,7 @@ final class ImportScrollIndicator: SetupDecor {
 /// row is kept by its kind, so a tick, a count or the kind being read changes that row, not the list.
 @MainActor
 final class ImportWhatPart: SetupBox {
+  private let app: AppState
   private var state: ImportBody.What
   private let send: (ImportBody.Event) -> Void
   private let scroll = SetupScrollView()
@@ -1247,7 +1254,8 @@ final class ImportWhatPart: SetupBox {
 
   var scrolledTo: CGFloat { scroll.contentView.bounds.minY }
 
-  init(state: ImportBody.What, send: @escaping (ImportBody.Event) -> Void, scrolledTo: CGFloat) {
+  init(app: AppState, state: ImportBody.What, send: @escaping (ImportBody.Event) -> Void, scrolledTo: CGFloat) {
+    self.app = app
     self.state = state
     self.send = send
     pendingScroll = scrolledTo > 0 ? scrolledTo : nil
@@ -1312,7 +1320,7 @@ final class ImportWhatPart: SetupBox {
       if let kept = foldersRow, kept.count == folders {
         row = kept.view
       } else {
-        row = ImportFoldersRow(count: folders) { send(.reviewFolders) }
+        row = ImportFoldersRow(app: app, count: folders) { send(.reviewFolders) }
         ViewAnchors.tag(row, "import.extensions.folders")
       }
       foldersRow = (folders, row)
@@ -1597,13 +1605,15 @@ final class ImportItemRow: SetupButton {
 /// 16 on the right, 38 pt high, in the list's well. Pressed as the setup's rows; it opens `dew://unpacked-extensions`.
 @MainActor
 final class ImportFoldersRow: SetupButton {
+  private let app: AppState
   private let well = SetupListWell()
   private let symbol = SetupSymbol("folder", pointSize: 14, weight: .medium, color: .textSecondary, frameWidth: 20)
   private let label: NSTextField
   private let review = SetupText.line("Review", size: 12, weight: .semibold, color: SetupColors.accent)
   private let chevron = SetupSymbol("chevron.right", pointSize: 10, weight: .bold, color: SetupColors.accent)
 
-  init(count: Int, action: @escaping () -> Void) {
+  init(app: AppState, count: Int, action: @escaping () -> Void) {
+    self.app = app
     let text = "\(count) extension\(count == 1 ? "" : "s") from folders"
     label = SetupText.line(text, size: 13, weight: .semibold)
     super.init(press: .signIn, action: action)
@@ -1620,7 +1630,8 @@ final class ImportFoldersRow: SetupButton {
     super.layout()
     well.frame = bounds
     label.textColor = .textPrimary
-    review.textColor = SetupColors.accent
+    review.textColor = app.palette.accent
+    chevron.color = app.palette.accent
     let h = bounds.height
     let ss = symbol.intrinsicContentSize
     symbol.frame = CGRect(x: 12, y: (h - ss.height) / 2, width: 20, height: ss.height)
@@ -1872,6 +1883,7 @@ final class ImportFolderGuideView: NSView {
     super.layout()
     let appearance = effectiveAppearance
     Shapes.fill(fill, bounds, radius: 16)
+    // color: no theme here: the fixed level only until the view has its owner's palette
     fill.backgroundColor = (palette?.levels.background1 ?? .background1).cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 15.5)

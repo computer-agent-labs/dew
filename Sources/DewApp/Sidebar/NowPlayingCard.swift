@@ -305,9 +305,12 @@ final class NowPlayingCard: NSView {
       chip.isHidden = false
       chip.frame = bounds
       LayerMotion.set(chip, path: Shapes.continuous(bounds, radius: radius), animation: layoutMotion)
-      chip.fillColor = NSColor.raisedWhite.cgColor(in: appearance)
+      let face = app.palette.levels.raised
+      chip.fillColor = face.cgColor(in: appearance)
     }
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
+    let face = shown.glassFrame ? shown.background : app.palette.levels.raised
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true,
+                  rim: app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance)))
     guard shown.hasSession else { return }
     let grown = self.grown
     let title = shown.title, subtitle = shown.subtitle

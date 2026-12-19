@@ -558,7 +558,9 @@ enum HintGlassKey {
 
   /// The key as a picture for a layer (a tip's toast: `Keycap.place` lays it out): its face `layout`, the side and
   /// the emboss's shadow in its margin.
-  static func drawn(_ key: String, height: CGFloat, minWidth: CGFloat = 0, more: Bool, appearance: NSAppearance, scale: CGFloat) -> Keycap.Drawn? {
+  /// `rim`: the theme's light on the surface the key sits on (design rule G2).
+  static func drawn(_ key: String, height: CGFloat, minWidth: CGFloat = 0, more: Bool, appearance: NSAppearance, scale: CGFloat,
+                    rim: RimLight?) -> Keycap.Drawn? {
     let face = size(key: key, height: height, minWidth: minWidth)
     let margin = Emboss.reach
     let canvas = CGSize(width: face.width + 2 * margin, height: face.height + 2 * margin)
@@ -571,7 +573,8 @@ enum HintGlassKey {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
     appearance.performAsCurrentDrawingAppearance {
-      draw(key, in: CGRect(origin: CGPoint(x: margin, y: margin), size: face), more: more, dark: ColorMath.isDark(appearance), scale: scale)
+      draw(key, in: CGRect(origin: CGPoint(x: margin, y: margin), size: face), more: more, dark: ColorMath.isDark(appearance), scale: scale,
+           rim: rim)
     }
     NSGraphicsContext.restoreGraphicsState()
     guard let image = context.makeImage() else { return nil }
@@ -579,7 +582,7 @@ enum HintGlassKey {
   }
 
   /// Draws the key with its face in `face`, in the current (flipped) context.
-  static func draw(_ key: String, in face: CGRect, more: Bool, dark: Bool, scale: CGFloat) {
+  static func draw(_ key: String, in face: CGRect, more: Bool, dark: Bool, scale: CGFloat, rim: RimLight?) {
     guard let context = NSGraphicsContext.current?.cgContext else { return }
     let m = metrics(face.height)
     let radius = m.radius
@@ -609,7 +612,7 @@ enum HintGlassKey {
     context.setStrokeColor((more ? NSColor.lineStrong : .line).cgColor)
     context.setLineWidth(line)
     context.strokePath()
-    if let light = Emboss.lightImage(size: face.size, cornerRadius: radius, dark: dark, scale: scale) {
+    if let light = Emboss.lightImage(size: face.size, cornerRadius: radius, dark: dark, scale: scale, rim: rim) {
       HintArt.drawUpright(light, in: face)
     }
     // The glyph, its box the face's middle, the cap height tall.
@@ -707,6 +710,7 @@ enum HintArt {
     var scale: CGFloat
     var darkRim: [CGFloat]
     var outline: [CGFloat]
+    var rim: [CGFloat]
   }
   private static var surfaces: [SurfaceKey: CGImage] = [:]
   /// How far past the card its surface's picture reaches (the emboss's shadow).
@@ -720,10 +724,11 @@ enum HintArt {
   /// in light glass (2 pt cut to the shape, over the light).
   static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat,
                       lightHairline: CGColor? = nil, darkRim: (opacity: CGFloat, width: CGFloat) = (0.16, 1.5),
-                      lightOutline: CGColor? = nil) -> CGImage? {
+                      lightOutline: CGColor? = nil, rim: RimLight?) -> CGImage? {
     let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark,
                          fill: fill.components ?? [], hairline: lightHairline?.components ?? [], scale: scale,
-                         darkRim: [darkRim.opacity, darkRim.width], outline: lightOutline?.components ?? [])
+                         darkRim: [darkRim.opacity, darkRim.width], outline: lightOutline?.components ?? [],
+                         rim: rim.map { [$0.color.r, $0.color.g, $0.color.b, $0.color.a, $0.peak] } ?? [])
     if let cached = surfaces[key] { return cached }
     let reach = surfaceReach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
@@ -769,7 +774,7 @@ enum HintArt {
     // out.
     let body = HintCardShape.body(in: card, side: shape.side)
     if let light = Emboss.lightImage(size: body.size, cornerRadius: HintCardMetrics.cornerRadius, dark: dark, scale: scale,
-                                     peak: dark ? 0.28 : 0.55, cached: false) {
+                                     peak: dark ? 0.28 : 0.55, rim: rim, cached: false) {
       context.saveGState()
       context.addPath(outline)
       context.clip()
@@ -1095,6 +1100,8 @@ final class HintCardView: NSView {
     HintEmphasisInk.increasedContrast = increaseContrast
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
+    words.embossRim = palette.levels.rim(dark: dark, on: palette.background.rgba(for: appearance))
+    words.hoverFill = palette.levels.background3Glass
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let reach = HintArt.surfaceReach
     let shape = HintCardShape(side: side, tip: tip)
@@ -1126,7 +1133,9 @@ final class HintCardView: NSView {
     veil.fillColor = contrastLook?.veil
     veil.isHidden = contrastLook?.veil == nil
     surfaceView.frame = cardRect
-    if let image = HintArt.surface(size: plan.size, shape: shape, fill: fill, dark: dark, scale: scale, lightHairline: lightHairline) {
+    let rim = palette.levels.rim(dark: dark, on: palette.background.rgba(for: appearance))
+    if let image = HintArt.surface(size: plan.size, shape: shape, fill: fill, dark: dark, scale: scale,
+                                   lightHairline: lightHairline, rim: rim) {
       surface.contents = image
       surface.contentsScale = scale
     }
@@ -1365,6 +1374,8 @@ private final class HintWordsClip: NSView {
 @MainActor
 private final class HintWordsView: NSView {
   var drawn: [HintDrawn] = [] { didSet { needsDisplay = true } }
+  var embossRim: RimLight?
+  var hoverFill: NSColor = .background3Glass // color: no theme here: the owner supplies the themed hover fill
   var title = ""
   var titleFrame: CGRect = .zero
   var dots: (CGRect, String)?
@@ -1399,11 +1410,11 @@ private final class HintWordsView: NSView {
         text.draw(with: CGRect(x: rect.minX, y: rect.minY, width: rect.width + 1, height: rect.height + 4),
                   options: [.usesLineFragmentOrigin, .usesFontLeading])
       case .key(let key, let rect, let more):
-        HintGlassKey.draw(key, in: rect, more: more, dark: dark, scale: scale)
+        HintGlassKey.draw(key, in: rect, more: more, dark: dark, scale: scale, rim: embossRim)
       case .icon(let name, let rect, let ink, let size):
         // The control's own icon, as its button lights on hover: the ⋯ upright and bold, a row's ✓.
         NSGraphicsContext.current?.cgContext.addPath(Shapes.continuousAsSwiftUI(rect, radius: 5))
-        NSGraphicsContext.current?.cgContext.setFillColor(NSColor.background3Glass.cgColor(in: effectiveAppearance))
+        NSGraphicsContext.current?.cgContext.setFillColor(hoverFill.cgColor(in: effectiveAppearance))
         NSGraphicsContext.current?.cgContext.fillPath()
         let done = name == "done"
         HintArt.drawSymbol(done ? "checkmark" : "ellipsis", pointSize: size, weight: .bold, color: ink, centeredOn: CGPoint(x: rect.midX, y: rect.midY),
@@ -1630,6 +1641,7 @@ final class HintQuietButton: NSView {
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
+  private var palette: Palette?
 
   override var isFlipped: Bool { true }
 
@@ -1668,6 +1680,7 @@ final class HintQuietButton: NSView {
   /// `HintLink`'s look (`HintLook.quiet`'s default, "light"): 13 pt regular in tertiary; with Increase Contrast, 13 pt medium
   /// in full ink.
   func restyle(palette: Palette) {
+    self.palette = palette
     let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     DewType.track(label, 13, weight: more ? .medium : .regular)
     label.textColor = more ? HintInk.onCard(palette, increasedContrast: true).quietLabel : NSColor.textTertiary
@@ -1734,7 +1747,8 @@ final class HintQuietButton: NSView {
 
   private func look(animated: Bool = false) {
     let alpha: Double = pressed ? 0.12 : hovering ? 0.07 : 0
-    fill.fillColor = (pressed ? NSColor.background4Glass : .background3Glass).cgColor(in: effectiveAppearance)
+    let levels = palette?.levels ?? .fixed // color: no theme here: the button has no themed owner until restyle
+    fill.fillColor = (pressed ? levels.background4Glass : levels.background3Glass).cgColor(in: effectiveAppearance)
     // motion: the setup's quiet button lights under the pointer over 0.12 s at the app's length
     LayerMotion.set(fill, "opacity", to: alpha > 0 ? 1 : 0, animation: animated ? .easeOut(duration: Motion.duration(0.12)) : nil, gated: false)
   }
@@ -1846,6 +1860,9 @@ final class HintStripView: NSView {
   /// The icon in the card's ink, the title in the label color; the words laid out again.
   func restyle() {
     let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    words.embossRim = palette.levels.rim(dark: dark, on: palette.background.rgba(for: appearance))
+    words.hoverFill = palette.levels.background3Glass
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     let ink = self.ink
     title.textColor = ink.title
@@ -2010,7 +2027,7 @@ final class HintStripCheck: NSView {
       base.fillColor = ink.mainFill.cgColor(in: appearance)
       wash.isHidden = true
     } else {
-      base.fillColor = (hovering ? NSColor.raisedWhiteHover : .raisedWhite).cgColor(in: appearance)
+      base.fillColor = (hovering ? palette.levels.raisedHover : palette.levels.raised).cgColor(in: appearance)
       wash.isHidden = false
       wash.fillColor = palette.accent.tint(hovering ? .strong : .medium).cgColor(in: appearance)
     }
@@ -2030,7 +2047,10 @@ final class HintStripCheck: NSView {
     wash.frame = bounds
     wash.path = path
     // The emboss only on the glass circle; the filled ✓ of a tip just done is flat.
-    emboss.update(rect: bounds, cornerRadius: 11, dark: ColorMath.isDark(effectiveAppearance), isOn: !mastered, circle: true)
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let rim = palette.levels.rim(dark: dark, on: palette.background.rgba(for: appearance))
+    emboss.update(rect: bounds, cornerRadius: 11, dark: dark, isOn: !mastered, circle: true, rim: rim)
     // Centered on whole pixels.
     let at = Pixel.centered(glyph.bounds.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
     glyph.position = CGPoint(x: at.midX, y: at.midY)

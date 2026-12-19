@@ -83,7 +83,7 @@ final class BarKeycap {
 
   /// Draws the key and sizes `layer` (its bounds; the caller places it). A change of `pressed` springs.
   func update(_ token: String, emphasized: Bool, pressed: Bool, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
-              metrics: Metrics = .standard) {
+              levels: ThemeLevels = .fixed, metrics: Metrics = .standard) {
     let dark = ColorMath.isDark(appearance)
     let m = metrics
     let ink: NSColor = emphasized ? NSColor.textPrimary : .textSecondary
@@ -123,7 +123,8 @@ final class BarKeycap {
     rim.frame = topRect
     rim.path = Shapes.continuous(topRect.insetBy(dx: 0.25, dy: 0.25), radius: m.radius - 0.25)
     rim.strokeColor = NSColor.line.cgColor(in: appearance)
-    emboss.update(rect: topRect, cornerRadius: m.radius, dark: dark, isOn: true)
+    let rimLight = levels.rim(dark: dark, on: NSColor.keycapTop.rgba(for: appearance))
+    emboss.update(rect: topRect, cornerRadius: m.radius, dark: dark, isOn: true, rim: rimLight)
     glyph.frame = CGRect(x: (box.width - content.width) / 2, y: (box.height - content.height) / 2, width: content.width, height: content.height)
     // `.animationWrapper(.spring(response: 0.22, dampingFraction: 0.82), value: pressed)`.
     let animation: Animation? = shownPressed.map { $0 != pressed } == true ? AnimationPolicy.app(.spring(response: 0.22, dampingFraction: 0.82)) : nil
@@ -150,12 +151,12 @@ final class BarKeys {
   private(set) var size = CGSize.zero
 
   func update(_ tokens: [String], emphasized: Bool, pressed: Set<String> = [], tint: NSColor? = nil, appearance: NSAppearance, scale: CGFloat,
-              metrics: BarKeycap.Metrics = .standard) {
+              levels: ThemeLevels = .fixed, metrics: BarKeycap.Metrics = .standard) {
     // The one-pass strip draws the bar's size only: larger keys are a cap each.
     if CommandBarKeys.drawn, metrics == .standard {
       for key in keys { key.layer.removeFromSuperlayer() }
       keys.removeAll()
-      updateDrawn(tokens, emphasized: emphasized, pressed: pressed, tint: tint, appearance: appearance, scale: scale)
+      updateDrawn(tokens, emphasized: emphasized, pressed: pressed, tint: tint, appearance: appearance, scale: scale, levels: levels)
       return
     }
     strip?.removeFromSuperlayer()
@@ -170,7 +171,7 @@ final class BarKeys {
     while keys.count > tokens.count { keys.removeLast().layer.removeFromSuperlayer() }
     for (key, token) in zip(keys, tokens) {
       let down = pressed.contains(token)
-      key.update(token, emphasized: emphasized, pressed: down, tint: down ? tint : nil, appearance: appearance, scale: scale, metrics: metrics)
+      key.update(token, emphasized: emphasized, pressed: down, tint: down ? tint : nil, appearance: appearance, scale: scale, levels: levels, metrics: metrics)
     }
     let height = keys.map { $0.size.height }.max() ?? 0
     var x: CGFloat = 0
@@ -196,7 +197,8 @@ final class BarKeys {
     strip = nil
     stripKey = nil
     stripPressed = nil
-    size = Self.spec(tokens, appearance: appearance, scale: scale).size
+    // Its size alone: the same on every theme.
+    size = Self.spec(tokens, appearance: appearance, scale: scale, levels: .fixed).size
     layer.bounds = CGRect(origin: .zero, size: size)
   }
 
@@ -217,6 +219,7 @@ final class BarKeys {
   private struct SpecKey: Hashable {
     var tokens: [String]
     var appearance: String
+    var theme: String
     var scale: CGFloat
   }
 
@@ -233,8 +236,8 @@ final class BarKeys {
     }
   }
 
-  private static func spec(_ tokens: [String], appearance: NSAppearance, scale: CGFloat) -> KeyStripSpec {
-    let key = SpecKey(tokens: tokens, appearance: appearance.name.rawValue, scale: scale)
+  private static func spec(_ tokens: [String], appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels) -> KeyStripSpec {
+    let key = SpecKey(tokens: tokens, appearance: appearance.name.rawValue, theme: "\(levels.background2Glass.rgba(for: appearance))", scale: scale)
     if let cached = specs[key] { return cached }
     let dark = ColorMath.isDark(appearance)
     let quietInk = NSColor.textSecondary
@@ -258,7 +261,8 @@ final class BarKeys {
       } else {
         shadows.append(nil)
       }
-      lights.append(Emboss.lightImage(size: top, cornerRadius: 5, dark: dark, scale: scale))
+      let rim = levels.rim(dark: dark, on: NSColor.keycapTop.rgba(for: appearance))
+      lights.append(Emboss.lightImage(size: top, cornerRadius: 5, dark: dark, scale: scale, rim: rim))
     }
     // As the layers place them: 4 pt apart, each centered on the strip's height.
     let height = keys.map { $0.frame.height }.max() ?? 0
@@ -279,9 +283,9 @@ final class BarKeys {
     return spec
   }
 
-  private func updateDrawn(_ tokens: [String], emphasized: Bool, pressed: Set<String>, tint: NSColor?, appearance: NSAppearance, scale: CGFloat) {
+  private func updateDrawn(_ tokens: [String], emphasized: Bool, pressed: Set<String>, tint: NSColor?, appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels) {
     let dark = ColorMath.isDark(appearance)
-    let spec = Self.spec(tokens, appearance: appearance, scale: scale)
+    let spec = Self.spec(tokens, appearance: appearance, scale: scale, levels: levels)
     let downs = tokens.map { pressed.contains($0) }
     // Tinted: the color through the glass of the pressed keys (kept while it fades out).
     let tintColor = tint.map { (dark ? $0 : $0.tint(.strong)).cgColor(in: appearance) }
@@ -359,6 +363,7 @@ extension LazySearch {
     private var pointer: Pointer?
     private var shownLocked: Bool?
     private var shaking = false
+    private var levels: ThemeLevels = .fixed
 
     init(animatesHover: Bool) {
       self.animatesHover = animatesHover
@@ -403,11 +408,12 @@ extension LazySearch {
       ])
     }
 
-    func show(token: String, word text: String, down: Bool, tint: NSColor?, locked: Bool, appearance: NSAppearance, scale: CGFloat) {
-      keys.update([token], emphasized: down, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale)
+    func show(token: String, word text: String, down: Bool, tint: NSColor?, locked: Bool, appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels = .fixed) {
+      self.levels = levels
+      keys.update([token], emphasized: down, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale, levels: levels)
       setWord(text, down: down)
       setAccessibilityLabel(text)
-      hoverFill.backgroundColor = (hovered ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      hoverFill.backgroundColor = (hovered ? levels.background3Glass : .clear).cgColor(in: appearance)
       // `onChange(of: locked)`: only a change to locked, never the first showing.
       if let shown = shownLocked, !shown, locked { lockFeedback() }
       shownLocked = locked
@@ -416,7 +422,8 @@ extension LazySearch {
 
     /// A modifier chip that doesn't apply here (Replace in ⌘K), keys drawn in one pass: its room only, nothing drawn,
     /// read or clicked (`ModifierChipRoom`; the caller hides it). Its state starts over, as a chip made anew.
-    func showRoom(token: String, word text: String, appearance: NSAppearance, scale: CGFloat) {
+    func showRoom(token: String, word text: String, appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels = .fixed) {
+      self.levels = levels
       keys.reserve([token], appearance: appearance, scale: scale)
       setWord(text, down: false)
       shownLocked = nil
@@ -456,7 +463,7 @@ extension LazySearch {
     private func setHovered(_ on: Bool) {
       guard on != hovered else { return }
       hovered = on
-      LayerMotion.replace(hoverFill, "backgroundColor", to: (on ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance),
+      LayerMotion.replace(hoverFill, "backgroundColor", to: (on ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance),
                               animation: animatesHover ? AnimationPolicy.app(.fastSnap) : nil)
     }
 
@@ -518,6 +525,7 @@ extension LazySearch {
     private var tracking: NSTrackingArea?
     private var pendingMotion: Animation?
     private var name = ""
+    private var levels: ThemeLevels = .fixed
 
     init(app: AppState?, remove: @escaping () -> Void) {
       self.remove = remove
@@ -595,7 +603,8 @@ extension LazySearch {
       pendingMotion = nil
       let dark = ColorMath.isDark(effectiveAppearance)
       LayerMotion.set(fill, frame: bounds, animation: motion, gated: false)
-      emboss.update(rect: bounds, cornerRadius: 8, dark: dark, isOn: true)
+      let rim = levels.rim(dark: dark, on: levels.background2Glass.rgba(for: effectiveAppearance))
+      emboss.update(rect: bounds, cornerRadius: 8, dark: dark, isOn: true, rim: rim)
       var x: CGFloat = 8
       if hasIcon {
         icon.frame = CGRect(origin: CGPoint(x: x + iconOrigin.x, y: (bounds.height - 16) / 2 + iconOrigin.y), size: iconSize)
@@ -662,6 +671,7 @@ extension LazySearch {
     private var active = false
     private var tracking: NSTrackingArea?
     private var pointer: Pointer?
+    private var levels: ThemeLevels = .fixed
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -694,17 +704,18 @@ extension LazySearch {
       NSSize(width: 6 + contentWidth + 6, height: 3 + max(keys.size.height, word.intrinsicContentSize.height) + 3)
     }
 
-    func show(active: Bool, accent: NSColor, appearance: NSAppearance, scale: CGFloat) {
+    func show(active: Bool, accent: NSColor, appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels = .fixed) {
       self.active = active
+      self.levels = levels
       keys.update(["command", "\r"], emphasized: true, pressed: active ? ["command"] : [], tint: active ? accent : nil, appearance: appearance,
-                  scale: scale)
+                  scale: scale, levels: levels)
       restyle(appearance)
       needsLayout = true
     }
 
     private func restyle(_ appearance: NSAppearance) {
       word.textColor = active || hovered ? .textPrimary : .textSecondary
-      hoverFill.backgroundColor = (hovered ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      hoverFill.backgroundColor = (hovered ? levels.background3Glass : .clear).cgColor(in: appearance)
     }
 
     override func layout() {
@@ -764,6 +775,7 @@ extension LazySearch {
     private let star = StillLayer()
     private let text = StillLayer()
     private(set) var size = CGSize.zero
+    private var levels: ThemeLevels = .fixed
 
     init() {
       for sub in [emboss.shadow, fill, emboss.light, star, text] as [CALayer] { layer.addSublayer(sub) }
@@ -772,7 +784,8 @@ extension LazySearch {
     /// Draws the chip at most `maxWidth` wide and sizes `layer` (the caller places it); nil when even the star and a few
     /// letters don't fit.
     @discardableResult
-    func update(path: String, selected: Bool, accent: NSColor, maxWidth: CGFloat, appearance: NSAppearance, scale: CGFloat) -> CGSize? {
+    func update(path: String, selected: Bool, accent: NSColor, maxWidth: CGFloat, appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels = .fixed) -> CGSize? {
+      self.levels = levels
       let dark = ColorMath.isDark(appearance)
       let ink = selected ? NSColor.textPrimary : .textSecondary
       let starImage = SymbolImages.image("star.fill", pointSize: DewType.icon(8), weight: .bold, color: ink, appearance: appearance, scale: scale)
@@ -791,8 +804,10 @@ extension LazySearch {
       layer.bounds = CGRect(origin: .zero, size: size)
       let rect = layer.bounds
       Shapes.fill(fill, rect, radius: 5)
-      fill.backgroundColor = accent.tint(dark ? .strong : .soft).cgColor(in: appearance)
-      emboss.update(rect: rect, cornerRadius: 5, dark: dark, isOn: true)
+      let chipFill = accent.tint(dark ? .strong : .soft)
+      fill.backgroundColor = chipFill.cgColor(in: appearance)
+      let rim = levels.rim(dark: dark, on: chipFill.rgba(for: appearance))
+      emboss.update(rect: rect, cornerRadius: 5, dark: dark, isOn: true, rim: rim)
       if let starImage {
         starImage.apply(to: star)
         star.frame = CGRect(x: 6, y: (size.height - starSize.height) / 2, width: starSize.width, height: starSize.height)
@@ -828,8 +843,10 @@ extension LazySearch {
     private var tip: ToolTip?
     private var help = ""
     private var shortcut: [String] = []
+    private weak var app: AppState?
 
     init(app: AppState?) {
+      self.app = app
       super.init(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
       wantsLayer = true
       plate.cornerRadius = 6
@@ -860,7 +877,8 @@ extension LazySearch {
       super.layout()
       let appearance = effectiveAppearance
       plate.frame = bounds
-      plate.backgroundColor = (hovering ? NSColor.background3Glass : .background2Glass).cgColor(in: appearance)
+      let levels = app?.palette.levels ?? .fixed
+      plate.backgroundColor = (hovering ? levels.background3Glass : levels.background2Glass).cgColor(in: appearance)
       if let image = SymbolImages.image("xmark", pointSize: 9, weight: .bold, color: hovering ? NSColor.textPrimary : .textTertiary,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)

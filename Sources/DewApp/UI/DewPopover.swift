@@ -664,7 +664,9 @@ final class DewPopover: NSObject {
                                         cornerRadius: Self.cornerRadius, lowest: lowestBelowAnchor.map { anchor.minY - $0 })
     let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius, style: DewPopoverLayout.tipStyle)
     let dark = ColorMath.isDark(panel.appearance ?? view.effectiveAppearance)
-    frameView.apply(layout, shape: shape, body: body, dark: dark, scale: parent.backingScaleFactor)
+    let palette = (NSApp.delegate as? AppDelegate)?.appState?.palette
+    frameView.apply(layout, shape: shape, body: body, dark: dark, scale: parent.backingScaleFactor,
+                    rim: palette.map { $0.levels.rim(dark: dark, on: $0.background.rgba(for: panel.appearance ?? view.effectiveAppearance)) })
     if panel.frame != layout.frame { panel.setFrame(layout.frame, display: true) }
     // The window's view at the window's size, whatever AppKit did with the frame.
     let windowSize = panel.contentRect(forFrameRect: panel.frame).size
@@ -892,6 +894,8 @@ final class DewPopoverFrameView: NSView {
   private var bubblePath: CGPath?
   /// The scale its light is baked at (`apply`).
   private var scale: CGFloat?
+  /// The bubble's top light: the theme's on its glass (design rule G2), from `apply`.
+  private var topLight: RimLight?
   /// `MaxGlassDisplay`'s two flags, read in `displayFlags` (layout reads only these).
   private var increaseContrast = false
   private var reduceTransparency = false
@@ -944,14 +948,15 @@ final class DewPopoverFrameView: NSView {
   }
 
   /// `scale`: the screen it's going to show on (its parent's): a window last on another screen still has that one's.
-  func apply(_ layout: DewPopoverLayout, shape: PopoverBubbleShape, body: CGSize, dark: Bool, scale: CGFloat) {
-    guard layout != placed || body != self.body || shape != self.shape || dark != self.dark || scale != self.scale else { return }
-    let reshaped = layout.frame.size != placed?.frame.size || shape != self.shape || dark != self.dark || scale != self.scale
+  func apply(_ layout: DewPopoverLayout, shape: PopoverBubbleShape, body: CGSize, dark: Bool, scale: CGFloat, rim light: RimLight?) {
+    guard layout != placed || body != self.body || shape != self.shape || dark != self.dark || scale != self.scale || light != topLight else { return }
+    let reshaped = layout.frame.size != placed?.frame.size || shape != self.shape || dark != self.dark || scale != self.scale || light != topLight
     self.scale = scale
     placed = layout
     self.body = body
     self.shape = shape
     self.dark = dark
+    topLight = light
     let size = layout.frame.size
     let path = shape.path(in: CGRect(origin: .zero, size: size))
     bubblePath = path
@@ -1003,7 +1008,8 @@ final class DewPopoverFrameView: NSView {
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
     guard pixelsW > 0, pixelsH > 0,
           // Not kept by Emboss: a popover's size is its own, and this picture is drawn into the frame's own below.
-          let image = Emboss.lightImage(size: bodyRect.size, cornerRadius: shape.cornerRadius, dark: dark, scale: scale, cached: false),
+          let image = Emboss.lightImage(size: bodyRect.size, cornerRadius: shape.cornerRadius, dark: dark, scale: scale,
+                                       rim: topLight, cached: false),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -1086,7 +1092,9 @@ final class DewPopoverFrameView: NSView {
     super.viewDidChangeEffectiveAppearance()
     let now = ColorMath.isDark(effectiveAppearance)
     guard now != dark, let placed, let shape else { return }
-    apply(placed, shape: shape, body: body, dark: now, scale: scale ?? window?.backingScaleFactor ?? 2)
+    let palette = (NSApp.delegate as? AppDelegate)?.appState?.palette
+    apply(placed, shape: shape, body: body, dark: now, scale: scale ?? window?.backingScaleFactor ?? 2,
+          rim: palette.map { $0.levels.rim(dark: now, on: $0.background.rgba(for: effectiveAppearance)) })
   }
 
   override func layout() {
@@ -1368,7 +1376,7 @@ final class DewPopoverFallbackFill: NSView {
     var light: Double
     var dark: Double
     @MainActor init(_ palette: Palette?) {
-      background = palette?.background ?? .background1
+      background = palette?.background ?? .background1 // color: no theme here: standalone popovers have no owner palette
       light = palette?.frameGlassFillOpacity(dark: false) ?? Palette.glassFillOpacity(dark: false)
       dark = palette?.frameGlassFillOpacity(dark: true) ?? Palette.glassFillOpacity(dark: true)
     }

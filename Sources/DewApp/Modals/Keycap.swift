@@ -90,7 +90,7 @@ enum Keycap {
       switch style {
       case .primary: background = theme.accent.highlighted(highlighted ? .mild : nil)
       case .secondary: background = theme.accentAlt.highlighted(highlighted ? .mild : nil)
-      case .plain: background = filled ? NSColor.background4 : .lineStrong
+      case .plain: background = filled ? colors.levels.background4 : .lineStrong
       case .text: background = .clear
       }
     }

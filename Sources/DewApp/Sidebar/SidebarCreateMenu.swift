@@ -558,7 +558,7 @@ final class SidebarCreateMenu: NSView {
       }
       let isEnabled = enabled.contains(item)
       // A new chat has no keys of its own (⌘T is New Page's).
-      let row = Row(item: item, title: item.title(in: app), keys: item.isNewChat(in: app) ? nil : keys?.glyphs(for: item.command),
+      let row = Row(app: app, item: item, title: item.title(in: app), keys: item.isNewChat(in: app) ? nil : keys?.glyphs(for: item.command),
                     enabled: isEnabled, symbol: item.symbol(in: app), chosen: item.chosenIcon(in: app))
       row.onHover = { [weak self] inside in
         guard let self, isEnabled else { return }
@@ -636,7 +636,8 @@ final class SidebarCreateMenu: NSView {
       layer?.backgroundColor = fill.copy(alpha: 1) ?? fill
       layer?.cornerCurve = .continuous
       layer?.cornerRadius = radius
-      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true,
+                    rim: app.palette.levels.rim(dark: dark, on: surfaceColor.rgba(for: appearance)))
     }
     var y = Self.padding
     var line = 0
@@ -694,6 +695,7 @@ final class SidebarCreateMenu: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let item: Item
+    private let app: AppState
     let enabled: Bool
     var onHover: ((Bool) -> Void)?
     var onClick: (() -> Void)?
@@ -716,7 +718,8 @@ final class SidebarCreateMenu: NSView {
     private var tracking: NSTrackingArea?
     private var shownSelected: Bool?
 
-    init(item: Item, title: String, keys: String?, enabled: Bool, symbol: String, chosen: IconSpec? = nil) {
+    init(app: AppState, item: Item, title: String, keys: String?, enabled: Bool, symbol: String, chosen: IconSpec? = nil) {
+      self.app = app
       self.chosen = chosen
       self.item = item
       self.enabled = enabled
@@ -768,7 +771,7 @@ final class SidebarCreateMenu: NSView {
       let fade = shownSelected == nil || shownSelected == isSelected ? nil : AnimationPolicy.app(.easeOut(duration: 0.1))
       shownSelected = isSelected
       Shapes.fill(fill, bounds, radius: SidebarCreateMenu.rowRadius)
-      fill.backgroundColor = NSColor.background3Glass.cgColor(in: appearance)
+      fill.backgroundColor = app.palette.levels.background3Glass.cgColor(in: appearance)
       LayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
       // The icon at 15 pt regular, primary, centered in its 20 pt frame, 8 pt in.
       let iconSide = DewType.icon(20)

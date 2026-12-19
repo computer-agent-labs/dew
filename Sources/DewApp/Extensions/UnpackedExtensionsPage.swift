@@ -74,6 +74,7 @@ final class UnpackedExtensionsPage: NSView {
     self.app = app
     self.system = system
     super.init(frame: .zero)
+    card.app = app
     wantsLayer = true
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
@@ -223,6 +224,8 @@ final class UnpackedFlipped: NSView {
 /// Drawn by its own layer, so its edge follows its frame as the rows open and close.
 @MainActor
 final class UnpackedCard: NSView {
+  weak var app: AppState?
+
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -241,7 +244,7 @@ final class UnpackedCard: NSView {
     let appearance = effectiveAppearance
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.backgroundColor = NSColor.background2.cgColor(in: appearance)
+    layer?.backgroundColor = (app?.palette.levels.background2 ?? .clear).cgColor(in: appearance)
     layer?.borderColor = NSColor.line.cgColor(in: appearance)
     CATransaction.commit()
   }
@@ -329,7 +332,7 @@ final class UnpackedRow: NSView {
     }
     let accent = app.palette.accent
     add.update(item: item, offer: offer, accent: accent)
-    details.update(item: item, accent: accent)
+    details.update(item: item, accent: accent, levels: app.palette.levels)
     if open != isOpen { setOpen(open, animation: nil) }
     needsLayout = true
   }
@@ -405,7 +408,7 @@ final class UnpackedRow: NSView {
       icon.backgroundColor = nil
     } else {
       iconKey = key
-      icon.backgroundColor = NSColor.background3.cgColor(in: appearance)
+      icon.backgroundColor = app.palette.levels.background3.cgColor(in: appearance)
       if let g = SymbolImages.image("puzzlepiece.extension.fill", pointSize: 17, color: .textSecondary, appearance: appearance, scale: scale) {
         icon.contents = Raster.draw(size: box.size, scale: scale, appearance: appearance) {
           NSImage(cgImage: g.image, size: g.size).draw(in: CGRect(x: (32 - g.size.width) / 2, y: (32 - g.size.height) / 2,
@@ -689,6 +692,8 @@ final class UnpackedDetails: NSView {
   private let finder = UnpackedLink(title: "Show in Finder")
   private var folder: URL?
   private var shownLines: [String]?
+  /// The theme's levels, from the page that shows it.
+  private var levels: ThemeLevels = .fixed
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -708,7 +713,8 @@ final class UnpackedDetails: NSView {
 
   override var isFlipped: Bool { true }
 
-  func update(item: ImportFolderExtensions.Item, accent: NSColor) {
+  func update(item: ImportFolderExtensions.Item, accent: NSColor, levels: ThemeLevels) {
+    self.levels = levels
     let texts = item.lines.isEmpty ? ["It asks for no special access."] : item.lines.map { "•  \($0)" }
     if texts != shownLines {
       shownLines = texts
@@ -738,7 +744,7 @@ final class UnpackedDetails: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     Shapes.fill(fill, bounds, radius: 8)
-    fill.backgroundColor = NSColor.background3.cgColor(in: appearance)
+    fill.backgroundColor = levels.background3.cgColor(in: appearance)
     CATransaction.commit()
     let inner = max(0, bounds.width - 20)
     var y: CGFloat = 10

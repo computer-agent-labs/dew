@@ -1772,7 +1772,9 @@ enum PreviewFavoriteEmboss {
     }
     d.shape("\(key).chip", in: parent, frame: frame, path: Shapes.continuous(CGRect(origin: .zero, size: frame.size), radius: cornerRadius),
             fill: fill)
-    if let image = Emboss.lightImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
+    // Sign-in's neutral glass (design rule C8): Light's and Dark's light, named.
+    if let image = Emboss.lightImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink,
+                                     rim: ThemeLevels.fixed.rim(dark: d.dark)) {
       picture("\(key).light", image, in: parent, origin: frame.origin, scale: d.ink, d: d)
     }
   }

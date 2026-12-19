@@ -418,7 +418,8 @@ final class FolderPeekBubble: NSView {
       rim?.frame = rect
       rim?.shape = { _ in glassPath ?? CGMutablePath() }
       solid.isHidden = true
-      emboss.update(rect: list.frame, cornerRadius: FolderPeekList.cornerRadius, dark: dark, isOn: true)
+      emboss.update(rect: list.frame, cornerRadius: FolderPeekList.cornerRadius, dark: dark, isOn: true,
+                    rim: app.palette.levels.rim(dark: dark, on: shown.background.rgba(for: appearance)))
     } else {
       solid.isHidden = false
       solid.frame = bounds
@@ -426,7 +427,8 @@ final class FolderPeekBubble: NSView {
       solid.fillColor = shown.background.cgColor(in: appearance)
       solid.strokeColor = NSColor.line.cgColor(in: appearance)
       solid.lineWidth = 1
-      emboss.update(rect: list.frame, cornerRadius: FolderPeekList.cornerRadius, dark: dark, isOn: false)
+      emboss.update(rect: list.frame, cornerRadius: FolderPeekList.cornerRadius, dark: dark, isOn: false,
+                    rim: app.palette.levels.rim(dark: dark, on: shown.background.rgba(for: appearance)))
     }
   }
 }

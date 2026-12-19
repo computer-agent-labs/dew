@@ -1013,7 +1013,7 @@ final class AgentQuestionBanner: NSView, NSTextFieldDelegate {
     y += shown + 10
     if let reply {
       replyFill.frame = CGRect(x: 16, y: y, width: inner, height: 28)
-      replyFill.layer?.backgroundColor = NSColor.background2.cgColor(in: appearance)
+      replyFill.layer?.backgroundColor = app.palette.levels.background2.cgColor(in: appearance)
       let h = ceil(reply.intrinsicContentSize.height)
       reply.frame = CGRect(x: 16 + 9, y: y + (28 - h) / 2, width: max(0, inner - 18), height: h)
       y += 28 + 10
@@ -1048,6 +1048,7 @@ final class AgentBannerButton: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   static let height: CGFloat = 30
   private let main: Bool
+  private let app: AppState
   private let label = Label(labelWithString: "")
   private let fill = StillLayer()
   private let action: () -> Void
@@ -1066,6 +1067,7 @@ final class AgentBannerButton: NSView {
   }
 
   init(app: AppState, title: String, main: Bool, tip: String, action: @escaping () -> Void) {
+    self.app = app
     self.main = main
     self.action = action
     super.init(frame: .zero)
@@ -1096,7 +1098,7 @@ final class AgentBannerButton: NSView {
     // Skip in the label's own color on a neutral fill, as the agents' dialogs draw their way out: over
     // the agent's tinted glass a see-through gray read as switched off.
     fill.backgroundColor = main ? color.cgColor(in: appearance)
-      : (hovering ? NSColor.background3 : NSColor.background2).cgColor(in: appearance)
+      : (hovering ? app.palette.levels.background3 : app.palette.levels.background2).cgColor(in: appearance)
     fill.opacity = main && !hovering ? 0.92 : 1
     label.textColor = main ? ink : NSColor.textPrimary
     let s = label.intrinsicContentSize

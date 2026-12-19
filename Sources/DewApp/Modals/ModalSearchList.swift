@@ -657,7 +657,7 @@ final class ModalSearchList: NSView {
       }
       if let labels = option.shortcutLabels, !labels.isEmpty {
         keys.layer.isHidden = false
-        keys.update(ShortcutModifiers.menuOrdered(labels), emphasized: highlighted, appearance: appearance, scale: scale)
+        keys.update(ShortcutModifiers.menuOrdered(labels), emphasized: highlighted, appearance: appearance, scale: scale, levels: app.palette.levels)
         keys.place(at: CGPoint(x: slot(keys.size.width), y: (height - keys.size.height) / 2))
       } else {
         keys.layer.isHidden = true

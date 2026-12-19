@@ -24,6 +24,8 @@ final class RemoveBadge: NSView {
   private let frameID: String
   private let disc = StillShapeLayer()
   private let glyph = StillLayer()
+  /// The badge has no AppState of its own, so its owner supplies the current levels.
+  var levelsProvider: (() -> ThemeLevels)?
   /// The disc and the glyph, scaled about the badge's center as it comes and goes (`.transition(.scale…)`).
   let content = StillLayer()
 
@@ -78,7 +80,8 @@ final class RemoveBadge: NSView {
     content.position = CGPoint(x: bounds.midX, y: bounds.midY)
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: discRect, transform: nil)
-    disc.fillColor = NSColor.background1.cgColor(in: appearance)
+    // color: the owner supplies the theme through levelsProvider, with a fixed fallback before attachment.
+    disc.fillColor = (levelsProvider?() ?? .fixed).background1.cgColor(in: appearance)
     // `.shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)`, 0.5 pt down on screen.
     // 0.5 pt down the screen (`Shadow.offset`; the old -0.5 drew it up).
     disc.shadowOffset = Shadow.offset(down: 0.5, for: disc)
@@ -356,6 +359,7 @@ final class EditableDecor {
     self.app = app
     self.host = host
     badge = RemoveBadge(identifier: "buttonEditor.remove.\(id)")
+    badge.levelsProvider = { [weak app] in app?.palette.levels ?? .fixed }
     let menu: () -> NSMenu? = { [weak app] in app.map { YourButtons.menu(item, in: place, app: $0) } }
     surface.contextMenu = menu
     if let button = host as? TopBarButton { button.contextMenu = menu }

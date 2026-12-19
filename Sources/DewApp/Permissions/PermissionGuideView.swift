@@ -279,6 +279,7 @@ final class PermissionGuideView: NSView {
   /// Builds the column again when what it shows changed (at once, also from `fittingSize`: the guide measures the strip
   /// right after a change, before the turn's updates run).
   private func sync() {
+    back.levels = palette?.levels ?? .fixed
     restartWait(for: guide.request?.permission)
     guard let request = guide.request else {
       if builtKey != "none" {
@@ -320,7 +321,7 @@ final class PermissionGuideView: NSView {
       var pieces: [GuidePiece] = [line("granted", icon: .check, text: guide.asksForLater ? "**\(name)** is on. Click **Later**." : "**\(name)** is on.",
                                            step: request.step, overRow: permission.acceptsDrop)]
       if permission.acceptsDrop {
-        pieces.append(reuse("granted.row") { DewRow(appName: appName, accent: accent, state: .done) })
+        pieces.append(reuse("granted.row") { DewRow(appName: appName, accent: accent, levels: palette?.levels ?? .fixed, state: .done) })
       }
       return pieces
     case .needsRelaunch:
@@ -359,7 +360,7 @@ final class PermissionGuideView: NSView {
       } else if permission.acceptsDrop {
         var pieces: [GuidePiece] = [
           line("drop", icon: .arrow, text: "Drag **\(appName)** to the list above to allow **\(name)**", step: request.step, overRow: true),
-          reuse("drop.row") { DewRow(appName: appName, accent: accent, state: .draggable) { [weak self] in self?.nudgeStart() } },
+          reuse("drop.row") { DewRow(appName: appName, accent: accent, levels: palette?.levels ?? .fixed, state: .draggable) { [weak self] in self?.nudgeStart() } },
         ]
         // `reopenFallback`: no line under the row (as Codex has none), but a grant macOS hands over only
         // after a restart may not show here at all: after a while, the reopen, under the row on its name's column.
@@ -404,7 +405,7 @@ final class PermissionGuideView: NSView {
       iconView = nil
       iconSize = .zero
     }
-    let dots = step.map { StepDots(index: $0.index, count: $0.count, accent: accent) }
+    let dots = step.map { StepDots(index: $0.index, count: $0.count, accent: accent, levels: palette?.levels ?? .fixed) }
     let half = Self.lineIcon / 2
     return GuideLine(icon: iconView, iconSize: iconSize, text: PermissionGuideContent.markdown(text, size: 13.5, color: .textPrimary),
                          dots: dots, leading: overRow ? DewRowLayout.iconCenter - half : 0,
@@ -452,7 +453,7 @@ final class PermissionGuideView: NSView {
     let shape = CGRect(origin: .zero, size: size)
     strip.frame = shape
     fill.frame = shape
-    fill.backgroundColor = NSColor.background1.cgColor(in: appearance)
+    fill.backgroundColor = (palette?.levels.background1 ?? .background1).cgColor(in: appearance) // color: no theme here: the guide can exist before a palette owner
     // `strokeBorder`: inside the shape (a layer's border is drawn inside its bounds), over the content, as the overlay is.
     edgeClip.frame = shape
     edge.frame = edgeClip.bounds
@@ -834,7 +835,8 @@ final class GuideActionButton: NSView {
 
   private var colors: (fill: NSColor, ink: NSColor) {
     guard let role else {
-      return (pressed ? NSColor.background4 : hovering ? NSColor.background3 : NSColor.background2, .textSecondary)
+      let levels = palette?.levels ?? .fixed // color: no theme here: the guide can exist before a palette owner
+      return (pressed ? levels.background4 : hovering ? levels.background3 : levels.background2, .textSecondary)
     }
     let c = ActionColors.colors(for: role, background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain,
                                 onAccent: palette.map { HintInk.onAccentFill($0) })
@@ -919,6 +921,7 @@ final class GuideActionButton: NSView {
 /// Codex's ‹, back to Dew (`backButton`): `chevron.left`, 12 pt semibold, secondary, in a 28 pt circle of Background 2.
 @MainActor
 final class GuideBackButton: NSView {
+  var levels: ThemeLevels = .fixed { didSet { needsLayout = true } }
   var action: (() -> Void)?
   private let circle = StillShapeLayer()
   private let glyph = StillLayer()
@@ -945,7 +948,7 @@ final class GuideBackButton: NSView {
     let appearance = effectiveAppearance
     circle.frame = bounds
     circle.path = CGPath(ellipseIn: bounds, transform: nil)
-    circle.fillColor = NSColor.background2.cgColor(in: appearance)
+    circle.fillColor = levels.background2.cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
     if let image = SymbolImages.image("chevron.left", pointSize: 12, weight: .semibold, color: .textSecondary,
                                      appearance: appearance, scale: scale) {
@@ -1177,13 +1180,15 @@ final class StepDots: NSView {
   private let index: Int
   private let count: Int
   private let accent: NSColor
+  private let levels: ThemeLevels
   private let label = Label(labelWithString: "")
   private var capsules: [CALayer] = []
 
-  init(index: Int, count: Int, accent: NSColor) {
+  init(index: Int, count: Int, accent: NSColor, levels: ThemeLevels = .fixed) {
     self.index = index
     self.count = count
     self.accent = accent
+    self.levels = levels
     super.init(frame: .zero)
     wantsLayer = true
     label.stringValue = "\(index) of \(count)"
@@ -1232,7 +1237,7 @@ final class StepDots: NSView {
       // Centered on a pixel (a half going down): on the half point it sat 0.5 px high, blurred over six rows (the line
       // is 14 pt tall, so 4.5 pt in).
       capsule.frame = CGRect(x: x, y: Pixel.round((bounds.height - 5) / 2, scale: window?.backingScaleFactor ?? 2), width: w, height: 5)
-      capsule.backgroundColor = (i <= index ? accent : NSColor.background4).cgColor(in: appearance)
+      capsule.backgroundColor = (i <= index ? accent : levels.background4).cgColor(in: appearance)
       x += w + 3
     }
   }
@@ -1265,6 +1270,7 @@ final class DewRow: NSView, GuidePiece {
   enum Mode { case draggable, done }
   private let appName: String
   private let accent: NSColor
+  private let levels: ThemeLevels
   let state: Mode
   private let reduceMotion = PermissionGuideContent.reduceMotion
   private let card = StillLayer()
@@ -1287,9 +1293,10 @@ final class DewRow: NSView, GuidePiece {
 
   private var lifted: Bool { state == .draggable && !dragging && hovering }
 
-  init(appName: String, accent: NSColor, state: Mode, clock: (() -> CFTimeInterval?)? = nil) {
+  init(appName: String, accent: NSColor, levels: ThemeLevels = .fixed, state: Mode, clock: (() -> CFTimeInterval?)? = nil) {
     self.appName = appName
     self.accent = accent
+    self.levels = levels
     self.state = state
     self.clock = clock
     super.init(frame: .zero)
@@ -1383,7 +1390,7 @@ final class DewRow: NSView, GuidePiece {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     card.frame = bounds
-    card.backgroundColor = NSColor.background2.cgColor(in: appearance)
+    card.backgroundColor = levels.background2.cgColor(in: appearance)
     card.shadowPath = Shapes.continuous(bounds, radius: 10)
     edge.frame = bounds
     // Not under the lift's spring (LayerMotion's key): that runs to the color itself.

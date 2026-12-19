@@ -278,7 +278,10 @@ final class LazySearchSideTip: NSView {
     veil.fillColor = contrastLook?.veil
     veil.isHidden = contrastLook?.veil == nil
     surfaceView.frame = cardRect
-    if let image = HintArt.surface(size: size, shape: shape, fill: fill, dark: dark, scale: scale, lightHairline: lightHairline) {
+    // The card's top light: the theme's on its glass (design rule G2).
+    let light = palette.levels.rim(dark: dark, on: palette.background.rgba(for: appearance))
+    if let image = HintArt.surface(size: size, shape: shape, fill: fill, dark: dark, scale: scale, lightHairline: lightHairline,
+                                   rim: light) {
       surface.contents = image
       surface.contentsScale = scale
     }

@@ -800,6 +800,7 @@ final class PageCard: NSView {
   private func updateCover() {
     let background = coverInputs.background
     let color = coverInputs.hold.map { hold -> NSColor in
+      // color: no theme here: a cover without page input uses the neutral early fallback.
       hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .background1
     }
     // Chosen as the cover comes or changes, kept as it fades.
@@ -919,7 +920,7 @@ final class PageCard: NSView {
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     // Draw the resting 1 pt outline on `fill` behind `container` and hide the front `outline` layer at rest
     // (mirroring PaneCards.swift), letting WindowServer promote Chromium's `CALayerHost` to a hardware plane.
-    fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor.background2Glass.cgColor(in: appearance), lineWidth: 0,
+    fill.show(PeekCardEdgesView.Look(filled: true, color: app.palette.levels.background2Glass.cgColor(in: appearance), lineWidth: 0,
                                      glow: NSColor.clear.cgColor, cornerRadius: cornerRadius,
                                      fillBorderColor: restOutline,
                                      fillBorderWidth: outlineActive ? 0 : 1,

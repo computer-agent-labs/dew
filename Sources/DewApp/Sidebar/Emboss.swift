@@ -50,10 +50,11 @@ final class Emboss {
   /// corners, for a round shape (the workspace title's bubble: `.embossed(cornerRadius: 15)` on a 30 pt circle; a pixel
   /// sweep, 20 Nov 2026). Both off by default. `peak`: the light's brightest white instead of the page rows'
   /// (`EmbossedEdges.peak`: Lazy Search's highlighted row takes full white in light). `rim`: the theme's light for this
-  /// face (`ThemeLevels.rim(dark:on:)`); nil, the fixed themes' on Background 2. `withShadow` false: the light alone
+  /// face (`ThemeLevels.rim(dark:on:)`), with no default: every call names it, or a white line shows on Magic and
+  /// Personal (design rule G2); nil, given on purpose, the fixed themes' on Background 2. `withShadow` false: the light alone
   /// (Ask Dew's key, design rule X13). `bottom`: a light along the bottom too, this share of the top's (`lightImage`).
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil, circle: Bool = false,
-              circular: Bool = false, peak: Double? = nil, rim: RimLight? = nil, bottom: Double = 0, withShadow: Bool = true) {
+              circular: Bool = false, peak: Double? = nil, rim: RimLight?, bottom: Double = 0, withShadow: Bool = true) {
     let on = isOn && rect.width > 0 && rect.height > 0
     let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale, circle: circle,
                     circular: circular, peak: peak, rim: rim, bottom: bottom, withShadow: withShadow)
@@ -257,14 +258,15 @@ final class Emboss {
   /// it (`lightProfile`), fading round each top corner as the edge turns from the top (the square of its cosine) and gone
   /// where the corner meets the side: never along the sides or the bottom. Each pixel's depth is measured from the
   /// face's own continuous edge (`lightDepths`), so the band follows its corners exactly.
-  /// `peak`: another opacity at the edge than the rim's (`EmbossedEdges.peak`). `rim`: the theme's light (nil: the fixed
-  /// themes' on Background 2, `ThemeLevels.fixed`). `bottom`: a field's light along its bottom as well, this share of the
+  /// `peak`: another opacity at the edge than the rim's (`EmbossedEdges.peak`). `rim`: the theme's light for the face, with
+  /// no default (design rule G2: every call names it; nil, given on purpose, the fixed themes' on Background 2,
+  /// `ThemeLevels.fixed`). `bottom`: a field's light along its bottom as well, this share of the
   /// top's, its band alone (no glow), as Apple's glass draws a field's (the sidebar's address); 0, none, as on every
   /// raised part.
   /// `cached`: kept for the next ask of the same size (the page rows', the same few sizes again and again); off for a
   /// one-off size (a popover's body), which would only fill the cache.
   static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
-                         rim: RimLight? = nil, bottom: Double = 0, cached: Bool = true) -> CGImage? {
+                         rim: RimLight?, bottom: Double = 0, cached: Bool = true) -> CGImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
     let rim = rim ?? ThemeLevels.fixed.rim(dark: dark)
     let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale,

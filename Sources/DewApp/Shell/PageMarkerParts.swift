@@ -21,6 +21,7 @@ enum PageMarkerEdge {
 /// layout).
 struct MarkerLook: Equatable {
   var accent: NSColor = .accentMain
+  // color: no theme here: init(_:) supplies the page palette before drawing.
   var background: NSColor = .background1
   var dark = false
 
@@ -117,7 +118,8 @@ final class MarkerGlass: NSView {
     tint.frame = bounds
     tint.cornerRadius = cornerRadius
     tint.backgroundColor = color.tint(.medium).cgColor(in: appearance)
-    emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark, isOn: true)
+    let rim = palette.levels.rim(dark: dark, on: self.background.rgba(for: appearance))
+    emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark, isOn: true, rim: rim)
     emboss.light.zPosition = 5
   }
 

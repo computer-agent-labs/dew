@@ -82,6 +82,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.titleVisibility = .hidden
     window.tabbingMode = .disallowed
     window.isOpaque = true
+    // color: no theme here: this pre-controller splash exists before an AppState palette is available.
     window.backgroundColor = .background1
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
     window.isMovableByWindowBackground = false
@@ -92,6 +93,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     MaxGlassWallpaper.deferFirstShow(for: window)
     let placeholder = FlippedEarlyWindowPlaceholder(frame: NSRect(origin: .zero, size: window.contentRect(forFrameRect: frame).size))
     placeholder.wantsLayer = true
+    // color: no theme here: this pre-controller splash exists before an AppState palette is available.
     placeholder.layer?.backgroundColor = NSColor.background1.cgColor(in: window.effectiveAppearance)
     window.contentView = placeholder
     return window

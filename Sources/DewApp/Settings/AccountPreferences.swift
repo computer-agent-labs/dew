@@ -390,8 +390,8 @@ final class AccountProfileRow: NSView {
     // Its word's width (not the rows' 88 pt): beside the email, every point goes to the address.
     let bs = CGSize(width: ls.width - 4 + 8 + 20, height: max(24, ls.height + 8))
     logOut.radius = 6
-    logOut.color = Settings.buttonFill
-    logOut.hoveredColor = Settings.buttonHoverFill
+    logOut.color = Settings.buttonFill(app.palette.levels)
+    logOut.hoveredColor = Settings.buttonHoverFill(app.palette.levels)
     logOut.frame = CGRect(x: bounds.width - 14 - bs.width, y: (bounds.height - bs.height) / 2, width: bs.width, height: bs.height)
     logOutLabel.frame = CGRect(x: (bs.width - ls.width) / 2, y: (bs.height - ls.height) / 2, width: ls.width, height: ls.height)
     // The two lines beside the avatar, 3 pt apart, centered on it.
@@ -579,7 +579,7 @@ final class CopyField: NSView {
     let hoverChanged = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
     let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
-    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance), animation: motion)
+    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? ThemeLevels.app.background3Glass : .clear).cgColor(in: appearance), animation: motion) // color: no theme here: detached copy field has no owner palette
     fill.frame = bounds
     label.textColor = Settings.secondaryText
     let ls = label.intrinsicContentSize
@@ -889,7 +889,7 @@ final class AutoSyncGrid: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = ThemeLevels.of(colorFeed.colors.background).background2Glass.cgColor(in: appearance)
+      layer?.backgroundColor = ThemeLevels.of(colorFeed.colors.background).background2Glass.cgColor(in: appearance) // color: no theme here: this feed carries only the theme background
       icon.opacity = Float(contentOpacity)
       tint.frame = bounds
       tint.backgroundColor = (selected ? colorFeed.colors.accent.tint(.strong) : hovering ? colorFeed.colors.accent.tint(.soft) : .clear)
@@ -1082,8 +1082,8 @@ final class AccountCardColumn: NSView {
       glyph.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
       glyph.contentTintColor = .textPrimary
       button.content.addSubview(glyph)
-      button.color = Settings.buttonFill
-      button.hoveredColor = Settings.buttonHoverFill
+      button.color = Settings.buttonFill(app.palette.levels)
+      button.hoveredColor = Settings.buttonHoverFill(app.palette.levels)
       button.action = action
       button.setAccessibilityLabel(label)
       button.setAccessibilityIdentifier(id)

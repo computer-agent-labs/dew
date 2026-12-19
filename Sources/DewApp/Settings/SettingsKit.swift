@@ -74,8 +74,11 @@ final class SettingsRaisedCard: NSView {
     glass.frame = bounds
     glass.cornerRadius = radius
     fill.frame = glass.bounds
-    fill.layer?.backgroundColor = Self.face(background: shown.background, incognito: shown.incognito, in: appearance)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: window?.backingScaleFactor ?? 2)
+    let face = LazySearchRaisedRow.face(background: shown.background, incognito: shown.incognito, dark: dark)
+    fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance) // color: the raised row's glass fill
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: window?.backingScaleFactor ?? 2,
+                  // color: the raised row's glass fill
+                  rim: app.palette.levels.rim(dark: dark, on: face.color.opacity(face.opacity).rgba(for: appearance)))
   }
 }
 
@@ -85,6 +88,8 @@ final class SettingsRaisedCard: NSView {
 @MainActor
 final class SettingsEmbossFace: NSView {
   var cornerRadius: CGFloat = 5 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  /// The palette of the panel this face lies on, used for the emboss's themed top light (design rule G2).
+  var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
   private let emboss = Emboss()
 
   override init(frame: NSRect) {
@@ -116,8 +121,11 @@ final class SettingsEmbossFace: NSView {
 
   override func layout() {
     super.layout()
-    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: ColorMath.isDark(effectiveAppearance),
-                  isOn: true, scale: window?.backingScaleFactor ?? 2)
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark,
+                  isOn: true, scale: window?.backingScaleFactor ?? 2,
+                  rim: levels.rim(dark: dark, on: levels.background2Glass.rgba(for: appearance)))
   }
 }
 
@@ -132,6 +140,8 @@ final class SettingsRowKey: NSView {
   var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
   /// The accent the face is tinted with (the theme's, read by the row's palette observation).
   var accent = NSColor.accentMain { didSet { if accent != oldValue { needsLayout = true } } }
+  /// The palette of the settings surface this key lies on, used for its themed top light (design rule G2).
+  var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
   static let cornerRadius: CGFloat = 10
   private let face = StillShapeLayer()
   private let emboss = Emboss()
@@ -175,9 +185,11 @@ final class SettingsRowKey: NSView {
     let raised = state != .rest && !pressed
     face.frame = bounds
     face.path = Shapes.continuous(bounds, radius: radius)
-    face.fillColor = (state == .chosen ? accent.tint(.medium) : state == .hovered ? accent.tint(.soft) : .clear).cgColor(in: appearance)
+    let faceColor = state == .chosen ? accent.tint(.medium) : state == .hovered ? accent.tint(.soft) : .clear
+    face.fillColor = faceColor.cgColor(in: appearance)
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale)
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised, scale: scale,
+                  rim: levels.rim(dark: dark, on: faceColor.rgba(for: appearance)))
   }
 }
 
@@ -185,6 +197,9 @@ final class SettingsRowKey: NSView {
 /// carved in and not raised. A background: under its superview's layers (`zPosition` -1), the pointer goes through it.
 @MainActor
 final class SettingsFieldFill: NSView {
+  /// The palette of the Settings card this field lies on (design rule C18).
+  var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsDisplay = true } } }
+
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
@@ -208,7 +223,7 @@ final class SettingsFieldFill: NSView {
   override var wantsUpdateLayer: Bool { true }
 
   override func updateLayer() {
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = levels.background2Glass.cgColor(in: effectiveAppearance)
   }
 }
 
@@ -247,8 +262,8 @@ enum Settings {
   /// Between groups (`SettingsMetrics.groupSpacing`).
   static let groupSpacing: CGFloat = 24
   /// A neutral button's fill, the pop-ups' (Background 2, 3 hovered): one fill for every control that ends a row.
-  static var buttonFill: NSColor { NSColor.background2Glass }
-  static var buttonHoverFill: NSColor { NSColor.background3Glass }
+  static func buttonFill(_ levels: ThemeLevels = .fixed) -> NSColor { levels.background2Glass }
+  static func buttonHoverFill(_ levels: ThemeLevels = .fixed) -> NSColor { levels.background3Glass }
 
   /// A row's control.
   enum Control {
@@ -624,9 +639,9 @@ enum SettingsCardLook {
   }
 
   /// The card filling `cardRect`, its edge on a layer as big as the view (`bounds`).
-  static func layout(card: CALayer, edge: CAShapeLayer, cardRect: CGRect, bounds: CGRect, appearance: NSAppearance) {
+  static func layout(card: CALayer, edge: CAShapeLayer, cardRect: CGRect, bounds: CGRect, appearance: NSAppearance, levels: ThemeLevels = .fixed) {
     card.frame = cardRect
-    card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    card.backgroundColor = levels.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     edge.strokeColor = NSColor.line.cgColor(in: appearance)
@@ -765,7 +780,7 @@ final class SettingsGroupView: NSView {
     let cardRect = CGRect(x: 0, y: top, width: bounds.width, height: y - top)
     card.isHidden = rows.isEmpty
     edge.isHidden = rows.isEmpty
-    SettingsCardLook.layout(card: card, edge: edge, cardRect: cardRect, bounds: bounds, appearance: appearance)
+    SettingsCardLook.layout(card: card, edge: edge, cardRect: cardRect, bounds: bounds, appearance: appearance, levels: app.palette.levels)
     if !footer.isHidden {
       footer.textColor = Settings.secondaryText
       let fs = footer.sizeThatFits(NSSize(width: bounds.width - 28 + 4, height: .greatestFiniteMagnitude))
@@ -866,8 +881,8 @@ final class SettingsRowView: NSView {
       main.tint(accent: color, background: app.palette.background, onAccent: ink)
       return
     }
-    button.color = Settings.buttonFill
-    button.hoveredColor = Settings.buttonHoverFill
+    button.color = Settings.buttonFill(app.palette.levels)
+    button.hoveredColor = Settings.buttonHoverFill(app.palette.levels)
   }
 
   private let leadingIcons: [NSView]
@@ -914,7 +929,7 @@ final class SettingsRowView: NSView {
     addSubview(subtitle)
     if row.warning, let text = row.subtitle { subtitle.attributedStringValue = SettingsInstallStrip.warning(text) }
     if let problem = row.installProblem {
-      let strip = SettingsInstallStrip(problem)
+      let strip = SettingsInstallStrip(problem, levels: app.palette.levels)
       addSubview(strip)
       self.strip = strip
     }
@@ -956,7 +971,7 @@ final class SettingsRowView: NSView {
       ViewAnchors.tag(popup, "preferences.picker.\(id ?? row.title)")
       control = popup
     case let .stepper(id, value, range, step, format, detail, set):
-      control = SettingsStepper(id: id, label: row.title, value: value(), range: range, step: step, format: format, detail: detail) { set($0); changed() }
+      control = SettingsStepper(app: app, id: id, label: row.title, value: value(), range: range, step: step, format: format, detail: detail) { set($0); changed() }
     case let .slider(id, titles, selected, pick):
       let slider = SettingsSlider(id: id, label: row.title, titles: titles, selected: selected(), accent: app.palette.accent)
       slider.picked = { pick($0); changed() }
@@ -1181,7 +1196,7 @@ final class SettingsRowView: NSView {
     let rowHeight = strip == nil ? bounds.height : topHeight(width: bounds.width)
     var end = bounds.width - 14
     if case .link = row.control {
-      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+      layer?.backgroundColor = (hovering ? app.palette.levels.background3Glass : .clear).cgColor(in: appearance)
       if let image = SymbolImages.image("chevron.right", pointSize: 11, weight: .semibold, color: .textSecondary, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: chevron)
@@ -1385,7 +1400,7 @@ final class SettingsInstallStrip: NSView {
     return out
   }
 
-  init(_ problem: Settings.InstallProblem) {
+  init(_ problem: Settings.InstallProblem, levels: ThemeLevels) {
     if problem.isRetrying {
       let spinner = NSProgressIndicator()
       spinner.style = .spinning
@@ -1405,8 +1420,8 @@ final class SettingsInstallStrip: NSView {
       let label = Label(labelWithString: "Try again")
       label.font = Settings.titleFont
       button.content.addSubview(label)
-      button.color = Settings.buttonFill
-      button.hoveredColor = Settings.buttonHoverFill
+      button.color = Settings.buttonFill(levels)
+      button.hoveredColor = Settings.buttonHoverFill(levels)
       button.action = problem.retry
       button.setAccessibilityLabel("Try again")
       button.setAccessibilityIdentifier("preferences.button.\(problem.id).retry")

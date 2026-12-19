@@ -44,7 +44,7 @@ enum WhatsNew {
   /// A note as inline markdown: whitespace kept, no blocks, links shown as their text (not clickable), `code` in the
   /// monospaced font a step smaller than the notes (12 pt, so it doesn't stretch the line) on a faint highlight
   /// (Background 2). A note that doesn't parse shows as written.
-  static func rendered(_ note: String, font: NSFont, ink: NSColor, dark: Bool) -> NSAttributedString {
+  static func rendered(_ note: String, font: NSFont, ink: NSColor, dark: Bool, codeFill: NSColor) -> NSAttributedString {
     // Lines broken with the standard strategy, 2 pt apart (`.lineSpacing(2)`).
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineBreakStrategy = .standard
@@ -62,7 +62,7 @@ enum WhatsNew {
       if intent.contains(.emphasized) { traits.insert(.italicFontMask) }
       if intent.contains(.code) {
         attributes[.font] = DewType.font(12, weight: traits.contains(.boldFontMask) ? .bold : .regular, design: .monospaced)
-        attributes[.backgroundColor] = NSColor.background2
+        attributes[.backgroundColor] = codeFill
       } else if !traits.isEmpty {
         attributes[.font] = NSFontManager.shared.convert(font, toHaveTrait: traits)
       }
@@ -76,22 +76,22 @@ enum WhatsNew {
   /// line and quiet key fill, which the card's own appearance resolves (design rule C18).
   @MainActor
   struct Inks {
-    let card: RGBA
+    var card: RGBA
     let edge: NSColor
     let ink: NSColor
     let secondary: NSColor
     let bullet: NSColor
-    let secondaryFill: NSColor
+    var secondaryFill: NSColor
     let secondaryLabel: NSColor
     let secondaryHint: NSColor
 
     static let light = Inks(card: ThemeLevels.fixed.light.base, edge: .line,
                             ink: .textPrimary, secondary: .textSecondary, bullet: .textTertiary,
-                            secondaryFill: .background2, secondaryLabel: .textSecondary,
+                            secondaryFill: .clear, secondaryLabel: .textSecondary,
                             secondaryHint: .textTertiary)
     static let dark = Inks(card: ThemeLevels.fixed.dark.base, edge: .line,
                            ink: .textPrimary, secondary: .textSecondary, bullet: .textTertiary,
-                           secondaryFill: .background2, secondaryLabel: .textSecondary,
+                           secondaryFill: .clear, secondaryLabel: .textSecondary,
                            secondaryHint: .textTertiary)
   }
 
@@ -172,7 +172,13 @@ enum WhatsNew {
 
     override var isFlipped: Bool { true }
 
-    private var inks: Inks { look.dark ? .dark : .light }
+    private var inks: Inks {
+      var value = look.dark ? Inks.dark : Inks.light
+      let appearance = cardAppearance ?? effectiveAppearance
+      value.card = app.palette.background.rgba(for: appearance)
+      value.secondaryFill = app.palette.levels.background2
+      return value
+    }
     private var cardAppearance: NSAppearance? { NSAppearance(named: look.dark ? .darkAqua : .aqua) }
 
     /// The theme's accent as sRGB over the card, for the contrast maths only: the button and the ✓ draw the accent
@@ -259,14 +265,14 @@ enum WhatsNew {
       buttons.forEach { $0.removeFromSuperview() }
       let main = mainInks, inks = self.inks
       if showingEarlier {
-        buttons = [UpdateButton(title: "Done", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, action: dismiss),
-                   UpdateButton(title: "Back", hint: "esc", fill: inks.secondaryFill, ink: inks.secondaryLabel, hintInk: inks.secondaryHint,
-                                neutral: true, action: { [weak self] in self?.show(earlier: false) })]
+        buttons = [UpdateButton(title: "Done", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, levels: app.palette.levels, action: dismiss),
+                   UpdateButton(title: "Back", hint: "esc", fill: inks.secondaryFill, ink: inks.secondaryLabel, hintInk: inks.secondaryHint, neutral: true,
+                                levels: app.palette.levels, action: { [weak self] in self?.show(earlier: false) })]
       } else {
-        buttons = [UpdateButton(title: "Got it", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, action: dismiss)]
+        buttons = [UpdateButton(title: "Got it", hint: "return", fill: look.accent, ink: main.label, hintInk: main.hint, levels: app.palette.levels, action: dismiss)]
         if !card.earlier.isEmpty {
           buttons.append(UpdateButton(title: "Earlier updates", hint: nil, fill: inks.secondaryFill, ink: inks.secondaryLabel,
-                                      hintInk: inks.secondaryHint, neutral: true, action: { [weak self] in self?.show(earlier: true) }))
+                                      hintInk: inks.secondaryHint, neutral: true, levels: app.palette.levels, action: { [weak self] in self?.show(earlier: true) }))
         }
       }
       buttonRoles = Array((showingEarlier ? [ActionButtonRole.mainAction, .cancelAction] : [.mainAction, .secondaryAction]).prefix(buttons.count))
@@ -560,7 +566,7 @@ enum WhatsNew {
         let label = WrapLabel(wrappingLabelWithString: "")
         label.isSelectable = false
         if markdown {
-          label.attributedStringValue = WhatsNew.rendered(note, font: font, ink: inks.ink, dark: dark)
+          label.attributedStringValue = WhatsNew.rendered(note, font: font, ink: inks.ink, dark: dark, codeFill: inks.secondaryFill)
         } else {
           // A fixed report's line, as written (`Text(line)`).
           let paragraph = NSMutableParagraphStyle()
@@ -660,6 +666,7 @@ enum WhatsNew {
     private let hover = StillLayer()
     /// A gray face (not the accent): the emboss's light goes to full white in light (`ModalKeyFace.neutral`).
     private let neutral: Bool
+    private let levels: ThemeLevels
     private let label = Label(labelWithString: "")
     private let hintLabel: Label?
     private let hintSymbol = StillLayer()
@@ -671,12 +678,13 @@ enum WhatsNew {
     private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
     private var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
 
-    init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, neutral: Bool = false,
+    init(title: String, hint: String?, fill: NSColor, ink: NSColor, hintInk: NSColor, neutral: Bool = false, levels: ThemeLevels = .fixed,
          action: @escaping () -> Void) {
       self.action = action
       self.hint = hint
       self.hintInk = hintInk
       self.neutral = neutral
+      self.levels = levels
       hintLabel = hint.flatMap { $0 == "return" ? nil : Label(labelWithString: $0) }
       super.init(frame: .zero)
       wantsLayer = true
@@ -743,7 +751,7 @@ enum WhatsNew {
       face.neutral = neutral
       face.pressed = pressed
       Shapes.fill(hover, bounds, radius: 8)
-      hover.backgroundColor = (pressed ? NSColor.background4Glass : hovering ? .background3Glass : .clear).cgColor(in: effectiveAppearance)
+      hover.backgroundColor = (pressed ? levels.background4Glass : hovering ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
       var x = (16 + Self.textWidth(label) + 18).rounded()

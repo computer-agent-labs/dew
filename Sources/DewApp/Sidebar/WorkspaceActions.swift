@@ -598,7 +598,8 @@ final class WorkspaceActions: NSView {
         chip.backgroundColor = (hovering ? NSColor.mildDanger.tint(.faint) : .clear).cgColor(in: appearance)
       } else if kind == .icon {
         // The broom's look: a 15 pt glyph in its 26 pt box, text secondary, primary hovered over a Background 3 chip.
-        chip.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+        // color: the action's themed ground supplies its hover level.
+        chip.backgroundColor = (hovering ? ThemeLevels.of(ground).background3Glass : .clear).cgColor(in: appearance)
         chip.opacity = isEnabled ? 1 : 0.45
         let scale = window?.backingScaleFactor ?? 2
         if let icon, iconDrawnFor.map({ $0.0 != icon || $0.1 != appearance.name || $0.2 != scale }) ?? true {
@@ -618,7 +619,8 @@ final class WorkspaceActions: NSView {
         glyph.position = CGPoint(x: box.minX + glyphOffset.x + glyph.bounds.width / 2, y: box.minY + glyphOffset.y + glyph.bounds.height / 2)
         glyph.opacity = hovering ? 0.9 : 0.65
       } else {
-        chip.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
+        // color: the action's themed ground supplies its hover level.
+        chip.backgroundColor = (hovering ? ThemeLevels.of(ground).background3Glass : .clear).cgColor(in: appearance)
         // On whole pixels (at 5.5, 3.5 pt the broom was blurred).
         let box = Pixel.centered(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
         glyph.isHidden = sweeping

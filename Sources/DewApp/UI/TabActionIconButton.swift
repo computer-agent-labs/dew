@@ -35,6 +35,8 @@ final class TabActionIconButton: NSView {
   /// The hover the last layout showed: its fill eases only when the hover changed.
   private var shownHovering: Bool?
   private var tracking: NSTrackingArea?
+  /// The caller's theme. Nil keeps the neutral default for controls used outside a themed window.
+  var levels: ThemeLevels? { didSet { if levels != oldValue { needsLayout = true } } }
 
   init(symbol: String, pointSize: CGFloat = 13, fitsInk: Bool = false) {
     self.fitsInk = fitsInk
@@ -117,7 +119,8 @@ final class TabActionIconButton: NSView {
     let changed = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
     let motion = changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
-    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance),
+    let levels = self.levels ?? .fixed // color: no theme here: callers without a themed owner use the neutral default
+    LayerMotion.replace(fill, "backgroundColor", to: (hovering ? levels.background3Glass : .clear).cgColor(in: effectiveAppearance),
                             animation: motion)
     LayerMotion.set(layer!, "opacity", to: (hovering ? 1 : restOpacity) * outerOpacity, animation: motion)
   }

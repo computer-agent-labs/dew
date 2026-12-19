@@ -333,6 +333,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     var draggedFromPanel: ButtonLayout.Item?
     var draggedWhenNeeded: ButtonLayout.Item?
     var overHidden = false
+    var levels = ThemeLevels.fixed
   }
 
   /// Draws the rows again when a drawn icon's outline is made (`CommandIcons.changed`).
@@ -472,6 +473,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       if drag.fromPanel { s.draggedWhenNeeded = drag.item }
     }
     s.overHidden = app.buttonEditing.isOverHiddenSection
+    s.levels = app.palette.levels
     return s
   }
 
@@ -825,6 +827,8 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     private var hover = HoverAfterMove()
     var hovering: Bool { hover.hovering }
     var hoverable = false
+    /// The panel supplies its current theme because this shared card has no AppState of its own.
+    var levelsProvider: (() -> ThemeLevels)?
     private var tracking: NSTrackingArea?
 
     init(lines count: Int) {
@@ -872,8 +876,9 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
+      let levels = levelsProvider?() ?? .fixed
       Shapes.fill(fill, bounds, radius: 8)
-      fill.backgroundColor = (hoverable && hovering ? NSColor.background3 : .background2).cgColor(in: appearance)
+      fill.backgroundColor = (hoverable && hovering ? levels.background3 : levels.background2).cgColor(in: appearance)
       let boxHeight: CGFloat = icon.isIconLike ? 17 : 20
       if let drawn = IconGlyph.draw(icon, .init(color: .textSecondary, fontSize: 16, size: 20, height: boxHeight,
                                                     imageCornerRadius: 3, templateRendering: true),
@@ -945,6 +950,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
     init(app: AppState) {
       self.app = app
       super.init(lines: 2)
+      levelsProvider = { [weak app] in app?.palette.levels ?? .fixed }
       setAccessibilityElement(true)
       setAccessibilityRole(.group)
     }
@@ -971,6 +977,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       ViewAnchors.tag(self, "buttonEditor.whenNeeded.\(token)")
       badge?.removeFromSuperview()
       let badge = RemoveBadge(identifier: "buttonEditor.whenNeeded.remove.\(token)", label: "Remove \(info.title)")
+      badge.levelsProvider = { [weak app] in app?.palette.levels ?? .fixed }
       let item = button.item, place = button.place
       badge.action = { [weak app] in if let app { ButtonEditing.remove(item, from: place, app: app) } }
       addSubview(badge)
@@ -1019,6 +1026,7 @@ final class ButtonEditorPanel: NSView, NSTextFieldDelegate {
       self.app = app
       self.builtIn = builtIn
       super.init(lines: 1)
+      levelsProvider = { [weak app] in app?.palette.levels ?? .fixed }
       hoverable = true
       icon = BarButtons.describe(.builtIn(builtIn), env: app.commandSystem?.env).icon
       title.stringValue = builtIn.title

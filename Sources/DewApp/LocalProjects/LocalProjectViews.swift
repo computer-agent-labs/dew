@@ -715,7 +715,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     let project = found.project
     var branchChip: NSView?
     if let branch = project.branch {
-      let chip = BranchChip(text: found.changed.map { $0 > 0 ? "\(branch) · \($0) changed" : branch } ?? branch)
+      let chip = BranchChip(app: app, text: found.changed.map { $0 > 0 ? "\(branch) · \($0) changed" : branch } ?? branch)
       chip.setAccessibilityIdentifier("localProject.branch")
       branchChip = chip
     }
@@ -733,7 +733,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     place(served, top: 6)
     if found.manual {
       let linked = text("Linked by you", size: 11.5, color: .textSecondary)
-      let unlink = CardLinkButton(title: "Unlink") { [weak self] in
+      let unlink = CardLinkButton(app: app, title: "Unlink") { [weak self] in
         guard let self else { return }
         self.app.localProjects.unlink(self.tab.url)
       }
@@ -749,7 +749,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
                          size: 12, color: .textSecondary)
       refused.setAccessibilityIdentifier("localProject.refused")
       self.place(refused, top: 10)
-      buttons([ProjectCardButton(title: "Open Privacy Settings", id: "localProject.privacySettings") {
+      buttons([ProjectCardButton(app: app, title: "Open Privacy Settings", id: "localProject.privacySettings") {
         if let url = LocalProjectCardContent.filesAndFoldersSettings { NSWorkspace.shared.open(url) }
       }], top: 6)
     }
@@ -766,7 +766,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     if !others.isEmpty {
       section("Pages from this project")
       for page in others {
-        let row = ProjectCardRow(title: page.label, detail: page.tool, glyph: ProjectGlyph(size: 16)) { [weak self] in self?.open(page.url) }
+        let row = ProjectCardRow(app: app, title: page.label, detail: page.tool, glyph: ProjectGlyph(size: 16)) { [weak self] in self?.open(page.url) }
         row.setAccessibilityIdentifier("localProject.page.\(page.label)")
         place(row, top: 0)
       }
@@ -777,7 +777,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
       for link in links {
         let icon = NSImageView(image: NSImage(systemSymbolName: link.icon, accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = .textPrimary
-        place(ProjectCardRow(title: link.title, detail: link.detail, glyph: icon) { [weak self] in self?.open(link.url) }, top: 0)
+        place(ProjectCardRow(app: app, title: link.title, detail: link.detail, glyph: icon) { [weak self] in self?.open(link.url) }, top: 0)
       }
     }
     if let command = found.command {
@@ -788,7 +788,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
       words.lineBreakMode = .byTruncatingMiddle
       words.isSelectable = true
       words.setAccessibilityIdentifier("localProject.command")
-      let copy = CardIconButton(symbol: "doc.on.doc", label: "Copy command") { [weak self] in self?.copy(command) }
+      let copy = CardIconButton(app: app, symbol: "doc.on.doc", label: "Copy command") { [weak self] in self?.copy(command) }
       let leadWidth = ceil(lead.intrinsicContentSize.width)
       lead.frame = CGRect(x: 0, y: 0, width: leadWidth, height: 18)
       copy.frame = CGRect(x: contentWidth - 20, y: -1, width: 20, height: 20)
@@ -803,7 +803,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
       divider(top: 10)
       let icon = NSImageView(image: NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil) ?? NSImage())
       icon.contentTintColor = .textPrimary
-      let row = ProjectCardRow(title: "Open on your phone", detail: "\(ip):\(address.port)", glyph: icon, mono: true) { [weak self] in
+      let row = ProjectCardRow(app: app, title: "Open on your phone", detail: "\(ip):\(address.port)", glyph: icon, mono: true) { [weak self] in
         guard let self else { return }
         // The QR fades in on a 0.2 s ease-out (below).
         withAppAnimation(.easeOut(duration: 0.2)) {
@@ -837,13 +837,13 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     let terminals = ProjectApps.terminals
     var items: [NSView] = []
     if let editor = ProjectApps.preferred(editors, key: ProjectApps.editorKey, defaults: defaults) {
-      items.append(ProjectCardButton(title: "Open in \(editor.name)", id: "localProject.openEditor", icon: editor.url) { [weak self] in
+      items.append(ProjectCardButton(app: app, title: "Open in \(editor.name)", id: "localProject.openEditor", icon: editor.url) { [weak self] in
         guard let self else { return }
         ProjectApps.open(folder, with: editor, key: ProjectApps.editorKey, defaults: self.defaults)
         self.close()
       })
       if editors.count > 1 {
-        items.append(CardMenuButton(label: "Open in another editor", items: editors.map { other in
+        items.append(CardMenuButton(app: app, label: "Open in another editor", items: editors.map { other in
           .button(other.name) { [weak self] in
             guard let self else { return }
             ProjectApps.open(folder, with: other, key: ProjectApps.editorKey, defaults: self.defaults)
@@ -852,12 +852,12 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
         }))
       }
     }
-    items.append(ProjectCardButton(title: "Finder", id: "localProject.finder") { [weak self] in
+    items.append(ProjectCardButton(app: app, title: "Finder", id: "localProject.finder") { [weak self] in
       NSWorkspace.shared.activateFileViewerSelecting([folder])
       self?.close()
     })
     if let terminal = ProjectApps.preferred(terminals, key: ProjectApps.terminalKey, defaults: defaults) {
-      items.append(ProjectCardButton(title: terminal.name, id: "localProject.terminal") { [weak self] in
+      items.append(ProjectCardButton(app: app, title: terminal.name, id: "localProject.terminal") { [weak self] in
         guard let self else { return }
         ProjectApps.open(folder, with: terminal, key: ProjectApps.terminalKey, defaults: self.defaults)
         self.close()
@@ -887,9 +887,9 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     }
     if let plan = app.localProjects.startPlan(for: tab.url) {
       // Its own script, in its folder (never the remembered command): Start in place of Open in Terminal.
-      var items: [NSView] = [ProjectCardButton(title: "Start", id: "localProject.notRunning.start") { [weak self] in self?.start(plan) }]
+      var items: [NSView] = [ProjectCardButton(app: app, title: "Start", id: "localProject.notRunning.start") { [weak self] in self?.start(plan) }]
       if let command = words.command {
-        items.append(ProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
+        items.append(ProjectCardButton(app: app, title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
       }
       buttons(items, top: 12)
       if asking {
@@ -911,14 +911,14 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     guard let folder = words.folder else { return }
     var items: [NSView] = []
     if let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) {
-      items.append(ProjectCardButton(title: "Open in \(terminal.name)", id: "localProject.notRunning.terminal") { [weak self] in
+      items.append(ProjectCardButton(app: app, title: "Open in \(terminal.name)", id: "localProject.notRunning.terminal") { [weak self] in
         guard let self else { return }
         ProjectApps.open(folder, with: terminal, key: ProjectApps.terminalKey, defaults: self.defaults)
         self.close()
       })
     }
     if let command = words.command {
-      items.append(ProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
+      items.append(ProjectCardButton(app: app, title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
     }
     buttons(items, top: 12)
   }
@@ -961,7 +961,7 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     }
     let head = FlippedView()
     let count = text(LocalProjectButtonMetrics.errorsText(errors.count), size: 11, weight: .semibold, color: .textTertiary, lines: 1)
-    let clear = CardLinkButton(title: "Clear") { [weak self] in
+    let clear = CardLinkButton(app: app, title: "Clear") { [weak self] in
       guard let self else { return }
       self.app.localProjects.errors.clear(self.tab)
     }
@@ -1004,12 +1004,12 @@ final class LocalProjectCard: NSView, NSPopoverDelegate {
     header(words.title, size: 14, weight: .semibold, lines: 2)
     place(text(words.text, size: 12, color: .textSecondary), top: 6)
     if reason == .airPlay {
-      buttons([ProjectCardButton(title: "Open AirDrop & Handoff Settings", id: "localProject.airPlaySettings") { [weak self] in
+      buttons([ProjectCardButton(app: app, title: "Open AirDrop & Handoff Settings", id: "localProject.airPlaySettings") { [weak self] in
         if let url = LocalProjectCardContent.airPlaySettings { NSWorkspace.shared.open(url) }
         self?.close()
       }], top: 12)
     } else {
-      buttons([ProjectCardButton(title: "Choose Folder", id: "localProject.chooseFolder") { [weak self] in self?.chooseFolder() }], top: 12)
+      buttons([ProjectCardButton(app: app, title: "Choose Folder", id: "localProject.chooseFolder") { [weak self] in self?.chooseFolder() }], top: 12)
     }
   }
 
@@ -1071,13 +1071,15 @@ final class ProjectGlyph: NSView {
 /// 12.5 pt medium, 10 pt across and 6 pt down), an app's icon before the words when it has one.
 @MainActor
 final class ProjectCardButton: StandardButton {
+  private let app: AppState
   private let words = Label(labelWithString: "")
   private var icon: NSImageView?
 
-  init(title: String, id: String, icon: URL? = nil, action: @escaping () -> Void) {
+  init(app: AppState, title: String, id: String, icon: URL? = nil, action: @escaping () -> Void) {
+    self.app = app
     super.init(frame: .zero)
-    color = NSColor.background2Glass
-    hoveredColor = NSColor.background3Glass
+    color = app.palette.levels.background2Glass
+    hoveredColor = app.palette.levels.background3Glass
     radius = 7
     words.stringValue = title
     DewType.track(words, 12.5, weight: .medium)
@@ -1121,6 +1123,7 @@ final class ProjectCardButton: StandardButton {
 /// secondary), 28 pt tall, Background 3 see-through while hovered, 7 pt corners; the pointing hand.
 @MainActor
 final class ProjectCardRow: NSView {
+  private let app: AppState
   /// The first click into a window that isn't key (or with Dew behind) presses it.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let action: () -> Void
@@ -1130,7 +1133,8 @@ final class ProjectCardRow: NSView {
   private var hovering = false
   private var tracking: NSTrackingArea?
 
-  init(title: String, detail: String, glyph: NSView, mono: Bool = false, action: @escaping () -> Void) {
+  init(app: AppState, title: String, detail: String, glyph: NSView, mono: Bool = false, action: @escaping () -> Void) {
+    self.app = app
     self.action = action
     self.glyph = glyph
     super.init(frame: .zero)
@@ -1157,7 +1161,7 @@ final class ProjectCardRow: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = (hovering ? app.palette.levels.background3Glass : .clear).cgColor(in: effectiveAppearance)
     glyph.frame = CGRect(x: 6, y: (bounds.height - 16) / 2, width: 16, height: 16)
     let detail = detailLabel.intrinsicContentSize
     let detailWidth = min(ceil(detail.width), bounds.width / 2)
@@ -1190,9 +1194,11 @@ final class ProjectCardRow: NSView {
 /// corners, 7 pt across and 2 pt down.
 @MainActor
 final class BranchChip: NSView {
+  private let app: AppState
   private let glyph = NSImageView()
   private let words = Label(labelWithString: "")
-  init(text: String) {
+  init(app: AppState, text: String) {
+    self.app = app
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 6
@@ -1218,7 +1224,7 @@ final class BranchChip: NSView {
   }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
     glyph.frame = CGRect(x: 7, y: (bounds.height - 11) / 2, width: 11, height: 11)
     let size = words.intrinsicContentSize
     words.frame = CGRect(x: 21 - TitlePill.textInset, y: (bounds.height - ceil(size.height)) / 2,
@@ -1229,6 +1235,7 @@ final class BranchChip: NSView {
 /// A link-styled button in the card ("Unlink").
 @MainActor
 final class CardLinkButton: NSView {
+  private let app: AppState
   /// The first click into a window that isn't key (or with Dew behind) presses it.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let words = Label(labelWithString: "")
@@ -1242,12 +1249,14 @@ final class CardLinkButton: NSView {
   var cutsHead = false { didSet { words.lineBreakMode = cutsHead ? .byTruncatingHead : .byTruncatingTail } }
   /// Its tooltip, kept while it shows.
   var tip: ToolTip?
-  init(title: String, symbol: String? = nil, color: NSColor = .accentMain, action: @escaping () -> Void) {
+  init(app: AppState, title: String, symbol: String? = nil, color: NSColor? = nil, action: @escaping () -> Void) {
+    self.app = app
     self.action = action
     self.symbol = symbol
     super.init(frame: .zero)
     words.stringValue = title
     DewType.track(words, 11.5)
+    let color = color ?? app.palette.accent
     words.textColor = color
     addSubview(words)
     if let symbol {
@@ -1296,10 +1305,12 @@ final class CardLinkButton: NSView {
 /// An icon button in the card (Copy command): the secondary ink, pressed in.
 @MainActor
 final class CardIconButton: StandardButton {
-  init(symbol: String, label: String, action: @escaping () -> Void) {
+  private let app: AppState
+  init(app: AppState, symbol: String, label: String, action: @escaping () -> Void) {
+    self.app = app
     super.init(frame: .zero)
     color = .clear
-    hoveredColor = NSColor.background3Glass
+    hoveredColor = app.palette.levels.background3Glass
     radius = 5
     let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage())
     image.contentTintColor = .textSecondary
@@ -1316,10 +1327,12 @@ final class CardIconButton: StandardButton {
 /// The chevron that lists the other editors (`Menu` with `.borderlessButton`).
 @MainActor
 final class CardMenuButton: StandardButton {
-  init(label: String, items: [DewMenuItem]) {
+  private let app: AppState
+  init(app: AppState, label: String, items: [DewMenuItem]) {
+    self.app = app
     super.init(frame: .zero)
     color = .clear
-    hoveredColor = NSColor.background3Glass
+    hoveredColor = app.palette.levels.background3Glass
     radius = 5
     let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
     let image = NSImageView(image: NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?.withSymbolConfiguration(config) ?? NSImage())
@@ -1455,7 +1468,7 @@ final class PageErrorRow: NSView {
       })
     }
     var y = 8 + mh + 4
-    let copy = CardLinkButton(title: "Copy for an agent", symbol: "doc.on.doc", color: .textSecondary) {
+    let copy = CardLinkButton(app: app, title: "Copy for an agent", symbol: "doc.on.doc", color: .textSecondary) {
       // As it is now: its count may have grown since the row was made.
       let current = app.localProjects.errors.errors[tab.id]?.first { $0.id == error.id } ?? error
       let text = LocalPageErrors.handoff(current, page: tab.url, project: project)
@@ -1472,7 +1485,7 @@ final class PageErrorRow: NSView {
     if let file = error.file {
       let place = LocalPageErrors.relative(file, to: project.root ?? project.folder) + (error.fileLine.map { ":\($0)" } ?? "")
         + (error.fileColumn.map { ":\($0)" } ?? "")
-      let open = CardLinkButton(title: place) {
+      let open = CardLinkButton(app: app, title: place) {
         ProjectApps.open(file, line: error.fileLine ?? 1, column: error.fileColumn, defaults: app.services.machineDefaults)
         close()
       }

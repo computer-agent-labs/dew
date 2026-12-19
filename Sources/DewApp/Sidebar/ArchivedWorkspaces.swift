@@ -1126,6 +1126,7 @@ final class ArchivedWorkspaceCard: NSView {
   /// half a second (rounded semibold 16 pt), on the accent (a highlight step hovered), r10, the background's color.
   final class ReviveButton: StandardButton {
     /// The theme's background, its words' and glyphs' color.
+    // color: no theme here: setColors replaces this before the button is shown.
     private var ink: NSColor = .background1
     var onHoverChange: ((Bool) -> Void)?
     var cardHovered = false {
@@ -1240,6 +1241,7 @@ final class ArchivedWorkspaceCard: NSView {
     var onHoverChange: ((Bool) -> Void)?
     /// The glyph's ink at rest, and while hovered or pressed.
     private var ink: NSColor = .textSecondary
+    // color: no theme here: recolor replaces this before the button is shown.
     private var hoveredInk: NSColor = .background1
     private let glyph = StillLayer()
 
@@ -1353,9 +1355,10 @@ final class ArchivedWorkspacePlaceholder: NSView {
   /// The card's fill, bars and border: the card's color 2 % darker (`.brightness(-0.02)`, not grayed); the bars
   /// Background 2, 2 % darker, at 70 % (their layer's or the picture's).
   private func fills(_ appearance: NSAppearance) -> (card: CGColor, bars: CGColor, border: CGColor) {
-    (ArchivedWorkspaceCard.look(background.cgColor(in: appearance), brightness: -0.02),
-     ArchivedWorkspaceCard.look(ThemeLevels.of(background).background2.cgColor(in: appearance), brightness: -0.02),
-     NSColor.line.cgColor(in: appearance))
+    let bars = ThemeLevels.of(background).background2
+    return (ArchivedWorkspaceCard.look(background.cgColor(in: appearance), brightness: -0.02),
+            ArchivedWorkspaceCard.look(bars.cgColor(in: appearance), brightness: -0.02),
+            NSColor.line.cgColor(in: appearance))
   }
 
   /// The bars and chips, in the card's own top-down points.

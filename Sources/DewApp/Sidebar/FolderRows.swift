@@ -406,7 +406,9 @@ final class FolderRow: NSView {
     let base = shown.accent
     let hoverTint = shown.neutral ? shown.frameHighlight : base.tint(.faint)
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
-    emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
+    let dark = ColorMath.isDark(appearance)
+    emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: hovered,
+                  rim: hovered ? app.palette.levels.rim(dark: dark, on: hoverTint.rgba(for: appearance)) : nil)
     // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
     let dragged = shown.dragged
     fill.isHidden = dragged
@@ -651,7 +653,8 @@ final class FolderRow: NSView {
     if renaming { count.isHidden = true }
     save.isHidden = !renaming
     guard renaming, let field = renameField else { return }
-    save.show(cancel: renameText.trimmingCharacters(in: .whitespaces) == shown.rawName, accent: shown.accent, appearance: effectiveAppearance)
+    save.show(cancel: renameText.trimmingCharacters(in: .whitespaces) == shown.rawName, accent: shown.accent,
+              background: app.palette.background, appearance: effectiveAppearance)
     let saveSize = save.fittingSize
     save.frame = CGRect(x: x + width - saveSize.width, y: midY - saveSize.height / 2, width: saveSize.width, height: saveSize.height)
     let fieldHeight = DewType.height(16)
@@ -1271,7 +1274,8 @@ class TabActionButton: NSView {
     shownLit = lit
     let hoverMotion = litChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     if let layer {
-      LayerMotion.replace(layer, "backgroundColor", to: (lit ? NSColor.background3Glass : .clear).cgColor(in: appearance), animation: hoverMotion)
+      // The theme's hover level (`ThemeLevels.app`): no owner hands this shared button a palette.
+      LayerMotion.replace(layer, "backgroundColor", to: (lit ? ThemeLevels.app.background3Glass : .clear).cgColor(in: appearance), animation: hoverMotion)
     }
     // Not drawn while it has no size or is hidden (a row's actions wait at a zero frame until shown, and select mode's
     // box, the caret and the way back are hidden): their glyphs were most of the 231 symbol renders in the window's first
@@ -1460,6 +1464,8 @@ final class RenameButton: NSView {
   var action: (() -> Void)?
   private let label = Label(labelWithString: "Save")
   private var color: NSColor = .textPrimary
+  // color: no theme here: the row owner supplies the background through show(_:accent:background:appearance:).
+  private var background: NSColor = .background1
   /// Cancel: a quiet key, its fill a background level by state, not its color's.
   private var quiet = false
   private var hovering = false
@@ -1502,8 +1508,9 @@ final class RenameButton: NSView {
   }
 
   /// With the accent already read (a row's layout reads only what its observation kept).
-  func show(cancel: Bool, accent: NSColor, appearance: NSAppearance) {
-    show(surprise: false, delete: false, cancel: cancel, accent: accent, appearance: appearance)
+  // color: no theme here: callers without a palette keep the neutral default.
+  func show(cancel: Bool, accent: NSColor, background: NSColor = .background1, appearance: NSAppearance) {
+    show(surprise: false, delete: false, cancel: cancel, accent: accent, background: background, appearance: appearance)
   }
 
   func show(surprise: Bool, delete: Bool, cancel: Bool, palette: Palette, appearance: NSAppearance) {
@@ -1511,11 +1518,13 @@ final class RenameButton: NSView {
   }
 
   /// `SaveFromTextFieldButton.info`: Surprise me (Dew Agent's color), Delete (alert red), Cancel, or Save (the accent).
-  func show(surprise: Bool, delete: Bool, cancel: Bool, accent: NSColor, appearance: NSAppearance) {
+  // color: no theme here: callers without a palette keep the neutral default.
+  func show(surprise: Bool, delete: Bool, cancel: Bool, accent: NSColor, background: NSColor = .background1, appearance: NSAppearance) {
     let words = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
     if label.stringValue != words { label.stringValue = words }
     quiet = cancel && !delete && !surprise
     color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : .textSecondary) : accent
+    self.background = background
     if let layer { LayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: appearance), animation: nil) }
     label.textColor = .textPrimary
     setAccessibilityLabel(label.stringValue)
@@ -1544,7 +1553,10 @@ final class RenameButton: NSView {
 
   /// `.tabRename(color)`: the color's medium tint, strong hovered, and held that a step lighter (`highlighted(.low)`).
   private var fill: NSColor {
-    if quiet { return pressed ? NSColor.background4Glass : hovering ? .background3Glass : .background2Glass }
+    if quiet {
+      let levels = ThemeLevels.of(background)
+      return pressed ? levels.background4Glass : hovering ? levels.background3Glass : levels.background2Glass
+    }
     if pressed { return color.tint(.strong).highlighted(.low) }
     return color.tint(hovering ? .strong : .medium)
   }

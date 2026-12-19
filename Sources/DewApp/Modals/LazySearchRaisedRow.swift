@@ -96,7 +96,8 @@ final class LazySearchRaisedRow: NSView {
 
   /// The face's tint and its opacity in the glass (`LazySearchRaisedRow`'s `FrameGlass(fill:fillOpacity:)`).
   static func face(background: NSColor, incognito: Bool, dark: Bool) -> (color: NSColor, opacity: Double) {
-    let color = dark && !incognito ? ThemeLevels.of(background).background2 : background
+    let levels = ThemeLevels.of(background)
+    let color = dark && !incognito ? NSColor.dynamic(light: levels.light.backgrounds[1], dark: levels.dark.backgrounds[1]) : background
     let opacity = incognito ? InkGlass.glassFillOpacity : dark ? Palette.glassFillOpacity(dark: true) : 0.92
     return (color, opacity)
   }
@@ -108,20 +109,21 @@ final class LazySearchRaisedRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let radius = min(Self.cornerRadius, bounds.height / 2)
     glass.isHidden = backgroundOverride != nil
+    var face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
     if let override = backgroundOverride {
       // On the New Page's glass: the card's tint one step up, see-through (no live glass of its own: the card's frost
       // under it is the glass).
       plain.isHidden = false
       plain.frame = bounds
       plain.path = Shapes.continuous(bounds, radius: radius)
-      let face = Self.face(background: override, incognito: false, dark: dark)
+      face = Self.face(background: override, incognito: false, dark: dark)
       // color: the raised row's glass fill on a New Page (NewPageSearchContrast.raisedStep)
       plain.fillColor = face.color.opacity(NewPageSearchContrast.raisedStep).cgColor(in: appearance)
     } else {
       glass.frame = bounds
       glass.cornerRadius = radius
       fill.frame = glass.bounds
-      let face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
+      face = Self.face(background: shown.background, incognito: shown.incognito, dark: dark)
       // The opacity in the color, not on the view.
       // color: the raised row's glass fill (LazySearchRaisedRow.face, glassFillOpacity)
       fill.layer?.backgroundColor = face.color.opacity(face.opacity).cgColor(in: appearance)
@@ -129,7 +131,8 @@ final class LazySearchRaisedRow: NSView {
       plain.isHidden = true
     }
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale, peak: dark ? nil : 1)
+    let rim = app.palette.levels.rim(dark: dark, on: face.color.rgba(for: appearance))
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale, peak: dark ? nil : 1, rim: rim)
   }
 }
 

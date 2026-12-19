@@ -347,7 +347,8 @@ final class DividerRow: NSView {
     Shapes.fill(fill, pill, radius: Metrics.tabActionCornerRadius)
     let hoverTint = shown.neutral ? shown.frameHighlight : shown.accent.tint(.faint)
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
-    emboss.update(rect: pill, cornerRadius: Metrics.tabActionCornerRadius, dark: dark, isOn: hovered)
+    emboss.update(rect: pill, cornerRadius: Metrics.tabActionCornerRadius, dark: dark, isOn: hovered,
+                  rim: hovered ? app.palette.levels.rim(dark: dark, on: hoverTint.rgba(for: appearance)) : nil)
     // Dragged: hidden, its place a dashed outline (`PageDropOutline`), lit where it lands.
     let dragged = shown.dragged
     let lit = shown.dragLit

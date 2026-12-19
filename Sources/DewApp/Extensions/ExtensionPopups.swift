@@ -1422,7 +1422,7 @@ final class ExtensionPopoverCard: NSView {
     addSubview(icon)
     addSubview(name)
     for (button, help) in [(toSide, "Send to side"), (close, "Close")] {
-      button.style = .standard(hovered: NSColor.background3Glass, pressed: NSColor.background4Glass)
+      button.style = .standard(hovered: app.palette.levels.background3Glass, pressed: app.palette.levels.background4Glass)
       button.setTip(app, help)
       addSubview(button)
     }
@@ -1460,6 +1460,7 @@ final class ExtensionPopoverCard: NSView {
     look = readLook()
     name.stringValue = look.name
     icon.fallbackColor = look.colors.accent
+    for button in [toSide, close] { button.style = .standard(hovered: look.colors.levels.background3Glass, pressed: look.colors.levels.background4Glass) }
     toSide.isHidden = !look.canDock
     needsLayout = true
   }

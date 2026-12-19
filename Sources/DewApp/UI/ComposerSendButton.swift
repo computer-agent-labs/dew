@@ -96,14 +96,13 @@ final class ComposerSendButton: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
     let box = CGRect(x: (bounds.width - 28) / 2, y: (bounds.height - 28) / 2, width: 28, height: 28)
     shape.frame = bounds
     shape.path = Shapes.continuous(box, radius: 8)
     let fill: NSColor = stops ? NSColor.textPrimary : recording ? .mildDanger : enabled ? app.palette.accent : app.palette.levels.background2Glass
     shape.fillColor = fill.cgColor(in: appearance)
     // color: words on the accent or on the primary words' fill
-    let ink: NSColor = stops ? (dark ? .black : .white) : enabled || recording ? .white : .textSecondary
+    let ink: NSColor = stops || enabled || recording ? NSColor.white.readable(on: fill) : .textSecondary
     let symbol = stops ? "stop.fill" : recording ? "mic.fill" : "arrow.up"
     ComposerDraw.symbol(symbol, pointSize: stops ? 11 : 13, weight: .bold, color: ink, in: box, layer: glyph, view: self)
     // Off, the button draws at half strength, the box and the arrow as one picture; dictating, it stays whole.

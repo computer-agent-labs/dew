@@ -169,6 +169,8 @@ final class DewAgentPersonBubble: NSView, ListRow {
     self.blocks = blocks
     fileLines = lines
     super.init(frame: .zero)
+    copy?.levels = app.palette.levels
+    edit?.levels = app.palette.levels
     wantsLayer = true
     layer?.addSublayer(emboss.shadow)
     fill.cornerCurve = .continuous
@@ -360,7 +362,8 @@ final class DewAgentPersonBubble: NSView, ListRow {
     // In light, strong enough to stand off the workspace's own warm surface.
     let color: NSColor = byAgent ? app.palette.levels.background2Glass : accent.tint(.soft)
     fill.backgroundColor = color.cgColor(in: appearance)
-    emboss.update(rect: bubble, cornerRadius: radius, dark: dark, isOn: true)
+    emboss.update(rect: bubble, cornerRadius: radius, dark: dark, isOn: true,
+                  rim: app.palette.levels.rim(dark: dark, on: color.rgba(for: appearance)))
     var y = bubble.minY + 9
     let x = bubble.minX + 13
     let inner = bubble.width - 26

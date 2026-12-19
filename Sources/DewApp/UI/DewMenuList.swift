@@ -454,9 +454,10 @@ final class DewMenuList: NSView, NSPopoverDelegate {
       let selected = enabled && list.isSelected(index)
       Shapes.fill(fill, bounds, radius: DewMenuList.rowRadius)
       // Selected Background 3, pressed 4, see-through over the menu's glass (design rule C16).
-      let color = (pressed ? NSColor.background4Glass : selected ? .background3Glass : .clear).cgColor(in: appearance)
+      let levels = list.app.palette.levels
+      let color = (pressed ? levels.background4Glass : selected ? levels.background3Glass : .clear).cgColor(in: appearance)
       LayerMotion.replace(fill, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
-      let ink: NSColor = item.role == .destructive ? .mildDanger : .textPrimary
+      let ink: NSColor = item.role == .destructive ? .failureInk : .textPrimary
       var x: CGFloat = 8
       // The check's line: the row's middle, or a wrapped row's first line's.
       let mid = wraps ? (DewMenuList.rowHeight - Self.line) / 2 + Self.line / 2 : bounds.height / 2

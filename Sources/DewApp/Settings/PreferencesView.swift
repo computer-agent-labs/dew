@@ -924,6 +924,7 @@ final class PreferencesView: NSView {
       super.layout()
       let appearance = effectiveAppearance
       key.frame = bounds
+      key.levels = app.palette.levels
       key.state = isSelected ? .chosen : hovering ? .hovered : .rest
       key.pressed = pressed
       let color = isSelected ? NSColor.textPrimary : NSColor.textSecondary

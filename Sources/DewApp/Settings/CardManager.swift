@@ -68,7 +68,7 @@ final class CardManager: NSView {
     addSubview(lockView)
     DewType.track(caption, 11)
     addSubview(caption)
-    newButton.hoveredColor = NSColor.background3Glass
+    newButton.hoveredColor = app.palette.levels.background3Glass
     newButton.content.wantsLayer = true
     newButton.content.layer?.addSublayer(newGlyph)
     newButton.action = { [weak self] in self?.startNew() }
@@ -251,10 +251,12 @@ final class CardManager: NSView {
 
   override func layout() {
     super.layout()
+    newButton.hoveredColor = colors.levels.background3Glass
     let appearance = effectiveAppearance
     lockView.frame = bounds
     newButton.frame = CGRect(x: bounds.width - 32, y: 0, width: 32, height: 32)
     newGlass.frame = newButton.frame
+    newGlass.levels = app.palette.levels
     newButton.radius = 5
     if let g = SymbolImages.image("plus", pointSize: 13, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: newGlyph)
@@ -399,6 +401,7 @@ final class CardDetail: NSView, NSTextFieldDelegate {
       var line: [(field: Field, chrome: SettingsFieldFill, iconLayer: CALayer, text: NSTextField, copy: BasicButton)] = []
       for field in fields where editing || !value(field.title).isEmpty {
         let chrome = SettingsFieldFill()
+        chrome.levels = colors.levels
         addSubview(chrome)
         let iconLayer = StillLayer()
         layer?.addSublayer(iconLayer)

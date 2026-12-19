@@ -68,6 +68,8 @@ final class SiteSearchPreferences: NSView {
     backLink = back.map { BackLink(title: "General", id: "preferences.siteSearch.back", action: $0) }
     addRow = AddRow(app: app, settings: env.settings)
     super.init(frame: .zero)
+    turnAllOn.levels = app.palette.levels
+    findRow.setLevels(app.palette.levels)
     let settings = env.settings
     turnAllOn.action = { settings.settings.turnAllBuiltInSiteSearchOn() }
     if let backLink { addSubview(backLink) }
@@ -220,6 +222,7 @@ final class SiteSearchPreferences: NSView {
     private let turnAllOn: RowButton
     private let ownLabel = Label(labelWithString: "Your keywords")
     private let ownCard = Card()
+
     private let ownScroll = NSScrollView()
     private let ownColumn = SettingsPage.Flipped()
     private var ownRows: [KeywordRow] = []
@@ -241,6 +244,8 @@ final class SiteSearchPreferences: NSView {
       self.turnAllOn = turnAllOn
       find = PrefSearchField(app: app, placeholder: "Find a site or keyword")
       super.init(frame: .zero)
+      ownCard.levels = app.palette.levels
+      builtInCard.levels = app.palette.levels
       for label in [ownLabel, builtInLabel] {
         label.font = Settings.groupLabelFont
         // `.accessibilityAddTraits(.isHeader)`, named by its words.
@@ -431,6 +436,7 @@ final class SiteSearchPreferences: NSView {
 
     /// `settingsCard()`: Background 2 with a `line` edge, r10 (continuous), its content clipped to it.
     final class Card: NSView {
+      var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
       private let edge = StillShapeLayer()
 
       override init(frame: NSRect) {
@@ -458,7 +464,7 @@ final class SiteSearchPreferences: NSView {
       override func layout() {
         super.layout()
         let appearance = effectiveAppearance
-        layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+        layer?.backgroundColor = levels.background2Glass.cgColor(in: appearance)
         edge.frame = bounds
         edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
         edge.strokeColor = NSColor.line.cgColor(in: appearance)
@@ -494,6 +500,8 @@ final class SiteSearchPreferences: NSView {
       address = Field(placeholder: SiteSearchPreferences.addressPlaceholder, label: "Address of “\(entry.keyword)”",
                       id: "preferences.siteSearch.address.\(entry.keyword)")
       super.init(frame: .zero)
+      keyword.levels = app.palette.levels
+      address.levels = app.palette.levels
       keyword.value = entry.keyword
       address.value = entry.address
       for field in [keyword, address] {
@@ -577,6 +585,8 @@ final class SiteSearchPreferences: NSView {
     }
     var showsTurnAllOn = false { didSet { if showsTurnAllOn != oldValue { showTurnAllOn() } } }
 
+    func setLevels(_ levels: ThemeLevels) { field.levels = levels }
+
     private func showTurnAllOn() {
       turnAllOn?.isHidden = !showsTurnAllOn
       needsLayout = true
@@ -614,6 +624,7 @@ final class SiteSearchPreferences: NSView {
   /// A row's button (`SettingsButton`, `.simple(.secondary, slim: true)`): its title in 13 pt, on Background 2,
   /// 3 hovered; disabled at half opacity with no hover fill and no press. "Add" and "Turn all on".
   final class RowButton: StandardButton {
+    var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
     private let label = Label(labelWithString: "")
 
     static func make(title: String, id: String) -> RowButton {
@@ -621,8 +632,8 @@ final class SiteSearchPreferences: NSView {
       button.label.font = Settings.titleFont
       button.label.stringValue = title
       button.content.addSubview(button.label)
-      button.color = NSColor.background2Glass
-      button.hoveredColor = NSColor.background3Glass
+      button.color = button.levels.background2Glass
+      button.hoveredColor = button.levels.background3Glass
       button.setAccessibilityLabel(title)
       button.setAccessibilityIdentifier(id)
       ViewAnchors.tag(button, id)
@@ -634,7 +645,7 @@ final class SiteSearchPreferences: NSView {
       alphaValue = enabled ? 1 : 0.5
       scaleAmount = enabled ? 0.97 : nil
       animatesHover = enabled
-      hoveredColor = enabled ? NSColor.background3Glass : NSColor.background2Glass
+      hoveredColor = enabled ? levels.background3Glass : levels.background2Glass
       setAccessibilityEnabled(enabled)
       isEnabled = enabled
     }
@@ -676,6 +687,9 @@ final class SiteSearchPreferences: NSView {
     init(app: AppState, settings: CommandSettingsStore) {
       self.settings = settings
       super.init(frame: .zero)
+      add.levels = app.palette.levels
+      keyword.levels = app.palette.levels
+      address.levels = app.palette.levels
       for field in [keyword, address] {
         field.commit = { [weak self, weak field] in self?.add(from: field) }
         field.edited = { [weak self] in self?.edited() }
@@ -752,6 +766,7 @@ final class SiteSearchPreferences: NSView {
   /// while the keyword works. Turned off or replaced, the chip's keyword and the name are in the secondary ink; replaced,
   /// there's no switch (theirs decides what the keyword does).
   final class BuiltInRow: NSView {
+    private let levels: ThemeLevels
     private let site: SiteSearch
     private let settings: CommandSettingsStore
     private let chip = StillLayer()
@@ -767,6 +782,7 @@ final class SiteSearchPreferences: NSView {
     }
 
     init(app: AppState, site: SiteSearch, settings: CommandSettingsStore) {
+      self.levels = app.palette.levels
       self.site = site
       self.settings = settings
       super.init(frame: .zero)
@@ -856,7 +872,7 @@ final class SiteSearchPreferences: NSView {
       let chipRect = CGRect(x: inner.minX, y: (bounds.height - 24) / 2, width: Self.chipWidth(chipLabel), height: 24)
       chipFrame = chipRect
       Shapes.fill(chip, chipRect, radius: 6)
-      chip.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      chip.backgroundColor = levels.background2Glass.cgColor(in: appearance)
       chipLabel.textColor = ink
       chipLabel.frame = CGRect(x: chipRect.minX + 8 - 2, y: chipRect.midY - c.height / 2, width: c.width, height: c.height)
       // The switch, centered on the row.
@@ -885,6 +901,7 @@ final class SiteSearchPreferences: NSView {
     private let placeholder = Label(labelWithString: "")
     private let plate = StillLayer()
     private let commitsOnBlur: Bool
+    var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
     var commit: (() -> Void)?
     var edited: (() -> Void)?
 
@@ -1028,7 +1045,7 @@ final class SiteSearchPreferences: NSView {
       super.layout()
       let appearance = effectiveAppearance
       Shapes.fill(plate, bounds, radius: 6)
-      plate.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+      plate.backgroundColor = levels.background2Glass.cgColor(in: appearance)
       placeholder.textColor = NSColor.textTertiary
       let p = placeholder.intrinsicContentSize
       placeholder.frame = CGRect(x: 8 - 2, y: (bounds.height - p.height) / 2, width: max(0, min(p.width, bounds.width - 16 + 4)), height: p.height)

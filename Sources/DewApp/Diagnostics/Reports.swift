@@ -626,6 +626,7 @@ final class ReportSheet: NSView {
       scroll.hasVerticalScroller = true
       scroll.autohidesScrollers = true
       textView.drawsBackground = false
+      textView.textColor = .textPrimary
       DewType.track(textView, 13)
       textView.isRichText = false
       textView.allowsUndo = true
@@ -668,7 +669,7 @@ final class ReportSheet: NSView {
 
     override func layout() {
       super.layout()
-      layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+      layer?.backgroundColor = ThemeLevels.app.background2Glass.cgColor(in: effectiveAppearance)
       scroll.frame = bounds
       textFrame.frame = bounds.insetBy(dx: 6, dy: 8)
       textView.frame.size.width = scroll.contentSize.width
@@ -1454,7 +1455,7 @@ final class Reports: NSView {
       let scroll = CappedScroll(cap: 330)
       scroll.stack.spacing = 2
       scroll.stack.rows = reports.map { report in
-        Row(report: report) { [weak self] in
+        Row(app: app, report: report) { [weak self] in
           self?.open = report.code
           self?.show()
         }
@@ -1555,6 +1556,7 @@ final class Reports: NSView {
   final class Row: NSView, DialogContent {
     /// Takes the first click into a window that isn't key (`StandardButton`'s note).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    private let app: AppState
     private let report: DewReport
     private let action: () -> Void
     private let dot = StillLayer()
@@ -1564,7 +1566,8 @@ final class Reports: NSView {
     private var hovering = false
     private var tracking: NSTrackingArea?
 
-    init(report: DewReport, action: @escaping () -> Void) {
+    init(app: AppState, report: DewReport, action: @escaping () -> Void) {
+      self.app = app
       self.report = report
       self.action = action
       super.init(frame: .zero)
@@ -1574,6 +1577,7 @@ final class Reports: NSView {
       for l in [dot, chevron] { l.actions = ["frame": NSNull(), "contents": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
       dot.cornerRadius = 3.5
       title.stringValue = report.title
+      title.textColor = .textPrimary
       DewType.track(title, 13, weight: report.unread ? .semibold : .regular)
       title.lineBreakMode = .byTruncatingTail
       detail.stringValue = "\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))"
@@ -1602,8 +1606,8 @@ final class Reports: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = (hovering ? NSColor.background3Glass : .clear).cgColor(in: appearance)
-      dot.backgroundColor = (report.unread ? NSColor.accentMain : .clear).cgColor(in: appearance)
+      layer?.backgroundColor = (hovering ? app.palette.levels.background3Glass : .clear).cgColor(in: appearance)
+      dot.backgroundColor = (report.unread ? app.palette.accent : .clear).cgColor(in: appearance)
       dot.frame = CGRect(x: 8, y: 7 + 6, width: 7, height: 7)
       let x: CGFloat = 8 + 7 + 10
       let ts = title.intrinsicContentSize, ds = detail.intrinsicContentSize
@@ -1997,9 +2001,9 @@ final class ReportThread: NSView {
         parts.append(head)
         let bubbles = CappedScroll(cap: 260)
         bubbles.stack.spacing = 10
-        var rows: [NSView] = [Bubble(author: "You", text: report.text, date: report.created, mine: true)]
+        var rows: [NSView] = [Bubble(app: app, author: "You", text: report.text, date: report.created, mine: true)]
         for (index, message) in messages.enumerated() {
-          rows.append(Bubble(author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person,
+          rows.append(Bubble(app: app, author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person,
                              files: message.files))
           // A Dew team reply's Show me (`ReportShow`): the buttons this version can do, a line for any it can't.
           if message.author == .dew, !message.show.isEmpty {
@@ -2119,12 +2123,14 @@ final class ReportThread: NSView {
   /// A message (`ReportBubble`): "Author · date" (caption, secondary), 3 pt, the text (selectable, wrapping); 10 pt in, on
   /// Background 2 (the person's) or the accent at 10 % (the Dew team's), r10.
   final class Bubble: NSView, DialogContent {
+    private let app: AppState
     private let head: NSTextField
     private let body: NSTextField
     private let mine: Bool
     /// A reply's pictures and recordings, a line each under its words.
     private var fileRows: [AttachmentRow] = []
-    init(author: String, text: String, date: Date, mine: Bool, files: [DewReport.Attachment] = []) {
+    init(app: AppState, author: String, text: String, date: Date, mine: Bool, files: [DewReport.Attachment] = []) {
+      self.app = app
       head = Label(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
       // An answer that was pictures or recordings alone, once Delete files took them, says so (the server refuses one
       // without either).
@@ -2141,6 +2147,7 @@ final class ReportThread: NSView {
       DewType.track(head, 10)
       head.textColor = .textSecondary
       DewType.track(body, 13)
+      body.textColor = .textPrimary
       if filesGone { body.textColor = Settings.secondaryText }
       body.isHidden = text.isEmpty && !filesGone
       addSubview(head)
@@ -2165,7 +2172,7 @@ final class ReportThread: NSView {
     }
     override func layout() {
       super.layout()
-      layer?.backgroundColor = (mine ? NSColor.background2Glass : NSColor.accentMain.tint(.faint)).cgColor(in: effectiveAppearance)
+      layer?.backgroundColor = (mine ? app.palette.levels.background2Glass : app.palette.accent.tint(.faint)).cgColor(in: effectiveAppearance)
       let hs = head.intrinsicContentSize
       head.frame = CGRect(x: 10 - 2, y: 10, width: min(hs.width, bounds.width - 16), height: hs.height)
       let words = bodyHeight(bounds.width)
@@ -2376,7 +2383,7 @@ final class ReportThread: NSView {
     func height(for width: CGFloat, available: CGFloat) -> CGFloat { fieldHeight(width) + 2 * inset }
     override func layout() {
       super.layout()
-      box.layer?.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+      box.layer?.backgroundColor = ThemeLevels.app.background2Glass.cgColor(in: effectiveAppearance)
       box.frame = bounds
       let fh = fieldHeight(bounds.width)
       field.frame = CGRect(x: 8, y: bounds.height - inset - fh, width: fieldWidth(bounds.width), height: fh)

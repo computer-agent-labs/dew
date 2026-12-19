@@ -48,6 +48,8 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     addSubview(scroll)
     intro.font = Settings.subtitleFont
     intro.stringValue = "Workspaces on the same profile share sign-ins. Use another profile for a second account."
+    profilesCard.levels = app.palette.levels
+    workspacesCard.levels = app.palette.levels
     column.addSubview(intro)
     for label in [profilesLabel, workspacesLabel] {
       label.font = Settings.groupLabelFont
@@ -296,8 +298,8 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
     // The headers' line: "Profiles" and New Profile (a Settings row button: 24 pt, the pop-ups' fill) over the left,
     // "Workspaces" over the right, every one centered on it.
     newProfile.radius = 6
-    newProfile.color = Settings.buttonFill
-    newProfile.hoveredColor = Settings.buttonHoverFill
+    newProfile.color = Settings.buttonFill(app.palette.levels)
+    newProfile.hoveredColor = Settings.buttonHoverFill(app.palette.levels)
     let nl = newLabel.intrinsicContentSize
     let plus = SymbolImages.image("plus", pointSize: 11, weight: .semibold, color: .textPrimary, appearance: appearance, scale: scale)
     let ps = plus?.size ?? .zero
@@ -356,6 +358,7 @@ final class ProfilesPage: NSView, NSTextFieldDelegate {
 /// between them, on the card's 4.5 % fill with its 8 % edge, r10.
 @MainActor
 final class ScrollingCard: NSView {
+  var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
   private let scroll = NSScrollView()
   private let column = SettingsPage.Flipped()
   private let edge = StillShapeLayer()
@@ -418,7 +421,7 @@ final class ScrollingCard: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    layer?.backgroundColor = levels.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     edge.strokeColor = NSColor.line.cgColor(in: appearance)

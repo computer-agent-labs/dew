@@ -118,7 +118,8 @@ final class SignInAccountList: NSView, ListRow {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     // The card buttons' fill and edge (`SignInButton`'s Google and secondary kinds).
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    // color: no theme here: sign-in uses neutral glass by design rule C8
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance) // color: no theme here: sign-in uses neutral glass by design rule C8
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     edge.strokeColor = NSColor.line.cgColor(in: appearance)
@@ -352,7 +353,8 @@ final class SignInAccountRow: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fill.frame = bounds
-    fill.backgroundColor = isLit ? (pressed || isKeyed ? NSColor.background4Glass : NSColor.background3Glass).cgColor(in: appearance) : nil
+    // color: no theme here: sign-in uses neutral glass by design rule C8
+    fill.backgroundColor = isLit ? (pressed || isKeyed ? NSColor.background4Glass : NSColor.background3Glass).cgColor(in: appearance) : nil // color: no theme here: sign-in uses neutral glass by design rule C8
     let slot = CGRect(x: 10, y: (bounds.height - Self.avatarSize) / 2, width: Self.avatarSize, height: Self.avatarSize)
     let glyph: SymbolImages.Rendered?
     switch kind {

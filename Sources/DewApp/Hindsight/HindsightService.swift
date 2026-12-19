@@ -338,7 +338,8 @@ final class HindsightService: HindsightControlling {
   /// "What Hindsight kept" of a page: its latest version, read-only, with Forget.
   func showKept(url: URL) async -> Bool {
     guard let store, let id = try? await store.latest(for: url), let page = try? await store.read(id) else { return false }
-    HindsightKeptPanel.show(page) { [weak self] in
+    guard let app = services.windows.active else { return false }
+    HindsightKeptPanel.show(page, app: app) { [weak self] in
       Task { await self?.forget(urls: [url]) }
     }
     return true

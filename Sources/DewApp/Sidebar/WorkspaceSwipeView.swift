@@ -1082,15 +1082,17 @@ final class WorkspaceColumnPreview: NSView {
       let shownColumns = FavoriteGrid.shownColumns(width: width)
       let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
       let radius = Metrics.tabRowCornerRadius
+      let face = app.palette.levels.raised
       for (index, (_, tile)) in zip(favorites, tiles).enumerated() {
         let shown = index < frames.count && FavoriteGrid.isShown(place: index, places: places, shownColumns: shownColumns)
         tile.chip.isHidden = !shown
         tile.favicon.isHidden = !shown
-        tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown)
+        tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown,
+                           rim: shown ? app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance)) : nil)
         guard shown else { continue }
         let frame = frames[index]
         Shapes.fill(tile.chip, frame, radius: radius)
-        tile.chip.backgroundColor = NSColor.raisedWhite.cgColor(in: appearance)
+        tile.chip.backgroundColor = face.cgColor(in: appearance)
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, disabled text on a line), when this set can take more.

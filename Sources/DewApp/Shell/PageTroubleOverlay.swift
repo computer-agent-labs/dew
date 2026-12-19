@@ -25,6 +25,7 @@ final class PageTroubleOverlay: NSView {
   /// only these.
   private var trouble: PageTrouble?
   private var troublePicture: CGImage?
+  // color: no theme here: the observation supplies the page palette before drawing.
   private var background: NSColor = .background1
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
@@ -306,6 +307,7 @@ final class CrashedPageFallback: NSView {
   private let back: StandardButton?
   private let backLabel = Label(labelWithString: "Go Back")
   /// The palette's background (its overlay's observation reads it): Go Back's chip.
+  // color: no theme here: the overlay owner supplies the page palette before drawing.
   var background: NSColor = .background1 { didSet { if background != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab, again: Bool, title: String, text: String, goBack: Bool) {

@@ -464,7 +464,8 @@ final class ScreenSharePickerView: NSView {
       fill.frame = bounds
       let scale = window?.backingScaleFactor ?? 2
       keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: chosen, scale: scale)
-      emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: chosen, scale: scale)
+      let rim = palette.levels.rim(dark: ColorMath.isDark(appearance), on: tint.rgba(for: appearance))
+      emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: chosen, scale: scale, rim: rim)
       icon.frame = CGRect(x: 5, y: (bounds.height - 15) / 2, width: 15, height: 15)
       title.sizeToFit()
       let titleX: CGFloat = 25 + 4

@@ -1419,7 +1419,8 @@ final class SignInButton: NSView, ListRow {
       fill = SignInCard.accent
       ink = SignInCard.onAccent
     default:
-      fill = .background2Glass
+      // color: no theme here: sign-in uses neutral glass by design rule C8
+      fill = .background2Glass // color: no theme here: sign-in uses neutral glass by design rule C8
       ink = .textPrimary
     }
     layer?.backgroundColor = fill.cgColor(in: appearance)
@@ -1533,7 +1534,8 @@ final class SignInField: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    // color: no theme here: sign-in uses neutral glass by design rule C8
+    layer?.backgroundColor = NSColor.background2Glass.cgColor(in: appearance) // color: no theme here: sign-in uses neutral glass by design rule C8
     edge.frame = bounds
     edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
     edge.strokeColor = NSColor.line.cgColor(in: appearance)

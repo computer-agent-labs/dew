@@ -309,6 +309,7 @@ final class SplitHome: NSView {
     canSend = app.currentWorkspace?.primaryTab != nil
     rows.first?.isHidden = !BarButtons.applies(.dewAgent, app: app)
     for row in rows { row.take(colors: colors) }
+    newSide.levels = colors.levels
     // Nothing to send without a main page: disabled, at half, as its command bar row is (design rule K2).
     if let send = rows.last {
       send.isEnabled = canSend
@@ -433,6 +434,7 @@ final class SplitHome: NSView {
   final class NewSideButton: StandardButton {
     private let face = ModalKeyFace()
     private var held = false
+    var levels: ThemeLevels = .fixed { didSet { if levels != oldValue { needsLayout = true } } }
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -458,7 +460,7 @@ final class SplitHome: NSView {
       layer?.masksToBounds = false
       layer?.backgroundColor = nil
       face.frame = bounds
-      face.fill = held ? NSColor.background4Glass : hovering ? .background3Glass : .background2Glass
+      face.fill = held ? levels.background4Glass : hovering ? levels.background3Glass : levels.background2Glass
     }
 
     override func hoverChanged() { needsLayout = true }
@@ -491,6 +493,8 @@ final class SplitHome: NSView {
 
     func take(colors: PaletteColors) {
       self.colors = colors
+      hoveredColor = colors.levels.background3Glass
+      pressedColor = colors.levels.background4Glass
       shownKeys = keys()
       chosenIcon = command.flatMap { CommandIcons.icon(for: $0, in: app.preferences.buttonLayout) }
       needsLayout = true
@@ -506,7 +510,9 @@ final class SplitHome: NSView {
       radius = 8
       scaleAmount = nil
       color = .clear
+      // color: no theme here: take(colors:) replaces both defaults before the row is shown.
       hoveredColor = .background3Glass
+      // color: no theme here: take(colors:) replaces both defaults before the row is shown.
       pressedColor = .background4Glass
       self.action = action
       self.title.stringValue = title
@@ -567,7 +573,8 @@ final class SplitHome: NSView {
         // the row less the side's room under it; left out when the name would need their room.
         let more = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let drawn = ShortcutModifiers.menuOrdered(shownKeys).compactMap {
-          HintGlassKey.drawn($0, height: SplitHome.keyHeight, minWidth: SplitHome.keyMinWidth, more: more, appearance: appearance, scale: scale)
+          HintGlassKey.drawn($0, height: SplitHome.keyHeight, minWidth: SplitHome.keyMinWidth, more: more, appearance: appearance, scale: scale,
+                          rim: ThemeLevels.keyLight(in: appearance))
         }
         let width = drawn.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, drawn.count - 1)) * 5
         if SplitHome.textX + ts.width - 4 + 14 + width <= end {
@@ -1040,7 +1047,7 @@ final class DownloadsSide: NSView {
       let height = pad + content + pad
       guard apply else { return height }
       // The Extensions panel's tile, brighter while a finished one is hovered; a flagged one tinted over it.
-      let fill = ExtensionManagerTile.fill(on: colors.background, hovered: shown.opens && hovering)
+      let fill = ExtensionManagerTile.fill(on: colors.background, levels: colors.levels, hovered: shown.opens && hovering)
       layer?.backgroundColor = fill.cgColor(in: appearance)
       tint.isHidden = !shown.isFlagged
       if shown.isFlagged {

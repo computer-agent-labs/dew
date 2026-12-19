@@ -134,7 +134,10 @@ enum IconGlyph {
   private static func placeholder(_ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     let side = style.size
     let pixels = Int((side * scale).rounded())
-    guard pixels > 0, let symbol = SymbolImages.image("app.fill", pointSize: side, color: .background3Glass, appearance: appearance, scale: scale),
+    let placeholderPalette = style.palette
+    // color: no theme here: an icon style without an owner palette is rendered in the neutral fallback
+    let placeholderColor = placeholderPalette?.levels.background3Glass ?? .background3Glass // color: no theme here: an icon style can lack its owner palette
+    guard pixels > 0, let symbol = SymbolImages.image("app.fill", pointSize: side, color: placeholderColor, appearance: appearance, scale: scale),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

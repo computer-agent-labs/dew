@@ -49,8 +49,8 @@ enum Menus {
         entry.state = item.checked ? .on : .off
         entry.isEnabled = item.enabled
         if item.role == .destructive {
-          // Dew's danger color (raspberry), as on the workspace menu's Delete.
-          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: BrandColor.raspberry.nsColor])
+          // Destructive menu words use the role's readable ink, never the fill color.
+          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.failureInk])
         }
         menu.addItem(entry)
       }

@@ -196,8 +196,12 @@ final class PanelGlass: NSView {
     lightRimMask.frame = bounds
     lightRimMask.path = Self.band(outer, from: bands.lightOuter, to: bands.lightInner, radius: radius)
     let peak = dark ? 0.32 : 0.9
+    // The light line is the theme's light on the panel's face (design rule G2, `ThemeLevels.rim(dark:on:)`): white on
+    // Light's, tinted to the face on a colorful Magic or Personal one.
+    let face = (fillColor ?? background).rgba(for: appearance)
+    let light = NSColor.theme(ThemeLevels.of(background).rim(dark: dark, on: face).color)
     // color: the panel glass recipe's light rim stops
-    lightRim.colors = [peak, peak * 0.45, peak * 0.2, peak * 0.35].map { NSColor.white.withAlphaComponent($0).cgColor }
+    lightRim.colors = [peak, peak * 0.45, peak * 0.2, peak * 0.35].map { light.withAlphaComponent($0).cgColor }
   }
 }
 

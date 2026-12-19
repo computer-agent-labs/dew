@@ -8,6 +8,7 @@ import AppKit
 /// held stepper.
 @MainActor
 final class SettingsStepper: NSView, NSTextFieldDelegate {
+  private let app: AppState
   static let fieldWidth: CGFloat = 84
   static let height: CGFloat = 24
 
@@ -21,8 +22,9 @@ final class SettingsStepper: NSView, NSTextFieldDelegate {
   private var step: Int
   var set: (Int) -> Void
 
-  init(id: String, label: String, value: Int, range: ClosedRange<Int>, step: Int, format: @escaping (Int) -> String,
+  init(app: AppState, id: String, label: String, value: Int, range: ClosedRange<Int>, step: Int, format: @escaping (Int) -> String,
        detail: @escaping (Int) -> String, set: @escaping (Int) -> Void) {
+    self.app = app
     self.format = format
     self.detail = detail
     self.range = range
@@ -152,7 +154,7 @@ final class SettingsStepper: NSView, NSTextFieldDelegate {
     let x = wordsWidth
     let plateRect = CGRect(x: x, y: 0, width: Self.fieldWidth, height: bounds.height)
     Shapes.fill(plate, plateRect, radius: 6)
-    plate.backgroundColor = NSColor.background2Glass.cgColor(in: effectiveAppearance)
+    plate.backgroundColor = app.palette.levels.background2Glass.cgColor(in: effectiveAppearance)
     let f = ceil(field.intrinsicContentSize.height)
     field.frame = CGRect(x: x + 8 - 2, y: (bounds.height - f) / 2, width: Self.fieldWidth - 16 + 4, height: f)
     let s = stepper.intrinsicContentSize

@@ -265,7 +265,7 @@ final class TabDragPreview: NSView {
     // The mini-window mock.
     let miniFrame = TabDragPreviewLayout.miniWindowFrame(rowWidth: rowWidth)
     mini.frame = miniFrame
-    mini.layer?.backgroundColor = NSColor.background1.cgColor(in: appearance)
+    mini.layer?.backgroundColor = app.palette.levels.background1.cgColor(in: appearance)
     mini.layer?.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(mini.layer!, appearance: appearance, opacity: 0.2)
     if mini.layer?.sublayers?.contains(where: { $0.name == "light" }) != true {

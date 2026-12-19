@@ -1042,6 +1042,16 @@ COLOR_PLAIN = re.compile(r"\bNSColor\.(white|black)\b|(?<![\w.])\.(white|black)\
 COLOR_WEIGHT = re.compile(r"[wW]eight[^,)]*\.black\b")
 COLOR_PLAIN_OK = re.compile(r"[sS]hadow|[mM]ask")
 COLOR_FADE_CODIFIED = re.compile(r"[gG]lassFillOpacity|GlassRecipe|lineOpacity|lineStrongOpacity|[pP]lateOpacity|disabledIconOpacity")
+# Light's and Dark's written-out backgrounds and the recipe's plain white face: a themed view draws its theme's
+# (`palette.levels.background2Glass`, `levels.raised`), or they read as a gray or white patch on a Magic or Personal
+# window. Onboarding and sign-in keep neutral glass (design rule C8). Levels "of" a fixed token aren't a theme's.
+COLOR_FIXED_LEVEL = re.compile(r"\bNSColor\.(background[1-4](Glass)?|raisedWhite(Hover|Selected)?)\b|"
+                               r"(?<![\w.)\]?!])\.(background[1-4](Glass)?|raisedWhite(Hover|Selected)?)\b|"
+                               r"\bThemeLevels\.of\(\s*NSColor\.")
+COLOR_NEUTRAL_VIEWS = ("DewApp/Onboarding/",)
+# An emboss's light with no face: it falls back to Light's white (design rule G2). Every call names the theme's light for
+# the face it lies on (`rim: levels.rim(dark:on:)`).
+EMBOSS_CALL = re.compile(r"(\w*[Ee]mboss\w*\.update|\.lightImage)\(")
 
 
 def colors(rel, lines):
@@ -1053,9 +1063,10 @@ def colors(rel, lines):
         code = code_of(line)
         faded = COLOR_FADED.search(code)
         plain = COLOR_PLAIN.search(COLOR_WEIGHT.sub("", code))
+        fixed = None if rel.startswith(COLOR_NEUTRAL_VIEWS) else COLOR_FIXED_LEVEL.search(code)
         hit = (COLOR_SYSTEM.search(code) or COLOR_LITERAL.search(code) or COLOR_MADE.search(code)
                or (faded if faded and not COLOR_FADE_CODIFIED.search(code) else None)
-               or (plain if plain and not COLOR_PLAIN_OK.search(code) else None))
+               or (plain if plain and not COLOR_PLAIN_OK.search(code) else None) or fixed)
         if not hit:
             continue
         above = i
@@ -1063,9 +1074,32 @@ def colors(rel, lines):
             above -= 1
         if any("// color:" in l for l in lines[above:i + 1]):
             continue
+        if hit is fixed:
+            found.append((rel, i + 1, line.strip(WHITESPACES), f"`{hit.group(0)}` is Light's and Dark's fixed value: a themed "
+                          "view takes its theme's (`palette.levels.background2Glass`, `levels.raised` …), or says why "
+                          "nothing is themed here with `// color: no theme here: <why>`"))
+            continue
         found.append((rel, i + 1, line.strip(WHITESPACES), f"`{hit.group(0)}` is not a design-system color: take the token for "
                       "what it is (design rule C18's map: a text level, a background level by state, `line`, a "
                       "role's), or say why it stays with `// color: <why>`"))
+    # Every emboss light names its face (design rule G2): a call with no `rim:`, or `rim: nil` with no reason.
+    text = "\n".join(code_of(line) for line in lines)
+    for match in EMBOSS_CALL.finditer(text):
+        end, depth = match.end(), 1
+        while depth and end < len(text):
+            depth += (text[end] == "(") - (text[end] == ")")
+            end += 1
+        call = text[match.start():end]
+        if "cornerRadius" not in call or "fill:" in call:
+            continue
+        line_no = text.count("\n", 0, match.start())
+        last = text.count("\n", 0, end)
+        if any("// color:" in l for l in lines[max(0, line_no - 1):last + 1]):
+            continue
+        if "rim:" not in call or re.search(r"\brim:\s*nil\b", call):
+            found.append((rel, line_no + 1, lines[line_no].strip(WHITESPACES), "an emboss light with no face falls back to "
+                          "Light's white on every theme: pass the theme's light for the face it lies on "
+                          "(`rim: levels.rim(dark: dark, on: face)`, design rule G2)"))
     return found
 
 

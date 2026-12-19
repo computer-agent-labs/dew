@@ -309,7 +309,7 @@ final class SettingsListPage: NSView {
       loading.frame = CGRect(x: listRect.midX - ls.width / 2, y: listRect.midY - ls.height / 2, width: ls.width, height: ls.height)
     }
     card.frame = cardRect
-    card.backgroundColor = NSColor.background2Glass.cgColor(in: appearance)
+    card.backgroundColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     edge.frame = bounds
     edge.path = Shapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
     edge.strokeColor = NSColor.line.cgColor(in: appearance)
@@ -330,8 +330,8 @@ final class SettingsListPage: NSView {
     column.frame = CGRect(x: 0, y: 0, width: width, height: max(listRect.height, ry + 1))
     // Disabled: the fill at rest and the title in the disabled words.
     actionButton.radius = 6
-    actionButton.color = NSColor.background2Glass
-    actionButton.hoveredColor = actionDisabled ? NSColor.background2Glass : NSColor.background3Glass
+    actionButton.color = app.palette.levels.background2Glass
+    actionButton.hoveredColor = actionDisabled ? app.palette.levels.background2Glass : app.palette.levels.background3Glass
     actionLabel.textColor = actionDisabled ? .textDisabled : .textPrimary
   }
 }
@@ -687,7 +687,7 @@ final class SettingsMenuButton: NSView, NSPopoverDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = (inSheet ? ThemeLevels.of(colors.background).background2Glass : ThemeLevels.of(colors.background).background2).cgColor(in: appearance)
+    layer?.backgroundColor = (inSheet ? ThemeLevels.of(colors.background).background2Glass : ThemeLevels.of(colors.background).background2).cgColor(in: appearance) // color: no theme here: menu colors carry only the theme background
     hover.frame = bounds
     hover.backgroundColor = (hovering ? colors.accent.tint(.faint) : .clear).cgColor(in: appearance)
     label.textColor = .textPrimary

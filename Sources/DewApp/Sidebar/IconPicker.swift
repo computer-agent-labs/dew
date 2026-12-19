@@ -274,6 +274,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
     let fh = field.intrinsicContentSize.height
     let box = CGRect(x: side, y: y, width: bounds.width - 2 * side, height: fh + 12)
     searchBox.frame = box
+    // color: the picker background is converted to its themed Background 2 level.
     searchBox.backgroundColor = ThemeLevels.of(shown.background).background2.cgColor(in: appearance)
     if let image = SymbolImages.image("magnifyingglass", pointSize: 12, color: .textSecondary, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glass)
