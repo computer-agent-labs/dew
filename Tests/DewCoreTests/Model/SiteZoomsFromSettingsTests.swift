@@ -152,6 +152,25 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001)
   }
 
+  func testManualZoomSurvivesAHiddenDefaultZoomChangeOnAnotherTabOfTheSameSite() throws {
+    let first = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://manual.example/first")!, switchToTab: true))
+    let second = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://manual.example/second")!, switchToTab: false))
+    runtime.ensureBrowser(for: first)
+    runtime.ensureBrowser(for: second)
+    let firstPage = try XCTUnwrap(runtime.browser(for: first) as? MockBrowserHandle)
+    let secondPage = try XCTUnwrap(runtime.browser(for: second) as? MockBrowserHandle)
+    runtime.setVisibleTabs([first])
+    firstPage.setZoomLevel(level150)
+    runtime.personDidZoom(first)
+
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+    runtime.setVisibleTabs([second])
+
+    XCTAssertEqual(firstPage.state.zoomLevel, level150, accuracy: 0.0001)
+    XCTAssertEqual(secondPage.state.zoomLevel, 0, accuracy: 0.0001)
+  }
+
   func testPrivateBackgroundPageUsesTheDefaultZoomWithoutSavingAHostRecord() throws {
     let privateWorkspace = actions.createWorkspace(title: "Private", icon: "p", isPrivate: true)
     let tab = try XCTUnwrap(actions.createTab(in: privateWorkspace, url: URL(string: "https://private.example/")!, switchToTab: true))

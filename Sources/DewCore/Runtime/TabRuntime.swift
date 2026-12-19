@@ -2953,7 +2953,9 @@ public final class TabRuntime {
   /// non-zero record to identify them after the setting is applied.
   private func applyPendingSiteZoomIfNeeded(to tab: BrowserTab) {
     guard pendingSiteZoomTabs.contains(tab.id), !tab.liveState.isDiscarded,
-          let browser = browsers[tab.id], let url = tab.url else { return }
+          let browser = browsers[tab.id], let url = browser.state.documentURL,
+          browser.state.url == url,
+          PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()) else { return }
     pendingSiteZoomTabs.remove(tab.id)
     applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), force: true)
   }
@@ -2969,7 +2971,7 @@ public final class TabRuntime {
   /// Reconciles a queued page after the engine reports both its committed URL and the host's zoom. Applying earlier
   /// can change the page being left because Chromium may still expose its old host during the commit callback.
   private func reconcilePendingSiteZoom(to browser: any BrowserHandle, url: URL, isPrivate: Bool, observedZoom: Double,
-                                        allowObservedZoom: Bool) {
+                                        allowObservedZoom: Bool, finishedLoading: Bool = false) {
     let browserID = registeredID(of: browser)
     let tabID = tabIDByBrowser[browserID]
     let pending = tabID.map { pendingSiteZoomTabs.contains($0) } ?? pendingSiteZoomBrowsers.contains(browserID)
@@ -2984,7 +2986,7 @@ public final class TabRuntime {
     if shouldApply {
       if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
       applySiteZoom(to: browser, url: url, isPrivate: isPrivate, force: true)
-    } else if recorded == nil, abs(level) <= 0.0001 {
+    } else if recorded == nil, abs(level) <= 0.0001 || finishedLoading {
       if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
     }
   }
@@ -3008,10 +3010,21 @@ public final class TabRuntime {
 
   /// A person's zoom wins over a pending settings update for this tab.
   public func personDidZoom(_ tab: BrowserTab) {
-    pendingSiteZoomTabs.remove(tab.id)
     guard let browser = browsers[tab.id] else { return }
-    siteZoomsFromSettings.drop(host: browser.state.documentURL?.host() ?? browser.state.url?.host() ?? tab.url?.host(),
-                               profile: browser.profile)
+    let host = PagePreference.normalizedHost(browser.state.documentURL?.host() ?? browser.state.url?.host() ?? tab.url?.host())
+    for id in pendingSiteZoomTabs {
+      guard let other = browsers[id], let otherTab = findTab(id),
+            PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host() ?? otherTab.url?.host()) == host,
+            other.profile == browser.profile else { continue }
+      pendingSiteZoomTabs.remove(id)
+    }
+    for id in pendingSiteZoomBrowsers {
+      guard let other = popupHandles[id],
+            PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host()) == host,
+            other.profile == browser.profile else { continue }
+      pendingSiteZoomBrowsers.remove(id)
+    }
+    siteZoomsFromSettings.drop(host: host, profile: browser.profile)
   }
 
   /// A site preference changed (nil host = the default row): re-apply zoom and "User agent" to the open pages it
@@ -3743,6 +3756,12 @@ public final class TabRuntime {
           }
         }
       }
+      if !state.isLoading, state.documentURL == state.url, let url = state.documentURL,
+         PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()),
+         let browser = browsers[tab.id] {
+        reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), observedZoom: state.zoomLevel,
+                                allowObservedZoom: true, finishedLoading: true)
+      }
       // A link from another app that went to another URL before its first page loaded
       // goes where that URL's "open in" rule says (deferred: the move re-hosts the page view, not inside an engine
       // callback).
@@ -4158,6 +4177,10 @@ public final class TabRuntime {
       if changed.contains(.zoom), let url = state.documentURL, state.url == url {
         reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivateBrowser(browser), observedZoom: state.zoomLevel,
                                 allowObservedZoom: true)
+      }
+      if changed.contains(.loading), !state.isLoading, state.documentURL == state.url, let url = state.documentURL {
+        reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivateBrowser(browser), observedZoom: state.zoomLevel,
+                                allowObservedZoom: true, finishedLoading: true)
       }
     }
     if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(id) { peekWentFullScreen(browser) }
