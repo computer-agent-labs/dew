@@ -3816,7 +3816,8 @@ public final class TabRuntime {
           }
         }
       }
-      if !state.isLoading, visibleTabIDs.contains(tab.id), state.navigationPendingSince == nil,
+      if !state.isLoading, (visibleTabIDs.contains(tab.id) || pendingSiteZoomDocuments.contains(tab.id)),
+         state.navigationPendingSince == nil,
          let url = state.documentURL,
          PagePreference.normalizedHost(state.url?.host()) == PagePreference.normalizedHost(url.host()),
          PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()),
