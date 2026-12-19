@@ -40,7 +40,8 @@ enum WebKitExtensionClone {
     let target = root.appending(path: "\(id)/\(version)", directoryHint: .isDirectory)
     let shim = SHA256.hash(data: Data((WebKitExtensionShim.source + WebKitExtensionShim.relaySource).utf8))
       .map { String(format: "%02x", $0) }.joined()
-    let stamp = "\(folder.standardizedFileURL.path)|\(shim)"
+    // With the relay's shape (`rewritten`'s manifest isn't in the shim's hash): a clone of another shape is made again.
+    let stamp = "\(folder.standardizedFileURL.path)|\(shim)|\(relayShape)"
     let stampURL = target.appending(path: stampFileName)
     if (try? String(contentsOf: stampURL, encoding: .utf8)) == stamp, fm.fileExists(atPath: target.appending(path: "manifest.json").path) {
       return target
@@ -323,8 +324,11 @@ enum WebKitExtensionClone {
   }
 
   static func hasRelay(_ manifest: [String: Any]) -> Bool {
-    (manifest["background"] as? [String: Any])?["service_worker"] as? String == WebKitExtensionShim.relayFileName
+    ((manifest["background"] as? [String: Any])?["scripts"] as? [String])?.contains(WebKitExtensionShim.relayFileName) == true
   }
+
+  /// How the clone runs the relay, in its stamp: a background page.
+  static let relayShape = "relay-page"
 
   /// The manifest WebKit loads: no background of the extension's own (Dew's relay instead for one with
   /// `relayPermissions`), Dew's shim first in each content-script entry of the extension's world (a `MAIN`-world entry is
@@ -345,7 +349,11 @@ enum WebKitExtensionClone {
     // An extension that can set up rules or content scripts at run time: Dew's relay as its background, which sets up
     // here what its Chromium copy did (`WebKitExtensionShim.relaySource`), over a native port.
     if !Set(permissions).isDisjoint(with: relayPermissions) {
-      manifest["background"] = ["service_worker": WebKitExtensionShim.relayFileName]
+      // As a non-persistent background page, not a service worker. WebKit keeps an extension's worker registration on
+      // disk between launches (the website data store doesn't list it), and on macOS 15 a relaunch never starts that
+      // stored worker: the relay never ran again. A page leaves no registration, and measured the same as a worker
+      // (its footprint, its restarts, a pause's time).
+      manifest["background"] = ["scripts": [WebKitExtensionShim.relayFileName], "persistent": false] as [String: Any]
       // Its native port, and storage for what it keeps (rules WebKit refused): the WebKit copy's own storage, which
       // nothing else uses (the extension's content scripts use its Chromium copy's).
       manifest["permissions"] = permissions + ["nativeMessaging", "storage"].filter { !permissions.contains($0) }
