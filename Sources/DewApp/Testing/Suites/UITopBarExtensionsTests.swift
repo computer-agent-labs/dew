@@ -523,7 +523,7 @@ extension UISuites {
       try await check("12", ink: E2ECapture.Pixel(hex: "#ffeb3b"), "two")
     }
 
-    s.test("topbar extensions: on the bar's move, the Extensions button's edge covers pins that fold and uncovers pins that unfold, each riding the row's end; Back, Forward and Reload come in from under the title",
+    s.test("topbar extensions: on the bar's move, the Extensions button's edge covers pins that fold and uncovers pins that unfold, each holding still on screen while it's cut; Back, Forward and Reload come in from under the title",
            timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -655,7 +655,7 @@ extension UISuites {
         return samples.list
       }
       /// A pin or the Extensions button stepping along the row on its own (against the row's end) between two samples:
-      /// every one, those being covered or uncovered too, rides the row's end.
+      /// those that stay ride the row's end, and those being covered or uncovered glide against it, never jump.
       @MainActor func steps(_ samples: [PinFoldSample], _ name: String) -> [String] {
         var found: [String] = []
         var first: Int?
@@ -706,6 +706,18 @@ extension UISuites {
       @MainActor func cutPart(_ samples: [PinFoldSample]) -> Int {
         samples.filter { s in s.places.values.contains { $0.shownMaxX - $0.shownX > 2 && $0.shownMaxX - $0.shownX < $0.maxX - $0.x - 2 } }.count
       }
+      /// A pin moving on screen while it's part way covered: one being covered or uncovered holds still in the window
+      /// while the edge passes over it (its drawn x within a point), whatever the row does around it.
+      @MainActor func movedWhileCut(_ samples: [PinFoldSample]) -> [String] {
+        var span: [ObjectIdentifier: (kind: String, minX: CGFloat, maxX: CGFloat)] = [:]
+        for s in samples {
+          for (id, p) in s.places where p.shownMaxX - p.shownX > 0.5 && p.shownMaxX - p.shownX < p.maxX - p.x - 0.5 {
+            let was = span[id] ?? (p.kind, p.x, p.x)
+            span[id] = (p.kind, min(was.minX, p.x), max(was.maxX, p.x))
+          }
+        }
+        return span.values.filter { $0.maxX - $0.minX > 1 }.map { "a \($0.kind) drawn from \($0.minX) to \($0.maxX) while cut" }
+      }
       /// Every check of one move.
       @MainActor func checkMove(_ samples: [PinFoldSample], _ name: String) {
         let stepped = steps(samples, name)
@@ -715,6 +727,8 @@ extension UISuites {
                    uncut.prefix(4).joined(separator: "; "))
         let cut = cutPart(samples)
         ctx.expect(cut >= 2, "\(name): a pin shows part way covered as the edge passes it", "\(cut) samples")
+        let moved = movedWhileCut(samples)
+        ctx.expect(moved.isEmpty, "\(name): a pin being covered or uncovered holds still on screen", moved.prefix(4).joined(separator: "; "))
         let past = pastClip(samples)
         ctx.expect(past.isEmpty, "\(name): no pin drawn past the row's clip", past.prefix(4).joined(separator: "; "))
         let over = samples.flatMap { s in (s.navOverTitle + s.overTitle).map { "at \(String(format: "%.3f", s.time)) s: \($0)" } }
@@ -953,8 +967,9 @@ extension UISuites {
       var dotsBesideStayer = 0
       /// Every check of one move: nothing that comes, goes or is covered fades; what's part way covered is counted; what
       /// stands after the title is never drawn over it, and the words never under the errors count; the marker stands
-      /// still in its row while it's covered or uncovered.
-      @MainActor func checkMove(_ samples: [PageRowSample], _ name: String) {
+      /// still in its row while it's covered or uncovered, and the words and dot on screen (`holds`: not on a move
+      /// turned back, where what was going goes from where it's drawn back to its place).
+      @MainActor func checkMove(_ samples: [PageRowSample], _ name: String, holds: Bool = true) {
         var fades: [String] = []
         var overTitle: [String] = []
         var underCount: [String] = []
@@ -962,6 +977,7 @@ extension UISuites {
         var overDots: [String] = []
         var partly: [String: Int] = [:]
         var markerX: Set<Int> = []
+        var heldX: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
         for s in samples {
           let at = String(format: "%.3f", s.time)
           if let dot = s.items["dot"], dot.shownMaxX - dot.shownMinX > 0.5 { dotSeen = true }
@@ -971,6 +987,10 @@ extension UISuites {
             if width > 0.5, width < item.maxX - item.minX - 0.5 {
               partly[key, default: 0] += 1
               if key == "marker" { markerX.insert(Int(((item.minX - s.rowX) * 2).rounded())) }
+              if key == "words" || key == "dot" {
+                let was = heldX[key] ?? (item.minX, item.minX)
+                heldX[key] = (min(was.minX, item.minX), max(was.maxX, item.minX))
+              }
             }
           }
           if let end = s.titleMaxX {
@@ -1005,6 +1025,12 @@ extension UISuites {
         ctx.expect(underCount.isEmpty, "\(name): the words and dot never show under the errors count", underCount.prefix(4).joined(separator: "; "))
         ctx.expect(atIcon.isEmpty, "\(name): the words and dot are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
         ctx.expect(markerX.count <= 1, "\(name): the marker stands still in its row while it's covered or uncovered", "\(markerX.count) places")
+        if holds {
+          let moved = heldX.filter { $0.value.maxX - $0.value.minX > 1 }.sorted { $0.key < $1.key }
+            .map { "\($0.key) drawn from \($0.value.minX) to \($0.value.maxX) while cut" }
+          ctx.expect(moved.isEmpty, "\(name): the words and dot hold still on screen while an edge covers or uncovers them",
+                     moved.joined(separator: "; "))
+        }
         ctx.expect(overDots.isEmpty, "\(name): the \u{2026} is never drawn where a button beside it is", overDots.prefix(4).joined(separator: "; "))
         if let first = samples.first, let last = samples.last, (first.items["\u{2026}"] == nil) != (last.items["\u{2026}"] == nil),
            first.items["copy link"] != nil, last.items["copy link"] != nil {
@@ -1126,7 +1152,7 @@ extension UISuites {
         }
         await ctx.sleep(0.6)
         settled("side page turned back, \(tag)")
-        checkMove(back, "side page open and back, \(tag)")
+        checkMove(back, "side page open and back, \(tag)", holds: false)
         app.toggleSplitScreen()
         try await ctx.waitUntil("open", timeout: 3) { panel.showing }
         await ctx.sleep(0.8)

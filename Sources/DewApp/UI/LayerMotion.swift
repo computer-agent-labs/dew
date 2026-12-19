@@ -421,6 +421,47 @@ enum LayerMotion {
     }
   }
 
+  /// `layer`, inside `container`, held still on screen along x while `container` moves: its own motions of `position`
+  /// are dropped, its x goes at once to `x` (in `container`'s points, where `container` is going), and each of
+  /// `container`'s position motions under way is added to it the other way along x (the same curve from the same start),
+  /// so on screen the two cancel and only what moves around it moves. A motion added to `container` later doesn't reach
+  /// it, nor does `container`'s superlayer's own.
+  static func holdStill(_ layer: CALayer, in container: CALayer, x: CGFloat) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    stop(layer, "position")
+    layer.position.x = x + layer.anchorPoint.x * layer.bounds.width
+    CATransaction.commit()
+    counterMotions(of: container, on: layer)
+  }
+
+  /// A view's frame set at once to `frame` (in `container`'s points, where it's going), held there on screen along x as
+  /// `holdStill(_:in:x:)` holds a layer.
+  static func holdStill(_ view: NSView, in container: CALayer, frame: CGRect) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    view.frame = frame
+    if let layer = view.layer {
+      stop(layer, "position")
+      stop(layer, "bounds.size")
+    }
+    CATransaction.commit()
+    if let layer = view.layer { counterMotions(of: container, on: layer) }
+  }
+
+  /// Each of `container`'s position motions under way, added to `layer` the other way along x.
+  private static func counterMotions(of container: CALayer, on layer: CALayer) {
+    for key in container.animationKeys() ?? [] where key.hasPrefix("dew.position.") {
+      guard let running = container.animation(forKey: key) as? CABasicAnimation, running.isAdditive,
+            let from = (running.fromValue as? NSValue)?.pointValue, let to = (running.toValue as? NSValue)?.pointValue,
+            let copy = running.copy() as? CABasicAnimation else { continue }
+      copy.fromValue = NSValue(point: CGPoint(x: -from.x, y: 0))
+      copy.toValue = NSValue(point: CGPoint(x: -to.x, y: 0))
+      serial &+= 1
+      layer.add(copy, forKey: "dew.position.\(serial)")
+    }
+  }
+
   private static var serial = 0
 
   /// Stops every motion of `keyPath` on the layer (the value is already at its end).
