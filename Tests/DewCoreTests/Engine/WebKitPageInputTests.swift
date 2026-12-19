@@ -28,6 +28,33 @@ final class WebKitPageInputTests: XCTestCase {
     }
   }
 
+  /// Where a page an agent drives runs: in place when it shows, else lent to a window nobody sees, leaving its picture in
+  /// a window that can show again; never out of WebKit's own windows or from under its docked Web Inspector.
+  func testADrivenPageThatDoesntShowIsLentUnlessSomethingHoldsIt() {
+    typealias Row = (String, shows: Bool, window: Bool, inView: Bool, own: Bool, inspector: Bool, WebKitDrivePlace)
+    let rows: [Row] = [
+      ("in a window in front", true, true, true, false, false, .inPlace),
+      ("a background tab", false, false, true, false, false, .lent(stillPicture: false)),
+      ("a covered, minimized or hidden window's page", false, true, true, false, false, .lent(stillPicture: true)),
+      ("full screen or Picture in Picture, hidden", false, true, false, true, false, .stays(.webKitsOwnWindow)),
+      ("its Web Inspector docked", false, false, true, false, true, .stays(.inspector)),
+      ("moving between panes", false, false, false, false, false, .stays(.elsewhere)),
+      ("full screen on screen", true, true, false, true, false, .inPlace),
+    ]
+    for (name, shows, window, inView, own, inspector, expected) in rows {
+      XCTAssertEqual(WebKitDrivePlace(showsInPlace: shows, inWindow: window, inItsView: inView, inWebKitsOwnWindow: own,
+                                      inspectorShown: inspector), expected, name)
+    }
+    // Dew's windows kept on a desktop of their own (a background test run), or the screen locked or asleep: a lent page
+    // wouldn't show either, and the refusal says which.
+    XCTAssertEqual(WebKitDrivePlace(showsInPlace: false, inWindow: false, inItsView: true, inWebKitsOwnWindow: false,
+                                    inspectorShown: false, ownDesktop: true), .stays(.ownDesktop), "kept on its own desktop")
+    XCTAssertEqual(WebKitDrivePlace(showsInPlace: false, inWindow: true, inItsView: true, inWebKitsOwnWindow: false,
+                                    inspectorShown: false, screenOff: true), .stays(.screenOff), "the screen locked or asleep")
+    XCTAssertEqual(WebKitDrivePlace(showsInPlace: true, inWindow: true, inItsView: true, inWebKitsOwnWindow: false,
+                                    inspectorShown: false, screenOff: true), .inPlace, "shown: nothing to do")
+  }
+
   /// A mouse's side buttons: Dew moves the page only where no engine does, so a Chromium page never goes two steps
   /// (Chromium moves it on the mouse-up its page had), and the middle button keeps its own meanings.
   func testMouseSideButtonsMoveThePageOnceWhateverIsUnderThePointer() {

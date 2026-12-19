@@ -270,6 +270,240 @@ extension UISuites {
       ctx.expectEqual(await dew("js", "document.getElementById('first').value").json as? String, "Ada", "and not in the page")
     }
 
+    // Foreground: the window a page is lent to (`WebKitAgentHost`) runs it as shown only on the desktop in use, which a
+    // background run's hidden desktop isn't.
+    s.test("dew cli: on WebKit, a page that isn't showing (a background tab, a covered window's, a hidden Dew's, a minimized window's) takes clicks, keys, scrolls and screenshots, with nothing coming forward, also beside a full-screen window, and goes back to sleep afterwards",
+           timeout: 180, requires: [.shellDriver, .fixtures, .foreground]) { [self] ctx in
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "WebKit hidden")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let form = try ctx.fixture("/agent/contact-form.html").absoluteString
+      @MainActor func open(_ args: String...) async throws -> (id: String, page: WebKitBrowserHandle) {
+        let opened = await dewArgs(["open", form, "--wait", "--timeout", "15"] + args)
+        try ctx.require(opened.status == 0, "dew open", opened.stderr)
+        let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "its id")
+        let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: id), "a tab id")), "its tab")
+        return (id, try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "a WebKit page"))
+      }
+      let shown = try await open()
+      let behind = try await open("--background")
+      let setup = "document.body.insertAdjacentHTML('afterbegin', '<button id=hit style=\"display:block\" onclick=\"window.__hits=(window.__hits||0)+1\">Hit</button>'); "
+        + "document.body.insertAdjacentHTML('beforeend', '<form id=need onsubmit=\"window.__sent=1; return false\"><input id=must required><button id=send>Send</button></form>"
+        + "<input type=date id=when><button id=fs onclick=\"document.documentElement.requestFullscreen().catch(() => {})\">Full</button>"
+        + "<video id=vid src=/engine/h264-aac.mp4 muted preload=auto width=160 height=90></video>"
+        + "<button id=vfs onclick=\"try { vid.webkitEnterFullscreen() } catch (e) {}\">Video full</button>"
+        + "<button id=pip onclick=\"vid.requestPictureInPicture().catch(() => {})\">PiP</button>'); "
+        + "document.addEventListener('keydown', e => window.__key = e.key); document.documentElement.style.height = '5000px'; window.__ticks = 0; setInterval(() => window.__ticks++, 20); 1"
+      for id in [shown.id, behind.id] { _ = await dew("js", setup, "--tab", id) }
+      NSApp.activate(ignoringOtherApps: true)
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("Dew in front", timeout: 5) { NSApp.isActive && w.isKeyWindow }
+      // The person's keyboard in the shown page, as after a click there: the drives below leave it there.
+      w.makeFirstResponder(shown.page.webView)
+      try await ctx.waitUntil("the shown page has the keyboard", timeout: 5) {
+        (w.firstResponder as? NSView)?.isDescendant(of: shown.page.webView) == true
+      }
+
+      /// Dew's windows on the screen that can be seen (alpha above 0), from the window server: WebKit's own windows included.
+      @MainActor func shownWindows() -> [Int: String] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        var shown: [Int: String] = [:]
+        for info in list where (info[kCGWindowOwnerPID as String] as? Int32) == ProcessInfo.processInfo.processIdentifier
+          && (info[kCGWindowAlpha as String] as? Double ?? 0) > 0 {
+          let bounds = info[kCGWindowBounds as String] as? [String: Any] ?? [:]
+          shown[info[kCGWindowNumber as String] as? Int ?? 0] = "layer \(info[kCGWindowLayer as String] as? Int ?? 0) \(bounds["Width"] ?? 0)x\(bounds["Height"] ?? 0)"
+        }
+        return shown
+      }
+      @MainActor func noneMoreShown(than before: [Int: String], _ name: String) {
+        let more = shownWindows().filter { before[$0.key] == nil }
+        ctx.expect(more.isEmpty, "\(name): no window of Dew's more on screen", more.values.sorted().joined(separator: ", "))
+      }
+
+      /// The person's screen as it was: Dew's window key and main, its keyboard where it was (unless the lent page had it:
+      /// it went with the page), no window of Dew's more on screen, in the Window menu or in accessibility, the page lent
+      /// to a transparent window that can't be key.
+      @MainActor func nothingCameForward(_ page: WebKitBrowserHandle, _ name: String, keyboard front: NSResponder?, key: NSWindow?,
+                                         main: NSWindow?, shown: [Int: String]) {
+        noneMoreShown(than: shown, name)
+        let keyboardStayed = w.firstResponder === front || (front as? NSView)?.isDescendant(of: page.webView) == true
+        ctx.expect(NSApp.keyWindow === key && NSApp.mainWindow === main, "\(name): Dew's key and main window as they were",
+                   "active \(NSApp.isActive), key \(NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none"), main \(NSApp.mainWindow.map { "\(type(of: $0))" } ?? "none")")
+        ctx.expect(keyboardStayed, "\(name): Dew's keyboard where it was",
+                   "before \(front.map { "\(type(of: $0))" } ?? "none"), now \(w.firstResponder.map { "\(type(of: $0))" } ?? "none")")
+        ctx.expect(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier, "\(name): Dew still the app in front")
+        guard let host = page.agentHost else { ctx.expect(false, "\(name): the page is lent to a window of its own"); return }
+        ctx.expect(host.alphaValue == 0 && host.ignoresMouseEvents && !host.canBecomeKey && !host.canBecomeMain && host.isExcludedFromWindowsMenu,
+                   "\(name): that window is transparent, click-through, never key or main, not in the Window menu")
+        ctx.expect(host.level == .statusBar, "\(name): above every window")
+        ctx.expect(!host.isKeyWindow, "\(name): not key")
+        ctx.expect(!(NSApp.accessibilityWindows() ?? []).contains { ($0 as AnyObject) === host }, "\(name): not in accessibility")
+      }
+      @MainActor func drives(_ id: String, _ page: WebKitBrowserHandle, hits: Int, _ name: String) async {
+        let front = w.firstResponder
+        let (key, main) = (NSApp.keyWindow, NSApp.mainWindow)
+        let before = shownWindows()
+        let clicked = await dew("click", "#hit", "--tab", id)
+        ctx.expect(clicked.status == 0, "\(name): dew click", clicked.stderr)
+        ctx.expectEqual(await dew("js", "window.__hits", "--tab", id).json as? Int, hits, "\(name): the click got there")
+        let typed = await dew("type", "\(hits)", "--into", "#first", "--tab", id)
+        ctx.expect(typed.status == 0, "\(name): dew type", typed.stderr)
+        ctx.expect((await dew("js", "document.getElementById('first').value", "--tab", id).json as? String)?.hasSuffix("\(hits)") == true,
+                   "\(name): the typing got there")
+        ctx.expectEqual(await dew("key", "x", "--tab", id).status, 0, "\(name): dew key")
+        ctx.expectEqual(await dew("js", "window.__key", "--tab", id).json as? String, "x", "\(name): the key got there")
+        ctx.expectEqual(await dew("js", "document.hidden", "--tab", id).json as? Bool, false, "\(name): the page runs as shown")
+        // As a page in a window that isn't in front: its field has the focus, the page not (`WebKitAgentHost`).
+        ctx.expectEqual(await dew("js", "document.activeElement && document.activeElement.id", "--tab", id).json as? String, "first",
+                        "\(name): its field has the focus")
+        ctx.expectEqual(await dew("js", "document.hasFocus()", "--tab", id).json as? Bool, false, "\(name): the page, as behind a window, not")
+        let ticks = await dew("js", "window.__ticks", "--tab", id).json as? Int ?? 0
+        try? await Task.sleep(for: .milliseconds(500))
+        ctx.expect((await dew("js", "window.__ticks", "--tab", id).json as? Int ?? 0) - ticks > 10, "\(name): its timers run",
+                   "lent \(page.agentHost != nil), last drive ended because \(page.driveEndedBecause ?? "none ended")")
+        let scrolled = await dew("scroll", "200", "--tab", id)
+        ctx.expect(scrolled.status == 0, "\(name): dew scroll", scrolled.stderr)
+        let file = "hidden-\(hits).png"
+        let shot = await dew("screenshot", "--page", file, "--tab", id)
+        ctx.expect(shot.status == 0 && NSImage(contentsOf: scratch.appendingPathComponent(file)) != nil, "\(name): the page draws for a screenshot", shot.stderr)
+        nothingCameForward(page, name, keyboard: front, key: key, main: main, shown: before)
+      }
+
+      // A background tab: no window at all. It stays a background tab.
+      ctx.expectEqual(await dew("js", "document.hidden", "--tab", behind.id).json as? Bool, true, "a background tab is hidden")
+      await drives(behind.id, behind.page, hits: 1, "a background tab")
+      ctx.expect(behind.page.view.window == nil, "it's still a background tab")
+      // For the brief: the person's screen while the agent drives the background tab, and the page the agent sees.
+      if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-hidden-drive-screen") }
+      if let png = try? Data(contentsOf: scratch.appendingPathComponent("hidden-1.png")) { _ = ctx.attach(png, name: "webkit-hidden-drive-agent-screenshot.png") }
+      ctx.expect(!behind.page.discard(), "a page being driven isn't freed")
+      // Shown during the drive: it comes back to its pane at once, and takes input there.
+      ctx.expectEqual(await dew("go", behind.id).status, 0, "dew go to it")
+      try await ctx.waitUntil("shown, it's back in its pane", timeout: 5) { behind.page.agentHost == nil && behind.page.webView.window === w }
+      ctx.expectEqual(await dew("click", "#hit", "--tab", behind.id).status, 0, "dew click in its pane")
+      ctx.expectEqual(await dew("js", "window.__hits", "--tab", behind.id).json as? Int, 2, "the click got there")
+      ctx.expectEqual(await dew("go", shown.id).status, 0, "dew go back")
+
+      // The window covered by another, as wide as the screen: the page goes to a window of its own, above every window, and
+      // its picture stays in its place.
+      // A new one each time: macOS can read the window as uncovered under one put back up after `orderOut`.
+      let screenFrame = try ctx.unwrap(w.screen, "its screen").frame
+      @MainActor func coverWindow() -> NSWindow {
+        let cover = NSWindow(contentRect: screenFrame, styleMask: [.borderless], backing: .buffered, defer: false)
+        cover.isReleasedWhenClosed = false
+        cover.backgroundColor = .black
+        cover.order(.above, relativeTo: w.windowNumber)
+        ctx.onCleanup { cover.orderOut(nil) }
+        return cover
+      }
+      var cover = coverWindow()
+      try await ctx.waitUntil("covered, the page is hidden", timeout: 5) { await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true }
+      ctx.expect(NSApp.keyWindow === w, "the cover doesn't take the key window")
+      await drives(shown.id, shown.page, hits: 1, "a covered window's page")
+      ctx.expect(shown.page.view.subviews.contains { $0 is NSImageView }, "its picture stays in its place")
+
+      // WebKit's own pop-ups and full screen, asked for by the agent's clicks on the lent page, above every window: nothing
+      // shows over the person's screen, nothing takes a click or the keyboard, and the desktop doesn't change.
+      do {
+        let front = w.firstResponder
+        let (key, main) = (NSApp.keyWindow, NSApp.mainWindow)
+        let before = shownWindows()
+        let spaces = Changes()
+        let spaceWatch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil,
+                                                                           queue: .main) { _ in MainActor.assumeIsolated { spaces.count += 1 } }
+        defer { NSWorkspace.shared.notificationCenter.removeObserver(spaceWatch) }
+        try await ctx.waitUntil("its video loaded", timeout: 10) { await dew("js", "vid.readyState", "--tab", shown.id).json as? Int ?? 0 >= 1 }
+        /// A pop-up: WebKit made a window for it (so the step tests something), and it isn't on the screen.
+        @MainActor func press(_ selector: String, _ name: String, popUp: Bool = false) async throws {
+          let had = Set(NSApp.windows.map(ObjectIdentifier.init))
+          ctx.expectEqual(await dew("click", selector, "--tab", shown.id).status, 0, "\(name): dew click")
+          try await Task.sleep(for: .seconds(1))
+          noneMoreShown(than: before, name)
+          guard popUp else { return }
+          let made = NSApp.windows.filter { !had.contains(ObjectIdentifier($0)) }
+          ctx.expect(!made.isEmpty && made.allSatisfy { !$0.isVisible }, "\(name): WebKit's pop-up came, kept off the screen",
+                     made.map { "\(type(of: $0)) visible \($0.isVisible) alpha \($0.alphaValue)" }.joined(separator: ", "))
+        }
+        try await press("#send", "a form's empty required field", popUp: true)
+        ctx.expectEqual(await dew("js", "[window.__sent || 0, +document.getElementById('must').validity.valueMissing]", "--tab", shown.id).json as? [Int],
+                        [0, 1], "the form wasn't sent: its field is still missing")
+        // Its picker, when one comes, is kept off the screen as the bubble is.
+        try await press("#when", "a date field")
+        try await press("#fs", "the page going full screen")
+        try await press("#vfs", "its video going full screen")
+        try await press("#pip", "its video in Picture in Picture")
+        ctx.expectEqual(await dew("js", "[!!document.fullscreenElement, vid.webkitDisplayingFullscreen, !!document.pictureInPictureElement]",
+                                  "--tab", shown.id).json as? [Bool], [false, false, false], "no full screen or Picture in Picture in the page")
+        ctx.expect(shown.page.webView.fullscreenState == .notInFullscreen && !shown.page.state.isInPictureInPicture,
+                   "nor in WebKit's windows for them")
+        ctx.expect(spaces.count == 0 && !w.styleMask.contains(.fullScreen), "the desktop didn't change")
+        nothingCameForward(shown.page, "WebKit's pop-ups", keyboard: front, key: key, main: main, shown: before)
+      }
+      cover.orderOut(nil)
+      try await ctx.waitUntil("uncovered, it's back in its window", timeout: 5) {
+        shown.page.agentHost == nil && shown.page.webView.window === w && !shown.page.view.subviews.contains { $0 is NSImageView }
+      }
+
+      // An outside agent's raw calls with no focus emulation first: a click starts the drive, and ending it puts the page back.
+      cover = coverWindow()
+      try await ctx.waitUntil("covered again", timeout: 5) { await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true }
+      let at = try ctx.unwrap(await dew("js", "scrollTo(0, 0); const r = document.getElementById('hit').getBoundingClientRect(); [r.x + r.width / 2, r.y + r.height / 2]",
+                                        "--tab", shown.id).json as? [Double], "the button's place")
+      // A drive only for a page that doesn't show: the covered window can read uncovered for a moment around the click.
+      let showedBefore = shown.page.showsInPlace
+      for type in ["mousePressed", "mouseReleased"] {
+        _ = try await shown.page.devToolsMethod("Input.dispatchMouseEvent", params: ["type": type, "x": at[0], "y": at[1], "button": "left", "clickCount": 1])
+      }
+      ctx.expectEqual(await dew("js", "window.__hits", "--tab", shown.id).json as? Int, 2, "a raw click got there")
+      ctx.expect(showedBefore || shown.page.agentHost != nil, showedBefore ? "it showed as it came, so no drive was needed" : "and started a drive",
+                 "last drive ended because \(shown.page.driveEndedBecause ?? "none ended"), window uncovered \(w.occlusionState.contains(.visible)), "
+                   + "screen off \(WebKitBrowserHandle.screenOff)")
+      _ = try await shown.page.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": false])
+      ctx.expect(shown.page.agentHost == nil && shown.page.webView.window === w, "ending it puts the page back in its window")
+      try await ctx.waitUntil("asleep again", timeout: 5) { await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true }
+      cover.orderOut(nil)
+
+      // Dew hidden, then the window minimized.
+      NSApp.hide(nil)
+      ctx.onCleanup { NSApp.unhideWithoutActivation() }
+      try await ctx.waitUntil("hidden, the page is hidden", timeout: 5) { await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true }
+      ctx.expectEqual(await dew("click", "#hit", "--tab", shown.id).status, 0, "Dew hidden: dew click")
+      ctx.expectEqual(await dew("js", "window.__hits", "--tab", shown.id).json as? Int, 3, "Dew hidden: the click got there")
+      ctx.expect(NSApp.isHidden, "Dew stays hidden")
+      NSApp.unhide(nil)
+      try await ctx.waitUntil("unhidden, it's back in its window", timeout: 5) { shown.page.agentHost == nil && shown.page.webView.window === w }
+      w.miniaturize(nil)
+      ctx.onCleanup { if w.isMiniaturized { w.deminiaturize(nil) } }
+      try await ctx.waitUntil("minimized, the page is hidden", timeout: 5) { await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true }
+      ctx.expectEqual(await dew("click", "#hit", "--tab", shown.id).status, 0, "minimized: dew click")
+      ctx.expectEqual(await dew("js", "window.__hits", "--tab", shown.id).json as? Int, 4, "minimized: the click got there")
+      ctx.expect(w.isMiniaturized, "the window stays minimized")
+      w.deminiaturize(nil)
+      try await ctx.waitUntil("back from the Dock, it's in its window", timeout: 5) { shown.page.agentHost == nil && shown.page.webView.window === w }
+
+      // Dew's window in full screen, a desktop of its own with no desktop picture: the background tab runs all the same.
+      w.toggleFullScreen(nil)
+      ctx.onCleanup { if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) } }
+      try await ctx.waitUntil("full screen", timeout: 10) { w.styleMask.contains(.fullScreen) }
+      try await Task.sleep(for: .seconds(1))
+      await drives(behind.id, behind.page, hits: 3, "beside a full-screen window")
+      _ = try await behind.page.devToolsMethod("Emulation.setFocusEmulationEnabled", params: ["enabled": false])
+      w.toggleFullScreen(nil)
+      try await ctx.waitUntil("out of full screen", timeout: 10) { !w.styleMask.contains(.fullScreen) }
+      try await Task.sleep(for: .seconds(1))
+
+      // Left alone, the background tab's drive ends and it sleeps again.
+      ctx.expectEqual(await dew("click", "#hit", "--tab", behind.id).status, 0, "the background tab again")
+      ctx.expect(behind.page.agentHost != nil, "driven")
+      try await Task.sleep(for: WebKitBrowserHandle.drivenFor + .seconds(2))
+      ctx.expect(behind.page.agentHost == nil, "left alone, the drive ends")
+      ctx.expectEqual(await dew("js", "document.hidden", "--tab", behind.id).json as? Bool, true, "and the page sleeps again")
+    }
+
     s.test("dew cli: a WebKit page's DevTools answers: isolated worlds per document, bindings, scripts for new documents (added and removed) and layout",
            timeout: 90, requires: [.shellDriver, .fixtures]) { [self] ctx in
       let (app, d, _) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
@@ -349,4 +583,9 @@ extension UISuites {
       ctx.expect(((metrics["cssLayoutViewport"] as? [String: Any])?["clientWidth"] as? Double ?? 0) > 100, "its viewport")
     }
   }
+}
+
+/// How many times something changed, counted from a notification (`dew cli: on WebKit, a page that isn't showing…`).
+@MainActor private final class Changes {
+  var count = 0
 }

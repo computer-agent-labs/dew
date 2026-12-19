@@ -27,7 +27,10 @@ struct WebKitDevToolsRefused: Error, CustomStringConvertible {
 /// - `Input.dispatchMouseEvent` / `dispatchKeyEvent` / `insertText`: `NSEvent`s sent to the web view, as a person's;
 ///   a `<select>` is never opened (its menu is native: it would wait for a person and never be in a screenshot): a press
 ///   on one focuses it, and keys that would open it change its choice in the page;
-/// Everything else (network and console events, WebMCP, FedCM, DOM nodes, targets, focus emulation) throws
+/// - `Emulation.setFocusEmulationEnabled`: the page is driven (`WebKitBrowserHandle.drive`): one that doesn't show (a
+///   background tab, a covered or minimized window's, a hidden Dew's) runs as shown in a window nobody sees
+///   while an agent drives it. Input and pictures of such a page start a drive too.
+/// Everything else (network and console events, WebMCP, FedCM, DOM nodes, targets) throws
 /// `WebKitDevToolsUnsupported`, which the commands report as for an engine without them.
 @MainActor
 final class WebKitDevTools {
@@ -124,7 +127,9 @@ final class WebKitDevTools {
   // MARK: Calls
 
   func call(_ method: String, _ params: [String: any Sendable]) async throws -> String {
-    guard let webView, page?.closed == false else { throw WebKitDevToolsUnsupported(what: "a closed page") }
+    guard let webView, let page, !page.closed else { throw WebKitDevToolsUnsupported(what: "a closed page") }
+    // A call of a drive under way: it goes on (`WebKitBrowserHandle.drivenFor` from now).
+    page.keepDriving()
     let result: [String: Any]
     switch method {
     case "Page.getFrameTree":
@@ -139,8 +144,18 @@ final class WebKitDevTools {
     case "Runtime.addBinding":
       try addBinding(params)
       result = [:]
-    case "Runtime.releaseObjectGroup", "Emulation.setFocusEmulationEnabled":
-      // No objects are kept; focus isn't emulated (a page behind another window may not hear focus events).
+    case "Runtime.releaseObjectGroup":
+      // No objects are kept.
+      result = [:]
+    case "Emulation.setFocusEmulationEnabled":
+      // An agent starts or ends driving the page: one that doesn't show runs as shown meanwhile (as
+      // a page in a window that isn't in front: no focus, `WebKitAgentHost`).
+      // With the screen locked or asleep no page runs as shown, wherever it goes: said at once, not after a wait.
+      if params["enabled"] as? Bool ?? (params["enabled"] as? NSNumber)?.boolValue ?? false {
+        if let held = await page.drive(), held == .screenOff { throw WebKitDevToolsRefused(reason: held.reason) }
+      } else {
+        page.endDrive(because: "focus emulation off")
+      }
       result = [:]
     case "Page.addScriptToEvaluateOnNewDocument":
       result = ["identifier": addNewDocumentScript(params)]
@@ -158,7 +173,7 @@ final class WebKitDevTools {
       try await key(params)
       result = [:]
     case "Input.insertText":
-      try insertText(params["text"] as? String ?? "")
+      try await insertText(params["text"] as? String ?? "")
       result = [:]
     case "Network.getAllCookies", "Network.getCookies":
       throw WebKitDevToolsUnsupported(what: "a page's cookies")
@@ -334,6 +349,8 @@ final class WebKitDevTools {
     guard let webView, let page, !page.state.hasProtectedVideo else {
       throw WebKitDevToolsUnsupported(what: "a picture of a page showing protected video")
     }
+    // A page that doesn't show draws what it has now, not what it would: it runs as shown for the picture.
+    if !page.showsInPlace { await page.drive() }
     let configuration = WKSnapshotConfiguration()
     if let clip = params["clip"] as? [String: any Sendable] {
       let m = try await metrics()
@@ -365,6 +382,21 @@ final class WebKitDevTools {
 
   // MARK: Input
 
+  /// The window input goes to: a page that doesn't show runs as shown first (`WebKitBrowserHandle.drive`), so the page
+  /// sees it as a person's input to a page in front, and its timers and animation run meanwhile.
+  private func drivenWindow() async throws -> NSWindow {
+    guard let page, let webView else { throw WebKitDevToolsUnsupported(what: "a closed page") }
+    let held = page.showsInPlace ? nil : await page.drive()
+    // Held in a window of its own (a background run's desktop, its docked inspector), input still goes there, as before
+    // the drive; with the screen locked or asleep, or with no window, it's refused, saying why.
+    if let held, held == .screenOff || webView.window == nil { throw WebKitDevToolsRefused(reason: held.reason) }
+    guard let window = webView.window else { throw Self.notInAWindow }
+    return window
+  }
+
+  /// A page out of every window as the input comes (it closed or moved meanwhile).
+  static let notInAWindow = WebKitDevToolsRefused(reason: "the page isn't in a window now, so it can't take input")
+
   /// A point in the viewport (CSS pixels) in the window's coordinates; nil when the page isn't in a window.
   private func windowPoint(_ x: Double, _ y: Double) -> NSPoint? {
     guard let webView, webView.window != nil else { return nil }
@@ -385,12 +417,11 @@ final class WebKitDevTools {
   private static func number(_ value: (any Sendable)?) -> Double { (value as? NSNumber)?.doubleValue ?? value as? Double ?? 0 }
 
   private func mouse(_ params: [String: any Sendable]) async throws {
-    guard let webView, let window = webView.window else {
-      throw WebKitDevToolsUnsupported(what: "input to a page that isn't in a window")
-    }
+    let window = try await drivenWindow()
+    guard let webView else { return }
     let type = params["type"] as? String ?? ""
     let x = Self.number(params["x"]), y = Self.number(params["y"])
-    guard let point = windowPoint(x, y) else { throw WebKitDevToolsUnsupported(what: "input to a page that isn't in a window") }
+    guard let point = windowPoint(x, y) else { throw Self.notInAWindow }
     let button = params["button"] as? String ?? "left"
     let flags = Self.flags(Int(Self.number(params["modifiers"])))
     let clicks = max(1, Int(Self.number(params["clickCount"])))
@@ -591,9 +622,8 @@ final class WebKitDevTools {
   }
 
   private func key(_ params: [String: any Sendable]) async throws {
-    guard let webView, let window = webView.window else {
-      throw WebKitDevToolsUnsupported(what: "input to a page that isn't in a window")
-    }
+    let window = try await drivenWindow()
+    guard let webView else { return }
     let type = params["type"] as? String ?? ""
     let key = params["key"] as? String ?? ""
     let modifiers = Int(Self.number(params["modifiers"]))
@@ -656,7 +686,8 @@ final class WebKitDevTools {
   /// What has the keyboard now (before a press or key takes it into the page), to give back. A text field's own (its
   /// shared field editor stands in for it while it's edited, and can't be given the keyboard back).
   private func noteKeyboard(_ window: NSWindow) {
-    guard let webView else { return }
+    // A page lent for a drive has its window to itself: nothing there to give the keyboard back to.
+    guard let webView, !(window is WebKitAgentHost) else { return }
     let current = window.firstResponder
     if let view = current as? NSView, view === webView || view.isDescendant(of: webView) { return }
     restoreTo = (current as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSResponder : nil } ?? current
@@ -755,10 +786,9 @@ final class WebKitDevTools {
     return ProcessInfo.processInfo.systemUptime - at < 1.5
   }
 
-  private func insertText(_ text: String) throws {
-    guard let webView, let window = webView.window else {
-      throw WebKitDevToolsUnsupported(what: "input to a page that isn't in a window")
-    }
+  private func insertText(_ text: String) async throws {
+    let window = try await drivenWindow()
+    guard let webView else { return }
     try takeKeyboard(window)
     webView.insertText(text)
   }

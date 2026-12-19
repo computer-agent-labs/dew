@@ -220,6 +220,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     set(s, fields)
     // That window is named after the page (Mission Control, the Window menu), as the shell's fullscreen window is.
     if webView.fullscreenState == .inFullscreen, let window = ownFullscreenWindow, window.title != s.title { window.title = s.title }
+    // A page driven while it doesn't show (`drive`) doesn't go full screen: WebKit's window for it would come up over the
+    // person's screen.
+    if agentHost != nil, webView.fullscreenState == .enteringFullscreen || webView.fullscreenState == .inFullscreen { exitFullscreen() }
   }
 
   private func set(_ next: BrowserState, _ fields: BrowserState.Fields) {
@@ -363,16 +366,192 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     if visible { reloadIfDiscarded() }
   }
 
+  // MARK: Driven while it doesn't show (`WebKitAgentHost`)
+
+  /// How long a page an agent drives stays lent after the last call (`DewCommands.awakeFor`'s time too).
+  static let drivenFor: Duration = .seconds(30)
+  /// The window the page is lent to while an agent drives it (`drive`), nil otherwise.
+  private(set) var agentHost: WebKitAgentHost?
+  /// The page's last picture, in its place in the window it was lent from (one that can show again: covered,
+  /// minimized, on another desktop, or Dew hidden), until it comes back.
+  private var stillPicture: NSImageView?
+  /// The web view had the keyboard in the window it was lent from: it gets it back there.
+  private var hadKeyboard = false
+  private var driveEnds: Task<Void, Never>?
+  private var lendWatchers: [NSObjectProtocol] = []
+  /// The page is leaving or rejoining its container for a drive: what its web view says of the keyboard meanwhile
+  /// isn't the person's doing.
+  private var moving = false
+
+  /// The page shows where it is: in a window on screen that isn't covered, minimized or on another desktop, in a Dew
+  /// that isn't hidden. WebKit runs such a page as shown.
+  var showsInPlace: Bool {
+    guard let window = view.window, !view.isHiddenOrHasHiddenAncestor, !NSApp.isHidden, window.isVisible,
+          !window.isMiniaturized, window.occlusionState.contains(.visible) else { return false }
+    return true
+  }
+
+  /// An agent drives the page (`WebKitDevTools`: focus emulation, or input or a picture of a page that doesn't show).
+  /// One that doesn't show where it is goes to a window of its own nobody sees (`WebKitAgentHost`), where WebKit runs it
+  /// as a shown page, until `endDrive`, `drivenFor` after the last call, or until it shows where it was (its
+  /// container joins a window, its window comes back). Nil when the page runs as shown now (or is lent and on its way);
+  /// else what holds it, at once (`WebKitDrivePlace.Held`). It runs as a page in a window that isn't in front: no focus
+  /// (`WebKitAgentHost`). Not while it's in fullscreen or Picture in Picture (WebKit's own windows hold it), showing its
+  /// Web Inspector (docked, it sizes the web view), out of its container for any other reason, where Dew keeps its
+  /// windows on a desktop of their own, or while the screen is locked or asleep (no window shows then).
+  @discardableResult func drive() async -> WebKitDrivePlace.Held? {
+    guard !closed else { return nil }
+    if agentHost != nil {
+      keepDriving()
+      if Self.screenOff { return .screenOff }
+      await untilRunning()
+      return nil
+    }
+    let place = WebKitDrivePlace(showsInPlace: showsInPlace, inWindow: view.window != nil, inItsView: webView.superview === view,
+                                 inWebKitsOwnWindow: webView.fullscreenState != .notInFullscreen || state.isInPictureInPicture,
+                                 inspectorShown: inspectorShown, ownDesktop: TestLaunch.keepsOwnDesktop, screenOff: Self.screenOff)
+    let still: Bool
+    switch place {
+    case .inPlace: return nil
+    case .stays(let held): return held
+    case .lent(let stillPicture): still = stillPicture
+    }
+    let from = view.window
+    var picture: NSImage?
+    if still {
+      picture = try? await webView.takeSnapshot(configuration: nil)
+      // The page may have moved, shown or closed during the picture.
+      guard !closed, agentHost == nil, !showsInPlace, webView.superview === view, view.window === from else { return nil }
+    }
+    lend(from: from, picture: picture)
+    await untilRunning()
+    return nil
+  }
+
+  /// The screen is locked, or every display is asleep: no window shows then, wherever it is.
+  static var screenOff: Bool {
+    if let session = CGSessionCopyCurrentDictionary() as? [String: Any], session["CGSSessionScreenIsLocked"] as? Bool == true { return true }
+    let displays = NSScreen.screens.compactMap { $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
+    return !displays.isEmpty && displays.allSatisfy { CGDisplayIsAsleep($0) != 0 }
+  }
+
+  /// Until WebKit tells the lent page it shows, and a page that never showed has drawn (so it takes clicks and keys); at
+  /// most 2 s.
+  private func untilRunning() async {
+    let started = ContinuousClock.now
+    while agentHost != nil, ContinuousClock.now - started < .seconds(2), !Self.screenOff {
+      let hidden = try? await webView.callAsyncJavaScript("return document.hidden", arguments: [:], in: nil,
+                                                          contentWorld: WebKitPageScripts.world) as? Bool
+      if hidden == false, webView.revealed { return }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+  }
+
+  private func lend(from window: NSWindow?, picture: NSImage?) {
+    let size = view.bounds.size
+    let host = WebKitAgentHost(size: size, on: WebKitAgentHost.screen(for: window))
+    agentHost = host
+    hadKeyboard = window.map { ($0.firstResponder as? NSView)?.isDescendant(of: webView) == true } ?? false
+    if let picture {
+      let still = NSImageView(frame: view.bounds)
+      still.image = picture
+      still.imageScaling = .scaleAxesIndependently
+      still.autoresizingMask = [.width, .height]
+      view.addSubview(still, positioned: .above, relativeTo: webView)
+      stillPicture = still
+    }
+    // Not full screen or Picture in Picture meanwhile: WebKit would move the page, or its video, to a window of its own
+    // over the person's screen (and switch desktops for full screen) before Dew could say no (`refresh`). An agent's click
+    // counts as a gesture of the person's.
+    configuration.preferences.isElementFullscreenEnabled = false
+    WebKitBrowserEngine.setPrivatePreference("allowsPictureInPictureMediaPlayback", false, in: configuration.preferences)
+    moving = true
+    host.contentView?.addSubview(webView)
+    moving = false
+    webView.frame = host.contentView?.bounds ?? NSRect(origin: .zero, size: size)
+    host.orderFront(nil)
+    // Its window coming back shows the page there again: once it still shows a moment later, as a window can read as
+    // uncovered for an instant while what covers it redraws.
+    if let window {
+      let center = NotificationCenter.default
+      let lent = ObjectIdentifier(host)
+      let check: @Sendable (Notification) -> Void = { [weak self] note in
+        let what = note.name.rawValue
+        Task { @MainActor [weak self] in
+          guard self?.showsInPlace == true else { return }
+          try? await Task.sleep(for: .milliseconds(150))
+          guard let self, agentHost.map(ObjectIdentifier.init) == lent, showsInPlace else { return }
+          endDrive(because: "its window shows again (\(what))")
+        }
+      }
+      lendWatchers = [
+        center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main, using: check),
+        center.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main, using: check),
+        center.addObserver(forName: NSApplication.didUnhideNotification, object: nil, queue: .main, using: check),
+      ]
+    }
+    keepDriving()
+  }
+
+  /// Another call of the drive: it goes on `drivenFor` from now.
+  func keepDriving() {
+    guard agentHost != nil else { return }
+    driveEnds?.cancel()
+    driveEnds = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: Self.drivenFor)
+      guard !Task.isCancelled else { return }
+      self?.endDrive(because: "no call for \(Self.drivenFor)")
+    }
+  }
+
+  /// Why the last drive ended, for tests and the debugger.
+  private(set) var driveEndedBecause: String?
+
+  /// The drive is over: the page goes back to its container (it's hidden there again, or shows where it is), and the
+  /// window it was lent to goes.
+  func endDrive(because why: String) {
+    guard let host = agentHost else { return }
+    driveEndedBecause = why
+    driveEnds?.cancel()
+    driveEnds = nil
+    for watcher in lendWatchers { NotificationCenter.default.removeObserver(watcher) }
+    lendWatchers.removeAll()
+    agentHost = nil
+    moving = true
+    if !closed {
+      view.addSubview(webView, positioned: .below, relativeTo: nil)
+      webView.frame = view.bounds
+    }
+    moving = false
+    if !closed {
+      configuration.preferences.isElementFullscreenEnabled = true
+      WebKitBrowserEngine.setPrivatePreference("allowsPictureInPictureMediaPlayback", true, in: configuration.preferences)
+    }
+    stillPicture?.removeFromSuperview()
+    stillPicture = nil
+    host.orderOut(nil)
+    host.close()
+    if hadKeyboard, !closed, let window = webView.window, window.firstResponder === window {
+      moving = true
+      window.makeFirstResponder(webView)
+      moving = false
+    }
+    hadKeyboard = false
+    // A focus ask that came while it was lent is for where it shows.
+    if !closed { applyRevealFocus() }
+  }
+
   // MARK: Freeing in place
 
   /// Frees the hidden page in place (`TabRuntime.discard`): its web view (its document, and its web process once
   /// nothing else uses it) goes, and a new, empty one takes its place; its back/forward list stays (`interactionState`, as
   /// Safari keeps a tab it unloads) and its page loads again when it shows. What was typed
-  /// and not sent is lost, as with a Chromium page's discard. False when it's shown, loading, in fullscreen or Picture in
-  /// Picture, showing its Web Inspector (as Chrome keeps a tab with DevTools open) or waiting on an answer (a dialog, a
+  /// and not sent is lost, as with a Chromium page's discard. False when it's shown, driven by an agent (`drive`), loading,
+  /// in fullscreen or Picture in Picture, showing its Web Inspector (as Chrome keeps a tab with DevTools open) or waiting on an answer (a dialog, a
   /// prompt, a download's question, a leave-page ask): nothing changed.
   func discard() -> Bool {
-    guard !closed, !state.isDiscarded, !hasOpener, !webView.isLoading, view.window == nil || view.isHiddenOrHasHiddenAncestor,
+    guard !closed, !state.isDiscarded, !hasOpener, !webView.isLoading, agentHost == nil,
+          view.window == nil || view.isHiddenOrHasHiddenAncestor,
           webView.fullscreenState == .notInFullscreen, !state.isInPictureInPicture, dialogs.isEmpty, waitingPrompts.isEmpty,
           notificationQuestions.isEmpty, downloadQuestion == nil, leaveAsk == nil,
           !inspectorShown, let interaction = webView.interactionState else { return false }
@@ -661,6 +840,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     // Its fullscreen window or Picture in Picture goes with it (WebKit's own windows, which hold the web view).
     if webView.fullscreenState != .notInFullscreen || state.isInPictureInPicture { webView.closeAllMediaPresentations(completionHandler: nil) }
     closed = true
+    endDrive(because: "the page closed")
     observations.removeAll()
     webView.stopLoading()
     webView.navigationDelegate = nil
@@ -774,8 +954,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// a Chromium page's does. Said every time, never only on a change: AppKit tells a view taken out of its window (a
   /// page switched away, moved to another pane) nothing as the window takes the keyboard back, so a remembered "has it"
   /// would swallow the next click's.
+  /// Not while it's lent for a drive (`drive`): the agent's keyboard in a window nobody sees isn't the person's focus.
   fileprivate func keyboardFocusChanged(_ focused: Bool) {
-    guard !closed else { return }
+    guard !closed, !moving, agentHost == nil else { return }
     delegate?.browser(self, didChangeFocus: focused)
   }
 
@@ -839,8 +1020,16 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// before then gets the keyboard now; an automatic one only if nobody moved the keyboard since (`RevealFocus`).
   fileprivate func revealIfUncovered(removing leaving: NSView? = nil) {
     guard paintAnswered, !webView.revealed, !closed else { return }
-    guard !view.subviews.contains(where: { $0 !== webView && $0 !== leaving && !Self.isInspectorView($0) }) else { return }
+    guard !view.subviews.contains(where: { $0 !== webView && $0 !== leaving && $0 !== stillPicture && !Self.isInspectorView($0) })
+    else { return }
     webView.revealed = true
+    applyRevealFocus()
+  }
+
+  /// The focus ask made before the page showed, now that it does. One lent for a drive (`drive`) keeps it for where it
+  /// shows (`endDrive`).
+  private func applyRevealFocus() {
+    guard agentHost == nil, webView.revealed else { return }
     if let ask = focusAtReveal, let window = webView.window {
       switch ask {
       case .explicit: window.makeFirstResponder(webView)
@@ -1631,6 +1820,16 @@ final class WebKitPageContainer: NSView {
   override func willRemoveSubview(_ subview: NSView) {
     super.willRemoveSubview(subview)
     page?.revealIfUncovered(removing: subview)
+  }
+  /// Shown in a pane, or unhidden: a page lent for a drive comes back first (`WebKitBrowserHandle.endDrive`), so it
+  /// shows here at once, driven or not.
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow != nil { page?.endDrive(because: "its place joined a window") }
+  }
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    page?.endDrive(because: "its place shows again")
   }
 }
 
