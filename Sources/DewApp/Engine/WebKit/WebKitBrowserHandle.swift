@@ -431,6 +431,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// Shown: a discarded page loads again (`reloadIfDiscarded`).
   func setVisible(_ visible: Bool) {
     if visible { reloadIfDiscarded() }
+    picturesWhileShown(visible)
   }
 
   // MARK: Driven while it doesn't show (`WebKitAgentHost`)
@@ -1027,6 +1028,70 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     return try? await webView.takeSnapshot(configuration: nil)
   }
 
+  // MARK: Pictures
+
+  /// The page's last small picture (256 px wide) and its address then, shown behind the frost if its process crashes
+  /// (`TabRuntime.picture(of:)`), as a Chromium page's: taken once its document has loaded and drawn, after a person's
+  /// click, key or scroll on it while it's shown (a second after, at most every 15 s), and as it's hidden. A page left
+  /// alone takes none. Never while it has protected video (a capture would make it blink).
+  private(set) var lastPicture: PagePicture?
+  private var lastPictureAt: Date?
+  private var takingPicture = false
+  /// A picture after a person's input, waiting (`pictureAfterInput`).
+  private var pictureAfterInputPending: DispatchWorkItem?
+  static let pictureWidth: CGFloat = 256
+  static let pictureInterval: TimeInterval = 15
+
+  /// A new picture when the page has none of its address, or its last is 15 s old (`force`: whatever its age).
+  private func takePictureIfDue(force: Bool = false) {
+    guard !closed, !state.isDiscarded, !state.isCrashed, !state.hasProtectedVideo, !takingPicture, painted, !webView.isLoading,
+          let url = committedURL ?? state.url else { return }
+    if !force, lastPicture?.url == url, let at = lastPictureAt, Date().timeIntervalSince(at) < Self.pictureInterval { return }
+    takingPicture = true
+    let configuration = WKSnapshotConfiguration()
+    configuration.snapshotWidth = NSNumber(value: Double(Self.pictureWidth))
+    configuration.afterScreenUpdates = false
+    let shot = webView
+    Task { @MainActor [weak self] in
+      let image = try? await shot.takeSnapshot(configuration: configuration)
+      guard let self else { return }
+      self.takingPicture = false
+      // Still of that page, in that web view (not freed or crashed meanwhile), and no protected video came.
+      guard !self.closed, shot === self.webView, !self.state.isCrashed, !self.state.hasProtectedVideo,
+            (self.committedURL ?? self.state.url) == url, let image,
+            let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+      self.lastPicture = PagePicture(image: picture, url: url)
+      self.lastPictureAt = Date()
+    }
+  }
+
+  /// Shown, as `setVisible` last said (it says hidden again to a page already hidden).
+  private var shownForPictures = false
+
+  /// Shown: a picture now if one is due; hidden: one last picture.
+  private func picturesWhileShown(_ shown: Bool) {
+    guard shown != shownForPictures else { return }
+    shownForPictures = shown
+    pictureAfterInputPending?.cancel()
+    pictureAfterInputPending = nil
+    takePictureIfDue(force: !shown)
+  }
+
+  /// A person clicked, typed or scrolled on the shown page: what shows may have changed, so a picture a second later,
+  /// or once the last is 15 s old. One waits at a time; input meanwhile is in it.
+  fileprivate func pictureAfterInput() {
+    guard shownForPictures, !closed, pictureAfterInputPending == nil else { return }
+    let age = lastPictureAt.map { Date().timeIntervalSince($0) } ?? Self.pictureInterval
+    let item = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        self?.pictureAfterInputPending = nil
+        self?.takePictureIfDue()
+      }
+    }
+    pictureAfterInputPending = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + max(1, Self.pictureInterval - age), execute: item)
+  }
+
   // MARK: Closing
 
   func close(force: Bool) {
@@ -1041,6 +1106,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     endDrive(because: "the page closed")
     passkeys.documentEnded()
     observations.removeAll()
+    pictureAfterInputPending?.cancel()
+    pictureAfterInputPending = nil
+    lastPicture = nil
     webView.stopLoading()
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
@@ -1337,6 +1405,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     revealIfUncovered()
     guard drew, document == commits else { return }
     painted = true
+    takePictureIfDue()
     guard state.awaitsFirstDraw else { return }
     var s = state
     s.awaitsFirstDraw = false
@@ -1392,6 +1461,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   fileprivate func userInteracted() {
     downloadLimit.userInteracted()
     personInteracted = true
+    pictureAfterInput()
   }
 
   /// Whether a download the page started may go on, asking Dew's question where Chrome's limit would. The site's kept
@@ -1895,6 +1965,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.mainContentLoadedAt = Date()
     set(s, [.loading, .content])
     refresh(.all)
+    takePictureIfDue()
   }
 
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
@@ -2211,6 +2282,8 @@ final class DewWebView: WKWebView {
   // Pointer action: none — counts a person's click for the page's download limit
   override func otherMouseDown(with event: NSEvent) { page?.userInteracted(); super.otherMouseDown(with: event) }
   override func keyDown(with event: NSEvent) { page?.userInteracted(); super.keyDown(with: event) }
+  // Pointer action: none — a scroll may change what the page shows: its crash picture is taken again soon
+  override func scrollWheel(with event: NSEvent) { page?.pictureAfterInput(); super.scrollWheel(with: event) }
   override var acceptsFirstResponder: Bool { revealed && super.acceptsFirstResponder }
   override func becomeFirstResponder() -> Bool {
     let took = revealed && super.becomeFirstResponder()
@@ -2439,5 +2512,29 @@ final class WebKitMessageProxy: NSObject, WKScriptMessageHandler {
   weak var page: WebKitBrowserHandle?
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     page?.received(message)
+  }
+}
+
+// MARK: Comeback pictures
+
+/// The picture a WebKit page freed to save memory shows while it comes back (`PageComebacks`), as a Chromium page's: the
+/// page as it's shown, at the screen's pixels. None while it has protected video, nor of a freed or crashed page.
+extension WebKitBrowserHandle: PagePictureCapturing {
+  func capturePicture(quality: Int, timeout: TimeInterval) async -> PagePictureResult {
+    guard !closed, !state.isDiscarded, !state.isCrashed, !state.hasProtectedVideo else { return .failed }
+    let started = ProcessInfo.processInfo.systemUptime
+    let shot = webView
+    let configuration = WKSnapshotConfiguration()
+    configuration.afterScreenUpdates = false
+    guard let image = try? await shot.takeSnapshot(configuration: configuration), !closed, shot === webView, !state.hasProtectedVideo,
+          let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return .failed }
+    let main = (ProcessInfo.processInfo.systemUptime - started) * 1000
+    let factor = Double(max(1, min(100, quality))) / 100
+    let jpeg = await Task.detached(priority: .utility) {
+      NSBitmapImageRep(cgImage: picture).representation(using: .jpeg, properties: [.compressionFactor: factor])
+    }.value
+    guard let jpeg else { return .failed }
+    return .picture(PagePictureCapture(jpeg: jpeg, pixelSize: CGSize(width: picture.width, height: picture.height),
+                                       totalMillis: (ProcessInfo.processInfo.systemUptime - started) * 1000, mainMillis: main))
   }
 }

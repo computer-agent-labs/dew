@@ -341,6 +341,60 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(try await ctx.js(b, "window.__share.getVideoTracks()[0].readyState").string, "ended", "the page's track")
         ctx.expect(E2EViewFrames.frame(stopID, in: w) == nil, "the mark goes")
       }
+
+      // A WebKit page whose process crashed shows its last picture behind the crash card's frost, as a Chromium page
+      // does (light and dark pictures); before, the frost was over nothing.
+      s.test("crash picture: a crashed WebKit page shows its last picture behind the frost", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        try await ctx.waitUntil("a picture of the page", timeout: 10) { b.lastPicture?.url?.path == "/nav/a.html" }
+        if let picture = b.lastPicture?.image { ctx.log("picture \(picture.width)×\(picture.height) px") }
+        ctx.expect((b.lastPicture?.image.width ?? 0) <= Int(WebKitBrowserHandle.pictureWidth), "a small one")
+        // A person's scroll on the page takes a new one (once the last is 15 s old); a page left alone takes none.
+        let first = try ctx.unwrap(b.lastPicture?.image, "the first picture")
+        _ = try await ctx.js(b, "(document.body.style.background = 'rgb(0, 128, 0)', true)")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
+        let wheel = try ctx.unwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -10, wheel2: 0, wheel3: 0)
+          .flatMap { NSEvent(cgEvent: $0) }, "a scroll event")
+        page.webView.scrollWheel(with: wheel)
+        try await ctx.waitUntil("a new picture after the scroll", timeout: 20) { b.lastPicture.map { $0.image !== first } == true }
+        let pid = try ctx.unwrap(EngineSuites.pageProcessID(b), "the page's web content process")
+        kill(pid, SIGKILL)
+        try await ctx.waitUntil("the crash card shows", timeout: 10) { tab.liveState.trouble == .crashed(again: false) }
+        ctx.expect(tab.liveState.troublePicture != nil, "with the page's last picture behind the frost")
+        let previous = app.preferences.colorScheme
+        for (scheme, label) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
+          app.colorScheme = scheme
+          await ctx.sleep(0.8)
+          ctx.capture(w, "webkit-crashed-\(label)")
+        }
+        app.colorScheme = previous
+      }
+
+      // A WebKit page freed in place comes back under its picture, which goes once the page has drawn again, as a Chromium
+      // page's comeback (its load held, so the picture shows meanwhile).
+      s.test("comeback: a WebKit page freed in place comes back under its picture", timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let comebacks = app.runtime.comebacks
+        let page = try ctx.fixture("/comeback/page.html")
+        let ids = try await ctx.workspace(d, "WebKit comeback", tree: [("t", []), ("o", [])], urls: [page, try ctx.fixture("/nav/b.html")])
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: ids.ws) }
+        let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")), "page")
+        let b = try await WebKitRoutingE2ESuites.shown(ctx, app, d, w, ids["t"])
+        try ctx.require(b.pageEngine == .webkit, "listed: WebKit")
+        try await ctx.waitUntil("the page's picture is taken", timeout: 15) { comebacks.pictures.picture(for: tab.id)?.isOf(tab.url) == true }
+        try await ctx.clickRow(d, w, ids["o"])
+        _ = try await ctx.readyBrowser(d, w, ids["o"])
+        await ctx.sleep(0.5)
+        _ = try? await URLSession.shared.data(from: try ctx.fixture("/__next", ["path": page.path, "delay": "3000"]))
+        ctx.expect(app.runtime.freeHiddenPage(tab), "freed")
+        try await ctx.clickRow(d, w, ids["t"])
+        try await ctx.waitUntil("its picture shows while it comes back", timeout: 2) { tab.liveState.comeback?.phase == .coming }
+        await ctx.sleep(0.3)
+        ctx.capture(w, "webkit-comeback")
+        try await ctx.waitUntil("the live page takes over", timeout: 15) { tab.liveState.comeback == nil }
+        ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still WebKit")
+      }
     }]
   }
 
