@@ -1672,7 +1672,7 @@ extension UISuites {
         if let desktops {
           if let screen = NSScreen.screens.first { ctx.captureScreen(screen, "back-to-tab-other-desktop-after") }
           let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: p.w)
-          if DesktopFollow.macOSSwitches {
+          if DesktopFollow.orderingFrontSwitches {
             ctx.expect(now == desktops.window && on == [desktops.window], "\(what): the person is taken to the window's desktop",
                        "desktop \(now), the window's \(desktops.window), the person's \(desktops.person); the window on \(on)")
           } else {
@@ -1717,7 +1717,7 @@ extension UISuites {
       if AXIsProcessTrusted(), CGPreflightPostEventAccess() {
         try await backToTabCase("on another desktop, another app in front", minimized: false, finderInFront: false, otherDesktop: true)
         // Where macOS switches, the other way too: as if it didn't (the window comes to the person's desktop).
-        if DesktopFollow.macOSSwitches {
+        if DesktopFollow.orderingFrontSwitches {
           DesktopFollow.switchesOffForTests = true
           defer { DesktopFollow.switchesOffForTests = false }
           try await backToTabCase("on another desktop, macOS not switching, another app in front", minimized: false, finderInFront: false,

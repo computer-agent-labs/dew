@@ -19,6 +19,7 @@ import DewEngine
 /// (`--macos 26`); the Mac hosts have the switch off. `--e2e-desktop-cases=a,b` runs only those.
 extension UISuites {
   func addDesktopFollowTests(_ s: E2ESuite) {
+    addDesktopFollowSwitchingOffTests(s)
     // What keeps macOS from that switch, checked on any Mac (no desktop change): a window of Dew's that shows nothing but
     // floats onto the desktop showing, as a transient, stationary or all-desktops window does, counts as Dew's window
     // there. The page's engine window (alpha 0, the page's size, on the browser window) did. Every window of Dew's on
@@ -459,6 +460,342 @@ extension UISuites {
       ctx.log("DESKTOP summary: " + results.map { "\($0.0)=\($0.1)" }.joined(separator: "; "))
       for (label, verdict) in results where label.hasPrefix("control") { expectSwitch(label, verdict) }
       ctx.expect(voids.isEmpty, "no modifier key left down by a desktop change", voids.joined(separator: "; "))
+    }
+  }
+}
+
+/// With Desktop & Dock's "When switching to an application, switch to a Space with open windows for the application"
+/// off (the Mac hosts have it off), the ways back to the app leave the person on their desktop, as in other Mac apps: a
+/// click on the Dock icon (Launch Services' reopen, as the Dock sends), and "Keep in" or "Open in" › another workspace on
+/// a link's mini-window (for a page that was already open too). Dew comes in front; its window stays on its own desktop. Anything else that asks for the window takes them to it: the Window
+/// menu, ⌥O, Needs You's Go to it, the Agents menu bar item's Show, Settings from a mini-window, a page in a workspace
+/// another window shows. macOS goes to the window's desktop as Dew orders it front; where it won't (the Dock's own key
+/// off, as on the Mac hosts), the window comes to them instead. Each case leaves a screen capture (`desktop-off-…`).
+extension UISuites {
+  func addDesktopFollowSwitchingOffTests(_ s: E2ESuite) {
+    s.test("desktop: with Space switching off, the Dock icon, Keep in and Open in leave the person on their desktop; the Window menu, ⌥O, Needs You's Go to it, the Agents menu bar item's Show, Settings from a mini-window and a page in another window's workspace take them to the window",
+           timeout: 240, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(app.services.windows, "windows")
+      let dew = Bundle.main.bundleURL.path
+      guard !DesktopFollow.macOSSwitches else { try ctx.envBlocked("\"switch to a Space with open windows for the application\" is on here") }
+      guard CGPreflightPostEventAccess() else { try ctx.envBlocked("no event posting here (⌃→)") }
+      // On the desktop showing where ⌃→ and Mission Control act (the active one): a window restored to another display
+      // (a background display some test Macs have, with a single desktop, even at the same place as this one) has no
+      // other desktop to leave it on.
+      let shown = DesktopSpaces.active()
+      if shown != 0, Set(DesktopSpaces.desktops(of: w)).isDisjoint(with: DesktopSpaces.ordered(containing: shown)) {
+        DesktopSpaces.move(w, to: shown)
+        _ = await ctx.poll(timeout: 3) { DesktopSpaces.desktops(of: w) == [shown] }
+      }
+      let home = try ctx.unwrap(DesktopSpaces.desktops(of: w).first, "the main window's desktop")
+      if DesktopSpaces.other(than: home) == nil, AXIsProcessTrusted() { MissionControlDesktops.addDesktop() }
+      guard let away = DesktopSpaces.other(than: home) else {
+        try ctx.envBlocked("no other desktop on the main window's display (\(w.screen?.localizedName ?? "none"), "
+                             + "\(NSStringFromRect(w.screen?.frame ?? .zero)), desktop \(home)), "
+                             + "\(AXIsProcessTrusted() ? "and adding one in Mission Control didn't" : "and no Accessibility to add one"); "
+                             + "active \(shown), displays \(DesktopSpaces.layout()), screens "
+                             + NSScreen.screens.map { "\($0.localizedName) \(NSStringFromRect($0.frame))" }.joined(separator: ", "))
+      }
+      let switchesOnOrderingFront = DesktopFollow.orderingFrontSwitches
+      ctx.log("DESKTOP OFF setup: home \(home), away \(away), active \(shown) on \(w.screen?.localizedName ?? "?"), displays \(DesktopSpaces.layout()), "
+                + "macOS \(ProcessInfo.processInfo.operatingSystemVersionString), macOS switches as Dew orders a window front: \(switchesOnOrderingFront)")
+
+      @MainActor func backHome() async {
+        if w.isMiniaturized { w.deminiaturize(nil) }
+        if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
+        if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
+        windows.activate(app)
+        NSApp.activate(ignoringOtherApps: true)
+        DesktopFollow.leavingAlone { w.makeKeyAndOrderFront(nil) }
+        _ = await ctx.poll(timeout: 3) { NSApp.isActive && w.isKeyWindow && w.isOnActiveSpace }
+        await ctx.sleep(0.5)
+      }
+      ctx.onCleanup { await backHome() }
+      /// The person on the other desktop, the main window left home.
+      @MainActor func goAway(_ label: String) async throws {
+        await backHome()
+        await MissionControlDesktops.step(toward: away, from: home, ctx)
+        try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away }
+        try ctx.require(!w.isOnActiveSpace, "\(label): the main window off the desktop showing")
+      }
+      /// Another app's window in front on the desktop showing.
+      @MainActor func cover(_ label: String) async throws -> CoverWindow {
+        let area = try ctx.unwrap(NSScreen.screens.first, "primary display").visibleFrame
+        let window = try await CoverWindow(ctx, NSRect(x: area.minX + 80, y: area.minY + 80, width: 700, height: 500))
+        ctx.onCleanup { window.close() }
+        try await ctx.waitUntil("\(label): the other app in front", timeout: 8) {
+          !NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
+        }
+        return window
+      }
+      /// A link from the other app: its mini-window on the desktop showing, key, Dew active.
+      @MainActor func linkMini(_ label: String) async throws -> (NSWindow, BrowserTab) {
+        let url = try ctx.fixture("/popup/links.html", ["via": "desktop-off-\(label)-\(UUID().uuidString.prefix(8))"])
+        try UISuites.launchServicesOpen(["-a", dew, url.absoluteString])
+        try await ctx.waitUntil("\(label): its mini-window opens", timeout: 8) { app.effects.miniWindowTabs.contains { $0.url == url } }
+        let tab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == url }, "\(label): its page")
+        ctx.onCleanup { app.actions.removeTab(tab, canUndo: false) }
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "\(label): its mini-window")
+        ctx.env.registerOwnWindow(mini)
+        try await ctx.waitUntil("\(label): Dew active with the mini-window key", timeout: 5) { NSApp.isActive && mini.isKeyWindow }
+        try ctx.require(mini.isOnActiveSpace && !w.isOnActiveSpace, "\(label): the mini-window here, the main window on its own desktop")
+        await ctx.sleep(0.6)
+        return (mini, tab)
+      }
+      /// Where the person and `window` (the main window) are once the path ran, with a Space-change count and a capture.
+      @MainActor func after(_ label: String, of window: NSWindow? = nil, _ act: () async throws -> Void) async throws -> (stayed: Bool, windowHome: Bool) {
+        let target = window ?? w
+        var changes = 0
+        let center = NSWorkspace.shared.notificationCenter
+        let token = center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+          MainActor.assumeIsolated { changes += 1 }
+        }
+        defer { center.removeObserver(token) }
+        try await act()
+        // Past `DesktopFollow.switchWait` and a move's half second.
+        await ctx.sleep(2.5)
+        let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: target)
+        if let screen = NSScreen.screens.first { ctx.captureScreen(screen, "desktop-off-\(label)") }
+        ctx.log("DESKTOP OFF \(label): showing \(now == away ? "the person's" : now == home ? "the window's" : "\(now)") desktop, window on "
+                  + "\(on == [home] ? "its own" : on == [away] ? "the person's" : "\(on)"), Space changes \(changes), Dew active \(NSApp.isActive), "
+                  + "window key \(target.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+        return (now == away, on == [home])
+      }
+      /// A path that takes the person to `window`: to its desktop, or, where macOS doesn't switch as Dew orders it front,
+      /// the window to theirs (`DesktopFollow.go`); either way in front with the keyboard.
+      @MainActor func expectTaken(_ label: String, _ r: (stayed: Bool, windowHome: Bool), _ window: NSWindow, _ shown: String = "") {
+        if switchesOnOrderingFront {
+          ctx.expect(!r.stayed && r.windowHome && window.isOnActiveSpace && window.isKeyWindow,
+                     "\(label): the person goes to the window's desktop\(shown), the window in front with the keyboard")
+        } else {
+          ctx.expect(r.stayed && !r.windowHome && window.isOnActiveSpace && window.isKeyWindow,
+                     "\(label): macOS doesn't switch here: the window comes to the person's desktop\(shown), with the keyboard")
+        }
+      }
+
+      // A click on the Dock icon, another app in front on the person's desktop.
+      try await goAway("dock-click")
+      do {
+        let c = try await cover("dock-click")
+        defer { c.close() }
+        let r = try await after("dock-click") { try UISuites.launchServicesOpen(["-a", dew]) }
+        ctx.expect(r.stayed && r.windowHome, "dock-click: the person stays on their desktop, the window on its own")
+        ctx.expect(NSApp.isActive, "dock-click: Dew comes in front")
+      }
+
+      // The Window menu's item for the main window, Dew in front on the person's desktop (a mini-window there): picked, it
+      // takes them to the window.
+      try await goAway("window-menu")
+      do {
+        let c = try await cover("window-menu")
+        defer { c.close() }
+        let (_, tab) = try await linkMini("window-menu")
+        let menu = try ctx.unwrap(NSApp.windowsMenu, "window-menu: the Window menu")
+        menu.update()
+        let index = try ctx.unwrap(menu.items.firstIndex { ($0.target as AnyObject?) === w }, "window-menu: the main window's item")
+        let r = try await after("window-menu") { menu.performActionForItem(at: index) }
+        expectTaken("window-menu", r, w)
+        app.effects.closeMiniWindow(tab)
+      }
+
+      // "Keep in <workspace>" on a link's mini-window.
+      try await goAway("keep-in")
+      do {
+        let c = try await cover("keep-in")
+        defer { c.close() }
+        let (mini, tab) = try await linkMini("keep-in")
+        let keep = try await ctx.visibleControl("miniWindow.openIn.\(tab.id.uuidString)", in: mini, "Keep in")
+        let r = try await after("keep-in") {
+          await E2EInput.click(at: NSPoint(x: keep.midX, y: keep.midY), in: mini)
+          try await ctx.waitUntil("keep-in: the page back in the main window", timeout: 4) { !app.effects.miniWindows.isOpen(tab) }
+        }
+        ctx.expect(r.stayed && r.windowHome, "keep-in: the person stays on their desktop, the window on its own")
+      }
+
+      // ⌥O on a link's mini-window: the page they asked for, in its window.
+      try await goAway("opt-o")
+      do {
+        let c = try await cover("opt-o")
+        defer { c.close() }
+        let (mini, tab) = try await linkMini("opt-o")
+        let r = try await after("opt-o") {
+          await E2EInput.press("o", modifiers: .option, in: mini)
+          try await ctx.waitUntil("opt-o: the page back in the main window", timeout: 4) { !app.effects.miniWindows.isOpen(tab) }
+        }
+        expectTaken("opt-o", r, w)
+      }
+
+      // Needs You's Go to it, for a question a page hidden in the main window asks: the page they asked for.
+      await backHome()
+      let t = try await ctx.workspace(d, "Desktop off asks", tree: [("asker", []), ("other", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "asker"]), try ctx.fixture("/tab", ["n": "other"])])
+      try await ctx.clickRow(d, w, t["asker"])
+      _ = try await ctx.readyBrowser(d, w, t["asker"])
+      try await ctx.clickRow(d, w, t["other"])
+      try await ctx.waitUntil("go-to-it: the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+      let askerID = try ctx.unwrap(UUID(uuidString: t["asker"]), "go-to-it: the asking page")
+      let askerTab = try ctx.unwrap(app.library.tab(withID: askerID), "go-to-it: its page")
+      ctx.onCleanup { PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault) }
+      try await goAway("go-to-it")
+      do {
+        let c = try await cover("go-to-it")
+        defer { c.close() }
+        let (_, tab) = try await linkMini("go-to-it")
+        let needsYou = app.services.needsYou
+        // In the key mini-window, where the person clicks its Go to it.
+        @MainActor func card() -> NeedsYou.Entry? {
+          needsYou.host.map { needsYou.cards(for: $0) }?.first { $0.kind == .waitingPage && $0.tabID == askerID }
+        }
+        app.effects.present(permission: MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation]),
+                            for: askerTab)
+        try await ctx.waitUntil("go-to-it: a needs-you card for it", timeout: 5) { card() != nil }
+        let entry = try ctx.unwrap(card(), "go-to-it: its card")
+        let r = try await after("go-to-it") {
+          needsYou.goTo(entry)
+          try await ctx.waitUntil("go-to-it: its page shows", timeout: 4) { ctx.isDisplayed(d, w, t["asker"]) }
+        }
+        expectTaken("go-to-it", r, w, ", its page shown")
+        app.effects.closeMiniWindow(tab)
+      }
+
+      // The Agents menu bar item's Show, for an agent's question on that hidden page, clicked over another app: the page. Test launches don't install the item (`isDevOrTestLaunch`), so the test does.
+      await backHome()
+      try await ctx.clickRow(d, w, t["other"])
+      try await ctx.waitUntil("menubar-show: the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+      let presence = AgentPresence.shared
+      let agent = AgentCallerKey.agent("e2e-desktop-off"), run = UUID(), questionID = UUID()
+      AgentStatusItem.shared.install()
+      presence.began(agent, label: "E2E Agent", color: .sky, id: run) {}
+      let asking = Task { @MainActor in
+        await presence.ask(tabID: askerID, message: "Sign in, then press Done", key: agent, label: "E2E Agent", color: nil,
+                           allowsReply: false, questionID: questionID, timeout: 120)
+      }
+      ctx.onCleanup {
+        presence.resolve(questionID, .withdrawn)
+        asking.cancel()
+        presence.finished(agent, id: run, pages: [])
+        presence.forget(agent)
+        AgentStatusItem.shared.update()
+      }
+      try await ctx.waitUntil("menubar-show: the agent's question is up", timeout: 5) { presence.question(on: askerID)?.id == questionID }
+      AgentStatusItem.shared.update()
+      @MainActor func find<T: NSView>(_ type: T.Type, in view: NSView?, _ match: (T) -> Bool = { _ in true }) -> T? {
+        guard let view else { return nil }
+        if let hit = view as? T, match(hit) { return hit }
+        for sub in view.subviews { if let hit = find(type, in: sub, match) { return hit } }
+        return nil
+      }
+      @MainActor func item() -> NSStatusBarButton? {
+        NSApp.windows.lazy.filter { $0.isVisible && String(describing: type(of: $0)).contains("StatusBarWindow") }
+          .compactMap { find(NSStatusBarButton.self, in: $0.contentView) { $0.image?.accessibilityDescription == "Agents in Dew" } }.first
+      }
+      try await ctx.waitUntil("menubar-show: the Agents item in the menu bar", timeout: 5) { item() != nil }
+      try await goAway("menubar-show")
+      do {
+        let c = try await cover("menubar-show")
+        defer { c.close() }
+        let button = try ctx.unwrap(item(), "menubar-show: the Agents item")
+        let before = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
+        // The person's click on the item: its panel opens over the other app, with the keyboard.
+        button.performClick(nil)
+        @MainActor func show() -> NSButton? {
+          NSApp.windows.lazy.filter { $0.isVisible && !before.contains(ObjectIdentifier($0)) }
+            .compactMap { find(NSButton.self, in: $0.contentView) { $0.accessibilityIdentifier() == "agents.show" } }.first
+        }
+        try await ctx.waitUntil("menubar-show: its panel with Show", timeout: 5) { show() != nil && NSApp.isActive }
+        try ctx.require(!w.isOnActiveSpace, "menubar-show: the main window still on its own desktop")
+        let showButton = try ctx.unwrap(show(), "menubar-show: Show")
+        let r = try await after("menubar-show") {
+          showButton.performClick(nil)
+          try await ctx.waitUntil("menubar-show: its page shows", timeout: 4) { ctx.isDisplayed(d, w, t["asker"]) }
+        }
+        expectTaken("menubar-show", r, w, ", its page shown")
+      }
+
+      // Settings (⌘,) from a link's mini-window: it shows in the browser window, where the person is taken.
+      try await goAway("settings-from-mini")
+      do {
+        let c = try await cover("settings-from-mini")
+        defer { c.close() }
+        let (mini, tab) = try await linkMini("settings-from-mini")
+        let env = try ctx.unwrap(app.commandSystem?.env, "settings-from-mini: the command environment")
+        ctx.onCleanup { while env.modals.modal != nil { env.modals.dismiss() } }
+        let r = try await after("settings-from-mini") {
+          await E2EInput.press(",", modifiers: .command, in: mini)
+          try await ctx.waitUntil("settings-from-mini: Settings opens in the main window", timeout: 5) {
+            E2EViewFrames.frame("preferences.search", in: w) != nil
+          }
+        }
+        expectTaken("settings-from-mini", r, w, ", Settings shown")
+        while env.modals.modal != nil { env.modals.dismiss() }
+        app.effects.closeMiniWindow(tab)
+      }
+
+      // "Open in" › another workspace (⌄, `openInWorkspace`) on a link's mini-window showing a page that was already open: a
+      // way back to the app, as Keep in is. The page stays where it was, a copy goes there, and the person stays.
+      await backHome()
+      let openURL = try ctx.fixture("/popup/links.html", ["via": "desktop-off-open-in-\(UUID().uuidString.prefix(8))"])
+      try UISuites.launchServicesOpen(["-a", dew, openURL.absoluteString])
+      try await ctx.waitUntil("open-in: its mini-window opens", timeout: 8) { app.effects.miniWindowTabs.contains { $0.url == openURL } }
+      let kept = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == openURL }, "open-in: its page")
+      ctx.onCleanup { app.actions.removeTab(kept, canUndo: false) }
+      app.effects.returnFromMiniWindow(kept)
+      try await ctx.waitUntil("open-in: the page kept", timeout: 4) { !app.effects.miniWindows.isOpen(kept) }
+      let target = app.actions.createWorkspace(title: "Open in \(UUID().uuidString.prefix(6))", icon: "", goTo: false)
+      ctx.onCleanup { app.deleteWorkspace(target.id, undoable: false) }
+      try ctx.require(kept.workspace !== target, "open-in: the page in another workspace than the one picked")
+      try await goAway("open-in")
+      do {
+        let c = try await cover("open-in")
+        defer { c.close() }
+        // The same link again: the open page, in a mini-window on the person's desktop.
+        try UISuites.launchServicesOpen(["-a", dew, openURL.absoluteString])
+        try await ctx.waitUntil("open-in: the open page in a mini-window", timeout: 8) {
+          app.effects.miniWindows.isOpen(kept) && app.effects.miniWindows.showsAlreadyOpenPage(kept)
+        }
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: kept.id.uuidString), "open-in: its mini-window")
+        ctx.env.registerOwnWindow(mini)
+        try await ctx.waitUntil("open-in: Dew active with the mini-window key", timeout: 5) { NSApp.isActive && mini.isKeyWindow }
+        let r = try await after("open-in") {
+          app.effects.openInWorkspace(kept, target, remember: false)
+          try await ctx.waitUntil("open-in: a copy in the workspace picked", timeout: 4) {
+            !app.effects.miniWindows.isOpen(kept) && target.tabs.contains { $0.url == openURL }
+          }
+        }
+        ctx.expect(r.stayed && r.windowHome, "open-in: the person stays on their desktop, the window on its own")
+        ctx.expect(kept.workspace !== target, "open-in: the open page stays where it was")
+      }
+
+      // A page in a workspace a second window shows, picked from a link's mini-window: that window, where the page shows,
+      // is where the person is taken (`BrowserWindows.libraryWindowStateDidChange`).
+      await backHome()
+      let second = try ctx.unwrap(windows.openNewWindow(presentsSearch: false), "other-window: a second window")
+      let w2 = try ctx.unwrap(second.window, "other-window: the second window")
+      ctx.env.registerOwnWindow(w2)
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      // Made in the second window, the active one now; then the main window active again, on its own workspace.
+      let other = try await ctx.workspace(d, "Desktop off other window", tree: [("shown", [])])
+      try ctx.require(second.currentWorkspace?.id.uuidString == other.ws, "other-window: the second window shows its workspace")
+      if DesktopSpaces.desktops(of: w2) != [home] { DesktopSpaces.move(w2, to: home) }
+      try await goAway("other-window")
+      do {
+        let c = try await cover("other-window")
+        defer { c.close() }
+        let (_, tab) = try await linkMini("other-window")
+        try ctx.require(!w2.isOnActiveSpace && second.currentWorkspace?.id.uuidString == other.ws && windows.active === app,
+                        "other-window: the second window on the window's desktop showing its workspace, the main window the active one")
+        let r = try await after("other-window", of: w2) {
+          await d.e2eSelectWorkspace(id: other.ws)
+          try await ctx.waitUntil("other-window: the second window key", timeout: 4) { w2.isKeyWindow }
+        }
+        expectTaken("other-window", r, w2, ", the page's window")
+        ctx.expect(DesktopSpaces.desktops(of: w) == [home], "other-window: the main window stays on its own desktop")
+        app.effects.closeMiniWindow(tab)
+      }
+      w2.performClose(nil)
+      try await ctx.waitUntil("other-window: the second window closed", timeout: 6) { second.isClosed }
     }
   }
 }

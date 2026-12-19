@@ -367,7 +367,7 @@ extension UISuites {
         CFPreferencesAppSynchronize("com.apple.dock" as CFString)
         _ = await ctx.poll(timeout: 5) { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").isEmpty }
         await ctx.sleep(2)
-        ctx.log("Desktop & Dock's switch \(on ? "on" : "off"): macOS switches \(DesktopFollow.macOSSwitches)")
+        ctx.log("Desktop & Dock's switch \(on ? "on" : "off"): macOS switches \(DesktopFollow.orderingFrontSwitches)")
       }
       if runs("desktop-move") {
         let label = "another desktop, macOS not switching"
