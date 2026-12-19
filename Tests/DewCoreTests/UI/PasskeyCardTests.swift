@@ -71,6 +71,12 @@ final class PasskeyCardTests: XCTestCase {
                               mechanisms: [.init(kind: .icloud), .init(kind: .hybrid)])
     guard case .mechanisms(let foldedRows) = PasskeyCard.card(for: folded).content else { return XCTFail("a list") }
     XCTAssertEqual(foldedRows.map(\.title), ["Passwords", "Phone, tablet or security key"])
+    // The person's password manager keeps passkeys for macOS's sheet: the way to that sheet names it, and so does the
+    // one-way question.
+    guard case .mechanisms(let named) = PasskeyCard.card(for: state, passkeyApp: "1Password").content else { return XCTFail("a list") }
+    XCTAssertEqual(named.first, .init(icon: "key.fill", title: "1Password or Apple Passwords", subtitle: "On this Mac", action: .mechanism(0)))
+    let one = PasskeyState(step: .selectPriorityMechanism, rpID: "github.com", mechanisms: [.init(kind: .icloud)], priorityMechanism: 0)
+    XCTAssertEqual(PasskeyCard.card(for: one, passkeyApp: "1Password").text, "With 1Password or Apple Passwords?")
   }
 
   func testTheSecurityKeyCardOffersThePhoneWhenThereIsOne() {

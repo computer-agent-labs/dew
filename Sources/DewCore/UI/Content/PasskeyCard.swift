@@ -62,7 +62,10 @@ public struct PasskeyCard: Equatable, Sendable {
   /// The card for `state`; `succeeded`: the request is done with a passkey (shown for a moment before the card goes).
   /// `dew`: what Dew's own store last answered in this request (patch 0067), for the steps Chromium shares with
   /// security keys: "Already saved in Dew", or Touch ID canceled.
-  public static func card(for state: PasskeyState, succeeded: Bool = false, dew: PasskeyService.Status? = nil) -> PasskeyCard {
+  /// `passkeyApp`: the password manager whose Mac app keeps passkeys for macOS's sheet (the default, its app here and a
+  /// passkey provider: `PasskeyProviderApp`), so the row that opens the sheet names it beside Apple Passwords.
+  public static func card(for state: PasskeyState, succeeded: Bool = false, dew: PasskeyService.Status? = nil,
+                          passkeyApp: String? = nil) -> PasskeyCard {
     let site = state.rpID.isEmpty ? "this site" : state.rpID
     let create = state.isCreate
     if succeeded {
@@ -95,11 +98,13 @@ public struct PasskeyCard: Equatable, Sendable {
       let dewPasskeys = state.mechanisms.contains { $0.isDewPasskey }
       card = PasskeyCard(icon: "person.badge.key.fill", title: dewPasskeys ? "Sign in to \(site)" : startTitle,
                          text: create ? "Where do you want to save it?" : dewPasskeys ? "Choose a passkey, or another way." : "Where is your passkey?",
-                         content: .mechanisms(dewFirst(state.mechanisms).map { mechanismRow($1, index: $0, keyOnQR: state.securityKeyOnQR) }),
+                         content: .mechanisms(dewFirst(state.mechanisms).map {
+                           mechanismRow($1, index: $0, keyOnQR: state.securityKeyOnQR, passkeyApp: passkeyApp)
+                         }),
                          buttons: [cancel])
     case .selectPriorityMechanism:
       let priority = state.priorityMechanism.flatMap { state.mechanisms.indices.contains($0) ? state.mechanisms[$0] : nil }
-      let name = priority.map { mechanismRow($0, index: 0, keyOnQR: state.securityKeyOnQR).title } ?? "your passkey"
+      let name = priority.map { mechanismRow($0, index: 0, keyOnQR: state.securityKeyOnQR, passkeyApp: passkeyApp).title } ?? "your passkey"
       // One of Dew's own passkeys: the account it signs in as.
       // The phone in the sentence's own words, not its row's title case.
       let way = priority?.kind == .hybrid ? (state.securityKeyOnQR ? "a phone, tablet or security key" : "a phone or tablet")
@@ -246,13 +251,17 @@ public struct PasskeyCard: Equatable, Sendable {
   }
 
   /// `keyOnQR`: Chromium folded the security key into the phone's QR step (`securityKeyOnQR`), so the phone row
-  /// names it, as Chrome's does.
-  static func mechanismRow(_ mechanism: PasskeyState.Mechanism, index: Int, keyOnQR: Bool = false) -> Row {
+  /// names it, as Chrome's does. `passkeyApp`: see `card(for:)`.
+  static func mechanismRow(_ mechanism: PasskeyState.Mechanism, index: Int, keyOnQR: Bool = false, passkeyApp: String? = nil) -> Row {
     let action = PasskeyAction.mechanism(index)
     switch mechanism.kind {
     case .hybrid: return Row(icon: "iphone", title: keyOnQR ? "Phone, tablet or security key" : "Phone or tablet", action: action)
     case .usb: return Row(icon: "key.horizontal.fill", title: "Security key", action: action)
-    case .icloud: return Row(icon: "key.fill", title: "Passwords", subtitle: "On this Mac", action: action)
+    // macOS's sheet: Apple Passwords' passkeys and those of the apps turned on in AutoFill & Passwords. The person's
+    // own password manager by name when its app can be one, so someone whose passkeys live there finds the way in.
+    case .icloud:
+      return Row(icon: "key.fill", title: passkeyApp.map { "\($0) or Apple Passwords" } ?? "Passwords", subtitle: "On this Mac",
+                 action: action)
     case .credential:
       let shown = mechanism.displayName.flatMap { $0.isEmpty || $0 == mechanism.name ? nil : $0 }
       let keeper = mechanism.source == "dew" ? "Dew" : mechanism.source == "icloud" ? "Passwords" : nil

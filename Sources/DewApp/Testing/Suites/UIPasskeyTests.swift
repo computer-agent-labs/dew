@@ -61,6 +61,65 @@ extension UISuites {
         }
       }
 
+      // The way to macOS's sheet names the person's password manager when its Mac app keeps passkeys there (the app and
+      // its extension are fakes: nothing is installed).
+      try await ctx.step("the person's password manager is named on the way to macOS's sheet, light and dark") {
+        let system = try ctx.unwrap(app.extensions, "extensions system")
+        let onePassword = try ctx.unwrap(ExtensionDefaults.passwordManagers.first { $0.name == "1Password" }, "1Password")
+        // The engine's first listing hands a default that was never installed back to Dew Keychain.
+        try await ctx.waitUntil("the engine listed its extensions", timeout: 15) { system.model.isInstalledListCurrent }
+        let (savedDefault, savedLocator, savedCheck) = (system.currentPasswordManager, system.appLocator, system.passkeyProviderCheck)
+        system.appLocator = { $0 == onePassword.appBundleIDs[0] ? URL(fileURLWithPath: "/Applications/1Password.app") : nil }
+        system.passkeyProviderCheck = { _ in true }
+        let savedScheme = app.colorScheme
+        defer {
+          system.model.setDefaultPasswordManager(savedDefault)
+          system.appLocator = savedLocator
+          system.passkeyProviderCheck = savedCheck
+          app.colorScheme = savedScheme
+        }
+        let state = PasskeyState(step: .mechanismSelection, rpID: "accounts.example.com",
+                                 mechanisms: [.init(kind: .icloud), .init(kind: .hybrid)])
+        @MainActor func label(_ id: String, in view: NSView?) -> String? {
+          guard let view else { return nil }
+          if view.accessibilityIdentifier() == id { return view.accessibilityLabel() }
+          return view.subviews.lazy.compactMap { label(id, in: $0) }.first
+        }
+        // Each in the default captures' scheme (as `passkey-03-choose`), then dark; Dew Keychain the default first (the
+        // row as it always was), then 1Password.
+        for manager in [ExtensionDefaults.builtIn, onePassword.id] {
+          system.model.setDefaultPasswordManager(manager)
+          let named = manager != ExtensionDefaults.builtIn
+          ctx.expectEqual(system.passkeyAppName, named ? "1Password" : nil, named ? "its app is here and keeps passkeys" : "Dew Keychain")
+          for (scheme, dark) in [(savedScheme, ""), (.dark, "dark-")] {
+            app.colorScheme = scheme
+            _ = app.modals.take()
+            let ways = StandInPasskey()
+            ways.state = state
+            app.modals.present(.passkey(ways), for: tabID)
+            let title = named ? "1Password or Apple Passwords" : "Passwords"
+            try await ctx.waitUntil("the way to macOS's sheet reads \(title)", timeout: 3) {
+              label("modal.passkey.mechanism.0", in: w.contentView) == title
+            }
+            await ctx.sleep(0.2)
+            ctx.capture(w, "passkey-\(dark)03c-choose-\(named ? "named" : "plain")")
+            // The one-way question names it the same way.
+            _ = app.modals.take()
+            let one = StandInPasskey()
+            one.state = PasskeyState(step: .selectPriorityMechanism, rpID: state.rpID, mechanisms: [.init(kind: .icloud)],
+                                     priorityMechanism: 0)
+            app.modals.present(.passkey(one), for: tabID)
+            try await ctx.waitUntil("the one-way question shows", timeout: 3) {
+              E2EViewFrames.frame("modal.passkey.step.selectPriorityMechanism", in: w) != nil
+            }
+            await ctx.sleep(0.3)
+            ctx.capture(w, "passkey-\(dark)03d-with-\(named ? "named" : "plain")")
+          }
+        }
+        _ = app.modals.take()
+        app.modals.present(.passkey(request), for: tabID)
+      }
+
       try await ctx.step("a click beside the card doesn't cancel it") {
         request.state = StandInPasskey.designStates.first { $0.0 == "07-continue-on-phone" }!.1
         request.onChange?()

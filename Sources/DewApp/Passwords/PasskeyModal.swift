@@ -118,13 +118,17 @@ final class PasskeyModal: SizedModal {
       return PasskeyCard(icon: step.icon, title: step.title, text: step.text,
                          buttons: step.approved ? [] : [PasskeyCard.Button("Cancel", .cancel, .cancel)])
     }
-    var base = PasskeyCard.card(for: state, succeeded: succeeded, dew: PasskeyService.recentStatus(for: state.rpID, browser: request.browser))
+    var base = PasskeyCard.card(for: state, succeeded: succeeded, dew: PasskeyService.recentStatus(for: state.rpID, browser: request.browser),
+                                passkeyApp: state.step == .mechanismSelection || state.step == .selectPriorityMechanism ? passkeyApp : nil)
     // The store's own question has no other way: Chromium already sent the request to the store.
     if request is StorePasskeyQuestion { base.buttons.removeAll { $0.action == .startOver } }
     guard let first = firstStep else { return base }
     // The touch is the card's Save / Continue; its other ways and Cancel stay.
     return PasskeyCard(icon: base.icon, title: base.title, text: first.text, buttons: base.buttons.filter { $0.action != first.action })
   }
+  /// The password manager the way to macOS's sheet names (`ExtensionsSystem.passkeyAppName`), looked up once, the first
+  /// time the card lists its ways: the default doesn't change while the card is up.
+  private lazy var passkeyApp: String? = app.extensions?.passkeyAppName
   private var showsTouchID: Bool { firstStep != nil || touchStep.map { !$0.done } ?? false }
   private var error: String? { localError ?? card.error }
 

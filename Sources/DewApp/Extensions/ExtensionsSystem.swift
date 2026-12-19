@@ -123,6 +123,8 @@ final class ExtensionsSystem {
   @ObservationIgnored var iCloudPasswordsReplacing = false
   /// Where a Mac app with this bundle id is (LaunchServices), nil when it isn't on this Mac. Tests: a fake.
   @ObservationIgnored var appLocator: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+  /// Whether the Mac app at this path keeps passkeys for macOS's passkey sheet (`PasskeyProviderApp`). Tests: a fake.
+  @ObservationIgnored var passkeyProviderCheck: (URL) -> Bool = { PasskeyProviderApp.providesPasskeys(at: $0) }
   /// Opens a Mac app (the connect card's Open). Tests: a fake.
   @ObservationIgnored var openApp: (URL) -> Void = { NSWorkspace.shared.openApplication(at: $0, configuration: NSWorkspace.OpenConfiguration()) }
   @ObservationIgnored var appActivationObserver: NSObjectProtocol?

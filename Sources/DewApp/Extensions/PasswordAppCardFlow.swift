@@ -44,6 +44,16 @@ extension ExtensionsSystem {
     known.connectAppBundleIDs.lazy.compactMap { self.appLocator($0) }.first
   }
 
+  /// The default password manager by name when its Mac app is here and keeps passkeys for macOS's passkey sheet: the
+  /// passkey card's way to that sheet names it (`PasskeyCard.card(for:passkeyApp:)`). nil for Dew Keychain, a manager
+  /// with no Mac app here, or one whose app can't hold passkeys there.
+  var passkeyAppName: String? {
+    let current = currentPasswordManager
+    guard let known = ExtensionDefaults.passwordManagers.first(where: { $0.id == current }),
+          let app = desktopApp(for: known), passkeyProviderCheck(app) else { return nil }
+    return known.name
+  }
+
   func passwordAppCardMayShow() {
     guard controller.isInstalledListCurrent else { return }
     let current = currentPasswordManager
