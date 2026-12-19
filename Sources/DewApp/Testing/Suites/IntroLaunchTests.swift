@@ -1035,11 +1035,17 @@ enum IntroLaunch {
       ctx.log(String(format: "the longest wait for a frame: %.0f ms, ending at %.2f s; %d frames late", longest * 1000,
                      done["longestFrameAt"] as? Double ?? -1, done["lateFrames"] as? Int ?? -1))
     }
+    // One Space: the swipe's keys moved to none, but they put back the windows the intro slid aside, which macOS reports
+    // as a Space change, and the intro ended there as for a swipe (the person acting). It didn't play through, so what
+    // needs it to isn't judged; the rest is, and the skip at the end says why.
+    let endedOnOneSpace = swipeIgnored && !playedThrough
+    if endedOnOneSpace { ctx.log("one Space: the swipe brought back the windows the intro slid aside, and that ended the intro") }
+    let cutShort = swipedAway || endedOnOneSpace
     if swipedAway {
       ctx.expect(!playedThrough, "a swipe to another Space ends the intro (not counted as played)")
       ctx.expect((doneAt ?? 99) < (swipeTime ?? 0) + 3, "it ends within 3 s of the swipe", "ended at \(doneAt ?? -1) s")
       ctx.expect(ownWindow?.isOnActiveSpace == true, "back on the first Space after swiping back")
-    } else {
+    } else if !endedOnOneSpace {
       ctx.expect(playedThrough, "the intro plays to its end")
       ctx.expect(frames > 300, "it drew its frames", "\(frames) frames")
     }
@@ -1060,13 +1066,13 @@ enum IntroLaunch {
     // The mark at full brightness whoever has the keyboard: the inactive window's dim stays off while the intro plays
     // (`AppState.showsInactiveDim`; under it the share is 0, as in 2 of 10 launches under a password prompt before).
     ctx.metric("intro.markAtFullBrightness", bright.min() ?? 0, unit: "share")
-    if !swipedAway {
+    if !cutShort {
       ctx.expect((bright.min() ?? 0) > 0.04, "the mark is at full brightness after the ring, whoever has the keyboard", "full-brightness share \(bright.min() ?? 0)")
     }
     ctx.log("the mark's place: white share before the ring \(early.map { String(format: "%.3f", $0) }), after it \(shown.map { String(format: "%.3f", $0) }); \(pictures.count) pictures")
     ctx.expect(!early.isEmpty, "pictures of the first 3.5 s were taken", "\(pictures.count) pictures, card width \(cardWidth)")
     ctx.expect(early.allSatisfy { $0 < 0.01 }, "the mark isn't on the glass before the ring", "white share \(early.max() ?? 0)")
-    if !swipedAway {
+    if !cutShort {
       ctx.expect(!shown.isEmpty && shown.allSatisfy { $0 > 0.12 }, "the mark is there once the ring has passed", "white share \(shown.min() ?? 0)")
     }
     // Pictures: the card through the intro, the whole screen at the same moments, and the card around the ring.
@@ -1122,6 +1128,9 @@ enum IntroLaunch {
       } else {
         ctx.expect(focused, "the copy has the focus once no prompt is left", "in front: pid \(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0), the copy \(pid)")
       }
+    }
+    if endedOnOneSpace {
+      try ctx.skip("this Mac has one Space: the swipe moved to none, but it brought back the windows the intro slid aside, and that ended the intro")
     }
     if swipeIgnored { try ctx.skip("this Mac has one Space (or the move-a-Space shortcut is off): the swipe did nothing") }
   }
