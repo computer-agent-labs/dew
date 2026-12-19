@@ -1182,15 +1182,21 @@ extension UISuites {
 
       // Back coming while the row's end stays: Back takes the room the words had, so the project button goes to its icon
       // as its leading edge (the icon) moves toward them. The icon covers them, never drawn over them.
+      // The widest side page that still gives it its words: narrowed until it does, then widened 2 pt at a time.
       var wordsAt: CGFloat?
-      for _ in 0..<8 {
-        let width = panel.width - 10
-        panel.dragDivider(to: width)
+      var edge = panel.width
+      for _ in 0..<60 {
+        if projectForm() == "words" { wordsAt = edge; edge += 2 } else if wordsAt != nil { break } else { edge -= 4 }
+        panel.dragDivider(to: edge)
+        panel.endDividerDrag()
+        await ctx.sleep(0.3)
+      }
+      if let wordsAt {
+        panel.dragDivider(to: wordsAt)
         panel.endDividerDrag()
         await ctx.sleep(0.4)
-        if projectForm() == "words" { wordsAt = width; break }
       }
-      try ctx.require(wordsAt != nil, "a side page a little narrower gives the project button its words", projectForm())
+      try ctx.require(wordsAt != nil && projectForm() == "words", "a side page just narrow enough gives the project button its words", projectForm())
       let backTo = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
       let backFlips = "Back comes, the project button to its icon"
       let backComes = try await sampled(backFlips) { app.runtime.navigate(mainTab, to: backTo) }
