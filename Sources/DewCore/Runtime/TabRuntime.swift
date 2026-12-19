@@ -255,8 +255,11 @@ public final class TabRuntime {
   /// Tabs whose settings zoom must be reconciled after they become visible. Hidden and discarded Chromium pages can
   /// cache a requested level without applying it to the document that will actually draw.
   private var pendingSiteZoomTabs: Set<UUID> = []
+  /// Pending marks caused by a new document, whose observed zoom must win over the default when the tab is shown.
+  private var pendingSiteZoomDocuments: Set<UUID> = []
   /// Pop-ups and Peeks whose settings zoom must wait for the committed document's URL and host zoom.
   private var pendingSiteZoomBrowsers: Set<BrowserID> = []
+  private var pendingSiteZoomDocumentBrowsers: Set<BrowserID> = []
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
   /// Demand-armed 1-entry spare hidden browser created while Lazy Search is open for a new non-private page and
   /// optionally preloaded with the top high-confidence HTTPS match (Option B). Discarded after dismissal if unused.
@@ -1311,6 +1314,7 @@ public final class TabRuntime {
   /// shows the next page, not before it.
   public func unload(_ tab: BrowserTab, afterCommit: Bool = false) {
     pendingSiteZoomTabs.remove(tab.id)
+    pendingSiteZoomDocuments.remove(tab.id)
     comebacks.unloaded(tab)
     retiringFocus.remove(tab.id)
     retiringFocusWindows[tab.id] = nil
@@ -1700,6 +1704,7 @@ public final class TabRuntime {
     // Blocked (an Agents thread whose sign-ins are gone): not in a browser that's still there either.
     if tab.workspace?.browsingBlocked(forPage: tab.id) == true { unload(tab); return }
     pendingSiteZoomTabs.remove(tab.id)
+    pendingSiteZoomDocuments.remove(tab.id)
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
@@ -1873,6 +1878,7 @@ public final class TabRuntime {
     lastActivatedHandle = nil
     let id = registeredID(of: popup)
     pendingSiteZoomBrowsers.remove(id)
+    pendingSiteZoomDocumentBrowsers.remove(id)
     forgetPeek(id, browser: popup)
     peekPopups[id] = nil
     unparentedPopups.remove(id)
@@ -2957,8 +2963,13 @@ public final class TabRuntime {
           browser.state.navigationPendingSince == nil,
           PagePreference.normalizedHost(browser.state.url?.host()) == PagePreference.normalizedHost(url.host()),
           PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()) else { return }
-    pendingSiteZoomTabs.remove(tab.id)
-    applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), force: true)
+    if pendingSiteZoomDocuments.contains(tab.id) {
+      reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), observedZoom: browser.state.zoomLevel,
+                              allowObservedZoom: true, finishedLoading: true)
+    } else {
+      pendingSiteZoomTabs.remove(tab.id)
+      applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), force: true)
+    }
   }
 
   /// A default-row edit may update a page that the person zoomed by hand. A recorded settings level proves Dew owns
@@ -2982,13 +2993,26 @@ public final class TabRuntime {
     let level = (own ?? defaultFactor) > 0 ? Foundation.log(own ?? defaultFactor) / Foundation.log(1.2) : 0
     let recorded = isPrivate ? nil : siteZoomsFromSettings.level(for: url.host(), profile: browser.profile)
     let shouldApply = own != nil
+      || (browser.pageEngine == .webkit && allowObservedZoom)
       || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
       || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
     if shouldApply {
-      if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
+      if let tabID {
+        pendingSiteZoomTabs.remove(tabID)
+        pendingSiteZoomDocuments.remove(tabID)
+      } else {
+        pendingSiteZoomBrowsers.remove(browserID)
+        pendingSiteZoomDocumentBrowsers.remove(browserID)
+      }
       applySiteZoom(to: browser, url: url, isPrivate: isPrivate, force: true)
     } else if finishedLoading || (recorded == nil && abs(level) <= 0.0001) {
-      if let tabID { pendingSiteZoomTabs.remove(tabID) } else { pendingSiteZoomBrowsers.remove(browserID) }
+      if let tabID {
+        pendingSiteZoomTabs.remove(tabID)
+        pendingSiteZoomDocuments.remove(tabID)
+      } else {
+        pendingSiteZoomBrowsers.remove(browserID)
+        pendingSiteZoomDocumentBrowsers.remove(browserID)
+      }
     }
   }
 
@@ -3016,14 +3040,18 @@ public final class TabRuntime {
     for id in pendingSiteZoomTabs {
       guard let other = browsers[id], let otherTab = findTab(id),
             PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host() ?? otherTab.url?.host()) == host,
-            other.profile == browser.profile else { continue }
+            other.profile == browser.profile,
+            id == tab.id || (browser.pageEngine == .chromium && other.pageEngine == .chromium) else { continue }
       pendingSiteZoomTabs.remove(id)
+      pendingSiteZoomDocuments.remove(id)
     }
     for id in pendingSiteZoomBrowsers {
       guard let other = popupHandles[id],
             PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host()) == host,
-            other.profile == browser.profile else { continue }
+            other.profile == browser.profile,
+            browser.pageEngine == .chromium, other.pageEngine == .chromium else { continue }
       pendingSiteZoomBrowsers.remove(id)
+      pendingSiteZoomDocumentBrowsers.remove(id)
     }
     siteZoomsFromSettings.drop(host: host, profile: browser.profile)
   }
@@ -3043,9 +3071,11 @@ public final class TabRuntime {
       let mayApply = target != nil || canApplyDefaultZoom(to: browser, url: tab.url, isPrivate: privatePage)
       if visibleTabIDs.contains(id), !tab.liveState.isDiscarded, mayApply {
         pendingSiteZoomTabs.remove(id)
+        pendingSiteZoomDocuments.remove(id)
         applySiteZoom(to: browser, url: tab.url, isPrivate: privatePage, force: true)
       } else if mayApply {
         pendingSiteZoomTabs.insert(id)
+        pendingSiteZoomDocuments.remove(id)
       }
       applyUserAgent(to: browser, url: tab.url, isPrivate: privatePage)
     }
@@ -4598,6 +4628,7 @@ public final class TabRuntime {
     pendingSubpages[ObjectIdentifier(browser as AnyObject)] = nil
     let registered = registeredID(of: browser)
     pendingSiteZoomBrowsers.remove(registered)
+    pendingSiteZoomDocumentBrowsers.remove(registered)
     signInTrails[registered] = nil
     signInCloses.removeValue(forKey: registered)?.cancel()
     launcherPages.remove(registered)
@@ -5704,6 +5735,7 @@ public final class TabRuntime {
              committedURL.scheme?.lowercased() != "chrome-error",
              !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
             runtime.pendingSiteZoomBrowsers.insert(id)
+            runtime.pendingSiteZoomDocumentBrowsers.insert(id)
           }
           runtime.onPopupDocumentLoadStarted?(browser)
         }
@@ -5729,6 +5761,7 @@ public final class TabRuntime {
       if let committedURL, committedURL.scheme?.lowercased() != "chrome-error",
          !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
         runtime.pendingSiteZoomTabs.insert(tab.id)
+        runtime.pendingSiteZoomDocuments.insert(tab.id)
       }
       // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`; a
       // Chromium page: `finishEngineSwitchWhenDrawn`).

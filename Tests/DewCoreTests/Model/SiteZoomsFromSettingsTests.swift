@@ -185,16 +185,16 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
   }
 
   func testARecordedMismatchDoesNotForceSettingsZoomOnAHiddenPageLater() throws {
-    let row = PagePreference(host: "mismatch.example")
-    row.zoomFactor = 1.2
-    library.addPagePreference(row)
+    library.defaultPagePreference.zoomFactor = 1.2
+    engine.holdsLoads = true
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://mismatch.example/first")!, switchToTab: true))
     runtime.ensureBrowser(for: tab)
     let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
-    engine.holdsLoads = true
-    page.load(URL(string: "https://mismatch.example/second")!)
+    page.simulateLateLoadingEndNotification()
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001, "a new page gets the default without a zoom event")
+
+    page.load(URL(string: "https://manual.example/second")!)
     page.setZoomLevel(level150)
-    engine.holdsLoads = false
     page.simulateLateLoadingEndNotification()
 
     runtime.setVisibleTabs([])
