@@ -731,18 +731,42 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     s.zoomLevel = level
     set(s, .zoom)
   }
+  /// The page's sound off or on, as a Chromium page's mute: WebKit's private page mute silences the whole page (its
+  /// frames, Web Audio, and media it adds later) and holds across its documents; it leaves the capture devices' mute as
+  /// it is. Without it, the media elements in the page's document now, by script.
   func setAudioMuted(_ muted: Bool) {
-    webView.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(e => { e.muted = \(muted) })", in: nil,
-                               in: WebKitPageScripts.world) { _ in }
+    if !applyPageMuted(muted) {
+      webView.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(e => { e.muted = \(muted) })", in: nil,
+                                 in: WebKitPageScripts.world) { _ in }
+    }
     var s = state
     s.isMuted = muted
     set(s, .audio)
     // Its stand-in follows, so an extension's `mutedInfo` agrees (one extension, Chromium's).
     if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageMuted(self, muted) }
   }
+  private static let mutedStateSelector = NSSelectorFromString("_mediaMutedState")
+  private static let setPageMutedSelector = NSSelectorFromString("_setPageMuted:")
+  /// `_WKMediaMutedState`'s audio bit.
+  private static let audioMutedBit: UInt = 1 << 0
+
+  /// WebKit's page mute set to `muted` for its audio, its other bits (capture devices) kept. False when this WebKit has
+  /// none.
+  @discardableResult
+  private func applyPageMuted(_ muted: Bool) -> Bool {
+    guard webView.responds(to: Self.mutedStateSelector), webView.responds(to: Self.setPageMutedSelector),
+          let get = webView.method(for: Self.mutedStateSelector), let set = webView.method(for: Self.setPageMutedSelector) else { return false }
+    typealias Get = @convention(c) (AnyObject, Selector) -> UInt
+    typealias Set = @convention(c) (AnyObject, Selector, UInt) -> Void
+    let now = unsafeBitCast(get, to: Get.self)(webView, Self.mutedStateSelector)
+    let next = muted ? now | Self.audioMutedBit : now & ~Self.audioMutedBit
+    if next != now { unsafeBitCast(set, to: Set.self)(webView, Self.setPageMutedSelector, next) }
+    return true
+  }
+
   func mediaControl(_ action: MediaControlAction) {
-    // The session's own element, in its own document (a frame's too).
-    if action == .play || action == .pause, let document = sessions.current?.document, let frame = sessionFrames[document] {
+    // The session's own document (a frame's too): the page's handler for it, else its element's play / pause.
+    if let document = sessions.current?.document, let frame = sessionFrames[document] {
       webView.evaluateJavaScript(WebKitPageScripts.mediaControl(action.rawValue, document: document), in: frame,
                                  in: WebKitPageScripts.world) { _ in }
       return
@@ -751,7 +775,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     switch action {
     case .play: call = "play()"
     case .pause: call = "pause()"
-    case .next, .previous: return  // the page's media session handlers are the page's own
+    case .next, .previous: return  // only a session's page handles them
     }
     webView.evaluateJavaScript("(() => { const e = document.querySelector('video,audio'); e && e.\(call); })()", in: nil,
                                in: WebKitPageScripts.world) { _ in }
@@ -1800,6 +1824,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     leavingForReload = false
     // A new document starts unmuted (as a Chromium page's filter script does); the app sends the mute again.
     notificationsMuted = false
+    // The page's sound mute holds across documents, a process swap included (said again in case one lost it).
+    if state.isMuted { applyPageMuted(true) }
     notificationQuestions.removeAll { $0.isAnswered }
     set(s, [.url, .loading, .content, .media, .crash, .mediaSession, .focus])
     delegate?.browserDidStartMainDocument(self)

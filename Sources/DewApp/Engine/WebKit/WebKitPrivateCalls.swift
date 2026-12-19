@@ -9,5 +9,7 @@ enum WebKitPrivateCalls {
     "_printOperationWithPrintInfo:forFrame:",
     // Find: every match highlighted, counted and placed (`_WKFindDelegate`); public `find` says only whether one is there.
     "_findString:options:maxCount:", "_setFindDelegate:", "_hideFindUI",
+    // Mute: the whole page, media it adds later and its frames included.
+    "_mediaMutedState", "_setPageMuted:",
   ]
 }

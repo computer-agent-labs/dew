@@ -38,8 +38,74 @@ enum WebKitPageScripts {
   static let focusHandler = "dewFocus"
 
   static var userScripts: [WKUserScript] {
-    [WKUserScript(source: watcher, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world),
+    [WKUserScript(source: sessionKeeper, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
+     WKUserScript(source: watcher, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world),
      WKUserScript(source: WebKitFocusScript.source(handler: focusHandler), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)]
+  }
+
+  /// The events between `sessionKeeper` (the page's world) and the watcher (Dew's): DOM events reach every world, and
+  /// their names carry this launch's token, so a page doesn't hear or send them by chance. Not a secret from the page:
+  /// `sessionKeeper` runs in its world and calls built-ins (`Reflect.apply`, `Map`'s methods) a page can replace, which
+  /// would show it the token; all it could then do is tell Dew its own media handlers wrong, which it can do anyway.
+  static let sessionToken = "dew" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
+
+  /// The page's media session action handlers, kept as the page sets and removes them, in the page's own world (where
+  /// they live; Dew's world sees another `navigator.mediaSession`), as a Chromium page's observer keeps them: wrapped on
+  /// `MediaSession.prototype.setActionHandler` and on `navigator.mediaSession` itself, before the page's scripts run.
+  /// Which of play, pause, next and previous the page handles goes to the watcher (`<token>-h-<action>-<1|0>`); the
+  /// watcher's `<token>-do-<action>` calls the page's handler, as the browser calls it. It uses the page's own
+  /// `dispatchEvent` and `addEventListener` as they were before the page's scripts ran.
+  static var sessionKeeper: String {
+    """
+    (() => {
+      const T = '\(sessionToken)';
+      const E = Event, dispatch = EventTarget.prototype.dispatchEvent, listen = EventTarget.prototype.addEventListener;
+      const doc = document;
+      const ACTIONS = ['play', 'pause', 'nexttrack', 'previoustrack'];
+      const handlers = new Map(), told = {};
+      const say = name => { try { Reflect.apply(dispatch, doc, [new E(T + name)]); } catch (e) {} };
+      const tell = () => {
+        for (const a of ACTIONS) { const has = handlers.has(a) ? 1 : 0; if (told[a] !== has) { told[a] = has; say('-h-' + a + '-' + has); } }
+      };
+      let setProxy = null, sessionObject = null, sessionSet = null;
+      const wrap = () => {
+        try {
+          const MS = window.MediaSession && MediaSession.prototype;
+          if (!MS || typeof MS.setActionHandler !== 'function') return;
+          if (MS.setActionHandler !== setProxy) {
+            setProxy = new Proxy(MS.setActionHandler, {
+              apply(target, self, args) {
+                const r = Reflect.apply(target, self, args);  // throws for an action it doesn't know: nothing kept then
+                try {
+                  if (typeof args[1] === 'function') handlers.set(String(args[0]), args[1]); else handlers.delete(String(args[0]));
+                  tell();
+                } catch (e) {}
+                return r;
+              }
+            });
+            Object.defineProperty(MS, 'setActionHandler', { configurable: true, writable: true, value: setProxy });
+          }
+          const ms = navigator.mediaSession;
+          if (ms && (ms !== sessionObject || sessionSet !== setProxy)) {
+            Object.defineProperty(ms, 'setActionHandler', { configurable: true, writable: true, value: setProxy });
+            sessionObject = ms;
+            sessionSet = setProxy;
+          }
+        } catch (e) {}
+      };
+      wrap();
+      queueMicrotask(wrap);
+      setTimeout(wrap, 0);
+      for (const a of ACTIONS) {
+        Reflect.apply(listen, doc, [T + '-do-' + a, () => {
+          const h = handlers.get(a);
+          if (h) { try { h({ action: a }); } catch (e) {} }
+        }, true]);
+      }
+      // The watcher asks once it's listening (the two worlds' scripts start in either order).
+      Reflect.apply(listen, doc, [T + '-ask', () => { for (const a of ACTIONS) delete told[a]; tell(); }, true]);
+    })();
+    """
   }
 
   /// Resolves after two animation frames (the page drew once), or after 1.5 s of the page showing with none. A hidden
@@ -230,9 +296,10 @@ enum WebKitPageScripts {
       // sound the person could hear from an element (not one under 5 s: a chat's ding), follows that element while it's
       // paused, and ends when it has ended, been emptied or left the page, unless the player is already loading what's
       // next (a source, or the page still says it has media). Title and artist are what the page told
-      // `navigator.mediaSession`. Unlike Chromium's: no Web Audio session and no next / previous (the page's own
-      // AudioContext and action handlers aren't seen from this world), and elements in shadow roots or out of the
-      // document are seen only when their events reach the document.
+      // `navigator.mediaSession`; next and previous when the page took a handler for them, and the page's play / pause
+      // handlers before the element's own (the page's world keeps them: `sessionKeeper`). Unlike Chromium's: no Web
+      // Audio session (the page's own AudioContext isn't seen from this world), and elements in shadow roots or out of
+      // the document are seen only when their events reach the document.
       const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
       const known = new Set();
       let current = null, lastPlayer = null, lastSession = 'null';
@@ -247,7 +314,8 @@ enum WebKitPageScripts {
         try { const m = navigator.mediaSession && navigator.mediaSession.metadata; if (m) { title = clip(m.title); artist = clip(m.artist); } } catch (e) {}
         const video = current.tagName === 'VIDEO' && current.isConnected && current.readyState > 0 && !current.disablePictureInPicture &&
           document.pictureInPictureEnabled;
-        return { p: !current.paused && !current.ended ? 1 : 0, t: title, a: artist, c: video ? 1 : 0 };
+        return { p: !current.paused && !current.ended ? 1 : 0, t: title, a: artist, c: video ? 1 : 0,
+                 n: pageHas.nexttrack ? 1 : 0, v: pageHas.previoustrack ? 1 : 0 };
       };
       const tellSession = force => {
         const now = JSON.stringify(session());
@@ -255,10 +323,19 @@ enum WebKitPageScripts {
         lastSession = now;
         post('\(sessionHandler)', { d: docId, s: JSON.parse(now) });
       };
-      // The card's play / pause, for this document's session only.
+      // The card's buttons, for this document's session only: the page's own handler when it took one (called in its
+      // world), else the element's play / pause. Next and previous exist only as the page's handlers.
+      const T = '\(sessionToken)', pageHas = {};
+      const pageDoes = a => document.dispatchEvent(new Event(T + '-do-' + a));
+      for (const a of ['play', 'pause', 'nexttrack', 'previoustrack']) {
+        for (const has of [0, 1]) document.addEventListener(T + '-h-' + a + '-' + has, () => { pageHas[a] = has === 1; schedule(); }, true);
+      }
       Object.defineProperty(window, '__dewMediaControl', { configurable: true, value: (action, d) => {
         const el = current || lastPlayer;
-        if (d !== docId || !el) return;
+        if (d !== docId) return;
+        const name = action === 'next' ? 'nexttrack' : action === 'previous' ? 'previoustrack' : action;
+        if (pageHas[name]) { pageDoes(name); schedule(); return; }
+        if (!el) return;
         if (action === 'play') { const r = el.play(); if (r && r.catch) r.catch(() => {}); } else if (action === 'pause') el.pause();
       } });
       let last = '', pending = false, lookAgain = 0;
@@ -299,6 +376,7 @@ enum WebKitPageScripts {
       // said again.
       window.addEventListener('pagehide', () => { if (lastSession !== 'null') post('\(sessionHandler)', { d: docId, s: null }); }, true);
       window.addEventListener('pageshow', e => { if (e.persisted) tellSession(true); }, true);
+      document.dispatchEvent(new Event(T + '-ask'));
     })();
     """
   }

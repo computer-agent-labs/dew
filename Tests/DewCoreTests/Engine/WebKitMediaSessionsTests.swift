@@ -27,7 +27,11 @@ final class WebKitMediaSessionsTests: XCTestCase {
     XCTAssertEqual(sessions.current?.session.hasVideo, false)
     sessions.apply(report("main", playing: true, video: true), isMainFrame: true)
     XCTAssertEqual(sessions.current?.session.hasVideo, true)
-    XCTAssertEqual(sessions.current?.session.canGoNext, false, "the page's handlers aren't seen: no next or previous")
+    XCTAssertEqual(sessions.current?.session.canGoNext, false, "no handler: no next or previous")
+    XCTAssertTrue(sessions.apply(#"{"d":"main","s":{"p":1,"t":"","a":"","c":1,"n":1,"v":0}}"#, isMainFrame: true),
+                  "the page took a next handler")
+    XCTAssertEqual(sessions.current?.session.canGoNext, true)
+    XCTAssertEqual(sessions.current?.session.canGoPrevious, false)
   }
 
   func testADocumentsNullEndsItsSessionAndANewMainDocumentEndsThemAll() {

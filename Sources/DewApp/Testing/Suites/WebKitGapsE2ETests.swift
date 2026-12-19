@@ -184,6 +184,103 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         if let screen = w.screen { ctx.captureScreen(screen, "webkit-find-third-screen") }
         ctx.expectEqual(label, "3 of 12 matches", "the count and the place")
       }
+
+      // Mute is the whole page's, as on a Chromium page: sound it starts after the mute (a new element, a frame's) stays
+      // silent, and so does the next document's; unmuted, it's heard again. Heard = as Safari's tab speaker shows it.
+      s.test("mute: a muted WebKit page stays silent for sound it starts later, in its frames, and on its next document",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/media/session.html")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+        // Playing audio, and the page's audio not muted: WebKit's "playing audio" stays on under the page's own mute (the
+        // tab's speaker shows crossed out then). Script's mute (the fallback) mutes the elements, which ends "playing audio".
+        @MainActor func pageMuted() -> Bool { ((page.webView.value(forKey: "_mediaMutedState") as? UInt) ?? 0) & 1 != 0 }
+        @MainActor func heard() -> Bool { ((page.webView.value(forKey: "_isPlayingAudio") as? Bool) ?? false) && !pageMuted() }
+        @MainActor func silentWhilePlaying(_ what: String, _ playing: String) async throws {
+          try await ctx.waitUntil("\(what): it plays", timeout: 10) { (try? await Self.pageWorld(b, playing)) as? Bool == true }
+          let heardAtAll = await ctx.poll(timeout: 2) { heard() }
+          ctx.expect(!heardAtAll, "\(what): muted, it isn't heard")
+        }
+        _ = try await Self.pageWorld(b, "document.getElementById('play').click(), true")
+        try await ctx.waitUntil("unmuted, the page's tone is heard", timeout: 10) { heard() }
+        _ = try await Self.pageWorld(b, "document.getElementById('pause').click(), true")
+        try await ctx.waitUntil("paused, nothing is heard", timeout: 5) { !heard() }
+
+        b.setAudioMuted(true)
+        ctx.expect(tab.liveState.isMuted, "the page says it's muted")
+        _ = try await Self.pageWorld(b, """
+          (() => { const f = document.createElement('iframe'); f.id = 'late-frame';
+            f.srcdoc = '<audio loop src="/media/tone-long.webm"></audio>'; document.body.appendChild(f); return true; })()
+          """)
+        try await ctx.waitUntil("the frame loaded", timeout: 10) {
+          (try? await Self.pageWorld(b, "!!document.getElementById('late-frame').contentDocument.querySelector('audio')")) as? Bool == true
+        }
+        _ = try await Self.pageWorld(b, """
+          (() => { const a = new Audio('/media/tone-long.webm'); a.loop = true; a.volume = 0.1; window.__late = a; a.play().catch(() => {});
+            const x = document.getElementById('late-frame').contentDocument.querySelector('audio'); x.volume = 0.1; x.play().catch(() => {});
+            return true; })()
+          """)
+        try await silentWhilePlaying("a new element and a frame's",
+                                     "!!window.__late && !window.__late.paused && !document.getElementById('late-frame').contentDocument.querySelector('audio').paused")
+        _ = ctx.capture(w, "webkit-muted-page")
+        b.setAudioMuted(false)
+        try await ctx.waitUntil("unmuted, they're heard", timeout: 5) { heard() }
+
+        b.setAudioMuted(true)
+        b.load(try ctx.fixture("/media/session.html", ["n": "2"]))
+        try await ctx.waitUntil("the next document loaded", timeout: 15) {
+          let there = (try? await Self.pageWorld(b, "location.search.includes('n=2') && !!document.getElementById('play')")) as? Bool == true
+          return there && !b.state.isLoading
+        }
+        _ = try await Self.pageWorld(b, "document.getElementById('play').click(), true")
+        try await silentWhilePlaying("the next document", "!document.getElementById('a').paused")
+        ctx.expect(tab.liveState.isMuted, "still muted")
+        b.setAudioMuted(false)
+        try await ctx.waitUntil("unmuted, it's heard", timeout: 5) { heard() }
+      }
+
+      // The player card's next and previous on a WebKit page call the page's own media session handlers, and its play
+      // and pause call the page's own when it took them, as on a Chromium page (a picture of the card with them).
+      s.test("media session: the player card's next, previous, play and pause call a WebKit page's own handlers", timeout: 90,
+             requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let tree = try await ctx.workspace(d, "WebKit session", tree: [("player", []), ("other", [])],
+                                           urls: [try ctx.fixture("/media/session.html", ["own": "1"]), try ctx.fixture("/tab", ["n": "other"])])
+        try await ctx.clickRow(d, w, tree["player"])
+        let b = try await ctx.readyBrowser(d, w, tree["player"], fixtureReady: false, timeout: 30)
+        try ctx.require(b.pageEngine == .webkit, "listed: WebKit")
+        let tab = try ctx.unwrap(UUID(uuidString: tree["player"]).flatMap { app.library.tab(withID: $0) }, "the player's tab")
+        @MainActor func calls() async -> [String: Int] {
+          ((try? await Self.pageWorld(b, "window.__result.calls")) as? [String: Any])?.compactMapValues { $0 as? Int } ?? [:]
+        }
+        _ = try await Self.pageWorld(b, "document.getElementById('play').click(), true")
+        try await ctx.waitUntil("the page plays, with a media session", timeout: 10) { tab.liveState.mediaSession?.isPlaying == true }
+        try await ctx.waitUntil("the page's next and previous reach the session", timeout: 5) {
+          tab.liveState.mediaSession?.canGoNext == true && tab.liveState.mediaSession?.canGoPrevious == true
+        }
+        await d.e2eSelectTab(id: tree["other"])
+        try await ctx.waitUntil("the card shows for the WebKit page", timeout: 6) { app.nowPlaying.card?.id == tab.id }
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "webkit-player-card-next")
+
+        b.mediaControl(.next)
+        try await ctx.waitUntil("next: the page's handler", timeout: 5) { await calls()["next"] == 1 }
+        ctx.expectEqual(try await Self.pageWorld(b, "window.__result.track") as? Int, 2, "the page went to its next track")
+        try await ctx.waitUntil("the card's title follows", timeout: 5) { tab.liveState.mediaSession?.title.hasPrefix("Track 2") == true }
+        b.mediaControl(.previous)
+        try await ctx.waitUntil("previous: the page's handler", timeout: 5) { await calls()["previous"] == 1 }
+        ctx.expectEqual(try await Self.pageWorld(b, "window.__result.track") as? Int, 1, "back to its first track")
+        app.nowPlaying.togglePlay()
+        try await ctx.waitUntil("pause: the page's own handler, which pauses", timeout: 5) {
+          await calls()["pause"] == 1 && tab.liveState.mediaSession?.isPlaying == false
+        }
+        app.nowPlaying.togglePlay()
+        try await ctx.waitUntil("play: the page's own handler, which plays", timeout: 5) {
+          await calls()["play"] == 1 && tab.liveState.mediaSession?.isPlaying == true
+        }
+        _ = try await Self.pageWorld(b, "document.getElementById('end').click(), true")
+        try await ctx.waitUntil("its handlers gone with its media, the session ends", timeout: 8) { tab.liveState.mediaSession == nil }
+      }
     }]
   }
 

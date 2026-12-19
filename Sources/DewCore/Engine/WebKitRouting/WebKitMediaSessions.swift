@@ -4,16 +4,19 @@ import Foundation
 /// watcher (`WebKitPageScripts`, `dewSession`) says, chosen the way a Chromium page's are (`DewBrowser
 /// -recomputeMediaSession`). The page's session is the one playing (the latest to start when several do), else the one
 /// that played last. Only a session of the main frame's document can offer Picture in Picture (where the toggle looks).
-/// The page's own action handlers can't be seen from Dew's content world, so next and previous are never offered.
+/// Next and previous are offered when the document's page took a handler for them (the page's world keeps them:
+/// `WebKitPageScripts.sessionKeeper`).
 public struct WebKitMediaSessions: Equatable, Sendable {
   /// One document's report: `{"d": its id, "s": null | {"p": playing 1/0, "t": title, "a": artist, "c": a video that
-  /// may go to Picture in Picture 1/0}}`.
+  /// may go to Picture in Picture 1/0, "n" / "v": the page handles next / previous 1/0}}`.
   struct Report: Decodable {
     struct Session: Decodable {
       var p: Int
       var t: String?
       var a: String?
       var c: Int?
+      var n: Int?
+      var v: Int?
     }
     var d: String
     var s: Session?
@@ -53,7 +56,7 @@ public struct WebKitMediaSessions: Equatable, Sendable {
           !report.d.isEmpty else { return false }
     guard let s = report.s else { return entries.removeValue(forKey: report.d) != nil }
     let session = PageMediaSession(isPlaying: s.p == 1, title: String((s.t ?? "").prefix(200)), artist: String((s.a ?? "").prefix(200)),
-                                   hasVideo: isMainFrame && s.c == 1)
+                                   canGoNext: s.n == 1, canGoPrevious: s.v == 1, hasVideo: isMainFrame && s.c == 1)
     var entry = entries[report.d] ?? Entry(session: session, started: 0)
     if session.isPlaying, !(entries[report.d]?.session.isPlaying ?? false) {
       starts += 1

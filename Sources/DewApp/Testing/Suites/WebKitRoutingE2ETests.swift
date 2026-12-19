@@ -1807,7 +1807,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let session = try ctx.unwrap(tab.liveState.mediaSession, "the session")
         ctx.expect(session.title.hasPrefix("Track 1") && session.artist == "The Fixtures", "title and artist from navigator.mediaSession",
                    "\(session.title) / \(session.artist)")
-        ctx.expect(session.hasVideo && !session.canGoNext && !session.canGoPrevious, "a video, no next or previous")
+        ctx.expect(session.hasVideo && session.canGoNext && session.canGoPrevious, "a video, and the page's next and previous")
         await d.e2eSelectTab(id: tree["other"])
         try await ctx.waitUntil("the card shows for the WebKit page", timeout: 6) { app.nowPlaying.card?.id == tab.id }
         await ctx.sleep(0.5)
