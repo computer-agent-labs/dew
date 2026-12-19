@@ -145,6 +145,12 @@ public struct EngineSwitchLock: Sendable, Equatable {
 
   public init() {}
 
+#if DEW_E2E
+  /// A running E2E suite opens sign-in and payment fixtures straight in the engine the list gives them (`webkit-fields`:
+  /// a login page in WebKit, as one reached from a WebKit page is), not in the new page's Chromium.
+  nonisolated(unsafe) public static var e2eNoSignInPages = false
+#endif
+
   /// Hosts of payment pages that carry no payment word in their path.
   static let checkoutHosts: Set<String> = [
     "checkout.stripe.com", "pay.stripe.com", "buy.stripe.com", "www.paypal.com", "paypal.com", "pay.google.com",
@@ -157,6 +163,9 @@ public struct EngineSwitchLock: Sendable, Equatable {
   /// only where no playback rule matches (`isPlayback`: the list's matcher).
   public static func isLockPage(_ url: URL, accountHosts: Set<String> = DRMRouteList.accountHosts,
                                 isPlayback: (URL) -> Bool = { DRMRouteMatcher.shipped.match($0) != nil }) -> Bool {
+#if DEW_E2E
+    if e2eNoSignInPages { return false }
+#endif
     if IdentityProviders.isSignInRequest(url) || LeftoverPages.isSignInPage(url) || LeftoverPages.isSignInStep(url) { return true }
     if LeftoverPages.carriesSignInAnswer(url) { return true }
     guard let host = SiteMatching.host(of: url) else { return false }

@@ -38,7 +38,8 @@ final class WebKitBrowserEngine: BrowserEngine {
   private struct WeakStore { weak var store: WKWebsiteDataStore? }
   /// Each persistent store's profile (a service worker's notification names its store).
   private var storeProfiles: [UUID: ProfileKind] = [:]
-  private var nextID = 0
+  /// Pages made so far (each one's id comes from it).
+  private(set) var nextID = 0
   /// `applicationNameForUserAgent` of every page; nil: the stock user agent. Set when a page is made, so its
   /// redirects and popups keep it. Its WebKit token is WebKit's frozen one until the first page's own user agent was
   /// read (`observeWebKitToken`): a WebKit that sends another token gets it on its later pages.
@@ -234,6 +235,7 @@ final class WebKitBrowserEngine: BrowserEngine {
       if !host.hasSynced { waitsForExtensions = { await host.firstSync(cap: Self.firstSyncCap) } }
     }
     page.applyColorScheme(colorScheme)
+    page.setPageScripts(pageScripts)
     if let url = config.initialURL {
       if let waitsForExtensions {
         Task { @MainActor [weak page] in
@@ -463,9 +465,20 @@ final class WebKitBrowserEngine: BrowserEngine {
     siteDecisions.endVisits(showing: livePages.map { ($0.profile, $0.promptSite) })
   }
 
+  /// The page scripts that run on WebKit pages (`UserScript.onWebKitPages`: the login and address / card scripts), as
+  /// `WebKitFieldScripts` builds them. Every page gets them when it's made; a change reaches every page's next documents.
+  private(set) var pageScripts: [WKUserScript] = []
+  private var pageScriptSources: [WebKitFieldScripts.Script] = []
+
   func setUserScripts(_ scripts: [UserScript]) {
-    // Dew's page scripts are written for Chromium's main world (`window.dew`); a WebKit page runs only its own
-    // (`WebKitPageScripts`).
+    let sources = WebKitFieldScripts.scripts(for: scripts)
+    guard sources != pageScriptSources else { return }
+    pageScriptSources = sources
+    pageScripts = sources.map { script in
+      WKUserScript(source: script.source, injectionTime: script.injectionTime == .documentStart ? .atDocumentStart : .atDocumentEnd,
+                   forMainFrameOnly: script.mainFrameOnly, in: WebKitPageScripts.world)
+    }
+    for page in livePages { page.setPageScripts(pageScripts) }
   }
 
   // MARK: Data

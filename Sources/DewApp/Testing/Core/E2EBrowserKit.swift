@@ -379,7 +379,7 @@ extension E2EContext {
   /// Evaluates an expression in the main frame and returns its JSON value.
   /// Evaluates in the main frame with a timeout (a page that closed itself or hung must not hang the test).
   func js(_ handle: any BrowserHandle, _ expression: String, userGesture: Bool = false, timeout: TimeInterval = 10) async throws -> JSONValue {
-    let script = "(function(){ return (\(expression)); })()"
+    let script = "(function(){ return (\(await withDewWorldChecks(handle, expression))); })()"
     let box = Box()
     let outcome = await withTimeout(timeout) {
       do { box.raw = userGesture ? try await handle.evaluateJavaScript(script, userGesture: true) : try await handle.evaluateJavaScript(script) }
@@ -388,6 +388,21 @@ extension E2EContext {
     if case .timedOut = outcome { throw E2EFailure(description: "JS evaluation timed out after \(Int(timeout)) s: \(expression.prefix(80))") }
     if let e = box.error { throw e }
     return JSONValue.parse(box.raw)
+  }
+
+  /// On a WebKit page Dew's login and address scripts run in Dew's own world (`WebKitFieldScripts`), not the page's: a
+  /// spec's check that they're there (`!!window.__dewFields`, `typeof window.__dewPasswords`) is read in that world and
+  /// put into the page's expression as its value.
+  private func withDewWorldChecks(_ handle: any BrowserHandle, _ expression: String) async -> String {
+    guard expression.contains("window.__dew"), let dew = handle as? WebKitBrowserHandle else { return expression }
+    var out = expression
+    for name in ["__dewFields", "__dewPasswords", "__dewAutofill"] where out.contains("window.\(name)") {
+      let raw = (try? await dew.evaluateInDewWorld("typeof window.\(name)")) ?? nil
+      let type = raw.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) } ?? "undefined"
+      out = out.replacingOccurrences(of: "!!window.\(name)", with: type == "undefined" ? "false" : "true")
+      out = out.replacingOccurrences(of: "typeof window.\(name)", with: "'\(type)'")
+    }
+    return out
   }
 
   /// Polls `expression` until it is truthy; returns the last value.

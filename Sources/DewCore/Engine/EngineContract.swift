@@ -1777,10 +1777,14 @@ public struct UserScript: Sendable, Hashable {
   /// Also runs in a blank, srcdoc or blob frame (a fresh iframe), matched by the origin it inherits from the page that
   /// made it; else only in http(s) frames. A frame with an opaque origin (data:, sandboxed) gets nothing.
   public var matchAboutBlank: Bool
+  /// Also runs on WebKit pages, in Dew's own content world (`WebKitFieldScripts`), where the page's scripts can't see or
+  /// bend it and `window.dew.postMessage` reaches the app. Off by default: a script opts in on purpose, as most of Dew's
+  /// are written for Chromium's main world.
+  public var onWebKitPages: Bool
   public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = [],
-              prelude: Prelude? = nil, matchAboutBlank: Bool = false) {
+              prelude: Prelude? = nil, matchAboutBlank: Bool = false, onWebKitPages: Bool = false) {
     self.name = name; self.source = source; self.injectionTime = injectionTime; self.allFrames = allFrames; self.matches = matches
-    self.prelude = prelude; self.matchAboutBlank = matchAboutBlank
+    self.prelude = prelude; self.matchAboutBlank = matchAboutBlank; self.onWebKitPages = onWebKitPages
   }
 
   /// The prelude, then the script: what a frame runs for this script when no other script brought the prelude.

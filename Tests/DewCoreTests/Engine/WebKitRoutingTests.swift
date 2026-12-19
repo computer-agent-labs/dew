@@ -95,6 +95,19 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertFalse(retry.started())
   }
 
+  /// Dew's page scripts reach the WebKit engine whether it's made before or after they're set (it takes the ones it runs).
+  func testPageScriptsReachWebKitWhetherItIsMadeBeforeOrAfter() {
+    let first = [PasswordsPageScript.userScript], second = [PasswordsPageScript.userScript, AutofillPageScript.userScript]
+    routing.setUserScripts(first)
+    XCTAssertEqual(chromium.userScripts, first)
+    XCTAssertEqual(webKitMade, 0, "setting them makes no WebKit")
+    _ = routing.webKitEngine()
+    XCTAssertEqual(webKit.userScripts, first)
+    routing.setUserScripts(second)
+    XCTAssertEqual(webKit.userScripts, second)
+    XCTAssertEqual(chromium.userScripts, second)
+  }
+
   func testOffMakesNoWebKit() async throws {
     runtime.preferences.playProtectedVideoWithWebKit = false
     let tab = await openTab("https://www.netflix.com/watch/1")

@@ -83,16 +83,27 @@ final class AutofillSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("a key the page posts picks nothing; the person's ↓ ⏎ → the whole form is filled") {
-          _ = try await ctx.js(browser, """
+          let forged = """
             (window.dew.postMessage('dew.autofill', JSON.stringify({ type: 'key', token: 'forged0000', key: 'down' })),
              window.dew.postMessage('dew.autofill', JSON.stringify({ type: 'key', token: 'forged0000', key: 'enter' })), true)
-            """)
+            """
+          if let dewWorld = browser as? WebKitBrowserHandle {
+            // A WebKit page: Dew's scripts run in a world of their own, and the page has no way to post to Dew at all; a
+            // message from that world with a forged token is all there is to check.
+            let reachable = try await ctx.js(browser, "typeof window.dew !== 'undefined'")
+            ctx.expect(!reachable.truthy, "the page can't reach Dew's messages")
+            _ = try await dewWorld.evaluateInDewWorld(forged)
+          } else {
+            _ = try await ctx.js(browser, forged)
+          }
           await ctx.sleep(0.6)
           let untouched = try await ctx.js(browser, "document.getElementById('name').value === ''")
           ctx.expect(untouched.truthy, "the page's own key messages fill nothing")
           ctx.expectEqual(autofill.controller.suggestions[tab]?.selectedIndex, -1, "nothing highlighted at first")
           // An agent's keys (`dew key down enter`: DevTools Input.dispatchKeyEvent, as `DewCommands.sendKey` sends them).
-          for (key, code, keyCode, text) in [("ArrowDown", "ArrowDown", 40, nil as String?), ("Enter", "Enter", 13, "\r")] {
+          // A WebKit page has no DevTools: `dew key` doesn't reach it.
+          let agentKeys: [(String, String, Int, String?)] = browser.pageEngine == .webkit ? [] : [("ArrowDown", "ArrowDown", 40, nil), ("Enter", "Enter", 13, "\r")]
+          for (key, code, keyCode, text) in agentKeys {
             var down: [String: any Sendable] = ["type": text == nil ? "rawKeyDown" : "keyDown", "modifiers": 0, "key": key, "code": code,
                                                 "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode]
             if let text { down["text"] = text; down["unmodifiedText"] = text }

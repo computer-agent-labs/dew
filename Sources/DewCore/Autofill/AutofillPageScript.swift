@@ -33,7 +33,7 @@ public enum AutofillPageScript {
   /// The script as `DEW_FIELDS_CLICK` (`FieldsClick`) builds it; `always` is `script` itself.
   public static func userScript(fieldsClick: FieldsClick) -> UserScript {
     UserScript(name: scriptName, source: FieldsClick.autofillSource(fieldsClick, script), injectionTime: .documentStart, allFrames: true,
-               prelude: FieldDetector.prelude)
+               prelude: FieldDetector.prelude, onWebKitPages: true)
   }
 
   /// JSON payload delivered privately to the target frame by the engine (`DEW_MSG_AUTOFILL_DISPATCH`).

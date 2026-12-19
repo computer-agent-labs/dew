@@ -16,6 +16,8 @@ public final class RoutingEngine: BrowserEngine {
   /// The WebKit engine, once made.
   public private(set) var webKit: (any BrowserEngine)?
   private var colorScheme: BrowserColorScheme?
+  /// The latest page scripts: both engines get them, WebKit when it's made too (each takes the ones it runs).
+  private var userScripts: [UserScript]?
   private var thirdPartyCookiesAllowed: Bool?
   private var account: String?
   /// Bumped when the open account's profiles close or another account's open: work begun for one account (the cookie
@@ -39,6 +41,7 @@ public final class RoutingEngine: BrowserEngine {
     let engine = makeWebKit()
     engine.delegate = primary.delegate
     if let colorScheme { engine.setColorScheme(colorScheme) }
+    if let userScripts { engine.setUserScripts(userScripts) }
     if let thirdPartyCookiesAllowed { engine.setThirdPartyCookiesAllowed(thirdPartyCookiesAllowed) }
     if let account { engine.openProfiles(ofAccount: account) }
     webKit = engine
@@ -71,7 +74,11 @@ public final class RoutingEngine: BrowserEngine {
     }
   }
 
-  public func setUserScripts(_ scripts: [UserScript]) { primary.setUserScripts(scripts) }
+  public func setUserScripts(_ scripts: [UserScript]) {
+    userScripts = scripts
+    primary.setUserScripts(scripts)
+    webKit?.setUserScripts(scripts)
+  }
 
   /// WebKit's pages run in WebKit's own processes, outside Dew's: only the primary engine's renderers end.
   public func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool { primary.endRendererProcess(pid, startTime: startTime) }

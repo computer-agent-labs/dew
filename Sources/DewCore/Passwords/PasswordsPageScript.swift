@@ -30,7 +30,7 @@ public enum PasswordsPageScript {
   /// The script as `DEW_FIELDS_CLICK` (`FieldsClick`) builds it; `always` is `loginSource` itself.
   public static func userScript(fieldsClick: FieldsClick) -> UserScript {
     UserScript(name: scriptName, source: FieldsClick.loginSource(fieldsClick, loginSource), injectionTime: .documentStart, allFrames: true,
-               prelude: FieldDetector.prelude)
+               prelude: FieldDetector.prelude, onWebKitPages: true)
   }
 
   /// The shared field detector, then the login script that uses it, as one script (`userScript` carries the detector

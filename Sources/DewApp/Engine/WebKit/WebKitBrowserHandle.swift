@@ -87,6 +87,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   private var editableFrames: Set<String> = []
   /// Each frame that has said what its focus is (its document's key): where `runFocusScript` reaches a field in a frame.
   private var focusFrames: [String: WKFrameInfo] = [:]
+  /// The frame each login / address script token reported from (`WebKitFieldScripts`): the app's answers go to that
+  /// frame alone. A new main document starts them over.
+  private var fieldTokens = FieldTokenBindings<WKFrameInfo>()
   /// The person clicked or typed in the page's document (`userInteracted`): only then does its beforeunload ask, as a
   /// Chromium page's (WebKit's own rule also counts Dew's scripts, which run with a user gesture). A new document starts
   /// over.
@@ -109,6 +112,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.editHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.sessionHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.focusHandler)
+    controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitFieldScripts.handlerName)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
@@ -905,9 +909,139 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     notificationQuestions.removeAll { $0.isAnswered }
   }
 
+  // MARK: Dew's field scripts (`WebKitFieldScripts`)
+
+  /// `script`, an expression, in Dew's world (`WebKitPageScripts.world`, where the field scripts run) in the main frame:
+  /// the result's JSON (nil for undefined). For checks of what those scripts see; the page's world can't see them.
+  func evaluateInDewWorld(_ script: String) async throws -> String? {
+    let value = try await webView.callAsyncJavaScript("const v = await (\n\(script)\n); return v === undefined ? null : JSON.stringify(v);",
+                                                      arguments: [:], in: nil, contentWorld: WebKitPageScripts.world)
+    return value as? String
+  }
+
+  /// The field scripts `setPageScripts` last gave this page.
+  private var fieldScripts: [WKUserScript] = []
+
+  /// Dew's field scripts for this page's next documents, in place of the last ones. WebKit can't take out one user
+  /// script, so all go and the others (`WebKitPageScripts`', DevTools' frame script and bindings) come back first, in
+  /// their order.
+  func setPageScripts(_ scripts: [WKUserScript]) {
+    guard !closed else { return }
+    let controller = webView.configuration.userContentController
+    let others = controller.userScripts.filter { script in !fieldScripts.contains { $0 === script } }
+    fieldScripts = scripts
+    controller.removeAllUserScripts()
+    for script in others + scripts { controller.addUserScript(script) }
+  }
+
+  /// A login or address script's message (`[name, body]`): passed on when it fits its frame's token
+  /// (`FieldTokenBindings`), with the origin WebKit gives the frame, never what the page says.
+  private func receivedFieldMessage(_ message: WKScriptMessage) {
+    guard !closed, let parts = message.body as? [Any], parts.count == 2, let name = parts[0] as? String, let body = parts[1] as? String,
+          let channel = FieldTokenBindings<WKFrameInfo>.Channel(messageName: name), !body.isEmpty,
+          body.utf8.count <= 8192 else { return }
+    let frame = message.frameInfo
+    guard let originURL = Self.url(of: frame.securityOrigin), let origin = WebKitFieldScripts.origin(of: originURL) else { return }
+    let admitted = fieldTokens.admit(channel, body: body, frame: frame, frameKey: Self.frameKey(frame), origin: origin,
+                                     isMainFrame: frame.isMainFrame)
+    for reset in admitted.resets {
+      delegate?.browser(self, didReceiveScriptMessage: reset.channel.messageName, body: reset.body, origin: URL(string: reset.origin),
+                        isMainFrame: reset.isMainFrame)
+    }
+    guard admitted.forward, !closed else { return }
+    let backing = webView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    let placed = WebKitFieldScripts.withPageZoom(body, pageZoom: Double(webView.pageZoom), backingScale: Double(backing))
+    delegate?.browser(self, didReceiveScriptMessage: name, body: placed, origin: originURL, isMainFrame: frame.isMainFrame)
+  }
+
+  /// The frame's own id (`_WKFrameHandle.frameID`, private: a frame's tokens then replace each other as Chromium's
+  /// do); nil where this macOS's WebKit has none, and each token stands for its own frame.
+  static func frameKey(_ frame: WKFrameInfo) -> String? {
+    guard frame.responds(to: NSSelectorFromString("_handle")), let handle = frame.value(forKey: "_handle") as? NSObject,
+          handle.responds(to: NSSelectorFromString("frameID")), let id = handle.value(forKey: "frameID") as? NSNumber else { return nil }
+    return id.stringValue
+  }
+
+  /// The main frame's origin now, as the payloads say it.
+  private var mainFrameOrigin: String? { WebKitFieldScripts.origin(of: webView.url) }
+
+  /// The frame a payload for `token` goes to (nil token: the main frame), when it still fits: bound to that token from
+  /// `frameOrigin`, and the main frame still at `pageOrigin` (when given). Nil: nothing is sent.
+  private func fieldTarget(_ channel: FieldTokenBindings<WKFrameInfo>.Channel, token: String, frameOrigin: String,
+                           pageOrigin: String) -> (frame: WKFrameInfo?, ok: Bool) {
+    guard !closed else { return (nil, false) }
+    if !pageOrigin.isEmpty, mainFrameOrigin != pageOrigin { return (nil, false) }
+    if token.isEmpty {
+      return (nil, mainFrameOrigin == frameOrigin)
+    }
+    guard let bound = fieldTokens.binding(channel, token: token), bound.origin == frameOrigin else { return (nil, false) }
+    return (bound.frame, true)
+  }
+
+  private func runFieldDispatch(_ body: String, payloadJSON: String, token: String, frame: WKFrameInfo?,
+                                wait: Bool = false) async -> Any? {
+    var arguments: [String: Any] = ["json": payloadJSON, "token": token, "ms": WebKitFieldScripts.deadlineMilliseconds]
+    if wait { arguments["wait"] = WebKitFieldScripts.submitWaitMilliseconds }
+    do {
+      return try await webView.callAsyncJavaScript(body, arguments: arguments, in: frame, contentWorld: WebKitPageScripts.world)
+    } catch {
+      return "n"
+    }
+  }
+
+  func installPasswordScript(_ script: UserScript) async {
+    guard !closed, let source = WebKitFieldScripts.installSource(script) else { return }
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+      webView.evaluateJavaScript(source + "\n0", in: nil, in: WebKitPageScripts.world) { _ in done.resume() }
+    }
+  }
+
+  func probePasswordStream() async -> String? {
+    guard !closed, mainFrameOrigin != nil else { return nil }
+    let value = try? await webView.callAsyncJavaScript(WebKitFieldScripts.agentStream, arguments: [:], in: nil,
+                                                       contentWorld: WebKitPageScripts.world)
+    guard let stream = value as? String, !stream.isEmpty else { return nil }
+    return stream
+  }
+
+  func dispatchPasswordPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) async -> String? {
+    let target = fieldTarget(.passwords, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin)
+    guard target.ok else { return PasswordsPageScript.notDispatchedJSON }
+    return WebKitFieldScripts.passwordAnswer(await runFieldDispatch(WebKitFieldScripts.passwordDispatch, payloadJSON: payloadJSON,
+                                                                    token: token, frame: target.frame, wait: true))
+  }
+
+  func dispatchPasswordPayloadFireAndForgetJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) {
+    let target = fieldTarget(.passwords, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin)
+    guard target.ok else { return }
+    webView.callAsyncJavaScript(WebKitFieldScripts.passwordDispatch,
+                                arguments: ["json": payloadJSON, "token": token, "ms": WebKitFieldScripts.deadlineMilliseconds,
+                                            "wait": WebKitFieldScripts.submitWaitMilliseconds],
+                                in: target.frame, in: WebKitPageScripts.world) { _ in }
+  }
+
+  func dispatchAutofillPayloadJSON(_ payloadJSON: String, token: String, frameOrigin: String, pageOrigin: String) {
+    guard !token.isEmpty else { return }
+    let target = fieldTarget(.autofill, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin)
+    guard target.ok else { return }
+    webView.callAsyncJavaScript(WebKitFieldScripts.autofillDispatch,
+                                arguments: ["json": payloadJSON, "token": token, "ms": WebKitFieldScripts.deadlineMilliseconds],
+                                in: target.frame, in: WebKitPageScripts.world) { _ in }
+  }
+
+  func dispatchAutofillPayloadConfirmingJSON(_ payloadJSON: String, token: String, frameOrigin: String,
+                                             pageOrigin: String) async -> AutofillPageScript.DispatchResult {
+    guard !token.isEmpty else { return AutofillPageScript.DispatchResult(accepted: false, wrote: false) }
+    let target = fieldTarget(.autofill, token: token, frameOrigin: frameOrigin, pageOrigin: pageOrigin)
+    guard target.ok else { return AutofillPageScript.DispatchResult(accepted: false, wrote: false) }
+    return WebKitFieldScripts.autofillAnswer(await runFieldDispatch(WebKitFieldScripts.autofillDispatch, payloadJSON: payloadJSON,
+                                                                    token: token, frame: target.frame))
+  }
+
   // MARK: Messages from the page's watcher
 
   fileprivate func received(_ message: WKScriptMessage) {
+    if message.name == WebKitFieldScripts.handlerName { receivedFieldMessage(message); return }
     guard !closed, let body = message.body as? String else { return }
     let frame = message.frameInfo
     let origin = Self.url(of: frame.securityOrigin)
@@ -1541,6 +1675,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     // A main-frame commit: the documents that had a field focused are gone (one back from the cache says so again).
     editableFrames.removeAll()
     focusFrames.removeAll()
+    fieldTokens.removeAll()
     s.isEditableFocused = false
     personInteracted = false
     leavingForReload = false
@@ -1620,6 +1755,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isLoading = false
     editableFrames.removeAll()
     focusFrames.removeAll()
+    fieldTokens.removeAll()
     s.isEditableFocused = false
     // Its sound, video and player went with its process (as a Chromium page's when its renderer goes).
     s.hasVideo = false

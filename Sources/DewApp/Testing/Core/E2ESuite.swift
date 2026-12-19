@@ -80,6 +80,24 @@ final class E2ESuite {
   }
 }
 
+extension E2ESuite {
+  /// Tests of other suites (`sources`, by name) once more in this one, each run inside `wrap`: the same checks in
+  /// another setting (the password and autofill specs on WebKit pages). `requires`: what the setting needs besides
+  /// the test's own (the app in front, for a page that takes a click only then). A name no source has is a failing test.
+  func mirror(_ names: [String], from sources: [E2ESuite], requires extra: Set<E2ERequirement> = [],
+              wrap: @escaping @MainActor @Sendable (E2EContext, E2EBody) async throws -> Void) {
+    for name in names {
+      guard let original = sources.lazy.flatMap(\.tests).first(where: { $0.name == name }) else {
+        test(name) { ctx in try ctx.require(false, "no test named \"\(name)\" to mirror") }
+        continue
+      }
+      let body = original.body
+      tests.append(E2ETestCase(name: name, tags: original.tags, timeout: original.timeout, requirements: original.requirements.union(extra),
+                               body: { ctx in try await wrap(ctx, body) }))
+    }
+  }
+}
+
 /// Subclass to contribute suites; discovered through the Objective-C runtime (no central registration).
 @MainActor
 class E2ESuiteProvider: NSObject {
