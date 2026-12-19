@@ -12,9 +12,9 @@ public protocol ApplePasswordsKeeping: Sendable {
 
 /// The keeper as a process of its own: `Dew Passwords`, a small executable in Dew's bundle (Contents/Helpers) built from
 /// the keeper's files alone, so Activity Monitor lists it under its own name rather than as a second Dew. Started as
-/// `Dew Passwords --ap-keeper <socket> <Dew's code hash> <passkey>`, holding the helper's pipes on its fds 3 (the
-/// helper's stdin) and 4 (its stdout) and Dew's line on fd 5. The code hash and whether Dew has the browser passkey
-/// entitlement say which Dew it serves (`ApplePasswordsKeeperSigning.dewServed`).
+/// `Dew Passwords --ap-keeper <socket> <Dew's code hash>`, holding the helper's pipes on its fds 3 (the helper's stdin)
+/// and 4 (its stdout) and Dew's line on fd 5. Its own signature says which Dew it serves, and with no team the code hash
+/// does (`ApplePasswordsKeeperSigning.dewServed`).
 public struct ApplePasswordsKeeperProcess: ApplePasswordsKeeping {
   public static let argument = "--ap-keeper"
   /// The keeper's executable, in Contents/Helpers: the name Activity Monitor shows for it.
@@ -56,12 +56,15 @@ public struct ApplePasswordsKeeperProcess: ApplePasswordsKeeping {
   public func handOver(_ transport: any ApplePasswordsTransport, session: ApplePasswordsSession,
                        stay: Bool) -> ApplePasswordsKeeperLink? {
     guard let process = transport as? ApplePasswordsProcessTransport else { return nil }
-    var line: Int32?
+    var link: ApplePasswordsKeeperLink?
+    // Dew lets go of the helper only once the keeper took the pairing: a keeper that refuses it (one signed for another
+    // Dew) ends with its copies of the pipes, and the helper and the pairing stay Dew's, with no keeper.
     guard process.handOver({ input, output in
-      line = spawn(helperInput: input, helperOutput: output)
-      return line != nil
-    }), let line else { return nil }
-    return ApplePasswordsKeeperLink.handOver(line, session: session, stay: stay)
+      guard let line = spawn(helperInput: input, helperOutput: output) else { return false }
+      link = ApplePasswordsKeeperLink.handOver(line, session: session, stay: stay)
+      return link != nil
+    }) else { return nil }
+    return link
   }
 
   /// Starts the keeper with copies of the helper's pipes; Dew's end of its line. Nothing else of Dew's goes with it.
@@ -85,8 +88,7 @@ public struct ApplePasswordsKeeperProcess: ApplePasswordsKeeping {
     // Only what's named above reaches it; its own session, so nothing sent to Dew's process group reaches it.
     posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSID))
     let own = ApplePasswordsKeeperSigning.own()
-    let arguments = [executable.path, Self.argument, socketPath, own?.cdhash.map(Self.hex) ?? "-",
-                     own?.passkeyBrowser == true ? "1" : "0"]
+    let arguments = [executable.path, Self.argument, socketPath, own?.cdhash.map(Self.hex) ?? "-"]
     var argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
     defer { argv.forEach { free($0) } }
     var pid: pid_t = 0
@@ -102,14 +104,14 @@ public struct ApplePasswordsKeeperProcess: ApplePasswordsKeeping {
   /// The Dew the keeper signed as `own`, started with `arguments`, serves (`ApplePasswordsKeeperSigning.dewServed`);
   /// nil when they aren't a keeper's, or it isn't signed as one.
   public static func dewServed(by own: ApplePasswordsKeeperSigning?, arguments: [String]) -> ApplePasswordsKeeperSigning? {
-    guard arguments.count == 5, arguments[1] == argument else { return nil }
-    return own?.dewServed(cdhash: data(hex: arguments[3]), passkeyBrowser: arguments[4] == "1")
+    guard arguments.count == 4, arguments[1] == argument else { return nil }
+    return own?.dewServed(cdhash: data(hex: arguments[3]))
   }
 
-  /// `Dew Passwords --ap-keeper <socket> <code hash> <passkey>`: runs the keeper and never returns; it answers only the
-  /// Dew the arguments name (`dewServed`). Anything else returns at once.
+  /// `Dew Passwords --ap-keeper <socket> <code hash>`: runs the keeper and never returns; it answers only the Dew it
+  /// serves (`dewServed`). Anything else returns at once.
   public static func runIfKeeper(arguments: [String] = CommandLine.arguments) {
-    guard arguments.count == 5, arguments[1] == argument else { return }
+    guard arguments.count == 4, arguments[1] == argument else { return }
     signal(SIGPIPE, SIG_IGN)
     let dew = dewServed(by: ApplePasswordsKeeperSigning.own(), arguments: arguments)
     let helper = ApplePasswordsPipeTransport(input: 3, output: 4)

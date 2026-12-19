@@ -107,6 +107,12 @@ IDENTITY="${DEW_SIGN_IDENTITY:-}"
 if [[ -z "$IDENTITY" && -f "$ROOT/Config/signing.local" ]]; then
   IDENTITY="$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' "$ROOT/Config/signing.local")"
 fi
+# Apple Passwords' keeper is signed as the app's identifier and `.passwords` (scripts/embed-cef.sh): the copy's, or it
+# refuses the copy as another Dew. Before the app, whose signature seals it.
+keeper="$TRIAL/Contents/Helpers/Dew Passwords"
+if [[ -f "$keeper" ]]; then
+  codesign --force --sign "${IDENTITY:--}" --timestamp=none --identifier "$TRIAL_ID.passwords" "$keeper" >/dev/null
+fi
 codesign --force --sign "${IDENTITY:--}" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" \
   -r="designated => identifier \"$TRIAL_ID\"" "$TRIAL" >/dev/null
 codesign --verify --deep --strict "$TRIAL"

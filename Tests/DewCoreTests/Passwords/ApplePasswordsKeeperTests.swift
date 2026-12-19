@@ -25,23 +25,25 @@ final class ApplePasswordsKeeperTests: XCTestCase {
 
   /// Dew and its keeper take each other only for themselves: the keeper (its own executable, signed as Dew's identifier
   /// and `.passwords`) takes the Dew it serves, the same app from the same team (a new build of it too, after an update),
-  /// or with no team (ad hoc) the very code that started it, with the browser passkey entitlement where that Dew had it.
-  /// Dew takes its own keeper, with no team the very code of the keeper in its bundle. Anything unsigned, another team's,
-  /// another app's or a test copy's is refused, and so is a Dew where a keeper should be and a keeper calling a keeper.
+  /// or with no team (ad hoc) the very code that started it. Dew takes its own keeper, with no team the very code of the
+  /// keeper in its bundle. Where a side is signed with Developer ID (a release), the other has to be too: the team's
+  /// Apple Development certificates can sign anything with any identifier. Anything unsigned, another team's, another
+  /// app's or a test copy's is refused, and so is a Dew where a keeper should be and a keeper calling a keeper.
   func testTheKeeperAndDewTakeEachOtherOnlyForDew() throws {
     let dew = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([1]),
-                                          passkeyBrowser: true)
+                                          developerID: true)
+    let devSigned = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([3]))
     let adHoc = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos", teamID: nil, cdhash: Data([1]))
     let rows: [(keeper: ApplePasswordsKeeperSigning, caller: ApplePasswordsKeeperSigning, answered: Bool, why: String)] = [
       (dew, dew, true, "Dew itself"),
-      (dew, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([2]), passkeyBrowser: true), true,
+      (dew, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([2]), developerID: true), true,
        "Dew updated"),
-      (dew, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([1])), false,
-       "Dew's name and team without the passkey entitlement"),
-      (adHoc, .init(identifier: "com.dewbrowser.macos", teamID: nil, cdhash: Data([1]), passkeyBrowser: true), true,
-       "the entitlement is asked for only where this side has it"),
+      (dew, devSigned, false, "Dew's name and team, signed with the team's Apple Development certificate"),
+      (devSigned, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([4])), true,
+       "between two builds signed with Apple Development, the team is enough"),
+      (devSigned, dew, true, "Developer ID is asked for only where this side has it"),
       (dew, .init(identifier: nil, teamID: nil, cdhash: nil), false, "unsigned"),
-      (dew, .init(identifier: "com.dewbrowser.macos", teamID: "OTHER", cdhash: Data([1]), passkeyBrowser: true), false,
+      (dew, .init(identifier: "com.dewbrowser.macos", teamID: "OTHER", cdhash: Data([1]), developerID: true), false,
        "another team, signed as Dew"),
       (dew, .init(identifier: "com.dewbrowser.macos", teamID: nil, cdhash: Data([1])), false, "no team, same code"),
       (dew, .init(identifier: "com.example.app", teamID: "TEAM1", cdhash: Data([1])), false, "another app of the team"),
@@ -52,42 +54,49 @@ final class ApplePasswordsKeeperTests: XCTestCase {
     ]
     for row in rows { XCTAssertEqual(row.keeper.accepts(row.caller), row.answered, row.why) }
 
-    // The keeper's own signature, and the arguments Dew starts it with (its code hash, and its passkey entitlement).
-    let keeper = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos.passwords", teamID: "TEAM1", cdhash: Data([9]))
+    // The keeper's own signature, and the arguments Dew starts it with (its code hash).
+    let keeper = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos.passwords", teamID: "TEAM1", cdhash: Data([9]),
+                                             developerID: true)
+    let devKeeper = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos.passwords", teamID: "TEAM1", cdhash: Data([7]))
     let adHocKeeper = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos.passwords", teamID: nil, cdhash: Data([9]))
-    let started = { (hash: String, passkey: String) in ["/A/Dew.app/Contents/Helpers/Dew Passwords", "--ap-keeper", "/s", hash, passkey] }
-    let served = try XCTUnwrap(ApplePasswordsKeeperProcess.dewServed(by: keeper, arguments: started("01", "1")))
-    let adHocServed = try XCTUnwrap(ApplePasswordsKeeperProcess.dewServed(by: adHocKeeper, arguments: started("01", "0")))
+    let started = { (hash: String) in ["/A/Dew.app/Contents/Helpers/Dew Passwords", "--ap-keeper", "/s", hash] }
+    let served = try XCTUnwrap(ApplePasswordsKeeperProcess.dewServed(by: keeper, arguments: started("01")))
+    let devServed = try XCTUnwrap(ApplePasswordsKeeperProcess.dewServed(by: devKeeper, arguments: started("03")))
+    let adHocServed = try XCTUnwrap(ApplePasswordsKeeperProcess.dewServed(by: adHocKeeper, arguments: started("01")))
     let devCopy = ApplePasswordsKeeperSigning(identifier: "com.dewbrowser.macos.dev", teamID: "TEAM1", cdhash: Data([1]),
-                                              passkeyBrowser: true)
+                                              developerID: true)
     let pairs: [(taker: ApplePasswordsKeeperSigning, other: ApplePasswordsKeeperSigning, taken: Bool, why: String)] = [
       (served, dew, true, "the keeper takes its Dew"),
-      (served, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([2]), passkeyBrowser: true), true,
+      (served, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([2]), developerID: true), true,
        "and its Dew updated"),
-      (served, .init(identifier: "com.dewbrowser.macos", teamID: "TEAM1", cdhash: Data([1])), false,
-       "Dew's name and team without the passkey entitlement its Dew has"),
+      (served, devSigned, false,
+       "a release's keeper: a build of Dew's name and team signed with Apple Development hands it no pairing"),
+      (devServed, devSigned, true, "a keeper signed with Apple Development takes its Dew signed the same way"),
       (served, keeper, false, "a keeper calling a keeper"),
       (served, devCopy, false, "a test copy calling the person's Dew's keeper"),
-      (served, .init(identifier: "com.dewbrowser.macos", teamID: "OTHER", cdhash: Data([1]), passkeyBrowser: true), false,
+      (served, .init(identifier: "com.dewbrowser.macos", teamID: "OTHER", cdhash: Data([1]), developerID: true), false,
        "another team, signed as Dew"),
       (adHocServed, adHoc, true, "ad hoc: the very Dew that started it"),
       (adHocServed, .init(identifier: "com.dewbrowser.macos", teamID: nil, cdhash: Data([2])), false, "ad hoc: another build"),
       (dew.keeper(cdhash: nil), keeper, true, "Dew takes its keeper"),
+      (dew.keeper(cdhash: nil), devKeeper, false,
+       "a release: a program signed as its keeper with the team's Apple Development certificate gets no hello"),
+      (devSigned.keeper(cdhash: nil), devKeeper, true, "a build signed with Apple Development takes its keeper"),
       (dew.keeper(cdhash: nil), dew, false, "a Dew where its keeper should be"),
-      (dew.keeper(cdhash: nil), .init(identifier: "com.dewbrowser.macos.dev.passwords", teamID: "TEAM1", cdhash: Data([9])),
-       false, "a test copy's keeper"),
+      (dew.keeper(cdhash: nil), .init(identifier: "com.dewbrowser.macos.dev.passwords", teamID: "TEAM1", cdhash: Data([9]),
+                                      developerID: true), false, "a test copy's keeper"),
       (devCopy.keeper(cdhash: nil), keeper, false, "the person's Dew's keeper, for a test copy"),
-      (dew.keeper(cdhash: nil), .init(identifier: "com.dewbrowser.macos.passwords", teamID: "OTHER", cdhash: Data([9])),
-       false, "another team, signed as the keeper"),
+      (dew.keeper(cdhash: nil), .init(identifier: "com.dewbrowser.macos.passwords", teamID: "OTHER", cdhash: Data([9]),
+                                      developerID: true), false, "another team, signed as the keeper"),
       (adHoc.keeper(cdhash: Data([9])), adHocKeeper, true, "ad hoc: the very keeper in its bundle"),
       (adHoc.keeper(cdhash: Data([9])), .init(identifier: "com.dewbrowser.macos.passwords", teamID: nil, cdhash: Data([8])),
        false, "ad hoc: another keeper's code"),
     ]
     for pair in pairs { XCTAssertEqual(pair.taker.accepts(pair.other), pair.taken, pair.why) }
-    XCTAssertNil(ApplePasswordsKeeperProcess.dewServed(by: dew, arguments: started("01", "1")),
+    XCTAssertNil(ApplePasswordsKeeperProcess.dewServed(by: dew, arguments: started("01")),
                  "signed as Dew rather than as a keeper: it serves no Dew")
     XCTAssertNil(ApplePasswordsKeeperProcess.dewServed(by: keeper, arguments: ["Dew Passwords"]), "not started as a keeper")
-    XCTAssertNil(ApplePasswordsKeeperProcess.dewServed(by: nil, arguments: started("01", "1")), "unsigned: it serves no Dew")
+    XCTAssertNil(ApplePasswordsKeeperProcess.dewServed(by: nil, arguments: started("01")), "unsigned: it serves no Dew")
   }
 
   /// Over a real socket, with macOS's own check of the caller: a process signed as something else (Apple's `nc`) gets
