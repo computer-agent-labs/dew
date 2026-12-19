@@ -1,0 +1,11 @@
+import Foundation
+
+/// WebKit's private web view calls a WebKit page makes where public API has no way, each checked with `responds(to:)`
+/// at its use, with a fallback when this macOS's WebKit hasn't it. The `webkit-gaps` E2E suite checks each on every macOS
+/// Dew supports. (The UI delegate calls WebKit makes into Dew need no check: WebKit asks whether Dew answers them.)
+enum WebKitPrivateCalls {
+  static let viewSelectors = [
+    // Print: a frame's own `window.print()` prints that frame (else the whole page).
+    "_printOperationWithPrintInfo:forFrame:",
+  ]
+}

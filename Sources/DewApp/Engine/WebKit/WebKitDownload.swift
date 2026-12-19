@@ -14,8 +14,10 @@ import WebKit
 /// bounces for it, as for a Chromium page's (`finishedNotice`).
 ///
 /// From a `WKDownload` (a navigation or a response that saves, the context menu's Download items), or from data WebKit
-/// hands over (the PDF viewer's save: `WebKitDownload(data:)`). There is no Safe Browsing (`danger` is `.none`), and
-/// pausing isn't offered (WebKit can only stop a download and start a new one from its resume data).
+/// hands over (the PDF viewer's save: `WebKitDownload(data:)`). It gets no Safe Browsing verdict (`danger` is `.none`),
+/// as a Chromium page's doesn't either: Chromium's Safe Browsing is off in Dew. Both engines' files are quarantined, so
+/// macOS checks them when they're opened. Pausing isn't offered (WebKit can only stop a download and start a new one
+/// from its resume data).
 @MainActor
 final class WebKitDownload: NSObject, DownloadItem {
   let id: Int

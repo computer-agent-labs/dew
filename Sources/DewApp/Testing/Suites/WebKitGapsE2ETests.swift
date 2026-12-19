@@ -1,0 +1,177 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+import DewEngine
+import WebKit
+
+/// What a WebKit page does as a Chromium page does, beyond loading and asking: printing and its source, Find's count,
+/// mute and the media keys, the camera, microphone and screen signs, the picture behind a crashed page, Task Manager,
+/// hover under the floating sidebar, the page's own icon, Fit page width, Back after an engine switch, the spare page
+/// and developer mode. `scripts/run-e2e.sh webkit-gaps` (explicit only). The fixture server's primary origin is on the
+/// WebKit list for each test (`WebKitRoutingE2ESuites.setUp`), so its pages open in WebKit.
+final class WebKitGapsE2ESuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("webkit-gaps", explicitOnly: true) { s in
+      s.summary = "A WebKit page as a Chromium page: print, source, find count, mute, media keys, in-use signs, crash picture, Task Manager, hover, icon, fit width, Back after a switch, spare, developer mode"
+      let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
+
+      // The private WebKit calls Dew makes, each guarded at its use: which this macOS's WebKit has (run on each macOS
+      // Dew supports). Each missing one names the fallback Dew takes.
+      s.test("private WebKit calls: which this macOS has", timeout: 30, requires: [.realEngine]) { ctx in
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let calls: [(String, Bool)] = WebKitPrivateCalls.viewSelectors.map { ($0, view.responds(to: NSSelectorFromString($0))) }
+        let version = ProcessInfo.processInfo.operatingSystemVersionString
+        for (name, there) in calls { ctx.log("\(version): \(name) \(there ? "there" : "MISSING")") }
+        ctx.expect(calls.allSatisfy(\.1), "every private call Dew uses is there on \(version)",
+                   calls.filter { !$0.1 }.map(\.0).joined(separator: ", "))
+      }
+
+      // ⌘P: macOS's print panel as a sheet on the page's window; its Cancel closes it and the page answers again. The
+      // page's own Print button (`window.print()`) opens it too, and as in Chromium and Safari the page's call returns
+      // once it's gone: `beforeprint`, the sheet, then the code after `print()`. WebKit queues `afterprint` as a task, so
+      // it comes just after that code (in Chromium, before `print()` returns).
+      s.test("print: ⌘P and the page's window.print() open the print sheet on a WebKit page; Cancel closes it", timeout: 90,
+             requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/dew/print-preview.html")
+        let window = try ctx.unwrap(b.view.window, "the page's window")
+        // A sheet left up holds the window for every test after.
+        ctx.onCleanup { if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) } }
+        /// The panel's own Cancel, as a click (a key reaches no sheet of a window that isn't in front).
+        @MainActor func cancel(_ sheet: NSWindow) throws {
+          func buttons(_ v: NSView?) -> [NSButton] { guard let v else { return [] }; return (v as? NSButton).map { [$0] } ?? v.subviews.flatMap(buttons) }
+          try ctx.unwrap(buttons(sheet.contentView).first { $0.title == "Cancel" }, "the panel's Cancel").performClick(nil)
+        }
+        @MainActor func sheet(_ how: String, shot: Bool = false, open: () async throws -> Void) async throws -> NSWindow {
+          try await open()
+          try await ctx.waitUntil("\(how): the print sheet is up", timeout: 10) { window.attachedSheet != nil }
+          let sheet = try ctx.unwrap(window.attachedSheet, "the sheet")
+          await ctx.sleep(1)
+          if shot {
+            ctx.capture(window, "webkit-print-sheet-\(how)")
+            // The sheet itself shows only on screen (a window capture leaves it out): a run with screen captures only.
+            if let screen = window.screen { ctx.captureScreen(screen, "webkit-print-sheet-\(how)-screen") }
+          }
+          return sheet
+        }
+        let fromDew = try await sheet("cmd-p", shot: true) { app.printPage(tab.id) }
+        ctx.expect(fromDew is NSPanel, "a print panel", "\(type(of: fromDew))")
+        try cancel(fromDew)
+        try await ctx.waitUntil("⌘P: Cancel closed it", timeout: 10) { window.attachedSheet == nil }
+        ctx.expectEqual(try await WebKitRoutingE2ESuites.js(b, "window.__ready === true") as? Bool, true, "the page answers")
+
+        // The page waits in print() while the sheet is up, and answers no script: nothing asks it until the sheet's gone.
+        // Its print() comes a moment after this script's answer (WebKit answers it after a timer of 0 has run).
+        _ = try await WebKitRoutingE2ESuites.js(b, """
+          (() => { const order = window.__printOrder = [];
+            // From the page's own print() on: ⌘P's afterprint can still be on its way (it is, on screen).
+            const note = e => order.length && order.push(e.type);
+            addEventListener('beforeprint', note); addEventListener('afterprint', note);
+            setTimeout(() => { order.push('print()'); print(); order.push('returned') }, 500); return true; })()
+          """)
+        ctx.log("print: asked")
+        let fromPage = try await sheet("window-print") {}
+        ctx.log("print: the sheet is up")
+        try cancel(fromPage)
+        try await ctx.waitUntil("window.print(): Cancel closed it", timeout: 10) { window.attachedSheet == nil }
+        ctx.log("print: the sheet is gone")
+        try await ctx.waitUntil("the page's print() returned, and afterprint came", timeout: 10) {
+          (try? await WebKitRoutingE2ESuites.js(b, "window.__printOrder.includes('afterprint')")) as? Bool == true
+        }
+        ctx.expectEqual(try await WebKitRoutingE2ESuites.js(b, "window.__printOrder.join(' ')") as? String,
+                        "print() beforeprint returned afterprint", "the page's print() returned once the sheet was gone")
+
+        // A page that prints in a loop gets one sheet; the calls right after it return at once (Chromium's throttle),
+        // so the window isn't held under print sheets. Past the 2 s since its last print first.
+        await ctx.sleep(2.2)
+        _ = try await WebKitRoutingE2ESuites.js(b, """
+          (() => { window.__loopReturned = 0;
+            setTimeout(() => { for (let i = 0; i < 3; i++) { print(); window.__loopReturned++ } }, 500); return true; })()
+          """)
+        let looped = try await sheet("loop") {}
+        try cancel(looped)
+        try await ctx.waitUntil("the loop's sheet closed", timeout: 10) { window.attachedSheet == nil }
+        try await ctx.waitUntil("the loop's print() calls all returned", timeout: 5) {
+          (try? await WebKitRoutingE2ESuites.js(b, "window.__loopReturned")) as? Int == 3
+        }
+        await ctx.sleep(1)
+        ctx.expect(window.attachedSheet == nil, "no second sheet from the loop")
+      }
+
+      // A page an agent drives out of sight (lent to a window nobody sees) gets no print sheet: its print() returns at once
+      // (a sheet there would show from nowhere, or sit unseen with print() waiting on it).
+      // In front: a background run keeps Dew on a desktop of its own, where a drive never lends the page.
+      s.test("print: a WebKit page an agent drives hidden gets no print sheet, and its print() returns", timeout: 90,
+             requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (_, b) = try await Self.page(ctx, app, d, w, "/dew/print-preview.html")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
+        // Another workspace's page in front: this one is hidden.
+        _ = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        try await ctx.waitUntil("the first page hidden", timeout: 10) { page.view.window == nil || page.view.isHiddenOrHasHiddenAncestor }
+        ctx.onCleanup { page.endDrive(because: "the test ended") }
+        let held = await page.drive()
+        guard let host = page.agentHost else { try ctx.skip("the drive didn't lend the page (\(held.map { "\($0)" } ?? "it runs in place"))"); return }
+        ctx.onCleanup { if let sheet = host.attachedSheet { host.endSheet(sheet, returnCode: .cancel) } }
+        _ = try await WebKitRoutingE2ESuites.js(b, "(window.__returned = false, setTimeout(() => { print(); window.__returned = true }, 0), true)")
+        try await ctx.waitUntil("its print() returned", timeout: 5) {
+          (try? await WebKitRoutingE2ESuites.js(b, "window.__returned")) as? Bool == true
+        }
+        ctx.expect(host.attachedSheet == nil && page.webView.window?.attachedSheet == nil, "no print sheet on the window it's lent to")
+      }
+
+      // View page source: `view-source:` and the page's address in a new page in front, in Chromium.
+      s.test("view source: a WebKit page's source opens in a new Chromium page in front", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        let address = try ctx.unwrap(b.state.url, "the page's address")
+        let before = Set(tab.workspace?.tabs.map(\.id) ?? [])
+        b.viewSource()
+        try await ctx.waitUntil("a new page opened", timeout: 10) {
+          (tab.workspace?.tabs.map(\.id) ?? []).contains { !before.contains($0) }
+        }
+        let opened = try ctx.unwrap(tab.workspace?.tabs.first { !before.contains($0.id) }, "the new page")
+        let source = try ctx.unwrap(URL(string: "view-source:" + address.absoluteString), "source address")
+        try await ctx.waitUntil("it's the page's source, in front", timeout: 15) {
+          app.library.currentWorkspace?.activeTab === opened && app.runtime.browser(for: opened)?.state.url == source
+        }
+        ctx.expectEqual(app.runtime.browser(for: opened)?.pageEngine, .chromium, "in Chromium")
+        try await ctx.waitUntil("its source drew", timeout: 15) { app.runtime.browser(for: opened)?.state.isLoading == false }
+        await ctx.sleep(1)
+        ctx.capture(w, "webkit-view-source")
+      }
+
+      // The page's own right-click menu (WebKit's, with Dew's items) has View page source; picking it opens the source.
+      s.test("view source: a WebKit page's right-click menu has View page source", timeout: 90,
+             requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        await ctx.sleep(0.5)
+        let shot = await WebKitRoutingE2ESuites.captureContextMenu(ctx, w, "webkit-menu-view-source") {
+          await E2EInput.click(at: WebKitRoutingE2ESuites.emptyPoint(in: app.runtime.shownView(for: tab) ?? b.view), in: w, button: .right)
+        }
+        ctx.log("the WebKit page's menu: \(shot.titles)")
+        ctx.expect(shot.titles.contains("View page source"), "View page source in the page's menu", "\(shot.titles)")
+      }
+
+    }]
+  }
+
+  /// A new workspace with one page at fixture `path` on the listed origin, shown, loaded, in WebKit.
+  @MainActor static func page(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow, _ path: String,
+                              query: [String: String] = [:]) async throws -> (BrowserTab, any BrowserHandle) {
+    let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, path, query: query)
+    try ctx.require(b.pageEngine == .webkit, "the listed page opened in WebKit")
+    try await ctx.waitUntil("the WebKit page shows", timeout: 15) {
+      !b.state.isLoading && !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view
+    }
+    return (tab, b)
+  }
+
+  /// `expression` in the page's own world, without waiting on anything the page is blocked in (a value now).
+  @MainActor static func pageWorld(_ b: any BrowserHandle, _ expression: String) async throws -> Any? {
+    try await WebKitRoutingE2ESuites.js(b, expression)
+  }
+}

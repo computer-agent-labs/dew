@@ -838,8 +838,60 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     return false
   }
 
-  func printPage() {}
-  func viewSource() {}
+  // MARK: Printing and source
+
+  /// File › Print (⌘P): macOS's print panel for the page, a sheet on its window, as Safari's (`printOperation(with:)`:
+  /// WebKit lays out the pages and draws the preview).
+  func printPage() { runPrint(frame: nil, done: nil) }
+
+  /// A print sheet of this page's is up (`runPrint`).
+  private var printing = false
+  /// The page's own `print()` calls, throttled as Chromium's are, for the page's whole life: a page that reloads itself
+  /// or moves on doesn't start again (Chromium's count is its frame's print helper's, which navigation doesn't reset).
+  private var pagePrints = ScriptedPrintThrottle()
+
+  /// The print panel for the page, or for `frame` (the page's own `window.print()` from a frame: that frame alone, as
+  /// Chromium prints it, through WebKit's private `_printOperationWithPrintInfo:forFrame:`, else the whole page). One at
+  /// a time, and not over another sheet on the window (a question, another page's print): nothing then. `done` runs
+  /// once the sheet is gone, printed or not (the page's `print()` returns then).
+  private func runPrint(frame: AnyObject?, done: (@MainActor () -> Void)?) {
+    // Not while an agent drives it out of sight (`WebKitAgentHost`, a window nobody sees): the page's print() returns.
+    guard !closed, !printing, agentHost == nil, let window = webView.window, window.attachedSheet == nil else { done?(); return }
+    let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo.shared
+    let operation = frame.flatMap { framePrintOperation(info, frame: $0) } ?? webView.printOperation(with: info)
+    // WebKit's printing view starts with no size, and prints blank pages until it has one.
+    operation.view?.frame = webView.bounds
+    operation.showsPrintPanel = true
+    operation.showsProgressPanel = true
+    printing = true
+    let ended = WebKitPrintEnded { [weak self] in
+      self?.printing = false
+      done?()
+    }
+    // The sheet's delegate isn't held by the operation: the context holds it until the sheet ends.
+    operation.runModal(for: window, delegate: ended, didRun: #selector(WebKitPrintEnded.printOperationDidRun(_:success:contextInfo:)),
+                       contextInfo: Unmanaged.passRetained(ended).toOpaque())
+  }
+
+  private static let framePrintSelector = NSSelectorFromString("_printOperationWithPrintInfo:forFrame:")
+
+  private func framePrintOperation(_ info: NSPrintInfo, frame: AnyObject) -> NSPrintOperation? {
+    guard webView.responds(to: Self.framePrintSelector) else { return nil }
+    return webView.perform(Self.framePrintSelector, with: info, with: frame)?.takeUnretainedValue() as? NSPrintOperation
+  }
+
+  /// The page's source, as Chromium shows it: `view-source:` and the page's address in a new page in front, which
+  /// opens in Chromium (WebKit has no source view; routing keeps an address that isn't http(s) in Chromium). Chromium
+  /// fetches the address again, with its own cookies, and a page that was a form's answer comes back as a plain load.
+  func viewSource() {
+    guard !closed, let delegate, let address = committedURL ?? state.url, EngineRouter.isWeb(address) || address.isFileURL,
+          let source = URL(string: "view-source:" + address.absoluteString) else { return }
+    switch delegate.browser(self, willOpen: source, disposition: .newForegroundTab, features: PopupFeatures(), userGesture: true) {
+    case .handled, .block: return
+    case .allow: break
+    }
+    _ = delegate.browser(self, opensLinkInNewPage: source, disposition: .newForegroundTab)
+  }
 
   /// Nil while the page shows protected video (a capture would make it blink on screen).
   func captureSnapshot() async -> NSImage? {
@@ -1958,6 +2010,23 @@ extension WebKitBrowserHandle: WKUIDelegate {
     engine?.adopt(download, from: self, startedByPage: false)
   }
 
+  /// The page's own `window.print()` (WebKit's private UI delegate call; without it WebKit prints nothing): the print
+  /// panel for its frame, as ⌘P's (`runPrint`). The page's call returns once the sheet is gone, as in Chromium and
+  /// Safari (`afterprint` then); WebKit still lets the panel lay out the pages of the page that waits.
+  @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
+  func webView(_ webView: WKWebView, printFrame frame: AnyObject?, pdfFirstPageSize: CGSize, completionHandler: @escaping @MainActor @Sendable () -> Void) {
+    // Too soon after its last one (`ScriptedPrintThrottle`): ignored, and `print()` returns at once.
+    guard pagePrints.allows(at: Date()) else { completionHandler(); return }
+    runPrint(frame: frame, done: completionHandler)
+  }
+
+  /// The same call from a WebKit that has no completion for it.
+  @objc(_webView:printFrame:)
+  func webView(_ webView: WKWebView, printFrame frame: AnyObject?) {
+    guard pagePrints.allows(at: Date()) else { return }
+    runPrint(frame: frame, done: nil)
+  }
+
   /// The PDF viewer's save button (WebKit's private UI delegate call): its data saves as a download.
   @objc(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:)
   func webView(_ webView: WKWebView, saveDataToFile data: Data, suggestedFilename: String, mimeType: String, originatingURL url: URL?) {
@@ -2051,13 +2120,35 @@ final class DewWebView: WKWebView {
     }
     let context = ContextMenuContext(pageURL: url, point: at)
     let actions = delegate.browser(page, contextMenuActionsFor: context).filter { $0.placement == .top }
-    guard !actions.isEmpty else { return }
-    menu.addItem(.separator())
-    for action in actions {
-      if action.isSeparator { menu.addItem(.separator()); continue }
-      menu.addItem(item(for: action, context: context))
+    if !actions.isEmpty {
+      menu.addItem(.separator())
+      for action in actions {
+        if action.isSeparator { menu.addItem(.separator()); continue }
+        menu.addItem(item(for: action, context: context))
+      }
+    }
+    addViewSource(to: menu)
+  }
+
+  /// "View page source", as on a Chromium page's menu: before WebKit's Inspect Element when it's there, else last. Only
+  /// for a page with a web or file address (`WebKitBrowserHandle.viewSource`).
+  private func addViewSource(to menu: NSMenu) {
+    guard let url, EngineRouter.isWeb(url) || url.isFileURL else { return }
+    let source = NSMenuItem(title: "View page source", action: #selector(viewPageSource(_:)), keyEquivalent: "")
+    source.target = self
+    source.identifier = NSUserInterfaceItemIdentifier(Self.viewSourceItemID)
+    let inspect = menu.items.firstIndex { $0.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" }
+    if let inspect {
+      menu.insertItem(source, at: inspect)
+    } else {
+      if menu.items.last.map({ !$0.isSeparatorItem }) ?? false { menu.addItem(.separator()) }
+      menu.addItem(source)
     }
   }
+
+  static let viewSourceItemID = "DewViewPageSource"
+
+  @objc private func viewPageSource(_ item: NSMenuItem) { page?.viewSource() }
 
   /// WebKit's "Search With <engine>" on a selection: Dew's selection items in its place once the selection reads, none
   /// when Dew offers none (`WebKitSearchWebItem`).
@@ -2105,6 +2196,21 @@ final class DewWebView: WKWebView {
     let id: String
     let context: ContextMenuContext
     init(id: String, context: ContextMenuContext) { self.id = id; self.context = context }
+  }
+}
+
+/// The end of a WebKit page's print sheet (`WebKitBrowserHandle.runPrint`), told once.
+@MainActor
+final class WebKitPrintEnded: NSObject {
+  private var ended: (@MainActor () -> Void)?
+  init(_ ended: @escaping @MainActor () -> Void) { self.ended = ended }
+
+  /// `NSPrintOperation`'s sheet ended, printed or not; `contextInfo` is this object, held for the sheet.
+  @objc func printOperationDidRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
+    defer { if let contextInfo { Unmanaged<WebKitPrintEnded>.fromOpaque(contextInfo).release() } }
+    let ended = self.ended
+    self.ended = nil
+    ended?()
   }
 }
 
