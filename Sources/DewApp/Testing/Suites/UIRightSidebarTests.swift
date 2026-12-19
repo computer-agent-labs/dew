@@ -330,6 +330,13 @@ extension UISuites {
         return app.rightPanel.showing && browser.view.window === w && !browser.state.isLoading && browser.state.url != nil
       }
       try await ctx.waitUntil("the open split has its own handle", timeout: 4) { handleShows() }
+      // The split keeps its width in the profile, and the drag below widens it: a launch on a profile an earlier launch
+      // left wider starts near the split's widest (its share of the window), where the drag can't add 40 pt. Start at
+      // the split's first width, as on a new profile.
+      app.rightPanel.width = RightPanelState.initialWidth
+      try await ctx.waitUntil("the split at its first width", timeout: 3) {
+        abs(app.rightPanel.width - RightPanelState.initialWidth) < 0.5
+      }
       await ctx.sleep(0.55)
       let grip = handle.convert(handle.bounds, to: nil)
       let sidebarWidth = app.layout.savedLeftPanelWidth
@@ -337,7 +344,8 @@ extension UISuites {
       let from = NSPoint(x: grip.midX, y: grip.midY)
       await E2EInput.drag(from: from, to: NSPoint(x: from.x - 60, y: from.y), in: w, duration: 0.4)
       ctx.expect(app.rightPanel.width > splitWidth + 40 && app.layout.savedLeftPanelWidth == sidebarWidth,
-                 "dragging between pages resizes the split alone")
+                 "dragging between pages resizes the split alone",
+                 "split \(splitWidth) -> \(app.rightPanel.width) (widest \(app.rightPanel.maxWidth)), sidebar \(sidebarWidth) -> \(app.layout.savedLeftPanelWidth)")
       ctx.capture(w, "sidebar-split-right")
       let main = try ctx.unwrap(app.mainPaneTab, "main tab")
       for target in [main, side] {
