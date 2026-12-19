@@ -33,6 +33,8 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// Pages are freed in place, keeping their history (an engine with patch 0009); off by default, like a stock engine.
   public var canDiscardPages = false
+  /// Its WebKit pages can be freed in place too (a WebKit page's `discard`), with `canDiscardPages`.
+  public var webKitPagesCanBeFreed = false
   public var extensionsSeePrivatePages = false
   /// Hosts whose server is down: a load there fails with ERR_CONNECTION_REFUSED without committing anything, as in
   /// Chromium (the previous page stays; the error replaces it). Take one out and the next load, or retry, gets through.
@@ -306,7 +308,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public let profile: ProfileKind
   /// The engine its config asked for (`BrowserConfig.engine`): a mock engine standing in for WebKit makes WebKit pages.
   public let pageEngine: PageEngine
-  public var capabilities: PageCapabilities { pageEngine == .webkit ? .none : .engine }
+  public var capabilities: PageCapabilities {
+    guard pageEngine == .webkit else { return .engine }
+    return engine?.webKitPagesCanBeFreed == true
+      ? PageCapabilities(canDiscard: true, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false,
+                         runsExtensions: false) : .none
+  }
   public let view: NSView
   public weak var delegate: (any BrowserHandleDelegate)?
   public private(set) var state = BrowserState()
@@ -625,6 +632,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify([.discard, .loading, .audio, .media, .mediaSession, .focus, .content])
     return true
   }
+  /// Kept for Back after an engine switch (`setKeptForBack`).
+  public private(set) var keptForBack = false
+  public func setKeptForBack(_ kept: Bool) { keptForBack = kept }
   public func reloadIfDiscarded() {
     guard state.isDiscarded, let url = history[safe: index]?.url else { return }
     state.isDiscarded = false

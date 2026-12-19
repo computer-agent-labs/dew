@@ -1545,6 +1545,12 @@ final class WebKitExtensionHost: NSObject {
     WebKitExtensionBridge.shared.serve(page, extensions: applicable(to: page))
   }
 
+  /// `page` is back from being kept for Back after an engine switch: its stand-in is made again.
+  func pageBack(_ page: WebKitBrowserHandle) {
+    guard pages.contains(where: { $0 === page }) else { return }
+    WebKitExtensionBridge.shared.serve(page, extensions: applicable(to: page))
+  }
+
   /// `page`'s web view was replaced (freed in place, `WebKitBrowserHandle.discard`): its address and title are watched
   /// on the new one.
   func pageViewReplaced(_ page: WebKitBrowserHandle) {

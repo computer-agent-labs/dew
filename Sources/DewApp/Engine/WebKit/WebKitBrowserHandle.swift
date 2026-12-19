@@ -646,6 +646,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     sessionFrames.removeAll()
     editableFrames.removeAll()
     focusFrames.removeAll()
+    // Its passkey requests end (Dew's passkey card with them) and its fields' tokens go, as at a new document.
+    fieldTokens.removeAll()
+    passkeys.documentEnded()
     painted = false
     paintAnswered = false
     commits &+= 1  // a paint check under way is the old document's
@@ -669,8 +672,27 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     state.mainContentLoadedAt = nil
     state.navigationPendingSince = nil
     delegate?.browserDidUpdateState(self, changed: [.discard, .loading, .audio, .media, .mediaSession, .focus, .content])
+    engine?.visitsChanged()
     return true
   }
+
+  /// Frozen for Back after an engine switch, the page is no tab for extensions: its stand-in goes (a hidden Chromium page
+  /// with its own renderer, which extensions would list beside the page that replaced it). Brought back, it gets a new
+  /// one, as a page that opens.
+  func setKeptForBack(_ kept: Bool) {
+    guard !closed, kept != keptForBack else { return }
+    keptForBack = kept
+    guard #available(macOS 15.4, *) else { return }
+    if kept {
+      WebKitExtensionBridge.shared.pageKeptForBack(self)
+    } else {
+      extensionHost(of: webView)?.pageBack(self)
+    }
+  }
+
+  /// Kept for Back after an engine switch (`setKeptForBack`): no stand-in is made for it meanwhile, whatever an extension
+  /// loading asks.
+  private(set) var keptForBack = false
 
   /// A discarded page's history comes back in a new web view, which loads its current entry.
   func reloadIfDiscarded() {

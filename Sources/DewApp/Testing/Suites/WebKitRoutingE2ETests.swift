@@ -3259,7 +3259,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     _ = try await navigate(ctx, app, tab, to: f.url("/canvas/unstyled.html"), in: .webkit)
     app.runtime.goBack(tab)
     let back = try await navigate(ctx, app, tab, to: f.url("/canvas/dark.html", alt: true), in: .chromium, alreadyGoing: true)
-    ctx.expect(back !== c, "Back made a new Chromium page (a switch)")
+    // An engine that frees pages in place keeps the page the switch left, frozen: Back brings that page back.
+    ctx.expect(app.runtime.engine.canDiscardPages ? back === c : back !== c, "Back: the page the switch left, else a new Chromium page")
     return (tab, back)
   }
 

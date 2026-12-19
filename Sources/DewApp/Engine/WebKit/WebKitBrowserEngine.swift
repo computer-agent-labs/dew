@@ -490,9 +490,11 @@ final class WebKitBrowserEngine: BrowserEngine {
     storageAccess.forget(page.profile)
   }
 
-  /// A page committed a document or closed: an Allow for this visit ends for a site no page of its profile shows.
+  /// A page committed a document, was freed in place or closed: an Allow for this visit ends for a site no page of its
+  /// profile shows. A freed page (a hidden one, or one an engine switch left for Back) shows none: it loads its entry
+  /// again when it comes back, and asks again.
   func visitsChanged() {
-    siteDecisions.endVisits(showing: livePages.map { ($0.profile, $0.promptSite) })
+    siteDecisions.endVisits(showing: livePages.filter { !$0.state.isDiscarded }.map { ($0.profile, $0.promptSite) })
   }
 
   /// The page scripts that run on WebKit pages (`UserScript.onWebKitPages`: the login and address / card scripts), as

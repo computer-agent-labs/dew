@@ -952,6 +952,112 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(listed).loadedURLs.last, URL(string: "https://www.netflix.com/watch/1")!)
   }
 
+  /// The page an engine switch left is frozen in place once it's off screen, not closed: Back from the new page's first
+  /// entry brings it back with its whole history, Forward returns to the page Back left (frozen the same way), and a new
+  /// entry at the end of the history closes what was ahead.
+  func testBackAndForwardBringBackThePagesASwitchLeftWithTheirHistory() async throws {
+    chromium.canDiscardPages = true
+    webKit.canDiscardPages = true
+    webKit.webKitPagesCanBeFreed = true
+    let a = URL(string: "https://example.com/a")!, b = URL(string: "https://example.com/b")!
+    let netflix = URL(string: "https://www.netflix.com/watch/1")!
+    let tab = await openTab(a.absoluteString)
+    let first = page(tab)
+    first.simulateNavigation(to: b, userGesture: true, isRedirect: false)
+    await settle()
+    first.simulateNavigation(to: netflix, userGesture: true, isRedirect: false)
+    await settle()
+    let second = page(tab)
+    XCTAssertEqual(second.pageEngine, .webkit)
+    runtime.finishEngineSwitch(of: tab)  // the new page drew: the old one leaves the screen
+    XCTAssertFalse(first.isClosed, "kept")
+    XCTAssertTrue(first.state.isDiscarded, "frozen in place")
+    XCTAssertTrue(first.ignoresMouseMoves, "shielded from the pointer while it was left")
+    XCTAssertTrue(first.keptForBack, "kept for Back: no tab of its own meanwhile")
+    XCTAssertEqual(runtime.frozenBack[tab.id]?.count, 1)
+    XCTAssertTrue(runtime.canGoBack(tab))
+
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertTrue(page(tab) === first, "the same page, back")
+    XCTAssertFalse(first.state.isDiscarded)
+    XCTAssertFalse(first.ignoresMouseMoves, "it takes the pointer again")
+    XCTAssertFalse(first.keptForBack, "a tab again")
+    XCTAssertEqual(first.loadedURLs.last, b, "at the entry it showed")
+    XCTAssertEqual(first.state.url, b)
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertEqual(first.state.url, a, "its history kept: Back goes on in it")
+    runtime.goForward(tab)
+    await settle()
+    XCTAssertEqual(first.state.url, b)
+    runtime.finishEngineSwitch(of: tab)
+    XCTAssertTrue(second.state.isDiscarded, "the page Back left, frozen too")
+    XCTAssertTrue(tab.liveState.canGoForward)
+    runtime.goForward(tab)
+    await settle()
+    XCTAssertTrue(page(tab) === second, "Forward brings it back")
+    XCTAssertEqual(second.state.url, netflix)
+    runtime.finishEngineSwitch(of: tab)
+
+    // Back again, then a new entry at the end of its history: the page ahead closes.
+    runtime.goBack(tab)
+    await settle()
+    runtime.finishEngineSwitch(of: tab)
+    XCTAssertTrue(page(tab) === first)
+    first.simulateNavigation(to: URL(string: "https://example.com/c")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(second.isClosed, "what was ahead goes")
+    XCTAssertFalse(tab.liveState.canGoForward)
+    XCTAssertNil(runtime.frozenForward[tab.id])
+
+    // Unloaded, its frozen pages close with it.
+    first.simulateNavigation(to: netflix, userGesture: true, isRedirect: false)
+    await settle()
+    runtime.finishEngineSwitch(of: tab)
+    XCTAssertTrue(first.state.isDiscarded)
+    runtime.unload(tab)
+    XCTAssertTrue(first.isClosed)
+  }
+
+  /// Two switches (Chromium, WebKit, Chromium), Back to the WebKit page, then the first site set to WebKit: its frozen
+  /// Chromium page no longer fits, so it closes, and Back loads its entry in the WebKit page rather than doing nothing.
+  func testBackToAnOlderFrozenPageRoutingNoLongerFitsLoadsItsEntryInTheEngineRoutingGives() async throws {
+    chromium.canDiscardPages = true
+    webKit.canDiscardPages = true
+    webKit.webKitPagesCanBeFreed = true
+    let a = URL(string: "https://example.com/a")!, netflix = URL(string: "https://www.netflix.com/watch/1")!
+    let org = PagePreference(host: "example.org")
+    org.engine = .chromium
+    library.addPagePreference(org)
+    let tab = await openTab(a.absoluteString)
+    let first = page(tab)
+    first.simulateNavigation(to: netflix, userGesture: true, isRedirect: false)
+    await settle()
+    let second = page(tab)
+    runtime.finishEngineSwitch(of: tab)
+    second.simulateNavigation(to: URL(string: "https://example.org/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium)
+    runtime.finishEngineSwitch(of: tab)
+    XCTAssertEqual(runtime.frozenBack[tab.id]?.count, 2, "both pages the switches left are frozen")
+    runtime.goBack(tab)
+    await settle()
+    runtime.finishEngineSwitch(of: tab)
+    XCTAssertTrue(page(tab) === second, "Back: the WebKit page, brought back")
+
+    let com = PagePreference(host: "example.com")
+    com.engine = .webkit
+    library.addPagePreference(com)
+    XCTAssertTrue(runtime.canGoBack(tab), "Back is offered")
+    runtime.goBack(tab)
+    await settle()
+    XCTAssertTrue(first.isClosed, "the frozen Chromium page no longer fits: it closes")
+    // Routing gives WebKit, the page's engine already: Back loads the entry in it.
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    XCTAssertEqual(page(tab).loadedURLs.last, a, "Back goes somewhere: its entry, loaded again in the engine routing gives it")
+  }
+
   /// Back after the visit went to Chromium (a stall) doesn't take the site's list page back to WebKit; Back to a sign-in
   /// page keeps the engine it was in, over a saved WebKit choice.
   func testBackHoldsTheVisitsSwitchAndTheLock() async {

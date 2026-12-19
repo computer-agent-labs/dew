@@ -222,7 +222,8 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   /// showing a document (an extension loaded while it was open) gets its placeholder at once.
   private func makeStandIn(for page: WebKitBrowserHandle) -> StandIn? {
     if let standIn = standIns[ObjectIdentifier(page)] { return standIn }
-    guard isAvailable, let chromium = page.engine?.chromiumEngine else { return nil }
+    // A page kept for Back after an engine switch is no tab meanwhile: it gets one when it's back (`pageBack`).
+    guard isAvailable, !page.keptForBack, let chromium = page.engine?.chromiumEngine else { return nil }
     start()
     let profile = page.profile
     // The page's own size, as extensions read it off the tab (`tab.width`, `height`), and the most its surface takes.
@@ -653,6 +654,16 @@ final class WebKitExtensionBridge: NSObject, WKScriptMessageHandlerWithReply {
   func pageClosed(_ page: WebKitBrowserHandle) {
     handlers[ObjectIdentifier(page)] = nil
     frameListeners[ObjectIdentifier(page)] = nil
+    closeStandIn(of: page)
+  }
+
+  /// `page` was frozen for Back after an engine switch: no tab for extensions meanwhile, so its stand-in closes (its
+  /// handlers stay on the page's configuration; `serve` makes a new stand-in when it's back).
+  func pageKeptForBack(_ page: WebKitBrowserHandle) {
+    closeStandIn(of: page)
+  }
+
+  private func closeStandIn(of page: WebKitBrowserHandle) {
     guard let standIn = standIns.removeValue(forKey: ObjectIdentifier(page)) else { return }
     dropInsertedSheets(standIn, from: page)
     revivals.removeAll { $0 === standIn }

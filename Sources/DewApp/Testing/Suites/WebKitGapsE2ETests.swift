@@ -566,6 +566,143 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("a zoom ends it", timeout: 3) { b.state.pageWidthFitFactor == nil }
         b.setZoomLevel(0)
       }
+
+      // Back after an engine switch: the Chromium page a link to a WebKit page left is frozen in place, not closed; Back
+      // brings it back with its whole history, and Forward returns to the WebKit page, frozen the same way.
+      s.test("back after a switch: Back from a WebKit page brings back the Chromium page it left with its history; Forward returns",
+             timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        guard app.runtime.engine.canDiscardPages else { try ctx.skip("this engine can't free a page in place") }
+        let (tab, chromium) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", alt: true)
+        ctx.expectEqual(chromium.pageEngine, .chromium, "unlisted: Chromium")
+        let a = f.url("/nav/a.html", alt: true), b = f.url("/nav/b.html", alt: true), c = f.url("/nav/c.html", alt: true)
+        // As a person's clicks: Chromium's Back skips an entry its page left with no user gesture.
+        for url in [b, c] {
+          _ = try await ctx.js(chromium, "(setTimeout(() => { location.href = \(WebKitRoutingE2ESuites.quoted(url.absoluteString)) }, 0), 1)",
+                               userGesture: true)
+          _ = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: url, in: .chromium, alreadyGoing: true)
+        }
+        let webKit = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: f.url("/nav/a.html"), in: .webkit)
+        try await ctx.waitUntil("the Chromium page frozen in place", timeout: 10) { chromium.state.isDiscarded }
+        // An Allow this time on the WebKit page: it lasts while the page shows its site, not while it's frozen.
+        let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        let site = try ctx.fixture("/")
+        engine.siteDecisions.allowOnce(.geolocation, origin: site, profile: webKit.profile)
+        engine.visitsChanged()
+        ctx.expect(engine.siteDecisions.isAllowedOnce(.geolocation, origin: site, profile: webKit.profile), "allowed during the visit")
+
+        for (url, what) in [(c, "c"), (b, "b"), (a, "a")] {
+          // A page brought back loads its entry again: Back is there once it says so.
+          try await ctx.waitUntil("Back to \(what) is there", timeout: 10) { app.runtime.canGoBack(tab) }
+          app.runtime.goBack(tab)
+          let now = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: url, in: .chromium, alreadyGoing: true)
+          ctx.expect(now === chromium, "Back to \(what): the page the switch left")
+        }
+        try await ctx.waitUntil("the WebKit page frozen too", timeout: 10) { webKit.state.isDiscarded }
+        ctx.expect(!engine.siteDecisions.isAllowedOnce(.geolocation, origin: site, profile: webKit.profile),
+                   "the visit ended with the page frozen: a new page of the site asks again")
+        for (url, what) in [(b, "b"), (c, "c")] {
+          try await ctx.waitUntil("Forward to \(what) is there", timeout: 10) { tab.liveState.canGoForward }
+          app.runtime.goForward(tab)
+          _ = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: url, in: .chromium, alreadyGoing: true)
+          ctx.log("forward to \(what)")
+        }
+        try await ctx.waitUntil("Forward to the WebKit page is there", timeout: 10) { tab.liveState.canGoForward }
+        app.runtime.goForward(tab)
+        let ahead = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: f.url("/nav/a.html"), in: .webkit, alreadyGoing: true)
+        ctx.expect(ahead === webKit, "Forward: the WebKit page Back left")
+      }
+
+      // A WebKit page an engine switch keeps for Back is no tab for extensions meanwhile: its stand-in goes, so an
+      // extension's tabs.query lists the tab once; brought back, the page has a stand-in again.
+      s.test("back after a switch: an extension lists the tab once while its WebKit page is kept for Back, and the page has a stand-in again once back",
+             timeout: 150, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        guard app.runtime.engine.canDiscardPages else { try ctx.skip("this engine can't free a page in place") }
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let (tab, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "kept-w"])
+        let webKit = try ctx.unwrap(page as? WebKitBrowserHandle, "a WebKit page")
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        // The document that ran first may predate the probe: marked, so the wait is for the next one's content script.
+        _ = try await ctx.js(page, "(window.__bppOld = true, true)")
+        page.reload(ignoringCache: false)
+        try await ctx.waitForJS(page, "!window.__bppOld && document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'",
+                                timeout: 20)
+        try await ctx.waitUntil("the WebKit page's stand-in ready", timeout: 15) { WebKitExtensionBridge.shared.isStandInReady(for: webKit) }
+        @MainActor func listed(from asker: any BrowserHandle, _ marker: String) async throws -> Int {
+          let urls = (try await WebKitExtensionBridgeE2ESuites.ask(ctx, asker, "tabs", key: "bpp_tabs"))["urls"].array ?? []
+          return urls.filter { $0.string?.contains(marker) == true }.count
+        }
+        ctx.expectEqual(try await listed(from: page, "n=kept-w"), 1, "the WebKit page: one tab")
+
+        // A switch to Chromium, as the bar's Load in Chromium makes (a WebKit page's link to another site keeps its visit).
+        let other = f.url("/extension-matrix/light.html", ["n": "kept-c"], alt: true)
+        app.runtime.switchEngine(tab, to: .chromium, url: other)
+        let chromium = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: other, in: .chromium, alreadyGoing: true)
+        try await ctx.waitUntil("the WebKit page kept for Back", timeout: 10) { webKit.state.isDiscarded }
+        try await ctx.waitForJS(chromium, "document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+        ctx.expect(WebKitExtensionBridge.shared.standIn(for: webKit) == nil, "its stand-in went")
+        // An extension loading meanwhile serves every page of the host: not this one while it's kept.
+        let second = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-second-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(second) }
+        await extensions.refresh()
+        try await ctx.waitUntil("the second extension in WebKit", timeout: 15) { host.statuses.first { $0.id == second }?.loaded == true }
+        await ctx.sleep(0.5)
+        ctx.expect(WebKitExtensionBridge.shared.standIn(for: webKit) == nil, "no stand-in made for it by the extension's load")
+        ctx.expectEqual(try await listed(from: chromium, "n=kept-w"), 0, "the page kept for Back isn't listed")
+        ctx.expectEqual(try await listed(from: chromium, "n=kept-c"), 1, "the tab is listed once, as the Chromium page")
+
+        try await ctx.waitUntil("Back is there", timeout: 10) { app.runtime.canGoBack(tab) }
+        app.runtime.goBack(tab)
+        let back = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: f.url("/extension-matrix/light.html", ["n": "kept-w"]),
+                                                             in: .webkit, alreadyGoing: true)
+        ctx.expect(back === webKit, "Back: the page kept")
+        try await ctx.waitUntil("a stand-in again", timeout: 15) { WebKitExtensionBridge.shared.isStandInReady(for: webKit) }
+        try await ctx.waitForJS(back, "document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+        ctx.expectEqual(try await listed(from: back, "n=kept-w"), 1, "listed again, once")
+        // The Chromium page this Back left is kept too, frozen by Chromium's own discard: Chromium's tab model still
+        // lists such a page (as a discarded tab). Logged, not pinned.
+        ctx.log("kept Chromium page listed: \(try await listed(from: back, "n=kept-c"))")
+      }
+
+      // A WebKit page an engine switch freezes for Back ends its document's passkey requests, as a new document does: Dew's
+      // passkey card goes with them, and doesn't stay over the Chromium page.
+      s.test("back after a switch: a WebKit page's passkey card goes when the switch freezes the page", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        guard app.runtime.engine.canDiscardPages else { try ctx.skip("this engine can't free a page in place") }
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        DRMRouteMatcher.e2eHosts.insert("localhost:\(try ctx.unwrap(try ctx.fixture("/").port, "fixture port"))")
+        ctx.onCleanup { while app.cards.top != nil { app.cards.topList.dismiss() } }
+        @MainActor func card() -> (any PasskeyRequest)? {
+          if case .passkey(let r)? = app.cards.top { return r } else { return nil }
+        }
+        var rp = URLComponents(url: try ctx.fixture("/dialogs/passkey-rp.html"), resolvingAgainstBaseURL: false)!
+        rp.host = "localhost"
+        let url = try ctx.unwrap(rp.url, "localhost URL")
+        let tree = try await ctx.workspace(d, "Passkey switch", tree: [("page", [])], urls: [url])
+        let id = tree["page"]
+        try await ctx.clickRow(d, w, id)
+        let b = try await ctx.readyBrowser(d, w, id, fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+        let webKit = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
+        try await ctx.waitForJS(b, "!!document.getElementById('create')", timeout: 15)
+        _ = try await ctx.js(b, "(document.getElementById('create').click(), true)", userGesture: true)
+        try await ctx.waitUntil("Dew's passkey card", timeout: 10) { card() != nil }
+
+        let other = f.url("/nav/a.html", [:], alt: true)
+        app.runtime.switchEngine(tab, to: .chromium, url: other)
+        _ = try await WebKitRoutingE2ESuites.navigate(ctx, app, tab, to: other, in: .chromium, alreadyGoing: true)
+        try await ctx.waitUntil("the WebKit page kept for Back", timeout: 10) { webKit.state.isDiscarded }
+        try await ctx.waitUntil("its passkey card went with its request", timeout: 5) { card() == nil }
+      }
     }]
   }
 

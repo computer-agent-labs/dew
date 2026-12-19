@@ -1140,6 +1140,9 @@ public struct PageSiteSettings: Equatable, Sendable {
   func discard() -> Bool
   /// A discarded page starts loading again now, shown or not. Nothing for a page that isn't discarded.
   func reloadIfDiscarded()
+  /// Frozen for Back after an engine switch (`TabRuntime`), or brought back: while kept, the page is no tab of its own
+  /// (a WebKit page's extension stand-in goes, and comes again when it's back).
+  func setKeptForBack(_ kept: Bool)
   /// While on, the page draws `<select>` and other popups itself instead of a native menu (`BrowserEngine
   /// .canKeepPopupsInPage`): a popup opened then shows in the page's screenshots and takes DevTools keys, and a DevTools
   /// click on a `<select>` doesn't wait in a native menu until someone picks. A popup already open stays as it opened.

@@ -1344,6 +1344,9 @@ public final class TabRuntime {
     finishEngineSwitch(of: tab)
     unshownBrowsers.removeValue(forKey: tab.id)?.close(force: true)
     crossEngineBack[tab.id] = nil
+    historyMoves[tab.id] = nil
+    closeFrozenPages(of: tab, back: true)
+    closeFrozenPages(of: tab, back: false)
     if let handle = browsers[tab.id] { forgetCertificateWarning(registeredID(of: handle)) }
     // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
     // matches neither the page made again nor a switch after it. A tab that never switched has none and gets none.
@@ -1761,7 +1764,15 @@ public final class TabRuntime {
 
   public func goBack(_ tab: BrowserTab) {
     crashReloads[tab.id] = nil
-    if let b = browsers[tab.id], b.state.canGoBack { b.goBack(); return }
+    if let b = browsers[tab.id], b.state.canGoBack { historyMoves[tab.id] = true; b.goBack(); return }
+    // The page an engine switch left, frozen in place: it comes back with its whole history (a switch still showing
+    // it under its cover ends first, which freezes it).
+    finishEngineSwitch(of: tab)
+    if let b = browsers[tab.id], let frozen = takeFrozenPage(of: tab, back: true, from: b) {
+      crossEngineBack[tab.id] = nil
+      bringBack(frozen, to: tab, from: b, back: true)
+      return
+    }
     // The page an engine switch left (WebKit routing): Back goes to it, in the engine routing gives it now (Chromium
     // with the switch off).
     if let b = browsers[tab.id], let back = crossEngineBack.removeValue(forKey: tab.id) {
@@ -1776,7 +1787,19 @@ public final class TabRuntime {
   }
   public func goForward(_ tab: BrowserTab) {
     crashReloads[tab.id] = nil
-    browsers[tab.id]?.goForward()
+    if let b = browsers[tab.id], !b.state.canGoForward {
+      finishEngineSwitch(of: tab)
+      if let frozen = takeFrozenPage(of: tab, back: false, from: b) {
+        bringBack(frozen, to: tab, from: b, back: false)
+        return
+      }
+      // Routing puts the page ahead in the other engine now: it loads there.
+      if let ahead = closeFrozenPages(of: tab, back: false), let url = ahead.url {
+        switchEngine(tab, to: webKitRouting.backEngine(for: tab, url: url, was: ahead.page.pageEngine, browser: b), url: url)
+        return
+      }
+    }
+    if let b = browsers[tab.id] { historyMoves[tab.id] = true; b.goForward() }
   }
   /// A crashed page reloads as `reloadCrashed` does (in place; a crash within `crashRetryWindow` of it is a crash again);
   /// a page stuck since its last report (its card showing, or waited on), as the card's Reload does (a plain reload can't
@@ -1815,7 +1838,8 @@ public final class TabRuntime {
     browsers[tab.id]?.stopLoading()
   }
   public func canGoBack(_ tab: BrowserTab) -> Bool {
-    tab.liveState.canGoBack || crossEngineBack[tab.id] != nil || (tab.liveState.opener?.workspace != nil)
+    tab.liveState.canGoBack || crossEngineBack[tab.id] != nil || frozenBack[tab.id]?.isEmpty == false
+      || (tab.liveState.opener?.workspace != nil)
   }
 
   // MARK: The error card's retries (`ErrorAutoRetry`)
@@ -3536,6 +3560,29 @@ public final class TabRuntime {
   /// Per tab that switched engine, its switches and unloads since its first switch: a late history answer is only for
   /// the switch that asked. Never reset, only increased.
   private(set) var engineSwitchSerials: [UUID: Int] = [:]
+  /// A page an engine switch left, kept frozen in place (`BrowserHandle.discard`: its document and process gone, its
+  /// back/forward history kept). `samePage`: the switch loaded its page again in the other engine, so Back to it goes
+  /// one entry back in it.
+  struct FrozenPage {
+    let page: any BrowserHandle
+    let url: URL?
+    let samePage: Bool
+  }
+  /// Per tab, the pages engine switches left, newest last: Back from the first entry of the tab's page brings the newest
+  /// back with its whole history (`bringBack`), and the page it leaves goes to `frozenForward`, which Forward from the
+  /// last entry brings back the same way. At most `frozenPagesKept` each way; a new entry at the end of the page's
+  /// history, a new switch or the page's unload closes those ahead.
+  private(set) var frozenBack: [UUID: [FrozenPage]] = [:]
+  private(set) var frozenForward: [UUID: [FrozenPage]] = [:]
+  static let frozenPagesKept = 3
+  /// How the page now under a switch's cover is kept once it's off screen (`finishEngineSwitch`): as Back or as
+  /// Forward; none, it closes.
+  private var freezesAs: [UUID: (back: Bool, samePage: Bool)] = [:]
+  /// Whether the tab's latest main-frame navigation moves in its history (Back, Forward, a frozen page brought back) or
+  /// adds an entry, as decided: only an added entry's address, when it shows, cuts what's ahead. Taken by the address
+  /// change it leads to. Nothing decided is no new entry: a page Chromium keeps in its back-forward cache comes back with
+  /// no navigation decision.
+  private var historyMoves: [UUID: Bool] = [:]
 
   /// The view to show for `tab`: the page it's leaving while its replacement in the other engine loads, else its page's
   /// (a replacement holds the page it's leaving itself, `switchEngine`).
@@ -3558,9 +3605,37 @@ public final class TabRuntime {
     if shown != nil { tab.liveState.browserGeneration &+= 1 } else { finishEngineSwitch(of: tab) }
     engineSwitchSerials[tab.id, default: 0] &+= 1
     if recordsBack { recordCrossEngineBack(of: tab, leaving: old, for: url) }
+    // The page it leaves is kept frozen once it's off screen (`finishEngineSwitch`): as Back, or after a Back that is
+    // this switch, as Forward. A new switch is a new way forward: the pages Back left go.
+    if shown == nil { freezesAs[tab.id] = (back: recordsBack, samePage: recordsBack && Self.samePage(url, old.state.url)) }
+    if recordsBack { closeFrozenPages(of: tab, back: false) }
     let wasVisible = visibleTabIDs.contains(tab.id)
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, startsHidden: !wasVisible,
                                                     engine: pageEngine))
+    takeOver(tab, from: old, with: handle, shown: shown, focusCarried: focusCarried, focusWindow: focusWindow, url: url)
+    if pageEngine == .webkit {
+      let tabID = tab.id
+      webKitRouting.willLoad(handle, in: tab, url: url, source: old) { [weak self, weak old] in
+        guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
+        self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
+      }
+    } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
+      setAppliedUserAgent(userAgent, of: handle)
+      // Only while it's still the tab's page (a switch undone meanwhile closed it).
+      applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
+        guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
+        handle.load(url)
+      }
+    } else {
+      handle.load(url)
+    }
+  }
+
+  /// `handle` becomes `tab`'s page in `old`'s place, `old` staying on screen under a cover until `handle` drew
+  /// (`finishEngineSwitch`); `shown`: an earlier switch's page still showing, which stays instead.
+  private func takeOver(_ tab: BrowserTab, from old: any BrowserHandle, with handle: any BrowserHandle,
+                        shown: (any BrowserHandle, EngineSwitchCover)?, focusCarried: Bool, focusWindow: ObjectIdentifier?, url: URL) {
+    let wasVisible = visibleTabIDs.contains(tab.id)
     let previousHost = PagePreference.normalizedHost((old.state.documentURL ?? old.state.url ?? tab.url)?.host())
     lastDocumentHosts[registeredID(of: handle)] = previousHost
     browsers.removeValue(forKey: tab.id)
@@ -3582,7 +3657,7 @@ public final class TabRuntime {
       shownCover.removeFromSuperview()
       old.view.removeFromSuperview()
       webKitRouting.browserClosed(old)
-      if pageEngine == .webkit { unshownBrowsers.updateValue(old, forKey: tab.id)?.close(force: true) } else { old.close(force: true) }
+      if handle.pageEngine == .webkit { unshownBrowsers.updateValue(old, forKey: tab.id)?.close(force: true) } else { old.close(force: true) }
       retiringBrowsers[tab.id] = page
       cover = shownCover
     } else {
@@ -3611,28 +3686,78 @@ public final class TabRuntime {
     handle.view.addSubview(cover)
     if wasVisible { handle.setVisible(true) }
     tab.liveState.loadState = .loading(0)
-    log.info("engine switch: \(old.pageEngine.rawValue, privacy: .public) → \(pageEngine.rawValue, privacy: .public)")
+    log.info("engine switch: \(old.pageEngine.rawValue, privacy: .public) → \(handle.pageEngine.rawValue, privacy: .public)")
     let generation = tab.liveState.browserGeneration
     scheduleEngineSwitchCoverDeadline { [weak self, weak tab] in
       guard let self, let tab, tab.liveState.browserGeneration == generation else { return }
       self.finishEngineSwitch(of: tab)
     }
-    if pageEngine == .webkit {
-      let tabID = tab.id
-      webKitRouting.willLoad(handle, in: tab, url: url, source: old) { [weak self, weak old] in
-        guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
-        self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
+  }
+
+  /// `page`, off screen, frozen in place; nil when it can't be (it can't be freed: a page another page opened, one in
+  /// fullscreen; or the switch loaded its only page again, so there's nothing to go back to in it).
+  private func freeze(_ page: any BrowserHandle, samePage: Bool) -> FrozenPage? {
+    guard !(samePage && !page.state.canGoBack), page.capabilities.canDiscard, !page.state.isCrashed else { return nil }
+    let url = page.state.url
+    page.setVisible(false)
+    guard page.discard() else { return nil }
+    page.setKeptForBack(true)
+    log.info("engine switch: the page left is frozen (\(page.pageEngine.rawValue, privacy: .public))")
+    return FrozenPage(page: page, url: url, samePage: samePage)
+  }
+
+  /// The newest frozen page Back (or Forward) brings back, taken off its list, when routing puts the entry it shows
+  /// in that page's engine (`WebKitRouting.backEngine`: a site's saved engine, a sign-in's lock, a visit that went to
+  /// Chromium, the switch off). Otherwise that way's frozen pages close, and nil: Back goes as before
+  /// (`crossEngineBack`), Forward loads the page in the engine routing gives.
+  private func takeFrozenPage(of tab: BrowserTab, back: Bool, from current: any BrowserHandle) -> FrozenPage? {
+    guard let frozen = (back ? frozenBack[tab.id] : frozenForward[tab.id])?.last else { return nil }
+    // Back to a page loaded again in the other engine goes to the entry before it: routing is asked for that one.
+    let url = (back && frozen.samePage ? crossEngineBack[tab.id]?.url : nil) ?? frozen.url
+    guard let url, webKitRouting.backEngine(for: tab, url: url, was: frozen.page.pageEngine, browser: current) == frozen.page.pageEngine else {
+      if back {
+        // Back still goes to that entry: loaded again in the engine routing gives it now, as the first Back after a
+        // switch goes (`crossEngineBack`).
+        if crossEngineBack[tab.id] == nil, let url { crossEngineBack[tab.id] = (url, frozen.page.pageEngine) }
+        closeFrozenPages(of: tab, back: true)
       }
-    } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
-      setAppliedUserAgent(userAgent, of: handle)
-      // Only while it's still the tab's page (a switch undone meanwhile closed it).
-      applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
-        guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
-        handle.load(url)
-      }
-    } else {
-      handle.load(url)
+      return nil
     }
+    if back { frozenBack[tab.id]?.removeLast() } else { frozenForward[tab.id]?.removeLast() }
+    return frozen
+  }
+
+  /// `frozen` is `tab`'s page again, in `current`'s place, as an engine switch puts a page there; it loads its entry
+  /// again (or, after a switch that loaded the same page, the one before it). `current` is kept frozen the other way.
+  private func bringBack(_ frozen: FrozenPage, to tab: BrowserTab, from current: any BrowserHandle, back: Bool) {
+    let page = frozen.page
+    engineSwitchSerials[tab.id, default: 0] &+= 1
+    freezesAs[tab.id] = (back: !back, samePage: false)
+    page.setAudioMuted(tab.liveState.isMuted)
+    // Left under the switch's cover, it was shielded from the pointer: it takes it again, as a page a switch makes.
+    page.setIgnoresMouseMoves(false)
+    page.setKeptForBack(false)
+    let focusCarried = retiringFocus.remove(tab.id) != nil, focusWindow = retiringFocusWindows.removeValue(forKey: tab.id)
+    // Its address, shown again, is a move in the history, not a new entry: what's frozen ahead stays.
+    historyMoves[tab.id] = true
+    takeOver(tab, from: current, with: page, shown: nil, focusCarried: focusCarried, focusWindow: focusWindow,
+             url: frozen.url ?? current.state.url ?? URL(string: "about:blank")!)
+    log.info("engine switch: a frozen page comes back (\(back ? "back" : "forward", privacy: .public))")
+    if back && frozen.samePage { page.goBack() } else { page.reloadIfDiscarded() }
+  }
+
+  /// Closes `tab`'s frozen pages one way; the newest of them, closed, for its address.
+  @discardableResult
+  private func closeFrozenPages(of tab: BrowserTab, back: Bool) -> FrozenPage? {
+    let pages = (back ? frozenBack.removeValue(forKey: tab.id) : frozenForward.removeValue(forKey: tab.id)) ?? []
+    if !pages.isEmpty { log.info("engine switch: \(pages.count) frozen page(s) \(back ? "behind" : "ahead", privacy: .public) close") }
+    for frozen in pages { frozen.page.close(force: true) }
+    if back, !pages.isEmpty, let b = browsers[tab.id] {
+      tab.liveState.canGoBack = b.state.canGoBack || crossEngineBack[tab.id] != nil
+    } else if !back, !pages.isEmpty {
+      tab.liveState.canGoForward = browsers[tab.id]?.state.canGoForward ?? false
+    }
+    return pages.last
   }
 
   /// Back after a switch from `old` to `url`: the page `old` showed, else (the same page in the other engine) the entry
@@ -3676,7 +3801,15 @@ public final class TabRuntime {
     retiringCovers.removeValue(forKey: tab.id)?.removeFromSuperview()
     old.view.removeFromSuperview()
     webKitRouting.browserClosed(old)  // its delegate went at the switch: no close reaches routing by itself
-    old.close(force: true)
+    if let how = freezesAs.removeValue(forKey: tab.id), let frozen = freeze(old, samePage: how.samePage) {
+      var kept = (how.back ? frozenBack[tab.id] : frozenForward[tab.id]) ?? []
+      kept.append(frozen)
+      while kept.count > Self.frozenPagesKept { kept.removeFirst().page.close(force: true) }
+      if how.back { frozenBack[tab.id] = kept } else { frozenForward[tab.id] = kept }
+      if how.back { tab.liveState.canGoBack = true } else { tab.liveState.canGoForward = true }
+    } else {
+      old.close(force: true)
+    }
     tab.liveState.browserGeneration &+= 1
     retiringFocusWindows[tab.id] = nil
     if retiringFocus.remove(tab.id) != nil, let handle = browsers[tab.id] { focusWhenShown(handle) }
@@ -3932,10 +4065,21 @@ public final class TabRuntime {
     } else if urlChanged, !Self.sameRoute(pendingHistoryTitle[tab.id]?.url, state.url) {
       pendingHistoryTitle[tab.id] = nil
     }
+    // A new address at the end of the page's history (a new entry, not a move within it or a reload) cuts what was
+    // ahead: the pages Back left frozen too. Told by the navigation, not by the state: the engine can report the new
+    // address and the end of the history in either order.
+    if urlChanged, historyMoves.removeValue(forKey: tab.id) == false, !state.canGoForward, frozenForward[tab.id]?.isEmpty == false {
+      closeFrozenPages(of: tab, back: false)
+    } else if !urlChanged, changed.contains(.loading), !state.isLoading {
+      // A load that ended at the same address (a download, an empty answer, a stop) added no entry: a later address
+      // change by the History API isn't taken for it.
+      historyMoves[tab.id] = nil
+    }
     if changed.contains(.navigation) {
-      let canGoBack = state.canGoBack || crossEngineBack[tab.id] != nil
+      let canGoBack = state.canGoBack || crossEngineBack[tab.id] != nil || frozenBack[tab.id]?.isEmpty == false
       if live.canGoBack != canGoBack { live.canGoBack = canGoBack }
-      if live.canGoForward != state.canGoForward { live.canGoForward = state.canGoForward }
+      let canGoForward = state.canGoForward || frozenForward[tab.id]?.isEmpty == false
+      if live.canGoForward != canGoForward { live.canGoForward = canGoForward }
     }
     if changed.contains(.content) {
       if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
@@ -5069,6 +5213,17 @@ public final class TabRuntime {
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
+    let policy = decideNavigation(browser, request)
+    // Whether a main-frame navigation that goes ahead moves in the history (`historyMoves`); one canceled or opened
+    // elsewhere adds nothing. A reload keeps what the navigation before it said (a frozen page brought back reloads its
+    // entry); a WebKit page names a history step by its transition alone.
+    if policy == .allow, request.isMainFrame, !request.isRedirect, request.transition != "reload", let page = tab(for: browser) {
+      historyMoves[page.id] = request.isBackForward || request.transition == "back_forward"
+    }
+    return policy
+  }
+
+  private func decideNavigation(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
     if let spare = spareBrowser, spare.handle === browser {
       // Hidden spare preload: block non-replayable (POST/body) navigations on all frames.
       guard EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody) else {

@@ -264,6 +264,7 @@ public extension BrowserHandle {
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }
   func reloadIfDiscarded() {}
+  func setKeptForBack(_ kept: Bool) {}
   func keepPopupsInPage(_ on: Bool) -> Bool { false }
   func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
