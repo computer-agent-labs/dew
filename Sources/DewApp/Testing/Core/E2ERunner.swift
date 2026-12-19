@@ -307,7 +307,10 @@ final class E2ERunner {
       let evidence = focusAttribution(ctx, fallbackFailureMs: failAt)
       focusEvidence = evidence
       ctx.log("focus evidence: \(evidence.verdict)")
-      if evidence.neededForeground && evidence.focusLost {
+      // Dew behind at the failure because the test put it there (a test of what Dew does in the background): the
+      // inactivity is the test's own, so the failure is too. Read from the failure the evidence is about.
+      if evidence.behindOnPurpose { ctx.log("focus: Dew was behind on purpose (the test put it there): the failure stays the test's") }
+      if evidence.neededForeground && evidence.focusLost && !evidence.behindOnPurpose {
         status = .envBlocked
         reason = "\(evidence.verdict); failure not attributable — \(reason ?? "")"
       }
@@ -729,12 +732,14 @@ enum E2EFocusAttribution {
     let focus = losses.isEmpty ? (failed?.appActive == false ? "app inactive at the failure" : "no focus loss in it")
         + (lossText.isEmpty ? "" : "; app inactive " + lossText.joined(separator: "; "))
       : "app inactive " + lossText.joined(separator: "; ")
-    let verdict = needed && lost
+    let behindOnPurpose = failed?.behindOnPurpose == true
+    let verdict = needed && lost && !behindOnPurpose
       ? "env-blocked: \(place) sent \(input); \(focus)"
+      : needed && lost ? "kept: \(place) sent \(input); \(focus), behind because the test put it there"
       : "kept: \(place) — \(needed ? input : "no real input / guard passes") and \(lost || !lossText.isEmpty ? focus : "no focus loss around it")"
     return E2EFocusEvidence(failureAtMs: failAt, step: stepName, windowMs: [lo, hi], keyEvents: keys, mouseEvents: window.count - keys,
                             inactiveGuardRuns: guards, focusLosses: lossText, appActiveAtFailure: failed?.appActive, neededForeground: needed,
-                            focusLost: lost, verdict: verdict)
+                            focusLost: lost, behindOnPurpose: behindOnPurpose, verdict: verdict)
   }
 }
 

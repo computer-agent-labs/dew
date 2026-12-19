@@ -655,6 +655,19 @@ final class SelfTestSuites: E2ESuiteProvider {
         let g = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
                                              inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: held)
         ctx.expect(g.neededForeground && g.focusLost, "inactive past the check stays a focus loss", g.verdict)
+        // Two failures, the first the one judged: whether Dew was behind on purpose is that failure's too, not a later one's.
+        func two(firstOnPurpose: Bool) -> [E2EAssertion] {
+          [E2EAssertion(description: "first", passed: false, detail: nil, atMs: 2300, appActive: false, behindOnPurpose: firstOnPurpose),
+           E2EAssertion(description: "later", passed: false, detail: nil, atMs: 2900, appActive: false, behindOnPurpose: !firstOnPurpose)]
+        }
+        let stolen = E2EFocusAttribution.evaluate(assertions: two(firstOnPurpose: false), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                                  inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: lossDuringCheck)
+        ctx.expect(!stolen.behindOnPurpose && stolen.verdict.hasPrefix("env-blocked"),
+                   "another app took the front at the first failure, Dew put behind before a later one: ENV", stolen.verdict)
+        let own = E2EFocusAttribution.evaluate(assertions: two(firstOnPurpose: true), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                               inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: lossDuringCheck)
+        ctx.expect(own.behindOnPurpose && own.verdict.hasPrefix("kept"),
+                   "Dew behind on purpose at the first failure, another app in front at a later one: the failure stays", own.verdict)
       }
 
       s.test("engine kit: browser + probe round-trip (mock or real engine)") { ctx in

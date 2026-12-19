@@ -157,18 +157,25 @@ final class ActivationWatch {
       forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated { behindFront = nil }
     }
+    // Another app in front since, even one that gave it back to the app Dew was put behind: someone else took the front.
+    otherAppObserver = otherAppObserver ?? NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+      let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+      MainActor.assumeIsolated { if let pid, pid != behindFront { behindFront = nil } }
+    }
   }
 
-  /// Dew is behind because `putBehind()` put it there, with the app it gave the front to still in front, and hasn't been
-  /// in front since: a foreground run's own doing, not the user taking the front. `E2EInput.hover` moves the real pointer
-  /// then too (an inactive app's hover follows the real pointer: its tracking areas, `mouseLocationOutsideOfEventStream`),
-  /// as it never does once someone else took it.
+  /// Dew is behind because `putBehind()` put it there, with the app it gave the front to still in front, and neither Dew
+  /// nor any other app has been in front since: a foreground run's own doing, not the user taking the front.
+  /// `E2EInput.hover` moves the real pointer then too (an inactive app's hover follows the real pointer: its tracking
+  /// areas, `mouseLocationOutsideOfEventStream`), as it never does once someone else took it.
   static var isBehindOnPurpose: Bool {
     behindFront != nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == behindFront
   }
   /// The app in front once `putBehind()` put Dew behind; nil once Dew was in front again.
   private static var behindFront: pid_t?
   private static var behindObserver: NSObjectProtocol?
+  private static var otherAppObserver: NSObjectProtocol?
 
   /// Puts Dew back in front after `putBehind()`: `activate(ignoringOtherApps:)`, since a plain `activate()` asks the app
   /// in front to yield and the Finder given the front may not; waits up to 3 s until Dew is active.

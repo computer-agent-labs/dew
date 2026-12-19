@@ -23,6 +23,9 @@ struct E2EAssertion: Codable, Sendable {
   var atMs: Double
   /// Failed assertions: whether the app was active (frontmost) at that moment.
   var appActive: Bool? = nil
+  /// Failed assertions: whether Dew was behind because the test put it there (`ActivationWatch.putBehind`), the app it
+  /// gave the front to still in front: the test's own doing, not someone else taking the front.
+  var behindOnPurpose: Bool? = nil
 }
 
 /// Why a failure was (or wasn't) attributed to a focus loss (`status` env-blocked only when the failing step sent real
@@ -45,6 +48,9 @@ struct E2EFocusEvidence: Codable, Sendable {
   var appActiveAtFailure: Bool?
   var neededForeground: Bool
   var focusLost: Bool
+  /// Dew was behind at that failure because the test put it there (`E2EAssertion.behindOnPurpose`): the failure stays the
+  /// test's, focus lost or not. From the same failed assertion as the rest.
+  var behindOnPurpose: Bool = false
   /// "env-blocked: …" or "kept: …".
   var verdict: String
 }

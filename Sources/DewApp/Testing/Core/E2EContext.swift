@@ -176,7 +176,8 @@ final class E2EContext {
     let d = condition ? nil : detail()
     // App-level focus only: our own windows taking key (mini-windows, engine windows) are product behavior, not ENV.
     let active: Bool? = condition ? nil : NSApp.isActive
-    assertions.append(E2EAssertion(description: description, passed: condition, detail: d, atMs: elapsedMs, appActive: active))
+    assertions.append(E2EAssertion(description: description, passed: condition, detail: d, atMs: elapsedMs, appActive: active,
+                                   behindOnPurpose: condition ? nil : ActivationWatch.isBehindOnPurpose))
     if !condition { log("✗ \(description)\(d.map { " — \($0)" } ?? "")") }
     return condition
   }
