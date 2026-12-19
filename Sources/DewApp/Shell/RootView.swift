@@ -1315,7 +1315,9 @@ final class RootView: NSView {
       _ = app.currentWorkspace?.primaryTab?.id
       _ = app.activeFavorite?.id
     }, changed: { _ in
-      if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
+      // A page sent across (to the side, or the main pane's own back) changes both panes now: it isn't going away, and
+      // the pane it left showing it meanwhile would keep it from the other (`paneShowsPageSentAcross`).
+      if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs(immediately: app.paneShowsPageSentAcross) }
     }))
     // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce
     // (`refreshSidePane`; DEW_SIDE_PAGE_DEBOUNCE=1 = the 100 ms path, inside it). One call for changes in one

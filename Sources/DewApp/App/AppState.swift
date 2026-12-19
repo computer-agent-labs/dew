@@ -927,6 +927,11 @@ final class AppState {
   /// before), and so does a request during the open's 10 ms step (`toggleSplitScreen` setting the side view type first),
   /// so the `showing` change that follows gets the next turn rather than the burst rule.
   func refreshSidePane() {
+    // A page sent across: both panes now (`paneShowsPageSentAcross`).
+    if paneShowsPageSentAcross {
+      refreshDisplayedTabs(immediately: true)
+      return
+    }
     let now = ProcessInfo.processInfo.systemUptime
     if rightPanel.showHover {
       sideHoverSeen = true
@@ -943,6 +948,19 @@ final class AppState {
          splitScreenShowsSideTab { return }
     }
     refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
+  }
+
+  /// A pane shows a page that's the other pane's now: sent across (⇧→, ⇧←, a drag between Main and Side), not going
+  /// away. Both panes change in the same step, not after the 100 ms debounce, which is for a page that goes (closed, or
+  /// switched off): meanwhile the pane it left kept it as its own, and a layout in between (the side pane growing for a
+  /// page's sign-in chooser) had that pane take the page's view back from the other, then drop it when it moved on.
+  /// A page sent to Main that closes the split keeps the debounce: the side card slides out with it (`sideCardSliding`),
+  /// as for any close, and a send back to Side before then turns the slide back with the page still in it.
+  var paneShowsPageSentAcross: Bool {
+    guard !isClosed, let ws = currentWorkspace else { return false }
+    if let shown = displayedPrimaryTab, shown !== mainPaneTab, shown === ws.secondaryTab { return true }
+    if let shown = displayedSecondaryTab, shown !== ws.secondaryTab, shown === mainPaneTab, splitScreenShowsSideTab { return true }
+    return false
   }
 
   /// `DEW_SPLIT_OLD=1` (read at each open): the side page comes with the refresh after the open, as before (perf

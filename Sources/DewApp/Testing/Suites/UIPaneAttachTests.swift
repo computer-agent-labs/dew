@@ -127,5 +127,67 @@ extension UISuites {
                                                                      container.bounds.width - placed.maxX,
                                                                      container.bounds.height - placed.maxY))
     }
+
+    // A page sent across changes both panes in the same step: sent to the side (the side pane growing in that step, as
+    // for a page's sign-in chooser), and sent to the main pane and straight back, the case the 100 ms debounce kept the
+    // main pane on the page meanwhile, so its card took the page back from the side card and dropped it when it moved on.
+    // From the first look after the send, the page is in the side pane only and the main pane shows its next page.
+    s.test("side: a page sent to the side, or to the main pane and straight back, leaves the main pane in the same step",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "Side across", tree: [("site", []), ("other", [])])
+      let siteID = try ctx.unwrap(t.byName["site"], "the site"), otherID = try ctx.unwrap(t.byName["other"], "the other page")
+      try await ctx.clickRow(d, w, otherID)
+      _ = try await ctx.readyBrowser(d, w, otherID)
+      try await ctx.clickRow(d, w, siteID)
+      let site = try await ctx.readyBrowser(d, w, siteID)
+      ctx.onCleanup {
+        app.rightPanel.setTemporaryWidth(nil)
+        app.refreshDisplayedTabs(immediately: true)
+      }
+      @MainActor func place() -> String {
+        site.view.superview === app.sideBrowserContainer ? "the side pane"
+          : site.view.superview === app.mainBrowserContainer ? "the main pane"
+          : site.view.superview == nil ? "no pane" : "another view"
+      }
+      /// Sent to the side now, the side pane growing in the same step; then where the site shows, every 5 ms for 0.4 s.
+      @MainActor func sendToSide(_ what: String) async {
+        env.run(.sendToSideView)
+        app.rightPanel.setTemporaryWidth(app.rightPanel.width + 120)
+        await ctx.sleep(0.005)
+        ctx.expect(app.displayedPrimaryTab?.id.uuidString == otherID, "\(what): the main pane on the next page at once",
+                   app.displayedPrimaryTab?.title ?? "none")
+        var seen: [String] = []
+        for _ in 0..<80 {
+          let now = place()
+          if seen.last != now { seen.append(now) }
+          await ctx.sleep(0.005)
+        }
+        _ = ctx.capture(w, "side across \(what)")
+        let inSide = await ctx.poll(timeout: 2) { site.view.window === w && site.view.superview === app.sideBrowserContainer }
+        ctx.log("\(what): the site shown in \(seen.joined(separator: ", then ")), now in \(place())")
+        ctx.expect(inSide && !seen.contains("the main pane"), "\(what): the site never back in the main pane",
+                   "shown in \(seen.joined(separator: ", then ")), now in \(place())")
+        app.rightPanel.setTemporaryWidth(nil)
+      }
+      for round in 1...3 {
+        try await ctx.waitUntil("round \(round): the site shown in the main pane", timeout: 5) {
+          ctx.tab(d, siteID)?.area == .main && app.displayedPrimaryTab?.id.uuidString == siteID
+            && site.view.superview === app.mainBrowserContainer
+        }
+        await sendToSide("round \(round), sent to the side")
+        try await ctx.waitUntil("round \(round): the pane back", timeout: 3) { app.rightPanel.temporaryWidth == nil }
+        // To the main pane and, as it gets it, straight back.
+        env.run(.sendToMainView)
+        try await ctx.waitUntil("round \(round): the site in the main pane again", timeout: 3) {
+          app.displayedPrimaryTab?.id.uuidString == siteID
+        }
+        await sendToSide("round \(round), to the main pane and back")
+        try await ctx.waitUntil("round \(round): the pane back again", timeout: 3) { app.rightPanel.temporaryWidth == nil }
+        env.run(.sendToMainView)
+      }
+    }
   }
 }
