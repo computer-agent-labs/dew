@@ -117,7 +117,9 @@ final class BrowserWindows {
     let app = AppState(services: services, workspace: workspace, windowID: id)
     if let opener { app.startHistory(from: opener) }
     add(app)
-    let controller = MainWindowController(app: app, frame: frame)
+    // Its overlay layers (toasts, modals, the command bar, Peek, Find the Raccoon) made when first wanted, as the launch's
+    // window's are: about 30 ms off a new window's first frame (`DEW_NEW_WINDOW_OVERLAYS=eager`: all at once, as before).
+    let controller = MainWindowController(app: app, frame: frame, deferOverlays: !Self.eagerOverlays)
     attach(controller, to: app)
     app.start()
     if makeKey {
@@ -170,9 +172,47 @@ final class BrowserWindows {
       if presentsSearch { app.startEditingWorkspace(workspace.id, attribute: .title) }
       return app
     }
-    // Its New Page's own search, as Q's (never a Lazy Search over the New Page).
-    if presentsSearch { services.commandSystem?.env.presentLazySearch(createLastTab: true) }
+    // Its New Page's own search, as Q's (never a Lazy Search over the New Page). The window's first frame shows it at
+    // rest, the New Page's own card (as a New Page restored at launch shows it), and the live bar is made, laid out and
+    // takes the keyboard right after that frame's commit: building it held the first frame back. Keys typed meanwhile
+    // wait for its field (`KeyboardMonitor.holdsForCommandBar`) and reach it in order.
+    if presentsSearch, let env = services.commandSystem?.env {
+      app.newPageSearchWaitsForFirstCommit = !Self.searchInFirstFrame
+      env.presentLazySearch(createLastTab: true)
+      if app.newPageSearchWaitsForFirstCommit { attachNewPageSearchAfterCommit(app, session: env.modals.modalID) }
+    }
     return app
+  }
+
+  /// `DEW_NEW_WINDOW_OVERLAYS=eager` (read once): a new window makes its overlay layers at once (A/B).
+  static let eagerOverlays = ProcessInfo.processInfo.environment["DEW_NEW_WINDOW_OVERLAYS"] == "eager"
+
+  /// `DEW_NEW_WINDOW_SEARCH_FIRST_FRAME=1` (read once): a new window's New Page search is live in its first frame, as
+  /// before (A/B).
+  static let searchInFirstFrame = ProcessInfo.processInfo.environment["DEW_NEW_WINDOW_SEARCH_FIRST_FRAME"] == "1"
+
+  /// Once the new window's first frame is committed (Core Animation's observer runs at 2,000,000 on these activities;
+  /// this one at 2,000,002, after the after-commit work at 2,000,001, the engine's visibility sync):
+  /// its New Page's search is made live for `session`, laid out, and its field takes the keyboard, which hands it the
+  /// keys held since (`KeyboardMonitor.commandBarFieldTookKeyboard`).
+  private func attachNewPageSearchAfterCommit(_ app: AppState, session: UUID) {
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_002) { [weak app] _, _ in
+      MainActor.assumeIsolated {
+        guard let app, app.newPageSearchWaitsForFirstCommit else { return }
+        app.newPageSearchWaitsForFirstCommit = false
+        guard !app.isClosed else { return }
+        NewPageSearchHost.layOutOpening(session)
+        if let field = CommandBarFieldRegistry.field, field.commandBarSession == session, let window = field.window,
+           window === app.window, window.isKeyWindow {
+          _ = field.takeKeyboardFocus()
+        }
+        // This runs as the main thread goes to sleep: wake it, so the live search and its focus commit, and the held
+        // keys it was handed are read, now rather than at the next event.
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   /// The window a new one takes its layout from: the active one, else the last one closed (every window closed, a

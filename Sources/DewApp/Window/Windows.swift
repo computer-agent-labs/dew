@@ -41,14 +41,21 @@ extension CommandSystem {
   /// rows and their glyphs drawn, so the first ⌘T doesn't pay AppKit's first-use costs (fonts, symbol images, the text
   /// field, the glass) on top of its own.
   func layOutLazySearchOnce(_ model: LazySearchModel) {
-    guard let app = env.context as? AppState else { return }
-    let view = LazySearch(system: self, app: app, model: model, sessionID: nil, isWarmUp: true)
-    let width = ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822
-    view.frame = CGRect(x: 0, y: 0, width: width, height: 600)
+    guard let view = lazySearchWarmUpView(model) else { return }
     view.layoutSubtreeIfNeeded()
     view.frame.size.height = view.fittingHeight
     view.layoutSubtreeIfNeeded()
     view.display()
     view.dismantle()
+  }
+
+  /// The bar made for a warm-up, detached from any window, at the floating bar's width (`layOutLazySearchOnce`, and the
+  /// launch warm-up's steps).
+  func lazySearchWarmUpView(_ model: LazySearchModel) -> LazySearch? {
+    guard let app = env.context as? AppState else { return nil }
+    let view = LazySearch(system: self, app: app, model: model, sessionID: nil, isWarmUp: true)
+    let width = ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822
+    view.frame = CGRect(x: 0, y: 0, width: width, height: 600)
+    return view
   }
 }
