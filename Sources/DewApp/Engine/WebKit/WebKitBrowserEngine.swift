@@ -249,7 +249,8 @@ final class WebKitBrowserEngine: BrowserEngine {
     WebKitNotifications.shared.prepare(configuration, profile: config.profile)
     // The extensions' rule lists WebKit won't give this page (one made while an extension's rules compile, or on macOS
     // 15 any page made after a compile landed): copies of them, before the page exists (`WebKitRuleListCopies`).
-    if #available(macOS 15.4, *), let controller = configuration.webExtensionController,
+    // Lazy Search's spare (`emptySpare`) gets them once it's taken, for the address it loads (`whenTaken`).
+    if #available(macOS 15.4, *), !config.emptySpare, let controller = configuration.webExtensionController,
        let host = extensionHosts.first(where: { $0.controller === controller }) {
       host.giveCopies(to: configuration, initialURL: config.initialURL, privatePage: config.profile.isIncognito)
     }
@@ -261,9 +262,21 @@ final class WebKitBrowserEngine: BrowserEngine {
     var waitsForExtensions: (@MainActor () async -> Void)?
     if #available(macOS 15.4, *), let controller = configuration.webExtensionController,
        let host = extensionHosts.first(where: { $0.controller === controller }) {
-      host.pageOpened(page)
-      if !host.hasSynced { waitsForExtensions = { await host.firstSync(cap: Self.firstSyncCap) } }
+      if config.emptySpare {
+        // A spare isn't a tab to them until it's taken: not shown to them, no copies, until its first load.
+        let privatePage = config.profile.isIncognito
+        page.whenTaken = { [weak host, weak page] url in
+          guard let host, let page else { return }
+          host.giveCopies(to: configuration, initialURL: url, privatePage: privatePage)
+          host.pageOpened(page)
+        }
+      } else {
+        host.pageOpened(page)
+        if !host.hasSynced { waitsForExtensions = { await host.firstSync(cap: Self.firstSyncCap) } }
+      }
     }
+    // Its web content process starts now, not at the load it's taken for.
+    if config.emptySpare { page.warmUp() }
     page.applyColorScheme(colorScheme)
     page.setPageScripts(pageScripts)
     if let url = config.initialURL {

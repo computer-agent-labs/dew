@@ -244,6 +244,12 @@ public final class WebKitRouting {
     return decision(url: url, request: nil, tab: source, current: .chromium, popup: false, lockHeld: EngineSwitchLock.isLockPage(url)).engine
   }
 
+  /// The engine Lazy Search's spare page is made in, before its address is known: WebKit when new pages default to it
+  /// ("WebKit for everything"), else Chromium. A page that routes elsewhere doesn't take it.
+  func spareEngine(for profile: ProfileKind) -> PageEngine {
+    isOn && !profile.isIncognito ? defaultEngineHere : .chromium
+  }
+
   /// True when a new non-private page for `url` in `profile` would open in WebKit instead of Chromium (used to avoid
   /// wasting a Chromium spare preload on DRM/streaming sites that `ensureBrowser` routes to WebKit).
   func wouldRouteToWebKit(url: URL, profile: ProfileKind) -> Bool {

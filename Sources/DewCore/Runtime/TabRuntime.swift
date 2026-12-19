@@ -910,8 +910,8 @@ public final class TabRuntime {
     var adoptedSpare = false
     var alreadyPreloaded = false
     var preloadFinished = false
-    if pageEngine == .chromium, !startsHidden, !profile.isIncognito, customUA == nil,
-       let taken = takeSpareBrowser(for: tab.id, matching: profile, targetURL: url) {
+    if customUA == nil, !startsHidden, !profile.isIncognito,
+       let taken = takeSpareBrowser(for: tab.id, matching: profile, engine: pageEngine, targetURL: url) {
       handle = taken.handle
       adoptedSpare = true
       alreadyPreloaded = taken.alreadyPreloaded
@@ -1011,12 +1011,17 @@ public final class TabRuntime {
     return handle
   }
 
+  /// Lazy Search's spare page while there is one (the harness).
+  public var spareHandle: (any BrowserHandle)? { spareBrowser?.handle }
+
   /// True when a healthy warm spare browser is already armed for `tab`'s profile.
   public func hasWarmSpare(for tab: BrowserTab) -> Bool {
     guard let url = tab.url, !tab.isNewPage, !tab.isNativePage, !isPrivate(tab),
           userAgent(for: url, isPrivate: false) == nil,
           let spare = spareBrowser, !spare.handle.state.isCrashed else { return false }
-    return spare.profile == expectedProfile(for: tab)
+    // The spare is in the engine the page opens in, or it isn't taken.
+    let pageEngine = webKitRouting.isOn ? webKitRouting.engine(forPageOpening: url, from: tab) : .chromium
+    return spare.profile == expectedProfile(for: tab) && spare.handle.pageEngine == pageEngine
   }
 
   private func cancelPendingSpareArm() {
@@ -1029,9 +1034,10 @@ public final class TabRuntime {
     }
   }
 
-  private func createArmedSpare(for profile: ProfileKind, preferredSize: CGSize) {
+  /// `pageEngine`: the engine the page it becomes routes to (`WebKitRouting.spareEngine`); a preload's is Chromium's.
+  private func createArmedSpare(for profile: ProfileKind, preferredSize: CGSize, engine pageEngine: PageEngine = .chromium) {
     guard !quitting, spareBrowser == nil else { return }
-    let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: true, deferCreationUntilLoad: false,
+    let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: true, engine: pageEngine, deferCreationUntilLoad: false,
                                initialSize: preferredSize, emptySpare: true)
     // The page it becomes loads in this profile: its saved rows first, as for any page.
     savedSiteSettings.profileWillLoad(profile)
@@ -1049,8 +1055,10 @@ public final class TabRuntime {
     spareDisarmTask = nil
     sparePreloadReplacements = 0
     sparePreloadBudgetExhausted = false
+    let pageEngine = webKitRouting.spareEngine(for: profile)
     if let existing = spareBrowser {
-      if existing.profile == profile, existing.preloadedURL == nil, !existing.handle.state.isCrashed, !existing.preloadTainted { return }
+      if existing.profile == profile, existing.handle.pageEngine == pageEngine, existing.preloadedURL == nil,
+         !existing.handle.state.isCrashed, !existing.preloadTainted { return }
       discardSpareBrowser()
     }
     cancelPendingSpareArm()
@@ -1061,7 +1069,7 @@ public final class TabRuntime {
         }
         guard !Task.isCancelled, let self else { return }
         self.spareArmTask = nil
-        self.createArmedSpare(for: profile, preferredSize: preferredSize)
+        self.createArmedSpare(for: profile, preferredSize: preferredSize, engine: pageEngine)
       }
       return
     }
@@ -1071,7 +1079,7 @@ public final class TabRuntime {
         CFRunLoopObserverInvalidate(observer)
         guard let self, self.spareArmGeneration == generation else { return }
         self.spareArmObserver = nil
-        self.createArmedSpare(for: profile, preferredSize: preferredSize)
+        self.createArmedSpare(for: profile, preferredSize: preferredSize, engine: pageEngine)
       }
     }) else { return }
     spareArmObserver = observer
@@ -1115,7 +1123,8 @@ public final class TabRuntime {
           return
         }
         sparePreloadReplacements += 1
-      } else if existing.profile != profile || existing.handle.state.isCrashed || existing.preloadTainted {
+      } else if existing.profile != profile || existing.handle.state.isCrashed || existing.preloadTainted
+                  || existing.handle.pageEngine != .chromium {
         discardSpareBrowser()
       }
     }
@@ -1183,7 +1192,14 @@ public final class TabRuntime {
     }
   }
 
-  private func takeSpareBrowser(for tabID: UUID, matching profile: ProfileKind, targetURL: URL) -> (handle: any BrowserHandle, alreadyPreloaded: Bool, preloadFinished: Bool)? {
+  private func takeSpareBrowser(for tabID: UUID, matching profile: ProfileKind, engine pageEngine: PageEngine,
+                                targetURL: URL) -> (handle: any BrowserHandle, alreadyPreloaded: Bool, preloadFinished: Bool)? {
+    // A page that routes to the other engine than the spare's leaves it for Lazy Search's next page; a spare preloaded
+    // for this page, which now goes to the other engine, closes.
+    if let spare = spareBrowser, spare.handle.pageEngine != pageEngine {
+      if spare.preloadedURL != nil, commandBarSubmissions.removeValue(forKey: tabID) != nil { discardSpareBrowser() }
+      return nil
+    }
     guard let spare = spareBrowser else {
       if commandBarSubmissions.removeValue(forKey: tabID) != nil {
         cancelPendingSpareArm()

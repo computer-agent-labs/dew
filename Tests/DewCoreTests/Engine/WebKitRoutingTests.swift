@@ -952,6 +952,41 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(listed).loadedURLs.last, URL(string: "https://www.netflix.com/watch/1")!)
   }
 
+  /// Lazy Search's spare page is made in the engine new pages default to: with WebKit for everything, a WebKit spare
+  /// the next page takes; a page that routes to Chromium leaves it and gets a page of its own.
+  func testTheSparePageIsInTheEngineNewPagesGoTo() async throws {
+    TabRuntime.allowMockSpareForTesting = true
+    defer { TabRuntime.allowMockSpareForTesting = false }
+    runtime.webKitRouting.setDefaultChoice(.webkit)
+    runtime.armSpareBrowser(for: .shared, preferredSize: CGSize(width: 800, height: 600), after: .zero)
+    await settle()
+    let spare = try XCTUnwrap(webKit.browsers.values.first, "a WebKit spare")
+    XCTAssertEqual(spare.pageEngine, .webkit)
+    let row = PagePreference(host: "example.com")
+    row.engine = .chromium
+    library.addPagePreference(row)
+    // Only a page that opens in the spare's engine has it warm (the switch to it waits on its first draw then).
+    let notYet = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: false))
+    XCTAssertFalse(runtime.hasWarmSpare(for: notYet), "a Chromium page: no warm spare")
+    let fits = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.org/x")!, switchToTab: false))
+    XCTAssertTrue(runtime.hasWarmSpare(for: fits), "a WebKit page: the spare")
+    let chromiumPage = await openTab("https://example.com/")
+    XCTAssertEqual(page(chromiumPage).pageEngine, .chromium)
+    XCTAssertFalse(page(chromiumPage) === spare, "a Chromium page doesn't take the WebKit spare")
+    let tab = await openTab("https://example.org/")
+    XCTAssertTrue(page(tab) === spare, "the next WebKit page takes it")
+    XCTAssertEqual(spare.loadedURLs.last, URL(string: "https://example.org/")!)
+
+    // WebKit only for protected video: a Chromium spare.
+    runtime.webKitRouting.setDefaultChoice(.chromiumWithProtectedVideoInWebKit)
+    runtime.armSpareBrowser(for: .shared, preferredSize: CGSize(width: 800, height: 600), after: .zero)
+    await settle()
+    let made = chromium.browsers.count
+    let next = await openTab("https://example.net/")
+    XCTAssertEqual(page(next).pageEngine, .chromium)
+    XCTAssertEqual(chromium.browsers.count, made, "it took the Chromium spare")
+  }
+
   /// The page an engine switch left is frozen in place once it's off screen, not closed: Back from the new page's first
   /// entry brings it back with its whole history, Forward returns to the page Back left (frozen the same way), and a new
   /// entry at the end of the history closes what was ahead.

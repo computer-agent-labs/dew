@@ -703,6 +703,36 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the WebKit page kept for Back", timeout: 10) { webKit.state.isDiscarded }
         try await ctx.waitUntil("its passkey card went with its request", timeout: 5) { card() == nil }
       }
+
+      // Lazy Search's spare page with WebKit for everything: a WebKit page, its process started, which the next new page
+      // takes and loads in (before, the spare was Chromium's only, so a WebKit page started cold).
+      s.test("spare page: with WebKit for everything, Lazy Search's spare is a WebKit page the next page loads in", timeout: 60,
+             requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let routing = app.runtime.webKitRouting
+        let choice = routing.defaultChoice
+        ctx.onCleanup {
+          app.runtime.discardSpareBrowser()
+          routing.setDefaultChoice(choice)
+        }
+        routing.setDefaultChoice(.webkit)
+        let (first, _) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        let ws = try ctx.unwrap(first.workspace, "its workspace")
+        app.runtime.armSpareBrowser(for: app.runtime.expectedProfile(for: first), preferredSize: w.contentLayoutRect.size, after: .zero)
+        try await ctx.waitUntil("a spare page", timeout: 5) { app.runtime.spareHandle != nil }
+        let spare = try ctx.unwrap(app.runtime.spareHandle, "the spare")
+        ctx.expectEqual(spare.pageEngine, .webkit, "a WebKit spare")
+        try await ctx.waitUntil("its process started", timeout: 10) { spare.mainRendererProcessID != nil }
+        let started = spare.mainRendererProcessID
+        let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/b.html"), switchToTab: true), "a new page")
+        let b = try ctx.unwrap(app.runtime.ensureBrowser(for: tab), "its page")
+        ctx.expect(b === spare, "the new page is the spare")
+        try await ctx.waitUntil("it loads", timeout: 15) { b.state.url?.path == "/nav/b.html" && !b.state.isLoading }
+        ctx.expectEqual(b.pageEngine, .webkit, "in WebKit")
+        // What the spare is for: the page loads in the process it started, not one WebKit swaps in for the site.
+        ctx.log("spare process kept: \(b.mainRendererProcessID == started)")
+        ctx.expectEqual(b.mainRendererProcessID, started, "the page loads in the spare's own process")
+      }
     }]
   }
 

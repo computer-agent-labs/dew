@@ -336,6 +336,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   func load(_ url: URL) {
     guard !closed else { return }
+    // Lazy Search's spare, taken: the extensions see it now (`WebKitBrowserEngine.makePage`).
+    if let taken = whenTaken {
+      whenTaken = nil
+      taken(url)
+    }
     // A freed page's history comes back first, so the load goes on top of it (as on a Chromium page).
     reloadIfDiscarded()
     if url.scheme?.lowercased() == "javascript" {
@@ -1110,6 +1115,17 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       return true
     }
     return kill(pid, SIGKILL) == 0
+  }
+
+  // MARK: Spare
+
+  /// Lazy Search's spare: what it waits for until it's taken, at its first load (`WebKitBrowserEngine.makePage`).
+  var whenTaken: (@MainActor (URL) -> Void)?
+
+  /// Starts the empty page's web content process (a script in its empty document), so the page it becomes needn't wait
+  /// for one.
+  func warmUp() {
+    webView.evaluateJavaScript("1", in: nil, in: WebKitPageScripts.world) { _ in }
   }
 
   // MARK: Page width fit
