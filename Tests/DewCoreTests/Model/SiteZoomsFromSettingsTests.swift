@@ -184,6 +184,60 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
   }
 
+  func testARecordedPreviousHostDoesNotOverwriteAHandZoomedDestination() throws {
+    library.defaultPagePreference.zoomFactor = 1.2
+    let row = PagePreference(host: "source.example")
+    row.zoomFactor = 1.5
+    library.addPagePreference(row)
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://source.example/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([tab])
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001)
+
+    page.load(URL(string: "https://destination.example/first")!)
+    page.setZoomLevel(level150)
+    runtime.personDidZoom(tab)
+
+    page.load(URL(string: "https://source.example/again")!)
+    engine.holdsLoads = true
+    page.load(URL(string: "https://destination.example/second")!)
+    page.setZoomLevel(level150)
+    page.simulateLateLoadingEndNotification()
+
+    XCTAssertEqual(page.state.zoomLevel, level150, accuracy: 0.0001)
+  }
+
+  func testAHostlessPageKeepsItsOwnZoomWhileASettingsUpdateIsPending() throws {
+    library.defaultPagePreference.zoomFactor = 1.2
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "file:///tmp/first.html")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    engine.holdsLoads = true
+    page.load(URL(string: "file:///tmp/second.html")!)
+    runtime.personDidZoom(tab)
+    page.setZoomLevel(0)
+
+    XCTAssertEqual(page.state.zoomLevel, 0, accuracy: 0.0001)
+  }
+
+  func testAHiddenCommittedDocumentWaitsUntilVisibleBeforeApplyingDefault() throws {
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://first.example/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([tab])
+
+    library.defaultPagePreference.zoomFactor = 1.2
+    engine.holdsLoads = true
+    page.load(URL(string: "https://hidden.example/")!)
+    runtime.setVisibleTabs([])
+    page.simulateLateLoadingEndNotification()
+
+    XCTAssertEqual(page.state.zoomLevel, 0, accuracy: 0.0001, "a hidden committed document waits")
+    runtime.setVisibleTabs([tab])
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+  }
+
   func testARecordedMismatchDoesNotForceSettingsZoomOnAHiddenPageLater() throws {
     library.defaultPagePreference.zoomFactor = 1.2
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://mismatch.example/first")!, switchToTab: true))

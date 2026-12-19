@@ -262,6 +262,9 @@ public final class TabRuntime {
   private var pendingSiteZoomBrowsers: Set<BrowserID> = []
   private var pendingSiteZoomDocumentBrowserHosts: [BrowserID: String?] = [:]
   private var lastDocumentHosts: [BrowserID: String?] = [:]
+  /// Hosts the person explicitly zoomed in this session and profile. This disambiguates a remembered destination level
+  /// that happens to equal the previous host's settings level.
+  private var personZoomedHosts: [ProfileKind: Set<String>] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
   /// Demand-armed 1-entry spare hidden browser created while Lazy Search is open for a new non-private page and
   /// optionally preloaded with the top high-confidence HTTPS match (Option B). Discarded after dismissal if unused.
@@ -1733,6 +1736,10 @@ public final class TabRuntime {
     }
     crashReloads[tab.id] = nil
     let wasBlank = tab.isFreshNewPage
+    if let browser = browsers[tab.id], lastDocumentHosts[registeredID(of: browser)] == nil {
+      let previousURL = browser.state.documentURL ?? browser.state.url ?? tab.url
+      lastDocumentHosts[registeredID(of: browser)] = PagePreference.normalizedHost(previousURL?.host())
+    }
     tab.url = url
     offerKeptName(to: tab, at: url)
     tab.liveState.lastErrorCleared()
@@ -1746,7 +1753,6 @@ public final class TabRuntime {
     pendingSiteZoomTabs.remove(tab.id)
     pendingSiteZoomDocuments.remove(tab.id)
     pendingSiteZoomDocumentHosts.removeValue(forKey: tab.id)
-    if let browser = browsers[tab.id] { lastDocumentHosts.removeValue(forKey: registeredID(of: browser)) }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
@@ -3007,6 +3013,7 @@ public final class TabRuntime {
           PagePreference.normalizedHost(browser.state.url?.host()) == PagePreference.normalizedHost(url.host()),
           PagePreference.normalizedHost(tab.url?.host()) == PagePreference.normalizedHost(url.host()) else { return }
     if pendingSiteZoomDocuments.contains(tab.id) {
+      guard !browser.state.isLoading else { return }
       reconcilePendingSiteZoom(to: browser, url: url, isPrivate: isPrivate(tab), observedZoom: browser.state.zoomLevel,
                               allowObservedZoom: true, finishedLoading: true)
     } else {
@@ -3045,9 +3052,11 @@ public final class TabRuntime {
     let shouldApply = own != nil
       || (browser.pageEngine == .webkit && allowObservedZoom &&
           (hostChanged || abs(observedZoom) <= 0.0001 || recorded.map { abs(observedZoom - $0) <= 0.0001 } == true))
-      || (allowObservedZoom && previousHost.flatMap { siteZoomsFromSettings.level(for: $0, profile: browser.profile) }
-          .map { abs(observedZoom - $0) <= 0.0001 } == true)
-      || (allowObservedZoom && !finishedLoading && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
+      || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
+      || (allowObservedZoom && finishedLoading &&
+          !personZoomedHosts[browser.profile, default: []].contains(PagePreference.normalizedHost(url.host()) ?? "") &&
+          previousHost.flatMap { siteZoomsFromSettings.level(for: $0, profile: browser.profile) }
+            .map { abs(observedZoom - $0) <= 0.0001 } == true)
       || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
     if shouldApply {
       if let tabID {
@@ -3095,22 +3104,27 @@ public final class TabRuntime {
     guard let browser = browsers[tab.id] else { return }
     let host = PagePreference.normalizedHost(browser.state.documentURL?.host() ?? browser.state.url?.host() ?? tab.url?.host())
     for id in pendingSiteZoomTabs {
-      guard let other = browsers[id], let otherTab = findTab(id),
-            PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host() ?? otherTab.url?.host()) == host,
-            other.profile == browser.profile,
-            id == tab.id || (browser.pageEngine == .chromium && other.pageEngine == .chromium) else { continue }
+      guard let other = browsers[id], let otherTab = findTab(id), other.profile == browser.profile,
+            id == tab.id || (host != nil
+                             && PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host() ?? otherTab.url?.host()) == host
+                             && browser.pageEngine == .chromium && other.pageEngine == .chromium) else { continue }
+      lastDocumentHosts[registeredID(of: other)] = PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host())
       pendingSiteZoomTabs.remove(id)
       pendingSiteZoomDocuments.remove(id)
       pendingSiteZoomDocumentHosts.removeValue(forKey: id)
     }
-    for id in pendingSiteZoomBrowsers {
-      guard let other = popupHandles[id],
-            PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host()) == host,
-            other.profile == browser.profile,
-            browser.pageEngine == .chromium, other.pageEngine == .chromium else { continue }
-      pendingSiteZoomBrowsers.remove(id)
-      pendingSiteZoomDocumentBrowserHosts.removeValue(forKey: id)
+    if host != nil {
+      for id in pendingSiteZoomBrowsers {
+        guard let other = popupHandles[id],
+              PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host()) == host,
+              other.profile == browser.profile,
+              browser.pageEngine == .chromium, other.pageEngine == .chromium else { continue }
+        lastDocumentHosts[id] = PagePreference.normalizedHost(other.state.documentURL?.host() ?? other.state.url?.host())
+        pendingSiteZoomBrowsers.remove(id)
+        pendingSiteZoomDocumentBrowserHosts.removeValue(forKey: id)
+      }
     }
+    if let host { personZoomedHosts[browser.profile, default: []].insert(host) }
     siteZoomsFromSettings.drop(host: host, profile: browser.profile)
   }
 
@@ -3128,14 +3142,18 @@ public final class TabRuntime {
       let privatePage = isPrivate(tab)
       let mayApply = target != nil || canApplyDefaultZoom(to: browser, url: tab.url, isPrivate: privatePage)
       if visibleTabIDs.contains(id), !tab.liveState.isDiscarded, mayApply {
+        lastDocumentHosts[registeredID(of: browser)] = PagePreference.normalizedHost(browser.state.documentURL?.host() ?? browser.state.url?.host())
         pendingSiteZoomTabs.remove(id)
         pendingSiteZoomDocuments.remove(id)
         pendingSiteZoomDocumentHosts.removeValue(forKey: id)
         applySiteZoom(to: browser, url: tab.url, isPrivate: privatePage, force: true)
       } else if mayApply {
+        let isPendingDocument = pendingSiteZoomDocuments.contains(id)
         pendingSiteZoomTabs.insert(id)
-        pendingSiteZoomDocuments.remove(id)
-        pendingSiteZoomDocumentHosts.removeValue(forKey: id)
+        if !isPendingDocument {
+          pendingSiteZoomDocuments.remove(id)
+          pendingSiteZoomDocumentHosts.removeValue(forKey: id)
+        }
       }
       applyUserAgent(to: browser, url: tab.url, isPrivate: privatePage)
     }
@@ -3521,6 +3539,8 @@ public final class TabRuntime {
     let wasVisible = visibleTabIDs.contains(tab.id)
     let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, startsHidden: !wasVisible,
                                                     engine: pageEngine))
+    let previousHost = PagePreference.normalizedHost((old.state.documentURL ?? old.state.url ?? tab.url)?.host())
+    lastDocumentHosts[registeredID(of: handle)] = previousHost
     browsers.removeValue(forKey: tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     old.delegate = nil
@@ -3765,7 +3785,8 @@ public final class TabRuntime {
     let previousURL = tab.url
     let previousTitle = tab.title
     var urlChanged = false
-    if changed.contains(.url), let previousURL, state.url != previousURL, let browser = browsers[tab.id] {
+    if changed.contains(.url), let previousURL, state.url != previousURL, let browser = browsers[tab.id],
+       lastDocumentHosts[registeredID(of: browser)] == nil {
       lastDocumentHosts[registeredID(of: browser)] = PagePreference.normalizedHost(previousURL.host())
     }
     let wasPlayingVideo = live.hasVideo && live.isPlayingAudio
@@ -3850,7 +3871,7 @@ public final class TabRuntime {
           }
         }
       }
-      if !state.isLoading, (visibleTabIDs.contains(tab.id) || pendingSiteZoomDocuments.contains(tab.id)),
+      if !state.isLoading, visibleTabIDs.contains(tab.id),
          state.navigationPendingSince == nil,
          let url = state.documentURL,
          PagePreference.normalizedHost(state.url?.host()) == PagePreference.normalizedHost(url.host()),

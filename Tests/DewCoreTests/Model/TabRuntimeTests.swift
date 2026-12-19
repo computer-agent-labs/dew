@@ -886,6 +886,7 @@ final class TabRuntimeTests: XCTestCase {
   func testAPageArrivingOnASiteSetsOnlyTheZoomARowAsksFor() async {
     let tab = openTab("https://a.com")
     let browser = mock(tab)
+    runtime.setVisibleTabs([tab])
     await nextTurn()
     let cmdPlus = Foundation.log(1.1) / Foundation.log(1.2)
     browser.setZoomLevel(cmdPlus)  // ⌘+ on a.com
