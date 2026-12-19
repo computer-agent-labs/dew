@@ -119,6 +119,14 @@ public extension ExtensionsController {
   var isInstalledListCurrent: Bool { true }
   func actionShortcuts(for tab: any BrowserHandle) -> [ExtensionActionShortcut] { [] }
   var keyBindingsRevision: Int { 0 }
+  func keyBindings() -> [ExtensionKeyBinding] { [] }
+  func keyBindingProfiles() -> Set<String> { [] }
+  func keyBindings(for tab: any BrowserHandle) -> [ExtensionKeyBinding] { [] }
+  func commandTitles(_ id: String) -> [String: String] { [:] }
+  var onKeyBindingsChange: (@MainActor () -> Void)? {
+    get { nil }
+    set {}
+  }
   var passwordSavingControllers: Set<String> { [] }
   var onPasswordSavingControllersChange: (@MainActor () -> Void)? {
     get { nil }

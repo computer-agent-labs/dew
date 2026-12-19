@@ -272,6 +272,7 @@ final class AccountScopedExtensions: ExtensionsController {
     wrapped.onSidePanelRequest = nil
     wrapped.onSidePanelOptionsChange = nil
     wrapped.onPasswordSavingControllersChange = nil
+    wrapped.onKeyBindingsChange = nil
     wrapped.onDebuggerAttach = nil
     wrapped.onDebuggerDetach = nil
   }
@@ -399,6 +400,19 @@ final class AccountScopedExtensions: ExtensionsController {
   }
 
   var keyBindingsRevision: Int { wrapped.keyBindingsRevision }
+
+  func keyBindings() -> [ExtensionKeyBinding] { isOpen ? wrapped.keyBindings() : [] }
+
+  func keyBindingProfiles() -> Set<String> { isOpen ? wrapped.keyBindingProfiles() : [] }
+
+  func keyBindings(for tab: any BrowserHandle) -> [ExtensionKeyBinding] { isOpen ? wrapped.keyBindings(for: tab) : [] }
+
+  func commandTitles(_ id: String) -> [String: String] { isOpen ? wrapped.commandTitles(id) : [:] }
+
+  var onKeyBindingsChange: (@MainActor () -> Void)? {
+    get { isOpen ? wrapped.onKeyBindingsChange : nil }
+    set { if isOpen { wrapped.onKeyBindingsChange = newValue } }
+  }
 
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
     try open()

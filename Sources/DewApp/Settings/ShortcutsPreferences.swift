@@ -91,6 +91,11 @@ final class ShortcutsPage: NSView {
     }
     addSubview(conflictButton)
     ViewAnchors.tag(scroll, "preferences.shortcuts.list")
+    // Opened from an extension key clash's toast (`ExtensionsSystem.announceKeyClashes`): the clashing rows only.
+    if env.shortcutsShowConflicts {
+      env.shortcutsShowConflicts = false
+      filterConflicts = true
+    }
     observation = StateObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.rebuild() })
     accentObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
@@ -106,6 +111,7 @@ final class ShortcutsPage: NSView {
     _ = store.revision
     _ = env.settings.settings
     _ = env.keyboard.recording.map { "\($0.id.rawValue)\(String(describing: $0.shortcut))" }
+    _ = env.extensions?.keyClashes
   }
 
   /// A new accent (Magic following the page in front): the Options switches, the key boxes and the conflicts button
@@ -137,8 +143,9 @@ final class ShortcutsPage: NSView {
       if let last = terms.last {
         guard terms.dropLast().allSatisfy({ haystack.contains($0) }), haystack.contains(where: { $0.hasPrefix(last) }) else { continue }
       }
-      // Its own keys shared with another command (`conflictingCommandIDs`).
-      if filterConflicts, !store.conflictingCommandIDs.contains(command.id) { continue }
+      // Its own keys shared with another command (`conflictingCommandIDs`) or an extension's (`keyClashes`).
+      if filterConflicts, !store.conflictingCommandIDs.contains(command.id),
+         !extensionClashes.contains(where: { $0.dewCommand == command.id }) { continue }
       if let index = result.firstIndex(where: { $0.0 == command.row.category }) {
         result[index].1.append(command)
       } else {
@@ -151,8 +158,14 @@ final class ShortcutsPage: NSView {
     }
   }
 
+  /// An extension's keys that are also Dew's (`ExtensionsSystem.keyClashes`), as last built: they count as clashes too,
+  /// on Dew's row.
+  private(set) var extensionClashes: [ExtensionShortcutClash] = []
+
   private func rebuild() {
-    let conflicting = store.conflictingShortcuts
+    extensionClashes = env.extensions?.keyClashes ?? []
+    var conflicting = store.conflictingShortcuts
+    for clash in extensionClashes where !conflicting.contains(clash.dewShortcut) { conflicting.append(clash.dewShortcut) }
     if filterConflicts, conflicting.isEmpty { filterConflicts = false }
     let conflictingSet = Set(conflicting)
     // Every command whose keys can be set here (Classic v1's groups too).
@@ -172,7 +185,8 @@ final class ShortcutsPage: NSView {
     for (category, commands) in sections(paletteCommands, conflicting: conflictingSet) {
       parts.append(PrefSectionLabel(category.sectionTitle, top: 12))
       let card = ShortcutCard(commands: commands, levels: app.palette.levels) { [unowned self] command in
-        ShortcutRemapRow(page: self, command: command, conflicting: conflictingSet, titles: titles)
+        ShortcutRemapRow(page: self, command: command, conflicting: conflictingSet, titles: titles,
+                         extensionClashes: self.extensionClashes.filter { $0.dewCommand == command.id })
       }
       cards.append(card)
       parts.append(card)
@@ -943,12 +957,17 @@ final class ShortcutRemapRow: NSView {
     for box in boxes { box.accent = accent }
   }
 
-  init(page: ShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>, titles: [CommandID: String]) {
+  /// `extensionClashes`: its keys an extension's In Chromium key shares (`ExtensionsSystem.keyClashes`).
+  init(page: ShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>, titles: [CommandID: String],
+       extensionClashes: [ExtensionShortcutClash] = []) {
     self.page = page
     self.command = command
-    clashLine = Self.clashLine(command.id, store: page.envForRows.shortcuts, conflicting: conflicting, titles: titles)
+    clashLine = Self.clashLine(command.id, store: page.envForRows.shortcuts, conflicting: conflicting, titles: titles,
+                               extensionClashes: extensionClashes)
     let keys = page.envForRows.shortcuts
-    sharedKeys = Set(keys.shortcuts(for: command.id).filter { !keys.commands(sharing: $0, with: command.id).isEmpty })
+    sharedKeys = Set(keys.shortcuts(for: command.id).filter { shortcut in
+      !keys.commands(sharing: shortcut, with: command.id).isEmpty || extensionClashes.contains { $0.dewShortcut == shortcut }
+    })
     isDefault = page.envForRows.shortcuts.isDefault(command.id)
     recording = page.envForRows.keyboard.recording.map { (id: $0.id, shortcut: $0.shortcut) }
     super.init(frame: .zero)
@@ -1007,13 +1026,16 @@ final class ShortcutRemapRow: NSView {
 
   /// What `id`'s clashing keys are shared with: "Same keys as Close window", or per key when several clash ("⇧⌘W same as
   /// Close window · J same as Done"). Nil without a clash (`ShortcutRemapRow.clashLine`).
-  private static func clashLine(_ id: CommandID, store: ShortcutStore, conflicting: Set<Shortcut>, titles: [CommandID: String]) -> String? {
+  /// `extensionClashes`: an extension's commands on its keys, named after Dew's ("Page Tools: Toggle").
+  private static func clashLine(_ id: CommandID, store: ShortcutStore, conflicting: Set<Shortcut>, titles: [CommandID: String],
+                                extensionClashes: [ExtensionShortcutClash]) -> String? {
     let clashes = store.shortcuts(for: id).filter(conflicting.contains).compactMap { shortcut -> (Shortcut, String)? in
       let others = store.commands(sharing: shortcut, with: id)
-      guard !others.isEmpty else { return nil }
       // A command without a name still says the keys are taken. Once each: a hidden twin goes by its visible twin's title.
       var seen = Set<String>()
-      let names = others.map { titles[$0] ?? "another command" }.filter { seen.insert($0).inserted }
+      let names = (others.map { titles[$0] ?? "another command" } + extensionClashes.filter { $0.dewShortcut == shortcut }.map(\.name))
+        .filter { seen.insert($0).inserted }
+      guard !names.isEmpty else { return nil }
       return (shortcut, ListFormatter.localizedString(byJoining: names))
     }
     switch clashes.count {

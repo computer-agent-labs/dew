@@ -81,6 +81,9 @@ NS_SWIFT_UI_ACTOR
 /// without running the action (no activeTab), and passes it (or nil and an error) to its completion.
 /// The extensions holding Chrome's password saving off (`passwordSavingControllers`) changed.
 - (void)engine:(DewEngineCore*)engine passwordSavingControllersDidChange:(NSSet<NSString*>*)extensionIDs;
+/// Extensions' key bindings changed in a loaded profile, or a profile loaded (`extensionKeyBindingsRevision` went up):
+/// once for a run of changes, on the main thread.
+- (void)engineExtensionKeyBindingsDidChange:(DewEngineCore*)engine;
 /// An extension attached `chrome.debugger` to a target (Chromium patch 0075), whatever Chrome's silent switch says.
 /// Asked on the main thread inside Chrome's attach: answer at once. NO refuses it (the extension's attach fails as for a
 /// target it can't attach to). Unimplemented: every session goes ahead, untold.
@@ -473,9 +476,17 @@ NS_SWIFT_UI_ACTOR
 - (nullable DewExtensionActionState*)actionStateForExtension:(NSString*)identifier tab:(DewBrowser*)tab;
 /// The key bindings of `tab`'s profile as Chrome has them now (its `extensions.commands` preference, which holds every
 /// extension command's key: the manifest's suggested key Chrome assigned at install, or the one set at
-/// chrome://extensions/shortcuts): each `{key: "mac:Command+Shift+X", extension: <id>, command: <name>}`. Empty when the
-/// page is closed or the profile has none.
+/// chrome://extensions/shortcuts): each `{key: "mac:Command+Shift+X", extension: <id>, command: <name>, global: "1" or
+/// "0"}` (global: the key works from any app, chrome://extensions/shortcuts' Global). Empty when the page is closed or
+/// the profile has none.
 - (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsForTab:(DewBrowser*)tab;
+/// The same, from every loaded profile pages use but private pages' (theirs are their profile's), each binding with its
+/// profile's name (`profile`: the same across launches).
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)extensionKeyBindingsInLoadedProfiles;
+/// The profiles those were read from, by the same names (a loaded profile with no keys too).
+- (NSArray<NSString*>*)extensionKeyBindingProfiles;
+/// What the extension's manifest calls its commands (their `description`, its messages looked up), by command name.
+- (NSDictionary<NSString*, NSString*>*)extensionCommandTitlesForExtension:(NSString*)identifier;
 /// Goes up on every change to those key bindings in any loaded profile (and when a profile loads), at the change: what
 /// was read before is current while it's unchanged.
 @property(nonatomic, readonly) NSUInteger extensionKeyBindingsRevision;

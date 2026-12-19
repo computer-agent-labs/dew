@@ -2573,10 +2573,28 @@ class ChromiumUIObserver : public CefPreferenceObserver {
 // the spot (this runs on the main thread, as every CEF UI callback here), so the app's cached action keys are never
 // served for a change already made (`extensionKeyBindingsRevision`).
 static NSUInteger g_extensionKeyBindingsRevision = 0;
+static BOOL g_extensionKeyBindingsReportPending = NO;
+
+// The revision went up: the delegate hears once for a run of changes (`engineExtensionKeyBindingsDidChange:`).
+static void ExtensionKeyBindingsChanged() {
+  ++g_extensionKeyBindingsRevision;
+  if (g_extensionKeyBindingsReportPending) {
+    return;
+  }
+  g_extensionKeyBindingsReportPending = YES;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    g_extensionKeyBindingsReportPending = NO;
+    DewEngineCore* core = [DewEngineCore current];
+    id<DewEngineDelegate> delegate = core.delegate;
+    if (core && [delegate respondsToSelector:@selector(engineExtensionKeyBindingsDidChange:)]) {
+      [delegate engineExtensionKeyBindingsDidChange:core];
+    }
+  });
+}
 
 class ExtensionKeyBindingsObserver : public CefPreferenceObserver {
  public:
-  void OnPreferenceChanged(const CefString&) override { ++g_extensionKeyBindingsRevision; }
+  void OnPreferenceChanged(const CefString&) override { ExtensionKeyBindingsChanged(); }
 
  private:
   IMPLEMENT_REFCOUNTING(ExtensionKeyBindingsObserver);
@@ -2665,6 +2683,25 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
 }
 
+- (void)forEachPageProfile:(void (^)(NSString* name, CefRefPtr<CefRequestContext> context))block {
+  NSString* account = _accountProfile ?: @"Default";
+  if (_accountProfile) {
+    if (_accountContext && [_initializedContextKeys containsObject:_accountContextKey]) {
+      block(account, _accountContext);
+    }
+  } else if (g_globalContextReady) {
+    if (CefRefPtr<CefRequestContext> globalCtx = CefRequestContext::GetGlobalContext()) {
+      block(account, globalCtx);
+    }
+  }
+  for (const auto& it : _contexts) {
+    NSString* identifier = dew::ToNS(it.first);
+    if ([_initializedContextKeys containsObject:DewProfileContextKey(DewProfileKindIsolated, identifier)]) {
+      block([NSString stringWithFormat:@"%@/%@", account, identifier], it.second);
+    }
+  }
+}
+
 - (void)applyProfileSettingsToLoadedProfiles {
   [self forEachLoadedProfile:^(CefRefPtr<CefRequestContext> context, BOOL incognito) {
     ApplyProfileSettings(context, incognito);
@@ -2744,7 +2781,7 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   if (CefRefPtr<CefRegistration> r = context->AddPreferenceObserver("extensions.commands", new ExtensionKeyBindingsObserver())) {
     regs->registrations.push_back(r);
   }
-  ++g_extensionKeyBindingsRevision;
+  ExtensionKeyBindingsChanged();
   _chromiumUIWatches[key] = regs;
   [self schedulePasswordSavingCheck];
 }
