@@ -25,6 +25,7 @@ typedef NS_OPTIONS(NSUInteger, DewStateFields) {
   DewStateFieldScroll = 1 << 16,  // scrollSettles
   DewStateFieldMediaSession = 1 << 17,  // hasMediaSession / mediaSession…
   DewStateFieldDeveloper = 1 << 18,  // runsWithoutDewSite (developer mode)
+  DewStateFieldSafetyTip = 1 << 19,  // safetyTipURL / safetyTipSuggestedURL
 };
 
 typedef NS_ENUM(NSInteger, DewDisposition) {

@@ -121,10 +121,10 @@ extension DewCommands {
     }
     try await requireAgentAccess(to: page)
     let browser = try await browser(page)
-    return try await answering(page) { [self] in
+    return notingLookalike(try await answering(page) { [self] in
       let answer = try await givingRefs { [self] start in try await evaluateInDewWorld(browser, Self.elementsScript(start: start, all: args.has("all"))) }
       return try listElements(answer)
-    }
+    }, on: page)
   }
 
   private func listElements(_ answer: Any?) throws -> Output {

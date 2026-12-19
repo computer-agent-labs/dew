@@ -7,10 +7,13 @@ import Foundation
 @Observable
 public final class PopupCertificateWarning {
   public private(set) var error: LoadError?
+  /// Its site only looks like a well-known one: Dew's hint for it (`LookalikeHint`), while it shows.
+  public private(set) var safetyTip: SafetyTip?
 
   public init() {}
 
   func update(_ state: BrowserState) {
+    if safetyTip != state.safetyTip { safetyTip = state.safetyTip }
     let error = state.lastError.flatMap {
       ErrorPageContent.NetError.certErrors.contains($0.code) || $0.httpsFirst || $0.securityWarning != nil ? $0 : nil
     }

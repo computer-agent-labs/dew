@@ -826,7 +826,7 @@ extension DewCommands {
     let previous = lastSnapshots[Self.snapshotKey(page)]
     let asked = previous.map { $0.items.compactMap(\.ref) } ?? []
     // The pop-ups open over the page are said after it: they're pages of their own (`--tab popup-<id>`).
-    return notingOpenPopups(try await answering(page) { [self] in
+    return notingLookalike(notingOpenPopups(try await answering(page) { [self] in
       let answer = try await givingRefs { [self] start in
         try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, all: args.has("all"), previous: asked))
       }
@@ -853,7 +853,7 @@ extension DewCommands {
       }
       let full = snapshot.text(maxChars: maxChars)
       return Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
-    }, on: page)
+    }, on: page), on: page)
   }
 
   // MARK: Frames from the engine

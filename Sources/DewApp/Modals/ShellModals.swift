@@ -586,6 +586,8 @@ final class Peek: NSView {
   private var findObservation: StateObservation?
   /// A certificate error: the warning over the Peek's page, as over a page in a pane.
   private var certificateWarning: PopupCertificateWarningHost?
+  /// Its site only looks like a well-known one: Dew's hint, while the Peek is in a window.
+  private var lookalikeHint: LookalikeHintHost?
   /// The page's find state, whether it's finding, and whether the presenter still holds the Peek's page, as last read
   /// (`place`, run from the layer's layout, reads these copies).
   private let find: PeekFindState?
@@ -891,6 +893,14 @@ final class Peek: NSView {
     mask.add(open, forKey: "dew.peek.open")
     DispatchQueue.main.asyncAfter(deadline: .now() + open.duration) { [weak layer, weak mask] in
       if let layer, layer.mask === mask { layer.mask = nil }
+    }
+  }
+
+  /// The hint while it's in a window: gone with it.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    LookalikeHintHost.follow(&lookalikeHint, inWindow: window != nil) { [app, handle, presenter] in
+      LookalikeHintHost(app: app, popup: handle, presenter: presenter)
     }
   }
 
@@ -1488,6 +1498,8 @@ final class PopupStack: NSView {
     private var suggestions: PageSuggestions?
     /// A certificate error: the warning over the pop-up's page, as over a page in a pane.
     private var certificateWarning: PopupCertificateWarningHost?
+    /// Its site only looks like a well-known one: Dew's hint, while the card is in a window.
+    private var lookalikeHint: LookalikeHintHost?
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
@@ -1528,6 +1540,14 @@ final class PopupStack: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// The hint while it's in a window: gone with it.
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      LookalikeHintHost.follow(&lookalikeHint, inWindow: window != nil) { [app, handle, presenter] in
+        LookalikeHintHost(app: app, popup: handle, presenter: presenter)
+      }
+    }
 
     /// Whether it was last shown behind another pop-up; nil: not shown yet.
     private(set) var shownBehind: Bool?

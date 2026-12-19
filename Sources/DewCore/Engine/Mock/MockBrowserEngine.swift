@@ -540,6 +540,19 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public func answerSecurityWarning(_ url: URL, proceed: Bool) {
     securityWarningAnswers.append("\(proceed ? "proceed" : "open suggested") \(url.absoluteString)")
   }
+  /// `answerSafetyTip` calls the engine got ("leave", "stay"). The tip goes, as the engine's does.
+  public private(set) var safetyTipAnswers: [String] = []
+  public func answerSafetyTip(leave: Bool) {
+    guard state.safetyTip != nil else { return }
+    safetyTipAnswers.append(leave ? "leave" : "stay")
+    state.safetyTip = nil
+    notify(.safetyTip)
+  }
+  /// The engine would show its safety tip on the page (nil: the page left the lookalike's host).
+  public func simulateSafetyTip(_ tip: SafetyTip?) {
+    state.safetyTip = tip
+    notify(.safetyTip)
+  }
   /// `retryFailedLoad` calls (`ErrorAutoRetry`).
   public private(set) var retryCount = 0
   public func retryFailedLoad() {

@@ -1588,6 +1588,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   DewSecurityWarning _failedSecurityWarning;
   NSURL* _securityWarningWarnedURL;
   NSURL* _securityWarningSuggestedURL;
+  NSURL* _safetyTipURL;
+  NSURL* _safetyTipSuggestedURL;
   /// The main frame's document of the moment for the main-content signal: bumped at every main-frame commit, failure
   /// and renderer exit, so a renderer's reply about an earlier document (DEW_MSG_CONTENT) is dropped.
   NSUInteger _contentGeneration;
@@ -6191,6 +6193,12 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   if (_errorCode != 0 && _failedURL && ![_failedURL isEqual:url]) {
     [self clearError];
   }
+  // The hint was for the site's name: an address on another host has none until Chromium says so again (patch 0105).
+  if (_safetyTipURL && ![url.host isEqualToString:_safetyTipURL.host]) {
+    _safetyTipURL = nil;
+    _safetyTipSuggestedURL = nil;
+    f |= DewStateFieldSafetyTip;
+  }
   if (hostChanged && (_faviconURL || _pendingFaviconURL)) {
     _faviconURL = nil;
     _faviconURLFetched = nil;
@@ -6847,6 +6855,48 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   // Chromium's SecurityInterstitialCommand: CMD_PROCEED 1, CMD_DONT_PROCEED 0.
   if (!command(_cefBrowser->GetIdentifier(), url.absoluteString.UTF8String, proceed ? 1 : 0)) {
     Log("browser %ld: the engine didn't answer the warning (the page moved on)", (long)_handleIdentifier);
+  }
+}
+
+- (void)onSafetyTip:(NSURL*)url suggestedURL:(NSURL*)suggestedURL {
+  // Chromium asks again each time the page becomes visible: one hint per site and suggestion.
+  if ([_safetyTipURL.host isEqualToString:url.host] && [_safetyTipSuggestedURL isEqual:suggestedURL]) {
+    _safetyTipURL = url;
+    return;
+  }
+  Log("browser %ld: Chromium's safety tip for %s", (long)_handleIdentifier,
+      LogAddress(IsOffTheRecord(self, _cefBrowser), ToStd(url.absoluteString)).c_str());
+  _safetyTipURL = url;
+  _safetyTipSuggestedURL = suggestedURL;
+  [self notify:DewStateFieldSafetyTip];
+}
+
+- (NSURL*)safetyTipURL {
+  return _safetyTipURL;
+}
+
+- (NSURL*)safetyTipSuggestedURL {
+  return _safetyTipURL ? _safetyTipSuggestedURL : nil;
+}
+
+- (void)answerSafetyTip:(BOOL)leave {
+  static const auto command =
+      reinterpret_cast<bool (*)(int, const char*, int)>(EngineExport("safety_tip_command_v1"));
+  NSURL* address = _url;
+  if (!_safetyTipURL) {
+    return;
+  }
+  _safetyTipURL = nil;
+  _safetyTipSuggestedURL = nil;
+  [self notify:DewStateFieldSafetyTip];
+  if (!command || !_cefBrowser || address.absoluteString.length == 0) {
+    return;
+  }
+  Log("browser %ld: safety tip answered %s", (long)_handleIdentifier, leave ? "open the suggested site" : "stay");
+  // Patch 0105's commands: 0 Chrome's leave (the suggested site replaces the page), 1 its dismiss (the site's ignored
+  // until the profile goes).
+  if (!command(_cefBrowser->GetIdentifier(), address.absoluteString.UTF8String, leave ? 0 : 1)) {
+    Log("browser %ld: the engine didn't answer the safety tip (the page moved on)", (long)_handleIdentifier);
   }
 }
 

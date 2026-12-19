@@ -121,6 +121,16 @@ public struct LoadError: Hashable, Sendable {
   }
 }
 
+/// The page's site only looks like a well-known one (`BrowserState.safetyTip`): where the engine would show its safety
+/// tip. The page loads as usual; Dew shows its hint for it.
+public struct SafetyTip: Hashable, Sendable {
+  /// The page's address the engine said it for.
+  public var url: URL
+  /// The site it looks like, which the hint suggests.
+  public var suggestedURL: URL
+  public init(url: URL, suggestedURL: URL) { self.url = url; self.suggestedURL = suggestedURL }
+}
+
 /// One of the engine's security warnings a load failed on (`LoadError.securityWarning`).
 public struct SecurityWarning: Hashable, Sendable {
   public enum Kind: Int, Hashable, Sendable {
@@ -244,6 +254,9 @@ public struct BrowserState: Equatable, Sendable {
   /// kept.
   public var isDiscarded: Bool = false
   public var lastError: LoadError?
+  /// The page's site only looks like a well-known one; nil once it leaves that host or the hint is answered
+  /// (`BrowserHandle.answerSafetyTip`).
+  public var safetyTip: SafetyTip?
   /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
   /// latest its full load; nil before, after a failed load, and from the next document's commit until it gets there.
   /// Additive: `isLoading` / `progress` keep their meaning (the page can go on loading long after).
@@ -317,6 +330,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let scroll = Fields(rawValue: 1 << 16)    // scrollSettles
     public static let mediaSession = Fields(rawValue: 1 << 17)  // mediaSession
     public static let developer = Fields(rawValue: 1 << 18)  // runsWithoutDew / runsWithoutDewSite
+    public static let safetyTip = Fields(rawValue: 1 << 19)  // safetyTip
     public static let all = Fields(rawValue: ~0)
   }
 }
@@ -971,6 +985,10 @@ public struct PageSiteSettings: Equatable, Sendable {
   /// failed address): `proceed` sends the form, or lets the lookalike site through and loads it; otherwise the
   /// lookalike's suggested site opens in its place. Nothing when the page no longer shows that warning.
   func answerSecurityWarning(_ url: URL, proceed: Bool)
+  /// The lookalike hint's answers (`state.safetyTip`), the engine's own: `leave` opens the suggested site in the page's
+  /// place; otherwise the site is let be (no hint, nor its full warning) until Dew quits (a private page's until private
+  /// pages close). The hint is gone either way. Nothing without one.
+  func answerSafetyTip(leave: Bool)
   func stopLoading()
 
   /// Visible pages render at full rate; hidden ones report `document.hidden` and are throttled.

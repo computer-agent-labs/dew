@@ -176,6 +176,9 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       # the rules list's first and last items, which carry the quotes that keep its spaces in one argument)
       PHASES=("security-warning-lookalike-seed:1" "security-warning-lookalike-check:0")
       PHASE_EXTRA=(security-warning-lookalike-check "--host-resolver-rules='x,MAP google.com 127.0.0.1,MAP google.com.dew-warm-up.net 127.0.0.1,MAP google.com.dew-lookalike.net 127.0.0.1,MAP xn--ggle-0nda.com 127.0.0.1,MAP xn--dwtest-3of.com 127.0.0.1,y'") ;;
+    lookalike-hint)   # LookalikeHintE2ESuites: the seed as above, then the lookalike names to the fixture server
+      PHASES=("security-warning-lookalike-seed:1" "lookalike-hint-check:0")
+      PHASE_EXTRA=(lookalike-hint-check "--host-resolver-rules='x,MAP google.com 127.0.0.1,MAP google.com.dew-warm-up.net 127.0.0.1,MAP goolge.com 127.0.0.1,MAP login-google.com 127.0.0.1,y'") ;;
     app-icon-relaunch) PHASES=("app-icon-pick:1" "app-icon-kept:0") ;;   # AppIconE2ESuites
     app-icon-relaunch-accounts)   # the same with account data, as for its users
       PHASES=("app-icon-pick:1" "app-icon-kept:0")

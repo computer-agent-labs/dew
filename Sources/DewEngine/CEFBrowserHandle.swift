@@ -124,6 +124,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
         s.title = failed.host() ?? ""  // its host, not Chromium's "Privacy error" (as a WebKit page's warning)
       }
     }
+    if let tipURL = core.safetyTipURL, let suggested = core.safetyTipSuggestedURL {
+      s.safetyTip = SafetyTip(url: tipURL, suggestedURL: suggested)
+    }
     s.mainContentLoadedAt = core.mainContentLoadedAt
     s.navigationPendingSince = core.navigationPendingSince
     s.pendingNavigationURL = core.pendingNavigationURL
@@ -237,6 +240,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func retryFailedLoad() { core.retryFailedLoad() }
   func continueToInsecureSite(_ url: URL) { core.continueToInsecureSite(url) }
   func answerSecurityWarning(_ url: URL, proceed: Bool) { core.answerSecurityWarning(url, proceed: proceed) }
+  func answerSafetyTip(leave: Bool) { core.answerSafetyTip(leave: leave) }
   func stopLoading() { core.stopLoading() }
 
   // MARK: Visibility / focus

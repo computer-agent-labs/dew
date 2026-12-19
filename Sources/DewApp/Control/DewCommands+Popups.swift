@@ -73,6 +73,27 @@ extension DewCommands {
     PopupsBefore(ids: Set(popups(over: summary.opener).map(\.id)), opens: (try? app)?.runtime.windowOpens ?? 0)
   }
 
+  /// The page's site only looks like a well-known one (Dew's hint shows for it, `LookalikeHint`): the site it looks like,
+  /// nil when not. A Peek's or pop-up's own (`--tab popup-<id>`), never its opener's.
+  func lookalike(of summary: TabSummary) -> SafetyTip? {
+    guard let app = try? app else { return nil }
+    if let popup = summary.popup { return app.runtime.agentPopup(popup.browser)?.handle.state.safetyTip }
+    return app.library.tab(withID: summary.id)?.liveState.safetyTip
+  }
+
+  /// A read of a page whose hint shows (`text`, `html`, `snapshot`, `elements`) starts with a line saying so, and where
+  /// the site it looks like is (`looksLike` in the data).
+  func notingLookalike(_ output: Output, on summary: TabSummary) -> Output {
+    guard let tip = lookalike(of: summary) else { return output }
+    var output = output
+    output.text = LookalikeHint.agentNote(tip) + "\n" + output.text
+    if var data = output.data as? [String: Any] {
+      data["looksLike"] = tip.suggestedURL.absoluteString
+      output.data = data
+    }
+    return output
+  }
+
   /// `output` saying which pop-ups are open over the page it read (`snapshot`, `text`).
   func notingOpenPopups(_ output: Output, on summary: TabSummary) -> Output {
     guard let line = Self.popupLine(popups(over: summary), opened: false) else { return output }

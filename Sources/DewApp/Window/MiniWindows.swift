@@ -384,6 +384,11 @@ final class MiniWindowRegistry {
   private var frontRequest = 0
   private var frontCleanup: [() -> Void] = []
 
+  /// Whether the mini-window whose Peeks and pop-ups `presenter` shows looks key (its toasts show); false for none.
+  func looksKey(presenter: ModalPresenter) -> Bool {
+    controllers.values.first { $0.modals === presenter }?.state.looksKey ?? false
+  }
+
   /// A mini-window just opened for something asked from another app (a link, a pick in ⌥⌘N's bar) comes to the front
   /// with the keyboard, its page focused, Dew with it, not behind the app in front.
   /// Dew becomes active (`requestActivation`, a moment later): then the mini-window is made key and front again if

@@ -230,6 +230,11 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) DewSecurityWarning failedSecurityWarning;
 @property(nonatomic, readonly, copy, nullable) NSURL* securityWarningWarnedURL;
 @property(nonatomic, readonly, copy, nullable) NSURL* securityWarningSuggestedURL;
+/// The page's site only looks like a well-known one (Chromium patch 0105, where Chrome would show its safety tip): the
+/// address it was told for, and the site it suggests. Nil without, and once the page leaves that host or it's answered.
+/// Told with `DewStateFieldSafetyTip`.
+@property(nonatomic, readonly, copy, nullable) NSURL* safetyTipURL;
+@property(nonatomic, readonly, copy, nullable) NSURL* safetyTipSuggestedURL;
 /// Main-frame load failures so far (`onLoadError`, never ERR_ABORTED).
 @property(nonatomic, readonly) NSInteger loadFailureCount;
 /// When the main frame's current document reached DOMContentLoaded (its HTML is parsed: the main content is in), at the
@@ -326,6 +331,10 @@ NS_SWIFT_UI_ACTOR
 /// (the failed address): `proceed` sends the form, or lets the lookalike site through until the profile goes and loads
 /// it; otherwise the lookalike's suggested site opens in its place. Nothing when the page no longer shows that warning.
 - (void)answerSecurityWarning:(NSURL*)url proceed:(BOOL)proceed NS_SWIFT_NAME(answerSecurityWarning(_:proceed:));
+/// The safety tip's (`safetyTipURL`) answers, Chromium's own (patch 0105) for the page's current address: `leave` opens
+/// the suggested site in its place; otherwise the site is let be (no tip, nor its full warning) until the profile goes.
+/// The tip is gone either way. Nothing without one.
+- (void)answerSafetyTip:(BOOL)leave NS_SWIFT_NAME(answerSafetyTip(leave:));
 - (void)stopLoading;
 
 /// While `window`'s shell slides (sidebar, focus mode, split screen, side panel), its pages' hidden ghost windows keep

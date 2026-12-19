@@ -332,6 +332,12 @@ void InstallHttpsFirstHook();
 bool SecurityWarningsAskEmbedderSupported();
 // Registers the hook (no-op without the patch). After CefInitialize, on the UI thread.
 void InstallSecurityWarningHook();
+// Chromium patch 0105 (docs/engine-cef-patches/pending/0105-safety-tip-asks-embedder.patch, after 0104): a site whose
+// name only looks like a well-known site's tells Dew when its safety tip would show, and Chrome shows no bubble while
+// Dew has its hook; Dew shows its own hint, whose buttons are Chrome's own. Without the patch, nothing shows.
+bool SafetyTipAsksEmbedderSupported();
+// Registers the hook (no-op without the patch). After CefInitialize, on the UI thread.
+void InstallSafetyTipHook();
 bool FedCmPopupOpening();
 // Chromium patch 0059 (docs/engine-cef-patches/0059-fedcm-bubble-in-narrow-pages.patch, after 0055): FedCM's
 // bubble shows whole in a page narrower than it instead of hiding.
@@ -897,6 +903,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
                       url:(NSURL*)url
                 warnedURL:(NSURL* _Nullable)warnedURL
              suggestedURL:(NSURL* _Nullable)suggestedURL;
+/// Chromium patch 0105: Chrome would show its safety tip on `url`, whose name looks like `suggestedURL`'s site.
+- (void)onSafetyTip:(NSURL*)url suggestedURL:(NSURL*)suggestedURL;
 - (void)onMainFrameNavigationAborted:(NSURL* _Nullable)url;
 - (void)onMainFrameNavigationCancelled;
 - (void)onRenderProcessTerminated:(int)status;

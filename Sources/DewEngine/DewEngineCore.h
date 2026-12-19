@@ -310,6 +310,9 @@ NS_SWIFT_UI_ACTOR
 /// The engine has Chromium patch 0104: an insecure form's and a lookalike site's warnings are Dew's
 /// (`DewBrowser.failedSecurityWarning`), and Chrome shows no safety tip bubble.
 + (BOOL)securityWarningsAskEmbedderSupported;
+/// The engine has Chromium patch 0105: a site whose name only looks like a well-known site's is Dew's hint
+/// (`DewBrowser.safetyTipURL`), not Chrome's safety tip bubble.
++ (BOOL)safetyTipAsksEmbedderSupported;
 /// Chromium patch 0103: whether `host`'s http is let through in the profile (a page's Continue to site, Chrome's list):
 /// 1 yes, 0 no, -1 when the engine can't say (a private profile, one not loaded, an engine without 0103).
 - (NSInteger)httpAllowedForHost:(NSString*)host profile:(DewProfileKind)kind profileID:(nullable NSString*)profileID;

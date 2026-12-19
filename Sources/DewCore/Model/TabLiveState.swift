@@ -134,6 +134,9 @@ public final class TabLiveState {
   public var isMuted = false
   /// Developer mode's "Run this page without Dew" holds for this page (`BrowserState.runsWithoutDew`), for this site.
   public var runsWithoutDewSite: String?
+  /// The page's site only looks like a well-known one (`BrowserState.safetyTip`): Dew's hint shows while the page does
+  /// (`LookalikeHint`), and agents are told (`AgentLookalikeNote`).
+  public var safetyTip: SafetyTip?
   /// The screen share this page runs (`BrowserState.screenShare`): its row shows it, with Stop.
   public var screenShare: ScreenShareState?
   /// This page is shown in a screen share the page with this id runs: its row shows it, with Stop; never freed meanwhile.

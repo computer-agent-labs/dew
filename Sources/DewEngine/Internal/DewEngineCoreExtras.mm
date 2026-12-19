@@ -621,6 +621,10 @@ NSString* WebOrigin(NSString* address) {
   return dew::SecurityWarningsAskEmbedderSupported();
 }
 
++ (BOOL)safetyTipAsksEmbedderSupported {
+  return dew::SafetyTipAsksEmbedderSupported();
+}
+
 // The loaded profile's path for patch 0103's profile exports: empty for a private profile (its list is the page's own) or
 // one not loaded.
 - (std::string)httpsFirstProfilePath:(DewProfileKind)kind profileID:(NSString*)profileID {

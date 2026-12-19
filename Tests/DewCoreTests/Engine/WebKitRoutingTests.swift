@@ -482,6 +482,20 @@ final class WebKitRoutingTests: XCTestCase {
     popup.simulateLoadError(code: -20, url: form, securityWarning: SecurityWarning(kind: .insecureForm, warnedURL: form))
     XCTAssertEqual(runtime.popupCertificateWarning(for: popup)?.error?.securityWarning?.kind, .insecureForm,
                    "a pop-up's security warning shows over its card")
+
+    // A site that only looks like a well-known one: the engine's tip is the page's hint (its live state) and a pop-up's
+    // (over its card), and the hint's answers are the engine's, for the page that has one.
+    let tip = SafetyTip(url: URL(string: "https://goolge.com/")!, suggestedURL: URL(string: "https://google.com/")!)
+    p.simulateSafetyTip(tip)
+    XCTAssertEqual(tab.liveState.safetyTip, tip, "the page's hint")
+    popup.simulateSafetyTip(tip)
+    XCTAssertEqual(runtime.popupCertificateWarning(for: popup)?.safetyTip, tip, "a pop-up's, over its card")
+    runtime.answerSafetyTip(tab, leave: false)
+    XCTAssertEqual(p.safetyTipAnswers, ["stay"])
+    XCTAssertNil(tab.liveState.safetyTip, "answered: gone")
+    XCTAssertEqual(popup.safetyTipAnswers, [], "the pop-up's is its own")
+    popup.simulateSafetyTip(nil)
+    XCTAssertNil(runtime.popupCertificateWarning(for: popup)?.safetyTip, "left the site: gone")
   }
 
   /// What agents meet on a page, Peek or pop-up with Dew's error card or a certificate warning (`errorCard(shownBy:)`):

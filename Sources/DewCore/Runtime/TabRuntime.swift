@@ -709,6 +709,12 @@ public final class TabRuntime {
     return certificateErrorHasNoWayPast(browser, url: url)
   }
 
+  /// The lookalike hint's answers for the page (`BrowserHandle.answerSafetyTip`): `leave` opens the site it looks like in
+  /// its place; otherwise the site is let be until Dew quits.
+  public func answerSafetyTip(_ tab: BrowserTab, leave: Bool) {
+    browsers[tab.id]?.answerSafetyTip(leave: leave)
+  }
+
   /// A Peek's or pop-up's certificate warning, for its card. Nil for one Dew doesn't show.
   public func popupCertificateWarning(for popup: any BrowserHandle) -> PopupCertificateWarning? {
     let id = registeredID(of: popup)
@@ -1420,6 +1426,7 @@ public final class TabRuntime {
     live.canGoForward = false
     live.isAudible = false
     live.hasVideo = false
+    live.safetyTip = nil
     setInPictureInPicture(false, of: tab)
     setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)  // its shares end with its browser
@@ -1544,6 +1551,7 @@ public final class TabRuntime {
     live.navigationPendingSince = nil
     live.isAudible = false
     live.hasVideo = false
+    live.safetyTip = nil
     setInPictureInPicture(false, of: tab)
     setPlayingVideo(false, of: tab)
     setScreenShare(nil, of: tab)
@@ -4120,6 +4128,7 @@ public final class TabRuntime {
       let site = state.runsWithoutDew ? (state.runsWithoutDewSite ?? "") : nil
       if live.runsWithoutDewSite != site { live.runsWithoutDewSite = site }
     }
+    if changed.contains(.safetyTip), live.safetyTip != state.safetyTip { live.safetyTip = state.safetyTip }
     if changed.contains(.audio) {
       if live.isAudible != state.isAudible { live.isAudible = state.isAudible }
       if live.isMuted != state.isMuted { live.isMuted = state.isMuted }

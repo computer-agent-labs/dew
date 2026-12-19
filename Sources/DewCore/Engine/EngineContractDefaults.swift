@@ -272,6 +272,7 @@ public extension BrowserHandle {
   func retryFailedLoad() {}
   func continueToInsecureSite(_ url: URL) {}
   func answerSecurityWarning(_ url: URL, proceed: Bool) {}
+  func answerSafetyTip(leave: Bool) {}
   func setNotificationsMuted(_ muted: Bool) {
     Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
   }

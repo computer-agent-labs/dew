@@ -364,6 +364,41 @@ void InstallSecurityWarningHook() {
   set(&SecurityWarningShown);
 }
 
+// Chromium patch 0105 (the safety tip asks the embedder): both its exports.
+bool SafetyTipAsksEmbedderSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dew::EngineExport(handle, "set_safety_tip_hook_v1") &&
+           dew::EngineExport(handle, "safety_tip_command_v1");
+  }();
+  return supported;
+}
+
+namespace {
+// Chrome would show its safety tip on `url` in the page `browserID`: the site's name looks like `suggestedURL`'s. The
+// page notes it, and Dew shows its hint (`DewBrowser.safetyTipURL`).
+void SafetyTipShown(int browserID, const char* url, const char* suggestedURL) {
+  DewBrowser* browser = [[DewEngineCore current] browserForCefIdentifier:browserID];
+  NSURL* address = url && *url ? [NSURL URLWithString:@(url)] : nil;
+  NSURL* suggested = suggestedURL && *suggestedURL ? [NSURL URLWithString:@(suggestedURL)] : nil;
+  if (browser && address && suggested) {
+    [browser onSafetyTip:address suggestedURL:suggested];
+  }
+}
+}  // namespace
+
+void InstallSafetyTipHook() {
+  void* handle = FrameworkHandle();
+  auto set = handle ? (void (*)(void (*)(int, const char*, const char*)))dew::EngineExport(handle,
+                                                                                          "set_safety_tip_hook_v1")
+                    : nullptr;
+  if (!set || !SafetyTipAsksEmbedderSupported()) {
+    dew::Log("engine: no safety tip hook (no patch 0105): a site that only looks like a well-known one shows no hint");
+    return;
+  }
+  set(&SafetyTipShown);
+}
+
 // Patch 0055: whether FedCM is opening its IdP pop-up right now (inside FedCmModalDialogView::ShowPopupWindow's
 // OpenURLFromTab, which calls CefRequestHandler::OnOpenURLFromTab on the UI thread). False without the patch.
 bool FedCmPopupOpening() {

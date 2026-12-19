@@ -122,6 +122,8 @@ final class PageCard: NSView {
   private var slowPage: SlowPageOverlay?
   /// PaneContent's `ProtectedVideoBarOverlay` (`.id(tab.id)`): WebKit routing's bar as the shown page's toast.
   private var protectedVideo: ProtectedVideoBarHost?
+  /// The shown page's lookalike hint (a new one per page), its toast gone with it.
+  private var lookalikeHint: LookalikeHintHost?
   /// A stuck or crashed page's cover, over the slow page and under the find bar.
   private var trouble: PageTroubleOverlay?
   /// A freed page's last picture while it comes back, under the slow page and the trouble cover.
@@ -614,6 +616,7 @@ final class PageCard: NSView {
     if pane == .main, app.mainBrowserContainer === container {
       app.attachPrimaryBrowserImmediately = nil
     }
+    showLookalikeHint(nil)
     super.removeFromSuperview()
   }
 
@@ -1078,6 +1081,14 @@ final class PageCard: NSView {
     }
     slowPage?.frame = frame
     slowPage?.topInset = max(0, bandHeight - frame.minY)
+  }
+
+  /// The shown page's lookalike hint (nil: no live page here), its toast gone with it. Shown while the main window is
+  /// key, as its toasts are.
+  private func showLookalikeHint(_ tab: BrowserTab?) {
+    guard lookalikeHint?.tab !== tab else { return }
+    lookalikeHint?.end()
+    lookalikeHint = tab.map { LookalikeHintHost(app: app, tab: $0, isShown: { [weak app] in app?.isKeyWindow ?? false }) }
   }
 
   /// The shown page's protected-video bar (a new one per page; nil: no live page here), its toast gone with it.
@@ -1596,6 +1607,7 @@ final class PageCard: NSView {
       slowPage?.removeFromSuperview()
       slowPage = nil
       showProtectedVideoBar(nil)
+      showLookalikeHint(nil)
       trouble?.removeFromSuperview()
       trouble = nil
       comeback?.removeFromSuperview()
@@ -1654,6 +1666,8 @@ final class PageCard: NSView {
       errorPage?.view.topInset = max(0, bandHeight - frame.minY)
       showLinkPreview(nil)
       showPrePaint(nil)
+      // Over an error card no page's hint shows: neither the card's page's nor the one this pane showed before it.
+      showLookalikeHint(nil)
       hideAgentPick()
       showEngineFullscreenCard(nil)
       attach.release(frame: contentInClip)
@@ -1693,6 +1707,7 @@ final class PageCard: NSView {
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showProtectedVideoBar(tab)
+    showLookalikeHint(away ? nil : tab)
     showTrouble(tab, frame: contentInClip)
     showDewAgentOverlays(tab, shown: !away && page.error == nil, frame: contentInClip)
     showLinkPreview(away ? nil : tab)

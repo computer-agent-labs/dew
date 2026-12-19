@@ -38,6 +38,8 @@ final class MiniWindowRoot: NSView {
   private var slowPage: SlowPageOverlay?
   /// MiniWindowRootView's `ProtectedVideoBarOverlay`: WebKit routing's bar as this page's toast while the window shows it.
   private var protectedVideo: ProtectedVideoBarHost?
+  /// Its page's lookalike hint while the window shows it and looks key.
+  private var lookalikeHint: LookalikeHintHost?
   /// Dew's card (`ErrorPage`) for every failure, as in a pane: in the page's place (its view taken out, `pageCovered`),
   /// above "Still waiting…" and under the trouble card. It retries by itself as a pane's does (`ErrorAutoRetry`). A new
   /// card for each error.
@@ -247,10 +249,16 @@ final class MiniWindowRoot: NSView {
       }
       if pageQuestionShowing || commandModalShowing { controller?.questionDidChange(showing: true) }
       if protectedVideo == nil { protectedVideo = ProtectedVideoBarHost(app: app, tab: tab) }
+      if lookalikeHint == nil {
+        lookalikeHint = LookalikeHintHost(app: app, tab: tab, inMiniWindow: true, isShown: { [weak state] in state?.looksKey ?? false })
+      }
     } else {
-      // Out of its window (closed, or the page back in a pane): the protected-video bar's toast goes with it.
+      // Out of its window (closed, or the page back in a pane): the protected-video bar's and the hint's toasts go
+      // with it.
       protectedVideo?.end()
       protectedVideo = nil
+      lookalikeHint?.end()
+      lookalikeHint = nil
     }
   }
 

@@ -649,6 +649,8 @@ final class DewCommands {
       // "Keep loaded": Dew's automatic passes don't free it (read only here; the person sets it in Dew).
       "keepLoaded": t.keepLoaded,
     ]
+    // Dew's lookalike hint shows for it: the site it looks like (`LookalikeHint`).
+    if let tip = tab?.liveState.safetyTip { data["looksLike"] = tip.suggestedURL.absoluteString }
     if let number { data["number"] = number }
     return ([number.map(String.init) ?? "", Self.shortID(t.id), title, t.isFreshNewPage ? "" : Self.clip(t.url?.absoluteString ?? "", 50),
              flags.joined(separator: ",")], data)
