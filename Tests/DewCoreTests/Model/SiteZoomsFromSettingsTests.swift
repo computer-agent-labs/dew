@@ -189,6 +189,7 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://mismatch.example/first")!, switchToTab: true))
     runtime.ensureBrowser(for: tab)
     let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    runtime.setVisibleTabs([tab])
     engine.holdsLoads = true
     page.load(URL(string: "https://default.example/next")!)
     page.simulateLateLoadingEndNotification()

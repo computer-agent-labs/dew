@@ -3015,7 +3015,6 @@ public final class TabRuntime {
           .map { abs(observedZoom - $0) <= 0.0001 } == true)
       || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
       || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
-    lastDocumentHosts[browserID] = PagePreference.normalizedHost(url.host())
     if shouldApply {
       if let tabID {
         pendingSiteZoomTabs.remove(tabID)
@@ -3025,6 +3024,7 @@ public final class TabRuntime {
         pendingSiteZoomBrowsers.remove(browserID)
         pendingSiteZoomDocumentBrowserHosts.removeValue(forKey: browserID)
       }
+      lastDocumentHosts[browserID] = PagePreference.normalizedHost(url.host())
       applySiteZoom(to: browser, url: url, isPrivate: isPrivate, force: true)
     } else if finishedLoading || (recorded == nil && abs(level) <= 0.0001) {
       if let tabID {
@@ -3035,6 +3035,7 @@ public final class TabRuntime {
         pendingSiteZoomBrowsers.remove(browserID)
         pendingSiteZoomDocumentBrowserHosts.removeValue(forKey: browserID)
       }
+      lastDocumentHosts[browserID] = PagePreference.normalizedHost(url.host())
     }
   }
 
