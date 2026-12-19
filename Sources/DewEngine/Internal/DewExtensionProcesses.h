@@ -1,6 +1,7 @@
-// Chromium patch 0102's answer (`dew_extension_processes_v1`, docs/engine-cef-patches/pending/
-// 0102-extension-processes-for-embedder.patch) read for Task Manager, as pure code: which extension each renderer runs,
-// and in which of Dew's profiles. CEF-free, for DewExtensionProcesses.mm and DewEngineTests.
+// Chromium patch 0102's answer (`dew_extension_processes_v1`,
+// docs/engine-cef-patches/0102-extension-processes-for-embedder.patch) read for Task Manager, as pure code: which
+// extension each renderer runs, and in which of Dew's profiles. CEF-free, for DewExtensionProcesses.mm and
+// DewEngineTests.
 #pragma once
 
 #import <Foundation/Foundation.h>
