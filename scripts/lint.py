@@ -128,6 +128,27 @@
    the lines', the top bar's band: COLOR_FADE_CODIFIED), and any color made from components (`NSColor(srgbRed:` …) is
    a raw one. A place that must keep one (an engine-facing color, a picture's own pixels, a mask's coverage)
    says why with `// color: <why>` on its line or in the comment lines right above it.
+27. Every unit test that times something is in its repository's timing list, `timing-tests.txt` at the root of its
+   tests (Tests/, and Private/Tests for the tests there), so a test run can give those tests a quiet pass of their own
+   instead of running them beside other work that slows them. A test times something when it
+   - asserts a bound on a time it measured: an ordering assert (`XCTAssertLessThan` and the like, or `XCTAssert` with
+     `<` or `>`) on a clock read (`Date()`, `ContinuousClock.now`, `DispatchTime.now()`, `performance.now()` in a page
+     script and the like), a value made from one in the test, a helper in the test files that reads one and returns a
+     time, a `.timeIntervalSince(` difference, a `Duration`, or an elapsed-time name (`elapsed`, `took`, `delay`, `cpu`,
+     `wall`, `p95` …) in a test that reads a clock; a bound of 60 s or more on seconds no slow Mac reaches and doesn't
+     count; or
+   - asserts a measured difference to within a set accuracy (`XCTAssertEqual(… .timeIntervalSince(…), …, accuracy:)`)
+     in a test that reads a clock; or
+   - gives the code it tests a deadline of 5 s or less: a `timeout:`, `deadline:`, `grace:` or `…Wait:` argument
+     (`probeTimeout:`, `replyWait:` and the like too) of seconds, `.seconds(…)`, `.milliseconds(…)` or
+     `Date().addingTimeInterval(…)`, passed to code outside the test files (the test's own waits, `wait(for:)`,
+     `fulfillment(of:)`, `asyncAfter` and helpers declared only in the tests, don't count).
+   It reads Swift only, and only what a test's own body passes: the Objective-C tests (Tests/DewEngineTests) and a
+   test whose helper hands the code a short deadline are listed by hand. A test this reads wrongly says why with
+   `// not timing: <why>` on its `func` line or in the comment lines right above it. Each list is one
+   `Target/Class/testName` a line, as `xcodebuild -only-testing:` takes them, read as a test run reads it (`#` starts a
+   comment anywhere on a line, a trailing `()` is dropped): an id that names no test, Swift or Objective-C, fails, and
+   so does a listed test marked not timing.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -1665,6 +1686,306 @@ def learned_record_sets(root):
     return []
 
 
+# 27. Timing tests: (tests root, its targets' folders, source folder) per repository, each root with its own list. A
+# list covers its own repository's tests, so public's never names a private one; the private tests see public's helpers
+# and sources too, as their build does.
+TIMING_LIST = "timing-tests.txt"
+TIMING_ROOTS = (
+    (TESTS_DIR, ("DewCoreTests", "DewEngineTests"), "Sources"),
+    ("Private/" + TESTS_DIR, ("DewCoreTests",), PRIVATE_SOURCES),
+)
+TIMING_CLOCK = re.compile(
+    r"\bDate\(\)|\bDate\.now\b|\.timeIntervalSinceNow\b|\bDate\(timeIntervalSinceNow:|\bContinuousClock\b|"
+    r"\bSuspendingClock\b|\bDispatchTime\.now\(\)|\bCFAbsoluteTimeGetCurrent\(\)|\bsystemUptime\b|\bmach_absolute_time\(\)|"
+    r"\bclock_gettime(?:_nsec_np)?\(|\bgetrusage\(|\bCACurrentMediaTime\(\)|\buptimeNanoseconds\b|\bthread_info\(|"
+    r"/\*page clock\*/")
+TIMING_PAGE_CLOCK = re.compile(r"\bperformance\.now\(\)|\bDate\.now\(\)")  # in a page script's string
+TIMING_RETURNS = re.compile(r"->\s*[^{]*\b(?:TimeInterval|Duration|Clocks?|Instant|CFAbsoluteTime|UInt64)\b")
+TIMING_WORD = re.compile(r"\.(?:seconds|milliseconds)\(|\b(?:elapsed\w*|took|delay|duration|wall|cpu|longestSlice|latency"
+                         r"|p\d\d|median)\b")
+TIMING_TYPE = re.compile(r"^\s*" + DECL_PREFIX + r"(?:class|struct|enum|actor|extension)\s+([A-Za-z_][\w.]*)")
+TIMING_FUNC = re.compile(r"^\s*(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|static|class|final|"
+                         r"override|nonisolated|mutating)\s+)*func\s+(\w+)\s*(\(\))?")
+TIMING_DECL = re.compile(r"\b(?:func|class|struct|enum|actor)\s+(\w+)")
+TIMING_ASSIGN = re.compile(r"(?:\b(?:let|var)\s+|^\s*|;\s*)(\(?[\w, ]+\)?)\s*(?::\s*[^=]+?)?\s*=(?!=)\s*(.+)")
+# A clock read handed over as a labeled argument (`LocalPageError(time: Date(), …)`) makes a fixture, not a time.
+TIMING_STAMP = re.compile(r"\b\w+:\s*(?:Date\(\)|Date\.now)(?![.\w(])")
+TIMING_ORDER_ASSERT = re.compile(r"\bXCTAssert(?:LessThan|LessThanOrEqual|GreaterThan|GreaterThanOrEqual)\s*\(")
+TIMING_EQUAL_ASSERT = re.compile(r"\bXCTAssertEqual\s*\(")
+TIMING_BOOL_ASSERT = re.compile(r"\bXCTAssert(?:True|False)?\s*\(")
+TIMING_ORDER = re.compile(r"[^<>=!-]([<>]=?)[^<>=]")
+TIMING_LABEL = re.compile(r"\b(?:\w*[Tt]imeout|deadline|\w*Deadline|grace|\w*Grace|\w+Wait)\s*:\s*")
+TIMING_WAITS = {"wait", "fulfillment", "waitForExpectations", "asyncAfter", "sleep", "usleep", "expectation", "XCTWaiter"}
+TIMING_NUMBER = r"([0-9][0-9_]*(?:\.[0-9]+)?(?:\s*\*\s*[0-9][0-9_]*(?:\.[0-9]+)?)*)"  # `2 * 60` too
+TIMING_VALUES = (
+    (re.compile(r"\.?(?:Duration\.)?seconds\(" + TIMING_NUMBER + r"\)"), 1),
+    (re.compile(r"\.?(?:Duration\.)?milliseconds\(" + TIMING_NUMBER + r"\)"), 0.001),
+    (re.compile(r"Date\(\)\.addingTimeInterval\(" + TIMING_NUMBER + r"\)"), 1),
+    (re.compile(r"Date\(timeIntervalSinceNow:\s*" + TIMING_NUMBER + r"\)"), 1),
+    (re.compile(r"\.now\(\)\s*\+\s*" + TIMING_NUMBER + r"\b"), 1),
+    (re.compile(r"(?:\.now|ContinuousClock\.now)\s*\+\s*\.seconds\(" + TIMING_NUMBER + r"\)"), 1),
+    (re.compile(r"(?:\.now|ContinuousClock\.now)\s*\+\s*\.milliseconds\(" + TIMING_NUMBER + r"\)"), 0.001),
+    (re.compile(TIMING_NUMBER + r"(?=\s*(?:[,)\]}]|$))"), 1),
+)
+TIMING_NOT = "// not timing:"
+TIMING_OBJC_CLASS = re.compile(r"^@implementation\s+(\w+)")
+TIMING_OBJC_TEST = re.compile(r"^-\s*\(void\)\s*(test\w*)\s*\{?\s*$")
+
+
+def timing_code(lines):
+    """Each line's code, without its comments and string literals; a page script's clock read in a literal is kept as
+    `/*page clock*/` at the line's end."""
+    out, page = [""] * len(lines), [""] * len(lines)
+    for at, _, kind, piece in swift_pieces("\n".join(lines)):
+        if kind == "code":
+            out[at] += piece
+        elif kind == "literal" and TIMING_PAGE_CLOCK.search(piece):
+            page[at] = " /*page clock*/"
+    return [code + clock for code, clock in zip(out, page)]
+
+
+def timing_functions(codes):
+    """(type, name, takes nothing, first line, last line) of each function with a body: `type` is the type a member is
+    declared in at the file's top level, else None."""
+    out, open_bodies, pending, depth, top, parens = [], [], None, 0, None, 0
+    for i, code in enumerate(codes):
+        if depth == 0:
+            m = TIMING_TYPE.match(code)
+            top = m.group(1).rsplit(".", 1)[-1] if m else top  # `extension Module.ATests`: ATests
+        m = TIMING_FUNC.match(code)
+        if m:
+            pending, parens = (m.group(1), bool(m.group(2)), top if depth == 1 else None, depth, i), 0
+        for c in code:
+            if c in "([":
+                parens += 1
+            elif c in ")]":
+                parens -= 1
+            elif c == "{":
+                if pending and parens <= 0 and depth == pending[3]:
+                    open_bodies.append(pending)
+                    pending = None
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if pending and depth < pending[3]:
+                    pending = None  # a requirement without a body
+                if open_bodies and depth == open_bodies[-1][3]:
+                    name, bare, owner, _, start = open_bodies.pop()
+                    out.append((owner, name, bare, start, i))
+    return out
+
+
+def timing_call(text, at):
+    """The name of the function whose argument list `at` is in, or None."""
+    depth = 0
+    for j in range(at - 1, -1, -1):
+        if text[j] in ")]}":
+            depth += 1
+        elif text[j] in "([{":
+            if depth == 0:
+                m = re.search(r"([\w.]+)\s*$", text[:j]) if text[j] == "(" else None
+                return m.group(1).split(".")[-1] if m else None
+            depth -= 1
+    return None
+
+
+def timing_args(text, start):
+    """The arguments of the call whose `(` is at `start`, split at its own commas."""
+    args, depth, begin = [], 0, start + 1
+    for j in range(start, len(text)):
+        if text[j] in "([{":
+            depth += 1
+        elif text[j] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return args + [text[begin:j]]
+        elif text[j] == "," and depth == 1:
+            args.append(text[begin:j])
+            begin = j + 1
+    return args + [text[begin:]]
+
+
+def timing_seconds(text):
+    """The seconds a deadline argument's value gives, or None when it isn't a constant this reads."""
+    for pattern, unit in TIMING_VALUES:
+        m = pattern.match(text)
+        if m:
+            return timing_product(m.group(1)) * unit
+    return None
+
+
+def timing_product(text):
+    """The value of a number, or of numbers multiplied (`2 * 60`)."""
+    return functools.reduce(lambda a, b: a * b, (float(x.replace("_", "")) for x in text.split("*")), 1.0)
+
+
+def timing_long_bound(args):
+    """An ordering assert whose bound is a minute or more on seconds (a `.timeIntervalSince(` difference, or a
+    `.seconds(…)` / `.minutes(…)` / `.hours(…)` bound): no slow Mac reaches it."""
+    pair = [a.strip() for a in args[:2]]
+    for k, part in enumerate(pair):
+        if re.fullmatch(r"\.?(?:minutes|hours)\(.*\)", part):
+            return True
+        m = re.fullmatch(r"\.?seconds\(([0-9_. *]+)\)", part) or re.fullmatch(r"([0-9_. *]+)", part)
+        if not m or not re.fullmatch(r"[0-9_.]+(?:\s*\*\s*[0-9_.]+)*", m.group(1).strip()):
+            continue
+        value = timing_product(m.group(1))
+        seconds = part.startswith((".seconds", "seconds")) or "timeIntervalSince" in pair[1 - k]
+        if seconds and value >= 60:
+            return True
+    return False
+
+
+def timing_scan(files, sources_declared):
+    """{id: (path, line, why)} for the tests in `files` that time something, and {id: (path, line, opted out)} for every
+    test. `files` is [(path, target, lines, codes, functions, own)]: the scope's files, `own` marking the list's own."""
+    test_declared = {name for *_, codes, _, _ in files for code in codes for name in TIMING_DECL.findall(code)}
+    test_only = test_declared - sources_declared
+    helpers = {name for _, _, _, codes, funcs, _ in files for owner, name, _, start, end in funcs
+               if not name.startswith("test") and TIMING_RETURNS.search(codes[start])
+               and TIMING_CLOCK.search("\n".join(codes[start + 1:end + 1]))}
+    helper_call = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(helpers))) + r")\s*[({]") if helpers else None
+    timed, tests = {}, {}
+    for path, target, lines, codes, funcs, own in files:
+        if not own:
+            continue
+        for owner, name, bare, start, end in funcs:
+            if not (owner and bare and name.startswith("test")):
+                continue
+            test_id = f"{target}/{owner}/{name}"
+            above = start
+            while above > 0 and lines[above - 1].strip().startswith(("//", "@")):  # its comment lines and attributes
+                above -= 1
+            marks = [line for line in lines[above:start + 1] if TIMING_NOT in line]
+            opted = any(line.split(TIMING_NOT, 1)[1].strip() for line in marks)
+            tests[test_id] = (path, start + 1, opted)
+            body = codes[start + 1:end + 1]
+            text = "\n".join(body)
+            reads = bool(TIMING_CLOCK.search(text) or (helper_call and helper_call.search(text)))
+            names = set()
+
+            def timey(t):
+                return bool(TIMING_CLOCK.search(t) or (helper_call and helper_call.search(t)) or ".timeIntervalSince(" in t
+                            or (reads and TIMING_WORD.search(t))
+                            or (names and re.search(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b", t)))
+
+            while reads:
+                more = {n for line in body for m in TIMING_ASSIGN.finditer(line) for n in re.findall(r"\w+", m.group(1))
+                        if n not in names and n not in ("let", "var", "_") and timey(TIMING_STAMP.sub("", m.group(2)))}
+                if not more:
+                    break
+                names |= more
+            why = None
+            for m in list(TIMING_ORDER_ASSERT.finditer(text)) + list(TIMING_BOOL_ASSERT.finditer(text)):
+                args = timing_args(text, m.end() - 1)
+                ordered = TIMING_ORDER_ASSERT.match(m.group(0)) or TIMING_ORDER.search(args[0])
+                if ordered and timey(",".join(args[:2])) and not timing_long_bound(args):
+                    why = why or "asserts a bound on a time it measured: `" + " ".join(m.group(0).split()) + \
+                        ", ".join(" ".join(a.split()) for a in args[:2])[:80] + ")`"
+            for m in TIMING_EQUAL_ASSERT.finditer(text):
+                args = timing_args(text, m.end() - 1)
+                within = [timing_seconds(a.strip()[len("accuracy:"):].strip()) for a in args[2:]
+                          if a.strip().startswith("accuracy:")]
+                pair = ",".join(args[:2])
+                if reads and within and (within[0] is None or within[0] < 60) and (
+                        ".timeIntervalSince(" in pair or TIMING_CLOCK.search(pair)):
+                    why = why or "asserts a time it measured to within `" + " ".join(m.group(0).split()) + \
+                        ", ".join(" ".join(a.split()) for a in args[:3])[:80] + ")`"
+            for m in TIMING_LABEL.finditer(text):
+                call = timing_call(text, m.start())
+                value = timing_seconds(text[m.end():])
+                if call and call not in TIMING_WAITS and call not in test_only and value is not None and 0 < value <= 5:
+                    why = why or f"gives `{call}` a deadline of {value:g} s (`{m.group(0).strip()} …`)"
+            if why:
+                timed[test_id] = (path, start + 1, why)
+    return timed, tests
+
+
+def timing_objc_tests(path, target, lines):
+    """{id: (path, line, opted out)} of the test methods in an Objective-C test file: `- (void)test…` inside
+    `@implementation Class`. These are listed by hand; the scan reads only Swift."""
+    tests, owner = {}, None
+    for i, line in enumerate(lines):
+        m = TIMING_OBJC_CLASS.match(line)
+        if m:
+            owner = m.group(1)
+        elif line.startswith("@end"):
+            owner = None
+        m = TIMING_OBJC_TEST.match(line)
+        if owner and m:
+            above = i
+            while above > 0 and lines[above - 1].strip().startswith("//"):
+                above -= 1
+            marks = [text for text in lines[above:i + 1] if TIMING_NOT in text]
+            tests[f"{target}/{owner}/{m.group(1)}"] = (path, i + 1, any(t.split(TIMING_NOT, 1)[1].strip() for t in marks))
+    return tests
+
+
+def timing_list(path):
+    """[(line, id)] of a timing list, or None when there's no list. Read as the test run reads it: `#` starts a comment
+    anywhere on a line, the id is the line's first word, and a trailing `()` is dropped."""
+    if not os.path.exists(path):
+        return None
+    out = []
+    for n, raw in enumerate(read_lines(path), 1):
+        words = raw.split("#", 1)[0].split()
+        if words:
+            out.append((n, words[0].removesuffix("()")))
+    return out
+
+
+def timing_tests(root):
+    """Rule 27: every test that times something is in its repository's list, every listed id names a test, and no
+    listed test says it isn't timing."""
+    problems, scope, sources_declared = [], [], set()
+    for tests_root, targets, sources_rel in TIMING_ROOTS:
+        list_rel = f"{tests_root}/{TIMING_LIST}"
+        trees = [f"{tests_root}/{t}" for t in targets if os.path.isdir(os.path.join(root, tests_root, t))]
+        if not trees:
+            continue
+        sources = os.path.join(root, sources_rel)
+        for rel in (swift_files(sources) if os.path.isdir(sources) else []):
+            if not rel.startswith(HARNESS_ROOT):  # the E2E harness isn't what the unit tests test
+                for line in read_lines(os.path.join(sources, rel)):
+                    sources_declared.update(TIMING_DECL.findall(code_of(line)))
+        scope = [(p, t, ls, cs, fs, False) for p, t, ls, cs, fs, _ in scope]
+        for tree in trees:
+            for rel in swift_files(os.path.join(root, tree)):
+                lines = read_lines(os.path.join(root, tree, rel))
+                codes = timing_code(lines)
+                scope.append((f"{tree}/{rel}", tree.rsplit("/", 1)[-1], lines, codes, timing_functions(codes), True))
+        timed, tests = timing_scan(scope, sources_declared)
+        for tree in trees:
+            for folder, dirs, files in os.walk(os.path.join(root, tree)):
+                dirs.sort()
+                for name in sorted(files):
+                    if name.endswith((".m", ".mm")):
+                        rel = os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
+                        tests.update(timing_objc_tests(rel, tree.rsplit("/", 1)[-1], read_lines(os.path.join(root, rel))))
+        listed = timing_list(os.path.join(root, list_rel))
+        if listed is None:
+            problems.append(f"{list_rel} is missing: list the tests that time something there, one Target/Class/testName "
+                            "a line (rule 27)")
+            listed = []
+        seen = set()
+        for n, test_id in listed:
+            if test_id in seen:
+                problems.append(f"{list_rel}:{n}: {test_id} is listed twice (rule 27)")
+            seen.add(test_id)
+            if test_id not in tests:
+                problems.append(f"{list_rel}:{n}: {test_id} names no test under {', '.join(trees)}: take it off, or "
+                                "correct it to Target/Class/testName (rule 27)")
+            elif tests[test_id][2]:
+                path, line, _ = tests[test_id]
+                problems.append(f"{path}:{line}: {test_id} is in {list_rel} and says `{TIMING_NOT}`: one or the other "
+                                "(rule 27)")
+        for test_id, (path, line, why) in sorted(timed.items()):
+            if test_id not in seen and not tests[test_id][2]:
+                problems.append(f"{path}:{line}: {test_id} {why}, but isn't in {list_rel}: add it there, or say "
+                                f"`{TIMING_NOT} <why>` above the function (rule 27)")
+    return problems
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -1699,6 +2020,7 @@ def main(argv=None):
     problems += lang_sample_scripts(args.root)
     problems += width_fit_scripts(args.root)
     problems += learned_record_sets(args.root)
+    problems += timing_tests(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

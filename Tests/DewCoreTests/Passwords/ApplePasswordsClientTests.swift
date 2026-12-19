@@ -374,6 +374,7 @@ final class ApplePasswordsClientTests: XCTestCase {
 
   /// A save is answered once the person answers Apple's Save panel, which can take far longer than any other message:
   /// a slow answer to it isn't a helper that stopped, and the helper, and the pairing it holds, go on.
+  // not timing: the save it sends has no time limit; the 300 ms only bounds other messages, and none is sent
   func testASaveWaitsForThePanel() async throws {
     // Hands each message back a second late: past the 300 ms any other message gets.
     let transport = ApplePasswordsProcessTransport(executable: { URL(fileURLWithPath: "/bin/sh") },
@@ -386,6 +387,7 @@ final class ApplePasswordsClientTests: XCTestCase {
   }
 
   /// A helper that quits, or doesn't answer in time, is "not answering"; no helper at all is its own answer.
+  // not timing: a helper that quits never answers and one that sleeps answers nothing, however slow the Mac
   func testAHelperThatQuitsOrHangsIsNotAnswering() async {
     for path in ["/usr/bin/true", "/bin/sleep"] {
       let transport = ApplePasswordsProcessTransport(executable: { URL(fileURLWithPath: path) }, arguments: ["5"],

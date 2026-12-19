@@ -289,6 +289,7 @@ final class PasskeyAuthenticatorTests: XCTestCase {
   /// Dew Agent's sign-in the person allowed (Allow, then Touch ID): the next sign-in from Dew Agent's tab's page on that site
   /// takes that passkey only, with no second prompt, once; the next one asks again; another tab, an iframe or another
   /// site never takes it; and whoever waits hears it was used. Without a verification at the Allow it never claims UV.
+  // not timing: the sign-in has used the passkey before the wait starts, so the wait answers at once
   @MainActor
   func testAnAllowedDewAgentSignInIsOneSignInWithOnePasskey() async throws {
     let store = InMemoryPasskeyStore()

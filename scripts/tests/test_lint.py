@@ -777,6 +777,123 @@ class LintTests(unittest.TestCase):
         self.assertEqual(problems, [], (files, marks))
 
 
+    # 27. Timing tests.
+
+    def timing(self, tests, listed=None, private=None, private_listed=None):
+        """Rule 27's problems for one public test file (and one private one), with its list (none: the file's missing)."""
+        self.write("Sources/DewCore/Code.swift", "public func load(timeout: TimeInterval) {}\npublic func stop(grace: Double) {}\n"
+                   "public func send(replyWait: TimeInterval) {}\n")
+        self.write("Tests/DewCoreTests/ATests.swift", "final class ATests: XCTestCase {\n" + tests + "}\n")
+        if listed is not None:
+            self.write("Tests/timing-tests.txt", "# the list\n" + "".join(f"DewCoreTests/{n}\n" for n in listed))
+        if private is not None:
+            self.write("Private/Tests/DewCoreTests/BTests.swift", "extension ATests {\n" + private + "}\n")
+            self.write("Private/Tests/timing-tests.txt", "".join(f"DewCoreTests/{n}\n" for n in private_listed or []))
+        return [p.split(": ", 1)[1].split(" ", 1)[0] if p.split(":", 1)[0].endswith(".swift") else p
+                for p in lint.timing_tests(self.root)]
+
+    def test_a_test_that_times_something_is_listed(self):
+        timed = {
+            "a clock bound": "let start = Date()\n    load(timeout: 60)\n    XCTAssertLessThan(Date().timeIntervalSince(start), 2)",
+            "a value made from a clock": "let t0 = ContinuousClock.now\n    work()\n    let took = ContinuousClock.now - t0\n"
+                                         "    XCTAssertLessThan(took, .seconds(1))",
+            "a boolean assert": "let began = CFAbsoluteTimeGetCurrent()\n    XCTAssert(CFAbsoluteTimeGetCurrent() - began < 0.5)",
+            "a stored time's difference": "XCTAssertGreaterThan(panel.closedAt.timeIntervalSince(closed), 0.25)",
+            "an elapsed name the code measured": "let now = Date()\n    let r = run(now)\n    XCTAssertLessThan(r.longestSlice.cpu, 1)",
+            "a page script's clock": 'let d = try js("performance.now() - window.t")\n    XCTAssertLessThan(d, 50)',
+            "a short deadline": "load(timeout: 0.5)",
+            "a deadline in milliseconds": "load(timeout: .milliseconds(300))",
+            "a deadline as a date": "load(timeout: Date().addingTimeInterval(5))",
+            "a short grace": "stop(grace: 1)",
+            "a short reply wait": "send(replyWait: 0.3)",
+            "a measured difference to within a second": "let left = Date()\n"
+                                                        "    XCTAssertEqual(due.timeIntervalSince(left), 180, accuracy: 1)",
+        }
+        for name, body in timed.items():
+            with self.subTest(name):
+                test = f"  func testIt() {{\n    {body}\n  }}\n"
+                self.assertEqual(self.timing(test, listed=[]), ["DewCoreTests/ATests/testIt"])
+                self.assertEqual(self.timing(test, listed=["ATests/testIt"]), [])
+                self.assertEqual(self.timing("  // not timing: it only gets later\n" + test, listed=[]), [])
+
+    def test_a_test_that_times_nothing_needs_no_line(self):
+        untimed = {
+            "a count": "let start = Date()\n    XCTAssertLessThan(rows.count, 5)",
+            "a minute's bound on seconds": "let start = Date()\n    XCTAssertLessThan(Date().timeIntervalSince(start), 60)",
+            "a day's bound": "XCTAssertLessThan(Date().timeIntervalSince(launched), 24 * 3600)",
+            "a fixture's date": 'let e = Event(time: Date(), text: "x")\n    XCTAssertLessThan(e.text.count, 10)',
+            "a long deadline": "load(timeout: 30)",
+            "a long deadline multiplied": "load(timeout: 2 * 60)",
+            "a deadline this can't read": "load(timeout: 2 * slack)",
+            "a stored time to within a second": "let old = Date()\n    XCTAssertEqual(stored.timeIntervalSince1970, "
+                                                "old.timeIntervalSince1970, accuracy: 1)",
+            "a difference of set times": "XCTAssertEqual(end.timeIntervalSince(start), 3, accuracy: 0.001)",
+            "the test's own wait": "wait(for: [done], timeout: 1)\n    await fulfillment(of: [done], timeout: 2)",
+            "a helper of the test's": "until(timeout: 1) { done }",
+            "a stamp, no clock": "XCTAssertEqual(stamp, 3)",
+        }
+        helper = "  func until(timeout: Double, _ ok: () -> Bool) {}\n"
+        for name, body in untimed.items():
+            with self.subTest(name):
+                self.assertEqual(self.timing(helper + f"  func testIt() {{\n    {body}\n  }}\n", listed=[]), [])
+
+    def test_a_helper_that_reads_a_clock_and_gives_a_time_counts(self):
+        helper = "  static func clocks() -> Clocks {\n    Clocks(wall: CFAbsoluteTimeGetCurrent())\n  }\n"
+        test = "  func testIt() {\n    let start = Self.clocks()\n    let spent = Self.clocks().since(start)\n" \
+               "    XCTAssertLessThan(spent.total, 1)\n  }\n"
+        self.assertEqual(self.timing(helper + test, listed=[]), ["DewCoreTests/ATests/testIt"])
+        waits = "  func settle() {\n    let end = Date() + 1\n    while Date() < end {}\n  }\n"
+        self.assertEqual(self.timing(waits + test.replace("Self.clocks()", "settle()"), listed=[]), [],
+                         "a helper that only waits gives no time")
+
+    def test_a_listed_id_names_a_test(self):
+        test = "  func testIt() {\n    stop(grace: 1)\n  }\n"
+        self.assertEqual(self.timing(test, listed=["ATests/testIt", "ATests/testGone", "ATests/testIt"]),
+                         ["Tests/timing-tests.txt:3: DewCoreTests/ATests/testGone names no test under Tests/DewCoreTests: "
+                          "take it off, or correct it to Target/Class/testName (rule 27)",
+                          "Tests/timing-tests.txt:4: DewCoreTests/ATests/testIt is listed twice (rule 27)"])
+        marked = "  // not timing: it only gets later\n" + test
+        self.assertEqual(self.timing(marked, listed=["ATests/testIt"]), ["DewCoreTests/ATests/testIt"],
+                         "listed and marked not timing: one or the other")
+        self.assertEqual(self.timing("  // not timing:\n" + test, listed=[]), ["DewCoreTests/ATests/testIt"],
+                         "a mark says why")
+        os.remove(os.path.join(self.root, "Tests/timing-tests.txt"))
+        self.assertTrue(self.timing(test)[0].startswith("Tests/timing-tests.txt is missing"))
+
+    def test_a_list_reads_as_the_test_run_reads_it(self):
+        test = "  func testIt() {\n    stop(grace: 1)\n  }\n"
+        self.write("Tests/timing-tests.txt", "DewCoreTests/ATests/testIt()  # its stop\n  # a note\n")
+        self.assertEqual(self.timing(test), [], "a trailing () and a comment after the id")
+
+    def test_an_objective_c_test_is_listed_by_hand(self):
+        self.write("Tests/DewEngineTests/PumpTests.mm", "@interface PumpTests : XCTestCase\n@end\n\n"
+                   "@implementation PumpTests\n\n- (void)testItFires {\n  XCTAssertLessThan(late, 25);\n}\n\n"
+                   "// not timing: it counts\n- (void)testItCounts {\n}\n\n- (void)helper {\n}\n@end\n")
+        self.assertEqual(self.timing("", listed=[]), [], "not scanned")
+        self.write("Tests/timing-tests.txt", "DewEngineTests/PumpTests/testItFires\nDewEngineTests/PumpTests/testGone\n"
+                   "DewEngineTests/PumpTests/helper\nDewEngineTests/PumpTests/testItCounts\n")
+        self.assertEqual(self.timing(""), [
+            "Tests/timing-tests.txt:2: DewEngineTests/PumpTests/testGone names no test under Tests/DewCoreTests, "
+            "Tests/DewEngineTests: take it off, or correct it to Target/Class/testName (rule 27)",
+            "Tests/timing-tests.txt:3: DewEngineTests/PumpTests/helper names no test under Tests/DewCoreTests, "
+            "Tests/DewEngineTests: take it off, or correct it to Target/Class/testName (rule 27)",
+            "Tests/DewEngineTests/PumpTests.mm:11: DewEngineTests/PumpTests/testItCounts is in Tests/timing-tests.txt and "
+            "says `// not timing:`: one or the other (rule 27)"])
+
+    def test_a_dotted_extension_names_its_class(self):
+        self.write("Tests/DewCoreTests/CTests.swift", "extension DewCoreTests.ATests {\n  func testThere() {\n"
+                   "    stop(grace: 1)\n  }\n}\n")
+        self.assertEqual(self.timing("", listed=[]), ["DewCoreTests/ATests/testThere"])
+
+    def test_each_repository_has_its_own_list(self):
+        public = "  func testPublic() {\n    stop(grace: 1)\n  }\n"
+        private = "  func testPrivate() {\n    stop(grace: 1)\n  }\n"
+        self.assertEqual(self.timing(public, ["ATests/testPublic"], private, ["ATests/testPrivate"]), [])
+        self.assertEqual(self.timing(public, ["ATests/testPublic", "ATests/testPrivate"], private, []),
+                         ["Tests/timing-tests.txt:3: DewCoreTests/ATests/testPrivate names no test under Tests/DewCoreTests: "
+                          "take it off, or correct it to Target/Class/testName (rule 27)", "DewCoreTests/ATests/testPrivate"],
+                         "public's list never names a private test")
+
     # 18 and 20. Files outside Private/ name nothing only Private/ declares, and point into Private/ only at its hooks.
 
     def check(self):

@@ -212,6 +212,7 @@ final class DevServerTests: XCTestCase {
 
   /// A process still in the server's group that was reparented to launchd before any tracking pass (a double fork) and
   /// ignores SIGINT: Stop doesn't stop at SIGINT because everything it tracked ended, it goes on to SIGTERM.
+  // not timing: Stop waits out its grace and then kills, so a slow Mac only makes it later
   func testStopEndsAnUntrackedGroupMemberThatIgnoresSIGINT() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-devserver-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -255,6 +256,7 @@ final class DevServerTests: XCTestCase {
     XCTAssertFalse(DevServerProcess.isAlive(pid, started: started), "the server ended")
   }
 
+  // not timing: Stop waits out its grace and then kills, so a slow Mac only makes it later
   func testStopEndsTheWholeTreeAndTheLogHasItsOutput() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-devserver-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
