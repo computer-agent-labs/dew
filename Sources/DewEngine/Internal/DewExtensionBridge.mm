@@ -62,6 +62,15 @@ const BridgeExports& Exports() {
   return exports;
 }
 
+// Patch 0101's, apart from the bridge's own exports: an engine with 0077 alone has the bridge without it.
+int (*StandInProcess())(int) {
+  static int (*const fn)(int) = [] {
+    void* handle = FrameworkImage();
+    return handle ? (int (*)(int))EngineExport(handle, "stand_in_process_v1") : nullptr;
+  }();
+  return fn;
+}
+
 void (^g_handler)(NSDictionary*) = nil;
 
 // Events come from a sequence of the engine's own, in order (a message or a storage change can be megabytes): each is
@@ -186,6 +195,14 @@ void Done(void* context, int ok, const char* json) {
 
 + (NSInteger)tabIDOfBrowser:(NSInteger)browserIdentifier {
   return Exports().complete() ? Exports().tabID((int)browserIdentifier) : -1;
+}
+
++ (BOOL)standInProcessAvailable {
+  return StandInProcess() != nullptr;
+}
+
++ (NSInteger)standInProcessOfBrowser:(NSInteger)browserIdentifier {
+  return StandInProcess() ? StandInProcess()((int)browserIdentifier) : -1;
 }
 
 + (BOOL)answerCapture:(NSInteger)request dataURL:(NSString*)dataURL error:(NSString*)error {

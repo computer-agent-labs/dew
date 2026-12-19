@@ -1,3 +1,47 @@
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc
+index a2a1a0c..b3c1d07 100644
+--- a/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.cc
+@@ -1868,6 +1868,23 @@ dew_extension_bridge_tab_id_v1(int browser_id) {
+   return ExtensionApiFrameIdMap::Get()->GetFrameData(main->GetGlobalId()).tab_id;
+ }
+ 
++// Dew (patch 0101): the renderer process of a stand-in's page, read here in
++// the browser. A stand-in's own frames are refused the interface that would
++// tell it (DewStandInMayBind).
++extern "C" __attribute__((visibility("default"))) int
++dew_stand_in_process_v1(int browser_id) {
++  if (!BrowserThread::CurrentlyOn(BrowserThread::UI)) {
++    return -1;
++  }
++  content::WebContents* contents = Page(browser_id);
++  if (!IsStandIn(contents)) {
++    return -1;
++  }
++  const base::Process& process =
++      contents->GetPrimaryMainFrame()->GetProcess()->GetProcess();
++  return process.IsValid() ? static_cast<int>(process.Pid()) : 0;
++}
++
+ extern "C" __attribute__((visibility("default"))) bool
+ dew_extension_bridge_can_access_v1(int browser_id,
+                                    const char* extension_id,
+diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h
+index 19b510d..4e2a8f1 100644
+--- a/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h
++++ b/cef/libcef/browser/chrome/extensions/dew_extension_bridge.h
+@@ -175,6 +175,11 @@ __attribute__((visibility("default"))) bool dew_extension_bridge_frame_v1(
+ __attribute__((visibility("default"))) int dew_extension_bridge_tab_id_v1(
+     int browser_id);
+ 
++// The renderer process of the stand-in |browser_id|'s page (patch 0101): its
++// pid, 0 while it's starting, -1 when |browser_id| isn't a stand-in.
++__attribute__((visibility("default"))) int dew_stand_in_process_v1(
++    int browser_id);
++
+ __attribute__((visibility("default"))) bool dew_extension_bridge_can_access_v1(
+     int browser_id,
+     const char* extension_id,
 diff --git a/content/browser/embedder_isolation_info.cc b/content/browser/embedder_isolation_info.cc
 index e18ffe6..9da3baa 100644
 --- a/content/browser/embedder_isolation_info.cc

@@ -36,17 +36,22 @@ copy, and builds no official engine for the whole pending set, new patches inclu
   (`EmbedderIsolationInfo::CreateForDewStandIn`, a mark on the process lock and site info), instead of a process per
   site. Sharing it, a stand-in commits nothing but Dew's placeholder and follows no redirect, and its frames bind only
   an allowlist of interfaces; what would reach outside it (downloads, dialogs, fullscreen, new windows and URLs opened
-  elsewhere, protocol handlers, menus and drags, history, focus and its window) is refused, by name in the log. Data:
-  the process hosts its placeholders' origins but reads data for none (`CanAccessDataForCommittedOrigin` fails with
-  `dew_stand_in_restrictions`, as a PDF process's does), and its frames get no cookie manager, IndexedDB, Cache Storage,
-  storage buckets, file system manager, service worker container or workers. Network: every loader factory its frames
-  get (their own, their isolated worlds', keepalive and prefetch) refuses each request with `ERR_ACCESS_DENIED`, by
-  scheme in the log. Only the C++ process policy is patched: Chromium's Rust one (`ChildProcessSecurityPolicyRust` and
-  `ChildProcessSecurityPolicyRustProcessState`, off by default, and Dew turns neither on) has none of it, and its lock
-  transition already refuses the re-lock below. A stand-in's first site re-locks an unused any-site process with the
-  stand-in's isolation info; upstream plans to remove the C++ path's leave to lock an any-site process twice
-  (crbug.com/568893320), and 0101 then needs another way to mark that process. No export: it needs 0077, and on an
-  engine without it each stand-in takes the process its site would.
+  elsewhere, protocol handlers, menus and drags, history, focus and its window) is refused, by name in the log (once per
+  process and name). Data: the process hosts its placeholders' origins but reads data for none
+  (`CanAccessDataForCommittedOrigin` fails with `dew_stand_in_restrictions`, as a PDF process's does), and its frames
+  get no cookie manager, IndexedDB, Cache Storage, storage buckets, file system manager, service worker container or
+  workers. Network: every network loader factory its frames get (their own, their isolated worlds', keepalive and
+  prefetch) refuses each request with `ERR_ACCESS_DENIED`, by scheme in the log (once per process). The `filesystem:`
+  and `chrome-extension:` factories stay: the data refusal above covers `filesystem:`, and `chrome-extension:` serves
+  only web-accessible resources. Only the C++ process policy is patched: Chromium's Rust one
+  (`ChildProcessSecurityPolicyRust` and `ChildProcessSecurityPolicyRustProcessState`, off by default, and Dew turns
+  neither on) has none of it, and its lock transition already refuses the re-lock below. A stand-in's first site
+  re-locks an unused any-site process with the stand-in's isolation info; upstream plans to remove the C++ path's leave
+  to lock an any-site process twice (crbug.com/568893320), and 0101 then needs another way to mark that process. It
+  needs 0077, and on an engine without it each stand-in takes the process its site would. One export, in 0077's bridge
+  file: `dew_stand_in_process_v1(browser_id)` gives the stand-in page's renderer pid from the browser process (0 while
+  it starts, -1 for a page that isn't a stand-in), since a stand-in's frames are refused CEF's frame interface and can't
+  answer for themselves. The extbridge self-test's process rows read it, and go ENV on an engine without it.
 - `0104-security-warnings-ask-embedder.patch`: Chrome's full-page security warnings for a form sent from a secure page
   to an insecure address and for a lookalike site ask the embedder, and Chrome's safety tip bubble never shows. Where
   the insecure-form and lookalike throttles turn a page away with their warning, they call the hook set with

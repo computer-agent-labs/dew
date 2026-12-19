@@ -747,6 +747,11 @@ NS_SWIFT_UI_ACTOR
 + (BOOL)reportFrameInBrowser:(NSInteger)browserIdentifier extension:(NSString*)extensionID event:(NSString*)json;
 /// The stand-in's tab id as extensions see it, or -1.
 + (NSInteger)tabIDOfBrowser:(NSInteger)browserIdentifier;
+/// Whether the engine tells a stand-in's renderer process (patch 0101's `dew_stand_in_process_v1`).
+@property(class, nonatomic, readonly) BOOL standInProcessAvailable;
+/// The renderer process of the stand-in's page, read in the engine's browser process (a stand-in's frames don't answer
+/// for themselves): its pid, 0 while it's starting, -1 when it isn't a stand-in or the engine doesn't tell.
++ (NSInteger)standInProcessOfBrowser:(NSInteger)browserIdentifier NS_SWIFT_NAME(standInProcess(ofBrowser:));
 /// The answer to an `inject` event (scripting on a stand-in): each frame's `frameId`, `documentId`, `url`, `error`,
 /// `result`; or `error` alone for the whole call.
 + (BOOL)answerInjection:(NSInteger)request frames:(nullable NSArray<NSDictionary*>*)frames error:(nullable NSString*)error;

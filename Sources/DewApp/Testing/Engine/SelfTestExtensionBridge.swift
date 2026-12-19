@@ -14,7 +14,8 @@ import DewEngine
 /// - chrome.storage through the export: set, read by the worker, the change told to the embedder with its access level; a
 ///   content script's call to an area it may not reach (session) is refused.
 /// - Patch 0101: stand-ins of two sites share one renderer process, a normal page of a stand-in's site isn't in it, and
-///   it's still alive at the end of the run. The patch has no export, so on an engine with 0077 but not 0101 these fail.
+///   it's still alive at the end of the run. They read the stand-in's process through 0101's export
+///   (`dew_stand_in_process_v1`), so on an engine with 0077 but not 0101 they come back ENV.
 extension SelfTestRunner {
   var bridgeProbeExtensionURL: URL { probeExtensionURL.deletingLastPathComponent().appendingPathComponent("bridge-probe") }
   /// The local bridge probe's folder (`bridge-probe-local`).
@@ -97,12 +98,25 @@ extension SelfTestRunner {
     check("extbridge-stand-in-runs-no-content-script", quiet == "\"none\"", quiet ?? "nil")
 
     // Patch 0101: stand-ins of every site share one renderer process, which no other page uses (a normal page of a
-    // stand-in's site included).
+    // stand-in's site included). A stand-in's frames don't answer for their process (0101 refuses them the frame
+    // interface that asks), so its pid is the engine's, read in its browser process (`dew_stand_in_process_v1`).
+    let shareRows = ["extbridge-stand-ins-share-a-process", "extbridge-normal-page-not-in-stand-ins-process",
+                     "extbridge-stand-ins-process-alive-at-end"]
+    let tellsStandInProcess = DewExtensionBridge.standInProcessAvailable
     func pids(_ tab: HarnessTab) async -> Set<Int32> {
       let deadline = Date().addingTimeInterval(5)
       while Date() < deadline {
         let found = Set(await tab.handle.rendererProcessIDs())
         if !found.isEmpty { return found }
+        await sleepSeconds(0.1)
+      }
+      return []
+    }
+    func standInPID(_ tab: HarnessTab) async -> Set<Int32> {
+      let deadline = Date().addingTimeInterval(5)
+      while Date() < deadline {
+        let pid = DewExtensionBridge.standInProcess(ofBrowser: tab.handle.id.rawValue)
+        if pid > 0 { return [Int32(pid)] }
         await sleepSeconds(0.1)
       }
       return []
@@ -119,11 +133,13 @@ extension SelfTestRunner {
        DewExtensionBridge.loadPlaceholder(inBrowser: otherBrowser, url: otherSite, title: "Other site") {
       _ = await waitLoaded(otherStandIn.handle)
     }
-    let standInPIDs = await pids(standIn), otherPIDs = await pids(otherStandIn), normalPIDs = await pids(normal)
-    check("extbridge-stand-ins-share-a-process", standInPIDs.count == 1 && otherPIDs == standInPIDs,
-          "\(page.host ?? "?") \(standInPIDs), \(otherSite.host ?? "?") \(otherPIDs)")
-    check("extbridge-normal-page-not-in-stand-ins-process", !normalPIDs.isEmpty && !standInPIDs.isEmpty
-            && normalPIDs.isDisjoint(with: standInPIDs), "normal page \(normalPIDs), stand-ins \(standInPIDs)")
+    let standInPIDs = await standInPID(standIn), otherPIDs = await standInPID(otherStandIn), normalPIDs = await pids(normal)
+    if tellsStandInProcess {
+      check(shareRows[0], standInPIDs.count == 1 && otherPIDs == standInPIDs,
+            "\(page.host ?? "?") \(standInPIDs), \(otherSite.host ?? "?") \(otherPIDs)")
+      check(shareRows[1], !normalPIDs.isEmpty && !standInPIDs.isEmpty && normalPIDs.isDisjoint(with: standInPIDs),
+            "normal page \(normalPIDs), stand-ins \(standInPIDs)")
+    }
     harness.closeTab(otherStandIn)
 
     // A port as the content script of the stand-in's top frame.
@@ -711,10 +727,14 @@ extension SelfTestRunner {
 
     // Patch 0101: after all of the above, the stand-in is still in the stand-ins' process from the start, and it's
     // alive: nothing a stand-in was refused ended it.
-    let endPIDs = await pids(standIn)
-    let sharedPID = standInPIDs.count == 1 ? standInPIDs.first : nil
-    check("extbridge-stand-ins-process-alive-at-end", sharedPID.map { endPIDs == Set([$0]) && kill($0, 0) == 0 } ?? false,
-          "start \(standInPIDs), end \(endPIDs)")
+    if tellsStandInProcess {
+      let endPIDs = await standInPID(standIn)
+      let sharedPID = standInPIDs.count == 1 ? standInPIDs.first : nil
+      check(shareRows[2], sharedPID.map { endPIDs == Set([$0]) && kill($0, 0) == 0 } ?? false,
+            "start \(standInPIDs), end \(endPIDs)")
+    } else {
+      for row in shareRows { envBlocked(row, "the engine doesn't tell a stand-in's process (no patch 0101)") }
+    }
 
     // A stand-in that closes ends its channels.
     events.removeAll()
