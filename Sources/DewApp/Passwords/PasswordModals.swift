@@ -20,6 +20,9 @@ enum PasswordCommandModals {
       return CredentialLists.cards(env: env, app: app, system: autofill, action: action)
     case let .savePassword(host, username, password, editing):
       return SavePasswordModal.card(app: app, system: system.passwords, host: host, username: username, password: password, editing: editing)
+    case .connectApplePasswords:
+      guard let passwords = system.passwords else { return nil }
+      return ApplePasswordsConnectCard.card(app: app, system: passwords)
     case .saveCardDetails(let tabID):
       return SaveCardModal(app: app, system: system.passwords?.autofill, tabID: tabID)
     case .saveAddress(let tabID):

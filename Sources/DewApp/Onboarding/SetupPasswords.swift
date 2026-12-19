@@ -1,17 +1,30 @@
 import AppKit
 import DewCore
 
-/// Passwords: who fills them in (AutoFill's menu), and what else fills in while that's picked
-/// (`SetupAgentsStep.passwordsRows`), or how many came over. Picking where passwords live changes no other choice.
+/// Passwords: who fills them in (AutoFill's menu), Apple Passwords (Connect, as in Settings › Passwords; only where this
+/// Mac's Passwords helper accepts Dew), and what else fills in while that's picked (`SetupAgentsStep.passwordsRows`), or
+/// how many came over. Picking where passwords live changes no other choice.
 @MainActor
 final class PasswordsColumn: SetupPageColumn {
   private let passwords: SetupSettingRow
+  /// Apple Passwords' Connect, where this Mac's helper accepts Dew (`PasswordsSystem.offersApplePasswords`).
+  private let applePasswords: SetupSettingRow?
+  private weak var passwordsSystem: PasswordsSystem?
   private let managerMenu = SetupGlassMenuPresenter()
   /// The rows under AutoFill shown: the manager picked, and the private rows' key.
   private var shownRows: String?
 
   init(app: AppState, system: OnboardingSystem) {
     passwords = SetupSettingRow(id: "setup.basics.passwords", title: "AutoFill", state: Self.passwordsState(system), chevron: true) {}
+    let passwordsSystem = app.passwords
+    self.passwordsSystem = passwordsSystem
+    applePasswords = passwordsSystem?.offersApplePasswords == true
+      ? SetupSettingRow(id: "setup.basics.applePasswords", title: "Apple Passwords", state: Self.applePasswordsState(passwordsSystem)) {
+          [weak passwordsSystem] in
+          guard let passwordsSystem, !passwordsSystem.applePasswordsConnected else { return }
+          passwordsSystem.connectApplePasswords {}
+        }
+      : nil
     let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
       Task { await system?.model.next() }
     }
@@ -29,18 +42,20 @@ final class PasswordsColumn: SetupPageColumn {
   override func readState() {
     super.readState()
     _ = Self.passwordsState(system)
+    _ = Self.applePasswordsState(passwordsSystem)
     _ = system.agents?.passwordsRows(manager: Self.manager(system))?.key
   }
 
   override func refresh(animation: Animation?) {
     super.refresh(animation: animation)
     passwords.update(Self.passwordsState(system), animation: animation)
+    applePasswords?.update(Self.applePasswordsState(passwordsSystem), animation: animation)
     let choice = Self.manager(system)
     let extra = system.agents?.passwordsRows(manager: choice)
     let key = "\(choice)|\(extra?.key ?? "")"
     guard shownRows != key else { return }
     shownRows = key
-    var rows: [NSView] = [passwords]
+    var rows: [NSView] = [passwords] + [applePasswords].compactMap { $0 }
     if let extra {
       rows += extra.make()
     } else if let imported = system.importedPasswords {
@@ -75,6 +90,13 @@ final class PasswordsColumn: SetupPageColumn {
     let off = current == ExtensionDefaults.off
     return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .textSecondary : .accentMain,
                  value: value)
+  }
+
+  /// Connect, or Connected once its code checked out (or a keeper held the pairing).
+  private static func applePasswordsState(_ passwords: PasswordsSystem?) -> SetupSettingRow.State {
+    let connected = passwords?.applePasswordsConnected == true
+    return .init(detail: "", toggle: nil, symbol: "person.badge.key.fill", symbolColor: connected ? .accentMain : .secondaryLabelColor,
+                 value: connected ? "Connected" : "Connect")
   }
 
   private static func passwordChoices(_ system: OnboardingSystem) -> [SetupGlassMenu.Choice] {

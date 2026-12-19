@@ -33,7 +33,8 @@ LICENSE_PREFIXES = ('LICEN', 'COPYING', 'NOTICE', 'COPYRIGHT')
 KNOWN = [('Apache License', 'Apache-2.0'), ('MIT License', 'MIT'), ('Permission is hereby granted, free of charge', 'MIT'),
          ('Redistribution and use in source and binary forms', 'BSD'), ('Mozilla Public License', 'MPL-2.0')]
 # How a package is named on the page (SwiftPM's identity otherwise).
-PACKAGE_NAMES = {'sparkle': 'Sparkle', 'grdb.swift': 'GRDB', 'sqlcipher.swift': 'SQLCipher', 'convex-swift': 'Convex Swift'}
+PACKAGE_NAMES = {'sparkle': 'Sparkle', 'grdb.swift': 'GRDB', 'sqlcipher.swift': 'SQLCipher', 'convex-swift': 'Convex Swift',
+                 'bigint': 'BigInt'}
 # Convex Swift from anywhere but Convex's own repository is the universal republication (docs/dependencies.md).
 CONVEX_UPSTREAM = 'https://github.com/convex/'
 

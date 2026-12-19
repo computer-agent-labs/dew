@@ -94,6 +94,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(prefs.autoCollapseAskDew, "Auto-collapse Ask Dew is off by default")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.fillCardsAndAddresses, "Dew fills cards and addresses until turned off")
+    XCTAssertTrue(prefs.passwordsStayConnected, "Apple Passwords stays connected after Dew quits until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
     XCTAssertEqual(prefs.downloadsFolder, Preferences.defaultDownloadsFolder, "default: the Downloads folder")
     XCTAssertEqual(prefs.preferredLanguage, TranslationLanguage.defaultPreferred())
@@ -149,7 +150,7 @@ final class PreferencesParityTests: XCTestCase {
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
       .developerMode: K.developerMode, .continueAgentsAfterRestarts: K.continueAgentsAfterRestarts,
       .autoCollapseAskDew: K.autoCollapseAskDew, .addressBarInSidebar: K.addressBarInSidebar,
-      .fillCardsAndAddresses: K.fillCardsAndAddresses,
+      .fillCardsAndAddresses: K.fillCardsAndAddresses, .passwordsStayConnected: K.passwordsStayConnected,
       .agentsFullAccess: K.agentsFullAccess,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")

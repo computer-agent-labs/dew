@@ -26,6 +26,16 @@ import UniformTypeIdentifiers
 final class PasswordsSystem {
   @ObservationIgnored let commands: CommandSystem
   let controller: PasswordsController
+  /// Tabs whose key button waits for Apple Passwords' logins for the page.
+  @ObservationIgnored private var keyButtonLoads: Set<UUID> = []
+  /// Apple Passwords, part of Dew Keychain's list once the person connects it (`usesApplePasswords`, `merged`).
+  let applePasswords: ApplePasswordsStore
+  /// The controller's store: Dew Keychain, with Apple Passwords in it while connected.
+  @ObservationIgnored let merged: MergedPasswordStore
+  /// This Mac is paired with Apple's helper (`applePasswords.state` isn't `.notConnected`), for Settings to follow.
+  private(set) var applePasswordsPaired = false
+  /// `usesApplePasswords`, for `MergedPasswordStore` to read off the main actor.
+  private let choice: LockedFlag
   /// Addresses (`AutofillSystem`): the same gating, engine hooks and account scope. Set by the app after init.
   var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
@@ -116,10 +126,36 @@ final class PasswordsSystem {
     let keychain = KeychainPasswordStore.Configuration(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared),
                                                        synchronizable: { true }, account: account)
     let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore() : KeychainPasswordStore(configuration: keychain))
+    // The keeper goes with Apple's helper, which every build uses (a dev identity's and a test-store copy's too): only
+    // E2E runs keep none.
+    let applePasswords = ApplePasswordsStore(keeping: Self.keepsNoPairings ? nil : Self.keeperProcess)
+    self.applePasswords = applePasswords
     self.passkeyStore = passkeyStore ?? (Self.usesTestStore ? InMemoryPasskeyStore() : KeychainPasskeyStore(configuration: keychain))
-    self.controller = PasswordsController(store: store, importedPasswords: settings.importedPasswords)
+    let choice = LockedFlag()
+    choice.value = settings.applePasswords
+    self.choice = choice
+    let links = ApplePasswordsLinks(.init(copied: settings.applePasswordsCopies, deleted: settings.deletedInPasswords,
+                                          keptInDewOnly: settings.keptInDewOnly))
+    let merged = MergedPasswordStore(keychain: store, apple: applePasswords, links: links, usesApple: { choice.value })
+    self.merged = merged
+    self.controller = PasswordsController(store: merged, importedPasswords: settings.importedPasswords)
     commands.passwords = self
-    controller.isActive = isBuiltInDefault
+    links.onChange = { [weak self] kept in
+      Task { @MainActor in self?.linksChanged(kept) }
+    }
+    applePasswordsPaired = applePasswords.state != .notConnected
+    applePasswords.onStateChange = { [weak self] state in
+      Task { @MainActor in
+        self?.applePasswordsPaired = state != .notConnected
+        // Apple Passwords' logins go with the pairing, so the list is read again (fills would find nothing otherwise).
+        self?.controller.storeDidChange()
+      }
+    }
+    controller.isActive = dewFills
+    // A pairing a keeper kept from Dew's last run: no code this launch.
+    if usesApplePasswords { Task { await applePasswords.attachToKeeper() } }
+    controller.onConnectNeeded = { [weak self] _ in await self?.askToConnectAtField() ?? false }
+    controller.sourceAsksToFill = { [weak merged] in merged?.sourceAsksToFill($0) ?? false }
     controller.runScript = { [weak self] tabID, script in
       guard let browser = self?.browserForTab(tabID) else { return }
       Task { @MainActor in _ = try? await browser.evaluateJavaScript(script) }
@@ -152,6 +188,7 @@ final class PasswordsSystem {
     // A touch on the list's highlighted row: its proof is the yes, so the fill asks nothing more.
     controller.onTouchedRowAction = { [weak self] tabID, action, proof in self?.perform(action, tabID: tabID, proof: proof) }
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
+    controller.onSavedThroughPanel = { Analytics.capture(.passwordSaved) }
     passkeyService = makePasskeyService()
     observeDefaultPasswordManager()
     managerUnlock.onChange = { [weak self] unlocked in self?.managerUnlocked = unlocked }
@@ -166,11 +203,180 @@ final class PasswordsSystem {
     return extensions.currentPasswordManager == ExtensionDefaults.builtIn
   }
 
+  /// An E2E run: no keeper outlives it. `--passwords-test-store` doesn't count: it keeps Dew's own logins in memory, while
+  /// Apple Passwords stays the real Passwords app.
+  private static var keepsNoPairings: Bool { TestLaunch.isE2E() }
+
+  /// Where Apple Passwords' pairing is kept past Dew's quit ("Stay connected"): a keeper started from Dew's own
+  /// executable, listening in the person's temporary folder.
+  private static var keeperProcess: ApplePasswordsKeeperProcess? {
+    guard let executable = Bundle.main.executableURL, let id = Bundle.main.bundleIdentifier else { return nil }
+    return ApplePasswordsKeeperProcess(executable: executable, socketPath: ApplePasswordsKeeperProcess.socketPath(bundleID: id))
+  }
+
+  /// The person connected Apple Passwords and hasn't disconnected it: its logins are part of Dew Keychain's list
+  /// (`merged`).
+  var usesApplePasswords: Bool { settings.applePasswords }
+
+  /// Connected and paired now: its logins come.
+  var applePasswordsConnected: Bool { usesApplePasswords && applePasswordsPaired }
+
+  /// Settings › Passwords and setup show Apple Passwords' row: where this Mac's Passwords helper starts for Dew, or once
+  /// connected.
+  var offersApplePasswords: Bool { usesApplePasswords || Self.applePasswordsOffered() }
+
+  /// Whether this Mac's Passwords helper starts for Dew, read once a run (E2E sets another).
+  static var applePasswordsOffered: () -> Bool = { applePasswordsRoute == .accepts }
+  private static let applePasswordsRoute = ApplePasswordsHelperRoute.current(bundleID: Bundle.main.bundleIdentifier ?? "")
+
+  /// Apple's helper asks for Touch ID itself before it hands `credential`'s password over, where Touch ID can answer and
+  /// its Touch ID autofill is on (it says so with the site's logins): Dew asks nothing of its own for a fill or a copy
+  /// (no touch in the list, no card, no sheet), so the person answers once. Where it won't ask, Dew asks as for its own
+  /// logins.
+  func applePasswordsAsksToFill(_ credential: SavedCredential) -> Bool { merged.sourceAsksToFill(credential) }
+
+  /// One only the Passwords app has (Settings' list is Dew Keychain's).
+  func isOnlyInPasswords(_ credential: SavedCredential) -> Bool { !merged.agentMayUse(credential) && !merged.isDeletedInPasswords(credential) }
+
+  /// Dew Keychain's copy of a login the Passwords app no longer has ("Deleted in Apple Passwords").
+  func isDeletedInPasswords(_ credential: SavedCredential) -> Bool { merged.isDeletedInPasswords(credential) }
+
+  private func setUsesApplePasswords(_ on: Bool) {
+    guard settings.applePasswords != on else { return }
+    settings.applePasswords = on
+    settings.save(to: settingsURL)
+    choice.value = on
+    controller.storeDidChange()
+    commands.extensions?.iCloudPasswordsRemoveMayAsk()
+  }
+
+  private func linksChanged(_ kept: ApplePasswordsLinks.Kept) {
+    guard settings.applePasswordsCopies != kept.copied || settings.deletedInPasswords != kept.deleted
+            || settings.keptInDewOnly != kept.keptInDewOnly else { return }
+    settings.applePasswordsCopies = kept.copied
+    settings.deletedInPasswords = kept.deleted
+    settings.keptInDewOnly = kept.keptInDewOnly
+    settings.save(to: settingsURL)
+  }
+
+  /// Connecting Apple Passwords while its dialog shows (`connectApplePasswords`).
+  @ObservationIgnored private(set) var connecting: ApplePasswordsConnect?
+  @ObservationIgnored private var connected: (() -> Void)?
+  @ObservationIgnored private var connectCanceled: (() -> Void)?
+  /// A login field asked to connect Apple Passwords this launch (`askToConnectAtField`): once only.
+  @ObservationIgnored var askedToConnectAtField = false
+  @ObservationIgnored private var connectSheet: UUID?
+
+  /// Connecting Apple Passwords, or using it with no pairing yet this launch: Dew asks for the code macOS shows, and once
+  /// the code checks out its logins join Dew Keychain's list (`usesApplePasswords`), then `then` runs. Cancel changes
+  /// nothing (`canceled`). Paired already, at once.
+  func connectApplePasswords(then: @escaping () -> Void, canceled: @escaping () -> Void = {}) {
+    let then = { [weak self] in
+      self?.setUsesApplePasswords(true)
+      then()
+    }
+    guard applePasswords.state == .notConnected else { return then() }
+    // A keeper may hold a pairing still (Dew's last run kept it, and the launch's own look hasn't come back yet).
+    if applePasswords.keepsPairings {
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if await self.applePasswords.attachToKeeper() || self.applePasswords.state != .notConnected { return then() }
+        self.askForCode(then: then, canceled: canceled)
+      }
+      return
+    }
+    askForCode(then: then, canceled: canceled)
+  }
+
+  private func askForCode(then: @escaping () -> Void, canceled: @escaping () -> Void) {
+    // One connect at a time: one still open ends as canceled, so whoever waits on it goes on.
+    let replaced = connectCanceled
+    connected = nil
+    connectCanceled = nil
+    replaced?()
+    let connect = ApplePasswordsConnect(store: applePasswords)
+    connecting = connect
+    connected = then
+    connectCanceled = canceled
+    followConnect(connect)
+    connect.start()
+    // Over Settings, its own sheet (Settings stays on its tab); elsewhere (setup, the chooser) a dialog.
+    if let sheets = PreferencesView.sheets(for: env), let app = env.context as? AppState {
+      let sheet = SettingsSheet(id: "connectApplePasswords", kind: .card(ApplePasswordsConnectCard.card(app: app, system: self),
+                                                                       holdsOpen: { false }),
+                                onClose: { [weak connect] in connect?.cancel() })
+      connectSheet = sheet.token
+      sheets.present(sheet: sheet)
+    } else {
+      env.modals.present(.connectApplePasswords, keyboardShortcut: false)
+    }
+  }
+
+  /// Closes the connect dialog, wherever it shows.
+  private func closeConnect() {
+    if let token = connectSheet, let sheets = PreferencesView.sheets(for: env), sheets.shownSheet?.token == token {
+      sheets.closeSheet()
+    }
+    connectSheet = nil
+    if env.modals.modal == .connectApplePasswords { env.modals.dismiss() }
+  }
+
+  private func followConnect(_ connect: ApplePasswordsConnect) {
+    withObservationTracking { _ = connect.step } onChange: { [weak self, weak connect] in
+      Task { @MainActor [weak self] in
+        guard let self, let connect, connect === self.connecting else { return }
+        switch connect.step {
+        case .connected:
+          let then = self.connected
+          self.connecting = nil
+          self.connected = nil
+          self.connectCanceled = nil
+          self.closeConnect()
+          then?()
+        case .cancelled:
+          let canceled = self.connectCanceled
+          self.connecting = nil
+          self.connected = nil
+          self.connectCanceled = nil
+          self.closeConnect()
+          canceled?()
+        default:
+          self.followConnect(connect)
+        }
+      }
+    }
+  }
+
+  /// A person's click on a login field with Apple Passwords connected but not paired this launch (the helper keeps a pairing
+  /// only while it runs, and no keeper held it): the connect dialog, the first time this launch. True once paired; after
+  /// Cancel the key button and Settings still connect, and fields don't ask again until Dew opens next.
+  func askToConnectAtField() async -> Bool {
+    guard usesApplePasswords, !askedToConnectAtField, connecting == nil else { return false }
+    askedToConnectAtField = true
+    return await withCheckedContinuation { done in
+      connectApplePasswords(then: { done.resume(returning: true) }, canceled: { done.resume(returning: false) })
+    }
+  }
+
+  /// The dialog's Cancel (Esc and a click outside end it as its view goes: `ApplePasswordsConnectCard.CodeEntry`).
+  func cancelConnectingApplePasswords() { connecting?.cancel() }
+
+  /// Settings' Disconnect: the pairing goes, and Dew Keychain's list is its own logins again (copies stay).
+  func disconnectApplePasswords() {
+    setUsesApplePasswords(false)
+    // The helper quits, and the pairing (a keeper's included) goes with it, as before Apple Passwords joined Dew Keychain.
+    applePasswords.quitHelper()
+    Task { await applePasswords.disconnect() }
+  }
+
+  /// Dew fills logins itself: Dew Keychain is the password manager (Apple Passwords' logins with it, when connected).
+  var dewFills: Bool { isBuiltInDefault }
+
   /// The login-form script while Dew is the default password manager, and the address and card one whatever it is: an
   /// extension password manager takes the logins, cards and addresses stay Dew's. The address script leaves any form
   /// with a login field alone (`AutofillPageScript`), so it never competes with the extension for a sign-in.
   var userScripts: [UserScript] {
-    (isBuiltInDefault ? [PasswordsPageScript.userScript] : []) + (autofill != nil ? [AutofillPageScript.userScript] : [])
+    (dewFills ? [PasswordsPageScript.userScript] : []) + (autofill != nil ? [AutofillPageScript.userScript] : [])
   }
 
   private func observeDefaultPasswordManager() {
@@ -179,7 +385,7 @@ final class PasswordsSystem {
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
-        let active = self.isBuiltInDefault
+        let active = self.dewFills
         if active != self.controller.isActive {
           self.controller.isActive = active
           if !active {
@@ -200,7 +406,7 @@ final class PasswordsSystem {
   func handleScriptMessage(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
     if let autofill, autofill.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID) { return true }
     guard name == PasswordsPageScript.messageName else { return false }
-    controller.isActive = isBuiltInDefault
+    controller.isActive = dewFills
     let handled = controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     // An email field can be both a login's and an address form's: the logins' list goes first.
     if controller.suggestions[tabID]?.visible == true { autofill?.controller.hide(tabID: tabID) }
@@ -213,7 +419,7 @@ final class PasswordsSystem {
     // A server's sign-in answered on this page: the server let it through ("Save password?").
     controller.httpAuthPageLoaded(tabID: tabID, url: url)
     // Still watched for Dew Agent (the same site's next page, a two-step sign-in's): the login script goes on it again.
-    if !isBuiltInDefault, controller.agentTabs.contains(tabID), let browser = browserForTab(tabID) {
+    if !dewFills, controller.agentTabs.contains(tabID), let browser = browserForTab(tabID) {
       Task { @MainActor in await browser.installPasswordScript(PasswordsPageScript.userScript) }
     }
     autofill?.controller.tabDidNavigate(tabID)
@@ -247,6 +453,18 @@ final class PasswordsSystem {
   func keyButtonAction(tabID: UUID) {
     if let pending = controller.pendingSaves[tabID], !showsSavePromptInTitleBar {
       presentSaveModal(pending, for: tabID)
+      return
+    }
+    // Apple Passwords answers by site: its logins for this one are asked for first, then the same choice is made.
+    if controller.store.answersBySite, let host = SiteMatching.host(of: controller.mainFrameURL(tabID)),
+       controller.credentials(forPageHost: host).isEmpty, !keyButtonLoads.contains(tabID) {
+      keyButtonLoads.insert(tabID)
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        if await self.controller.store.loadLogins(forHost: host) { self.controller.storeDidChange() }
+        self.keyButtonAction(tabID: tabID)
+        self.keyButtonLoads.remove(tabID)
+      }
       return
     }
     if let host = SiteMatching.host(of: controller.mainFrameURL(tabID)), !controller.credentials(forPageHost: host).isEmpty {
@@ -299,9 +517,12 @@ final class PasswordsSystem {
       return
     }
     Task { @MainActor in
-      let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from keychain on \(credential.prettyHost)"
-      // A touch on this row in the list was the yes; else ask, in Dew's card where it can.
-      var allowed = proof?.take() == true
+      // Named by where the login comes from: macOS shows it as "Dew is trying to …".
+      let source = merged.fillsFromApple(credential) ? "Apple Passwords" : "keychain"
+      let reason = code ? "fill your one-time code on \(credential.prettyHost)" : "fill your credentials from \(source) on \(credential.prettyHost)"
+      // A touch on this row in the list was the yes, or Apple's helper asks for itself; else ask, in Dew's card where it
+      // can.
+      var allowed = proof?.take() == true || applePasswordsAsksToFill(credential)
       if !allowed, inCard, let asked = await askInCard(code ? .code(credential, reason: reason) : .login(credential, reason: reason),
                                                        tabID: tabID) {
         guard asked else { return }
@@ -424,12 +645,16 @@ final class PasswordsSystem {
     context.showToast(ToastRequest(title: "Authentication canceled", icon: "touchid", importance: .critical, sentiment: .negative))
   }
 
-  /// Copies the password to the clipboard, read only after the yes.
+  /// Copies the password to the clipboard, read only after the yes: Dew's, or Apple's helper's as it hands the password
+  /// over (`applePasswordsAsksToFill`). Apple Passwords answers only for a password it has readied (`loadPassword`).
   func copyPassword(_ credential: SavedCredential) {
     Task { @MainActor in
       let reason = "copy your credentials for \(credential.prettyHost) to your clipboard"
-      guard await authenticateCopy(.copyPassword(credential, reason: reason)),
-            let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
+      if !applePasswordsAsksToFill(credential) {
+        guard await authenticateCopy(.copyPassword(credential, reason: reason)) else { return }
+      }
+      await controller.store.loadPassword(host: credential.host, username: credential.username)
+      guard let password = try? controller.store.password(host: credential.host, username: credential.username) else { return }
       context.copySecretToPasteboard(password)
       context.showToast(ToastRequest(title: "Password copied to clipboard", icon: "clipboard.fill", importance: .critical))
     }
@@ -452,6 +677,8 @@ final class PasswordsSystem {
   }
 
   /// "Save password" in the modal / popover for the pending login of `host` + `username`.
+  /// Dew's prompt saves to Dew Keychain only. With Apple Passwords connected it shows only when Apple's helper couldn't
+  /// take the login, so it says so: the login isn't sent there as well, where Apple's own panel would ask a second time.
   func confirmSave(host: String, originalUsername: String, username: String, password: String) {
     let tabID = controller.pendingSaves.first { $0.value.host == host && $0.value.username == originalUsername }?.key
     do {
@@ -462,6 +689,9 @@ final class PasswordsSystem {
         controller.storeDidChange()
       }
       Analytics.capture(.passwordSaved)
+      if controller.store.answersBySite {
+        context.showToast(ToastRequest(title: "Saved in Dew Keychain only", icon: "key.fill"))
+      }
     } catch {
       context.showToast(ToastRequest(title: "Couldn't save the password", subtitle: String(describing: error), icon: "key.fill", sentiment: .negative))
     }
@@ -507,7 +737,8 @@ final class PasswordsSystem {
       panel.nameFieldStringValue = "Dew Passwords.csv"
       panel.allowedContentTypes = [.commaSeparatedText]
       guard await panel.beginAsync() == .OK, let url = panel.url else { return }
-      let store = controller.store
+      // Dew Keychain's own logins: Apple Passwords exports from the Passwords app.
+      let store = merged.keychain
       let result = await Task.detached(priority: .userInitiated) { () -> Result<Int, Error> in
         Result {
           let entries = try store.credentials().compactMap { credential -> (credential: SavedCredential, password: String)? in
@@ -554,7 +785,8 @@ final class PasswordsSystem {
   // MARK: Dew Agent
 
   /// Settings › Passwords, "Dew Agent sign-in" on a login: Never keeps the login from Dew Agent entirely (`DewAgentSignIn.swift`).
-  func dewAgentMayUse(_ credential: SavedCredential) -> Bool { settings.dewAgentMayUse(credential) }
+  /// Only Dew Keychain's own: never a login only the Passwords app has, or one it no longer has ("Deleted in Apple Passwords").
+  func dewAgentMayUse(_ credential: SavedCredential) -> Bool { settings.dewAgentMayUse(credential) && controller.store.agentMayUse(credential) }
 
   /// Settings › Passwords on a login: Ask, Always or Never (and the card's "Always allow on <site>").
   func setDewAgentAccess(_ credential: SavedCredential, _ access: DewAgentLoginAccess) {
@@ -671,5 +903,15 @@ struct AllowingAuthenticator: PasswordsAuthenticating {
 extension NSSavePanel {
   @MainActor func beginAsync() async -> NSApplication.ModalResponse {
     await withCheckedContinuation { continuation in begin { continuation.resume(returning: $0) } }
+  }
+}
+
+/// A flag read from any thread.
+final class LockedFlag: @unchecked Sendable {
+  private let lock = NSLock()
+  private var flag = false
+  var value: Bool {
+    get { lock.withLock { flag } }
+    set { lock.withLock { flag = newValue } }
   }
 }

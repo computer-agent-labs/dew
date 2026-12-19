@@ -310,6 +310,9 @@ public enum Modal: Equatable {
   case clearTabs
   case viewCredentials(host: String, username: String?, action: CredentialsAction)
   case savePassword(host: String, username: String, password: String, editing: Bool)
+  /// "Connect Apple Passwords": the code macOS shows, typed to pair Dew with Apple's Passwords helper
+  /// (`ApplePasswordsConnect`).
+  case connectApplePasswords
   case viewCardCredentials(action: CredentialsAction)
   case addNewCreditCard
   /// "Save card?" / "Update card?" for the card a tab's page submitted (`AutofillController.pendingCardSaves`; the number
@@ -363,7 +366,8 @@ public enum Modal: Equatable {
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
          (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces), (.shelves, .shelves),
-         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.favoritePicker, .favoritePicker), (.organizeQuick, .organizeQuick):
+         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.favoritePicker, .favoritePicker), (.organizeQuick, .organizeQuick),
+         (.connectApplePasswords, .connectApplePasswords):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)), let (.pageProfileView(a), .pageProfileView(b)): return a == b
@@ -422,6 +426,7 @@ public enum Modal: Equatable {
     case .clearTabs: return "Clear tabs"
     case .viewCredentials: return "View credentials"
     case .savePassword: return "Save password to keychain"
+    case .connectApplePasswords: return "Connect Apple Passwords"
     case .viewCardCredentials: return "View cards"
     case .addNewCreditCard: return "Add a card"
     case .saveCardDetails: return "Save card"
