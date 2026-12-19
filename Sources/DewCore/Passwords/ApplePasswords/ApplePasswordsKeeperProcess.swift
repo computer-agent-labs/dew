@@ -98,6 +98,13 @@ public struct ApplePasswordsKeeperProcess: ApplePasswordsKeeping {
       Darwin.close(pair[0])
       return nil
     }
+    // The keeper is Dew's child (Dew stays the helper's parent, and so the keeper's): one that ends while Dew runs (it
+    // refused the hand-over, or Dew disconnected) is collected, so no zombie stays until Dew quits.
+    let child = pid
+    Thread.detachNewThread {
+      var status: Int32 = 0
+      while waitpid(child, &status, 0) == -1 && errno == EINTR {}
+    }
     return pair[0]
   }
 
