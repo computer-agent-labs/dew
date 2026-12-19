@@ -2919,6 +2919,9 @@ enum UIScenarios {
       case .split, .downloads, .cheatsheet, .cheatsheetscrolled:
         app.rightPanel.showing = false
         app.rightPanel.sideViewType = .home
+        // The 30 s download it started: canceled, or it ran on into the next scenes (the toolbar's progress) and ended
+        // in one of them ("Download complete!").
+        if self == .downloads { for entry in app.downloads.activeEntries { entry.item?.cancel() } }
       case .floating:
         app.layout.toggleLeftPanel(focusMode: false)
       case .floatingopen, .floatingopendark:
