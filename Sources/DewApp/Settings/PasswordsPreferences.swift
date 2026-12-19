@@ -255,7 +255,7 @@ final class AutofillTab: NSView {
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
     Pointer.button(self)
-    paletteObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+    paletteObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in
       guard let self else { return }
       self.accent = self.app.palette.accent
       self.needsLayout = true

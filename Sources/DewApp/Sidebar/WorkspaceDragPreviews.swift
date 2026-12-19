@@ -186,7 +186,7 @@ final class FavoriteDragPreview: NSView {
     favicon.cornerRadius = 3.8
     addSubview(favicon)
     accent = app.palette.accent
-    observation = StateObservation(value: { [weak self] in self?.app.palette.accent }, changed: { [weak self] _ in
+    observation = StateObservation(value: { [weak self] in PaletteColors(self?.app.palette) }, changed: { [weak self] _ in
       guard let self else { return }
       self.accent = self.app.palette.accent
       self.needsLayout = true

@@ -39,9 +39,13 @@ final class SettingsSearchPage: NSView {
     setAccessibilityLabel("Settings search results")
     setAccessibilityIdentifier("preferences.search.page")
     ViewAnchors.tag(self, "preferences.search.page")
-    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+    accentObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in
       guard let self else { return }
-      for row in self.rows { row.accent = self.app.palette.accent }
+      // The held row's icon and light read the icon accent and the levels too: each row lays out again.
+      for row in self.rows {
+        row.accent = self.app.palette.accent
+        row.needsLayout = true
+      }
     })
   }
 

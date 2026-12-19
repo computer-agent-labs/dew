@@ -433,6 +433,8 @@ final class SettingsPage: NSView {
       guard let self else { return }
       self.built = self.build()
       _ = self.app.palette.accent // the switches' color
+      _ = self.app.palette.accentIcon // a picked row's ✓
+      _ = self.app.palette.levels // the cards' and rows' backgrounds
       _ = HintInk.onAccentFill(self.app.palette) // the main buttons' words: Magic on or off with the same accent
     }, changed: { [weak self] _ in self?.show() })
     show()

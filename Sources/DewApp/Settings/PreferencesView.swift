@@ -70,6 +70,8 @@ final class PreferencesView: NSView {
     var hasTweaks: Bool
     /// Billing is on for the account: the Plan & usage tab shows.
     var hasBilling = false
+    /// The tabs' keys read the theme's levels (`layout()`).
+    var levels: ThemeLevels = .fixed
   }
 
   static let pageHeight = SettingsMetrics.pageHeight
@@ -160,7 +162,7 @@ final class PreferencesView: NSView {
 
   private func tabsState() -> TabsState {
     TabsState(accent: app.palette.accent, hasTweaks: env.context.tweakLibrary?.tweaks.isEmpty == false,
-              hasBilling: billingIsOn(env))
+              hasBilling: billingIsOn(env), levels: app.palette.levels)
   }
 
   /// The list's sections in order, a gap apart (App, You, Browsing, then Advanced on its own). Tweaks, which shows once
@@ -202,7 +204,10 @@ final class PreferencesView: NSView {
     if tabs.map(\.category) != PreferencesCategory.allCases.filter(isAvailable) {
       makeTabs(accent: state.accent)
     } else {
-      for tab in tabs { tab.accent = state.accent }
+      for tab in tabs {
+        tab.accent = state.accent
+        tab.needsLayout = true
+      }
     }
   }
 

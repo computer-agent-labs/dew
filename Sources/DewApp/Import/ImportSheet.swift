@@ -1828,7 +1828,7 @@ final class ImportFolderGuideView: NSView {
     self.step = step
     self.palette = palette
     label = PermissionGuideContent.wrapping(PermissionGuideContent.markdown(line, size: 13.5, color: .textPrimary))
-    dots = step.map { StepDots(index: $0.index, count: $0.count, accent: palette?.accent ?? .accentMain) }
+    dots = step.map { StepDots(index: $0.index, count: $0.count, accent: palette?.accent ?? .accentMain, levels: palette?.levels ?? .fixed) }
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true

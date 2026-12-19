@@ -81,7 +81,8 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
     ViewAnchors.tag(scroll, "acknowledgements.page")
     ViewAnchors.tag(filter, "acknowledgements.filter")
     observation = StateObservation(value: { [weak self] in
-      AckReads(rates: CurrencyAcknowledgements(self?.app.backend?.currencyRates.rates), accent: self?.app.palette.accent ?? .accentMain)
+      AckReads(rates: CurrencyAcknowledgements(self?.app.backend?.currencyRates.rates), accent: self?.app.palette.accent ?? .accentMain,
+               levels: self?.app.palette.levels ?? .fixed)
     }, first: { [weak self] reads in
       self?.allRates = reads.rates
       self?.accent = reads.accent
@@ -140,9 +141,11 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
   }
 
   private func takeReads() {
-    let reads = AckReads(rates: CurrencyAcknowledgements(app.backend?.currencyRates.rates), accent: app.palette.accent)
+    let reads = AckReads(rates: CurrencyAcknowledgements(app.backend?.currencyRates.rates), accent: app.palette.accent,
+                         levels: app.palette.levels)
     allRates = reads.rates
     accent = reads.accent
+    filterBox.levels = reads.levels
     rebuild()
   }
 
@@ -376,6 +379,7 @@ final class AcknowledgementsPage: NSView, NSTextFieldDelegate {
 private struct AckReads: Equatable {
   var rates: CurrencyAcknowledgements
   var accent: NSColor
+  var levels: ThemeLevels
 }
 
 /// Where a line sits in its section's card: its top and bottom corners, and a divider under it.

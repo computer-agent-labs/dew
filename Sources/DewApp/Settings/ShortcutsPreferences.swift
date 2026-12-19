@@ -92,7 +92,7 @@ final class ShortcutsPage: NSView {
     addSubview(conflictButton)
     ViewAnchors.tag(scroll, "preferences.shortcuts.list")
     observation = StateObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.rebuild() })
-    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
+    accentObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
   }
 
@@ -117,6 +117,9 @@ final class ShortcutsPage: NSView {
     for row in remapRows { row.takeAccent(accent) }
     conflictButton.color = filterConflicts ? accent.tint(.medium) : app.palette.levels.background2Glass
     conflictButton.hoveredColor = accent.tint(.soft)
+    // The cards and the reset button take the theme's levels where they are.
+    for card in cards { card.levels = app.palette.levels }
+    if reset.superview != nil { reset.color = app.palette.levels.background2Glass }
     needsLayout = true
   }
 
@@ -360,7 +363,7 @@ final class ShortcutCard: NSView {
   static let rowHeight: CGFloat = 48
   let commands: [PaletteCommand]
   private let make: (PaletteCommand) -> ShortcutRemapRow
-  private let levels: ThemeLevels
+  var levels: ThemeLevels { didSet { if levels != oldValue { needsLayout = true } } }
   /// The rows made so far, by place.
   private var rows: [Int: ShortcutRemapRow] = [:]
   private let card = StillLayer()
@@ -471,6 +474,8 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
   private let glass = StillLayer()
   private let field = NSTextField()
   private let clear = BasicButton(symbol: "xmark.circle.fill")
+  /// Its fill is the theme's Background 2: a new theme lays it out again, wherever it lies.
+  private var levelsObservation: StateObservation?
   var changed: (() -> Void)?
 
   var text: String { field.stringValue }
@@ -544,6 +549,9 @@ final class PrefSearchField: NSView, NSTextFieldDelegate {
   init(app: AppState, placeholder: String) {
     self.app = app
     super.init(frame: .zero)
+    levelsObservation = StateObservation(value: { [weak app] in app?.palette.levels ?? .fixed }, changed: { [weak self] _ in
+      self?.needsLayout = true
+    })
     wantsLayer = true
     layer?.cornerRadius = 5
     layer?.cornerCurve = .continuous

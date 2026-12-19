@@ -112,7 +112,7 @@ final class FavoritePickerView: NSView {
       r.add(self.env.context.favoriteURLs)
       return r
     }, changed: { [weak self] _ in self?.rebuild() })
-    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
+    accentObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in self?.recolour() })
     levelsObservation = StateObservation(value: { [weak app] in app?.palette.levels }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
     // A Text size change: the choices made again at the new size.

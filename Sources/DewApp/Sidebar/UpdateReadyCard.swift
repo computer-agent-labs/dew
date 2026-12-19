@@ -487,9 +487,11 @@ final class UpdateReadyCard: NSView {
     ViewAnchors.tag(self, "sidebar.updateReady")
     show(state)
     spinner.accent = app.palette.accent
-    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+    accentObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in
       guard let self else { return }
       self.spinner.accent = self.app.palette.accent
+      // The failure words take the theme's error ink.
+      self.needsLayout = true
     })
     observation = StateObservation(value: { [weak app] in app?.updateCardState ?? .ready }, changed: { [weak self] _ in
       guard let self else { return }

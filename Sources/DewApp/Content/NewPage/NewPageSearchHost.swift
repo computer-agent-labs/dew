@@ -503,9 +503,9 @@ final class NewPageSearchHost: NSView {
     restSide.isHidden = !showsSide
     if atRest {
       restTab.show(token: "tab", word: LazySearchModel.tabHint(for: .filter(.command)), down: false, tint: nil, locked: false,
-                   appearance: appearance, scale: scale)
+                   appearance: appearance, scale: scale, levels: app.palette.levels)
       restSide.show(token: LazySearch.chipToken(.side), word: LazySearchModifiers.side.shortText, down: false, tint: nil,
-                    locked: false, appearance: appearance, scale: scale)
+                    locked: false, appearance: appearance, scale: scale, levels: app.palette.levels)
       let chips = [restTab, restSide].filter { !$0.isHidden }
       let fieldEnd = chips.isEmpty ? fieldRect.maxX - 12
         : barFrame.minX + LazySearch.placeChips(chips, end: LazySearch.chipsEnd(clipWidth: barFrame.width, inset: inset),

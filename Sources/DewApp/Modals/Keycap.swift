@@ -68,12 +68,7 @@ enum Keycap {
 
   static func image(_ token: String, highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style = .primary,
                     filled: Bool = true, palette: Palette?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
-    var colors = PaletteColors()
-    if let palette {
-      colors.background = palette.background
-      colors.accent = palette.accent
-      colors.accentAlt = palette.accentAlt
-    }
+    let colors = PaletteColors(palette)
     return image(token, highlighted: highlighted, poppedOut: poppedOut, size: size, style: style, filled: filled, colors: colors,
                  appearance: appearance, scale: scale)
   }

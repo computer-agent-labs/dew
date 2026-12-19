@@ -61,7 +61,7 @@ final class ComposerSendButton: NSView {
     setAccessibilityRole(.button)
     Pointer.button(self) { [weak self] in self.map { $0.enabled || $0.stops } ?? false }
     tipView = ToolTip(on: self, app: app, text: { [weak self] in self?.tip ?? "" }, side: .above)
-    observation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in self?.needsLayout = true })
     update(stops: false, enabled: false, tip: "Send")
   }
 

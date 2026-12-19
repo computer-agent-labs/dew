@@ -93,6 +93,7 @@ final class UnpackedExtensionsPage: NSView {
       _ = offer.items
       _ = self.system.unpackedRecord.entries
       _ = self.app.palette.accent
+      _ = self.app.palette.levels
     }, changed: { [weak self] motion in self?.refresh(motion) })
     refresh(nil)
   }

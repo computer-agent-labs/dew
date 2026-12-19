@@ -156,7 +156,7 @@ final class SettingsListPage: NSView {
       guard let self else { return }
       self.content = self.build(self)
     }, changed: { [weak self] _ in self?.show() })
-    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.takeAccent() })
+    accentObservation = StateObservation(value: { [weak app] in PaletteColors(app?.palette) }, changed: { [weak self] _ in self?.takeAccent() })
     show()
   }
 
@@ -168,7 +168,12 @@ final class SettingsListPage: NSView {
   /// The accent now, on each row drawn in it, where it is.
   private func takeAccent() {
     let accent = app.palette.accent
-    for row in rows { (row as? AccentedRow)?.accent = accent }
+    // A picked ✓ and the cards read the icon accent and the levels too: the rows and the page lay out again.
+    for row in rows {
+      (row as? AccentedRow)?.accent = accent
+      row.needsLayout = true
+    }
+    needsLayout = true
   }
 
   func reload() {
