@@ -22,6 +22,7 @@ enum E2ESettledCapture {
   static func image(_ window: NSWindow, name: String) -> (image: CGImage?, settled: Bool) {
     PixelScreen.grabbed(window, name)   // a 2x test's grab is at 2x
     if isMotionFrame(name) { return (E2ECapture.windowImage(window), true) }
+    recomposite(window)
     let carets = hideCarets(in: window)
     defer { restore(carets) }
     var last = E2ECapture.windowImage(window)
@@ -33,6 +34,26 @@ enum E2ESettledCapture {
       last = next
     }
     return (last, false)
+  }
+
+  /// A window in the background (a background run's, on its hidden desktop) isn't always composited again after its
+  /// last change: the window server can hand back an older frame of it for seconds (a modal's dim barely begun, its fade
+  /// long over in the app), and two equal grabs of that frame look settled. A change to the window's layers has it
+  /// composited as it is now: a clear sublayer added and taken away again.
+  static func recomposite(_ window: NSWindow) {
+    guard let root = window.contentView?.superview?.layer else { return }
+    let touch = CALayer()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    root.addSublayer(touch)
+    CATransaction.commit()
+    CATransaction.flush()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    touch.removeFromSuperlayer()
+    CATransaction.commit()
+    CATransaction.flush()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
   }
 
   /// Byte-equal pixels (size, row bytes and data).
