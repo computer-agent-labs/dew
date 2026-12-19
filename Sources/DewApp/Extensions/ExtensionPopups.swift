@@ -744,7 +744,7 @@ final class ExtensionPopupCard: SizedModal {
   private func readShown() -> Shown {
     let session = self.session
     return Shown(contentSize: session?.contentSize, handleID: session?.handle?.id, name: system.model.info(extensionID)?.name ?? "",
-                 accent: app.palette.accent)
+                 accent: app.palette.accentIcon)
   }
 
   private func sync() {
@@ -850,7 +850,7 @@ final class ExtensionSidePopup: NSView {
     let leaving = session.flatMap { $0.placement == .side ? nil : system.leavingSide }
     return Shown(extensionID: session?.extensionID, contentSize: leaving?.contentSize ?? session?.contentSize,
                  handleID: session?.handle?.id, live: leaving == nil,
-                 name: session.flatMap { system.model.info($0.extensionID)?.name } ?? "", accent: app.palette.accent)
+                 name: session.flatMap { system.model.info($0.extensionID)?.name } ?? "", accent: app.palette.accentIcon)
   }
 
   @available(*, unavailable)
@@ -1002,7 +1002,7 @@ final class ExtensionSidePanelTitle: NSView {
   }
 
   private func read(_ id: String) -> Shown {
-    Shown(name: system.model.info(id)?.name ?? "", accent: app?.palette.accent ?? .accentMain)
+    Shown(name: system.model.info(id)?.name ?? "", accent: app?.palette.accentIcon ?? .accentMain)
   }
 
   @available(*, unavailable)
@@ -1459,7 +1459,7 @@ final class ExtensionPopoverCard: NSView {
   private func takeLook() {
     look = readLook()
     name.stringValue = look.name
-    icon.fallbackColor = look.colors.accent
+    icon.fallbackColor = look.colors.accentIcon
     for button in [toSide, close] { button.style = .standard(hovered: look.colors.levels.background3Glass, pressed: look.colors.levels.background4Glass) }
     toSide.isHidden = !look.canDock
     needsLayout = true

@@ -272,7 +272,7 @@ final class SettingsSearchRow: NSView {
     emboss.update(rect: bounds, cornerRadius: 8, dark: dark, isOn: held,
                   rim: app.palette.levels.rim(dark: dark, on: accent.tint(.soft).rgba(for: appearance)))
     var x: CGFloat = 10
-    let iconColor = held ? accent : NSColor.textTertiary
+    let iconColor = held ? app.palette.accentIcon : NSColor.textTertiary
     if let drawn = IconGlyph.draw(entry.tab.icon, .init(color: iconColor, fontSize: 13, weight: .medium, size: 18, height: 18), cache: nil,
                                       offline: true, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)

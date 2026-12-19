@@ -12,6 +12,9 @@ struct PaletteColors: Equatable {
   var onAccent: NSColor = .staticBackground
   var accent: NSColor = .accentMain
   var accentAlt: NSColor = .accentSide
+  /// `Palette.accentIcon` / `accentAltIcon`: an icon the accent colors, Text primary on Magic and Personal (design rule C9).
+  var accentIcon: NSColor = .accentMain
+  var accentAltIcon: NSColor = .accentSide
   var incognito = false
   var glassFrame = false
   var frameGlassBoost: Double = 0
@@ -26,6 +29,8 @@ struct PaletteColors: Equatable {
     onAccent = HintInk.onAccentFill(palette)
     accent = palette.accent
     accentAlt = palette.accentAlt
+    accentIcon = palette.accentIcon
+    accentAltIcon = palette.accentAltIcon
     incognito = palette.incognito
     glassFrame = palette.glassFrame
     frameGlassBoost = palette.frameGlassBoost

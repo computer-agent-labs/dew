@@ -2,12 +2,13 @@ import AppKit
 import DewCore
 
 /// The Agents tile's ✋ (`AgentsNeedYouBadge`, in AppKit), seen from any workspace while an agent needs the person: the
-/// hand symbol (semibold) in the accent, ringed in `ring` (the bar's color) so it reads over the tile's corner at 1x.
+/// hand symbol (semibold) in the accent icon ink, ringed in `ring` (the bar's color) so it reads over the tile's corner at 1x.
 /// The ring is the glyph drawn 1.5 pt out in eight directions behind it.
 @MainActor
 enum AgentsNeedYouBadge {
   /// The badge's picture and its size (the glyph's, plus 1.5 pt each side for the ring).
   static func image(size: CGFloat = 11, accent: NSColor, ring: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
+    // color: its callers pass the icon accent (`accentIcon`)
     guard let glyph = SymbolImages.image("hand.raised.fill", pointSize: size, weight: .semibold, color: accent, appearance: appearance, scale: scale),
           let ringGlyph = SymbolImages.image("hand.raised.fill", pointSize: size, weight: .semibold, color: ring, appearance: appearance, scale: scale)
     else { return nil }

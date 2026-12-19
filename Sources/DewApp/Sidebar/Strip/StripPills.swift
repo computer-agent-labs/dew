@@ -174,6 +174,8 @@ final class StripPills: NSView {
     var holdsRow = false
     var accent: NSColor = .accentMain
     var sideAccent: NSColor = .accentMain
+    var accentIcon: NSColor = .accentMain
+    var sideAccentIcon: NSColor = .accentMain
     /// The open drawer's pill (it lays the drawer's anchor out).
     var openDrawer: UUID?
   }
@@ -332,6 +334,8 @@ final class StripPills: NSView {
     }
     s.accent = app.palette.accent
     s.sideAccent = app.palette.accentAlt
+    s.accentIcon = app.palette.accentIcon
+    s.sideAccentIcon = app.palette.accentAltIcon
     s.openDrawer = app.sidebar.stripDropDown
     // Kept while the page drag carries it over the page: its place held by the slot (`StripDrag.showsDropAreas`).
     if drag.showsDropAreas, let lifted = drag.lifted {
@@ -746,14 +750,14 @@ final class StripPills: NSView {
     sideCell.isHidden = sideCellFrame == nil
     if let sideCellFrame {
       if sideArriving { sideCell.frame = sideCellFrame } else { LayerMotion.set(sideCell, frame: sideCellFrame, animation: layoutMotion) }
-      sideCell.show(lit: shown.sideCellLit, accent: shown.sideAccent, cornerRadius: Metrics.tabRowCornerRadius)
+      sideCell.show(lit: shown.sideCellLit, accent: shown.sideAccent, iconColor: shown.sideAccentIcon, cornerRadius: Metrics.tabRowCornerRadius)
     }
     laidSideCell = sideCellFrame
     let mainArriving = mainCellFrame != nil && mainCell.isHidden
     mainCell.isHidden = mainCellFrame == nil
     if let mainCellFrame {
       if mainArriving { mainCell.frame = mainCellFrame } else { LayerMotion.set(mainCell, frame: mainCellFrame, animation: layoutMotion) }
-      mainCell.show(lit: shown.mainCellLit, accent: shown.accent, cornerRadius: Metrics.tabRowCornerRadius)
+      mainCell.show(lit: shown.mainCellLit, accent: shown.accent, iconColor: shown.accentIcon, cornerRadius: Metrics.tabRowCornerRadius)
     }
     laidMainCell = mainCellFrame
     pinnedRule.isHidden = pinnedRuleAt == nil
@@ -761,7 +765,7 @@ final class StripPills: NSView {
     pinCell.isHidden = pinCellFrame == nil
     if let pinCellFrame {
       if cellArriving { pinCell.frame = pinCellFrame } else { LayerMotion.set(pinCell, frame: pinCellFrame, animation: layoutMotion) }
-      pinCell.show(lit: shown.pinCellLit, accent: shown.accent, cornerRadius: Metrics.tabRowCornerRadius)
+      pinCell.show(lit: shown.pinCellLit, accent: shown.accent, iconColor: shown.accentIcon, cornerRadius: Metrics.tabRowCornerRadius)
     }
     laidPinCell = pinCellFrame
     // The Pinned section's outline mid-drag, while the drag's place is elsewhere: round its pills, 3 pt out, kept inside
@@ -790,6 +794,7 @@ final class StripPills: NSView {
       let arriving = frame != nil && flag.isHidden
       flag.isHidden = frame == nil
       flag.color = color
+      flag.iconColor = flag.section == .side ? shown.sideAccentIcon : shown.accentIcon
       if let frame {
         if arriving { flag.frame = frame } else { LayerMotion.set(flag, frame: frame, animation: layoutMotion) }
       }
@@ -908,7 +913,7 @@ final class StripPills: NSView {
     stuckPin.frame = pin
     if showsPin {
       stuckPin.layer?.backgroundColor = app.palette.titleBar.cgColor(in: effectiveAppearance)
-      stuckPin.show(lit: shown.stuckPinLit, accent: shown.accent, cornerRadius: Metrics.tabRowCornerRadius)
+      stuckPin.show(lit: shown.stuckPinLit, accent: shown.accent, iconColor: shown.accentIcon, cornerRadius: Metrics.tabRowCornerRadius)
     }
     drag.reportSectionFrames(main: full.flatMap { visible.intersects($0) && !isStuck ? space.convert($0, from: content) : nil },
                              stuckSection: isStuck ? space.convert(showsPin ? flag.union(pin) : flag, from: self) : nil,
@@ -1030,6 +1035,7 @@ final class StripPills: NSView {
     private static let gap: CGFloat = 5
     private static let symbolBox: CGFloat = 15
     var color: NSColor = .accentMain { didSet { if color != oldValue { needsLayout = true } } }
+    var iconColor: NSColor = .accentMain { didSet { if iconColor != oldValue { needsLayout = true } } }
 
     init(section: TabListSection) {
       self.section = section
@@ -1070,7 +1076,7 @@ final class StripPills: NSView {
       let scale = window?.backingScaleFactor ?? 2
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      if let rendered = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: effectiveAppearance,
+      if let rendered = SymbolImages.image(symbol, pointSize: 12, weight: .semibold, color: iconColor, appearance: effectiveAppearance,
                                            scale: scale) {
         let box = CGRect(x: label.frame.maxX + Self.gap, y: 0, width: Self.symbolBox, height: bounds.height)
         glyph.frame = CGRect(origin: rendered.origin(centeredIn: box, scale: scale), size: rendered.size)
@@ -1138,7 +1144,7 @@ extension SidebarStripItem {
 
 /// A drop area of the strip while a page is dragged (design rule G8): the favorites' tile at the well's end (a star), the Pinned
 /// section's at the pills' start (the pin and "Pin"), as the column's (`Favorites.DropArea`, `PinDropArea`): the dashed
-/// outline in the accent at 50 %, lit (the accent, its 12 % fill) while the page is over it; the glyph and word in the
+/// outline in the accent at 50 %, lit (the accent, its 12 % fill) while the page is over it; the glyph in accent icon ink and word in the
 /// accent. Drawn only: the drop is the strip's drag (`StripDrag.favoritesTarget`, `pinTarget`).
 @MainActor
 final class StripDropTile: NSView {
@@ -1148,6 +1154,7 @@ final class StripDropTile: NSView {
   private let label: Label?
   private var lit = false
   private var accent: NSColor = .accentMain
+  private var iconColor: NSColor = .accentMain
   private var radius: CGFloat = 9
 
   init(symbol: String, title: String?, identifier: String) {
@@ -1180,10 +1187,11 @@ final class StripDropTile: NSView {
     return 10 + 12 + 5 + ceil(label.intrinsicContentSize.width) + 10
   }
 
-  func show(lit: Bool, accent: NSColor, cornerRadius: CGFloat) {
-    guard lit != self.lit || accent != self.accent || cornerRadius != radius else { return }
+  func show(lit: Bool, accent: NSColor, iconColor: NSColor, cornerRadius: CGFloat) {
+    guard lit != self.lit || accent != self.accent || iconColor != self.iconColor || cornerRadius != radius else { return }
     self.lit = lit
     self.accent = accent
+    self.iconColor = iconColor
     radius = cornerRadius
     needsLayout = true
   }
@@ -1197,7 +1205,7 @@ final class StripDropTile: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let ink = accent
+    let ink = iconColor
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     outline.update(bounds, in: bounds, color: accent, lit: lit, cornerRadius: radius, appearance: appearance)

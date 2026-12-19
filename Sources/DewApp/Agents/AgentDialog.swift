@@ -329,7 +329,7 @@ final class AgentDialogCard: SizedModal {
   private var specs: [PromptCard.Button] = []
   private var icon: AgentAskIcon = .symbol("apple.terminal.fill")
   private var iconColor: NSColor?
-  private var accent: NSColor
+  private var accentIcon: NSColor
   private var monitor: Any?
   private var background: NSColor
   private var paletteObservation: StateObservation?
@@ -337,7 +337,7 @@ final class AgentDialogCard: SizedModal {
   init(app: AppState, identifier: String, inline: Bool = false) {
     self.app = app
     self.inline = inline
-    accent = app.palette.accent
+    accentIcon = app.palette.accentIcon
     background = app.palette.background
     super.init(frame: .zero)
     wantsLayer = true
@@ -384,9 +384,9 @@ final class AgentDialogCard: SizedModal {
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier(identifier)
-    paletteObservation = StateObservation(value: { [weak app] in app.map { [$0.palette.accent, $0.palette.background] } ?? [] }, changed: { [weak self] _ in
+    paletteObservation = StateObservation(value: { [weak app] in app.map { [$0.palette.accentIcon, $0.palette.background] } ?? [] }, changed: { [weak self] _ in
       guard let self else { return }
-      self.accent = self.app.palette.accent
+      self.accentIcon = self.app.palette.accentIcon
       self.background = self.app.palette.background
       self.needsLayout = true
     })
@@ -626,7 +626,7 @@ final class AgentDialogCard: SizedModal {
       iconLayer.frame = tile
     case .symbol(let name):
       iconTile.backgroundColor = (inline ? app.palette.levels.background3Glass : app.palette.levels.background3).cgColor(in: appearance)
-      if let glyph = SymbolImages.image(name, pointSize: DewType.icon(15), weight: .medium, color: iconColor ?? accent, appearance: appearance, scale: scale) {
+      if let glyph = SymbolImages.image(name, pointSize: DewType.icon(15), weight: .medium, color: iconColor ?? accentIcon, appearance: appearance, scale: scale) {
         iconLayer.contents = glyph.image
         iconLayer.contentsScale = scale
         iconLayer.frame = Pixel.centered(glyph.size, on: CGPoint(x: tile.midX, y: tile.midY), scale: scale)

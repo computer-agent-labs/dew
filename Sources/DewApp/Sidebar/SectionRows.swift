@@ -168,6 +168,7 @@ final class SectionLabel: NSView {
     layer?.backgroundColor = colors.frameFill.cgColor(in: appearance)
     let focused = isFocused
     let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : .textTertiary
+    let iconColor: NSColor = focused ? (section == .side ? colors.accentAltIcon : colors.accentIcon) : .textTertiary
     if label.stringValue != title { label.stringValue = title }
     // The title tints on the interactive spring as its area takes or loses the focus: a copy of the title in its old
     // tint fades out over it as it fades in, a blend of the two colors. A live copy, not a still: the title draws with
@@ -196,7 +197,7 @@ final class SectionLabel: NSView {
     let motion = window == nil || !AnimationPolicy.app.enabled ? nil : changeMotion
     changeMotion = nil
     if focused || glyph.contents == nil,
-       let image = SymbolImages.image(symbol, pointSize: RowSize.symbol(12), weight: .semibold, color: color, appearance: appearance,
+       let image = SymbolImages.image(symbol, pointSize: RowSize.symbol(12), weight: .semibold, color: iconColor, appearance: appearance,
                                       scale: scale) {
       // Drawn again only when the image is another (SymbolImages caches by symbol, resolved color and scale): a layout in
       // between leaves a cross-fade running; a new scale or appearance draws it again.
@@ -393,6 +394,8 @@ final class CreatePageRow: NSView, HoversUnderModal {
     var freshPage = false
     var accent = NSColor.clear
     var accentAlt = NSColor.clear
+    var accentIcon = NSColor.clear
+    var accentAltIcon = NSColor.clear
   }
   private var shown = Shown()
   private var isHiddenForFreshPage: Bool { shown.classicSidebar && shown.freshPage }
@@ -411,7 +414,8 @@ final class CreatePageRow: NSView, HoversUnderModal {
                     hasSidePages: shownWorkspace?.secondaryTabs.isEmpty == false,
                     lit: section.map { drag?.hoveredTarget == .createPage($0) && drag?.draggedPosition == nil } ?? false,
                     dragging: app.sidebar.isDragging, freshPage: hasFreshNewPage,
-                    accent: app.palette.accent, accentAlt: app.palette.accentAlt)
+                    accent: app.palette.accent, accentAlt: app.palette.accentAlt,
+                    accentIcon: app.palette.accentIcon, accentAltIcon: app.palette.accentAltIcon)
     guard now != shown else { return }
     shown = now
     tagForTips()
@@ -435,7 +439,7 @@ final class CreatePageRow: NSView, HoversUnderModal {
     // drag start and back up & in on drag end with zero frame-0 jump.
     let pill = CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill)
     let on = !hidesForDrag && (hovering || shown.lit)
-    let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .textSecondary
+    let iconColor: NSColor = on ? (inSide ? shown.accentAltIcon : shown.accentIcon) : .textSecondary
     let title = self.title
     let scale = window?.backingScaleFactor ?? 2
     if let image = SymbolImages.image("plus", pointSize: RowSize.symbol(15), weight: .medium, color: iconColor, appearance: appearance,

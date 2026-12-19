@@ -1133,8 +1133,8 @@ final class Toasts: NSView {
       let iconColor: NSColor = switch toast.iconColorRole {
       case .success: .success
       case .failure: .alert
-      case .accent: palette.accent
-      case .accentAlt: palette.accentAlt
+      case .accent: palette.accentIcon
+      case .accentAlt: palette.accentAltIcon
       }
       if let symbol = SymbolImages.image(toast.icon, pointSize: 16, weight: .semibold, color: iconColor, appearance: appearance, scale: scale) {
         // Dew Agent's full-color mark, as it is (never cut out of the ink: it came out an orange square).

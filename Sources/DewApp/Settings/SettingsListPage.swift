@@ -529,7 +529,7 @@ final class SelectableRow: NSView, ListRow, AccentedRow, HoveredListRow {
     }
     var end = bounds.width - 14
     check.isHidden = !selected
-    if selected, let c = SymbolImages.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
+    if selected, let c = SymbolImages.image("checkmark", pointSize: 13, color: app.palette.accentIcon, appearance: appearance, scale: scale) {
       c.apply(to: check)
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
       end = check.frame.minX
@@ -1046,7 +1046,7 @@ final class TweakRow: NSView, ListRow, AccentedRow, HoveredListRow, NSPopoverDel
     }
     nameRect = CGRect(x: 14, y: 7, width: max(0, end - 14), height: max(0, bounds.height - 14))
     check.isHidden = !selected
-    if selected, let c = SymbolImages.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
+    if selected, let c = SymbolImages.image("checkmark", pointSize: 13, color: app.palette.accentIcon, appearance: appearance, scale: scale) {
       c.apply(to: check)
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
       end = check.frame.minX

@@ -288,7 +288,7 @@ final class Shelves: NSView {
 
   /// The books symbol as drawn in the header (title bold, the accent).
   private func booksSymbol(appearance: NSAppearance, scale: CGFloat) -> SymbolImages.Rendered? {
-    SymbolImages.image("books.vertical.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale)
+    SymbolImages.image("books.vertical.fill", pointSize: 22, weight: .bold, color: colors.accentIcon, appearance: appearance, scale: scale)
   }
 
   /// The header row's height: the taller of the symbol and "Shelves" (`HStack(alignment: .center)`).
@@ -1795,7 +1795,7 @@ final class NewShelfCard: NSView, NSTextFieldDelegate {
     // `strokeBorder`: the line inside the shape, its corners 0.5 pt tighter.
     dashes.path = Shapes.continuous(cardFrame.insetBy(dx: 0.5, dy: 0.5), radius: 14.5)
     dashes.strokeColor = NSColor.line.cgColor(in: appearance)
-    let symbol = SymbolImages.image("plus", pointSize: 26, weight: .medium, color: colors.accent,
+    let symbol = SymbolImages.image("plus", pointSize: 26, weight: .medium, color: colors.accentIcon,
                                    appearance: appearance, scale: scale)
     let plusHeight = symbol?.size.height ?? 0
     let textHeight: CGFloat

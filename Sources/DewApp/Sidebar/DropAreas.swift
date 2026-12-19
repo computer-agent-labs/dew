@@ -199,6 +199,7 @@ final class EmptyDropArea: NSView {
   private struct Shown: Equatable {
     var targeted = false
     var color = NSColor.clear
+    var iconColor = NSColor.clear
     /// Empty Quick's own line (`ShortcutSentences.quickEmpty`), not during a drag (`EmptyAreaCell`). In Quick's list
     /// Main's area with no page dragged is there only while Quick is empty (`SidebarRowsBuilder`): that's for the rows to
     /// say, not read here. Q's New Page made Quick non-empty a turn before the list took the area's row away, so the
@@ -212,6 +213,7 @@ final class EmptyDropArea: NSView {
       let drag = view.preview ? nil : view.app.sidebar.tabDrag
       targeted = drag?.hoveredTarget == .emptyArea(view.section)
       color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
+      iconColor = view.section == .side ? view.app.palette.accentAltIcon : view.app.palette.accentIcon
       let ws = view.workspace ?? view.app.currentWorkspace
       quick = drag == nil && view.section == .main && ws?.isQuick == true
       quickKeys = view.app.glyphs(.goToQuick)
@@ -278,7 +280,7 @@ final class EmptyDropArea: NSView {
       && area.height + 2 * inset >= TabListRowMetrics.emptyDropAreaHeight(for: section, width: area.width, icon: true) - 1
     var iconHeight: CGFloat = 0
     glyph.isHidden = !showsIcon
-    if showsIcon, let image = SymbolImages.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 22, color: ink,
+    if showsIcon, let image = SymbolImages.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 22, color: shown.iconColor.highlighted(.mild),
                                                 appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)

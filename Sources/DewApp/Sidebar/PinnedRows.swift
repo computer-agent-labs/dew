@@ -108,6 +108,7 @@ final class PinDropHint: NSView {
   private let label = Label(labelWithString: "Drop above to pin")
   private var targeted = false
   private var accent: NSColor = .accentMain
+  private var accentIcon: NSColor = .accentMain
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -136,10 +137,11 @@ final class PinDropHint: NSView {
     line.reset()
   }
 
-  func show(targeted: Bool, accent: NSColor) {
+  func show(targeted: Bool, accent: NSColor, accentIcon: NSColor) {
     if targeted != self.targeted, !isHidden { pinFade([label.layer, glyph]) }
     self.targeted = targeted
     self.accent = accent
+    self.accentIcon = accentIcon
     needsLayout = true
   }
 
@@ -147,6 +149,7 @@ final class PinDropHint: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let ink = targeted ? accent : NSColor.textTertiary
+    let iconInk = targeted ? accentIcon : NSColor.textTertiary
     let end = bounds.width - (Metrics.tabContentInset - 3)
     let size = label.intrinsicContentSize
     // A label's natural width carries 2 pt either side of its text.
@@ -154,7 +157,7 @@ final class PinDropHint: NSView {
     label.textColor = ink
     label.frame = CGRect(x: end - textWidth - 2, y: ((bounds.height - size.height) / 2).rounded(), width: ceil(size.width), height: size.height)
     var groupStart = end - textWidth
-    if let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: ink, appearance: appearance,
+    if let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: iconInk, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -313,6 +316,7 @@ final class PinDropArea: NSView {
     var lit = false
     var compactTab = false
     var color = NSColor.clear
+    var iconColor = NSColor.clear
     init() {}
     @MainActor init(_ app: AppState, workspace: Workspace?, preview: Bool) {
       let drag = app.sidebar.tabDrag
@@ -320,6 +324,7 @@ final class PinDropArea: NSView {
       let ws = workspace ?? app.currentWorkspace
       compactTab = !preview && drag != nil && ws.map { PinnedSection.isShown(in: $0) } == true
       color = app.palette.accent
+      iconColor = app.palette.accentIcon
     }
   }
   private var shown = Shown()
@@ -353,7 +358,7 @@ final class PinDropArea: NSView {
       if pillLabel.stringValue != "Pin" { pillLabel.stringValue = "Pin" }
       pillLabel.textColor = ink
       let pillTextSize = pillLabel.intrinsicContentSize
-      let pillImg = SymbolImages.image("dew.pin.fill", pointSize: 10.5, weight: .semibold, color: ink, appearance: appearance,
+      let pillImg = SymbolImages.image("dew.pin.fill", pointSize: 10.5, weight: .semibold, color: shown.iconColor.highlighted(.mild), appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2)
       let pillGlyphW = pillImg.map { $0.size.width + 5 } ?? 0
       let pillTextW = ceil(pillTextSize.width) - 4
@@ -395,7 +400,7 @@ final class PinDropArea: NSView {
     label.textColor = ink
     let size = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
-    let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
+    let image = SymbolImages.image("dew.pin.fill", pointSize: 11, weight: .semibold, color: shown.iconColor.highlighted(.mild), appearance: appearance,
                                   scale: window?.backingScaleFactor ?? 2)
     if let image { glyphWidth = image.size.width + 6 }
     // The text's own width (a label's natural width carries 2 pt either side), as wide as the area lets it be.

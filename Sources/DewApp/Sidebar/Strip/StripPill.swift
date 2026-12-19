@@ -91,6 +91,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     /// The pair's side page is in front (the split screen shows it and has the keys): its tile is the lit one.
     var sideLit = false
     var accentAlt: NSColor = .accentSide
+    var accentIcon: NSColor = .accentMain
     var shownPage: ObjectIdentifier?
     var iconPage: BrowserTab?
     var isFolder = false
@@ -127,7 +128,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
         && a.count == b.count && a.chevron == b.chevron && a.dropIn == b.dropIn && a.side === b.side && a.sideTitle == b.sideTitle
         && a.foldTarget == b.foldTarget && a.renaming == b.renaming && a.pickerShown == b.pickerShown
         && a.selectedTint == b.selectedTint && a.hoverTint == b.hoverTint && a.accent == b.accent
-        && a.sideLit == b.sideLit && a.accentAlt == b.accentAlt && a.struck == b.struck && a.landings == b.landings
+        && a.sideLit == b.sideLit && a.accentAlt == b.accentAlt && a.accentIcon == b.accentIcon && a.struck == b.struck && a.landings == b.landings
         && a.slotIn == b.slotIn
     }
   }
@@ -324,6 +325,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     l.hoverTint = StripColors.hover(app)
     l.accent = app.palette.accent
     l.accentAlt = app.palette.accentAlt
+    l.accentIcon = app.palette.accentIcon
     return l
   }
 
@@ -572,7 +574,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     symbol.isHidden = !folderSymbol || emojiIcon
     if folderSymbol && !emojiIcon {
       let name = l.folderIcon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) == nil ? nil : $0 } ?? PageFolder.defaultSymbol
-      Self.showSymbol(name, size: 13, weight: .medium, color: l.accent, in: iconRect, layer: symbol, appearance: appearance, scale: scale)
+      Self.showSymbol(name, size: 13, weight: .medium, color: l.accentIcon, in: iconRect, layer: symbol, appearance: appearance, scale: scale)
     }
     // The trailing part: the ▾ count, or (hovered, no count, not a pair) the close.
     var trailing = bounds.width - padding

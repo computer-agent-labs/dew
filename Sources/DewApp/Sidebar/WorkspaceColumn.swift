@@ -594,6 +594,7 @@ final class WorkspaceColumn: NSView {
       var dropTile = NSColor.clear
       var frameHighlight = NSColor.clear
       var accent = NSColor.clear
+      var accentIcon = NSColor.clear
       var background = NSColor.clear
 
       init() {}
@@ -610,7 +611,7 @@ final class WorkspaceColumn: NSView {
         // Agents waiting on the person is lit, not grayed.
         grayedOut = workspace.isGrayedOut && !workspace.agentsNeedYou
         glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
-        glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: workspace, accent: app.palette.accent) : .clear
+        glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: workspace, accent: app.palette.accentIcon) : .clear
         let icon: WorkspaceIcon = workspace.workspaceIcon
         workspaceIcon = icon
         loaded = WorkspaceIconImage.loadedImage(icon)
@@ -632,7 +633,10 @@ final class WorkspaceColumn: NSView {
           }
         }
         if needsHighlight { frameHighlight = palette.frameHighlight }
-        if needsAccent { accent = palette.accent }
+        if needsAccent {
+          accent = palette.accent
+          accentIcon = palette.accentIcon
+        }
         if needsBackground { background = palette.background }
       }
     }
@@ -756,7 +760,7 @@ final class WorkspaceColumn: NSView {
       // (`.padding([.top, .trailing], -4)`).
       hand.isHidden = true
       if shown.agentsNeedYou, !isPlaceholder,
-         let badge = AgentsNeedYouBadge.image(accent: shown.accent, ring: shown.background, appearance: appearance,
+         let badge = AgentsNeedYouBadge.image(accent: shown.accentIcon, ring: shown.background, appearance: appearance,
                                                   scale: window?.backingScaleFactor ?? 2) {
         hand.isHidden = false
         hand.contents = badge.image

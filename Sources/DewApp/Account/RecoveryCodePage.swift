@@ -86,7 +86,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     var canCheck = false
     var canUse = false
     var entryError: String?
-    var accent: NSColor = .accentMain
+    var accentIcon: NSColor = .accentMain
     /// The join section (2b): its line, the digits (or their place), waiting, and Ask / Ask again.
     var joinLine = ""
     var joinDigits: String?
@@ -98,7 +98,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   private func reads() -> Reads {
     Reads(section: model.section, code: model.code?.display, hadCode: model.hadCode, checkFailed: model.checkFailed,
           canCheck: model.canCheck, canUse: model.canUse, entryError: model.entryError,
-          accent: app.palette.accent, joinLine: model.joinLine, joinDigits: model.joinDigits, showsJoinDigits: model.showsJoinDigits,
+          accentIcon: app.palette.accentIcon, joinLine: model.joinLine, joinDigits: model.joinDigits, showsJoinDigits: model.showsJoinDigits,
           joinWaiting: model.joinWaiting, askTitle: KeyAskText.canAskAgain(model.ask) ? KeyAskText.askTitle(model.ask) : nil)
   }
 
@@ -197,7 +197,7 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     // While this Mac waits for the key, the page leads with letting it in (the lock and its title); the recovery code's
     // header and words are for a Mac that has the key.
     let waits = r.section == .entry
-    let icon = SymbolGlyph(name: waits ? "lock.fill" : "key.fill", pointSize: 30, color: r.accent)
+    let icon = SymbolGlyph(name: waits ? "lock.fill" : "key.fill", pointSize: 30, color: r.accentIcon)
     add(icon, gap: 0, width: 36, height: { _ in 36 })
     let heading = text(waits ? KeyAskText.title : RecoveryCodePageModel.title, size: 20, weight: .semibold)
     add(heading, gap: 12)

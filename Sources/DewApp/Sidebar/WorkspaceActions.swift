@@ -392,7 +392,7 @@ final class WorkspaceActions: NSView {
       if dropHint.isHidden { dropHint.reset() }
       dropHint.isHidden = false
       dropHint.frame = bounds
-      dropHint.show(targeted: shown.dropHintTargeted, accent: shown.accent)
+      dropHint.show(targeted: shown.dropHintTargeted, accent: shown.accent, accentIcon: app.palette.accentIcon)
       for view in [broom, clear, pinMark] as [NSView] + Array(ownChips.values) { view.isHidden = true }
       // The hint takes the wave's and the broom's place: they're made again after the drag (the wave draws in again if
       // Tidy still works; a plain line if it finished meanwhile, with no ring-down).
@@ -457,6 +457,7 @@ final class WorkspaceActions: NSView {
     if shown.idlePinHint, !tooNarrow {
       let appearance = effectiveAppearance
       let ink = shown.accent.highlighted(.mild)
+      let iconInk = app.palette.accentIcon.highlighted(.mild)
       let pill = CGRect(x: lineStart, y: 1, width: max(0, lineEnd - lineStart), height: max(0, height - 2))
       idlePinOutline.layer.isHidden = false
       idlePinOutline.update(pill, in: bounds, color: shown.accent, lit: false, cornerRadius: 6, appearance: appearance)
@@ -465,7 +466,7 @@ final class WorkspaceActions: NSView {
       idlePinLabel.textColor = ink
       let ts = idlePinLabel.intrinsicContentSize
       var gw: CGFloat = 0
-      let img = SymbolImages.image("dew.pin.fill", pointSize: 10.5, weight: .semibold, color: ink, appearance: appearance,
+      let img = SymbolImages.image("dew.pin.fill", pointSize: 10.5, weight: .semibold, color: iconInk, appearance: appearance,
                                    scale: window?.backingScaleFactor ?? 2)
       if let img { gw = img.size.width + 4 }
       let tw = min(ceil(ts.width) - 4, max(0, pill.width - gw - 12))

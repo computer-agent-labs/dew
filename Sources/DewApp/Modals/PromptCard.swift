@@ -384,16 +384,16 @@ final class PromptCard: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
-       var image = SymbolImages.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+       var image = SymbolImages.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accentIcon, appearance: appearance, scale: scale) {
       // Before a title, a wide symbol (a key, two people) is drawn smaller to fit the icon's 30 pt (design rule K8), so
       // its left edge keeps the card's 20 pt and the title the 10 pt after it.
       if inlineIcon, image.size.width > 30,
          let fitted = SymbolImages.image(name, pointSize: (30 * 30 / image.size.width * 2).rounded(.down) / 2, weight: .semibold,
-                                         color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+                                         color: iconColor ?? colors.accentIcon, appearance: appearance, scale: scale) {
         image = fitted
       }
       drawnIcon = (CGRect(origin: .zero, size: image.size), true, image, nil)
-    } else if let drawn = IconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
+    } else if let drawn = IconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accentIcon, fontSize: 30, weight: .semibold, size: 30, height: 30,
                                                              palette: app.palette),
                                              cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
       drawnIcon = (drawn.frame, false, nil, drawn)

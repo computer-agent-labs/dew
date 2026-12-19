@@ -193,6 +193,12 @@ public final class Palette {
   public private(set) var accent: NSColor = .accentMain
   /// Secondary accent (fig, or the accent re-hued to 273.2).
   public private(set) var accentAlt: NSColor = .accentSide
+  /// An icon the accent colors (a picked row's ✓, New chat's +, a dialog's or a step's icon): the accent on Light, Dark,
+  /// System and Incognito; Text primary on Magic and Personal, whose accent is the theme's own color and would sit on its
+  /// own tint (design rule C9). A fill keeps the accent, its glyph `onAccent`.
+  public private(set) var accentIcon: NSColor = .accentMain
+  /// `accentIcon` for the secondary accent (a Side page's).
+  public private(set) var accentAltIcon: NSColor = .accentSide
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: NSColor = .accentComplement
   /// No accent of the theme's own (Magic with nothing lending one, Personal's gray): the selection is plain glass
@@ -421,6 +427,8 @@ public final class Palette {
       write(\.titleBar, InkGlass.band)
       write(\.accent, .accentMain)
       write(\.accentAlt, .accentSide)
+      write(\.accentIcon, .accentMain)
+      write(\.accentAltIcon, .accentSide)
       write(\.accentComplement, .accentComplement)
       write(\.accentHereModifier, Swatch.raspberry)
       write(\.preferredColorScheme, .dark)
@@ -443,6 +451,8 @@ public final class Palette {
       write(\.titleBar, .background2)
       write(\.accent, .accentMain)
       write(\.accentAlt, .accentSide)
+      write(\.accentIcon, .accentMain)
+      write(\.accentAltIcon, .accentSide)
       write(\.accentComplement, .accentComplement)
       write(\.accentHereModifier, Swatch.raspberry)
       let scheme: ColorScheme? = setting == .light ? .light : setting == .dark ? .dark : nil
@@ -481,6 +491,9 @@ public final class Palette {
       nextAccentAlt = .accentSide
     }
     write(\.accentAlt, nextAccentAlt)
+    // Icons take the words' level here (design rule C9).
+    write(\.accentIcon, .textPrimary)
+    write(\.accentAltIcon, .textPrimary)
 
     // background: page color; the static background is hue-matched to the accent
     let nextBackground: NSColor
@@ -564,6 +577,9 @@ public final class Palette {
     }
     write(\.accent, nextAccent)
     write(\.accentAlt, nextAccentAlt)
+    // Icons take the words' level here (design rule C9).
+    write(\.accentIcon, .textPrimary)
+    write(\.accentAltIcon, .textPrimary)
     write(\.accentComplement, nextAccent)
     write(\.accentHereModifier, theme.hasOwnAccent ? nextAccent : Swatch.raspberry)
     let nextScheme = fixedDark.map { $0 ? ColorScheme.dark : .light }

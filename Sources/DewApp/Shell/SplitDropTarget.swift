@@ -261,6 +261,7 @@ enum FadingDropTargetView {
 /// arrow, clipped to the card's corners. Never takes clicks or hover.
 @MainActor
 final class PassiveHostingView: NSView {
+  private let app: AppState
   private let glass: PanelGlass
   private let tint = StillLayer()
   private let arrow = StillLayer()
@@ -284,6 +285,7 @@ final class PassiveHostingView: NSView {
   }
 
   init(app: AppState) {
+    self.app = app
     glass = PanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -321,7 +323,7 @@ final class PassiveHostingView: NSView {
     let ease = shownTarget == nil || shownTarget == hovered ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1))
     shownTarget = hovered
     LayerMotion.replace(tint, "backgroundColor", to: (hovered ? shown.accentAlt.tint(.medium) : shown.accentAlt.tint(.faint)).cgColor(in: appearance), animation: ease)
-    let ink: NSColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.textTertiary
+    let ink: NSColor = hovered ? (toSide ? app.palette.accentAltIcon : app.palette.accentIcon) : NSColor.textTertiary
     let symbol = pairs ? "link" : toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left"
     if let image = SymbolImages.image(symbol, pointSize: 30, weight: .medium, color: ink,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {

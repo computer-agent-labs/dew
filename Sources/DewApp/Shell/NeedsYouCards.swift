@@ -166,11 +166,16 @@ enum NeedsYouCornerLook {
     colors.accent.readable(on: colors.background, minimum: increasedContrast ? 7 : accentInkContrast)
   }
 
+  /// The accent icon ink used by the card's symbol discs.
+  static func iconInk(_ colors: PaletteColors) -> NSColor {
+    colors.accentIcon.readable(on: colors.background, minimum: increasedContrast ? 7 : accentInkContrast)
+  }
+
   /// Every corner card's ink: the tip's on glass, its ✋ in the card's deeper accent.
   static func ink(_ colors: PaletteColors) -> HintInk {
     let ic = increasedContrast
     return HintInk(title: .textPrimary, body: ic ? NSColor.textPrimary : .textSecondary, mainFill: colors.accent,
-                   mainLabel: colors.onAccent, quietLabel: ic ? NSColor.textPrimary : .textSecondary, discInk: accentInk(colors))
+                   mainLabel: colors.onAccent, quietLabel: ic ? NSColor.textPrimary : .textSecondary, discInk: iconInk(colors))
   }
 }
 

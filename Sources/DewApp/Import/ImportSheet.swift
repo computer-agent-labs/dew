@@ -1631,7 +1631,7 @@ final class ImportFoldersRow: SetupButton {
     well.frame = bounds
     label.textColor = .textPrimary
     review.textColor = app.palette.accent
-    chevron.color = app.palette.accent
+    chevron.color = app.palette.accentIcon
     let h = bounds.height
     let ss = symbol.intrinsicContentSize
     symbol.frame = CGRect(x: 12, y: (h - ss.height) / 2, width: 20, height: ss.height)
@@ -1855,7 +1855,7 @@ final class ImportFolderGuideView: NSView {
 
   private func makeArrow() {
     arrow?.removeFromSuperview()
-    let arrow = NudgingArrow(accent: palette?.accent ?? .accentMain, reduceMotion: PermissionGuideContent.reduceMotion, pointsDown: pointsDown)
+    let arrow = NudgingArrow(accent: palette?.accentIcon ?? .accentMain, reduceMotion: PermissionGuideContent.reduceMotion, pointsDown: pointsDown)
     addSubview(arrow)
     self.arrow = arrow
     needsLayout = true

@@ -26,7 +26,7 @@ enum CarveBlurContext {
 }
 
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
-/// a page's hover tint while hovered (embossed); the folder's icon (open or closed outline in the accent, or its emoji or
+/// a page's hover tint while hovered (embossed); the folder's icon (open or closed outline in the accent icon ink, or its emoji or
 /// symbol) in the pages' icon column, turning into the caret (▸ squashed to half width, turned down while open, primary
 /// 60 % bold at 85 %) while hovered, as a page's favicon does (`PivotY`); then its name, 13 pt semibold at 85 %, and
 /// closed, "· N pages". A click opens or closes it.
@@ -330,6 +330,7 @@ final class FolderRow: NSView {
     var rawName = ""
     var icon: String?
     var accent = NSColor.clear
+    var accentIcon = NSColor.clear
     var frameHighlight = NSColor.clear
     var neutral = false
     /// Pages landed in it (`FolderDropIn.landings`), and the count it shows (`shownCount`: the one from before a page
@@ -355,6 +356,7 @@ final class FolderRow: NSView {
       rawName = folder.name
       icon = folder.icon
       accent = app.palette.accent
+      accentIcon = app.palette.accentIcon
       frameHighlight = app.palette.frameHighlight
       neutral = app.palette.neutralSelection != nil
       landings = FolderDropIn.landings(of: folder.id, app)
@@ -447,7 +449,7 @@ final class FolderRow: NSView {
     flipFace(toCaret: hoverSettled && !dragged && !shown.renaming && !shown.holdTarget && !shown.droppingIn && !bouncing)
     caret.isHidden = !(caretFace ?? false) && leavingFace !== caret
     icon.isHidden = (caretFace ?? false) && leavingFace !== icon
-    icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accent, open: !shown.collapsed)
+    icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accentIcon, open: !shown.collapsed)
     // A page in: the icon's bounce, the row's glow behind its fill.
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: Shapes.continuous(pill, radius: Metrics.tabRowCornerRadius),
                   in: bounds, color: shown.accent, appearance: appearance)

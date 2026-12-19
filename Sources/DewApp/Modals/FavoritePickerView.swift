@@ -141,7 +141,7 @@ final class FavoritePickerView: NSView {
 
   /// The title's grid glyph in the accent (placed by `layout()`).
   private func drawTitle() {
-    if let image = SymbolImages.image("square.grid.3x2.fill", pointSize: 22, weight: .bold, color: accent, appearance: effectiveAppearance,
+    if let image = SymbolImages.image("square.grid.3x2.fill", pointSize: 22, weight: .bold, color: app.palette.accentIcon, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: titleIcon)
       titleIcon.bounds = CGRect(origin: .zero, size: image.size)

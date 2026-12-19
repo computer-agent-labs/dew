@@ -357,13 +357,29 @@ final class EmbossedCard: NSView {
     // X13).
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2,
                    darkFoot: true, withSide: false)
-    // The theme's light on the face it lies on: the raised chip, or the theme's color at the glass's opacity.
-    let face: RGBA? = frosted || pageGlass != nil || onPanel ? nil
-      : glass == nil ? app.palette.levels.raised.rgba(for: appearance)
-      : { let c = look.background.rgba(for: appearance)
-          let opacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
-          // color: the theme's background at its glass's opacity
-          return RGBA(r: c.r, g: c.g, b: c.b, a: opacity) }()
+    // The theme's light on the face it lies on: a panel's raised row face (Settings' page list), the New Page search's
+    // tint, the raised chip, or the theme's color at the glass's opacity. Over the frosted picture the face is white
+    // glass, no theme's: the fixed light.
+    // A see-through face as its color at that opacity, for the light's mix (`ThemeLevels.rim(dark:on:)`).
+    func seeThrough(_ color: NSColor, _ opacity: Double) -> RGBA {
+      let c = color.rgba(for: appearance)
+      // color: a token's own color at its glass's opacity
+      return RGBA(r: c.r, g: c.g, b: c.b, a: c.a * opacity)
+    }
+    let face: RGBA?
+    if frosted {
+      face = nil
+    } else if let pageGlass {
+      face = pageGlass.tint.rgba(for: appearance)
+    } else if onPanel {
+      let raised = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
+      face = seeThrough(raised.color, raised.opacity)
+    } else if glass == nil {
+      face = app.palette.levels.raised.rgba(for: appearance)
+    } else {
+      face = seeThrough(look.background, Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp)
+                          ?? Palette.glassFillOpacity(dark: dark))
+    }
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle,
                   rim: face.map { app.palette.levels.rim(dark: dark, on: $0) }, withShadow: !raisedKey)
   }
@@ -752,7 +768,7 @@ final class UpdateReadyCard: NSView {
     }
   }
 
-  /// The arrow on its embossed, accent-washed glass circle.
+  /// The arrow in accent icon ink on its embossed, accent-washed glass circle.
   final class RestartButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -766,6 +782,7 @@ final class UpdateReadyCard: NSView {
     private var tracking: NSTrackingArea?
     /// The accent, kept from its observation: `layout()` reads only this.
     private var accent = NSColor.clear
+    private var accentIcon = NSColor.clear
     private var observation: StateObservation?
 
     init(app: AppState) {
@@ -787,9 +804,11 @@ final class UpdateReadyCard: NSView {
       setAccessibilityIdentifier("sidebar.updateReady.restart")
       Pointer.button(self)
       accent = app.palette.accent
-      observation = StateObservation(value: { [weak self] in self?.app.palette.accent }, changed: { [weak self] _ in
+      accentIcon = app.palette.accentIcon
+      observation = StateObservation(value: { [weak self] in [self?.app.palette.accent, self?.app.palette.accentIcon] }, changed: { [weak self] _ in
         guard let self else { return }
         self.accent = self.app.palette.accent
+        self.accentIcon = self.app.palette.accentIcon
         self.needsLayout = true
       })
     }
@@ -807,7 +826,7 @@ final class UpdateReadyCard: NSView {
       circle.isCircle = true
       // The accent's wash, a step stronger hovered.
       circle.washColor = self.accent.tint(hovering ? .strong : .medium)
-      if let image = SymbolImages.image(symbol, pointSize: 12, weight: .bold, color: self.accent, appearance: appearance,
+      if let image = SymbolImages.image(symbol, pointSize: 12, weight: .bold, color: self.accentIcon, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: arrow)
         arrow.bounds = CGRect(origin: .zero, size: image.size)

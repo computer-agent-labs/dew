@@ -339,6 +339,7 @@ final class Favorites: NSView {
       slot.isHidden = true
       dropArea.frame = CGRect(x: 0, y: 0, width: width, height: FavoriteGrid.tileHeight)
       dropArea.accent = shown.accent
+      dropArea.accentIcon = app.palette.accentIcon
       dropOutline.update(dropArea.frame, in: bounds, color: shown.accent, lit: isDropTarget, appearance: effectiveAppearance)
       layoutReveal(rows: 0, below: 0, width: width)
       return
@@ -695,6 +696,7 @@ final class Favorites: NSView {
   final class DropArea: NSView {
     /// The words' color (the set's accent).
     var accent = NSColor.clear { didSet { if accent != oldValue { needsLayout = true } } }
+    var accentIcon = NSColor.clear { didSet { if accentIcon != oldValue { needsLayout = true } } }
     private let label = Label(labelWithString: "Drop here to add a favorite")
     private let glyph = StillLayer()
 
@@ -723,7 +725,7 @@ final class Favorites: NSView {
       label.textColor = ink
       let size = label.intrinsicContentSize
       var glyphWidth: CGFloat = 0
-      let image = SymbolImages.image("star.fill", pointSize: 11, weight: .semibold, color: ink, appearance: appearance,
+      let image = SymbolImages.image("star.fill", pointSize: 11, weight: .semibold, color: accentIcon.highlighted(.mild), appearance: appearance,
                                     scale: window?.backingScaleFactor ?? 2)
       if let image { glyphWidth = image.size.width + 6 }
       // The text's own width (a label's natural width carries 2 pt either side), as wide as the area lets it be.
@@ -828,7 +830,7 @@ final class FavoritesPill: NSView {
     if label.stringValue != "Favorites" { label.stringValue = "Favorites" }
     label.textColor = ink
     let ts = label.intrinsicContentSize
-    let image = SymbolImages.image("star.fill", pointSize: RowSize.symbol(10), weight: .semibold, color: ink,
+    let image = SymbolImages.image("star.fill", pointSize: RowSize.symbol(10), weight: .semibold, color: app.palette.accentIcon.highlighted(.mild),
                                    appearance: appearance, scale: window?.backingScaleFactor ?? 2)
     let glyphW = image.map { $0.size.width + 5 } ?? 0
     let textW = ceil(ts.width) - 4

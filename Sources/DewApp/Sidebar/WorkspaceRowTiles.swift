@@ -454,6 +454,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     var dropTileColor = NSColor.clear
     var frameHighlight = NSColor.clear
     var accent = NSColor.clear
+    var accentIcon = NSColor.clear
     /// A line of the list look (`WorkspaceRowLayout`; never the bottom bar's).
     var list = false
 
@@ -474,7 +475,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       // Agents waiting on the person is lit, not grayed.
       grayedOut = ws.isGrayedOut && !ws.agentsNeedYou
       glyph = SpecialWorkspaceGlyph.glyph(for: ws)
-      glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent) : .clear
+      glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accentIcon) : .clear
       isPrivate = ws.isPrivate
       incognitoIcon = Workspace.isIncognitoIcon(ws.icon)
       showBadge = ws.showBadge
@@ -499,7 +500,10 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       } else if hovered && !sidebarDragging {
         frameHighlight = palette.frameHighlight
       }
-      if showBadge || agentsNeedYou || agentsWorking { accent = palette.accent }
+      if showBadge || agentsNeedYou || agentsWorking {
+        accent = palette.accent
+        accentIcon = palette.accentIcon
+      }
       if agentsNeedYou { background = palette.background }
     }
   }
@@ -734,7 +738,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       // An agent waits on the person: ✋, at full strength over the gray, the hand in the accent ringed
       // in the bar's color, over the tile's corner, not past it (`.offset(x: 1.5, y: -1.5)` from
       // the top trailing corner; the ring reaches 1.5 pt round the glyph's frame).
-      guard let badge = AgentsNeedYouBadge.image(accent: shown.accent, ring: shown.background, appearance: appearance, scale: scale) else { return }
+      guard let badge = AgentsNeedYouBadge.image(accent: shown.accentIcon, ring: shown.background, appearance: appearance, scale: scale) else { return }
       corner.isHidden = false
       corner.contents = badge.image
       corner.contentsScale = scale

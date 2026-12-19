@@ -978,7 +978,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     favicon.isHidden = look.foldTarget || caretHolds
     folderGlyph.isHidden = !look.foldTarget
     if look.foldTarget {
-      StripPillSymbols.show(PageFolder.defaultSymbol, size: 13, weight: .medium, color: app.palette.accent,
+      StripPillSymbols.show(PageFolder.defaultSymbol, size: 13, weight: .medium, color: app.palette.accentIcon,
                             in: CGRect(x: iconSlot.midX - 8, y: ((bounds.height - 16) / 2).rounded(), width: 16, height: 16),
                             layer: folderGlyph, appearance: appearance, scale: scale)
     }

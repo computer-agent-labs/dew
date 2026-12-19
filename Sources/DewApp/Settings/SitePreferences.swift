@@ -1550,7 +1550,7 @@ final class SiteSuggestionCard: NSView {
     fill.path = Shapes.continuous(bounds, radius: 8)
     fill.fillColor = app.palette.levels.background2Glass.cgColor(in: appearance)
     guard let suggestion else { return }
-    if let drawn = SymbolImages.image(suggestion.icon, pointSize: 13, color: accent, appearance: appearance, scale: scale) {
+    if let drawn = SymbolImages.image(suggestion.icon, pointSize: 13, color: app.palette.accentIcon, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
       icon.frame = CGRect(x: 10 + (16 - drawn.size.width) / 2, y: 10 + max(0, (title.font?.boundingRectForFont.height ?? 16) - drawn.size.height) / 2,
                           width: drawn.size.width, height: drawn.size.height)

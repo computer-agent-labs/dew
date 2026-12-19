@@ -43,6 +43,8 @@ final class RowInputs {
   struct PaletteColors: Equatable {
     var accent = NSColor.clear
     var accentAlt = NSColor.clear
+    var accentIcon = NSColor.clear
+    var accentAltIcon = NSColor.clear
     var neutralPage: NSColor?
   }
 
@@ -218,7 +220,9 @@ final class RowInputs {
     common.renamingTabID = app.sidebar.renamingTabID
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
     common.pageRow = PageRowLayout(app.preferences.buttonLayout)
-    let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt, neutralPage: appPalette.neutralSelection?.page)
+    let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt,
+                                accentIcon: appPalette.accentIcon, accentAltIcon: appPalette.accentAltIcon,
+                                neutralPage: appPalette.neutralSelection?.page)
     let frameHighlight = appPalette.frameHighlight
     let pane = Pane(favoriteOpen: app.activeFavorite != nil, splitShowsSide: app.splitScreenWillShowSideTab)
     let session = app.sidebar.tabDrag

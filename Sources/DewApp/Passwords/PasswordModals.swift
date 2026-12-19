@@ -852,7 +852,7 @@ final class CardFace: NSView {
     let appearance = effectiveAppearance
     layer?.backgroundColor = colors.levels.background2Glass.cgColor(in: appearance)
     var x: CGFloat = 10
-    if let image = SymbolImages.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance,
+    if let image = SymbolImages.image("creditcard.fill", pointSize: 20, color: colors.accentIcon, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: symbol)
       symbol.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)

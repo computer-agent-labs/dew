@@ -45,6 +45,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     var background: NSColor = .background1
     var fillOpacity = (light: 1.0, dark: 1.0)
     var accent: NSColor = .accentMain
+    var accentIcon: NSColor = .accentMain
   }
 
   private var listed = Listed()
@@ -127,6 +128,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     r.add(app.palette.frameGlassFillOpacity(dark: false))
     r.add(app.palette.frameGlassFillOpacity(dark: true))
     r.add(app.palette.accent)
+    r.add(app.palette.accentIcon)
     r.add(app.palette.resolvedColorScheme == .dark)
     return r
   }
@@ -159,6 +161,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     m.background = app.palette.background
     m.fillOpacity = (app.palette.frameGlassFillOpacity(dark: false), app.palette.frameGlassFillOpacity(dark: true))
     m.accent = app.palette.accent
+    m.accentIcon = app.palette.accentIcon
     listed = m
     if field.stringValue != session.query, field.currentEditor() == nil { field.stringValue = session.query }
     toggle.state = session.remember ? .on : .off
@@ -232,7 +235,8 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     for (k, (row, entry)) in zip(rows, list).enumerated() {
       let workspace = entry.workspace
       row.frame = CGRect(x: 0, y: CGFloat(k) * M.rowHeight, width: inner.width, height: M.rowHeight)
-      row.show(workspace, title: entry.title, icon: entry.icon, loaded: entry.loaded, accent: listed.accent, isDefault: !listed.remember && workspace === current,
+      row.show(workspace, title: entry.title, icon: entry.icon, loaded: entry.loaded, accent: listed.accent, accentIcon: listed.accentIcon,
+               isDefault: !listed.remember && workspace === current,
                remember: listed.remember && !workspace.isAgents, highlighted: listed.filtering && k == 0,
                hovering: hover.current == workspace.id) { [weak self] in
         guard let self else { return }
@@ -291,6 +295,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
     /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
     private var glyph: SpecialWorkspaceGlyph?
     private var accent: NSColor = .accentMain
+    private var accentIcon: NSColor = .accentMain
     private var isDefault = false
     private var remember = false
     private var highlighted = false
@@ -321,7 +326,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
-    func show(_ workspace: Workspace, title: String, icon: WorkspaceIcon, loaded: NSImage?, accent: NSColor, isDefault: Bool,
+    func show(_ workspace: Workspace, title: String, icon: WorkspaceIcon, loaded: NSImage?, accent: NSColor, accentIcon: NSColor, isDefault: Bool,
               remember: Bool, highlighted: Bool, hovering: Bool, action: @escaping () -> Void) {
       self.workspace = workspace
       self.title = title
@@ -329,6 +334,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
       self.loaded = loaded
       self.glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       self.accent = accent
+      self.accentIcon = accentIcon
       self.isDefault = isDefault
       self.remember = remember
       self.highlighted = highlighted
@@ -365,7 +371,7 @@ final class WorkspaceList: NSView, NSTextFieldDelegate {
       goLabel.isHidden = !lit
       arrow.isHidden = !lit
       if lit {
-        if let image = SymbolImages.image("arrow.right", pointSize: 13, weight: .medium, color: accent, appearance: appearance, scale: scale) {
+        if let image = SymbolImages.image("arrow.right", pointSize: 13, weight: .medium, color: accentIcon, appearance: appearance, scale: scale) {
           image.apply(to: arrow)
           end -= image.size.width
           arrow.frame = CGRect(x: end, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)

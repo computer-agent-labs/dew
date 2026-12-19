@@ -83,6 +83,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var accent: NSColor
+  private var accentIcon: NSColor
   private var accentObservation: StateObservation?
   /// The pictures' tiles (`Exchange.pictures`' thumbnails), and the elements VoiceOver reads each row of them as.
   private let tiles: [StillLayer]
@@ -105,6 +106,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
     self.byAgent = byAgent
     self.copyID = copyID
     accent = app.palette.accent
+    accentIcon = app.palette.accentIcon
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = 2
     // The standard line-breaking strategy, no word left alone on the last line: without it a bubble could break as
@@ -233,9 +235,10 @@ final class DewAgentPersonBubble: NSView, ListRow {
     // DevTools only (`--ui-scenario=dewagentretry`): its buttons shown as if hovered.
     if let copyID, DewAgentPersonBubble.scenarioHovered == copyID { setHover(true, animated: false) }
     // The fill's tint and a Dew-started turn's mark are the accent's.
-    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+    accentObservation = StateObservation(value: { [weak app] in app.map { [$0.palette.accent, $0.palette.accentIcon] } }, changed: { [weak self] _ in
       guard let self else { return }
       self.accent = self.app.palette.accent
+      self.accentIcon = self.app.palette.accentIcon
       self.needsLayout = true
     })
   }
@@ -249,7 +252,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
 
   private func markImage() -> SymbolImages.Rendered? {
     guard let markSpec else { return nil }
-    return SymbolImages.image(markSpec.symbol, pointSize: SelectableText.chatFontSize, color: markSpec.accent ? accent : .textSecondary,
+    return SymbolImages.image(markSpec.symbol, pointSize: SelectableText.chatFontSize, color: markSpec.accent ? accentIcon : .textSecondary,
                              appearance: effectiveAppearance, scale: scale)
   }
 

@@ -1023,7 +1023,7 @@ final class StripPagesList: NSView {
     }
   }
 
-  /// A folder's name over its card: its icon in the accent (as its pill and the sidebar's row show it), then its name
+  /// A folder's name over its card: its icon in the accent icon ink (as its pill and the sidebar's row show it), then its name
   /// (13 pt, regular as a page's), 10 pt in, 30 tall.
   /// Dragged 10 pt, it's the folder picked up with its pages, as its pill and the column's folder row are.
   final class FolderHeader: NSView {
@@ -1033,7 +1033,7 @@ final class StripPagesList: NSView {
     weak var folder: PageFolder?
     weak var press: StripGroupPress?
     init(app: AppState, icon: String?, name: String) {
-      symbol = Symbol(icon: icon, fallback: PageFolder.defaultSymbol, tint: app.palette.accent)
+      symbol = Symbol(icon: icon, fallback: PageFolder.defaultSymbol, tint: app.palette.accentIcon)
       self.name = StripPagesList.label(name, size: 13, weight: .regular, color: .textPrimary)
       super.init(frame: .zero)
       addSubview(symbol)
@@ -1109,7 +1109,7 @@ final class StripPagesList: NSView {
     init(app: AppState, divider: PageDivider) {
       self.app = app
       self.divider = divider
-      symbol = Symbol(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: app.palette.accent)
+      symbol = Symbol(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: app.palette.accentIcon)
       name = divider.name.isEmpty ? nil : StripPagesList.label(divider.name, size: 11, weight: .semibold, color: app.palette.accent)
       super.init(frame: .zero)
       wantsLayer = true

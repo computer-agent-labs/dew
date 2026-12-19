@@ -601,7 +601,7 @@ final class AddressDetail: NSView, NSTextFieldDelegate {
     divider.frame = CGRect(x: -5.5, y: 0, width: 1, height: bounds.height)
     divider.backgroundColor = SettingsHairline.color(in: appearance)
     let inner = bounds.insetBy(dx: 20, dy: 20)
-    if let g = SymbolImages.image("house.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
+    if let g = SymbolImages.image("house.fill", pointSize: 20, color: colors.accentIcon, appearance: appearance, scale: scale) {
       g.apply(to: icon)
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }

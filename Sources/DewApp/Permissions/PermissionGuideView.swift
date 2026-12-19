@@ -396,7 +396,7 @@ final class PermissionGuideView: NSView {
     let iconSize: CGSize
     switch icon {
     case .arrow:
-      iconView = reuse("\(place).arrow") { NudgingArrow(accent: accent, reduceMotion: reduce) { [weak self] in self?.nudgeStart() } }
+      iconView = reuse("\(place).arrow") { NudgingArrow(accent: palette?.accentIcon ?? .accentMain, reduceMotion: reduce) { [weak self] in self?.nudgeStart() } }
       iconSize = NudgingArrow.size
     case .check:
       iconView = reuse("\(place).check") { SuccessBadge(accent: accent, reduceMotion: reduce, size: Self.lineIcon) }
@@ -1061,6 +1061,7 @@ final class NudgingArrow: NSView {
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
+    // color: its owner passes the icon accent (`palette.accentIcon`)
     if let image = SymbolImages.image(pointsDown ? "arrowshape.down.fill" : "arrowshape.up.fill", pointSize: 19, weight: .semibold,
                                      color: accent, appearance: effectiveAppearance, scale: scale) {
       image.apply(to: glyph)

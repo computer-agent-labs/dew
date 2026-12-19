@@ -1421,6 +1421,8 @@ final class TabRow: NSView {
     /// The palette's colors as read (a color made from one, `opacity`, is a new color each time and never equal).
     var accent = NSColor.clear
     var accentAlt = NSColor.clear
+    var accentIcon = NSColor.clear
+    var accentAltIcon = NSColor.clear
     var frameHighlight = NSColor.clear
     var neutralPage: NSColor?
     var neutral = false
@@ -1686,12 +1688,16 @@ final class TabRow: NSView {
           let pal = inputs.palette
           accent = pal.accent
           accentAlt = pal.accentAlt
+          accentIcon = pal.accentIcon
+          accentAltIcon = pal.accentAltIcon
           neutral = pal.neutralPage != nil
           neutralPage = pal.neutralPage
         } else {
           let palette = app.palette
           accent = palette.accent
           accentAlt = palette.accentAlt
+          accentIcon = palette.accentIcon
+          accentAltIcon = palette.accentAltIcon
           let selection = palette.neutralSelection
           neutral = selection != nil
           neutralPage = selection?.page
@@ -2775,8 +2781,8 @@ final class TabRow: NSView {
       let side = RowSize.favicon + 2
       icon.frame = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: slot.midX, y: slot.midY),
                                  scale: window?.backingScaleFactor ?? 2)
-      // The new folder's glyph, folder and plus, in the accent.
-      icon.show(icon: nil, fallback: "folder.fill.badge.plus", tint: shown.accent, open: false)
+      // The new folder's glyph, folder and plus, in the accent icon ink.
+      icon.show(icon: nil, fallback: "folder.fill.badge.plus", tint: shown.accentIcon, open: false)
     }
     folderFace?.isHidden = !folder
     // Each made the first time it shows.
@@ -3048,7 +3054,7 @@ final class TabRow: NSView {
     guard renaming else { return }
     let scale = window?.backingScaleFactor ?? 2
     let image: SymbolImages.Rendered? = renameWithDew
-      ? SymbolImages.image(DewMark.symbol, pointSize: 13, color: shown.accent, appearance: appearance, scale: scale)
+      ? SymbolImages.image(DewMark.symbol, pointSize: 13, color: shown.accentIcon, appearance: appearance, scale: scale)
       : SymbolImages.image("highlighter", pointSize: 13, weight: .bold, color: .textSecondary, appearance: appearance, scale: scale)
     guard let image else { return }
     renameIcon.contents = image.image

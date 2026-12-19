@@ -17,6 +17,7 @@ final class LocalProjectChip: NSView {
   var tab: BrowserTab? { didSet { if tab !== oldValue { closeCard() } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
+  var accentIcon: NSColor = .accentMain { didSet { if accentIcon != oldValue { needsLayout = true } } }
   /// What it shows, as the pill last read it.
   var label: LocalProjectChipLabel? { didSet { if label != oldValue { applyLabel() } } }
   /// A watched page's errors: a red "2 errors" after the label.
@@ -275,12 +276,13 @@ final class LocalProjectChip: NSView {
     // color: a plate on the page's own band (ToolbarInk)
     plate.backgroundColor = NSColor.textPrimary.opacity(fillOpacity).cgColor(in: appearance)
     // Neutral icon ink at rest and hover; accent only while the project card is open.
-    let inkColor: NSColor = open ? Ink.accent(accent, on: ink, appearance: appearance)
+    let iconColor: NSColor = open ? Ink.accent(accentIcon, on: ink, appearance: appearance)
       : (ink?.strong == true ? NSColor.textPrimary : .textSecondary)
+    let wordColor: NSColor = open ? Ink.accent(accent, on: ink, appearance: appearance) : iconColor
     let config = NSImage.SymbolConfiguration(pointSize: LocalProjectButtonMetrics.markSize(label.mark), weight: .regular)
     // (`label.mark` is the button's mark; `label.server`'s dot is drawn by `serverDot`.)
     mark.image = NSImage(systemSymbolName: label.mark.rawValue, accessibilityDescription: nil)?.withSymbolConfiguration(config)
-    mark.contentTintColor = inkColor
+    mark.contentTintColor = iconColor
     let iconOnly = label.text == nil && label.server == nil && !label.dot && errors == 0
     if iconOnly {
       serverDot.isHidden = true
@@ -299,7 +301,7 @@ final class LocalProjectChip: NSView {
       x += LocalProjectButtonMetrics.markRoom
       if label.text != nil, !partsLeaving {
         x += LocalProjectButtonMetrics.spacing
-        words.textColor = inkColor
+        words.textColor = wordColor
         let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - badgeWidth - x
         let size = words.intrinsicContentSize
         words.frame = CGRect(x: x - TitlePill.textInset, y: plateFrame.midY - ceil(size.height) / 2,

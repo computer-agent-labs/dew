@@ -1275,7 +1275,7 @@ final class StripRow: NSView, WindowMoveHolding {
       let size = CGSize(width: favoritesCell.fittingWidth, height: 30)
       let rect = CGRect(x: x, y: centered(size), width: size.width, height: size.height)
       if favoritesCellArriving { favoritesCell.frame = rect } else { put(favoritesCell, rect) }
-      favoritesCell.show(lit: s.overFavorites, accent: s.accent, cornerRadius: Metrics.tabRowCornerRadius)
+      favoritesCell.show(lit: s.overFavorites, accent: s.accent, iconColor: app.palette.accentIcon, cornerRadius: Metrics.tabRowCornerRadius)
       drag.favoritesCellTarget = rect
       x = rect.maxX + 12
     } else {
@@ -1459,7 +1459,7 @@ final class StripRow: NSView, WindowMoveHolding {
       let size = CGSize(width: tile.fittingWidth, height: 30)
       let frame = CGRect(x: end - size.width, y: centered(size), width: size.width, height: size.height)
       tile.frame = frame
-      tile.show(lit: lit, accent: s.accent, cornerRadius: Metrics.tabRowCornerRadius)
+      tile.show(lit: lit, accent: s.accent, iconColor: app.palette.accentIcon, cornerRadius: Metrics.tabRowCornerRadius)
       end = frame.minX - 6
       return frame
     }
@@ -1871,7 +1871,7 @@ final class StripWorkspaceChip: NSView {
     s.icon = ws.workspaceIcon
     s.loaded = WorkspaceIconImage.loadedImage(ws.workspaceIcon)
     s.glyph = SpecialWorkspaceGlyph.glyph(for: ws)
-    s.glyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent)
+    s.glyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accentIcon)
     s.grayed = ws.isGrayedOut && !ws.agentsNeedYou
     s.highlight = app.palette.glassFrame ? app.palette.levels.background2Glass : app.palette.levels.background2
     s.incognitoBadge = ws.isPrivate && ws.icon != Workspace.incognitoIcon
@@ -2293,7 +2293,7 @@ final class RailFavorites: NSView {
     dropCell.isHidden = !cell
     if cell {
       dropCell.frame = CGRect(x: x, y: 9 + 6, width: StripFavoriteTile.size.width, height: StripFavoriteTile.size.height)
-      dropCell.show(lit: shown.lit, accent: shown.accent, cornerRadius: Metrics.tabRowCornerRadius)
+      dropCell.show(lit: shown.lit, accent: shown.accent, iconColor: app.palette.accentIcon, cornerRadius: Metrics.tabRowCornerRadius)
     }
     let area = cell ? dropCell.frame : places.first.map { first in places.dropFirst().reduce(first) { $0.union($1) } }
     CATransaction.begin()

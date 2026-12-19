@@ -99,6 +99,7 @@ enum WhatsNew {
   struct Look: Equatable {
     var dark = false
     var accent = NSColor.accentMain
+    var accentIcon = NSColor.accentMain
   }
 
   // color: a contrast-solved ink or the theme's card, as computed
@@ -134,7 +135,7 @@ enum WhatsNew {
       self.card = card
       self.reports = reports
       self.dismiss = dismiss
-      look = Look(dark: app.palette.resolvedColorScheme == .dark, accent: app.palette.accent)
+      look = Look(dark: app.palette.resolvedColorScheme == .dark, accent: app.palette.accent, accentIcon: app.palette.accentIcon)
       super.init(frame: CGRect(x: 0, y: 0, width: WhatsNew.width, height: 1))
       wantsLayer = true
       layer?.masksToBounds = false
@@ -155,10 +156,10 @@ enum WhatsNew {
       setAccessibilityElement(false)
       setAccessibilityIdentifier("modal.whatsNew")
       lookObservation = StateObservation(value: { [weak app] in
-        app.map { Look(dark: $0.palette.resolvedColorScheme == .dark, accent: $0.palette.accent) } ?? Look()
+        app.map { Look(dark: $0.palette.resolvedColorScheme == .dark, accent: $0.palette.accent, accentIcon: $0.palette.accentIcon) } ?? Look()
       }, changed: { [weak self] _ in
         guard let self else { return }
-        self.look = Look(dark: self.app.palette.resolvedColorScheme == .dark, accent: self.app.palette.accent)
+        self.look = Look(dark: self.app.palette.resolvedColorScheme == .dark, accent: self.app.palette.accent, accentIcon: self.app.palette.accentIcon)
         self.rebuild()
       })
       reportsObservation = StateObservation(read: { [weak self] in _ = self?.reports?.reports }, changed: { [weak self] _ in self?.rebuild() })
@@ -201,7 +202,7 @@ enum WhatsNew {
     }
 
     /// The ✓: the accent where it reaches 3:1 on the card, else the card's ink.
-    private var checkInk: NSColor { accentRGBA.contrastRatio(with: inks.card) >= Contrast.icon ? look.accent : inks.ink }
+    private var checkInk: NSColor { accentRGBA.contrastRatio(with: inks.card) >= Contrast.icon ? look.accentIcon : inks.ink }
 
     private var titleText: String {
       if showingEarlier { return "Earlier updates" }

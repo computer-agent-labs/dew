@@ -17,7 +17,7 @@ extension DragController {
       panel.show(TabDragPreview(app: app, session: session, title: tab.titleForTabRow, tab: tab, rowWidth: rowWidth),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
     case .folder(let session, let title, let icon, let fallback, let open):
-      // `FolderDragPreviewView`: the folder's or divider's icon in its row's place (a folder's in the accent).
+      // `FolderDragPreviewView`: the folder's or divider's icon in its row's place (a folder's in the accent icon ink).
       panel.show(TabDragPreview(app: app, session: session, title: title, tab: nil, rowWidth: rowWidth, folderIcon: (icon, fallback, open)),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
     case .workspace(let workspace):
@@ -133,6 +133,7 @@ final class TabDragPreview: NSView {
     var count: Int
     var background: NSColor
     var accent: NSColor
+    var accentIcon: NSColor
   }
   private var shown: Shown
 
@@ -141,7 +142,8 @@ final class TabDragPreview: NSView {
     // (`TabDropResolver.dropOutsideWindow`): it isn't counted there, and chats alone stay a row.
     let outside = session.isOutsideWindow && session.roots.contains { DewPage.canPopOut($0.url) }
     let count = outside ? session.selectedTabs.filter { DewPage.canPopOut($0.url) }.count : session.selectedTabs.count
-    return Shown(isOutside: outside, holding: session.holdsRow, count: count, background: app.palette.background, accent: app.palette.accent)
+    return Shown(isOutside: outside, holding: session.holdsRow, count: count, background: app.palette.background,
+                 accent: app.palette.accent, accentIcon: app.palette.accentIcon)
   }
 
   /// A dragged folder's or divider's icon (`FolderItemIcon`) instead of a page's favicon, in the row and the mini-window.
@@ -249,7 +251,7 @@ final class TabDragPreview: NSView {
     let side = RowSize.favicon
     if favicon.size != side { favicon.size = side }
     favicon.frame = CGRect(x: 5 + (RowSize.iconSlot - side) / 2, y: (card.height - side) / 2, width: side, height: side)
-    let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? accent : nil
+    let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? shown.accentIcon : nil
     if let folderIcon {
       rowFolderIcon.frame = favicon.frame
       rowFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)

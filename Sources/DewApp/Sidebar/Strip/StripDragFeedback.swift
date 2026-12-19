@@ -673,7 +673,7 @@ final class StripCarriedDivider: NSView {
 
   init(app: AppState, divider: PageDivider) {
     self.app = app
-    symbol = StripPagesList.Symbol(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: app.palette.accent)
+    symbol = StripPagesList.Symbol(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: app.palette.accentIcon)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(symbol)

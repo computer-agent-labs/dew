@@ -126,9 +126,9 @@ final class WideDialog: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
-       let image = SymbolImages.image(name, pointSize: 35, weight: .bold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+       let image = SymbolImages.image(name, pointSize: 35, weight: .bold, color: iconColor ?? colors.accentIcon, appearance: appearance, scale: scale) {
       drawnIcon = (image.image, image.scale, CGRect(origin: .zero, size: image.size), true)
-    } else if let drawn = IconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 35, weight: .bold, size: 40, height: 40),
+    } else if let drawn = IconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accentIcon, fontSize: 35, weight: .bold, size: 40, height: 40),
                                              cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
       drawnIcon = (drawn.image, scale, drawn.frame, false)
     } else {

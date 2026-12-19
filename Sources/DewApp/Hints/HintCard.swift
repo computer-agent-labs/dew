@@ -33,10 +33,11 @@ struct HintInk {
   @MainActor
   static func onCard(_ palette: Palette, color: NSColor? = nil, increasedContrast: Bool) -> HintInk {
     let color = color ?? palette.accent
+    let iconColor = color == palette.accent ? palette.accentIcon : color == palette.accentAlt ? palette.accentAltIcon : color
     return HintInk(title: .textPrimary, body: increasedContrast ? NSColor.textPrimary : .textSecondary, mainFill: color,
                    mainLabel: onAccentFill(palette, on: color, increasedContrast: increasedContrast),
                    quietLabel: increasedContrast ? NSColor.textPrimary : .textSecondary,
-                   discInk: color.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
+                   discInk: iconColor.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
   /// Personal and workspace colors use the app's primary text on the actual fill. Magic keeps the neutral

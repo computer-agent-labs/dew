@@ -324,6 +324,7 @@ final class TitlePill: NSView {
     /// A watched page's errors, counted on the project's button.
     var projectErrors = 0
     var accent: NSColor = .accentMain
+    var accentIcon: NSColor = .accentMain
     var showsURL = false
     var crumb: Crumb?
     /// "Your buttons": the title bar's buttons in the person's order (`ButtonLayout.titleBar`), the top bar's built-ins
@@ -841,6 +842,7 @@ final class TitlePill: NSView {
     }
     s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
+    s.accentIcon = side ? app.palette.accentAltIcon : app.palette.accentIcon
     s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!miniWindow && app.sidebarAddressSelected && (!side || app.showsSidebarAddress))
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
@@ -2074,6 +2076,7 @@ final class TitlePill: NSView {
       if button == .project {
         project.ink = ink
         project.accent = s.accent
+        project.accentIcon = s.accentIcon
         let arriving = !project.isShown || project.frame.isEmpty
         // Its words and dot fade out or in on the row's move, as one change (`setLabel`); arriving, it shows as it is.
         project.setLabel(step.project == .icon ? s.project?.iconOnly : s.project, animation: arriving ? nil : layoutMotion)

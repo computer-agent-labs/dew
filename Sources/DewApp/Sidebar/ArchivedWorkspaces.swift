@@ -3,7 +3,7 @@ import CoreImage
 import DewCore
 
 /// "Archived Workspaces" (Modals/Screens/ArchivedWorkspacesModalView.swift's `ArchivedWorkspacesModalView`, its cards and
-/// placeholders, in AppKit), 840 pt wide: the header (the tray in the accent and "Archived Workspaces", title bold, centered;
+/// placeholders, in AppKit), 840 pt wide: the header (the tray in accent icon ink and "Archived Workspaces", title bold, centered;
 /// "‹ All workspaces" at its left, back to the Workspaces sheet; "Delete all" at its right while there are any: both the
 /// canonical button on the raised key, design rules K1, K7 and G14), "Nice place you got, …" in secondary, then a horizontal strip of
 /// 300 × 500 cards, 20 apart, 45 pt in, newest first, padded with placeholders to three; the cards fade out at the sides
@@ -379,7 +379,7 @@ final class ArchivedWorkspaces: NSView {
     let row = max(28, ceil(backSize.height))
     let ts = title.intrinsicContentSize
     var iconWidth: CGFloat = 0
-    if let image = SymbolImages.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
+    if let image = SymbolImages.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accentIcon, appearance: appearance, scale: scale) {
       image.apply(to: trayIcon)
       iconWidth = image.size.width
       let x = (bounds.width - (iconWidth + 8 + ts.width - 4)) / 2
@@ -618,7 +618,7 @@ final class ArchivedWorkspaceCard: NSView {
     trash.colors = colors
     for (index, view) in mountedRows {
       if let label = view as? SectionLabel, case .section(_, _, let isSide) = rowItems[index] {
-        label.updateColor(isSide ? colors.accentAlt : colors.accent)
+        label.updateColor(isSide ? colors.accentAlt : colors.accent, iconColor: isSide ? colors.accentAltIcon : colors.accentIcon)
       }
     }
     invalidateRestPicture()
@@ -696,7 +696,8 @@ final class ArchivedWorkspaceCard: NSView {
       } else {
         switch rowItems[index] {
         case .section(let title, let icon, let isSide):
-          view = SectionLabel(title: title, icon: icon, color: isSide ? colors.accentAlt : colors.accent)
+          view = SectionLabel(title: title, icon: icon, color: isSide ? colors.accentAlt : colors.accent,
+                              iconColor: isSide ? colors.accentAltIcon : colors.accentIcon)
         case .page(let tab):
           let row = PageRow(tab: tab, cache: cache)
           row.struck = trash.hovering
@@ -1038,10 +1039,12 @@ final class ArchivedWorkspaceCard: NSView {
     private let glyph = StillLayer()
     private let iconName: String?
     private var color: NSColor
-    init(title: String, icon: String?, color: NSColor) {
+    private var iconColor: NSColor
+    init(title: String, icon: String?, color: NSColor, iconColor: NSColor? = nil) {
       label = Label(labelWithString: title)
       iconName = icon
       self.color = color
+      self.iconColor = iconColor ?? color
       super.init(frame: .zero)
       wantsLayer = true
       DewType.track(label, 14, weight: .medium)
@@ -1049,9 +1052,10 @@ final class ArchivedWorkspaceCard: NSView {
       addSubview(label)
       layer?.addSublayer(glyph)
     }
-    func updateColor(_ newColor: NSColor) {
-      guard newColor != color else { return }
+    func updateColor(_ newColor: NSColor, iconColor newIconColor: NSColor) {
+      guard newColor != color || newIconColor != iconColor else { return }
       color = newColor
+      iconColor = newIconColor
       label.textColor = newColor
       needsLayout = true
     }
@@ -1062,7 +1066,7 @@ final class ArchivedWorkspaceCard: NSView {
       super.layout()
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: -2, y: 2, width: s.width, height: s.height)
-      if let iconName, let image = SymbolImages.image(iconName, pointSize: 14, weight: .medium, color: color, appearance: effectiveAppearance,
+      if let iconName, let image = SymbolImages.image(iconName, pointSize: 14, weight: .medium, color: iconColor, appearance: effectiveAppearance,
                                                      scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: glyph)
         glyph.frame = CGRect(x: s.width - 4 + 6, y: 2 + (s.height - image.size.height) / 2, width: image.size.width, height: image.size.height)

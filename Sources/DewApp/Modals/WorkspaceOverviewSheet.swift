@@ -522,7 +522,7 @@ final class WorkspaceOverviewSheet: NSView {
     let ts = title.intrinsicContentSize
     var titleX = inset
     // The box its button in the sidebar opens (`ClutterBoxGlyph`), standing still (`DewSymbol.clutterBox`).
-    if let image = SymbolImages.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
+    if let image = SymbolImages.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: colors.accentIcon, appearance: appearance, scale: scale) {
       image.apply(to: titleIcon)
       titleIcon.frame = CGRect(x: inset, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
       titleX = inset + image.size.width + 7
@@ -2427,7 +2427,7 @@ extension WorkspaceOverviewSheet {
       } else {
         emoji.isHidden = true
         glyph.isHidden = false
-        let w = WorkspaceOverviewSheet.place(glyph, symbol: folder.icon ?? "folder.fill", pointSize: 12, weight: .medium, color: colors.accent,
+        let w = WorkspaceOverviewSheet.place(glyph, symbol: folder.icon ?? "folder.fill", pointSize: 12, weight: .medium, color: colors.accentIcon,
                                             x: 0, midY: midY, appearance: appearance, scale: scale)
         glyph.frame.origin.x = Pixel.round(box.midX - w / 2, scale: scale)
       }
@@ -2492,10 +2492,14 @@ extension WorkspaceOverviewSheet {
       case .divider: colors.accent
       case .side: colors.accentAlt
       }
+      let iconColor: NSColor = switch kind {
+      case .divider: colors.accentIcon
+      case .side: colors.accentAltIcon
+      }
       label.textColor = color
       let midY: CGFloat = 4 + 24 / 2
       let image = symbol.flatMap {
-        SymbolImages.image($0, pointSize: 10, weight: .medium, color: color, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+        SymbolImages.image($0, pointSize: 10, weight: .medium, color: iconColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
       }
       glyph.isHidden = image == nil
       let room = image.map { 5 + $0.size.width } ?? 0

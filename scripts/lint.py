@@ -1052,6 +1052,11 @@ COLOR_NEUTRAL_VIEWS = ("DewApp/Onboarding/",)
 # An emboss's light with no face: it falls back to Light's white (design rule G2). Every call names the theme's light for
 # the face it lies on (`rim: levels.rim(dark:on:)`).
 EMBOSS_CALL = re.compile(r"(\w*[Ee]mboss\w*\.update|\.lightImage)\(")
+# An icon drawn in the accent: on Magic and Personal the accent is the theme's own color, so an icon takes the words'
+# level there (design rule C9): `accentIcon` / `accentAltIcon` (the accent on Light, Dark and System). A glyph on an
+# accent fill (`readable(on: accent)`) is the fill's words, not the accent.
+ICON_CALL = re.compile(r"\b(SymbolImages\.image|IconGlyph\.draw|ComposerDraw\.symbol)\(")
+ICON_ACCENT = re.compile(r"(?<![\w])(?:[\w?!]+\.)*(accent|accentAlt)\b(?!\s*:)(?!\s*\?[^?])")
 
 
 def colors(rel, lines):
@@ -1100,6 +1105,39 @@ def colors(rel, lines):
             found.append((rel, line_no + 1, lines[line_no].strip(WHITESPACES), "an emboss light with no face falls back to "
                           "Light's white on every theme: pass the theme's light for the face it lies on "
                           "(`rim: levels.rim(dark: dark, on: face)`, design rule G2)"))
+    # An icon in the accent (design rule C9): `accentIcon`, or a reason.
+    if not rel.startswith(COLOR_NEUTRAL_VIEWS):
+        for match in ICON_CALL.finditer(text):
+            end, depth = match.end(), 1
+            while depth and end < len(text):
+                depth += (text[end] == "(") - (text[end] == ")")
+                end += 1
+            call = text[match.start():end]
+            color = re.search(r"\bcolor:\s*", call)
+            if not color:
+                continue
+            # The color argument alone: up to its top-level comma or the call's end.
+            arg, depth, k = "", 0, color.end()
+            while k < len(call) - 1:
+                ch = call[k]
+                if ch in "([":
+                    depth += 1
+                elif ch in ")]":
+                    depth -= 1
+                elif ch == "," and depth == 0:
+                    break
+                arg += ch
+                k += 1
+            arg = re.sub(r"\bon:\s*[\w.?!]+", "", arg)
+            if not ICON_ACCENT.search(arg):
+                continue
+            line_no = text.count("\n", 0, match.start())
+            last = text.count("\n", 0, end)
+            if any("// color:" in l for l in lines[max(0, line_no - 1):last + 1]):
+                continue
+            found.append((rel, line_no + 1, lines[line_no].strip(WHITESPACES), "an icon in the accent sits in the theme's own "
+                          "color on Magic and Personal: take `accentIcon` / `accentAltIcon` (design rule C9), or say why "
+                          "with `// color: <why>`"))
     return found
 
 

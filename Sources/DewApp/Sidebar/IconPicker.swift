@@ -59,13 +59,14 @@ final class IconPicker: NSView, NSTextFieldDelegate {
   /// read only these.
   private struct Shown: Equatable {
     var accent = NSColor.clear
+    var accentIcon = NSColor.clear
     var background = NSColor.clear
     var selected: String?
   }
   private var shown = Shown()
 
   private func readShown() -> Shown {
-    Shown(accent: app.palette.accent, background: app.palette.background, selected: selected())
+    Shown(accent: app.palette.accent, accentIcon: app.palette.accentIcon, background: app.palette.background, selected: selected())
   }
 
   init(app: AppState, sections: Bool, hasDefault: Bool, width: CGFloat, selected: @escaping () -> String?, onPick: @escaping (String?) -> Void) {
@@ -261,6 +262,7 @@ final class IconPicker: NSView, NSTextFieldDelegate {
       }
       drop.isHidden = false
       drop.accent = shown.accent
+      drop.accentIcon = shown.accentIcon
       link.isHidden = false
       // The field ends at the editor's bottom, as the grid tabs' scroll view does (the drop area takes the rest). Held
       // 12 pt up, the drop area came out 12 pt short with a double gap under the field.
@@ -798,6 +800,7 @@ final class IconCustomDrop: NSView {
   private let label = WrapLabel(wrappingLabelWithString: "Drop an image here or click to upload from files")
   /// The accent, handed in by its picker (from the picker's observation): `layout()` reads only this.
   var accent = NSColor.clear { didSet { if accent != oldValue { needsLayout = true } } }
+  var accentIcon = NSColor.clear { didSet { if accentIcon != oldValue { needsLayout = true } } }
 
   init(app: AppState, take: @escaping (URL) -> Void) {
     self.app = app
@@ -829,7 +832,7 @@ final class IconCustomDrop: NSView {
     let accent = self.accent
     layer?.backgroundColor = accent.tint(.faint).cgColor(in: appearance)
     label.textColor = accent
-    let image = SymbolImages.image("photo.badge.plus.fill", pointSize: 55, color: accent, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    let image = SymbolImages.image("photo.badge.plus.fill", pointSize: 55, color: accentIcon, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
     let gs = image?.size ?? .zero
     let lh = ceil(label.sizeThatFits(NSSize(width: bounds.width + 4, height: .greatestFiniteMagnitude)).height)
     let total = gs.height + 8 + lh

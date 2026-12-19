@@ -777,7 +777,7 @@ final class PasskeyModal: SizedModal {
         let appearance = effectiveAppearance, scale = window?.backingScaleFactor ?? 2
         layer?.backgroundColor = (picked ? colors.accent.tint(.soft) : colors.levels.background2Glass).cgColor(in: appearance)
         alphaValue = disabled ? 0.5 : 1
-        if let image = SymbolImages.image(symbol, pointSize: 16, color: colors.accent, appearance: appearance, scale: scale) {
+        if let image = SymbolImages.image(symbol, pointSize: 16, color: colors.accentIcon, appearance: appearance, scale: scale) {
           image.apply(to: icon)
           icon.frame = CGRect(x: 8 + (22 - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
                               width: image.size.width, height: image.size.height)

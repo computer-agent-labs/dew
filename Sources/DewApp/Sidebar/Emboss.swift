@@ -82,7 +82,7 @@ final class Emboss {
     }
     // The light.
     if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
-                                   bottom: bottom) {
+                                   bottom: bottom, circle: circle, circular: circular) {
       if light.contents as AnyObject? !== image { light.contents = image }
       if light.contentsScale != scale { light.contentsScale = scale }
       light.frame = CGRect(x: rect.minX, y: rect.minY, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
@@ -249,12 +249,14 @@ final class Emboss {
     var peak: Double
     var color: RGBA
     var bottom: Double
+    var circle = false
+    var circular = false
   }
 
   private static var lightImages: [LightKey: CGImage] = [:]
 
-  /// The top light for a shape of `size`: liquid glass's light, redrawn (the iPhone app's buttons show the top of Apple's
-  /// own). Lit from straight above: a crisp band just inside the top edge, brightest at the edge, with a soft glow under
+  /// The top light for a shape of `size`: liquid glass's light, redrawn (the top of Apple's own glass buttons on the
+  /// iPhone). Lit from straight above: a crisp band just inside the top edge, brightest at the edge, with a soft glow under
   /// it (`lightProfile`), fading round each top corner as the edge turns from the top (the square of its cosine) and gone
   /// where the corner meets the side: never along the sides or the bottom. Each pixel's depth is measured from the
   /// face's own continuous edge (`lightDepths`), so the band follows its corners exactly.
@@ -265,20 +267,26 @@ final class Emboss {
   /// raised part.
   /// `cached`: kept for the next ask of the same size (the page rows', the same few sizes again and again); off for a
   /// one-off size (a popover's body), which would only fill the cache.
+  /// `circle`, `circular`: the light follows a round face's own edge (`update`'s), never the continuous corner, which
+  /// caps a circle's corners at a third of its side and drew a rounded square's flat top band over the workspace title's
+  /// round bubble.
   static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
-                         rim: RimLight?, bottom: Double = 0, cached: Bool = true) -> CGImage? {
+                         rim: RimLight?, bottom: Double = 0, cached: Bool = true, circle: Bool = false,
+                         circular: Bool = false) -> CGImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
     let rim = rim ?? ThemeLevels.fixed.rim(dark: dark)
     let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale,
-                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom)
+                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom, circle: circle, circular: circular)
     if cached, let kept = lightImages[key] { return kept }
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
-    guard pixelsW > 0, pixelsH > 0, let depths = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale) else { return nil }
-    let corner = max(0.5, min(cornerRadius, size.width / 2, size.height / 2))
+    let shape = LightShape(circle: circle, circular: circular)
+    guard pixelsW > 0, pixelsH > 0, let depths = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, shape: shape) else { return nil }
+    // A circle's corner is its whole half (the turn from the top runs across it).
+    let corner = max(0.5, circle ? min(size.width, size.height) / 2 : min(cornerRadius, size.width / 2, size.height / 2))
     var rgba = [UInt8](repeating: 0, count: pixelsW * pixelsH * 4)
     // The top's light, then a field's bottom one: the band alone, mirrored (the shape is the same upside down).
     var passes: [(depths: [Float], share: Double, flipped: Bool)] = [(depths, 1, false)]
-    if key.bottom > 0, let band = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, glow: false) {
+    if key.bottom > 0, let band = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, shape: shape, glow: false) {
       passes.append((band, key.bottom, true))
     }
     for pass in passes {
@@ -336,7 +344,20 @@ final class Emboss {
   /// Each pixel's light across the edge (`lightProfile` at its depth in from the face's continuous edge), 0 to 1, for the
   /// top rows down to `lightDepth`: the face, then the face a pixel in, and so on, each ring between two at its own
   /// row's value, its edges smoothed by their antialiasing. Rows top-down, `pixelsW` wide.
-  private static func lightDepths(size: CGSize, cornerRadius: CGFloat, scale: CGFloat, glow: Bool = true) -> [Float]? {
+  /// The face's outline the light follows: a circle (`circle`: an ellipse in its square), circular corners
+  /// (`circular`), or by default the continuous corner.
+  private struct LightShape {
+    var circle = false
+    var circular = false
+
+    func path(_ rect: CGRect, radius: CGFloat) -> CGPath {
+      circle ? CGPath(ellipseIn: rect, transform: nil)
+        : circular ? Shapes.circular(rect, radius: radius) : Shapes.continuous(rect, radius: radius)
+    }
+  }
+
+  private static func lightDepths(size: CGSize, cornerRadius: CGFloat, scale: CGFloat, shape: LightShape = LightShape(),
+                                  glow: Bool = true) -> [Float]? {
     let pixelsW = Int((size.width * scale).rounded(.up))
     let rows = min(Int((size.height * scale).rounded(.up)), Int((lightDepth(cornerRadius: cornerRadius, height: size.height) * scale).rounded(.up)))
     guard pixelsW > 0, rows > 0 else { return nil }
@@ -353,7 +374,7 @@ final class Emboss {
         context.translateBy(x: 0, y: CGFloat(rows))
         context.scaleBy(x: scale, y: -scale)
         context.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
-        context.addPath(Shapes.continuous(rect, radius: max(0, cornerRadius - inset)))
+        context.addPath(shape.path(rect, radius: max(0, cornerRadius - inset)))
         context.fillPath()
         return true
       }

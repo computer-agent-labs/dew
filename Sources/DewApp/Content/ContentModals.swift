@@ -702,7 +702,7 @@ final class DeviceChooserModal: SizedModal {
         layer?.backgroundColor = picked ? app.palette.levels.background4Glass.cgColor(in: appearance) : nil
         var x: CGFloat = 6
         if let image = SymbolImages.image(picked ? "checkmark.circle.fill" : "circle", pointSize: 13,
-                                         color: picked ? app.palette.accent : .textSecondary, appearance: appearance, scale: scale) {
+                                         color: picked ? app.palette.accentIcon : .textSecondary, appearance: appearance, scale: scale) {
           image.apply(to: circle)
           circle.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
           circle.opacity = prompt ? 0 : 1
