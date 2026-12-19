@@ -215,6 +215,58 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     XCTAssertFalse(LiveKeyRequests.bouncesDock(inFront: false, notifies: false, stillOpen: true, alreadyBounced: true), "once a request")
   }
 
+  /// A request is notified once, and the same device asking again (Ask again, or after a relaunch) is a new request that
+  /// is notified too; 3 an hour across every request.
+  func testEachRequestIsNotifiedOnceEvenFromTheSameDevice() {
+    var notifications = LiveKeyRequests.Notifications()
+    let at = Date(timeIntervalSince1970: 1_793_000_000)
+    func request(_ id: String, _ commit: String) -> LiveKeyRequests.Approval {
+      LiveKeyRequests.Approval(id: id, commit: commit, name: "iPhone", stage: .asking)
+    }
+    XCTAssertTrue(notifications.mayPost(request("anor-1", "c1"), now: at))
+    XCTAssertFalse(notifications.mayPost(request("anor-1", "c1"), now: at), "once a request")
+    XCTAssertTrue(notifications.mayPost(request("anor-1", "c2"), now: at), "the phone asked again")
+    XCTAssertTrue(notifications.mayPost(request("mac-x", "c3"), now: at))
+    XCTAssertFalse(notifications.mayPost(request("mac-y", "c4"), now: at), "3 an hour")
+    XCTAssertTrue(notifications.mayPost(request("mac-y", "c4"), now: at + 3601), "an hour on")
+  }
+
+  /// A request A pulled before it quit shows again after the relaunch (A's cursor is past it: the server doesn't send it
+  /// again), and Show numbers answers it. A delete that comes down ends it, and one whose 15 minutes ran out while A was
+  /// closed doesn't come back.
+  func testARequestPulledBeforeARelaunchStillShows() async throws {
+    server.serverNow = a.clock * 1000
+    try await a.start()
+    try await rounds(a)
+    server.plantJoin("mac-x")
+    server.plantJoin("mac-y")
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.id), ["mac-x", "mac-y"])
+    try await a.relaunch()
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.stage), [.asking, .asking], "both cards are back")
+    await a.live.showKeyRequestNumbers("mac-x")
+    XCTAssertEqual(server.row(SyncJoin.collection, "mac-x")?.fields["by"] as? String, "mac-a", "Show numbers answers")
+    server.expireJoin("mac-y")
+    try await rounds(a, n: 1)
+    XCTAssertEqual(a.live.keyRequests.approvals.map(\.id), ["mac-x"], "the delete ended mac-y's card")
+
+    server.plantJoin("mac-z")
+    server.plantJoin("mac-w")
+    try await rounds(a, n: 1)
+    XCTAssertTrue(a.live.keyRequests.approvals.contains { $0.id == "mac-z" })
+    // Don't allow before Show numbers sends nothing: the row stays on the server, but the card is done here.
+    await a.live.refuseKeyRequest("mac-z")
+    try await a.relaunch()
+    try await rounds(a, n: 1)
+    XCTAssertFalse(a.live.keyRequests.approvals.contains { $0.id == "mac-z" }, "turned down: it doesn't come back")
+    XCTAssertTrue(a.live.keyRequests.approvals.contains { $0.id == "mac-w" })
+    a.clock += SyncJoin.lifetime + 120
+    try await a.relaunch()
+    try await rounds(a, n: 1)
+    XCTAssertFalse(a.live.keyRequests.approvals.contains { $0.id == "mac-w" }, "ran out while A was closed")
+  }
+
   /// Past the hour's 5 requests the page offers no Ask; once the hour has gone by it does again.
   func testTooManyRequestsOffersAskAgainOnceTheHourHasGone() {
     var now = Date(timeIntervalSince1970: 1_793_000_000)
@@ -226,6 +278,22 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     now += 3_601
     requests.tick(account: account, key: nil)
     XCTAssertEqual(requests.ask, .notAsked, "Ask is offered again")
+
+    // The server's own limit (the account's, which other devices use up too): this device's count says nothing about
+    // it, so its hour runs from the refusal.
+    requests.startAsking(byItself: true)
+    requests.sent([], rejected: [.init(collection: SyncJoin.collection, id: "mac-b", reason: "limited")])
+    XCTAssertEqual(requests.ask, .limited)
+    now += 60
+    requests.tick(account: account, key: nil)
+    XCTAssertEqual(requests.ask, .limited, "not offered again a minute on")
+    XCTAssertFalse(requests.startAsking())
+    // A relaunch's own ask (it asked by itself this hour already): too many, not an Ask that can only be refused.
+    XCTAssertFalse(requests.startAsking(byItself: true))
+    XCTAssertEqual(requests.ask, .limited)
+    now += 3_601
+    requests.tick(account: account, key: nil)
+    XCTAssertEqual(requests.ask, .notAsked, "an hour after the refusal")
   }
 
   /// The key came another way (iCloud Keychain, the code) before the request went up: it never goes.
