@@ -143,7 +143,8 @@ extension AppState {
     updateNotificationMuting()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyNeedsReload {
-      Task { await historyIndex.reload(from: history) }
+      // Only pages added (too many to apply in place): Lazy Search goes on reading what it indexed until they're in.
+      Task { await historyIndex.reload(from: history, keepsIndexedHistory: !summary.historyCleared) }
     } else if !summary.historySyncedItemIDs.isEmpty {
       Task { await historyIndex.applySyncedItems(summary.historySyncedItemIDs, from: history) }
     }

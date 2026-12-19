@@ -1110,7 +1110,6 @@ final class ImportSystem {
             await engine?.setCookies(cookies, profile: profile) ?? 0
           }, passwordSink: savePasswords)
           if one.workspaces > 0 { replaceEmptyStarterWorkspace() }
-          if !payload.history.isEmpty || payload.bookmarks != nil { commands.prewarmLazySearch() }
         } catch {
           one.failures = Dictionary(uniqueKeysWithValues: payload.succeeded.map { ($0, BrowserImportError.unreadable(String(describing: error))) })
             .merging(payload.failures) { new, _ in new }

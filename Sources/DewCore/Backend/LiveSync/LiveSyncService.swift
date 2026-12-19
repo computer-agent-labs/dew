@@ -175,6 +175,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var visitsPending = true
   /// Visits or cleared ranges taken in since the last apply (the app updates or reloads history views).
   @ObservationIgnored private var historyNeedsReload = false
+  /// A clear among them: the reload removes pages.
+  @ObservationIgnored private var historyCleared = false
   @ObservationIgnored private var historySyncedItemIDs: [Int64: Int64] = [:]
   /// Above this many distinct items in one apply, fall back to a single `HistoryIndex.reload(from:)` instead of
   /// re-fetching and merging a large incremental batch.
@@ -2123,6 +2125,7 @@ public final class LiveSyncService: LiveSyncTap {
   func noteSyncedHistory(insertedCount: Int, itemMaxVisitIDs: [Int64: Int64], cleared: Bool) {
     if cleared {
       historyNeedsReload = true
+      historyCleared = true
       historySyncedItemIDs.removeAll()
     } else if insertedCount > 0, !historyNeedsReload {
       for (id, maxVisitID) in itemMaxVisitIDs {
@@ -2139,11 +2142,13 @@ public final class LiveSyncService: LiveSyncTap {
   func drainSyncedHistory(into summary: inout LiveSyncApplySummary) {
     if historyNeedsReload {
       summary.historyNeedsReload = true
+      summary.historyCleared = summary.historyCleared || historyCleared
       summary.historySyncedItemIDs = [:]
     } else if !historySyncedItemIDs.isEmpty {
       summary.historySyncedItemIDs = historySyncedItemIDs
     }
     historyNeedsReload = false
+    historyCleared = false
     historySyncedItemIDs.removeAll()
   }
 

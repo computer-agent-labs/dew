@@ -812,6 +812,7 @@ final class LiveSyncStateTests: XCTestCase {
     var reloadSummary = LiveSyncApplySummary()
     a.live.drainSyncedHistory(into: &reloadSummary)
     XCTAssertTrue(reloadSummary.historyNeedsReload)
+    XCTAssertFalse(reloadSummary.historyCleared, "only pages added: Lazy Search keeps what it indexed")
     XCTAssertTrue(reloadSummary.historyChanged)
     XCTAssertTrue(reloadSummary.historySyncedItemIDs.isEmpty)
 
@@ -821,7 +822,16 @@ final class LiveSyncStateTests: XCTestCase {
     var clearedSummary = LiveSyncApplySummary()
     a.live.drainSyncedHistory(into: &clearedSummary)
     XCTAssertTrue(clearedSummary.historyNeedsReload)
+    XCTAssertTrue(clearedSummary.historyCleared, "pages went: what Lazy Search indexed isn't read again")
     XCTAssertTrue(clearedSummary.historySyncedItemIDs.isEmpty)
+
+    // 4. Too many items, then a clear before the apply: the reload removes pages.
+    a.live.noteSyncedHistory(insertedCount: overflow.count, itemMaxVisitIDs: overflow, cleared: false)
+    a.live.noteSyncedHistory(insertedCount: 0, itemMaxVisitIDs: [:], cleared: true)
+    var both = LiveSyncApplySummary()
+    a.live.drainSyncedHistory(into: &both)
+    XCTAssertTrue(both.historyNeedsReload)
+    XCTAssertTrue(both.historyCleared)
   }
 }
 

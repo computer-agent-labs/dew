@@ -1575,6 +1575,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       Task { @MainActor in
         await app.historyIndex.reload(from: app.history)
         for window in app.allWindows { window.refreshDisplayedTabs(immediately: true) }
+        // Lazy Search indexes what came over once it's in the index (and its shelves), in place of the re-index the
+        // reload scheduled.
+        app.commandSystem?.prewarmLazySearch()
       }
     }
     // SigmaOS from this Mac's own home: never in a dev copy or test run (they don't read the real SigmaOS; E2E uses a

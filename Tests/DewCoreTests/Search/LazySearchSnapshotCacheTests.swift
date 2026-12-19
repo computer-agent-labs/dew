@@ -204,6 +204,38 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertFalse(cache.isIndexed(before))
   }
 
+  /// A change Lazy Search can go on reading past waits for browsing to settle before history is re-indexed; one that
+  /// forgot what it indexed (a reload) re-indexes soon, and a visit meanwhile doesn't push that out: until then the next
+  /// opening indexes all of history in its key handler.
+  func testHistoryIsReindexedSoonOnlyAfterItsIndexWasForgotten() async {
+    makeLargeState()
+    await LazySearchSnapshot.prewarm(env)
+    env.timing.historyRewarm = 3600
+    env.timing.historyRewarmAfterForget = 0
+
+    context.history.append(entry(901, score: 1000, host: "visit.example"))
+    env.historyDidChange(reloaded: false)
+    XCTAssertEqual(env.scheduledHistoryRewarm, 3600, "a visit: once browsing settles")
+    XCTAssertNotNil(env.lazySearchCache.indexedHistory, "an opening reads the history as last indexed meanwhile")
+
+    context.history.removeFirst(10)
+    env.historyDidChange(reloaded: true)
+    XCTAssertNil(env.lazySearchCache.indexedHistory)
+    context.history.append(entry(902, score: 1000, host: "visit.example"))
+    env.historyDidChange(reloaded: false)
+    XCTAssertEqual(env.scheduledHistoryRewarm, 0, "a visit after the reload keeps the re-index soon")
+    await env.historyRewarmSettled()
+    XCTAssertEqual(env.lazySearchCache.indexedHistory?.count, context.history.count, "indexed again, without an opening")
+
+    env.historyDidChange(reloaded: false)
+    XCTAssertEqual(env.scheduledHistoryRewarm, 3600, "once it ran, visits wait again")
+    env.historyDidChange(reloaded: true)
+    env.cancelHistoryRewarm()
+    env.historyDidChange(reloaded: false)
+    XCTAssertEqual(env.scheduledHistoryRewarm, 3600, "the launch's own prewarm took over the re-index")
+    env.cancelHistoryRewarm()
+  }
+
   func testModelResultsUnchangedWithCaches() {
     makeLargeState()
     func results(_ text: String) -> [String] {

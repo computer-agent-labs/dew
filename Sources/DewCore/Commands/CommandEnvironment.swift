@@ -50,6 +50,12 @@ public final class CommandEnvironment {
     /// A ⌘T this soon after Lazy Search opened by itself for a just-named workspace keeps it open
     /// (`newPageAfterNamingWorkspace`).
     public var newPageAfterNamingKeepsOpen: TimeInterval = 2
+    /// History changed while Lazy Search still has an index to read (a visit, pages synced in): re-indexed once browsing
+    /// settles (`historyDidChange`).
+    public var historyRewarm: TimeInterval = 35
+    /// History changed and the index went with what it held (pages removed, history cleared): re-indexed this soon, so
+    /// the next opening doesn't index all of history in its key handler. Enough to take a burst of removals at once.
+    public var historyRewarmAfterForget: TimeInterval = 1
     public init() {}
   }
 
@@ -70,6 +76,12 @@ public final class CommandEnvironment {
   public let registry: CommandRegistry
   /// Tokenized history for Lazy Search, kept across presentations.
   public let lazySearchCache = LazySearchIndexCache()
+  private let historyRewarm = DelayedAction()
+  /// The pending re-index follows a forgotten index (`historyRewarmAfterForget`): a visit meanwhile doesn't push it out.
+  private var historyRewarmSoon = false
+  /// The delay of the re-index scheduled last (tests).
+  private(set) var scheduledHistoryRewarm: TimeInterval?
+  private var historyRewarmTask: Task<Void, Never>?
   /// The app's extensions system (pinned icons, manager, popups); commands prefer it over the context hooks.
   public weak var extensions: (any ExtensionCommandHandling)?
   /// Dew's backend (account, cloud sync, Dew Agent); nil in previews and tests without one.
@@ -138,6 +150,42 @@ public final class CommandEnvironment {
     modals.bringBrowserWindowForward = { [weak self] in self?.context.bringWindowForwardFromMiniWindow() }
     modals.returnToMiniWindow = { [weak self] in self?.context.returnToMiniWindow($0) }
     shortcuts.commandRunsOverPages = { [weak self] id in self.map { $0.isGlobal(id) || $0.isLayerBehind(id) } ?? false }
+  }
+
+  /// History changed (a visit recorded, pages synced in, a reload): re-index it for Lazy Search off the main actor, so the
+  /// next opening doesn't build the history-derived lists itself. Meanwhile an opening reads the history as last
+  /// indexed, so a change that keeps that waits for browsing to settle (`Timing.historyRewarm`). `reloaded`: what was
+  /// indexed may hold pages that are gone, so it's forgotten, and until the history is indexed again the next opening
+  /// indexes all of it in its key handler: that re-index comes soon (`Timing.historyRewarmAfterForget`), and a visit
+  /// meanwhile doesn't push it out.
+  public func historyDidChange(reloaded: Bool) {
+    if reloaded {
+      lazySearchCache.forgetIndexedHistory()
+      historyRewarmSoon = true
+    } else if historyRewarmSoon {
+      return  // the re-index already due soon reads the newest history: it takes this change too
+    }
+    let delay = historyRewarmSoon ? timing.historyRewarmAfterForget : timing.historyRewarm
+    scheduledHistoryRewarm = delay
+    historyRewarm.schedule(after: delay) { [weak self] in
+      guard let self else { return }
+      historyRewarmSoon = false
+      historyRewarmTask = Task { @MainActor in await LazySearchSnapshot.prewarm(self) }
+    }
+  }
+
+  /// Drops the pending re-index: history is indexed some other way now (the launch's and an import's own prewarm), or
+  /// this account's data closes.
+  public func cancelHistoryRewarm() {
+    historyRewarm.cancel()
+    historyRewarmSoon = false
+    scheduledHistoryRewarm = nil
+  }
+
+  /// Returns once the scheduled re-index has run, or was dropped (tests: no wall-clock wait for it).
+  func historyRewarmSettled() async {
+    await historyRewarm.settled()
+    await historyRewarmTask?.value
   }
 
   /// Commands act on `context` from now on (another browser window became the active one).

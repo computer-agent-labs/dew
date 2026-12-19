@@ -249,6 +249,71 @@ final class HistoryIndexTests: XCTestCase {
     index.updateTitle("A refined", forVisitID: firstA.visit.id!, url: a)
     let afterTitle = try await store.indexSnapshot()
     XCTAssertEqual(index.entries, afterTitle.entries)
+
+    // Too many synced pages to apply in place: a reload that only adds keeps what Lazy Search indexed.
+    reloadFlags = []
+    _ = try await store.insertSyncedVisits([.init(uuid: UUID().uuidString, url: "https://d.example/4", title: "D", time: Date(timeIntervalSince1970: 300))])
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertEqual(reloadFlags, [false], "pages added: the search cache is kept")
+    let afterSync = try await store.indexSnapshot()
+    XCTAssertEqual(index.entries, afterSync.entries)
+
+    // One under way beside a reload that may remove pages: whichever is applied says so.
+    reloadFlags = []
+    let removal = Task { await index.reload(from: store) }
+    let synced = Task { await index.reload(from: store, keepsIndexedHistory: true) }
+    await removal.value
+    await synced.value
+    XCTAssertTrue(reloadFlags.contains(true), "a removal's reload overtaken by one that only adds still drops the search cache")
+    reloadFlags = []
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertEqual(reloadFlags, [false], "and the next one that only adds keeps it again")
+
+    // History's Remove takes a page from the store at once and from the index 0.8 s later: a reload that only adds,
+    // in between, drops the search cache, and so does the removal after it, with nothing left to remove here.
+    reloadFlags = []
+    let gone = try await store.remove(urls: [c])
+    _ = try await store.insertSyncedVisits([.init(uuid: UUID().uuidString, url: "https://e.example/5", title: "E", time: Date(timeIntervalSince1970: 310))])
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertEqual(reloadFlags, [true], "a page removed from the store before a reload that only adds: the search cache goes")
+    XCTAssertNil(index.entryID(for: c))
+    XCTAssertTrue(index.removeItems(Set(gone.items.compactMap(\.id))))
+    XCTAssertEqual(reloadFlags, [true, true], "the removal reaching the index after that reload still drops the search cache")
+
+    // Another Mac's clear lands in the store before an earlier pull's reload reads it: that reload drops the search cache.
+    reloadFlags = []
+    try await store.clearSyncedVisits(from: Date(timeIntervalSince1970: 0), until: Date(timeIntervalSince1970: 1_000))
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertEqual(reloadFlags, [true], "a clear in the store before a reload that only adds: the search cache goes")
+    reloadFlags = []
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertEqual(reloadFlags, [false], "and once that's applied, one that only adds keeps it again")
+
+    // A snapshot read while a removal is under way (its Hindsight forget held here) still has the page; the reload that
+    // only adds after the removal's write drops the search cache again, so it can't keep an index built from that one.
+    reloadFlags = []
+    let (gate, release) = AsyncStream<Void>.makeStream()
+    store.hindsightLink.set(Task<HindsightStore?, Never> { for await _ in gate { break }; return nil })
+    let removing = Task { try await store.remove(urls: [a]) }
+    while await store.removals % 2 == 0 { await Task.yield() }
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertNotNil(index.entryID(for: a), "read before the removal's write")
+    release.finish()
+    _ = try await removing.value
+    await index.reload(from: store, keepsIndexedHistory: true)
+    XCTAssertEqual(reloadFlags, [true, true], "a snapshot read during a removal never shares its count with one read after")
+    XCTAssertNil(index.entryID(for: a))
+
+    // The launch's load overtaken by a big pull's reload: the first snapshot applied drops the search cache (a prewarm
+    // after the discarded load indexed an empty history).
+    let launched = HistoryIndex()
+    var launchFlags: [Bool] = []
+    launched.didChange = { launchFlags.append($0) }
+    let load = Task { await launched.load(from: store) }
+    let pull = Task { await launched.reload(from: store, keepsIndexedHistory: true) }
+    await load.value
+    await pull.value
+    XCTAssertEqual(launchFlags, [true], "the first snapshot, from a reload that only adds, still drops the search cache")
   }
 
   /// Synced visits arriving before a snapshot is applied replay only when not already counted in `snapshot.lastVisitID`.

@@ -124,7 +124,6 @@ extension ImportSystem {
           summary.visits = s.visits
           summary.succeeded.formUnion(merged)
           if summary.workspaces > 0 { replaceEmptyStarterWorkspace() }
-          if parts.contains(.history) || parts.contains(.tags) { commands.prewarmLazySearch() }
         } catch {
           for type in merged { summary.failures[type] = .unreadable(String(describing: error)) }
         }
@@ -286,7 +285,6 @@ extension ImportSystem {
           summary.visits = s.visits
           summary.succeeded.formUnion(merged)
           if summary.workspaces > 0 { replaceEmptyStarterWorkspace() }
-          if parts.contains(.history) || parts.contains(.tags) { commands.prewarmLazySearch() }
         } catch {
           // Logged, not shown: a merge's own error isn't for people (`ImportProblem` says it couldn't be read). Only
           // bringing it over carries words to show.

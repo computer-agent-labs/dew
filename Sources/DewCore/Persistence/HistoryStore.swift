@@ -55,6 +55,12 @@ public actor HistoryStore {
 
   public init(database: AppDatabase) { self.database = database }
 
+  /// Counts pages leaving the store (a removal, a clear, another Mac's clear): once as each starts and again once its
+  /// write is done, so a snapshot read while one is under way (still holding the pages) never carries the count of one
+  /// read after (`HistoryIndexSnapshot.storeRemovals`). An index that keeps what it indexed can tell its pages may be
+  /// gone.
+  public private(set) var removals = 0
+
   /// What Hindsight kept of the pages read: history's clears and removals take it too, on this
   /// Mac and when another Mac's clear arrives. Set before the backend starts, while the store is still opening off the
   /// main thread: a clear that comes in meanwhile waits for it rather than missing it.
@@ -175,6 +181,8 @@ public actor HistoryStore {
   /// don't live in history, so they stay where they are. A page a tag still points at stays until this Mac's tags have
   /// moved to Shelves: `keepsUnmovedTags`.)
   public func clear(since: Date? = nil) async throws {
+    removals += 1
+    defer { removals += 1 }
     await hindsightLink.forget(.range(from: since, until: nil))
     try await database.writer.write { db in
       if let since {
@@ -209,6 +217,8 @@ public actor HistoryStore {
 
   /// History's Remove: these pages leave history, every visit of them.
   public func remove(urls: [URL]) async throws -> Removed {
+    removals += 1
+    defer { removals += 1 }
     let captures = await hindsightLink.forget(.urls(urls.map(\.absoluteString)))
     var removed = try await database.writer.write { db in
       var removed = Removed()
@@ -475,6 +485,8 @@ public actor HistoryStore {
   /// Another Mac cleared its history from `from` to `until`: the synced visits made then go here too.
   /// Visits this Mac hasn't synced yet stay: the clear was of what the account had then.
   public func clearSyncedVisits(from: Date, until: Date) async throws {
+    removals += 1
+    defer { removals += 1 }
     await hindsightLink.forget(.range(from: from, until: until))
     try await database.writer.write { db in
       try Self.deleteVisits(db, where: "synced = 1 AND visitedAt >= ? AND visitedAt <= ?", arguments: [from, until])

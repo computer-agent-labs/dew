@@ -226,7 +226,7 @@ final class CommandSystem {
     CommandBarFieldRegistry.fieldDidEdit = nil
     CommandBarFieldRegistry.isCurrentSession = { _ in true }
     viewWarmUp.cancel()
-    historyRewarm.cancel()
+    env.cancelHistoryRewarm()
     shelvesRewarm.cancel()
     cancelCommandPreload()
     env.context.shelfLibrary?.onShelvesChange = nil
@@ -348,6 +348,8 @@ final class CommandSystem {
   /// Tokenize / index history off the main actor so the first Lazy Search opens fast (call again after large history
   /// imports).
   func prewarmLazySearch(after delay: TimeInterval = 0) {
+    // It indexes the newest history itself: a re-index the load or import scheduled would build the same lists again.
+    env.cancelHistoryRewarm()
     Task { @MainActor [env] in
       if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
       await LazySearchSnapshot.prewarm(env)
@@ -393,23 +395,17 @@ final class CommandSystem {
     model.makeSnapshotIndexes()
   }
 
-  private let historyRewarm = DelayedAction()
   private let shelvesRewarm = DelayedAction()
 
   private func prewarmShelves() {
     Task { @MainActor [env] in await LazySearchSnapshot.prewarmShelves(env) }
   }
 
-  /// History changed (visit recorded, reload): re-index it for Lazy Search once browsing settles, off the main actor, so
-  /// the next presentation doesn't rebuild the history-derived lists itself (meanwhile it reads the history as last
-  /// indexed). A reload can have removed pages: until it's indexed, the next presentation indexes it itself.
+  /// History changed (visit recorded, pages synced in, reload): Lazy Search re-indexes it
+  /// (`CommandEnvironment.historyDidChange`).
   func historyDidChange(reloaded: Bool = false) {
-    if reloaded { env.lazySearchCache.forgetIndexedHistory() }
+    env.historyDidChange(reloaded: reloaded)
     currentLazySearchModel?.refreshAppScopesFromLiveHistory()
-    historyRewarm.schedule(after: 35) { [weak self] in
-      guard let env = self?.env else { return }
-      Task { @MainActor in await LazySearchSnapshot.prewarm(env) }
-    }
   }
 
   /// Forward `BrowserHandleDelegate.browser(_:handleKeyEvent:isPreDispatch:)` here.

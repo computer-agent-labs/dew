@@ -27,6 +27,8 @@ public struct HistoryIndexSnapshot: Sendable {
   public var entryByItemID: [Int64: HistoryEntry]? = nil
   public var itemIDByURL: [String: Int64]? = nil
   public var indexByItemID: [Int64: Int]? = nil
+  /// The store's count of removals when it was read (`HistoryStore.removals`).
+  public var storeRemovals = 0
 
   public struct WorkspaceScore: Sendable, Equatable {
     public var score: Double
@@ -67,9 +69,15 @@ public final class HistoryIndex {
   private var activeSnapshotReads = 0
   /// Bumped whenever `removeItems` runs so an in-flight `applySyncedItems(_:from:)` falls back to a clean reload.
   private var removalGeneration = 0
-  /// Called after `entries` changed (load / reload: `reloaded`; a recorded visit); the command bar re-indexes history off
-  /// the main actor.
+  /// Called after `entries` changed; the command bar re-indexes history off the main actor. `reloaded`: pages may be gone
+  /// (a load, a reload, removals), so what it indexed before isn't read again; not for a recorded visit or pages synced in,
+  /// which only add or move pages.
   public var didChange: ((_ reloaded: Bool) -> Void)?
+  /// A reload under way may hold removals: the reload that's applied (the latest) reports `reloaded`, even one that only
+  /// adds pages (`reload(from:keepsIndexedHistory:)`).
+  private var reloadRemoves = false
+  /// The store's count of removals in the snapshot applied last (nil: none yet).
+  private var appliedStoreRemovals: Int?
 
   public init() {}
 
@@ -100,6 +108,12 @@ public final class HistoryIndex {
   }
 
   public func apply(_ snapshot: HistoryIndexSnapshot) {
+    apply(snapshot, reloaded: true)
+  }
+
+  private func apply(_ snapshot: HistoryIndexSnapshot, reloaded: Bool) {
+    reloadRemoves = false
+    appliedStoreRemovals = snapshot.storeRemovals
     entries = snapshot.entries
     itemIDs = snapshot.itemIDs
     workspaceScores = snapshot.workspaceScores
@@ -154,7 +168,7 @@ public final class HistoryIndex {
     for update in queuedTitles {
       _ = applyTitleUpdate(update.title, forVisitID: update.visitID, url: update.url)
     }
-    didChange?(true)
+    didChange?(reloaded)
   }
 
   /// History entry id for a page URL (joins open tabs with their history item).
@@ -236,7 +250,11 @@ public final class HistoryIndex {
       }
       latestVisitByItem.removeValue(forKey: id)
     }
-    guard let start = firstRemoved else { return true }
+    guard let start = firstRemoved else {
+      // A reload already dropped them here; what Lazy Search indexed before it may still hold them.
+      didChange?(true)
+      return true
+    }
     var write = start
     for read in start..<entries.count {
       let itemID = itemIDs[read]
@@ -505,8 +523,12 @@ public final class HistoryIndex {
 
   private var reloadGeneration = 0
 
-  /// History changed in the store: re-read it (only the latest of overlapping reloads is applied).
-  public func reload(from store: HistoryStore) async {
+  /// History changed in the store: re-read it (only the latest of overlapping reloads is applied). `keepsIndexedHistory`:
+  /// the change only added pages (another Mac's, too many to apply in place), so Lazy Search may go on reading what it
+  /// indexed until the new history is indexed; unless a reload that may remove pages is under way with it, or pages left
+  /// the store since the snapshot this index holds (`HistoryStore.removals`).
+  public func reload(from store: HistoryStore, keepsIndexedHistory: Bool = false) async {
+    if !keepsIndexedHistory { reloadRemoves = true }
     reloadGeneration += 1
     let generation = reloadGeneration
     activeSnapshotReads += 1
@@ -519,7 +541,9 @@ public final class HistoryIndex {
       }
       return
     }
-    apply(snapshot)
+    // Pages left the store since the snapshot applied last (History's Remove before it drops them here, a clear), or
+    // this is the first snapshot: what Lazy Search indexed may hold pages this one doesn't, so it goes too.
+    apply(snapshot, reloaded: reloadRemoves || snapshot.storeRemovals != appliedStoreRemovals)
   }
 }
 
@@ -655,7 +679,7 @@ extension HistoryStore {
       return HistoryIndexSnapshot(entries: entries, itemIDs: itemIDs, workspaceScores: workspaceScores,
                                   lastVisitID: lastVisitID, latestVisitByItem: latestVisitByItem,
                                   idByURL: idByURL, entryByItemID: entryByItemID,
-                                  itemIDByURL: itemIDByURL, indexByItemID: indexByItemID)
+                                  itemIDByURL: itemIDByURL, indexByItemID: indexByItemID, storeRemovals: removals)
     }
   }
 

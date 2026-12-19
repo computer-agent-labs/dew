@@ -17,6 +17,9 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
   public var notificationSettingChanged = false
   /// History was cleared or too many items arrived for incremental apply (the index reloads from the store).
   public var historyNeedsReload = false
+  /// The reload is for a clear (here or on another Mac): pages went, so what Lazy Search indexed isn't read again. Without
+  /// one, the reload only adds pages.
+  public var historyCleared = false
   /// Touched `historyItem.id` -> highest inserted `historyVisit.id` when an incremental apply is enough.
   public var historySyncedItemIDs: [Int64: Int64] = [:]
   /// History visits came in or went (the history index updates or reloads).
