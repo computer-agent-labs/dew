@@ -214,7 +214,11 @@ extension UIAnchors {
     "site-search-built-in": "Settings › General › Site Search, under Built in",
     // No control anywhere (`DewSettings.noControlKeys`): asked of Dew Agent.
     "favorite-rows": "Not in Settings: Dew Agent changes it when asked",
-  ]
+  ].merging(DewSettings.siteFields.flatMap { field in
+    // The site sheet's rows, in a sheet over Settings (`websites.sites`): Default's, and each site's own.
+    [("default-\(field.name)", "Settings › Websites › Site settings, under Default: \(field.title)"),
+     ("site-\(field.name)", "Settings › Websites › Site settings, under the site: \(field.title) (or the site's settings in the page's menu)")]
+  }, uniquingKeysWith: { first, _ in first })
 
   /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).
   /// While the sheet is closed, a guide's step on the control points at that row, as Set waypoints… stands for the

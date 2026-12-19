@@ -377,6 +377,59 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(env.settings.settings.siteSearchShortcuts, [:])
   }
 
+  /// The site sheet's settings as `dew settings` keys: the defaults as choices of the pickers' words, each site's own as a
+  /// list of sites. A change goes through the sheet's editor: the row is made, the engine gets the site's content
+  /// setting, and a site back at the default loses its value (its row goes once it has nothing of its own).
+  func testSiteSettingsChangeThroughTheSiteSheetsEditor() throws {
+    let (env, _) = environment()
+    let library = BrowserLibrary()
+    let engine = MockBrowserEngine(loadDuration: .zero)
+    env.sitePreferences = SitePreferencesHost(store: LibrarySitePreferenceStore(library: library), engine: engine)
+    // A site, by its domain or an address, without "www.".
+    XCTAssertEqual(try DewSettings.setItem("site-zoom", "https://www.NYTimes.com/section", to: "120", env: env), "120%")
+    XCTAssertEqual(library.pagePreference(for: URL(string: "https://nytimes.com/"))?.zoomFactor, 1.2)
+    XCTAssertEqual(try DewSettings.setItem("site-camera", "meet.example", to: "allow", env: env), "Allow")
+    XCTAssertEqual(engine.profileContentSettings[.shared]?["\(ContentSettingKind.camera.rawValue)|https://meet.example"], .allow)
+    XCTAssertEqual(DewSettings.setting("site-zoom")?.list?.items(env).map(\.name), ["nytimes.com"])
+    XCTAssertEqual(try DewSettings.item("site-zoom", "www.nytimes.com", env: env), "120%")
+    // Back to the default: the value goes, and the row with it once nothing of its own is left.
+    XCTAssertEqual(try DewSettings.setItem("site-camera", "meet.example", to: "", env: env), "")
+    XCTAssertNil(library.pagePreference(for: URL(string: "https://meet.example/")))
+    XCTAssertNotEqual(engine.profileContentSettings[.shared]?["\(ContentSettingKind.camera.rawValue)|https://meet.example"], .allow, "the engine's Allow goes too")
+    // A zoom off the sheet's steps that ⌘+ or an import kept (125%) reads back and sets again, as a card's Undo does.
+    XCTAssertEqual(try DewSettings.setItem("site-zoom", "zoomed.example", to: "125", env: env), "125%")
+    XCTAssertEqual(try DewSettings.item("site-zoom", "zoomed.example", env: env), "125%")
+    XCTAssertEqual(try DewSettings.setItem("site-zoom", "zoomed.example", to: "125%", env: env), "125%")
+    // Refused: not a website, one named in lookalike letters (Cyrillic о: the engine would change another domain), a
+    // value the sheet doesn't offer, a site's "Dew" (that's the default).
+    for (key, item, value) in [("site-zoom", "settings", "110"), ("site-camera", "g\u{043E}\u{043E}gle.com", "never"), ("site-zoom", "a.example", "125.5"),
+                               ("site-zoom", "a.example", "600"), ("site-autoplay", "a.example", "ask"), ("site-user-agent", "a.example", "dew"),
+                               ("site-zoom", "abcdefghijklmnopabcdefghijklmnop", "110")] {
+      XCTAssertThrowsError(try DewSettings.setItem(key, item, to: value, env: env), "\(key) \(item) \(value)")
+    }
+    // The defaults: every site's, as the Default sheet's pickers name them; its camera has no Allow.
+    XCTAssertEqual(DewSettings.setting("default-zoom")?.get(env), "100%")
+    XCTAssertEqual(try DewSettings.set("default-zoom", to: "110", env: env), "110%")
+    XCTAssertEqual(library.defaultPagePreference.zoomFactor, 1.1)
+    XCTAssertEqual(try DewSettings.set("default-location", to: "never", env: env), "Never")
+    // What would let pages use a permission without asking, which no outside agent's `dew` does: Allow for a site or
+    // every site, or a site's own Never removed while the default is Allow. Never, Ask, auto-play and zoom aren't.
+    XCTAssertTrue(DewSettings.allowsSitePermission("site-camera", value: "allow", env: env))
+    XCTAssertTrue(DewSettings.allowsSitePermission("default-notifications", value: "Allow", env: env))
+    XCTAssertTrue(DewSettings.allowsSitePermission("DEFAULT-LOCATION", value: "allow", env: env), "any case, as set takes it")
+    XCTAssertTrue(DewSettings.allowsSitePermission("default_notifications", value: "allow", env: env), "\"_\" for \"-\", as set takes it")
+    XCTAssertFalse(DewSettings.allowsSitePermission("site-camera", value: "never", env: env))
+    XCTAssertFalse(DewSettings.allowsSitePermission("site-location", value: "", env: env), "the default is Never")
+    XCTAssertFalse(DewSettings.allowsSitePermission("site-autoplay", value: "allow", env: env))
+    XCTAssertFalse(DewSettings.allowsSitePermission("site-zoom", value: "150", env: env))
+    _ = try DewSettings.set("default-location", to: "allow", env: env)
+    XCTAssertTrue(DewSettings.allowsSitePermission("site-location", value: "", env: env), "back to an Allow default")
+    _ = try DewSettings.set("default-location", to: "never", env: env)
+    XCTAssertEqual(try DewSettings.set("default-user-agent", to: "safari", env: env), "Safari")
+    XCTAssertThrowsError(try DewSettings.set("default-camera", to: "allow", env: env))
+    XCTAssertEqual(DewSettings.siteDefaultWord(.zoom, env: env), "110%")
+  }
+
   /// `dew settings` turns Dew's own keywords off and on (`site-search-built-in`): its list is the ones turned off, and an
   /// item with no value is on.
   func testBuiltInSiteSearchKeywordsTurnOffAndOn() throws {

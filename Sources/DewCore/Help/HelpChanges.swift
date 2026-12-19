@@ -15,12 +15,16 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// A Site Search keyword of theirs whose built-in keyword is off (`CommandSettings.siteSearchOff`, or turned off on the
   /// same card): without theirs it searches nothing, which its words say.
   public var builtInOff = false
-  public init(key: String, section: String, title: String, item: String? = nil, from: String, to: String, builtInOff: Bool = false) {
+  /// A site's own setting (`site-zoom`…, the item its site): what the default gives it, which "" stands for ("100%"),
+  /// so the card says "100% (default)". Nil for any other setting.
+  public var defaultWord: String?
+  public init(key: String, section: String, title: String, item: String? = nil, from: String, to: String, builtInOff: Bool = false,
+              defaultWord: String? = nil) {
     self.key = key; self.section = section; self.title = title; self.item = item; self.from = from; self.to = to
-    self.builtInOff = builtInOff
+    self.builtInOff = builtInOff; self.defaultWord = defaultWord
   }
 
-  enum CodingKeys: String, CodingKey { case key, section, title, item, from, to, builtInOff }
+  enum CodingKeys: String, CodingKey { case key, section, title, item, from, to, builtInOff, defaultWord }
 
   /// Choice values renamed since a change was saved, by setting key: a change saved before reads as the current choice,
   /// so its line says what Settings says and its Undo finds the setting as the card left it (the shortcut style's old
@@ -37,6 +41,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     title = try c.decode(String.self, forKey: .title)
     item = try c.decodeIfPresent(String.self, forKey: .item)
     builtInOff = try c.decodeIfPresent(Bool.self, forKey: .builtInOff) ?? false
+    defaultWord = try c.decodeIfPresent(String.self, forKey: .defaultWord)
     let renamed = Self.renamedValues[key] ?? [:]
     from = try c.decode(String.self, forKey: .from)
     to = try c.decode(String.self, forKey: .to)
@@ -47,6 +52,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// "Websites › Preview URL on hover: Off → On"; the person's text cut short ("Keep GitHub and Linear together. Gro…"),
   /// and a value that could be long (a folder), but not the theme's colors in words, which the card shows whole.
   public var line: String {
+    if let item, isSite { return "\(item) › \(title): \(itemWord(from)) → \(itemWord(to))" }
     if let item { return "\(title) › \(item): \(Self.short(itemWord(from))) → \(Self.short(itemWord(to)))" }
     if isPersonsText { return "\(section) › \(title): \(Self.short(from, text: true)) → \(Self.short(to, text: true))" }
     let shown: (String) -> String = key == "theme-colors" ? { Self.word($0, key: "theme-colors") } : { Self.short(Self.word($0, key: self.key)) }
@@ -55,6 +61,10 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// The line for Dew Agent (the changes it lists, and a setting change's result), which proposes the old value to undo it: the
   /// person's text whole, quoted and labeled (`quoted`).
   public var fullLine: String {
+    if let item, isSite {
+      let word = { (value: String) in value.isEmpty ? "the default (\(self.defaultWord ?? "as Default says"))" : value }
+      return "Settings for \(item) › \(title): \(word(from)) → \(word(to))"
+    }
     if let item, isOnOff { return "\(title) built-in \(item): \(from.isEmpty ? "on" : from) → \(to.isEmpty ? "on" : to)" }
     if let item { return "\(title) \(item): \(from.isEmpty ? "none of theirs" : from) → \(to.isEmpty ? "removed" : to)" }
     return isPersonsText ? "\(section) › \(title): \(Self.quoted(from)) → \(Self.quoted(to))" : "\(section) › \(title): \(Self.word(from)) → \(Self.word(to))"
@@ -73,14 +83,20 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   }
 
   /// The setting as the person reads it, a list's item by name ("Site Search › yt"): in a toast that says what changed.
-  public var shownName: String { item.map { "\(title) › \($0)" } ?? title }
+  public var shownName: String { item.map { isSite ? "\($0) › \(title)" : "\(title) › \($0)" } ?? title }
+
+  /// A site's own setting (`site-zoom`…): its item is the site, and "" is the default's value.
+  public var isSite: Bool { item != nil && DewSettings.siteSetting(key).map { !$0.isDefault } == true }
 
   /// One of Dew's own items turned off or on (`DewSettingList.noValue`: `site-search-built-in`), not one of the person's
   /// with a value of its own: the card shows no value under it.
   public var isOnOff: Bool { item != nil && key == DewSettings.builtInSiteSearchKey }
 
   /// A list item's value in words: the site a Site Search keyword searches (`DewSettings.itemWord`).
-  public func itemWord(_ value: String) -> String { DewSettings.itemWord(value, key: key, item: item ?? "", builtInOff: builtInOff) }
+  public func itemWord(_ value: String) -> String {
+    if isSite, value.isEmpty { return defaultWord.map { "\($0) (default)" } ?? "the default" }
+    return DewSettings.itemWord(value, key: key, item: item ?? "", builtInOff: builtInOff)
+  }
 
   /// A card of one list's items alone, by what it does to them: "Add a Site Search keyword", "Change 2 Site Search
   /// keywords" (`past`: "Added…", the toast's). Nil for any other card.
@@ -93,7 +109,7 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   /// The card's main button for one list's items alone: Add, Remove, or Change for a change or a mix; Dew's own turned
   /// Turn off or Turn on. Nil for any other.
   public static func itemVerb(_ changes: [HelpSettingChange]) -> String? {
-    guard let first = changes.first, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) else { return nil }
+    guard let first = changes.first, changes.allSatisfy({ $0.key == first.key && $0.item != nil }), !first.isSite else { return nil }
     let kinds = Set(changes.compactMap(\.itemChange))
     if first.isOnOff { return kinds == [.add] ? "Turn off" : kinds == [.remove] ? "Turn on" : "Change" }
     return kinds == [.add] ? "Add" : kinds == [.remove] ? "Remove" : "Change"
@@ -134,11 +150,15 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
       }
       return "\(colors.section) › Personal theme: \(names(colors.from)) → \(names(colors.to))"
     }
-    if let first = changes.first, first.item != nil, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) {
+    // One site's: "Settings for nytimes.com › Zoom: 100% (default) → 125%", or its settings by name.
+    if let first = changes.first, let site = first.item, changes.allSatisfy({ $0.isSite && $0.item == site }) {
+      return changes.count == 1 ? "Settings for \(first.line)" : "Settings for \(site): " + changes.map(\.title).joined(separator: ", ")
+    }
+    if let first = changes.first, first.item != nil, !first.isSite, changes.allSatisfy({ $0.key == first.key && $0.item != nil }) {
       let names = DewSettings.itemNames[first.key]?.many ?? "items"
       return "\(first.title): \(changes.count) \(names), " + changes.compactMap(\.item).joined(separator: ", ")
     }
-    return "\(changes.count) settings: " + changes.map { change in change.item.map { "\(change.title) \($0)" } ?? change.title }.joined(separator: ", ")
+    return "\(changes.count) settings: " + changes.map { change in change.isSite ? change.shownName : change.item.map { "\(change.title) \($0)" } ?? change.title }.joined(separator: ", ")
   }
 
   /// Puts the setting back as it was before the card, while it's still what the card set (a value changed since is the

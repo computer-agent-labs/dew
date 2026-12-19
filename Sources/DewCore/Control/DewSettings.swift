@@ -204,6 +204,7 @@ public enum DewSettings {
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
+  ] + siteSettings + [
     .bool("peek-favorite-links", section: "Pages & Links", title: "Peek links from favorites", .peekFavoriteLinks),
     .bool("peek-pinned-page-links", section: "Pages & Links", title: "Peek links from pinned pages", .peekPinnedPageLinks),
     .bool("keep-peek-open", section: "Pages & Links", title: "Keep Peek open when switching pages", .keepPeekOpen),
@@ -628,12 +629,16 @@ public enum DewSettings {
   /// mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
   /// conflicts and modifiers, Advanced's performance switches, and the plain switches Dew Agent could otherwise only
   /// explain (Page previews, Suggestions, Ask before quitting, Blur behind Lazy Search, One shortcut enters and leaves
-  /// Focus mode, the cheat sheet's Expert Mode, Label windows in Mission Control, the Stoplight island). Never cookies, notifications from pages, AI's switches, agents' access
-  /// (`command-line`), sync or anything else a page's injected text would want changed.
+  /// Focus mode, the cheat sheet's Expert Mode, Label windows in Mission Control, the Stoplight island). Never cookies, the
+  /// Notifications tab's switches, AI's switches, agents' access (`command-line`), sync or anything else a page's injected
+  /// text would want changed; pages' own notifications only as a site setting, below.
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
-  /// searches when the person types it, and the card shows the address it would search.
-  public static let helpCardKeys: Set<String> = [
+  /// searches when the person types it, and the card shows the address it would search. The site settings
+  /// (`default-zoom`, `site-zoom`… `DewSettings+Sites`) take cards with any value their sheet offers, Allow included
+  /// (for a site, and for every site's location and notifications): the card names the site and the value, and nothing
+  /// changes until the person presses Change. Help is told to propose Allow only when the person asked for it.
+  public static let helpCardKeys: Set<String> = Set<String>([
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "stoplight-island", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
     "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace",
@@ -643,7 +648,7 @@ public enum DewSettings {
     "unload-unused-pages", "unload-after", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
     "tidy-instructions", "site-search", "site-search-built-in", "mission-control-labels", "auto-collapse-ask-dew",
     "favorite-rows",
-  ]
+  ]).union(siteSettingKeys)
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
 
@@ -666,7 +671,7 @@ public enum DewSettings {
     "preferences.find.apps-without-asking": "which apps' links skip the mini-window is the person's, from the link's own prompt",
     "preferences.find.ad-blocker": "blocking ads and trackers is the person's: a page's text would want it off",
     "preferences.find.website-data": "it deletes websites' cookies and storage",
-    "preferences.find.site-settings": "each site's own settings are a list, on its own sheet",
+    "preferences.find.site-settings": "a sheet of each site's settings: their rows are the default- and site- settings",
     // Dew Agent's own permissions and what other agents may do: only the person grants them.
     "preferences.find.auto-mode": "Dew Agent's own permissions",
     "preferences.find.auto-sites": "Dew Agent's own permissions",
@@ -742,6 +747,8 @@ public enum DewSettings {
         "workspace-switch-landing", "favorite-rows"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
+    // The site settings' rows, the default one included (`LiveSyncRecords`' site records).
+    if siteSetting(key) != nil { return true }
     guard let setting = setting(key) else { return false }
     if setting.inCommandSettings { return true }
     guard let preference = setting.preference else { return false }
@@ -882,7 +889,11 @@ public enum DewSettings {
       throw DewSettingError.unavailable(key: setting.key, reason: unavailableReason(setting.key, env: env) ?? "it's only for the accounts trying it.")
     }
     let (kept, keptValue) = try list.check(name, value.trimmingCharacters(in: .whitespacesAndNewlines))
-    list.set(env, kept, keptValue)
+    if let site = siteSetting(setting.key) {
+      try setSite(site.field, host: kept, word: keptValue.isEmpty ? nil : keptValue, env: env)
+    } else {
+      list.set(env, kept, keptValue)
+    }
     return try item(setting.key, kept, env: env)
   }
 

@@ -824,7 +824,7 @@ extension DewCommands {
     Command(name: "run", usage: "run <command id or title> [--tab <page> | --workspace <ws>]", summary: "Runs a command, as picking it in the command bar does; on a named page or workspace (for the commands that take one) instead of what's in front.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
     Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> [<item>] | set <key> [<item>] <value> | remove <key> <item> | open [<section>]",
-            summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>; set site-search-built-in <keyword> off|on turns one of Dew's own off or on.") { dew, args in try dew.settings(args) },
+            summary: "Lists, reads and changes settings, or opens the Settings window. A list (site-search: your Site Search keywords) changes an item at a time: set site-search <keyword> <address with %s>, remove site-search <keyword>; set site-search-built-in <keyword> off|on turns one of Dew's own off or on. A site's own settings are lists of sites too: set site-zoom example.com 120%, remove site-zoom example.com (back to the default); default-zoom and the other default- keys are every site's.") { dew, args in try dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all] | like <browser> [--dry-run]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
     Command(name: "buttons", usage: "buttons [list] | add <command> [--in top|pill|sidebar|sidebar-bottom|sidebar-actions|page-row] [--after <button>] | hide <button> [--in …] | show <button> [--in …] [--after …] | move <button> --in … [--after <button>] | reset | icon <button> <SF Symbol name, emoji, custom:<id> or default> | reset-icons",
@@ -1707,6 +1707,9 @@ extension DewCommands {
           throw Failure(removing ? "usage: dew settings remove \(setting.key) <\(list.one)>" : "usage: dew settings set \(setting.key) <\(list.one)> <value>", code: 2)
         }
         let had = try listing { try DewSettings.item(setting.key, rest[1], env: env) }
+        if Self.fromAgent, DewSettings.allowsSitePermission(setting.key, value: removing ? "" : rest.dropFirst(2).joined(separator: " "), env: env) {
+          throw Failure(DewSettings.agentAllowRefusal, code: DewPermissionPrompts.personOnlyCode)
+        }
         // Removing one of Dew's own from the turned-off list turns it back on, already on or not.
         if removing, had.isEmpty, list.noValue == nil { throw Failure("no \(list.one) \"\(rest[1])\" of yours in \(setting.key)") }
         let value = try listing { try DewSettings.setItem(setting.key, rest[1], to: removing ? "" : rest.dropFirst(2).joined(separator: " "), env: env) }
@@ -1714,10 +1717,13 @@ extension DewCommands {
         return Output(removing && list.noValue == nil ? "removed \(rest[1]) from \(setting.key)" : "\(setting.key) \(rest[1]) = \(shown)",
                       data: ["key": setting.key, "item": rest[1], "value": value])
       }
-      guard verb == "set" else { throw Failure("dew settings remove takes a list setting (site-search) and its item", code: 2) }
+      guard verb == "set" else { throw Failure("dew settings remove takes a list setting (site-search, site-zoom…) and its item", code: 2) }
       guard rest.count >= 2 else { throw Failure("usage: dew settings set <key> <value>", code: 2) }
       do {
         var given = rest.dropFirst().joined(separator: " ")
+        if Self.fromAgent, DewSettings.allowsSitePermission(rest[0], value: given, env: env) {
+          throw Failure(DewSettings.agentAllowRefusal, code: DewPermissionPrompts.personOnlyCode)
+        }
         // A folder means what it means in the shell (the app's own working directory is /).
         if DewSettings.setting(rest[0])?.key == "downloads-folder", given != "ask" { given = path(given).path }
         // Favorite rows go up one row at a time (`DewSettings.favoriteRowsStepRefusal`), down any number at once.

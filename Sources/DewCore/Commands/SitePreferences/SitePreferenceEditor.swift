@@ -608,7 +608,8 @@ public final class SitePreferenceEditor {
 
   // MARK: Edits
 
-  public func setPermission(_ kind: SitePermissionKind, _ value: PagePreference.Permission) {
+  /// `value` nil: the site takes the default's again (a row left with nothing of its own goes).
+  public func setPermission(_ kind: SitePermissionKind, _ value: PagePreference.Permission?) {
     mutate(setting: [kind.contentSetting]) { SitePreferenceRules.setPermission(kind, value, on: $0) }
   }
 

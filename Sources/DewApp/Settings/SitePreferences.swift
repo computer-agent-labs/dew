@@ -370,7 +370,9 @@ final class PreferencesListModal: NSView {
   /// `host`: that site chosen (a page's "Settings for" its site); else the first site.
   init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState, host: String? = nil) {
     self.app = app
-    list = SitePreferencesList(sites: sites, env: env, app: app, initialSelection: host.map { .site($0) } ?? .firstSite, showsTitle: true)
+    // "" is the Default row (Help's Show me where for a default- setting).
+    list = SitePreferencesList(sites: sites, env: env, app: app, initialSelection: host.map { $0.isEmpty ? .defaultRow : .site($0) } ?? .firstSite,
+                               showsTitle: true)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = Self.cornerRadius

@@ -287,8 +287,8 @@ public struct ShelfPickerRequest: Equatable, Sendable {
 
 /// The single modal state. Tabs/workspaces are referenced by id.
 public enum Modal: Equatable {
-  /// Website settings: the sites and their settings, with `host` chosen when given (a page's "Settings for" its site),
-  /// else the first site.
+  /// Website settings: the sites and their settings, with `host` chosen when given (a page's "Settings for" its site;
+  /// "": the Default row), else the first site.
   case preferencesList(host: String? = nil)
   case lazySearch(LazySearchRequest)
   case workspaceMoveView(ModalTarget)

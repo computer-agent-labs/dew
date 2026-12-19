@@ -74,6 +74,9 @@ public final class CommandEnvironment {
   public weak var extensions: (any ExtensionCommandHandling)?
   /// Dew's backend (account, cloud sync, Dew Agent); nil in previews and tests without one.
   public var backend: DewBackend?
+  /// The site settings' rows and engine (Settings › Websites, a page's site settings), set by the app; nil in previews
+  /// and tests without them. `dew settings`' and Help's site settings change them (`DewSettings+Sites`).
+  public var sitePreferences: SitePreferencesHost?
   /// The tab Settings › Passwords & AutoFill opens on ("Show saved addresses", the suggestions' "Manage addresses").
   public var autofillSection: AutofillSection = .passwords
   /// Settings › Shortcuts opens on its clashing rows, once ("Show conflicts" on): an extension key clash's toast.
