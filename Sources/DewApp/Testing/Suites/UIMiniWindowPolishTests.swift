@@ -930,7 +930,14 @@ extension UISuites {
         ("fast, for the main window", try fixtureAddress(), 0, true, true, 1), ("fast, D twice", try fixtureAddress(), 0, true, false, 2),
       ]
       let otherTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: otherID), "id")), "other tab")
+      // Keys typed before the picked page's document is in are held for it, up to Dew's own wait for the page
+      // (`ActivationStandIn.pageWait`), and go to whichever window has the keyboard when that ends: the window the
+      // next case makes key, if a slow page still has them then.
+      @MainActor func keysHeld() -> Bool { ActivationStandIn.isUp || ActivationStandIn.waitsForPage }
+      let holdLimit = ActivationStandIn.linkWait + ActivationStandIn.pageWait + 1
       for (label, typed, pause, fast, toMain, presses) in cases {
+        let settled = await ctx.poll(timeout: holdLimit) { !keysHeld() }
+        ctx.expect(settled, "\(label): no keys of the case before are still held")
         if presses > 1 {
           await d.e2eOpenMiniWindow(tabID: otherID)
           try await ctx.waitUntil("another mini-window open", timeout: 3) { d.e2eMiniWindow(tabID: otherID) != nil }
@@ -966,7 +973,17 @@ extension UISuites {
             ?? (fast ? (app.library.allTabs + app.actions.recentlyClosed).last { !tabsBefore.contains($0.id) } : nil)
         }
         try await ctx.waitUntil("\(label): it opens in a mini-window", timeout: 5) { newPage() != nil }
-        if fast { await ctx.sleep(1) }
+        if fast {
+          // A search's page loads from the web, slower on some Macs: its D waits for it as long as Dew holds it, then
+          // acts. Wait for that, not a fixed time.
+          let delivered = await ctx.poll(timeout: holdLimit) { !keysHeld() }
+          ctx.log("\(label): held keys sent on \(delivered)")
+          _ = await ctx.poll(timeout: 1) {
+            newPage().map { isDone($0) || d.e2eMiniWindow(tabID: $0.id.uuidString) == nil } == true || isDone(mainTab) || isDone(otherTab)
+          }
+          // Room for a key that went to the wrong window to show there (D twice: the second D).
+          await ctx.sleep(0.6)
+        }
         let pickedTab = newPage()
         let picked = try ctx.unwrap(pickedTab, "the picked page")
         ctx.onCleanup { if !isDone(picked), picked.id.uuidString != source["s"] { app.actions.removeTab(picked, canUndo: false) } }
