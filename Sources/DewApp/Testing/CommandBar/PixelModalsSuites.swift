@@ -563,6 +563,10 @@ final class PixelModals {
                                                  text: "Your 4 pages are in **Pixel Two** now.", buttons: alertButtons), large: false))
           await shot("components-\(theme.name)", "alert")
           await close()
+          // Settings on its panel: the page list's search card wears the panel's light.
+          env.run(.accountPreferences)
+          await shot("components-\(theme.name)", "settings", settle: 1.2)
+          await close()
         }
       }
     }
