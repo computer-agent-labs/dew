@@ -62,6 +62,80 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) == nil, "Cancel puts the card back to reading")
     }
 
+    // Another password manager's extension the default: Dew Keychain's logins don't fill, so Passwords & AutoFill leaves
+    // its list out (no Passwords tab, search or "No saved passwords yet"); Addresses and Cards stay. Dew Keychain back as
+    // the default brings the tab and its list back, and so does no password manager (Setup's and the chooser's pick, which
+    // Settings' picker shows as Dew Keychain). Captured before the checks, so the same steps show the page as it was.
+    // In front: Settings captures in background mode come out clear.
+    s.test("settings: another password manager the default leaves Dew Keychain's list out of Passwords & AutoFill; Dew Keychain or no password manager brings it back",
+           timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions")
+      let onePassword = try ctx.unwrap(ExtensionDefaults.passwordManagers.first { $0.name == "1Password" }, "1Password")
+      // The engine's first listing hands a default that was never installed back to Dew Keychain: 1Password is a pick
+      // only after it.
+      try await ctx.waitUntil("the engine listed its extensions", timeout: 15) { extensions.model.isInstalledListCurrent }
+      let (savedDefault, savedScheme) = (extensions.currentPasswordManager, app.preferences.colorScheme)
+      extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      ctx.onCleanup {
+        extensions.model.setDefaultPasswordManager(savedDefault)
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        while env.modals.modal != nil { env.modals.dismiss() }
+      }
+      @MainActor func view(_ id: String) -> NSView? {
+        func find(_ v: NSView) -> NSView? {
+          if v.accessibilityIdentifier() == id { return v }
+          for s in v.subviews { if let f = find(s) { return f } }
+          return nil
+        }
+        return NSApp.windows.lazy.filter(\.isVisible).compactMap { $0.contentView.flatMap(find) }.first
+      }
+      @MainActor func shows(_ id: String) -> Bool { view(id).map { !$0.isHiddenOrHasHiddenAncestor } ?? false }
+      @MainActor func selected(_ id: String) -> Bool { (view(id) as? AutofillTab)?.isSelected == true }
+      /// Dew Keychain's list (its search, saved logins and passkeys, or its empty line) is in Settings.
+      @MainActor func passwordList() -> Bool {
+        func find(_ v: NSView) -> Bool { v is PasswordManager || v.subviews.contains(where: find) }
+        return NSApp.windows.contains { $0.isVisible && ($0.contentView.map(find) ?? false) }
+      }
+
+      env.autofillSection = .passwords
+      env.modals.present(.accountPreferences(.passwordManager))
+      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "autofill.section.addresses", timeout: 8)
+      ctx.expect(shows("autofill.section.passwords") && selected("autofill.section.passwords"), "Dew Keychain: Passwords, chosen")
+
+      try await ctx.step("1Password the default: no Passwords tab or list; Addresses chosen, Cards beside it") {
+        extensions.model.setDefaultPasswordManager(onePassword.id)
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(1.0)
+          ctx.capture(w, "settings-passwords-1password-\(scheme.rawValue)")
+        }
+        ctx.expect(!shows("autofill.section.passwords"), "no Passwords tab")
+        ctx.expect(!passwordList(), "no search, saved logins or empty line")
+        ctx.expect(shows("autofill.section.addresses") && selected("autofill.section.addresses"), "Addresses, chosen")
+        ctx.expect(shows("autofill.section.cards"), "Cards")
+      }
+
+      try await ctx.step("Dew Keychain the default again: the Passwords tab and its list are back") {
+        extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        try await ctx.waitUntil("the Passwords tab is back", timeout: 3) { shows("autofill.section.passwords") }
+        ctx.expect(selected("autofill.section.passwords") && passwordList(), "chosen, its list shown, as it was")
+      }
+
+      try await ctx.step("No password manager the default: the Passwords tab and its list are back too") {
+        extensions.model.setDefaultPasswordManager(onePassword.id)
+        try await ctx.waitUntil("the Passwords tab is gone", timeout: 3) { !shows("autofill.section.passwords") }
+        extensions.model.setDefaultPasswordManager(ExtensionDefaults.off)
+        try await ctx.waitUntil("the Passwords tab is back", timeout: 3) { shows("autofill.section.passwords") }
+        ctx.expect(selected("autofill.section.passwords") && passwordList(), "chosen, its list shown")
+      }
+    }
+
     // Settings under a colored Personal theme: the password, address and card lists sit on raised
     // glass at the panel's level, split by hairlines, their fields flat (design rules G12, G13), never on the theme's
     // frame color as a peach fill; what is chosen, on or acted on keeps the accent. Stills of each page, a picked login

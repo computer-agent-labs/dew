@@ -201,6 +201,10 @@ final class PasswordsSystem {
     return extensions.currentPasswordManager == ExtensionDefaults.builtIn
   }
 
+  /// Dew Keychain's list is Settings' to show: not while another password manager's extension fills logins
+  /// (`ExtensionDefaultsProviding.passwordManagerIsExtension`). With no password manager it still shows.
+  var showsDewKeychainList: Bool { !(commands.extensions?.passwordManagerIsExtension ?? false) }
+
   /// An E2E run: no keeper outlives it. `--passwords-test-store` doesn't count: it keeps Dew's own logins in memory, while
   /// Apple Passwords stays the real Passwords app.
   private static var keepsNoPairings: Bool { TestLaunch.isE2E() }

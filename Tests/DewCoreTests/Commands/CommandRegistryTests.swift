@@ -68,6 +68,36 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(fake.opened, 1, "opens their page")
   }
 
+  /// "View Dew Keychain passwords" isn't offered (command bar, Dew Agent) while another password manager's extension is
+  /// the default, as Settings leaves Dew Keychain's list out then; with Dew Keychain or no password manager it is.
+  func testViewDewKeychainPasswordsNotOfferedWhileAnExtensionFillsLogins() {
+    final class FakeExtensions: ExtensionCommandHandling, ExtensionDefaultsProviding {
+      var currentPasswordManager = ExtensionDefaults.builtIn
+      var activeExtensionSummaries: [ExtensionSummary] { [] }
+      func toggleExtensionPopup(_ extensionID: String) {}
+      func importUnpackedExtension() {}
+      func modalDidChange(from oldValue: Modal?, to newValue: Modal?) {}
+      var defaultPasswordManagerExtensionID: String? { nil }
+      var passwordManagerChoices: [ExtensionDefaultChoice] { [] }
+      var adBlockerChoices: [ExtensionDefaultChoice] { [] }
+      var currentAdBlocker: String { ExtensionDefaults.builtIn }
+      func setDefaultPasswordManager(_ id: String) {}
+      func setDefaultAdBlocker(_ id: String) {}
+      func setDefaultInSetup(_ id: String, kind: ExtensionDefaultKind) {}
+      func shownDefault(_ kind: ExtensionDefaultKind) -> String { currentPasswordManager }
+      func defaultInstall(_ kind: ExtensionDefaultKind) -> DefaultExtensionInstall? { nil }
+      func retryDefaultInstall(_ kind: ExtensionDefaultKind) {}
+    }
+    let fake = FakeExtensions()
+    env.extensions = fake
+    let onePassword = ExtensionDefaults.passwordManagers.first { $0.name == "1Password" }!.id
+    for (manager, offered) in [(ExtensionDefaults.builtIn, true), (ExtensionDefaults.off, true), (onePassword, false)] {
+      fake.currentPasswordManager = manager
+      XCTAssertEqual(env.row(.viewDewPasswords) != nil, offered, manager)
+      XCTAssertEqual(env.paletteCommands().contains { $0.id == .viewDewPasswords }, offered, manager)
+    }
+  }
+
   /// Commands that are gone, by what they were, with the keys they had that now bind nothing. A saved remap, shortcut or
   /// menu item naming one finds nothing and does nothing (here, and `ShortcutStoreTests` for remaps).
   static let droppedCommands: [(feature: String, ids: [String], freedKeys: [Shortcut])] = [

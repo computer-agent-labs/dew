@@ -247,9 +247,11 @@ extension Commands {
         }
       },
 
-      CommandDefinition(.viewDewPasswords, fixedRow: {
-        CommandRow(title: "View Dew Keychain passwords", subtitle: "(Dew)", icon: .symbol("key.icloud.fill"), category: .passwordsCredentials,
-                   keywords: "password manager autofill", priority: .medium)
+      // Not offered while another password manager's extension fills logins: Settings leaves Dew Keychain's list out then.
+      CommandDefinition(.viewDewPasswords, row: { env in
+        guard (env.extensions as? any ExtensionDefaultsProviding)?.passwordManagerIsExtension != true else { return nil }
+        return CommandRow(title: "View Dew Keychain passwords", subtitle: "(Dew)", icon: .symbol("key.icloud.fill"), category: .passwordsCredentials,
+                          keywords: "password manager autofill", priority: .medium)
       }) { inv in
         inv.env.autofillSection = .passwords
         inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)

@@ -92,6 +92,15 @@ public protocol ExtensionDefaultsProviding: AnyObject {
   func retryDefaultInstall(_ kind: ExtensionDefaultKind)
 }
 
+public extension ExtensionDefaultsProviding {
+  /// Another password manager's extension is the default, so it fills logins in place of Dew Keychain. Not with no
+  /// password manager (`ExtensionDefaults.off`): nothing fills then, and Dew Keychain's logins are still Dew's to show.
+  /// While this holds, Settings leaves Dew Keychain's list out and "View Dew Keychain passwords" isn't offered.
+  var passwordManagerIsExtension: Bool {
+    currentPasswordManager != ExtensionDefaults.builtIn && currentPasswordManager != ExtensionDefaults.off
+  }
+}
+
 /// A default's extension still to come in, for Settings' rows (`SettingsDefaultPicker`).
 public struct DefaultExtensionInstall: Equatable, Sendable {
   public var name: String

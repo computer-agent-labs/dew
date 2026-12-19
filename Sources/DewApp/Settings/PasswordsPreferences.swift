@@ -7,6 +7,11 @@ import DewCore
 /// page list's card beside it, so the panel's corners never cut it. In a page too short for that (a short window), the
 /// list keeps `minContentHeight` and the page scrolls, as a `SettingsPage` does.
 ///
+/// While another password manager's extension is the default, Dew Keychain's logins aren't what fills: the Passwords tab
+/// and its list are left out (Addresses and Cards stay, Dew's whichever manager fills logins). Its logins, passkeys,
+/// Import and Export come back with the tab once the default is Dew Keychain again, or no password manager (which the
+/// picker shows as Dew Keychain).
+///
 /// Tooltips: the toolbar's buttons; each field's name on its icon and "Copy …" on its copy button; the generator.
 @MainActor
 final class PasswordsPage: NSView {
@@ -24,6 +29,9 @@ final class PasswordsPage: NSView {
   /// Settings was away rebuilds it.
   private var listedFillUnlock = false
   private var tabs: [AutofillTab] = []
+  /// Dew Keychain's list is shown (`PasswordsSystem.showsDewKeychainList`), and what follows a change of default.
+  private var showsPasswords = true
+  private var defaultObservation: StateObservation?
   private var section: AutofillSection
   private var content: NSView?
   /// The page's own scroll view and column, as a `SettingsPage`'s: only a page too short for its list scrolls.
@@ -60,6 +68,13 @@ final class PasswordsPage: NSView {
         column.addSubview(view)
       }
     }
+    showsPasswords = system?.showsDewKeychainList ?? true
+    defaultObservation = StateObservation(value: { [weak self] in self?.system?.showsDewKeychainList ?? true },
+                                          changed: { [weak self] _ in
+                                            guard let self, let shows = self.system?.showsDewKeychainList, shows != self.showsPasswords else { return }
+                                            self.showsPasswords = shows
+                                            self.showSection()
+                                          })
     showSection()
   }
 
@@ -168,10 +183,19 @@ final class PasswordsPage: NSView {
 
   private func showSection() {
     content?.removeFromSuperview()
-    for (k, tab) in tabs.enumerated() { tab.isSelected = AutofillSection.allCases[k] == section }
+    content = nil
+    // Another manager's extension fills logins: no Passwords tab, the first other tab instead (not remembered, so Dew
+    // Keychain back as the default opens where the person last was).
+    let shown = showsPasswords ? section : section == .passwords ? .addresses : section
+    for (k, tab) in tabs.enumerated() {
+      let tabSection = AutofillSection.allCases[k]
+      tab.isSelected = tabSection == shown
+      tab.isHidden = tabSection == .passwords && !showsPasswords
+    }
     let view: NSView
     if let system {
-      switch section {
+      if !showsPasswords && system.autofill == nil { return needsLayout = true }  // nothing but the picker
+      switch shown {
       case .passwords: view = PasswordManager(app: app, system: system)
       case .addresses where system.autofill != nil: view = AddressManager(app: app, system: system.autofill!)
       case .cards where system.autofill != nil: view = CardManager(app: app, system: system.autofill!)
@@ -240,7 +264,7 @@ final class PasswordsPage: NSView {
     if !tabs.isEmpty {
       var x: CGFloat = r
       var th: CGFloat = 0
-      for tab in tabs {
+      for tab in tabs where !tab.isHidden {
         let s = tab.fittingSize
         tab.frame = CGRect(x: x, y: y, width: s.width, height: s.height)
         x += s.width + 4
