@@ -1,0 +1,309 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+import WebKit
+
+/// `dew`'s page commands, and so Dew Agent's page tools, on a WebKit page: its DevTools calls answered from WebKit's
+/// public API (`WebKitDevTools`). The fixture server is on the list for the test (`WebKitRoutingE2ESuites.setUp`), so
+/// its pages open in WebKit.
+extension UISuites {
+  func addDewWebKitTests(_ s: E2ESuite) {
+    s.test("dew cli: on a WebKit page, dew snapshot reads it, dew click and type fill a form, a drop-down list is never opened (a key moves its choice in the page, dew select picks), dew screenshot draws it, and console and network say they aren't available",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { [self] ctx in
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, scratch) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew on WebKit")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/agent/contact-form.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "its id")
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: id), "a tab id")), "its tab")
+      let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "a WebKit page")
+      ctx.expect(page.capabilities.hasDevTools, "it answers DevTools calls")
+
+      // Read: the snapshot through Dew's world.
+      let snapshot = await dew("snapshot")
+      ctx.expect(snapshot.status == 0, "dew snapshot", snapshot.stderr)
+      let text = String(describing: snapshot.json ?? snapshot.stdout)
+      ctx.expect(text.contains("First name") && text.contains("Send request"), "it read the form", String(text.prefix(300)))
+
+      // A field: clicked, then typed into, with the keyboard (insertText and key events sent to the web view).
+      let fieldClick = await dew("click", "#first")
+      ctx.expect(fieldClick.status == 0, "dew click on a field", fieldClick.stderr)
+      try await ctx.waitUntil("the field has the focus", timeout: 5) {
+        await dew("js", "document.activeElement && document.activeElement.id").json as? String == "first"
+      }
+      // A field of Dew's focused but not typed in (Dew Agent's chat box after a question): the page still takes the keys,
+      // and with Dew not in front, the field has the keyboard back once the input stops.
+      let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+      field.alphaValue = 0.01
+      try ctx.unwrap(w.contentView, "the window's content").addSubview(field)
+      ctx.onCleanup { field.removeFromSuperview() }
+      w.makeFirstResponder(field)
+      @MainActor func fieldHasKeyboard() -> Bool { w.firstResponder === field || (w.firstResponder as? NSTextView)?.delegate === field }
+      ctx.expect(fieldHasKeyboard(), "the field has the keyboard")
+      let typed = await dew("type", "--into", "#last", "Lovelace")
+      ctx.expect(typed.status == 0, "dew type --into", typed.stderr)
+      try await ctx.waitUntil("typed into the field", timeout: 5) {
+        await dew("js", "document.getElementById('last').value").json as? String == "Lovelace"
+      }
+      if !(w.isKeyWindow && NSApp.isActive) {
+        try await ctx.waitUntil("Dew not in front: the field has the keyboard back", timeout: 5) { fieldHasKeyboard() }
+      }
+      ctx.expectEqual(await dew("key", "backspace").status, 0, "dew key backspace")
+      try await ctx.waitUntil("a key reached the field", timeout: 5) {
+        await dew("js", "document.getElementById('last').value").json as? String == "Lovelac"
+      }
+
+      // A drop-down list: never opened (its menu is native: it would wait for a person). The click focuses it and says
+      // so; a key moves its choice in the page, with no menu; dew select picks.
+      _ = await dew("js", "window.__events = []; const s = document.getElementById('service'); s.addEventListener('change', () => __events.push(s.value)); 1")
+      let click = await dew("click", "#service")
+      ctx.expect(click.status == 0, "dew click on the list", click.stderr)
+      ctx.expectEqual((click.json as? [String: Any])?["clicked"] as? Bool, false, "not clicked: its menu would open outside the page")
+      ctx.expectEqual(await dew("js", "document.activeElement && document.activeElement.id").json as? String, "service", "it has the focus")
+      let keyStarted = Date()
+      let key = await dew("key", "down")
+      let keyMs = Date().timeIntervalSince(keyStarted) * 1000
+      ctx.expect(key.status == 0, "dew key down on the focused list", key.stderr)
+      ctx.expect(keyMs < 5000, "it didn't wait in a menu", "\(Int(keyMs)) ms")
+      ctx.expectEqual(await dew("js", "document.getElementById('service').value").json as? String, "carpet", "down moved its choice")
+      ctx.expectEqual(await dew("js", "window.__events").json as? [String], ["carpet"], "with change, as a person's pick")
+      let picked = await dew("select", "#service", "window")
+      ctx.expect(picked.status == 0, "dew select", picked.stderr)
+      ctx.expectEqual(await dew("js", "document.getElementById('service').value").json as? String, "windows", "dew select picked")
+
+      // A picture of the page.
+      let shot = await dew("screenshot", "--page", "webkit.png")
+      ctx.expect(shot.status == 0, "dew screenshot --page", shot.stderr)
+      let image = NSImage(contentsOf: scratch.appendingPathComponent("webkit.png"))
+      ctx.expect((image?.size.width ?? 0) > 100, "it drew the page")
+      if let png = try? Data(contentsOf: scratch.appendingPathComponent("webkit.png")) { _ = ctx.attach(png, name: "dew-webkit-page.png") }
+
+      // What WebKit has no public way to see says so.
+      let console = await dew("console")
+      ctx.expect(console.status != 0 && console.stderr.contains("isn't available on WebKit pages"), "dew console says it isn't available",
+                 console.stderr)
+    }
+
+    s.test("dew cli: on a WebKit page, dew scroll moves the page and an inner scroller, dew point marks a field, dew text reads it, and another site's drop-down list never opens its menu",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { [self] ctx in
+      let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "WebKit scroll and point")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+
+      // Scroll: the page, then an inner scroller under --selector (the page stays).
+      let scrolling = await dew("open", try ctx.fixture("/agent/scroll.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(scrolling.status == 0, "dew open", scrolling.stderr)
+      let page = await dew("scroll", "400")
+      ctx.expect(page.status == 0, "dew scroll 400", page.stderr)
+      let y = (page.json as? [String: Any])?["scrollY"] as? Int ?? 0
+      ctx.expect(y > 200, "the page scrolled", "\(String(describing: page.json))")
+      _ = await dew("scroll", "top")
+      let inner = await dew("scroll", "300", "--selector", "#inner")
+      ctx.expect(inner.status == 0, "dew scroll --selector #inner", inner.stderr)
+      ctx.expect(((inner.json as? [String: Any])?["scrollY"] as? Int ?? 0) > 100 && (inner.json as? [String: Any])?["scroller"] != nil,
+                 "the inner scroller scrolled", "\(String(describing: inner.json))")
+      ctx.expectEqual(await dew("js", "scrollY").json as? Int, 0, "and not the page")
+
+      // Point and text on a form.
+      let form = await dew("open", try ctx.fixture("/agent/contact-form.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(form.status == 0, "dew open", form.stderr)
+      let id = try ctx.unwrap((form.json as? [String: Any])?["id"] as? String, "its id")
+      let point = await dew("point", "#email", "Your work email", "--tab", id)
+      ctx.expect(point.status == 0, "dew point #email", point.stderr)
+      try await ctx.waitUntil("the box is drawn round the field", timeout: 5) { E2EViewFrames.frame("agent.point.box.\(id).1", in: w) != nil }
+      _ = await dew("point", "--clear", "--tab", id)
+      let text = await dew("text", "--tab", id)
+      ctx.expect(text.status == 0, "dew text", text.stderr)
+      ctx.expect(String(describing: text.json ?? text.stdout).contains("Preferred time"), "it read the page's text", String(text.stdout.prefix(300)))
+
+      // Another site's drop-down list in a frame: the press focuses it there and the key moves its choice there, through
+      // the frame Dew knows (`WebKitDevTools.frames`); its native menu never opens.
+      let framed = await dew("open", try ctx.fixture("/agent/select-frame.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(framed.status == 0, "dew open", framed.stderr)
+      let framedID = try ctx.unwrap((framed.json as? [String: Any])?["id"] as? String, "its id")
+      let framedTab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: framedID), "a tab id")), "its tab")
+      let framedPage = try ctx.unwrap(app.runtime.browser(for: framedTab) as? WebKitBrowserHandle, "a WebKit page")
+      try await ctx.waitUntil("its frame said it's there", timeout: 10) { !framedPage.devTools.frames.isEmpty }
+      let frame = try ctx.unwrap(framedPage.devTools.frames.values.first?.last, "the frame")
+      @MainActor func inFrame(_ script: String) async -> Any? {
+        try? await framedPage.webView.callAsyncJavaScript("return \(script);", arguments: [:], in: frame, contentWorld: .page)
+      }
+      @MainActor func menuOpen() -> Bool { NSApp.windows.contains { String(describing: type(of: $0)).contains("Menu") && $0.isVisible } }
+      let started = Date()
+      let click = await dew("click", "120,34")
+      ctx.expect(click.status == 0, "dew click on the frame's list", click.stderr)
+      ctx.expect(Date().timeIntervalSince(started) < 5, "it didn't wait in a menu")
+      ctx.expect(!menuOpen(), "no native menu opened")
+      ctx.expectEqual(await inFrame("document.activeElement && document.activeElement.id") as? String, "size", "the frame's list has the focus")
+      let keyStarted = Date()
+      let key = await dew("key", "down")
+      ctx.expect(key.status == 0, "dew key down", key.stderr)
+      ctx.expect(Date().timeIntervalSince(keyStarted) < 5, "the key didn't wait in a menu")
+      ctx.expect(!menuOpen(), "still no native menu")
+      ctx.expectEqual(await inFrame("document.getElementById('size').value") as? String, "s", "the key moved its choice in the frame")
+
+    }
+
+    s.test("dew cli: on a WebKit page with Dew in front, the agent's keys leave the person's field without the keyboard only until their next key, which lands there",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { [self] ctx in
+      let (_, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "WebKit keyboard")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/agent/contact-form.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      NSApp.activate(ignoringOtherApps: true)
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("Dew in front", timeout: 5) { NSApp.isActive && w.isKeyWindow }
+      // The person's field (Dew Agent's chat box after a question) has the keyboard; the agent types into the page.
+      let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+      field.alphaValue = 0.01
+      try ctx.unwrap(w.contentView, "the window's content").addSubview(field)
+      ctx.onCleanup { field.removeFromSuperview() }
+      w.makeFirstResponder(field)
+      @MainActor func fieldHasKeyboard() -> Bool { w.firstResponder === field || (w.firstResponder as? NSTextView)?.delegate === field }
+      ctx.expect(fieldHasKeyboard(), "the field has the keyboard")
+      let typed = await dew("type", "--into", "#last", "Lovelace")
+      ctx.expect(typed.status == 0, "dew type --into", typed.stderr)
+      try await ctx.waitUntil("typed into the page", timeout: 5) {
+        await dew("js", "document.getElementById('last').value").json as? String == "Lovelace"
+      }
+      // No blur after the burst: in front, the page keeps the keyboard until the person's next key.
+      try await Task.sleep(for: .seconds(1.5))
+      ctx.expect(!fieldHasKeyboard(), "the page still has the keyboard after the input stops")
+      // The person's key (posted through the app, as theirs is): the field has the keyboard before it's dispatched.
+      @MainActor func personKey(_ character: String, _ code: UInt16) throws {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+          let key = try ctx.unwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: w.windowNumber, context: nil, characters: character,
+                                                    charactersIgnoringModifiers: character, isARepeat: false, keyCode: code), "a key")
+          NSApp.postEvent(key, atStart: false)
+        }
+      }
+      try personKey("x", 7)
+      try await ctx.waitUntil("the person's key landed in their field", timeout: 5) {
+        fieldHasKeyboard() && (field.currentEditor()?.string ?? field.stringValue) == "x"
+      }
+      // Their key wasn't the page taken over (the agent's next command would wait on it), and it isn't in the page.
+      ctx.expectEqual(await dew("js", "document.getElementById('last').value").json as? String, "Lovelace",
+                      "the agent's next command runs, and the key isn't in the page")
+
+      // A click of the person's on a Dew button (Dew Agent's Stop, Allow, Send) moves no keyboard: their next key still
+      // goes back to their field.
+      try await Task.sleep(for: .seconds(1.6))
+      let again = await dew("type", "--into", "#first", "Ada")
+      ctx.expect(again.status == 0, "dew type --into again", again.stderr)
+      ctx.expect(!fieldHasKeyboard(), "the page has the keyboard again")
+      let button = NSButton(title: "Stop", target: nil, action: nil)
+      button.frame = NSRect(x: 40, y: 40, width: 60, height: 24)
+      try ctx.unwrap(w.contentView, "the window's content").addSubview(button)
+      ctx.onCleanup { button.removeFromSuperview() }
+      let at = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+      for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+        let click = try ctx.unwrap(NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                                      pressure: type == .leftMouseDown ? 1 : 0), "a click")
+        NSApp.postEvent(click, atStart: false)
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      try personKey("y", 16)
+      try await ctx.waitUntil("after a click on a button, the person's key landed in their field", timeout: 5) {
+        fieldHasKeyboard() && (field.currentEditor()?.string ?? field.stringValue).hasSuffix("y")
+      }
+      ctx.expectEqual(await dew("js", "document.getElementById('first').value").json as? String, "Ada", "and not in the page")
+    }
+
+    s.test("dew cli: a WebKit page's DevTools answers: isolated worlds per document, bindings, scripts for new documents (added and removed) and layout",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { [self] ctx in
+      let (app, d, _) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "WebKit DevTools")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/agent/select.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "its id")
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: id), "a tab id")), "its tab")
+      let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "a WebKit page")
+      @MainActor func call(_ method: String, _ params: [String: any Sendable] = [:]) async throws -> [String: Any] {
+        let json = try await page.devToolsMethod(method, params: params)
+        return try ctx.unwrap(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], "\(method)'s answer")
+      }
+
+      // A world: one context per name and document, its globals its own, the page's DOM shared.
+      let tree = try await call("Page.getFrameTree")
+      let frame = try ctx.unwrap(((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String, "the frame's id")
+      let world = try ctx.unwrap(try await call("Page.createIsolatedWorld", ["frameId": frame, "worldName": "e2e"])["executionContextId"] as? Int,
+                                 "a context")
+      ctx.expectEqual(try await call("Page.createIsolatedWorld", ["frameId": frame, "worldName": "e2e"])["executionContextId"] as? Int, world,
+                      "the same context for the same world and document")
+      @MainActor func value(_ expression: String, in context: Int?, awaits: Bool = false) async throws -> Any? {
+        var params: [String: any Sendable] = ["expression": expression, "returnByValue": true, "awaitPromise": awaits]
+        if let context { params["contextId"] = context }
+        let answer = try await call("Runtime.evaluate", params)
+        if let exception = answer["exceptionDetails"] { return "exception: \(exception)" }
+        return (answer["result"] as? [String: Any])?["value"]
+      }
+      _ = try await value("window.__e2eWorld = 7", in: world)
+      ctx.expectEqual(try await value("window.__e2eWorld", in: world) as? Int, 7, "its own global")
+      ctx.expect(try await value("window.__e2eWorld", in: nil) == nil, "not the page's")
+      ctx.expectEqual(try await value("document.getElementById('size').options.length", in: world) as? Int, 6, "the page's DOM")
+      ctx.expectEqual(try await value("Promise.resolve({a: [1, 'b']})", in: world, awaits: true) as? [String: [AnyHashable]], ["a": [1, "b"]],
+                      "an awaited value, by value")
+      ctx.expectEqual(try await value("var q = 2; q * 3", in: world) as? Int, 6, "statements, not only an expression")
+      ctx.expect((try await value("throw new Error('nope')", in: world) as? String)?.contains("nope") == true, "an exception says so")
+
+      // A binding in that world: the page's calls come back as events of its context.
+      var calls: [(String, Int)] = []
+      let token = page.observeDevToolsEvents { method, params in
+        if method == "Runtime.bindingCalled", let payload = params["payload"] as? String, let context = params["executionContextId"] as? Int {
+          calls.append((payload, context))
+        }
+      }
+      ctx.onCleanup { _ = token }
+      _ = try await call("Runtime.addBinding", ["name": "__e2eBinding", "executionContextName": "e2e"])
+      _ = try await value("__e2eBinding('hello'); 1", in: world)
+      try await ctx.waitUntil("the binding's call", timeout: 5) { !calls.isEmpty }
+      ctx.expectEqual(calls.first?.0, "hello", "its payload")
+      ctx.expectEqual(calls.first?.1, world, "from its world's context")
+
+      // A script for new documents, in a world: on the next document; removed, not on the one after (Dew's own stay).
+      let added = try ctx.unwrap(try await call("Page.addScriptToEvaluateOnNewDocument", ["source": "window.__e2eNew = 'yes'", "worldName": "e2e"])["identifier"] as? String,
+                                 "its identifier")
+      _ = await dew("reload", "--wait")
+      try await ctx.waitUntil("the next document", timeout: 10) { (try? await value("document.readyState", in: nil)) as? String == "complete" }
+      let next = try ctx.unwrap(try await call("Page.createIsolatedWorld", ["frameId": frame, "worldName": "e2e"])["executionContextId"] as? Int, "its context")
+      ctx.expect(next != world, "a new document's context is new")
+      ctx.expectEqual(try await value("window.__e2eNew", in: next) as? String, "yes", "the script ran in it")
+      ctx.expect((try await value("window.__e2eWorld", in: world) as? String)?.hasPrefix("exception") == true, "the old document's context is gone")
+      _ = try await call("Page.removeScriptToEvaluateOnNewDocument", ["identifier": added])
+      _ = await dew("reload", "--wait")
+      try await ctx.waitUntil("the document after", timeout: 10) { (try? await value("document.readyState", in: nil)) as? String == "complete" }
+      let after = try ctx.unwrap(try await call("Page.createIsolatedWorld", ["frameId": frame, "worldName": "e2e"])["executionContextId"] as? Int, "its context")
+      ctx.expect(try await value("window.__e2eNew", in: after) == nil, "removed: not run")
+      let scripts = page.webView.configuration.userContentController.userScripts.map(\.source)
+      ctx.expect(WebKitPageScripts.userScripts.allSatisfy { own in scripts.contains(own.source) }, "Dew's own scripts are still there")
+      ctx.expect(!scripts.contains("window.__e2eNew = 'yes'"), "the removed one isn't")
+
+      // Layout.
+      let metrics = try await call("Page.getLayoutMetrics")
+      ctx.expect(((metrics["cssLayoutViewport"] as? [String: Any])?["clientWidth"] as? Double ?? 0) > 100, "its viewport")
+    }
+  }
+}

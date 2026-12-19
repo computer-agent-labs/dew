@@ -241,6 +241,8 @@ final class AgentTakeoverWatch {
     guard !WindowInput.isOwn(event), let window = event.window else { return }
     switch event.type {
     case .keyDown:
+      // A WebKit page's keyboard the agent took goes back first (the person's key lands where they left off).
+      WebKitDevTools.personKeyDown(event)
       guard let responder = window.firstResponder as? NSView else { return }
       presence.personUsed(.keys, on: presence.watchedPageViews.first { responder.isDescendant(of: $0.1) }?.0)
     case .mouseMoved:

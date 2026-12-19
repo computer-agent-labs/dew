@@ -1054,20 +1054,11 @@ extension DewCommands {
     """
 }
 
-/// A page that runs Dew's scripts in a world of Dew's own without DevTools: a WebKit page's content world
-/// (`WebKitBrowserHandle.evaluateInDewWorld`). `--settled`'s page side runs there.
-@MainActor protocol DewWorldScripting {
-  /// `script`, an expression, in Dew's world in the main frame: the result's JSON (nil for undefined).
-  func evaluateInDewWorld(_ script: String) async throws -> String?
-}
-
-extension WebKitBrowserHandle: DewWorldScripting {}
-
 /// `PageSettling` from what JavaScript and DevTools can see: the page's `Network` events (from before the input on), and
 /// observers in Dew's world for DOM changes, layout shifts and frames. Sampled every 50 ms until `DewSettle.pending` is
-/// empty or the limit passes. A page without DevTools (WebKit) is looked at in its own world for Dew
-/// (`DewWorldScripting`): the same observers, but no `Network` events, so requests still running aren't seen (only those
-/// that finish, from resource timing) and the report says so.
+/// empty or the limit passes. A page whose DevTools have no `Network` events (a WebKit page, `WebKitDevTools`) is watched
+/// the same way, but requests still running aren't seen (only those that finish, from resource timing) and the report
+/// says so.
 @MainActor final class ScriptedSettling: DewCommands.PageSettling {
   let commands: DewCommands
   let browser: any BrowserHandle
@@ -1079,6 +1070,8 @@ extension WebKitBrowserHandle: DewWorldScripting {}
   /// The page's `Network` events on for this wait (`DevToolsDomains`, shared with `dew network`), and whether that worked:
   /// the wait ends without waiting for the answer, and the domain is let go only once it's known to be held.
   var network: Task<Bool, Never>?
+  /// Whether `Network` came on, once its enable answered (nil until then).
+  var networkOn: Bool?
   var ended = false
   /// A sample still waiting on the page: the next one isn't asked for until it answers.
   var sampling = false
@@ -1095,21 +1088,16 @@ extension WebKitBrowserHandle: DewWorldScripting {}
     self.look = look
   }
 
-  /// How a page is looked at: over DevTools when it has them, else in its own world for Dew; nil when it has neither.
+  /// How a page is looked at: over DevTools (a WebKit page's too, `WebKitDevTools`); nil when it has none.
   static func look(_ commands: DewCommands, _ browser: any BrowserHandle) -> (@MainActor (String) async throws -> Any?)? {
-    if browser.capabilities.hasDevTools { return { [commands] in try await commands.evaluateInDewWorld(browser, $0) } }
-    guard let world = browser as? any DewWorldScripting else { return nil }
-    return { [commands] script in
-      // The floor `evaluateInDewWorld` has over DevTools: nothing runs under an error card (what's under it isn't the page).
-      try commands.refuseUnderErrorCard(browser)
-      return try await world.evaluateInDewWorld(script).flatMap(DewPageJSON.parse)
-    }
+    guard browser.capabilities.hasDevTools else { return nil }
+    return { [commands] in try await commands.evaluateInDewWorld(browser, $0) }
   }
 
   static func begin(_ commands: DewCommands, _ browser: any BrowserHandle) async throws -> ScriptedSettling {
     // Said at once: without a way to look, every look would fail and the wait would sit out its limit.
     guard let look = look(commands, browser) else {
-      throw DewCommands.Failure("can't watch this page settle: Dew can't run its page scripts in it (no DevTools, and no world of Dew's own)")
+      throw DewCommands.Failure("can't watch this page settle: Dew can't run its page scripts in it (no DevTools)")
     }
     let watch = ScriptedSettling(commands, browser, look: look)
     watch.events = browser.observeDevToolsEvents { [weak watch] method, params in
@@ -1118,7 +1106,11 @@ extension WebKitBrowserHandle: DewWorldScripting {}
     }
     if watch.events != nil {
       // Counted at once; a page too busy to answer the enable doesn't hold the wait up.
-      let network = Task { @MainActor in (try? await DevToolsDomains.enable("Network", on: browser)) != nil }
+      let network = Task { @MainActor [weak watch] in
+        let on = (try? await DevToolsDomains.enable("Network", on: browser)) != nil
+        watch?.networkOn = on
+        return on
+      }
       watch.network = network
       _ = await commands.within(DewCommands.sampleDeadline) { await network.value }
     }
@@ -1142,6 +1134,9 @@ extension WebKitBrowserHandle: DewWorldScripting {}
 
   func finish(by deadline: Date) async throws -> DewSettle.Report {
     defer { end() }
+    // Requests counted from `Network` events only when that domain came on (a WebKit page has none: resource timing
+    // then). Read as it stands, never waited for: a page too busy to answer the enable doesn't hold the wait past its limit.
+    let networkKnown = networkOn == true
     var counted = DewSettle.MutationCount(atBegin: mutationsAtBegin)
     var finished = DewSettle.MutationCount(atBegin: resourcesAtBegin)
     var resources = 0
@@ -1176,7 +1171,7 @@ extension WebKitBrowserHandle: DewWorldScripting {}
       let pending = DewSettle.pending(sample, rules: rules)
       if pending.isEmpty || Date() >= deadline {
         // Without `Network` events, the requests are those that finished while it watched (still running: not seen).
-        return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: events == nil ? resources : requests.seen, mutations: mutations, pending: pending,
+        return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: networkKnown ? requests.seen : resources, mutations: mutations, pending: pending,
                                 longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden,
                                 engine: browser.pageEngine, rules: rules)
       }

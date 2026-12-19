@@ -2151,6 +2151,9 @@ final class UISuites: E2ESuiteProvider {
       // Drop-down lists in the page, a page's own tools (UIDewAgentPageTests.swift)
       addDewAgentPageTests(s)
 
+      // dew's page commands on WebKit pages (UIDewWebKitTests.swift)
+      addDewWebKitTests(s)
+
       // The agent's pointer, and the person taking a page over (UIAgentCursorTests.swift), and what agents point out
       // (UIAgentPointTests.swift)
       addAgentCursorTests(s)

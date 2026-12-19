@@ -2591,7 +2591,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(posted.count, before, "nothing posted for a muted page's worker")
       }
 
-      // `--settled` looks at a WebKit page in Dew's content world (`DewWorldScripting`), not over DevTools it hasn't got.
+      // `--settled` on a WebKit page: over its DevTools (`WebKitDevTools`), with requests from resource timing (it has no
+      // `Network` events).
       s.test("dew --settled on a WebKit page: a quiet page settles at once, one changing for 1.5 s is waited for, reload --settled settles",
              timeout: 180, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
@@ -2683,6 +2684,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           !tab.liveState.isDiscarded && b.state.url?.query()?.contains("wkd-b") == true && !b.state.isLoading
         }
         ctx.expect(app.runtime.browser(for: tab) === b, "in the same page")
+        // `dew`'s page commands reach the new web view (`WebKitDevTools`), not the one that went.
+        let frames = try await b.devToolsMethod("Page.getFrameTree", params: [:])
+        ctx.expect(frames.contains("wkd-b"), "its frame tree is the new web view's", frames)
+        let search = try await b.devToolsMethod("Runtime.evaluate", params: ["expression": "location.search", "returnByValue": true])
+        ctx.expect(search.contains("wkd-b"), "a script runs in the new web view", search)
         ctx.expect(b.state.canGoBack, "its history came back")
         ctx.expectEqual(b.state.zoomLevel, 1, "Dew's zoom for it stays")
         ctx.expect(abs(page.webView.pageZoom - 1.2) < 0.001, "and the new web view has it", "\(page.webView.pageZoom)")

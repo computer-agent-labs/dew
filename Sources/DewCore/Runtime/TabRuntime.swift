@@ -813,7 +813,8 @@ public final class TabRuntime {
     let extras = AgentErrorCard.Extras(local: local, offersChromium: webKitRouting.offersChromium(onErrorOf: tab),
                                        retriesByItself: ErrorAutoRetry.retries(card.error),
                                        offersGame: true,
-                                       logsReadable: browsers[tab.id]?.capabilities.hasDevTools == true)
+                                       // A WebKit page answers DevTools calls but has no console or network to read.
+                                       logsReadable: browsers[tab.id].map { $0.capabilities.hasDevTools && $0.pageEngine == .chromium } == true)
     return card.readout(canGoBack: canGoBack(tab), noWayPast: card.isCertificate && certificateErrorHasNoWayPast(tab, url: card.url),
                         personOnly: personOnly, extras: extras)
   }

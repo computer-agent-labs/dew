@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import WebKit
 
 /// Page content and input for `dew`: JavaScript in the page, and clicks, typing and keys sent through the page's
 /// DevTools protocol (`BrowserHandle.devToolsMethod`), which reach the page whether or not Dew is in front (`wake`).
@@ -655,7 +656,8 @@ extension DewCommands {
           _ = try await evaluate(browser, "(() => { \(Self.pageHelpers) const s = deepHit(\(point.x), \(point.y))?.closest('select'); s && s.focus(); return 1 })()")
           let options = list.options.prefix(30).map { Self.jsString($0) }.joined(separator: ", ")
           return Output("didn't click \(point.label): it's a drop-down list, and its menu would open outside the page"
-                          + ((try? app.runtime.engine.canKeepPopupsInPage) == true ? " (Dew isn't in front, or the page isn't showing)" : "")
+                          + ((try? app.runtime.engine.canKeepPopupsInPage) == true && browser.capabilities.canKeepPopupsInPage
+                               ? " (Dew isn't in front, or the page isn't showing)" : "")
                           + ". dew select \(target) <option> picks one (\(options))",
                         data: ["x": point.x, "y": point.y, "target": point.label, "list": list.data, "clicked": false])
         }
@@ -998,7 +1000,15 @@ extension DewCommands {
 
   nonisolated static func isPageList(_ menu: NSMenu) -> Bool {
     menu.items.contains { item in
-      item.action == NSSelectorFromString("menuItemSelected:") && item.target.map { NSStringFromClass(Swift.type(of: $0)) == "WebMenuRunner" } == true
+      // Chromium's (`WebMenuRunner`), and WebKit's: a popup cell's own items, shown over a web view (or over nothing).
+      if item.action == NSSelectorFromString("menuItemSelected:"), item.target.map({ NSStringFromClass(Swift.type(of: $0)) == "WebMenuRunner" }) == true {
+        return true
+      }
+      guard item.action == NSSelectorFromString("_popUpItemAction:"), let cell = item.target as? NSPopUpButtonCell else { return false }
+      // Over a web view: the view the cell shows from is one, or inside one (or there's none).
+      var view = cell.controlView
+      while let current = view, !(current is WKWebView) { view = current.superview }
+      return cell.controlView == nil || view != nil
     }
   }
 

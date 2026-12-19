@@ -10,9 +10,10 @@ import WebKit
 /// (`WebKitFocusScript`), its keyboard focus (the web view becoming first responder) and its links clicked with ⌘, ⇧ or
 /// the middle button (`OpenDisposition.forLinkClick`: WebKit asks them as navigations of the page, Chromium opens them
 /// itself). Downloads save as Chromium's (`WebKitDownloadPolicy`, `WebKitDownload`). A site's notifications go through
-/// Dew (`WebKitNotifications`). Show inspector opens WebKit's own Web Inspector (`showDevTools`); `capabilities` says
-/// it has no DevTools only because there's no Chrome DevTools protocol. View source and printing do nothing. A hidden
-/// page can be freed in place (`discard`): its web view goes, its
+/// Dew (`WebKitNotifications`). The DevTools protocol calls Dew makes are answered from WebKit's public API
+/// (`WebKitDevTools`: `dew`'s page commands and Dew Agent's page tools), and Show inspector opens WebKit's own Web
+/// Inspector (`showDevTools`); view source and printing do nothing. A hidden page can be freed in place (`discard`):
+/// its web view goes, its
 /// back/forward list kept (`interactionState`), and a new one restores it when it shows or navigates. No snapshot is
 /// taken while it shows protected video. The web view stays transparent until its first document has drawn (`painted`), so the page's color
 /// shows until then, never a white frame (transparent, not hidden: WebKit runs no animation frames for a hidden view,
@@ -25,11 +26,14 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   weak var delegate: (any BrowserHandleDelegate)?
   private(set) var state = BrowserState()
   var pageEngine: PageEngine { .webkit }
+  /// DevTools calls only (`WebKitDevTools`).
   var capabilities: PageCapabilities {
     // A page made for an opener is never freed in place (`hasOpener`): it says so.
-    PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false,
+    PageCapabilities(canDiscard: !hasOpener, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: true,
                      runsExtensions: false)
   }
+  /// The DevTools protocol calls Dew makes, answered here (`devToolsMethod`, `observeDevToolsEvents`).
+  private(set) lazy var devTools = WebKitDevTools(page: self)
 
   private(set) var webView: DewWebView
   /// The configuration every web view of this page is made with (a discarded page's next one too).
@@ -131,6 +135,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.page = self
     webView.navigationDelegate = self
     webView.uiDelegate = self
+    // Its frames say they're there from the first document on (`WebKitDevTools.frames`).
+    devTools.prepare()
     observe()
   }
 
@@ -536,13 +542,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     }
   }
 
-  /// `script`, an expression, in Dew's own world (`WebKitPageScripts.world`), the main frame: the result's JSON (nil
-  /// for undefined). `--settled`'s page side (`DewWorldScripting`). The script is the function's body, not an `eval`, so
-  /// a page's Content Security Policy has nothing to refuse.
-  func evaluateInDewWorld(_ script: String) async throws -> String? {
-    let value = try await webView.callAsyncJavaScript("const v = await (\n\(script)\n); return v === undefined ? null : JSON.stringify(v);",
-                                                      arguments: [:], in: nil, contentWorld: WebKitPageScripts.world)
-    return value as? String
+  func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    try await devTools.call(method, params)
+  }
+
+  func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? {
+    devTools.observe(handler)
   }
 
   // MARK: Web Inspector
@@ -632,6 +637,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     webView.stopLoading()
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
+    devTools.close()
     let controller = webView.configuration.userContentController
     controller.removeAllScriptMessageHandlers()
     for dialog in dialogs {
@@ -1290,6 +1296,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     notificationQuestions.removeAll { $0.isAnswered }
     set(s, [.url, .loading, .content, .media, .crash, .mediaSession, .focus])
     delegate?.browserDidStartMainDocument(self)
+    devTools.documentCommitted()
     showWhenPainted()
     engine?.observeWebKitToken(webView)
     engine?.visitsChanged()

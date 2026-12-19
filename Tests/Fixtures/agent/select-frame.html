@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>A drop-down list in another site's frame</title>
+<script src="/__config.js"></script>
+<style>body{margin:0} iframe{position:absolute;left:0;top:0;width:300px;height:120px;border:0}</style>
+<!-- Another site's frame (localhost is another site than 127.0.0.1): its <select> (select.html's, at 20,20, 200 x 28)
+     would open WebKit's native menu; Dew reaches it through the frame instead (`WebKitDevTools.frames`). -->
+<iframe id="other" title="Another site"></iframe>
+<script>document.getElementById('other').src = FIXTURE.altOrigin.replace('127.0.0.1', 'localhost') + '/agent/select.html';</script>
