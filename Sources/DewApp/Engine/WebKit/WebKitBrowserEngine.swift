@@ -474,9 +474,24 @@ final class WebKitBrowserEngine: BrowserEngine {
     let sources = WebKitFieldScripts.scripts(for: scripts)
     guard sources != pageScriptSources else { return }
     pageScriptSources = sources
-    pageScripts = sources.map { script in
+    rebuildPageScripts()
+  }
+
+  /// Dew's own passkey store (`PasskeyService`): WebKit pages' `publicKey` requests go to it (`WebKitPasskeyPage`) once
+  /// their next document starts with the passkey script.
+  private(set) var passkeyStore: (any PasskeyStoreHost)?
+
+  private func rebuildPageScripts() {
+    pageScripts = pageScriptSources.map { script in
       WKUserScript(source: script.source, injectionTime: script.injectionTime == .documentStart ? .atDocumentStart : .atDocumentEnd,
                    forMainFrameOnly: script.mainFrameOnly, in: WebKitPageScripts.world)
+    }
+    if passkeyStore != nil {
+      // The shim stands in for the page's own WebAuthn functions, so it runs in the page's world; it reaches the app
+      // only through the relay in Dew's world (`WebKitPasskeys.relay`), so the page's world has no handler of Dew's.
+      pageScripts.append(WKUserScript(source: WebKitPasskeys.relay, injectionTime: .atDocumentStart, forMainFrameOnly: true,
+                                      in: WebKitPageScripts.world))
+      pageScripts.append(WKUserScript(source: WebKitPasskeys.shim, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
     }
     for page in livePages { page.setPageScripts(pageScripts) }
   }
@@ -881,5 +896,14 @@ final class WebKitNoExtensions: ExtensionsController {
   func actionState(_ id: String, for tab: any BrowserHandle) -> ExtensionActionState? { nil }
   func openAction(_ id: String, for tab: any BrowserHandle, presentation: ExtensionPopupPresentation) async throws -> (any BrowserHandle)? {
     throw Unsupported()
+  }
+}
+
+extension WebKitBrowserEngine: PasskeyStoreEngine {
+  var passkeyStoreAvailable: Bool { true }
+  func installPasskeyStore(_ store: (any PasskeyStoreHost)?) {
+    guard store !== passkeyStore else { return }
+    passkeyStore = store
+    rebuildPageScripts()
   }
 }

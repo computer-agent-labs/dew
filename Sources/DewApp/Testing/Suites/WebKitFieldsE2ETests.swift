@@ -108,7 +108,114 @@ final class WebKitFieldsE2ESuites: E2ESuiteProvider {
         await ctx.sleep(0.3)
         ctx.capture(w, "webkit-login-after-filled")
       }
+    },
+    E2ESuite("webkit-passkeys", explicitOnly: true) { s in
+      s.summary = "Dew's own passkeys on WebKit pages: the passkey store specs on a WebKit page, and before / after captures."
+      s.mirror([
+        "prompts: Dew's own passkey store: a site creates a passkey, signs in from the card and the field's list, and checks each (patch 0067)",
+        "prompts: Dew's passkey card asks for Touch ID in itself with Chromium's request; a touch saves, Use password signs in, and a pick in the field's list asks in Dew's card, all verified (patch 0067)",
+      ], from: UISuites().suites(), requires: [.foreground], wrap: Self.passkeysOnWebKitPages)  // the list under the field: a click in the page, as above
+
+      s.test("webkit: a passkey create on a WebKit page, before (WebKit's own: refused in this build) and after (Dew's save card)",
+             timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx)
+        let base = try ctx.fixture("/")
+        DRMRouteMatcher.e2eHosts.insert("localhost:\(try ctx.unwrap(base.port, "fixture port"))")
+        let routing = try ctx.unwrap(app.runtime.engine.routing, "WebKit routing")
+        let passwords = try ctx.unwrap(app.passwords, "the password manager")
+        for passkey in passwords.allPasskeys() { passwords.deletePasskey(passkey) }
+        ctx.onCleanup {
+          while app.cards.top != nil { app.cards.topList.dismiss() }
+          routing.setWebKitPasskeyStore(passwords.passkeyService)
+          for passkey in passwords.allPasskeys() { passwords.deletePasskey(passkey) }
+        }
+        var page = URLComponents(url: try ctx.fixture("/dialogs/passkey-rp.html"), resolvingAgainstBaseURL: false)!
+        page.host = "localhost"
+        let url = try ctx.unwrap(page.url, "localhost URL")
+        @MainActor func shown() -> (any PasskeyRequest)? {
+          if case .passkey(let r)? = app.cards.top { return r } else { return nil }
+        }
+        // Before: no store for WebKit pages, as before this change.
+        routing.setWebKitPasskeyStore(nil)
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("the page displayed", timeout: 15) { ctx.isDisplayed(d, w, tabID) }
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        ctx.expectEqual(b.pageEngine, .webkit, "a WebKit page")
+        try await ctx.waitForJS(b, "!!document.getElementById('create')", timeout: 15)
+        _ = try await ctx.js(b, "(document.getElementById('create').click(), true)", userGesture: true)
+        let before = try await ctx.waitForJS(b, "window.__result.create", timeout: 15)
+        ctx.log("before: \(before.brief())")
+        await ctx.sleep(0.5)
+        ctx.expect(shown() == nil, "before: no card of Dew's")
+        ctx.capture(w, "webkit-passkey-before")
+        // After: the store as the app gives it, from the next document.
+        routing.setWebKitPasskeyStore(passwords.passkeyService)
+        b.reload(ignoringCache: false)
+        try await ctx.waitForJS(b, "!!document.getElementById('create') && !window.__result.create", timeout: 15)
+        _ = try await ctx.js(b, "(document.getElementById('create').click(), true)", userGesture: true)
+        try await ctx.waitUntil("Dew's save card", timeout: 10) { shown()?.state.step == .chromeProfileCreatePasskey }
+        await ctx.sleep(0.6)
+        ctx.capture(w, "webkit-passkey-after-save-card")
+        shown()?.perform(.createPasskeyAccept)
+        let after = try await ctx.waitForJS(b, "window.__result.create", timeout: 15)
+        ctx.expect(after["ok"].bool == true, "saved in Dew", after.brief())
+        ctx.expect(passwords.allPasskeys().contains { $0.rpID == "localhost" }, "Dew keeps it")
+      }
+
+      s.test("webkit: a WebKit page shown past a certificate error gets no WebAuthn, Dew's card or WebKit's, as a Chromium page",
+             timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx)
+        guard let origin = ctx.fixtures?.badCertOrigin, let port = origin.port else {
+          try ctx.envBlocked("no self-signed fixture origin (the fixture server couldn't make a certificate)")
+          return
+        }
+        DRMRouteMatcher.e2eHosts.insert("localhost:\(port)")
+        let passwords = try ctx.unwrap(app.passwords, "the password manager")
+        for passkey in passwords.allPasskeys() where passkey.rpID == "localhost" { passwords.deletePasskey(passkey) }
+        ctx.onCleanup {
+          while app.cards.top != nil { app.cards.topList.dismiss() }
+          for passkey in passwords.allPasskeys() where passkey.rpID == "localhost" { passwords.deletePasskey(passkey) }
+        }
+        let url = origin.appendingPathComponent("dialogs/passkey-rp.html")
+        let tree = try await ctx.workspace(d, "Passkeys past a certificate error", tree: [("page", [])], urls: [url])
+        try await ctx.clickRow(d, w, tree["page"])
+        let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "the page")
+        try await ctx.waitUntil("the certificate warning", timeout: 30) { tab.liveState.loadState.error != nil }
+        let error = try ctx.unwrap(tab.liveState.loadState.error, "the error")
+        try ctx.require(ErrorPageContent.NetError.certErrors.contains(error.code), "a certificate error", "\(error.code) \(error.description)")
+        app.runtime.continuePastCertificate(tab, url: error.failedURL ?? url)  // the warning's Continue anyway
+        try await ctx.waitUntil("the page past the warning", timeout: 30) {
+          guard let b = app.runtime.browser(for: tab) else { return false }
+          return tab.liveState.loadState.error == nil && !b.state.isLoading && b.state.documentURL?.path == url.path
+        }
+        let b = try ctx.unwrap(app.runtime.browser(for: tab), "the page")
+        ctx.expectEqual(b.pageEngine, .webkit, "a WebKit page")
+        ctx.expect(b.state.passedCertificateError, "shown past its certificate error")
+        try await ctx.waitForJS(b, "!!document.getElementById('create')", timeout: 15)
+        for button in ["create", "get"] {
+          _ = try await ctx.js(b, "(document.getElementById('\(button)').click(), true)", userGesture: true)
+          let result = try await ctx.waitForJS(b, "window.__result.\(button)", timeout: 15)
+          ctx.log("\(button): \(result.brief())")
+          ctx.expect(result["ok"].bool != true && result["error"].string == "NotAllowedError"
+                       && result["message"].string == "WebAuthn is not supported on sites with TLS certificate errors.",
+                     "\(button): Chromium's refusal", result.brief())
+          ctx.expect(app.cards.top == nil, "\(button): no card of Dew's")
+        }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "webkit-passkey-certificate-error-refused")
+        ctx.expect(!passwords.allPasskeys().contains { $0.rpID == "localhost" }, "nothing saved")
+      }
     }]
+  }
+
+  /// A passkey spec on a WebKit page: its relying party (the fixture on localhost) on WebKit's list too.
+  @MainActor static func passkeysOnWebKitPages(_ ctx: E2EContext, _ body: E2EBody) async throws {
+    try await onWebKitPages(ctx) { ctx in
+      let base = try ctx.fixture("/")
+      DRMRouteMatcher.e2eHosts.insert("localhost:\(try ctx.unwrap(base.port, "fixture port"))")
+      try await body(ctx)
+    }
   }
 
   /// WebKit routing on for the fixture site, and its sign-in and payment fixtures opened in WebKit as the list says

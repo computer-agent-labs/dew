@@ -18,6 +18,8 @@ public final class RoutingEngine: BrowserEngine {
   private var colorScheme: BrowserColorScheme?
   /// The latest page scripts: both engines get them, WebKit when it's made too (each takes the ones it runs).
   private var userScripts: [UserScript]?
+  /// Dew's passkey store, for WebKit pages too (`setWebKitPasskeyStore`).
+  private var passkeyStore: (any PasskeyStoreHost)?
   private var thirdPartyCookiesAllowed: Bool?
   private var account: String?
   /// Bumped when the open account's profiles close or another account's open: work begun for one account (the cookie
@@ -42,6 +44,7 @@ public final class RoutingEngine: BrowserEngine {
     engine.delegate = primary.delegate
     if let colorScheme { engine.setColorScheme(colorScheme) }
     if let userScripts { engine.setUserScripts(userScripts) }
+    if let passkeyStore { (engine as? any PasskeyStoreEngine)?.installPasskeyStore(passkeyStore) }
     if let thirdPartyCookiesAllowed { engine.setThirdPartyCookiesAllowed(thirdPartyCookiesAllowed) }
     if let account { engine.openProfiles(ofAccount: account) }
     webKit = engine
@@ -78,6 +81,12 @@ public final class RoutingEngine: BrowserEngine {
     userScripts = scripts
     primary.setUserScripts(scripts)
     webKit?.setUserScripts(scripts)
+  }
+
+  /// Dew's passkey store answers WebKit pages' passkey requests too (the primary engine gets it through `underlying`).
+  public func setWebKitPasskeyStore(_ store: (any PasskeyStoreHost)?) {
+    passkeyStore = store
+    (webKit as? any PasskeyStoreEngine)?.installPasskeyStore(store)
   }
 
   /// WebKit's pages run in WebKit's own processes, outside Dew's: only the primary engine's renderers end.

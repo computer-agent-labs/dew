@@ -90,6 +90,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// The frame each login / address script token reported from (`WebKitFieldScripts`): the app's answers go to that
   /// frame alone. A new main document starts them over.
   private var fieldTokens = FieldTokenBindings<WKFrameInfo>()
+  /// The page's passkey requests (`WebKitPasskeyPage`).
+  let passkeys: WebKitPasskeyPage
   /// The person clicked or typed in the page's document (`userInteracted`): only then does its beforeunload ask, as a
   /// Chromium page's (WebKit's own rule also counts Dew's scripts, which run with a user gesture). A new document starts
   /// over.
@@ -113,6 +115,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.sessionHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.focusHandler)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitFieldScripts.handlerName)
+    // Dew's passkey script runs in the page's world (it stands in for the page's own WebAuthn functions) and reaches
+    // this handler through Dew's world (`WebKitPasskeys.relay`): the page's world gets no handler, so no `window.webkit`.
+    let passkeys = WebKitPasskeyPage()
+    self.passkeys = passkeys
+    controller.addScriptMessageHandler(passkeys, contentWorld: WebKitPageScripts.world, name: WebKitPasskeys.handlerName)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
@@ -121,6 +128,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     view = container
     super.init()
     messages.page = self
+    passkeys.page = self
+    passkeys.store = { [weak engine] in engine?.passkeyStore }
     container.page = self
     attach()
   }
@@ -176,7 +185,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   private var passedTrust: (trust: SecTrust, passed: Bool)?
 
   /// The shown page came through on a certificate the person let through past its error (Continue anyway).
-  private func passedCertificateError() -> Bool {
+  func passedCertificateError() -> Bool {
     guard let trust = webView.serverTrust, let host = webView.url?.host(), let engine,
           engine.siteDecisions.hasCertificateException(host: host, profile: profile) else { return false }
     if let kept = passedTrust, kept.trust === trust { return kept.passed }
@@ -628,6 +637,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     }
     webView.window?.makeFirstResponder(webView)
   }
+  /// Whether the page's main document says it has the keyboard (`document.hasFocus()`, read in Dew's world).
+  func documentHasFocus() async -> Bool {
+    guard !closed else { return false }
+    return (try? await webView.evaluateJavaScript("document.hasFocus()", in: nil, contentWorld: WebKitPageScripts.world)) as? Bool == true
+  }
   func setIgnoresMouseMoves(_ ignore: Bool) {}
   /// Only while the web view is out of the page's container: entering, WebKit says so before it moves the view, and
   /// leaving, it puts the view back and waits for a paint before it says it's out. Its window then is the browser
@@ -845,6 +859,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     if webView.fullscreenState != .notInFullscreen || state.isInPictureInPicture { webView.closeAllMediaPresentations(completionHandler: nil) }
     closed = true
     endDrive(because: "the page closed")
+    passkeys.documentEnded()
     observations.removeAll()
     webView.stopLoading()
     webView.navigationDelegate = nil
@@ -922,16 +937,16 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// The field scripts `setPageScripts` last gave this page.
   private var fieldScripts: [WKUserScript] = []
 
-  /// Dew's field scripts for this page's next documents, in place of the last ones. WebKit can't take out one user
-  /// script, so all go and the others (`WebKitPageScripts`', DevTools' frame script and bindings) come back first, in
-  /// their order.
+  /// Dew's field and passkey scripts for this page's next documents, in place of the last ones. WebKit can't take out
+  /// one user script, so all go and come back, Dew's first and then the others (`WebKitPageScripts`', DevTools',
+  /// extensions') in their order (`WebKitFieldScripts.pageScripts`).
   func setPageScripts(_ scripts: [WKUserScript]) {
     guard !closed else { return }
     let controller = webView.configuration.userContentController
-    let others = controller.userScripts.filter { script in !fieldScripts.contains { $0 === script } }
+    let all = WebKitFieldScripts.pageScripts(controller.userScripts, replacing: fieldScripts, with: scripts)
     fieldScripts = scripts
     controller.removeAllUserScripts()
-    for script in others + scripts { controller.addUserScript(script) }
+    for script in all { controller.addUserScript(script) }
   }
 
   /// A login or address script's message (`[name, body]`): passed on when it fits its frame's token
@@ -1676,6 +1691,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     editableFrames.removeAll()
     focusFrames.removeAll()
     fieldTokens.removeAll()
+    passkeys.documentEnded()
     s.isEditableFocused = false
     personInteracted = false
     leavingForReload = false
@@ -1756,6 +1772,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     editableFrames.removeAll()
     focusFrames.removeAll()
     fieldTokens.removeAll()
+    passkeys.documentEnded()
     s.isEditableFocused = false
     // Its sound, video and player went with its process (as a Chromium page's when its renderer goes).
     s.hasVideo = false

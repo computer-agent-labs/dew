@@ -156,6 +156,48 @@ use. No per-item biometric access control either: that makes items this-device-o
 
 `dew dialog` lists the card and can only cancel it (0029's rule). No `dew` command reads passkeys.
 
+## WebKit pages
+
+WebKit has no hook for another authenticator (the WebAuthn panel it exposes drives only WebKit's own), so on a WebKit
+page Dew answers the way password manager extensions do in every browser: a script in the page's world, at document
+start in the main frame (`WebKitPasskeys.shim`), takes `navigator.credentials.create/get` calls with `publicKey`, and
+`isUserVerifyingPlatformAuthenticatorAvailable`, `isConditionalMediationAvailable` and `getClientCapabilities`, and
+keeps WebKit's own functions to hand back to. The page's world has no message handler of Dew's (no `window.webkit`, as
+in Safari): the script hands a private `MessagePort` to a relay in Dew's own content world (`WebKitPasskeys.relay`, main
+frame) at document start, before any of the page's scripts run, and the relay posts its requests to the `dewPasskeys`
+handler there (a reply handler, `WebKitPasskeyPage`) and sends each answer back over the port to the request it answers.
+The relay takes the first port only, so the page can't reach the channel, and it forwards only the script's own
+messages. Dew's scripts go ahead of a page's other user scripts, also when they change on an open page
+(`WebKitFieldScripts.pageScripts`), so an extension's page-world wrapper of `navigator.credentials` sees a request before
+Dew's script, as on a Chromium page. The handler does what Chromium does for 0067's store:
+
+- The origin is the frame's as WebKit gives it (`WKFrameInfo.securityOrigin`), never what the page says: https, or http
+  on localhost. The rpId is the page's host, or a parent of it that isn't a public suffix (`PublicSuffixList`);
+  anything else is the page's `SecurityError`.
+- Before any card, Chromium's other checks (`WebKitPasskeys.admit`): the main frame of a page shown past a certificate
+  error (Continue anyway) gets no WebAuthn at all, Dew's or WebKit's, with Chromium's `NotAllowedError` (its frames
+  keep WebKit's own, as below); one request at a time, so a
+  second is refused ("A request is already pending."), except that a modal request ends a waiting conditional one.
+- clientDataJSON is written as browsers write it (`type`, `challenge`, `origin`, `crossOrigin` false) and its SHA-256 is
+  the store's `clientDataHash`; the same `list`, `make` and `get` calls go to `PasskeyService`, with the page's
+  `browserId`.
+- Dew's card shows the steps Chromium's dialog would (`WebKitPasskeyRequest`): the save card, the sign-in card for one
+  of Dew's passkeys, or Dew's passkeys and the other ways. Touch ID in the card, the pre-approvals and the store's own
+  card work as on Chromium pages. A sign-in with none of Dew's passkeys for the site, a create the site steers to a phone
+  or a security key, a conditional create, an immediate sign-in, and "Phone, tablet or security key" or "Passwords" in
+  the card go to WebKit's own function: macOS's passkey sheet in a build with the browser passkey capability, a refusal
+  in one without. WebKit refuses a request whose document isn't focused, and the card had the keyboard, so the page
+  takes it back once the card goes, and the request goes on when the document says it's focused (a second at most).
+- A conditional sign-in puts Dew's passkeys in Dew's list under the sign-in field (`PasskeyAutofillDelegate`); a pick
+  signs in, "Use a phone or security key" hands the request to WebKit without conditional mediation.
+- The page gets `PublicKeyCredential` and response objects (their prototypes, with `toJSON`,
+  `getClientExtensionResults` with `credProps`, `getTransports`, `getAuthenticatorData`, `getPublicKey` and
+  `getPublicKeyAlgorithm`). The page's signal and timeout end the request and take the card down; so does its
+  document going. Cancel on the card cancels the store's call (macOS's sheet for it goes, nothing is saved).
+
+Weaker than on a Chromium page: frames keep WebKit's own WebAuthn (Dew can't read their permissions policy), related
+origins (`.well-known/webauthn`) aren't followed, and a page can tell the functions aren't native.
+
 ## Tests
 
 - Unit (`PasskeyAuthenticatorTests`): CBOR against RFC 8949's examples; create read back independently (CBOR decoded,
@@ -171,6 +213,17 @@ use. No per-item biometric access control either: that makes items this-device-o
   attestation out; the log says which), transports and clientDataJSON; signs in from the
   card and from Dew's list under its field, verifying each signature with the key it got; a create with the passkey
   excluded gets `InvalidStateError`; Settings lists it; no Chromium window throughout.
+- Unit (`WebKitPasskeysTests`): rpIds and origins, clientDataJSON, what stays WebKit's, what a request is answered
+  before any card (a table: a secure page, past a certificate error, an insecure page, another site's rpId, a reused
+  id, a second modal request, a modal one ending a conditional one, a second conditional one), the store's refusals as
+  the page's errors, the card's steps (Cancel while the store runs cancels its call), `getPublicKey()` read from the
+  COSE map by label (with a lookalike of the coordinates in an earlier entry), and a WKWebView page that saves a
+  passkey in Dew and signs in with it, its signature checked with the key the page got, with the passkey script and
+  its relay installed in either order. `WebKitFieldScriptsTests.testThePageCanNeitherSeeNorBendDewsScripts`: with
+  the passkey script in the page, the page has no `window.webkit`, a port it sends isn't taken, and requests still
+  reach Dew. E2E (`webkit-passkeys`): both store specs again on a WebKit page, before and after captures, and a page
+  shown past a certificate error (the self-signed fixture, after Continue anyway) refused for a create and a sign-in
+  with no card of Dew's.
 - Self-tests: the engine harness doesn't turn the store on (`EngineOptions.passkeyStore`, the app's alone), so the
   `prompts` self-tests keep Chromium's own answers.
 - By hand: webauthn.io, then github.com and google.com (add a passkey, sign out, sign in with it, from the

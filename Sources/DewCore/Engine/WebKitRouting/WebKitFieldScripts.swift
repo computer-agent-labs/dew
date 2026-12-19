@@ -50,6 +50,14 @@ public enum WebKitFieldScripts {
     return out
   }
 
+  /// A page's user scripts once Dew's go from `previous` to `scripts`: Dew's first, then every other script (WebKit's
+  /// extension controller's, DevTools'), in its order. WebKit runs a document's scripts in that order, so an extension's
+  /// page-world wrapper (of `navigator.credentials`, say) is always outside Dew's passkey script, as on a Chromium
+  /// page, however late Dew's change comes.
+  public static func pageScripts<S: AnyObject>(_ current: [S], replacing previous: [S], with scripts: [S]) -> [S] {
+    scripts + current.filter { script in !previous.contains { $0 === script } }
+  }
+
   /// `script` (with its prelude and the bridge) as one program for Dew's world: run in a frame whose document is
   /// already up (`BrowserHandle.installPasswordScript`). Each part keeps its own guard, so running it twice is harmless.
   public static func installSource(_ script: UserScript) -> String? {

@@ -19,6 +19,17 @@ final class WebKitFieldScriptsTests: XCTestCase {
     }
   }
 
+  /// The passkey handler's stand-in in Dew's world (`WebKitPasskeys.relay`): records each message, answers `caps`.
+  @MainActor
+  final class PasskeyHandler: NSObject, WKScriptMessageHandlerWithReply {
+    var types: [String] = []
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+      types.append((message.body as? [String: Any])?["type"] as? String ?? "?")
+      replyHandler(["uvpaa": true], nil)
+    }
+  }
+
   final class LoadWaiter: NSObject, WKNavigationDelegate {
     var done = false
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done = true }
@@ -28,14 +39,23 @@ final class WebKitFieldScriptsTests: XCTestCase {
   private var webView: WKWebView!
   private var recorder: Recorder!
   private var waiter: LoadWaiter!
+  private var passkeys: PasskeyHandler!
   private let origin = "https://login.example.com"
 
   /// `pageFirst`: the page's own script, run before anything of Dew's (at document start, in the page's world).
-  private func load(_ body: String, base: URL? = URL(string: "https://login.example.com/"), pageFirst: String? = nil) async throws {
+  /// `withPasskeys`: also Dew's passkey script and its relay, as a WebKit page with Dew's passkey store gets them.
+  private func load(_ body: String, base: URL? = URL(string: "https://login.example.com/"), pageFirst: String? = nil,
+                    withPasskeys: Bool = false) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     let controller = configuration.userContentController
     controller.add(recorder, contentWorld: world, name: WebKitFieldScripts.handlerName)
+    if withPasskeys {
+      passkeys = PasskeyHandler()
+      controller.addScriptMessageHandler(passkeys, contentWorld: world, name: WebKitPasskeys.handlerName)
+      controller.addUserScript(WKUserScript(source: WebKitPasskeys.relay, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+      controller.addUserScript(WKUserScript(source: WebKitPasskeys.shim, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+    }
     if let pageFirst {
       controller.addUserScript(WKUserScript(source: pageFirst, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
@@ -111,6 +131,33 @@ final class WebKitFieldScriptsTests: XCTestCase {
     XCTAssertEqual(WebKitFieldScripts.scripts(for: [chromiumOnly]), [])
   }
 
+  /// A page's other scripts stay when Dew's change, and Dew's run first however late the change comes: a page-world
+  /// script an extension added after the page was made (a wrapper of `navigator.credentials`) stays outside Dew's.
+  func testDewsScriptsRunFirstWhenTheyChangeOnAPageWithOthers() async throws {
+    let configuration = WKWebViewConfiguration()
+    let controller = configuration.userContentController
+    func script(_ name: String) -> WKUserScript {
+      WKUserScript(source: "(window.order = window.order || []).push('\(name)')", injectionTime: .atDocumentStart,
+                   forMainFrameOnly: true, in: .page)
+    }
+    func set(_ previous: [WKUserScript], _ scripts: [WKUserScript]) {
+      let all = WebKitFieldScripts.pageScripts(controller.userScripts, replacing: previous, with: scripts)
+      controller.removeAllUserScripts()
+      for script in all { controller.addUserScript(script) }
+    }
+    let first = [script("dew-1")], second = [script("dew-2a"), script("dew-2b")]
+    set([], first)
+    controller.addUserScript(script("extension"))  // WebKit's extension controller, once the page is made
+    set(first, second)  // a later change (the password manager chosen in Settings)
+    webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+    waiter = LoadWaiter()
+    webView.navigationDelegate = waiter
+    webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://login.example.com/"))
+    try await until { self.waiter.done }
+    let order = try await page("window.order") as? [String]
+    XCTAssertEqual(order, ["dew-2a", "dew-2b", "extension"])
+  }
+
   /// Each way the scripts can be built (`FieldsClick`) stays one function expression, so its hooks are kept.
   func testEveryBuildOfTheFieldScriptsKeepsItsHooks() {
     for mode in [FieldsClick.always, .flag, .gated, .absent, .narrow] {
@@ -157,8 +204,9 @@ final class WebKitFieldScriptsTests: XCTestCase {
     XCTAssertEqual(recorder.last("submit")?.body["password"] as? String, "changed")
   }
 
-  /// The page's own scripts see none of Dew's (its dispatcher, its bridge, Dew's message handler), and what they put
-  /// in their world (a `window.dew`, a value setter of their own, a fake dispatcher) changes nothing in Dew's.
+  /// The page's own scripts see none of Dew's (its dispatcher, its bridge, Dew's message handlers: no `window.webkit`
+  /// even with Dew's passkey script in their world), and what they put in their world (a `window.dew`, a value setter of
+  /// their own, a fake dispatcher, a port for the passkey channel) changes nothing in Dew's.
   func testThePageCanNeitherSeeNorBendDewsScripts() async throws {
     let pageFirst = """
       window.__posted = 0; window.__setterCalls = 0;
@@ -169,7 +217,7 @@ final class WebKitFieldScriptsTests: XCTestCase {
         get: function () { return d.get.call(this); },
         set: function (v) { window.__setterCalls++; window.__seen = v; d.set.call(this, v); } });
       """
-    try await load(Self.loginForm, pageFirst: pageFirst)
+    try await load(Self.loginForm, pageFirst: pageFirst, withPasskeys: true)
     try await page("document.getElementById('u').focus(); 0")
     try await until { self.recorder.last("focus") != nil }
     let focus = try XCTUnwrap(recorder.last("focus"))
@@ -192,6 +240,23 @@ final class WebKitFieldScriptsTests: XCTestCase {
       XCTAssertEqual(v?[0] as? Int, 0, "the page's value setter never sees Dew's write")
       XCTAssertEqual(v?[1] as? Bool, true)
       XCTAssertEqual(v?[2] as? Bool, true, "the page's fake dispatcher is never called")
+    }
+    // Dew's passkey script is in the page's world (it stands in for WebAuthn), but no handler of Dew's is: the page has
+    // no `window.webkit`, as in Safari, and the channel to Dew's world is closed to it.
+    do {
+      let seen = try await webView.callAsyncJavaScript("""
+        if (!window.PublicKeyCredential) return [typeof window.webkit];
+        const shimmed = PublicKeyCredential.isConditionalMediationAvailable.toString().indexOf('[native code]') < 0;
+        const forged = new MessageChannel();
+        const taken = !document.dispatchEvent(new MessageEvent('\(WebKitPasskeys.channelEvent)', { ports: [forged.port2], cancelable: true }));
+        return [typeof window.webkit, shimmed, taken, await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()];
+        """, contentWorld: .page) as? [Any]
+      XCTAssertEqual(seen?[0] as? String, "undefined", "no window.webkit on a page with Dew's passkey script")
+      guard (seen?.count ?? 0) > 1 else { return }  // no WebAuthn in this WKWebView: nothing to stand in for
+      XCTAssertEqual(seen?[1] as? Bool, true, "Dew's passkey script is there")
+      XCTAssertEqual(seen?[2] as? Bool, false, "the relay took the passkey script's port, never the page's")
+      XCTAssertEqual(seen?[3] as? Bool, true, "the passkey script reaches Dew's handler through Dew's world")
+      XCTAssertEqual(passkeys.types, ["caps"])
     }
   }
 

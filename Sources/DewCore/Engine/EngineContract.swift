@@ -2018,8 +2018,11 @@ public extension BrowserEngine {
   /// Dew keeps its own passkeys (Chromium patch 0067 with 0029): `setPasskeyStore` answers sites' WebAuthn.
   /// Chromium's engine answers it, under an account's scope and beside WebKit (`underlying`).
   var supportsPasskeyStore: Bool { (underlying as? any PasskeyStoreEngine)?.passkeyStoreAvailable ?? false }
-  /// The store that answers (nil: every call fails at once).
-  func setPasskeyStore(_ store: (any PasskeyStoreHost)?) { (underlying as? any PasskeyStoreEngine)?.installPasskeyStore(store) }
+  /// The store that answers (nil: every call fails at once): Chromium's pages, and WebKit's beside them.
+  func setPasskeyStore(_ store: (any PasskeyStoreHost)?) {
+    (underlying as? any PasskeyStoreEngine)?.installPasskeyStore(store)
+    routing?.setWebKitPasskeyStore(store)
+  }
   func startMessagePump() {}
   func pumpLaunchWork() {}
   func pumpLaunchWork(budgetMs: Double) { pumpLaunchWork() }
