@@ -866,6 +866,11 @@ public final class TabRuntime {
     if let b = browsers[tab.id] {
       // Wanted loaded: a page freed in place loads its current entry again (with its history), shown or not.
       if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
+      // A hidden Chromium page can apply a settings zoom only after it becomes active. Reapply levels Dew owns when
+      // the page is requested again, while leaving a person's zoom alone because manual zoom drops this record.
+      if let url = tab.url, siteZoomsFromSettings.level(for: url.host(), profile: b.profile) != nil {
+        applySiteZoom(to: b, url: url, isPrivate: isPrivate(tab))
+      }
       return b
     }
     guard let url = tab.url, !tab.isNativePage else { return nil }

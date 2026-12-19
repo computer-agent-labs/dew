@@ -91,4 +91,30 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     zooms.drop(host: "never-recorded.test", profile: .shared)
     XCTAssertEqual(defaults.string(forKey: SiteZoomsFromSettings.defaultsKey), "unchanged", "nothing changed: nothing written")
   }
+
+  func testChangingDefaultZoomUpdatesEveryOpenPage() throws {
+    let first = try open("https://first.example/")
+    let second = try open("https://second.example/")
+    let level120 = Foundation.log(1.2) / Foundation.log(1.2)
+
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+
+    XCTAssertEqual(first.state.zoomLevel, level120, accuracy: 0.0001)
+    XCTAssertEqual(second.state.zoomLevel, level120, accuracy: 0.0001)
+  }
+
+  func testSettingsZoomIsReappliedWhenABackgroundPageBecomesActive() throws {
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://background.example/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    let page = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
+    library.defaultPagePreference.zoomFactor = 1.2
+    runtime.sitePreferenceDidChange(host: nil)
+
+    // A hidden engine can report the old level until it is activated.
+    page.setZoomLevel(0)
+    runtime.ensureBrowser(for: tab)
+
+    XCTAssertEqual(page.state.zoomLevel, 1, accuracy: 0.0001)
+  }
 }
