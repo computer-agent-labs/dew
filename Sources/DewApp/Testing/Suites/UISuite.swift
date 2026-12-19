@@ -3068,12 +3068,12 @@ extension E2EContext {
   }
 
   /// For a test that brings a window forward from a full-screen Space and needs macOS to go to that window's Space:
-  /// with Desktop & Dock's "When switching to an application, switch to a Space with open windows for the application"
-  /// off (`com.apple.dock workspaces-auto-swoosh`), macOS makes the window key and stays where it is (a test Mac had it
-  /// off from 2026-11-13 to 11-16, and both html fullscreen Space tests timed out there).
+  /// with the Dock's own key for Desktop & Dock's "switch to a Space with open windows for the application" off
+  /// (`SpaceSwitching.dockAllows`), macOS makes the window key and stays where it is (a test Mac had it off from
+  /// 2026-11-13 to 11-16, and both html fullscreen Space tests timed out there).
   func requireSpaceSwitching() throws {
-    if CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool == false {
-      try envBlocked("Desktop & Dock: \"switch to a Space with open windows for the application\" is off (com.apple.dock workspaces-auto-swoosh): macOS doesn't go to a window brought forward from a full-screen Space")
+    if !DesktopFollow.orderingFrontSwitches {
+      try envBlocked("the Dock's \"switch to a Space with open windows for the application\" is off: macOS doesn't go to a window brought forward from a full-screen Space")
     }
   }
 

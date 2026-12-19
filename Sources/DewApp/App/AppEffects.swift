@@ -978,7 +978,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
   /// "contains <site>" sends the site's links there from now on (it replaces one for the same site);
   /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
-  /// there and shows instead.
+  /// there and shows instead. Either way it's "Keep in", a way back to the app: with Desktop & Dock's "switch to a Space
+  /// with open windows" off, the person stays where they are, as the Dock icon leaves them (`DesktopFollow.stayingPut`).
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
     // Not for a private page: rules are saved, and its site stays private. Never to Agents, the agents' hub
     // (not a waypoint's place; its row says "Go", not "Save and Go").
@@ -987,16 +988,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       app.actions.hints.signal(.linkRuleSaved)
     }
     tab.liveState.openingFromExternalLink = false
-    if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
-      guard let url = tab.url,
-            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionEdge) else { return }
-      closeMiniWindow(tab)
-      app.actions.goToTab(copy)
-      app.services.windows?.showActiveWindow()
-      return
+    DesktopFollow.stayingPut {
+      if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
+        guard let url = tab.url,
+              let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionEdge) else { return }
+        closeMiniWindow(tab)
+        app.actions.goToTab(copy)
+        app.services.windows?.showActiveWindow()
+        return
+      }
+      if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
+      returnFromMiniWindow(tab)
     }
-    if workspace !== tab.workspace { app.actions.moveTab(tab, to: workspace) }
-    returnFromMiniWindow(tab)
   }
 
   /// A New Page opened by a click (the sidebar's New Page and New Side Page rows, the side home's button, the list's

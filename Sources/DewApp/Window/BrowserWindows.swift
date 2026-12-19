@@ -344,11 +344,14 @@ final class BrowserWindows {
   /// active window comes back, or a new one opens. Hidden (⌘H), Dew shows its windows first: they count as on screen.
   /// With none on the desktop showing and a browser window the one in front, the person is taken to the active window's
   /// (`DesktopFollow`): macOS would go there itself, but not with the page's own window attached to it. A mini-window or a
-  /// page's full screen in front is left to macOS, as above.
+  /// page's full screen in front is left to macOS, as above, and so is all of it with Desktop & Dock's "switch to a Space
+  /// with open windows" off: Dew comes in front and the person stays on their desktop, as with other apps.
   func reopen() {
     if NSApp.isHidden { NSApp.unhideWithoutActivation() }
     guard !Self.hasWindowOnScreen else {
-      if !Self.hasWindowOnActiveSpace, Self.frontWindowOnScreen is MainWindow { showActiveWindow(followToDesktop: true) }
+      if !Self.hasWindowOnActiveSpace, Self.frontWindowOnScreen is MainWindow, DesktopFollow.macOSSwitches {
+        showActiveWindow(followToDesktop: true)
+      }
       return
     }
     showActiveWindow()

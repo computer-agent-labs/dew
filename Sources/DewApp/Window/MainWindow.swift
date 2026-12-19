@@ -7,7 +7,8 @@ final class MainWindow: StaysClosedWindow {
   override func cancelOperation(_ sender: Any?) {}
 
   /// The person bringing it forward from another desktop (`DesktopFollow.follows`) is taken there; an agent, a `dew`
-  /// command or a script doing it leaves the person where they are (`DesktopFollow.staysPut`).
+  /// command or a script doing it leaves the person where they are (`DesktopFollow.staysPut`), and so do "Keep in" and
+  /// "Open in" with Desktop & Dock's "switch to a Space with open windows" off.
   // Key: a regular window (`MainWindow`), never a panel that takes the Mac's keyboard while Dew is behind.
   override func makeKeyAndOrderFront(_ sender: Any?) {
     // Not while it goes into or out of full screen: AppKit orders it front itself then, from the full-screen Space.
@@ -16,7 +17,7 @@ final class MainWindow: StaysClosedWindow {
       return DesktopFollow.go(to: self, engine: app.engine)
     }
     if !isClosed, DesktopFollow.staysPut(self) {
-      DesktopFollow.trace("window \(windowNumber): an agent's or script's bring-forward off this desktop: made key there")
+      DesktopFollow.trace("window \(windowNumber): a bring-forward off this desktop that leaves the person there: made key there")
       // Key: a regular window, as above, and only with Dew in front (`staysPut`).
       return makeKey()
     }

@@ -774,7 +774,9 @@ final class NeedsYou {
       if mini.isMiniaturized { mini.deminiaturize(nil) }
       mini.makeKeyAndOrderFront(nil)
     } else {
-      services.windows?.showActiveWindow()
+      // On another desktop the person is taken to it: a notification's click comes before Dew is active, which the
+      // window's own bring-forward needs (`DesktopFollow.follows`). Go to it refuses another agent's input (`goTo`).
+      services.windows?.showActiveWindow(followToDesktop: true)
       // Its worker's chat in the hub's middle, the page beside it (as a click on the page's row in its folder does).
       if let owner = services.library.agentThread(owning: tab) { _ = services.actions.openAgentThreadChat(owner.id) }
       if !services.actions.showBesideThread(tab) { services.actions.goToTab(tab) }

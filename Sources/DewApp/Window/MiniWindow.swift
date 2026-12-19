@@ -1181,9 +1181,11 @@ final class MiniWindowActions: NSView {
       guard let self else { return }
       self.app.effects.returnFromMiniWindow(self.tab)
     }
+    // "Keep in <workspace>": a way back to the app, which follows Desktop & Dock's "switch to a Space"
+    // (`DesktopFollow.stayingPut`).
     keep.action = { [weak self] in
       guard let self else { return }
-      self.app.effects.returnFromMiniWindow(self.tab)
+      DesktopFollow.stayingPut { self.app.effects.returnFromMiniWindow(self.tab) }
     }
     for (view, id) in [(done as NSView, "miniWindow.done"), (popIn, "miniWindow.popOutExit"), (keep, "miniWindow.openIn"),
                        (chevronSurface, "miniWindow.openIn.list")] {

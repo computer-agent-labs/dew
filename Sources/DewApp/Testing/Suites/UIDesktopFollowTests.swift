@@ -61,7 +61,7 @@ extension UISuites {
       let app = try ctx.unwrap(delegate.appState, "app state")
       let windows = try ctx.unwrap(app.services.windows, "windows")
       let dew = Bundle.main.bundleURL.path
-      let switches = CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool != false
+      let switches = DesktopFollow.orderingFrontSwitches
       guard switches else { try ctx.envBlocked("\"switch to a Space with open windows for the application\" is off here") }
       guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else { try ctx.envBlocked("no Accessibility or event posting here") }
       let home = try ctx.unwrap(DesktopSpaces.desktops(of: w).first, "the main window's desktop")

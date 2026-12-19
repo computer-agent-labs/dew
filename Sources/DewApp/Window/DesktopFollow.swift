@@ -19,25 +19,41 @@ import os
 /// AppleScript command or agent's input behind it, and not code that brings the window forward for reasons of its own (`leavingAlone`: the
 /// window shown at launch, the activation stand-in).
 ///
+/// Desktop & Dock's "When switching to an application, switch to a Space with open windows for the application"
+/// (`SpaceSwitching`) is about an app coming forward: with it off, only the ways back to the app leave the person where
+/// they are, as in other Mac apps. The Dock icon clicked from another app (`BrowserWindows.reopen`), and "Keep in" or
+/// "Open in" › another workspace on a mini-window (`stayingPut`): Dew comes in front, and the window is made key on its
+/// own desktop, not ordered front (`staysPut`). Anything else that asks for a window still takes them to its desktop:
+/// the Window and Dock menus, a page they ask for, a notification's click, a page in a workspace another window shows, a
+/// modal opened from a mini-window. Ordered front, macOS goes to a window's desktop with the setting off too, as it does
+/// for other apps' Window menus.
+///
 /// The window comes to the person's desktop instead (`.moveToActiveSpace` while it's ordered front, as a link's
 /// mini-window does), its page windows off it until it's there (each stays on the desktop it's on), when macOS won't go
-/// there: Desktop & Dock's "When switching to an application, switch to a Space with open windows for the application"
-/// off, Dew keeping itself from activating (dev instances, background runs, `dew` commands), or no switch within
-/// `switchWait`, unless the person went to another app meanwhile (it's left where it is then).
+/// there: the Dock's own key off (`orderingFrontSwitches`), Dew keeping itself from activating (dev instances, background
+/// runs, `dew` commands), or no switch within `switchWait`, unless the person went to another app meanwhile (it's left
+/// where it is then).
 @MainActor enum DesktopFollow {
   /// The longest it waits for macOS to go to the window's desktop: its slide took about 0.4 to 0.6 s, so this leaves room
   /// (the window moved over mid-slide would land on the desktop being left). Only a switch that doesn't come waits it out.
   static let switchWait: TimeInterval = 1.5
-  /// E2E: as if macOS didn't go to another desktop, for the move it falls back to at once.
+  /// E2E: as if Desktop & Dock's switch were off and macOS didn't go to another desktop, for the move it falls back to at
+  /// once.
   static var switchesOffForTests = false
-  /// E2E: as if macOS went to the window's desktop, with Desktop & Dock's switch off: no switch comes, the fallback after
-  /// `switchWait`.
+  /// E2E: as if Desktop & Dock's switch were on and macOS went to the window's desktop, with the Dock's own key off: no
+  /// switch comes, the fallback after `switchWait`.
   static var switchesOnForTests = false
 
-  /// macOS goes to an app's window's desktop as it comes forward (the Dock's `workspaces-auto-swoosh`, on unless turned off).
+  /// Desktop & Dock's switch, read as it stands now (`SpaceSwitching`: System Settings stores it in the global domain,
+  /// the Dock has a key of its own): off, the ways back to the app leave the person where they are (`staysPut`).
   static var macOSSwitches: Bool {
-    switchesOnForTests
-      || !switchesOffForTests && CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool != false
+    switchesOnForTests || !switchesOffForTests && SpaceSwitching.read()
+  }
+
+  /// macOS goes to a window's desktop as Dew orders it front (`go`): unless the Dock's own key is off, whatever System
+  /// Settings' switch (`SpaceSwitching.dockAllows`).
+  static var orderingFrontSwitches: Bool {
+    switchesOnForTests || !switchesOffForTests && SpaceSwitching.dockAllows()
   }
 
   private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "desktopFollow")
@@ -45,6 +61,8 @@ import os
   private static var ordering = 0
   /// While code that brings a browser window forward for reasons of its own runs (`leavingAlone`).
   private static var heldBack = 0
+  /// While a way back to the app brings the window forward ("Keep in", "Open in": `stayingPut`).
+  private static var keepingPlace = 0
   private static var started: TimeInterval = 0
   private static var request = 0
   private static var cleanup: [() -> Void] = []
@@ -84,22 +102,36 @@ import os
     return try body()
   }
 
+  /// `body` brings the window forward as a way back to the app ("Keep in", "Open in"): with Desktop & Dock's switch off, the person
+  /// stays where they are (`staysPut`), as the Dock icon leaves them.
+  static func stayingPut<T>(_ body: () throws -> T) rethrows -> T {
+    keepingPlace += 1
+    defer { keepingPlace -= 1 }
+    return try body()
+  }
+
+  /// A way back to the app under way, with Desktop & Dock's switch off (`stayingPut`).
+  private static var keepsPlace: Bool { keepingPlace > 0 && !macOSSwitches }
+
   /// A request for `window` is under way (its own bring-forward already came here, `follows`).
   static func isGoing(to window: NSWindow) -> Bool { target === window }
 
-  /// `window`'s `makeKeyAndOrderFront` from another desktop is the person's (`MainWindow`): it comes here (`go`).
+  /// `window`'s `makeKeyAndOrderFront` from another desktop is the person's (`MainWindow`): it comes here (`go`), unless
+  /// it's a way back to the app with Desktop & Dock's switch off (`stayingPut`).
   static func follows(_ window: NSWindow) -> Bool {
     ordering == 0 && heldBack == 0 && target !== window && NSApp.isActive && !AppActivation.suppressed
       && !AgentInput.isActive && DewCommands.caller == nil && NSScriptCommand.current() == nil && !TestLaunch.keepsOwnDesktop
       && window.isVisible && !window.isMiniaturized && !window.isOnActiveSpace && !window.styleMask.contains(.fullScreen)
+      && !keepsPlace
   }
 
-  /// `window`'s `makeKeyAndOrderFront` from another desktop is an agent's, a `dew` command's or a script's, with Dew in
-  /// front: it's made key where it is and the person stays (`MainWindow`). Ordered front, macOS would go to its desktop.
+  /// `window`'s `makeKeyAndOrderFront` from another desktop is an agent's, a `dew` command's or a script's, or a way back
+  /// to the app with Desktop & Dock's switch off (`stayingPut`), with Dew in front: it's made key where it is and the
+  /// person stays (`MainWindow`). Ordered front, macOS would go to its desktop, whatever that switch.
   static func staysPut(_ window: NSWindow) -> Bool {
-    ordering == 0 && heldBack == 0 && target !== window && NSApp.isActive
-      && (AgentInput.isActive || DewCommands.caller != nil || NSScriptCommand.current() != nil) && !TestLaunch.keepsOwnDesktop
+    ordering == 0 && heldBack == 0 && target !== window && NSApp.isActive && !TestLaunch.keepsOwnDesktop
       && window.isVisible && !window.isMiniaturized && !window.isOnActiveSpace && !window.styleMask.contains(.fullScreen)
+      && (AgentInput.isActive || DewCommands.caller != nil || NSScriptCommand.current() != nil || keepsPlace)
   }
 
   /// `window` made key and ordered front by this, not taken for the person's own.
@@ -114,7 +146,7 @@ import os
     if let previous = target { note("superseded", previous) }
     end()
     started = ProcessInfo.processInfo.systemUptime
-    guard !AppActivation.suppressed, macOSSwitches else {
+    guard !AppActivation.suppressed, orderingFrontSwitches else {
       move(window, pages: pages)
       return note("macOS won't switch: moved to this desktop", window)
     }

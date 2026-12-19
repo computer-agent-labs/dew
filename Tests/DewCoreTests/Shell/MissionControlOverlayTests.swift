@@ -107,6 +107,24 @@ final class MissionControlOverlayTests: XCTestCase {
     XCTAssertEqual(MissionControlGrouping.key, "expose-group-apps")
   }
 
+  /// "Switch to a Space with open windows": off when either key is, as macOS reads them. System Settings writes only the
+  /// global one, so a Mac with the switch turned off there has the Dock's key missing.
+  func testSpaceSwitchingSetting() {
+    let rows: [(global: Any?, dock: Any?, on: Bool, label: String)] = [
+      (nil, nil, true, "neither stored: on, macOS's default"),
+      (false, nil, false, "turned off in System Settings: the global key alone"),
+      (nil, false, false, "the Dock's own key off"),
+      (true, false, false, "global on, the Dock's key off"),
+      (false, true, false, "global off, the Dock's key on"),
+      (true, true, true, "both on"),
+      (NSNumber(value: 0), nil, false, "a number"),
+      ("NO", nil, false, "a string"),
+    ]
+    for row in rows {
+      XCTAssertEqual(SpaceSwitching.isOn(global: row.global, dock: row.dock), row.on, row.label)
+    }
+  }
+
   // MARK: Lines and sizes
 
   func testLines() {

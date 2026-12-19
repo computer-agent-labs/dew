@@ -2593,8 +2593,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     heldSignInLink = url
     // The card's first-launch intro brings it forward and settles the keyboard itself (`SignInIntro`, which takes the
     // focus only as `IntroStage.mayActivate` allows): nothing is brought forward under it.
+    // A link clicked: on another desktop the person is taken to the card's window, as a link's with previews off is. Dew
+    // isn't in front yet (the link came from another app), so the window's own bring-forward can't tell it's theirs.
     if signInIntro == nil {
-      app.services.windows?.showActiveWindow()
+      app.services.windows?.showActiveWindow(followToDesktop: true)
       AppActivation.activate()
     }
     openHeldSignInLinkOnceSignedIn()

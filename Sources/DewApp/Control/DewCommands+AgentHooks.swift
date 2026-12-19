@@ -55,7 +55,10 @@ extension DewCommands {
         app.effects.miniWindows.bringForward(tabID: tabID)
         return
       }
-      delegate.services?.windows.showActiveWindow()
+      // The person asked for it (Show, Go to it): on another desktop they're taken to its window, even before Dew is
+      // active (`DesktopFollow.follows` needs it); an agent showing its page (`dew`, or its input on Show) leaves them where they are. Builds
+      // with the agents' own hook replace this one (`agentInstallHooks`).
+      delegate.services?.windows.showActiveWindow(followToDesktop: DewCommands.caller == nil && !AgentInput.isActive)
       app.goToTab(tabID)
       NSApp.activate()
     }

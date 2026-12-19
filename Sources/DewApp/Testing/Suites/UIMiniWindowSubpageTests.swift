@@ -333,7 +333,7 @@ extension UISuites {
       // ordinary desktop of its display, Finder and the mini-window on the one showing; Yes brings the window to the
       // person's desktop instead (`DesktopFollow`). Not on the Mac hosts (their other desktop is background runs' hidden
       // one). `desktop-real` below is the switch itself.
-      let switches = CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool != false
+      let switches = DesktopFollow.orderingFrontSwitches
       /// The page's engine windows on the main window, shown, on its desktop: they go where it goes, and none is left on
       /// the desktop it left (where it would count as Dew's window there).
       @MainActor func enginesWithWindow(_ label: String) async {

@@ -121,3 +121,39 @@ public enum MissionControlGrouping {
     return isOn(CFPreferencesCopyAppValue(key as CFString, domain as CFString))
   }
 }
+
+/// "When switching to an application, switch to a Space with open windows for the application" (System Settings ›
+/// Desktop & Dock › Mission Control). System Settings stores it in the global domain, `AppleSpacesSwitchOnActivate`, and
+/// the Dock also keeps its own older `com.apple.dock` `workspaces-auto-swoosh`. Each is on when missing; macOS switches
+/// as an app comes forward only while neither is off. As an app orders a window front on another desktop, only the
+/// Dock's own stops it (`dockAllows`).
+public enum SpaceSwitching {
+  public static let globalKey = "AppleSpacesSwitchOnActivate"
+  public static let dockDomain = "com.apple.dock"
+  public static let dockKey = "workspaces-auto-swoosh"
+
+  /// From the two stored values (a boolean or a number, `defaults write … -bool` / `-int`, or a string): on unless one of
+  /// them is off.
+  public static func isOn(global: Any?, dock: Any?) -> Bool { !isOff(global) && !isOff(dock) }
+
+  static func isOff(_ value: Any?) -> Bool {
+    if let number = value as? NSNumber { return !number.boolValue }
+    if let string = value as? String { return ["0", "false", "no"].contains(string.lowercased()) }
+    return false
+  }
+
+  /// Reads both now, past this process's preferences cache: a change in System Settings shows at the next read. The
+  /// global value as AppKit reads it, with this process's launch arguments first.
+  public static func read() -> Bool {
+    CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
+    CFPreferencesAppSynchronize(dockDomain as CFString)
+    return isOn(global: UserDefaults.standard.object(forKey: globalKey),
+                dock: CFPreferencesCopyAppValue(dockKey as CFString, dockDomain as CFString))
+  }
+
+  /// The Dock's own value alone, read now: macOS goes to a window's desktop as its app orders it front unless it's off.
+  public static func dockAllows() -> Bool {
+    CFPreferencesAppSynchronize(dockDomain as CFString)
+    return !isOff(CFPreferencesCopyAppValue(dockKey as CFString, dockDomain as CFString))
+  }
+}
