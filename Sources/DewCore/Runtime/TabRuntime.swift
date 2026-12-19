@@ -3011,6 +3011,8 @@ public final class TabRuntime {
     let shouldApply = own != nil
       || (browser.pageEngine == .webkit && allowObservedZoom &&
           (hostChanged || abs(observedZoom) <= 0.0001 || recorded.map { abs(observedZoom - $0) <= 0.0001 } == true))
+      || (allowObservedZoom && previousHost.flatMap { siteZoomsFromSettings.level(for: $0, profile: browser.profile) }
+          .map { abs(observedZoom - $0) <= 0.0001 } == true)
       || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
       || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
     lastDocumentHosts[browserID] = PagePreference.normalizedHost(url.host())
