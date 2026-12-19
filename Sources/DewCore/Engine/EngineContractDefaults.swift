@@ -289,6 +289,7 @@ public struct DeveloperDiagnosticsUnavailable: Error, CustomStringConvertible {
 public extension BrowserEngine {
   var nativePasskeyGateActive: Bool { false }
   func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool { false }
+  func processesOutsideDew() -> [ProcessCensus.OutsideProcess] { [] }
 }
 
 public extension ExtensionsController {

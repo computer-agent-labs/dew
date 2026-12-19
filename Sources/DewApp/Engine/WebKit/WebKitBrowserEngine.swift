@@ -117,6 +117,36 @@ final class WebKitBrowserEngine: BrowserEngine {
   /// Automation: WebKit's own fake camera and microphone (a test Mac has none), as Chromium's fake devices.
   static var usesMockCaptureDevices = false
 
+  // MARK: Task Manager
+
+  /// The pages' web content processes, and WebKit's shared GPU and network processes, which the system starts for
+  /// WebKit outside Dew's own tree (Task Manager measures them by pid: `ProcessCensus.adding`).
+  func processesOutsideDew() -> [ProcessCensus.OutsideProcess] {
+    var out: [ProcessCensus.OutsideProcess] = []
+    for page in livePages where !page.closed && !page.state.isDiscarded {
+      if let pid = page.mainRendererProcessID { out.append(.init(pid: pid, type: "renderer", name: "WebKit page")) }
+      if let pid = page.sharedProcessID(WebKitBrowserHandle.gpuProcessSelector) { out.append(.init(pid: pid, type: TaskList.webKitGPU, name: "WebKit GPU")) }
+      if let pid = page.sharedProcessID(WebKitBrowserHandle.networkProcessSelector) {
+        out.append(.init(pid: pid, type: TaskList.webKitNetwork, name: "WebKit network"))
+      }
+    }
+    return out
+  }
+
+  /// Task Manager's End process for a WebKit page's web content process: only while it's still the process that started
+  /// at `startTime` and a live page's, never Dew's own. Every page in it hears `RenderTermination.endedStuck`.
+  func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool {
+    guard pid > 0, pid != getpid(), ProcessCensus.startTime(of: pid) == startTime else { return false }
+    let pages = livePages.filter { !$0.closed && !$0.state.isDiscarded && $0.mainRendererProcessID == pid }
+    guard let first = pages.first else { return false }
+    for page in pages { page.endsOnPurpose = true }
+    guard first.endWebContentProcess(pid) else {
+      for page in pages { page.endsOnPurpose = false }
+      return false
+    }
+    return true
+  }
+
   var livePages: [WebKitBrowserHandle] {
     pages = pages.filter { $0.page != nil }
     return pages.compactMap(\.page)

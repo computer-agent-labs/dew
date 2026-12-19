@@ -395,6 +395,66 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the live page takes over", timeout: 15) { tab.liveState.comeback == nil }
         ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still WebKit")
       }
+
+      // Task Manager measures a WebKit page (its web content process, outside Dew's own tree) and lists WebKit's shared
+      // network process; End process ends the page's process with no crash card, and the page loads again at once
+      // (pictures of the window, light and dark; before, the page's row had dashes).
+      s.test("task manager: a WebKit page's row has its memory and CPU; End process reloads it with no crash card", timeout: 120,
+             requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        let runtime = app.runtime
+        var crashes = 0
+        let crashedBefore = runtime.onPageCrash
+        runtime.onPageCrash = { reason in
+          crashes += 1
+          crashedBefore?(reason)
+        }
+        ctx.onCleanup {
+          runtime.onPageCrash = crashedBefore
+          TaskManagerWindow.shown?.window.close()
+        }
+        let env = try ctx.unwrap(app.commandSystem, "command system").env
+        env.run(.showTaskManager)
+        try await ctx.waitUntil("its window", timeout: 5) { TaskManagerWindow.shown?.window.isVisible == true }
+        let manager = try ctx.unwrap(TaskManagerWindow.shown, "Task Manager")
+        let rowID = "page:\(tab.id.uuidString)"
+        @MainActor func waitForList(_ what: String, timeout: TimeInterval = 15, _ ok: (TaskList) -> Bool) async throws -> TaskList {
+          let end = Date().addingTimeInterval(timeout)
+          while true {
+            await manager.refresh()
+            if let list = manager.list, ok(list) { return list }
+            guard Date() < end else { throw E2EFailure(description: "\(what): not within \(Int(timeout)) s") }
+            await ctx.sleep(0.5)
+          }
+        }
+        let pid = try ctx.unwrap(EngineSuites.pageProcessID(b), "the page's web content process")
+        let list = try await waitForList("the page's row, measured, with CPU") { list in
+          list.row(rowID).map { $0.measured && $0.memoryBytes > 0 && $0.cpu != nil } ?? false
+        }
+        let row = try ctx.unwrap(list.row(rowID), "its row")
+        ctx.expectEqual(row.pids, [pid], "its web content process")
+        ctx.expectEqual(row.endablePID, pid, "End process ends it")
+        ctx.log("the page: \(TaskList.memoryText(row.memoryBytes)); WebKit rows: \(list.rows.filter { $0.title.hasPrefix("WebKit") }.map(\.label))")
+        ctx.expect(list.rows.contains { $0.label == "Utility: WebKit network" && $0.memoryBytes > 0 }, "WebKit's network process, its own row")
+        let scheme = app.colorScheme
+        ctx.onCleanup { app.colorScheme = scheme }
+        manager.select([rowID])
+        for look in [ColorSchemeSetting.dark, .light] {
+          app.colorScheme = look
+          await ctx.sleep(0.8)
+          _ = ctx.capture(manager.window, "webkit-task-manager-\(look == .light ? "light" : "dark")")
+        }
+
+        manager.endPicked()
+        try await ctx.waitUntil("its process gone", timeout: 5) { !ClosedWindowMemory.isRunning(pid) }
+        _ = try await waitForList("loaded again in a new process") { list in
+          list.row(rowID).map { $0.endablePID != nil && $0.endablePID != pid } ?? false && !tab.liveState.isCrashed && tab.liveState.trouble == nil
+        }
+        ctx.expect(tab.liveState.trouble == nil, "no crash card")
+        ctx.expectEqual(crashes, 0, "not counted as a crash")
+        ctx.expectEqual(runtime.browser(for: tab).map { $0 === b }, true, "the same page, its history kept")
+      }
     }]
   }
 

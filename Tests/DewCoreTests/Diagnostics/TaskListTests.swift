@@ -66,6 +66,42 @@ final class TaskListTests: XCTestCase {
     XCTAssertEqual(grouped[1].endTargets.map(\.pid), [40])
     XCTAssertTrue(grouped[1].copies.isEmpty)
   }
+  /// WebKit's processes aren't Dew's children: measured by pid from outside its tree, each once, one already in the census
+  /// left as it was and a gone one left out. A WebKit page's web content process is its row's (measured, End process ending
+  /// it as that page's), a page it opened sharing it says so, and WebKit's GPU and network processes are rows of their own
+  /// that nobody ends.
+  func testWebKitsProcessesAreMeasuredFromOutsideDewsTree() throws {
+    let me = getpid()
+    let census = ProcessCensus(processes: [ProcessCensus.Process(pid: 1, type: "", footprintBytes: 10 << 20)])
+      .adding([.init(pid: me, type: "renderer", name: "WebKit page"), .init(pid: me, type: "renderer", name: "WebKit page"),
+               .init(pid: 1, type: "renderer", name: "already there"), .init(pid: Int32.max, type: "renderer", name: "gone")])
+    XCTAssertEqual(census.processes.map(\.pid), [1, me])
+    XCTAssertEqual(census.processes.first?.type, "")
+    let web = try XCTUnwrap(census.processes.last)
+    XCTAssertEqual(web.type, "renderer")
+    XCTAssertGreaterThan(web.footprintBytes, 0)
+    XCTAssertGreaterThan(web.startTime, 0)
+    XCTAssertEqual(ProcessCensus.startTime(of: me), web.startTime)
+
+    var processes = census.processes
+    processes.append(ProcessCensus.Process(pid: 70, type: TaskList.webKitGPU, footprintBytes: 30 << 20))
+    processes.append(ProcessCensus.Process(pid: 71, type: TaskList.webKitNetwork, footprintBytes: 20 << 20))
+    let opener = UUID(), popup = UUID()
+    let list = TaskList.make(census: ProcessCensus(processes: processes), root: 1, cpu: nil,
+                             pages: [TaskList.Page(id: opener, title: "Opener", pids: [me], mainPID: me, isShown: true, isPrivate: false),
+                                     TaskList.Page(id: popup, title: "Pop-up", pids: [me], mainPID: me, isShown: false, isPrivate: false)],
+                             extensions: [])
+    let row = try XCTUnwrap(list.row("page:\(opener.uuidString)"))
+    XCTAssertTrue(row.measured)
+    XCTAssertEqual(row.memoryBytes, web.footprintBytes)
+    XCTAssertEqual(row.endTarget, TaskList.EndTarget(pid: me, startTime: web.startTime, pageID: opener))
+    XCTAssertEqual(row.sharesProcessWith, 1, "the page it opened is in its process")
+    XCTAssertEqual(list.row("process:70")?.label, "WebKit GPU")
+    XCTAssertEqual(list.row("process:71")?.label, "Utility: WebKit network")
+    XCTAssertNil(list.row("process:70")?.endTarget)
+    XCTAssertNil(list.row("process:71")?.endTarget)
+  }
+
 
   /// What a child's arguments say of it: Chromium's type, an extension's process, its engine id, a service, its name.
   func testAChildsArgumentsSayWhatItIs() {

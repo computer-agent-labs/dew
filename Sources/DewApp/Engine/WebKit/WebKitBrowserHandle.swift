@@ -1028,6 +1028,42 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     return try? await webView.takeSnapshot(configuration: nil)
   }
 
+  // MARK: Processes
+
+  private static let webProcessSelector = NSSelectorFromString("_webProcessIdentifier")
+  static let gpuProcessSelector = NSSelectorFromString("_gpuProcessIdentifier")
+  static let networkProcessSelector = NSSelectorFromString("_networkProcessIdentifier")
+  private static let killProcessSelector = NSSelectorFromString("_killWebContentProcessAndResetState")
+
+  /// A process id WebKit's private web view call gives (`pid_t`), nil without the call or with no process.
+  private func processID(_ selector: Selector) -> Int32? {
+    guard !closed, webView.responds(to: selector), let get = webView.method(for: selector) else { return nil }
+    let pid = unsafeBitCast(get, to: (@convention(c) (AnyObject, Selector) -> Int32).self)(webView, selector)
+    return pid > 0 ? pid : nil
+  }
+
+  /// The page's web content process (Task Manager's row: its memory, CPU and End process). Pages a page opened share
+  /// their opener's.
+  var mainRendererProcessID: Int32? { state.isDiscarded ? nil : processID(Self.webProcessSelector) }
+  func rendererProcessIDs() async -> [Int32] { mainRendererProcessID.map { [$0] } ?? [] }
+
+  /// One of WebKit's shared processes, GPU or network (`gpuProcessSelector`, `networkProcessSelector`).
+  func sharedProcessID(_ selector: Selector) -> Int32? { processID(selector) }
+
+  /// Its process is being ended on purpose (`WebKitBrowserEngine.endRendererProcess`).
+  var endsOnPurpose = false
+
+  /// Ends the page's web content process (and with it every page in it): WebKit's private reset, which ends it and
+  /// leaves the web view ready to load again, else SIGKILL. False when neither could be done.
+  func endWebContentProcess(_ pid: Int32) -> Bool {
+    guard !closed else { return false }
+    if webView.responds(to: Self.killProcessSelector) {
+      webView.perform(Self.killProcessSelector)
+      return true
+    }
+    return kill(pid, SIGKILL) == 0
+  }
+
   // MARK: Pictures
 
   /// The page's last small picture (256 px wide) and its address then, shown behind the frost if its process crashes
@@ -2006,6 +2042,9 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    // Task Manager ended it (`endWebContentProcess`): not a crash, for this page or another in that process.
+    let reason = endsOnPurpose ? RenderTermination.endedStuck : "crashed"
+    endsOnPurpose = false
     // A question about leaving it goes with its document: the page left by itself.
     answerLeaveAsk(true)
     // Its dialogs go with its process, taken down and answered cancel, as a Chromium page's when its renderer goes; a
@@ -2036,7 +2075,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     sessionFrames.removeAll()
     s.mediaSession = nil
     set(s, [.crash, .loading, .focus, .media, .audio, .mediaSession])
-    delegate?.browser(self, renderProcessTerminated: "crashed")
+    delegate?.browser(self, renderProcessTerminated: reason)
   }
 }
 

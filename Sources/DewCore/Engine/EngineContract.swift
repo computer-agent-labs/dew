@@ -1880,6 +1880,10 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// Every page in it hears `RenderTermination.endedStuck`, as for a stuck page Dew ended, never a crash: shown, it
   /// loads again at once; hidden, when it's next shown. False when it isn't one the engine may end, or is already gone.
   func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool
+  /// The engine's processes outside Dew's own process tree, for Task Manager to measure (`ProcessCensus.adding`):
+  /// WebKit's pages' web content processes and its shared GPU and network processes. None for Chromium, whose
+  /// processes are Dew's children.
+  func processesOutsideDew() -> [ProcessCensus.OutsideProcess]
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
   func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult

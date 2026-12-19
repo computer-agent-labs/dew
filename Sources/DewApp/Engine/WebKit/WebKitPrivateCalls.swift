@@ -13,5 +13,7 @@ enum WebKitPrivateCalls {
     "_mediaMutedState", "_setPageMuted:",
     // In-use signs: the screen share's state, and its Stop (else every capture of the page stops).
     "_displayCaptureState", "_setDisplayCaptureState:completionHandler:", "_stopMediaCapture",
+    // Task Manager: the page's processes, and End process (else SIGKILL on the page's process).
+    "_webProcessIdentifier", "_gpuProcessIdentifier", "_networkProcessIdentifier", "_killWebContentProcessAndResetState",
   ]
 }

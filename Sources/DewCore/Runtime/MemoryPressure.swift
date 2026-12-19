@@ -94,6 +94,60 @@ public struct ProcessCensus: Sendable {
   }
   private static let metadataCache = MetadataCache()
 
+  /// A process of the engine's outside Dew's own tree (WebKit's web content, GPU and network processes are launched by
+  /// the system, not by Dew): its pid, the type Dew lists it as (`renderer` for a page's, else its own) and its name.
+  public struct OutsideProcess: Sendable, Equatable {
+    public var pid: Int32
+    public var type: String
+    public var name: String
+    public init(pid: Int32, type: String, name: String) { self.pid = pid; self.type = type; self.name = name }
+  }
+
+  /// The census with `outside` processes measured and added (Task Manager's list): each once, and only one that's
+  /// running and this user's (`proc_pid_rusage` answers for it). Call it off the main thread.
+  public func adding(_ outside: [OutsideProcess]) -> ProcessCensus {
+    var seen = Set(processes.map(\.pid))
+    var out = processes
+    for o in outside where o.pid > 0 && seen.insert(o.pid).inserted {
+      guard let info = Self.usage(of: o.pid) else { continue }
+      out.append(Self.process(o.pid, Metadata(type: o.type, name: o.name), info))
+    }
+    return ProcessCensus(processes: out)
+  }
+
+  /// The kernel's counters for `pid`, nil when it can't be read (gone, another user's).
+  static func usage(of pid: pid_t) -> rusage_info_v4? {
+    var info = rusage_info_v4()
+    let rc = withUnsafeMutablePointer(to: &info) { ptr in
+      ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    }
+    return rc == 0 ? info : nil
+  }
+
+  /// When `pid` started (`ri_proc_start_abstime`), nil when it can't be read: with its pid, which process it is.
+  public static func startTime(of pid: pid_t) -> UInt64? { usage(of: pid)?.ri_proc_start_abstime }
+
+  private static func process(_ pid: pid_t, _ metadata: Metadata, _ info: rusage_info_v4) -> Process {
+    var process = Process(pid: pid, type: metadata.type, footprintBytes: info.ri_phys_footprint)
+    process.isExtension = metadata.isExtension
+    process.clientID = metadata.clientID
+    process.service = metadata.service
+    process.name = metadata.name
+    process.startTime = info.ri_proc_start_abstime
+    process.cpuTicks = info.ri_user_time &+ info.ri_system_time
+    process.billedEnergy = info.ri_billed_energy
+    // Interrupt wakeups alone: package idle wakeups (Intel) are those of them that woke the whole package.
+    process.wakeups = info.ri_interrupt_wkups
+    process.diskReadBytes = info.ri_diskio_bytesread
+    process.diskWrittenBytes = info.ri_diskio_byteswritten
+    process.cpuByQoS = CPUByQoS(default: info.ri_cpu_time_qos_default, maintenance: info.ri_cpu_time_qos_maintenance,
+                                background: info.ri_cpu_time_qos_background, utility: info.ri_cpu_time_qos_utility,
+                                legacy: info.ri_cpu_time_qos_legacy, userInitiated: info.ri_cpu_time_qos_user_initiated,
+                                userInteractive: info.ri_cpu_time_qos_user_interactive)
+    process.idleWakeups = info.ri_pkg_idle_wkups
+    return process
+  }
+
   /// This process and everything under it, now (a few ms for ~100 processes; call it off the main thread).
   public static func current(root: pid_t = getpid()) -> ProcessCensus {
     var out: [Process] = []
@@ -101,11 +155,7 @@ public struct ProcessCensus: Sendable {
     var seen = Set<pid_t>()
     while let pid = queue.popLast() {
       guard seen.insert(pid).inserted else { continue }
-      var info = rusage_info_v4()
-      let rc = withUnsafeMutablePointer(to: &info) { ptr in
-        ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
-      }
-      if rc == 0 {
+      if let info = usage(of: pid) {
         let metadata: Metadata
         if pid == root {
           metadata = Metadata()
@@ -118,24 +168,7 @@ public struct ProcessCensus: Sendable {
             metadataCache.store(pid: pid, startTime: info.ri_proc_start_abstime, metadata: metadata)
           }
         }
-        var process = Process(pid: pid, type: metadata.type, footprintBytes: info.ri_phys_footprint)
-        process.isExtension = metadata.isExtension
-        process.clientID = metadata.clientID
-        process.service = metadata.service
-        process.name = metadata.name
-        process.startTime = info.ri_proc_start_abstime
-        process.cpuTicks = info.ri_user_time &+ info.ri_system_time
-        process.billedEnergy = info.ri_billed_energy
-        // Interrupt wakeups alone: package idle wakeups (Intel) are those of them that woke the whole package.
-        process.wakeups = info.ri_interrupt_wkups
-        process.diskReadBytes = info.ri_diskio_bytesread
-        process.diskWrittenBytes = info.ri_diskio_byteswritten
-        process.cpuByQoS = CPUByQoS(default: info.ri_cpu_time_qos_default, maintenance: info.ri_cpu_time_qos_maintenance,
-                                    background: info.ri_cpu_time_qos_background, utility: info.ri_cpu_time_qos_utility,
-                                    legacy: info.ri_cpu_time_qos_legacy, userInitiated: info.ri_cpu_time_qos_user_initiated,
-                                    userInteractive: info.ri_cpu_time_qos_user_interactive)
-        process.idleWakeups = info.ri_pkg_idle_wkups
-        out.append(process)
+        out.append(process(pid, metadata, info))
       }
       queue.append(contentsOf: children(of: pid))
     }

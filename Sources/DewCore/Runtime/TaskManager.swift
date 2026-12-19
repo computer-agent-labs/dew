@@ -205,8 +205,9 @@ public struct TaskList: Sendable, Equatable {
     var claimed = Set<Int32>()
     var rows: [Row] = []
 
-    // Pages: their renderers that are still running, the main one first when the page has said which it is. A page
-    // with none (WebKit's processes aren't Dew's; one that hasn't answered) is listed unmeasured, to unload.
+    // Pages: their renderers that are still running, the main one first when the page has said which it is (a WebKit
+    // page's is its web content process, measured from outside Dew's tree: `ProcessCensus.adding`). A page with none
+    // (one that hasn't answered) is listed unmeasured, to unload.
     var mainUsers: [Int32: Int] = [:]
     for page in pages {
       if let main = page.mainPID { mainUsers[main, default: 0] += 1 }
@@ -261,12 +262,18 @@ public struct TaskList: Sendable, Equatable {
     return TaskList(rows: rows, memoryBytes: total, cpu: all(cpu), energy: all(energy))
   }
 
+  /// The types WebKit's shared processes are listed as (`ProcessCensus.OutsideProcess`).
+  public static let webKitGPU = "webkit-gpu"
+  public static let webKitNetwork = "webkit-network"
+
   /// A process no page or named extension claims: what it is and its name.
   static func describe(_ p: ProcessCensus.Process, root: Int32) -> (Kind, String) {
     if p.pid == root { return (.browser, "Dew") }
     switch p.type {
     case "renderer": return p.isExtension ? (.extensionProcess, "Extension") : (.spare, "Spare page process")
     case "gpu-process": return (.gpu, "GPU")
+    case webKitGPU: return (.gpu, "WebKit GPU")
+    case webKitNetwork: return (.utility, "WebKit network")
     case "utility": return (.utility, serviceName(p.service))
     case "crashpad-handler": return (.helper, "Crash reporter")
     case "": return (.helper, p.name.isEmpty ? "Process \(p.pid)" : p.name.contains("crashpad") ? "Crash reporter" : p.name)
@@ -401,7 +408,9 @@ public final class TaskManager {
 
   private func makeList() async -> TaskList {
     let takeCensus = census
-    let census = await Task.detached(priority: .userInitiated) { takeCensus() }.value
+    // WebKit's processes aren't Dew's children: measured by the pids its engine gives.
+    let outside = runtime.engine.processesOutsideDew()
+    let census = await Task.detached(priority: .userInitiated) { takeCensus().adding(outside) }.value
     let at = now()
     let pids = await runtime.rendererProcessIDsByPage()
     let pages = pids.compactMap { id, set -> TaskList.Page? in
@@ -461,7 +470,8 @@ public final class TaskManager {
   public func end(_ targets: [TaskList.EndTarget], onlyHolding seen: [Int32: Set<UUID>]? = nil,
                   refusing refused: ((BrowserTab) -> Bool)? = nil) async -> [TaskList.EndTarget] {
     let takeCensus = census
-    let census = await Task.detached(priority: .userInitiated) { takeCensus() }.value
+    let outside = runtime.engine.processesOutsideDew()
+    let census = await Task.detached(priority: .userInitiated) { takeCensus().adding(outside) }.value
     let byPID = Dictionary(census.processes.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
     let checks = seen != nil || refused != nil
     let holders = checks ? await runtime.rendererProcessIDsByPage() : [:]

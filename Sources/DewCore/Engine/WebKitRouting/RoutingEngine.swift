@@ -89,8 +89,14 @@ public final class RoutingEngine: BrowserEngine {
     (webKit as? any PasskeyStoreEngine)?.installPasskeyStore(store)
   }
 
-  /// WebKit's pages run in WebKit's own processes, outside Dew's: only the primary engine's renderers end.
-  public func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool { primary.endRendererProcess(pid, startTime: startTime) }
+  /// A Chromium renderer, else a WebKit page's web content process (WebKit's own, outside Dew's tree).
+  public func endRendererProcess(_ pid: Int32, startTime: UInt64) -> Bool {
+    primary.endRendererProcess(pid, startTime: startTime) || (webKit?.endRendererProcess(pid, startTime: startTime) ?? false)
+  }
+
+  public func processesOutsideDew() -> [ProcessCensus.OutsideProcess] {
+    primary.processesOutsideDew() + (webKit?.processesOutsideDew() ?? [])
+  }
 
   public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
     await primary.requiresSecureConnections(host: host, profile: profile)
