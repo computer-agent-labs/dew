@@ -1584,6 +1584,7 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
 
 @implementation DewDownload {
   uint32_t _cefId;
+  dew::DownloadAsks _asks;  // asked before CEF gave the callback (`takeCallback:inProgress:` sends them)
   char _guid[64];  // Chromium's download GUID (patch 0007), empty until known
 }
 
@@ -1638,21 +1639,49 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
 }
 
 - (void)cancel {
-  if (_itemCallback) {
-    _itemCallback->Cancel();
-  }
+  [self ask:dew::DownloadAsk::kCancel];
 }
 
 - (void)pause {
-  if (_itemCallback) {
-    _itemCallback->Pause();
-  }
+  [self ask:dew::DownloadAsk::kPause];
 }
 
 - (void)resume {
-  if (_itemCallback) {
-    _itemCallback->Resume();
+  [self ask:dew::DownloadAsk::kResume];
+}
+
+- (void)ask:(dew::DownloadAsk)ask {
+  if (!_itemCallback) {
+    // Started (OnBeforeDownload) but not reported yet: CEF gives the callback with the first update.
+    _asks.Ask(ask);
+    Log("download %u: %s asked before its first update, kept", _cefId,
+        ask == dew::DownloadAsk::kCancel ? "cancel" : ask == dew::DownloadAsk::kPause ? "pause" : "resume");
+    return;
   }
+  [self send:ask];
+}
+
+- (void)send:(dew::DownloadAsk)ask {
+  switch (ask) {
+    case dew::DownloadAsk::kCancel: _itemCallback->Cancel(); break;
+    case dew::DownloadAsk::kPause: _itemCallback->Pause(); break;
+    case dew::DownloadAsk::kResume: _itemCallback->Resume(); break;
+    case dew::DownloadAsk::kNone: break;
+  }
+}
+
+- (dew::DownloadAsk)takeCallback:(CefRefPtr<CefDownloadItemCallback>)callback inProgress:(BOOL)inProgress {
+  _itemCallback = callback;
+  if (!_asks.Pending()) {
+    return dew::DownloadAsk::kNone;
+  }
+  const dew::DownloadAsk ask = _itemCallback ? _asks.Take(inProgress) : dew::DownloadAsk::kNone;
+  if (ask != dew::DownloadAsk::kNone) {
+    Log("download %u: sending the kept %s", _cefId,
+        ask == dew::DownloadAsk::kCancel ? "cancel" : ask == dew::DownloadAsk::kPause ? "pause" : "resume");
+    [self send:ask];
+  }
+  return ask;
 }
 
 - (void)applyDangerType:(int)type {

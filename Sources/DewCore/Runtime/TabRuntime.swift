@@ -6229,7 +6229,9 @@ public final class TabRuntime {
     }
     func engine(_ engine: any BrowserEngine, didStartDownload item: any DownloadItem) {
       if refused(item) {
-        item.cancel()   // (the engine may not take it yet: the updates below stop it)
+        // Before its first update the engine keeps this cancel and sends it then; a download that completes first is
+        // removed below.
+        item.cancel()
         return
       }
       runtime?.trackDownload(item)

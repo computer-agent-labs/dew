@@ -29,6 +29,8 @@
 #import <DewEngine/DewBlockedPages.h>
 #import <DewEngine/DewTypes.h>
 
+#include "DewDownloadAsks.h"
+
 // Process-message names shared with the renderer (Sources/Helper/helper_app.mm).
 #define DEW_MSG_SCRIPT "dew.msg"            // [name, body]
 #define DEW_MSG_FOCUS "dew.focus"           // [editable(bool), media(bool): a video, audio or a player holding one]
@@ -1123,6 +1125,10 @@ typedef NS_ENUM(NSInteger, DewDownloadRefresh) { DewDownloadRefreshUnchanged, De
 - (void)updateFromItem:(CefRefPtr<CefDownloadItem>)item;
 - (void)setSuggestedName:(NSString*)name;
 @property(nonatomic) CefRefPtr<CefDownloadItemCallback> itemCallback;
+/// Stores CEF's callback for the download (each OnDownloadUpdated) and sends it what `cancel`, `pause` or `resume`
+/// asked before there was one (`dew::DownloadAsks`). Returns what it sent: after a cancel, the update in hand still
+/// says in progress, and the canceled one follows.
+- (dew::DownloadAsk)takeCallback:(CefRefPtr<CefDownloadItemCallback>)callback inProgress:(BOOL)inProgress;
 @property(nonatomic, readwrite) NSInteger browserIdentifier;
 /// Started by an off-the-record browser (a private page's), or by none the engine could tell: the log never names its
 /// file or folder (`dew::IsOffTheRecord`).

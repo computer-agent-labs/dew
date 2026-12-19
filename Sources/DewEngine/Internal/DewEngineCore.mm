@@ -4354,11 +4354,14 @@ static dew::DownloadPage DownloadPageOf(DewDownload* d) {
     }
     return;
   }
-  d.itemCallback = callback;
+  const dew::DownloadAsk sent = [d takeCallback:callback inProgress:item->IsInProgress()];
   [d updateFromItem:item];
   [d refreshDanger];
   if (d.awaitingDestination) {
     return;  // reported once a folder is chosen
+  }
+  if (sent == dew::DownloadAsk::kCancel) {
+    return;  // a cancel kept from before this first update: the canceled update follows, never "in progress" after it
   }
   [self.delegate engine:self downloadDidUpdate:d];
   if (d.state == DewDownloadStateCompleted || d.state == DewDownloadStateCancelled || d.state == DewDownloadStateFailed) {
