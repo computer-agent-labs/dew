@@ -129,8 +129,9 @@ final class LocalProjectChip: NSView {
   /// them as it widens. One change: the two on one curve, no fade (design rule M14's cut). A red errors badge after them
   /// moves to its new place on the same curve, and the words and dot are cut at its leading edge as it passes, so it's
   /// the edge that covers and uncovers them and is never drawn over them (`layout`, `badgeMove`). Without an animation
-  /// (or under Reduce Motion), at once, kept inside the button while its width still moves. Going, the words show as a picture of them (`wordsGhost`): AppKit draws a view
-  /// only inside its superview's frame, which is already the narrow one, so the words themselves were cut to it at once.
+  /// (or under Reduce Motion), at once, kept inside the button while its width still moves. Going, the words show as a
+  /// picture of them (`wordsGhost`): AppKit draws a view only inside its superview's frame, which is already the narrow
+  /// one, so the words themselves were cut to it at once.
   func setLabel(_ new: LocalProjectChipLabel?, animation: Animation?) {
     let old = label
     guard new != old else { return }

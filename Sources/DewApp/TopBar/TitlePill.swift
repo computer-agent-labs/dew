@@ -1465,20 +1465,8 @@ final class TitlePill: NSView {
         if let pill = view as? PillIconButton, !pill.isShown { pill.show(false, animation: nil) }
         continue
       }
-      // Everything before the edge, in the view's own points.
-      func shown(_ edge: CGFloat) -> CGRect {
-        let x = edge - Self.unifiedNavGap - view.frame.minX
-        return CGRect(x: x - 4000, y: -40, width: 4000, height: view.bounds.height + 80)
-      }
-      let mask = CALayer()
-      mask.backgroundColor = NSColor.black.cgColor
-      LayerMotion.set(mask, frame: shown(from), animation: nil)
-      layer.mask = mask
-      LayerMotion.set(mask, frame: shown(to), animation: motion)
-      LayerMotion.after(motion, on: mask) { [weak layer, weak mask] in
-        guard let layer, let mask, layer.mask === mask else { return }
-        layer.mask = nil
-      }
+      Self.cutByEdges(layer, frame: view.frame, left: nil, right: (from - Self.unifiedNavGap, to - Self.unifiedNavGap),
+                      going: true, motion: motion)
     }
   }
 
