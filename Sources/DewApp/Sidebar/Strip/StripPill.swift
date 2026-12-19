@@ -16,6 +16,11 @@ final class StripPill: NSView, NSTextFieldDelegate {
   private let drag: StripDrag
   let kind: StripDrag.RowKind
   weak var owner: StripPills?
+  /// Active/shown state pushed by `StripPills` so only the affected pills update on tab switches instead of every pill
+  /// observing `app.currentWorkspace?.primaryTab` and `secondaryTab`. Standalone lifted pills (`owner == nil`) still
+  /// read directly from `app.currentWorkspace`.
+  private weak var pushedShownPage: BrowserTab?
+  private var pushedSideLit = false
   var entry: StripRowEntry { didSet { observe() } }
   private(set) var iconOnly = false
   var shownOnScreen = false
@@ -133,11 +138,15 @@ final class StripPill: NSView, NSTextFieldDelegate {
   }
   private var look = Look()
 
-  init(app: AppState, entry: StripRowEntry, drag: StripDrag, kind: StripDrag.RowKind) {
+  init(app: AppState, entry: StripRowEntry, drag: StripDrag, kind: StripDrag.RowKind,
+       owner: StripPills? = nil, shownPage: BrowserTab? = nil, sideLit: Bool = false) {
     self.app = app
     self.entry = entry
     self.drag = drag
     self.kind = kind
+    self.owner = owner
+    self.pushedShownPage = shownPage
+    self.pushedSideLit = sideLit
     favicon = Favicon(app: app)
     sideFavicon = Favicon(app: app)
     super.init(frame: .zero)
@@ -238,12 +247,78 @@ final class StripPill: NSView, NSTextFieldDelegate {
     observation?.cancel()
     ViewAnchors.anchor(self, "strip.pill.\(entry.id.uuidString)")
     // A folder's own pill is where a page dropped on it goes in (`FolderIconAnchors`); the carried copy isn't.
-    if let folder, !lifted, kind == .strip { dropIn.show(folder.id) }
-    observation = StateObservation(value: { [weak self] in self?.readLook() ?? Look() }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.apply(self.readLook())
+    if let folder, !lifted, kind == .strip { dropIn.show(folder.id) } else { dropIn.clear() }
+    observation = StateObservation(value: { [weak self] in self?.readLook() ?? Look() }, first: { [weak self] look in
+      self?.apply(look)
+    }, onChange: { [weak self] look, _ in
+      self?.apply(look)
     })
-    apply(readLook())
+  }
+
+  /// Pushes active/focus state from `StripPills` in O(1) so off-selection pills don't observe `primaryTab`/`secondaryTab`.
+  func setSelection(shownPage: BrowserTab?, sideLit: Bool) {
+    guard pushedShownPage !== shownPage || pushedSideLit != sideLit else { return }
+    let pageChanged = pushedShownPage !== shownPage
+    pushedShownPage = shownPage
+    pushedSideLit = sideLit
+    // Re-observe when `shownPage` changes so a folder or parent page tracks its newly shown page's title.
+    if pageChanged {
+      observe()
+    } else {
+      apply(readLook())
+    }
+  }
+
+  /// Configures a newly created or recycled pill for `entry` with its current selection and layout flags.
+  func configure(entry: StripRowEntry, shownPage: BrowserTab?, sideLit: Bool,
+                 iconOnly: Bool, shownOnScreen: Bool, hovering: Bool) {
+    self.pushedShownPage = shownPage
+    self.pushedSideLit = sideLit
+    self.iconOnly = iconOnly
+    self.shownOnScreen = shownOnScreen
+    self.hovering = hovering
+    self.pressed = false
+    self.lifted = false
+    self.activating = StripActivatingPress()
+    self.alphaValue = 1
+    self.isHidden = false
+    self.entry = entry
+    self.needsLayout = true
+  }
+
+  /// Resets the pill before returning it to `StripPills`'s reuse pool: cancels observations and clears anchors/tooltips.
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    observation?.cancel()
+    observation = nil
+    dropIn.clear()
+    ViewAnchors.untag(self)
+    tip?.dismiss()
+    closeTip?.dismiss()
+    favicon.tab = nil
+    favicon.peekBadgeAtBottom = false
+    sideFavicon.tab = nil
+    pushedShownPage = nil
+    pushedSideLit = false
+    hovering = false
+    pressed = false
+    lifted = false
+    activating = StripActivatingPress()
+    shownOnScreen = false
+    alphaValue = 1
+    look = Look()
+    title.stringValue = ""
+    sideTitle.stringValue = ""
+    count.stringValue = ""
+    emoji.stringValue = ""
+    renameText = ""
+    if let field = renameField {
+      RenameFocus.release(field)
+      field.removeFromSuperview()
+      renameField = nil
+    }
+    layer?.removeAllAnimations()
+    isHidden = true
   }
 
   // MARK: What it stands for
@@ -273,7 +348,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
 
   private func readLook() -> Look {
     var l = Look()
-    let shown = shownPage()
+    let shown = owner != nil ? pushedShownPage : shownPage()
     l.shownPage = shown.map(ObjectIdentifier.init)
     if let folder {
       l.isFolder = true
@@ -306,7 +381,9 @@ final class StripPill: NSView, NSTextFieldDelegate {
       if !page.displayInSideView, let side = page.workspace?.attachedSide(of: page) {
         l.side = side
         l.sideTitle = side.titleForTabRow
-        if let ws = page.workspace {
+        if owner != nil {
+          l.sideLit = pushedSideLit
+        } else if let ws = page.workspace {
           l.sideLit = app.splitScreenShowsSideTab && ws.secondaryTab === side && ws.liveState.focusedOn == .secondary
         }
       }
@@ -693,6 +770,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
       sideButton.frame = CGRect(x: mid, y: 0, width: bounds.width - mid, height: bounds.height)
       titleEnd = mid - 6
     }
+    if !(paired || iconPair), sideFavicon.tab != nil { sideFavicon.tab = nil }
     title.isHidden = iconOnly || l.renaming
     if !iconOnly {
       let x = iconRect.maxX + 6

@@ -60,11 +60,34 @@ final class StripDrawer: NSView {
     return press
   }()
   private var rows: [UUID: StripDrawerRow] = [:]
+  private var rowPool: [StripDrawerRow] = []
+  private var laidRows: [LaidRow] = []
+  private var laidRowSpans: [SidebarStripViewport.Span] = []
+  private var laidRowIndex: [UUID: Int] = [:]
+  /// Guards `hover`'s bounds-change callback from re-entering while `layout()` resizes `scroll` or `content`.
+  private var inLayout = false
+  private static let mountOverscan: CGFloat = 240
+  private static let keepOverscan: CGFloat = 560
+  private static let recycleThreshold = 48
+  private static let maxRowPoolSize = 32
+  private var lastScrollMountRange: Range<Int>?
+  private var lastScrollKeepRange: Range<Int>?
+
+  private struct LaidRow {
+    var id: UUID
+    var entry: StripRowEntry
+    var frame: CGRect
+    var lineFrame: CGRect
+    var lead: CGFloat
+    var isSub: Bool
+    var lifted: Bool
+  }
   /// The row under the pointer, by its entry, from one hit test for the drawer (`ScrollHover`, `.frontmost`): read again
   /// on each scroll, on a row's (its dots', its line's) enter or exit and as rows come or go. Scrolled, the drag finds the
   /// rows where they now show (and only those in view), and aims where they now are.
   private lazy var hover: ScrollHover<UUID> = ScrollHover(scroll, pointer: .frontmost, scrolled: { [weak self] sync in
-    guard let self else { return }
+    guard let self, !self.inLayout else { return }
+    self.updateVisibleRows(animation: nil, fromScroll: true)
     self.reportFrames()
     // Scrolled under a still pointer: lit only the row under it, and a drag aims where the rows now are.
     sync()
@@ -73,7 +96,16 @@ final class StripDrawer: NSView {
     self.lastScrollY = y
     self.drag.retrack(scrolled: moved)
   }, row: { [weak self] sample in
-    sample.row(in: self?.rows.values.map { $0 } ?? [])?.entry.id
+    guard let self else { return nil }
+    if let hit = sample.hit {
+      var view: NSView? = hit
+      while let current = view {
+        if let row = current as? StripDrawerRow, row.owner === self { return row.entry.id }
+        if current === self.content { break }
+        view = current.superview
+      }
+    }
+    return sample.row(in: self.rows.values)?.entry.id
   }, changed: { [weak self] old, new in
     if let old { self?.rows[old]?.setHover(false) }
     if let new { self?.rows[new]?.setHover(true) }
@@ -164,13 +196,17 @@ final class StripDrawer: NSView {
     content.addSubview(empty)
     content.addSubview(dropArea)
     ViewAnchors.anchor(clip, "strip.drawer")
-    observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] motion in
+    observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, first: { [weak self] initial in
+      guard let self else { return }
+      self.shown = initial
+      self.sync()
+    }, onChange: { [weak self] new, motion in
       guard let self else { return }
       let wasDragging = self.shown.lifted != nil
       let dragging = self.shown.slotShown || self.drag.isDragging
       let oldHeight = self.panelHeight
       let oldEntries = self.shown.entries
-      self.shown = self.readShown()
+      self.shown = new
       self.sync()
       self.layoutMotion = dragging ? AnimationPolicy.app(.fastSnap) : motion
       if self.panelHeight != oldHeight { self.heightChanged?() }
@@ -189,8 +225,6 @@ final class StripDrawer: NSView {
         self.syncHover()
       }
     })
-    shown = readShown()
-    sync()
     // A new Text size or Sidebar spacing: rows as tall as the column's (`RowSize`), the header measured again.
     DewType.observe(self) { [weak self] in self?.needsLayout = true }
     DewSidebarSpacing.observe(self) { [weak self] in
@@ -264,42 +298,25 @@ final class StripDrawer: NSView {
     return s
   }
 
-  /// A row for each page, a heading for each divider (made here, outside layout).
+  /// Updates already-mounted rows and syncs divider headings (newly visible rows mount in `updateVisibleRows`).
   private func sync() {
+    lastScrollMountRange = nil
+    lastScrollKeepRange = nil
     name.stringValue = shown.title ?? ""
     name.isHidden = shown.title == nil
     if shown.title == nil {
       titleHovered = false
       hoveringFolderDone = false
     }
-    var ids = Set<UUID>()
-    for entry in shown.entries {
-      ids.insert(entry.id)
-      if let view = rows[entry.id] {
+    let entryByID = Dictionary(shown.entries.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    for (id, view) in rows {
+      if let entry = entryByID[id] {
         view.entry = entry
       } else {
-        let view = StripDrawerRow(app: app, drag: drag, entry: entry)
-        view.owner = self
-        if hover.current == entry.id { view.setHover(true) }
-        content.addSubview(view)
-        content.addSubview(view.subDots)
-        view.subDots.row = view
-        view.subDots.pointer = { [weak self] in self?.syncHover() }
-        rows[entry.id] = view
+        if hover.current == id { hover.forget() }
+        recycleRow(id: id, view: view)
       }
     }
-    for (id, view) in rows where !ids.contains(id) {
-      if hover.current == id { hover.forget() }
-      view.gone()
-      view.subDots.removeFromSuperview()
-      view.removeFromSuperview()
-      rows[id] = nil
-    }
-    let dividers: [UUID: PageDivider] = {
-      guard let item = app.stripDrawerItem else { return [:] }
-      return Dictionary(SidebarStripRow.drawer(for: item).dividerHeadings.values.flatMap { $0 }.map { ($0.id, $0) },
-                        uniquingKeysWith: { a, _ in a })
-    }()
     let headerIDs = Set(shown.headers.values.flatMap { $0 })
     // Renamed or given another icon: made again with its new look.
     for (id, view) in headers where madeLooks[id] != shown.headerLooks[id] {
@@ -307,17 +324,160 @@ final class StripDrawer: NSView {
       headers[id] = nil
     }
     madeLooks = shown.headerLooks
-    for id in headerIDs where headers[id] == nil {
-      guard let divider = dividers[id] else { continue }
-      let view = StripPagesList.DividerHeader(app: app, divider: divider)
-      view.press = headingPress
-      view.takesLandings()
-      content.addSubview(view)
-      headers[id] = view
+    let missingHeaderIDs = headerIDs.filter { headers[$0] == nil }
+    if !missingHeaderIDs.isEmpty {
+      let dividers: [UUID: PageDivider] = {
+        guard let item = app.stripDrawerItem else { return [:] }
+        return Dictionary(SidebarStripRow.drawer(for: item).dividerHeadings.values.flatMap { $0 }.map { ($0.id, $0) },
+                          uniquingKeysWith: { a, _ in a })
+      }()
+      for id in missingHeaderIDs {
+        guard let divider = dividers[id] else { continue }
+        let view = StripPagesList.DividerHeader(app: app, divider: divider)
+        view.press = headingPress
+        view.takesLandings()
+        content.addSubview(view)
+        headers[id] = view
+      }
     }
     for (id, view) in headers where !headerIDs.contains(id) {
       view.removeFromSuperview()
       headers[id] = nil
+    }
+  }
+
+  private func recycleRow(id: UUID, view: StripDrawerRow) {
+    rows[id] = nil
+    view.prepareForReuse()
+    if view.canRecycle, rowPool.count < Self.maxRowPoolSize { rowPool.append(view) }
+  }
+
+  private func pinnedRowIDs() -> Set<UUID> {
+    var pinned = Set<UUID>()
+    func pin(_ id: UUID?) {
+      if let id, laidRowIndex[id] != nil { pinned.insert(id) }
+    }
+    pin(hover.current)
+    pin(shown.lifted)
+    pin(press?.entry.id)
+    pin(press?.row.entry.id)
+    pin(app.sidebar.renamingTabID)
+    pin(drag.heldPage?.id)
+    return pinned
+  }
+
+  private func mountRow(_ laid: LaidRow) {
+    let view: StripDrawerRow
+    if let reused = rowPool.popLast() {
+      reused.configure(entry: laid.entry, hovering: hover.current == laid.id)
+      view = reused
+    } else {
+      let made = StripDrawerRow(app: app, drag: drag, entry: laid.entry)
+      made.owner = self
+      if hover.current == laid.id { made.setHover(true) }
+      made.subDots.row = made
+      made.subDots.pointer = { [weak self] in self?.syncHover() }
+      view = made
+    }
+    view.alphaValue = laid.lifted ? 0 : 1
+    view.lead = laid.lead
+    view.frame = laid.frame
+    view.subDots.isHidden = !laid.isSub || laid.lifted
+    if laid.isSub { view.subDots.frame = StripSubpageDots.slot(before: laid.frame) }
+    content.addSubview(view)
+    content.addSubview(view.subDots)
+    rows[laid.id] = view
+  }
+
+  private func recycleOutside(_ keepRange: Range<Int>, pinned: Set<UUID>) {
+    for (id, view) in rows {
+      guard !pinned.contains(id) else { continue }
+      if let idx = laidRowIndex[id], keepRange.contains(idx) { continue }
+      if hover.current == id { hover.forget() }
+      recycleRow(id: id, view: view)
+    }
+  }
+
+  private func updateVisibleRows(animation: Animation?, fromScroll: Bool = false) {
+    guard !laidRows.isEmpty else {
+      lastScrollMountRange = nil
+      lastScrollKeepRange = nil
+      for (id, view) in rows {
+        if hover.current == id { hover.forget() }
+        recycleRow(id: id, view: view)
+      }
+      return
+    }
+    let visible = scroll.bounds.height > 0
+      ? scroll.contentView.bounds
+      : CGRect(x: 0, y: 0, width: Self.width, height: maxHeight)
+    let mountRange = SidebarStripViewport.visibleRange(in: laidRowSpans, visibleMin: visible.minY, visibleMax: visible.maxY,
+                                                       overscan: Self.mountOverscan)
+    if fromScroll {
+      if mountRange == lastScrollMountRange {
+        guard rows.count > Self.recycleThreshold else { return }
+        let keepRange = SidebarStripViewport.visibleRange(in: laidRowSpans, visibleMin: visible.minY, visibleMax: visible.maxY,
+                                                          overscan: Self.keepOverscan)
+        guard keepRange != lastScrollKeepRange else { return }
+        lastScrollKeepRange = keepRange
+        recycleOutside(keepRange, pinned: pinnedRowIDs())
+        return
+      }
+      for i in mountRange {
+        let laid = laidRows[i]
+        if rows[laid.id] == nil { mountRow(laid) }
+      }
+      lastScrollMountRange = mountRange
+      if rows.count > Self.recycleThreshold {
+        let keepRange = SidebarStripViewport.visibleRange(in: laidRowSpans, visibleMin: visible.minY, visibleMax: visible.maxY,
+                                                          overscan: Self.keepOverscan)
+        if keepRange != lastScrollKeepRange {
+          lastScrollKeepRange = keepRange
+          recycleOutside(keepRange, pinned: pinnedRowIDs())
+        }
+      }
+      return
+    }
+
+    lastScrollMountRange = mountRange
+    let pinned = pinnedRowIDs()
+    if rows.count > Self.recycleThreshold {
+      let keepRange = SidebarStripViewport.visibleRange(in: laidRowSpans, visibleMin: visible.minY, visibleMax: visible.maxY,
+                                                        overscan: Self.keepOverscan)
+      lastScrollKeepRange = keepRange
+      recycleOutside(keepRange, pinned: pinned)
+    } else {
+      lastScrollKeepRange = nil
+      for (id, view) in rows where laidRowIndex[id] == nil {
+        if hover.current == id { hover.forget() }
+        recycleRow(id: id, view: view)
+      }
+    }
+    func updateOrMount(_ id: UUID) {
+      guard let idx = laidRowIndex[id] else { return }
+      let laid = laidRows[idx]
+      if let view = rows[id] {
+        view.entry = laid.entry
+        view.alphaValue = laid.lifted ? 0 : 1
+        view.lead = laid.lead
+        let landing = !laid.lifted && laidGone.contains(id)
+        LayerMotion.set(view, frame: laid.frame, animation: laid.lifted || landing ? nil : animation)
+        view.subDots.isHidden = !laid.isSub || laid.lifted
+        if laid.isSub {
+          LayerMotion.set(view.subDots, frame: StripSubpageDots.slot(before: laid.frame),
+                          animation: laid.lifted || landing ? nil : animation)
+        }
+      } else {
+        mountRow(laid)
+      }
+    }
+    for id in Array(rows.keys) { updateOrMount(id) }
+    for i in mountRange {
+      let id = laidRows[i].id
+      if rows[id] == nil { updateOrMount(id) }
+    }
+    for id in pinned {
+      if rows[id] == nil { updateOrMount(id) }
     }
   }
 
@@ -338,6 +498,8 @@ final class StripDrawer: NSView {
   }
 
   override func layout() {
+    inLayout = true
+    defer { inLayout = false }
     super.layout()
     let panel = bounds.insetBy(dx: 16, dy: 16)
     clip.frame = panel
@@ -375,7 +537,12 @@ final class StripDrawer: NSView {
       slotFrame = CGRect(x: x, y: y + inset, width: rowEnd() - x, height: RowSize.pill)
       y += pitch
     }
-    var frames: [UUID: CGRect] = [:]
+    var newLaidRows: [LaidRow] = []
+    var newLaidSpans: [SidebarStripViewport.Span] = []
+    var newLaidIndex: [UUID: Int] = [:]
+    newLaidRows.reserveCapacity(shown.entries.count)
+    newLaidSpans.reserveCapacity(shown.entries.count)
+    newLaidIndex.reserveCapacity(shown.entries.count)
     var gone = Set<UUID>()
     // The explicit empty area sits ahead of even a drawer's first divider (2026-12-06).
     let showsArea = shown.dropArea
@@ -400,26 +567,20 @@ final class StripDrawer: NSView {
     for (i, entry) in shown.entries.enumerated() {
       placeHeaders(at: i)
       if !showsArea, shown.slotShown, shown.slotDivider == nil, shown.slotBefore == entry.id { placeSlot() }
-      guard let view = rows[entry.id] else { continue }
       let lifted = entry.id == shown.lifted || shown.carried.contains(entry.id)
       if lifted { gone.insert(entry.id) }
       let isSub: Bool = { if case .member(_, _, _, true) = entry.kind { return true } else { return false } }()
       let x: CGFloat = 6 + (isSub ? Self.subIndent : 0)
       let frame = CGRect(x: x, y: y + inset, width: (lifted ? panel.width - 6 : rowEnd()) - x, height: lifted ? 0 : RowSize.pill)
-      view.alphaValue = lifted ? 0 : 1
-      view.lead = x - 6
-      // Let go, it's in its place at once, as the column's dropped row is where its slot was.
-      let landing = !lifted && laidGone.contains(entry.id)
-      LayerMotion.set(view, frame: frame, animation: lifted || landing ? nil : layoutMotion)
-      // A subpage's dots in the slot before its row, moving with it; gone with a lifted row.
-      view.subDots.isHidden = !isSub || lifted
-      if isSub { LayerMotion.set(view.subDots, frame: StripSubpageDots.slot(before: frame), animation: lifted || landing ? nil : layoutMotion) }
       // The drag's: the row's whole line, from the list's edge (`reportFrames`).
-      frames[entry.id] = CGRect(x: 6, y: frame.minY, width: frame.maxX - 6, height: frame.height)
+      let lineFrame = CGRect(x: 6, y: frame.minY, width: frame.maxX - 6, height: frame.height)
+      newLaidIndex[entry.id] = newLaidRows.count
+      newLaidRows.append(LaidRow(id: entry.id, entry: entry, frame: frame, lineFrame: lineFrame,
+                                 lead: x - 6, isSub: isSub, lifted: lifted))
+      newLaidSpans.append(SidebarStripViewport.Span(min: lineFrame.minY, max: lineFrame.maxY))
       if !lifted { y += pitch }
       if !showsArea, shown.slotShown, shown.slotDivider == nil, shown.slotAfter == entry.id { placeSlot() }
     }
-    laidGone = gone
     placeHeaders(at: shown.entries.count)
     if shown.slotShown, slotFrame == nil, !showsArea { placeSlot() }
     empty.isHidden = !shown.entries.isEmpty || showsArea
@@ -444,11 +605,16 @@ final class StripDrawer: NSView {
       slotDots.show(active: false, hovered: false, accent: shown.side ? shown.sideAccent : shown.accent)
       slotDots.frame = StripSubpageDots.slot(before: slotFrame)
     }
-    content.frame = CGRect(x: 0, y: 0, width: panel.width, height: max(y + 6, scroll.frame.height))
-    laidFrames = frames
+    laidRows = newLaidRows
+    laidRowSpans = newLaidSpans
+    laidRowIndex = newLaidIndex
     // (The slot's line too, whatever depth it shows: one measure across the row for both depths, as the column's own
     // row in its slot.)
     laidSlot = slotFrame.map { CGRect(x: 6, y: $0.minY, width: $0.maxX - 6, height: $0.height) }
+    content.frame = CGRect(x: 0, y: 0, width: panel.width, height: max(y + 6, scroll.frame.height))
+    updateVisibleRows(animation: layoutMotion)
+    laidGone = gone
+    lastScrollY = scroll.contentView.bounds.minY
     reportFrames()
   }
 
@@ -473,10 +639,6 @@ final class StripDrawer: NSView {
     if !shows { hoveringFolderDone = false }
   }
 
-  /// The rows' lines as laid out (in the content), for a report after a scroll: a subpage's from the list's edge, not
-  /// from its indented pill (the drag missed a subpage's row in the room before its pill, 47 pt wide since
-  /// its indent became the column's, and a page let go there in a folder's left gutter went into the folder).
-  private var laidFrames: [UUID: CGRect] = [:]
   private var laidSlot: CGRect?
 
   /// The row under the pointer lit, every other one not (one hit test: rows scrolled under a still pointer hear no enter
@@ -488,8 +650,18 @@ final class StripDrawer: NSView {
     guard let space, window != nil else { return }
     let visible = scroll.contentView.bounds
     // (What the drag carries besides the lifted row is no place to drop by.)
-    drag.drawerFrames = laidFrames.filter { !shown.carried.contains($0.key) && ($0.value.height == 0 || visible.intersects($0.value)) }
-      .mapValues { space.convert($0, from: content) }
+    let range = SidebarStripViewport.visibleRange(in: laidRowSpans, visibleMin: visible.minY, visibleMax: visible.maxY, overscan: 0)
+    var out: [UUID: CGRect] = [:]
+    out.reserveCapacity(range.count + 1)
+    for i in range {
+      let item = laidRows[i]
+      guard !shown.carried.contains(item.id), item.lineFrame.height == 0 || visible.intersects(item.lineFrame) else { continue }
+      out[item.id] = space.convert(item.lineFrame, from: content)
+    }
+    if let lifted = shown.lifted, out[lifted] == nil, let idx = laidRowIndex[lifted] {
+      out[lifted] = space.convert(laidRows[idx].lineFrame, from: content)
+    }
+    drag.drawerFrames = out
     // (A divider carried by its heading has no heading in the list to drop by.)
     drag.drawerHeaderFrames = headers.filter { $0.key != shown.liftedDivider }
       .compactMapValues { visible.intersects($0.frame) ? space.convert($0.frame, from: content) : nil }
@@ -845,11 +1017,66 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
   private func sync() {
     observation?.cancel()
     ViewAnchors.anchor(self, "strip.pill.\(entry.id.uuidString)")
-    observation = StateObservation(value: { [weak self] in self?.readLook() ?? Look() }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.apply(self.readLook())
+    observation = StateObservation(value: { [weak self] in self?.readLook() ?? Look() }, first: { [weak self] look in
+      self?.apply(look)
+    }, onChange: { [weak self] look, _ in
+      self?.apply(look)
     })
-    apply(readLook())
+  }
+
+  /// Rows without lazily created hover action buttons/carets are recycled directly into `StripDrawer`'s pool.
+  var canRecycle: Bool { caret == nil && done == nil && sideDone == nil }
+
+  func configure(entry: StripRowEntry, hovering: Bool) {
+    self.hovering = hovering
+    self.pressed = false
+    self.pressedSide = false
+    self.hoveringSide = false
+    self.hoveringDone = false
+    self.hoveringSideDone = false
+    self.activating = StripActivatingPress()
+    self.alphaValue = 1
+    self.isHidden = false
+    self.entry = entry
+    if observation == nil { sync() }
+    self.needsLayout = true
+  }
+
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    gone()
+    observation?.cancel()
+    observation = nil
+    ViewAnchors.untag(self)
+    favicon.tab = nil
+    sideFavicon.tab = nil
+    side = nil
+    hovering = false
+    pressed = false
+    pressedSide = false
+    hoveringSide = false
+    hoveringDone = false
+    hoveringSideDone = false
+    activating = StripActivatingPress()
+    slotLaidOut = false
+    lastIconSlot = .zero
+    fastClickCaret = false
+    lead = 0
+    alphaValue = 1
+    look = Look()
+    title.stringValue = ""
+    sideTitle.stringValue = ""
+    renameText = ""
+    if let field = renameField {
+      RenameFocus.release(field)
+      field.removeFromSuperview()
+      renameField = nil
+    }
+    layer?.removeAllAnimations()
+    subDots.layer?.removeAllAnimations()
+    subDots.isHidden = true
+    subDots.removeFromSuperview()
+    removeFromSuperview()
   }
 
   private func readLook() -> Look {

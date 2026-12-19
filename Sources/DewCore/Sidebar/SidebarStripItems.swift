@@ -80,8 +80,14 @@ public enum SidebarStripItems {
       }
     }
     let side = workspace.secondaryTabs
+    var sideChildren: [ObjectIdentifier: [BrowserTab]] = [:]
+    for tab in side {
+      if let parent = tab.parent {
+        sideChildren[ObjectIdentifier(parent), default: []].append(tab)
+      }
+    }
     for tab in side where tab.parent == nil {
-      items.append(.side(tab, subpages: side.filter { $0.parent === tab }))
+      items.append(.side(tab, subpages: sideChildren[ObjectIdentifier(tab)] ?? []))
     }
     return pinned + items
   }
@@ -106,6 +112,23 @@ extension SidebarStripItems {
     items.first { $0.pages.contains { $0 === tab } }
   }
 
+  /// The width of the selected pill and the width of every other pill in `room` points, without allocating an array of
+  /// `count` elements.
+  public static func pillWidthPair(count: Int, hasSelected: Bool, room: CGFloat, ideal: CGFloat = 180, least: CGFloat = 112,
+                                   icon: CGFloat = 36, spacing: CGFloat = 4, cap: CGFloat? = nil) -> (selected: CGFloat, even: CGFloat) {
+    guard count > 0 else { return (least, least) }
+    let top = max(icon, min(ideal, cap ?? ideal))
+    let gaps = spacing * CGFloat(count - 1)
+    let even = ((room - gaps) / CGFloat(count)).rounded(.down)
+    guard even < least, hasSelected, count > 1 else {
+      let width = max(icon, min(top, even))
+      return (width, width)
+    }
+    let shown = min(top, least)
+    let others = max(icon, min(top, ((room - gaps - shown) / CGFloat(count - 1)).rounded(.down)))
+    return (shown, others)
+  }
+
   /// The pills' widths in `room` points, as Chrome's and Safari's tabs shrink: each as wide as `ideal`, all shrinking
   /// evenly as pages come; under `least` the shown pill keeps `least` and the others go on shrinking evenly, down to
   /// their icon (`icon` wide). Only past that does the caller scroll. `cap` (a pill closed under the pointer,
@@ -114,12 +137,50 @@ extension SidebarStripItems {
   public static func pillWidths(count: Int, selected: Int?, room: CGFloat, ideal: CGFloat = 180, least: CGFloat = 112,
                                 icon: CGFloat = 36, spacing: CGFloat = 4, cap: CGFloat? = nil) -> [CGFloat] {
     guard count > 0 else { return [] }
-    let top = max(icon, min(ideal, cap ?? ideal))
-    let gaps = spacing * CGFloat(count - 1)
-    let even = ((room - gaps) / CGFloat(count)).rounded(.down)
-    guard even < least, let selected, count > 1 else { return Array(repeating: max(icon, min(top, even)), count: count) }
-    let shown = min(top, least)
-    let others = max(icon, min(top, ((room - gaps - shown) / CGFloat(count - 1)).rounded(.down)))
-    return (0..<count).map { $0 == selected ? shown : others }
+    let pair = pillWidthPair(count: count, hasSelected: selected != nil, room: room, ideal: ideal, least: least,
+                             icon: icon, spacing: spacing, cap: cap)
+    guard let selected, pair.selected != pair.even else { return Array(repeating: pair.even, count: count) }
+    return (0..<count).map { $0 == selected ? pair.selected : pair.even }
+  }
+}
+
+/// Pure viewport-window range selection for virtualized strip rows (horizontal pills, vertical All Pages and drawer
+/// lists). Given monotonically non-decreasing `[min, max]` spans (including zero-extent lifted slots sitting between
+/// neighbors), finds the contiguous index range intersecting `[visibleMin - overscan, visibleMax + overscan]` in
+/// O(log N) via binary search.
+public enum SidebarStripViewport {
+  public struct Span: Equatable, Sendable {
+    public var min: CGFloat
+    public var max: CGFloat
+
+    public init(min: CGFloat, max: CGFloat) {
+      self.min = min
+      self.max = max
+    }
+  }
+
+  public static func visibleRange(in spans: [Span], visibleMin: CGFloat, visibleMax: CGFloat,
+                                  overscan: CGFloat = 0) -> Range<Int> {
+    guard !spans.isEmpty else { return 0..<0 }
+    let loBound = visibleMin - overscan
+    let hiBound = visibleMax + overscan
+    guard hiBound >= loBound else { return 0..<0 }
+    // First index where span.max >= loBound
+    var lo = 0
+    var hi = spans.count
+    while lo < hi {
+      let mid = (lo + hi) >> 1
+      if spans[mid].max < loBound { lo = mid + 1 } else { hi = mid }
+    }
+    let start = lo
+    guard start < spans.count else { return spans.count..<spans.count }
+    // First index where span.min > hiBound
+    lo = start
+    hi = spans.count
+    while lo < hi {
+      let mid = (lo + hi) >> 1
+      if spans[mid].min <= hiBound { lo = mid + 1 } else { hi = mid }
+    }
+    return start..<lo
   }
 }
