@@ -41,6 +41,8 @@ enum WebKitPageScripts {
   /// the main frame only. Looked at once the document is parsed, then on changes in its head (a page that sets its icon
   /// later, or changes it to show a count), at most every 100 ms.
   static let iconHandler = "dewIcon"
+  /// The page width fit's measuring script's reports (`WebKitBrowserHandle.sampleWidth`), from the main frame.
+  static let fitHandler = "dewFit"
   static let iconWatcher = """
   (() => {
     const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(iconHandler);

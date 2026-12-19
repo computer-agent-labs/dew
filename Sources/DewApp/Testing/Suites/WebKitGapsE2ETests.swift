@@ -522,6 +522,50 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         _ = try await Self.pageWorld(b, "(document.querySelector('link[rel=icon]').href = '/favicon.png?color=16a34a', true)")
         try await ctx.waitUntil("a change the page makes", timeout: 5) { tab.faviconURL == icon("16a34a") }
       }
+
+      // Fit page width on a WebKit page, as on a Chromium page: a page 28 px wider than its pane fits it (no side scroll),
+      // the site's zoom unchanged; a zoom of the person's own ends it (before, a WebKit page had no fit).
+      s.test("fit page width: a WebKit page a little too wide fits its pane, its site zoom unchanged; a zoom ends it", timeout: 60,
+             requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let automatic = app.preferences.automaticPageWidthFit
+        ctx.onCleanup { app.setBoolPreference(.automaticPageWidthFit, automatic) }
+        app.setBoolPreference(.automaticPageWidthFit, false)
+        let (_, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        ctx.expect(b.supportsPageWidthFit, "a WebKit page can fit")
+        try await ctx.waitUntil("ready to fit", timeout: 5) { b.canFitPageWidth }
+        // Side scroll, in CSS px; a fit can leave the page a pixel narrower than its pane (none then either).
+        let pan = "Math.max(0, document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth)"
+        _ = try await Self.pageWorld(b, """
+          (() => {
+            document.head.querySelector('link[rel=stylesheet]')?.remove();
+            document.documentElement.style.cssText = 'margin:0;padding:0;overflow-x:auto';
+            document.body.style.cssText = 'margin:0;padding:0;color:#14202a;background:#eaf1f5;font:18px system-ui';
+            document.body.innerHTML = `<main style="box-sizing:border-box;padding:32px 0 32px 32px">
+              <button id="edge" style="float:right">Right edge</button><h1>Page width fit</h1>
+              <p>This document is 28 pixels wider than the pane at Actual Size.</p><div style="height:110vh"></div></main>`;
+            document.querySelector('main').style.width = (document.scrollingElement.clientWidth + 28) + 'px';
+            return true;
+          })()
+          """)
+        ctx.expectEqual(try await Self.pageWorld(b, pan) as? Int, 28, "28 CSS px of side scroll")
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "webkit-fit-width-actual-size")
+
+        b.fitPageWidth()
+        try await ctx.waitUntil("it fits", timeout: 8) { b.state.pageWidthFitFactor != nil }
+        let factor = try ctx.unwrap(b.state.pageWidthFitFactor, "its fit")
+        ctx.log("fitted at \(String(format: "%.3f", factor))")
+        ctx.expect(factor < 1 && factor >= 0.95, "a fit a little under Actual Size", "\(factor)")
+        ctx.expectEqual(try await Self.pageWorld(b, pan) as? Int, 0, "no side scroll")
+        ctx.expectEqual(b.state.zoomLevel, 0, "the site's zoom unchanged")
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "webkit-fit-width-fitted")
+
+        b.setZoomLevel(1)
+        try await ctx.waitUntil("a zoom ends it", timeout: 3) { b.state.pageWidthFitFactor == nil }
+        b.setZoomLevel(0)
+      }
     }]
   }
 

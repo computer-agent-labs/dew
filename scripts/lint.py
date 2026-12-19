@@ -1618,6 +1618,31 @@ def lang_sample_scripts(root):
     return []
 
 
+WIDTH_FIT_SWIFT = "Sources/DewCore/Engine/PageWidthFitScript.swift"
+
+
+def width_fit_scripts(root):
+    """Rule 22: the helper's `kPageWidthFit` is `PageWidthFitScript.script` (a Swift raw multi-line string, indented two
+    spaces), which a WebKit page runs."""
+    try:
+        with open(os.path.join(root, LANG_SAMPLE_HELPER), encoding="utf-8") as f:
+            helper = f.read()
+        with open(os.path.join(root, WIDTH_FIT_SWIFT), encoding="utf-8") as f:
+            swift = f.read()
+    except FileNotFoundError:
+        return []
+    h = re.search(r'kPageWidthFit\[\] = R"JS\((.*?)\)JS";', helper, re.S)
+    w = re.search(r'public static let script = #"""\n(.*?)\n  """#', swift, re.S)
+    if not h or not w:
+        return [f"rule 22: kPageWidthFit ({LANG_SAMPLE_HELPER}) or PageWidthFitScript.script ({WIDTH_FIT_SWIFT}) "
+                "is gone: update lint.py with them"]
+    script = "\n".join(line[2:] if line.startswith("  ") else line for line in w.group(1).split("\n"))
+    if h.group(1) != script:
+        return [f"rule 22: kPageWidthFit ({LANG_SAMPLE_HELPER}) differs from PageWidthFitScript.script "
+                f"({WIDTH_FIT_SWIFT}): change both together"]
+    return []
+
+
 LEARNED_FILE = "Sources/DewCore/Persistence/AppDatabase.swift"
 LEARNED_CALL = re.compile(r"\btry applyLearnedRecords\(db, keys: (\w+)\)")
 LEARNED_LIST = re.compile(r"\blearnedRecordSets: \[String\] = \[(.*?)\n\s*\]", re.S)
@@ -1672,6 +1697,7 @@ def main(argv=None):
     problems += brand_font_tracked(args.root)
     problems += private_names(args.root)
     problems += lang_sample_scripts(args.root)
+    problems += width_fit_scripts(args.root)
     problems += learned_record_sets(args.root)
     for problem in problems:
         print(f"lint: {problem}")

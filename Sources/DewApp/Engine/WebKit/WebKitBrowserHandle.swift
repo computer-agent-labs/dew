@@ -121,6 +121,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     self.passkeys = passkeys
     controller.addScriptMessageHandler(passkeys, contentWorld: WebKitPageScripts.world, name: WebKitPasskeys.handlerName)
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.iconHandler)
+    controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.fitHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
@@ -155,6 +156,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.shieldPointer(ignoresMouseMoves)
+    fitViewportChanged()
     if webView.responds(to: Self.setFindDelegateSelector) { webView.perform(Self.setFindDelegateSelector, with: findAnswers) }
     // Its frames say they're there from the first document on (`WebKitDevTools.frames`); the page content reads them.
     devTools.prepare()
@@ -298,6 +300,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     guard next != state else { return }
     state = next
     delegate?.browserDidUpdateState(self, changed: fields)
+    if !fields.isDisjoint(with: [.url, .navigation, .content, .loading, .fullscreen, .crash, .zoom]) { updateFitAvailability() }
   }
 
   /// What shows behind the web view where it hasn't drawn (before its first draw, a resize strip): the page's color as
@@ -434,6 +437,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   func setVisible(_ visible: Bool) {
     if visible { reloadIfDiscarded() }
     picturesWhileShown(visible)
+    fitShown = visible
+    updateFitAvailability()
   }
 
   // MARK: Driven while it doesn't show (`WebKitAgentHost`)
@@ -644,6 +649,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     painted = false
     paintAnswered = false
     commits &+= 1  // a paint check under way is the old document's
+    // Its fit goes first: the zoom kept is the page's own.
+    fitDocumentChanged()
     let zoom = webView.pageZoom
     webView = Self.makeWebView(configuration, in: view)
     webView.pageZoom = zoom  // the page's zoom (`setZoomLevel`), kept in Dew's state too
@@ -797,6 +804,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   /// Chromium's zoom level (each step about 20%) as WebKit's page zoom.
   func setZoomLevel(_ level: Double) {
+    // A zoom of the person's own ends the fit (Actual Size opts the document out of the automatic one).
+    _ = cancelPageWidthFit()
     webView.pageZoom = pow(1.2, level)
     var s = state
     s.zoomLevel = level
@@ -1081,6 +1090,212 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     return kill(pid, SIGKILL) == 0
   }
 
+  // MARK: Page width fit
+
+  /// Fit page width, as a Chromium page's: Chromium's own measuring script (`PageWidthFitScript`), run in Dew's world,
+  /// and the fit applied as WebKit's page zoom (a relayout, as Chromium's temporary zoom), never saved as the site's
+  /// zoom. Its rules are `PageWidthFit`'s: at Actual Size, a web page at most 48 px (and 5 %) wider than its pane.
+  private lazy var widthFit: PageWidthFit = PageWidthFit(
+    dragging: { [weak self] in self?.webView.inLiveResize == true || NSEvent.pressedMouseButtons != 0 },
+    screenScale: { [weak self] in self?.view.window.map { Double($0.backingScaleFactor) } },
+    measure: { [weak self] _, size, widthQueries, fitted, reply in
+      guard let self else { reply?(.unavailable); return }
+      self.sampleWidth(size, actualWidth: widthQueries?.actualSize ?? 0, previousWidth: widthQueries?.previousFitted ?? 0,
+                       fitted: fitted, reply: reply)
+    },
+    stopObservingLayout: { [weak self] in self?.stopWidthObservation() },
+    resizeWaitChanged: { [weak self] waiting in self?.waitForMouseUp(waiting) },
+    apply: { [weak self] factor in
+      guard let self, !self.closed else { return false }
+      self.webView.pageZoom = pow(1.2, self.state.zoomLevel) * factor
+      return true
+    },
+    changed: { [weak self] in
+      guard let self else { return }
+      var s = self.state
+      s.pageWidthFitFactor = self.widthFit.fittedFactor
+      self.set(s, .zoom)
+    })
+  /// Each document the main frame commits; the measuring script's instance is one document's (`fitDocument`).
+  private var documents = 0
+  private var fitDocument: Int?
+  private var fitTicket = 0
+  private var fitQuery = 0
+  private var fitReply: (@MainActor (PageWidthFit.Reading) -> Void)?
+  private var fitTimeout: Timer?
+  private var fitTimedOut = false
+  private var fitShown = false
+  private var fitLoadFinished = false
+  private var fitMouseUp: Any?
+
+  var supportsPageWidthFit: Bool { true }
+  var canFitPageWidth: Bool { widthFit.canRequest }
+  func setAutomaticPageWidthFit(_ enabled: Bool) {
+    fitViewportChanged()
+    widthFit.setAutomatic(enabled)
+  }
+  func fitPageWidth() {
+    guard canFitPageWidth else { return }
+    widthFit.request()
+  }
+  func cancelPageWidthFit() -> Bool { widthFit.cancelForManualZoom() }
+
+  /// The pane's size, in points (`DewWebView.setFrameSize`).
+  func fitViewportChanged() {
+    guard !closed else { return }
+    widthFit.viewportChanged(width: Int(webView.bounds.width), height: Int(webView.bounds.height))
+    updateFitAvailability()
+  }
+
+  /// A window's or a divider's drag ended (`DewWebView.viewDidEndLiveResize`, the mouse-up wait).
+  func fitResizeEnded() {
+    if !closed { widthFit.resizeInputEnded() }
+  }
+
+  private func updateFitAvailability() {
+    guard !closed else { return }
+    let scheme = state.url?.scheme?.lowercased()
+    if state.isFullscreen || abs(state.zoomLevel) > 0.0001 || state.isCrashed || state.isDiscarded || state.lastError != nil
+      || (scheme != "http" && scheme != "https") {
+      widthFit.setAvailability(.suspended)
+    } else {
+      // Later loads in its frames don't take it away.
+      if !state.isLoading { fitLoadFinished = true }
+      widthFit.setAvailability(fitShown && fitLoadFinished && state.pendingNavigationURL == nil ? .ready : .hidden)
+    }
+  }
+
+  /// A new document (or a freed page): its fit is its own, from Actual Size.
+  private func fitDocumentChanged() {
+    documents &+= 1
+    fitLoadFinished = false
+    widthFit.setAvailability(.hidden)
+    widthFit.documentChanged()
+  }
+
+  /// One reading of the document (`PageWidthFit.Measure`): the script's action for this document, made once, in Dew's
+  /// world (where the page can't see it), told the size the pane should have at the fit being tried. A reply comes as
+  /// its report (`fitReported`), or a second's wait says it's late, and a second more that there's none.
+  private func sampleWidth(_ size: (width: Double, height: Double), actualWidth: Int, previousWidth: Int, fitted: Bool,
+                           reply: (@MainActor (PageWidthFit.Reading) -> Void)?) {
+    guard !closed, !state.isDiscarded, fitShown, state.pendingNavigationURL == nil else {
+      if state.pendingNavigationURL == nil { reply?(.unavailable) }
+      return
+    }
+    if fitDocument != documents {
+      stopWidthObservation()
+      fitDocument = documents
+      fitTicket += 1
+    }
+    clearFitReply()
+    fitQuery += 1
+    let query = fitQuery, ticket = fitTicket
+    fitReply = reply
+    // WebKit without `requestIdleCallback`: the script's idle waits are a timer's, in Dew's world only.
+    let script = """
+      (() => {
+        if (typeof requestIdleCallback !== 'function') {
+          window.requestIdleCallback = f => setTimeout(() => f({didTimeout: false, timeRemaining: () => 0}), 1);
+          window.cancelIdleCallback = clearTimeout;
+        }
+        if (window.__dewFitTicket !== \(ticket)) {
+          if (window.__dewFit) window.__dewFit(0);
+          const h = window.webkit.messageHandlers.\(WebKitPageScripts.fitHandler);
+          window.__dewFit = (\(PageWidthFitScript.script))((...a) => h.postMessage(JSON.stringify([\(ticket), ...a])));
+          window.__dewFitTicket = \(ticket);
+        }
+        window.__dewFit(\(query), 0, \(size.width), \(size.height), \(actualWidth), \(fitted), \(previousWidth));
+        return 1;
+      })()
+      """
+    webView.evaluateJavaScript(script, in: nil, in: WebKitPageScripts.world) { [weak self] result in
+      guard let self, case .failure = result, self.fitQuery == query, let reply = self.fitReply else { return }
+      self.clearFitReply()
+      reply(.unavailable)
+    }
+    // A reading with no one waiting for it (a baseline) stays silent, even late.
+    guard reply != nil else { return }
+    let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.fitTimerFired(query) }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    fitTimeout = timer
+  }
+
+  private func fitTimerFired(_ query: Int) {
+    guard fitQuery == query, let reply = fitReply else { return }
+    if fitDocument != documents {
+      clearFitReply()
+    } else if fitTimedOut {
+      clearFitReply()
+      reply(.unavailable)
+    } else {
+      fitTimedOut = true
+      reply(.timedOut)
+    }
+  }
+
+  private func clearFitReply() {
+    fitTimeout?.invalidate()
+    fitTimeout = nil
+    fitReply = nil
+    fitTimedOut = false
+  }
+
+  /// The script stops watching the layout, and the next reading makes a new instance.
+  private func stopWidthObservation() {
+    clearFitReply()
+    guard fitDocument != nil else { return }
+    fitDocument = nil
+    guard !closed else { return }
+    webView.evaluateJavaScript("(window.__dewFitTicket === \(fitTicket) && window.__dewFit && window.__dewFit(0), 1)", in: nil,
+                               in: WebKitPageScripts.world) { _ in }
+  }
+
+  /// The script's report: `[ticket, query, status, client, content, scale, responsive, observing, cssWidth]`. A query's
+  /// answers it; query 0 says the layout changed (or, not observing, that the page went away).
+  private func fitReported(_ body: String) {
+    guard let list = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [Any], list.count == 9,
+          let numbers = list as? [NSNumber], numbers[0].intValue == fitTicket, fitDocument == documents else { return }
+    let query = numbers[1].intValue, observing = numbers[7].boolValue
+    if query == 0 {
+      if observing {
+        widthFit.layoutChanged()
+      } else {
+        clearFitReply()
+        fitDocument = nil
+      }
+      return
+    }
+    guard query == fitQuery else { return }
+    let reply = fitReply
+    clearFitReply()
+    if !observing { fitDocument = nil }
+    switch numbers[2].intValue {
+    case 2:
+      reply?(.measured(.init(viewport: numbers[3].intValue, content: numbers[4].intValue, deviceScale: numbers[5].doubleValue,
+                             cssViewport: numbers[8].intValue, actualSizeChangesWidthQuery: numbers[6].boolValue)))
+    case 1:
+      reply?(.locked)
+    default:
+      reply?(.unavailable)
+    }
+  }
+
+  /// While a drag holds the fit, the mouse's release ends the wait (a divider's drag; a window's ends its live resize).
+  private func waitForMouseUp(_ waiting: Bool) {
+    if let monitor = fitMouseUp {
+      NSEvent.removeMonitor(monitor)
+      fitMouseUp = nil
+    }
+    guard waiting, !closed else { return }
+    // Pointer action: none — the fit waits for a drag to end; the event goes on as it was
+    fitMouseUp = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.fitResizeEnded() } }
+      return event
+    }
+  }
+
   // MARK: Pictures
 
   /// The page's last small picture (256 px wide) and its address then, shown behind the frost if its process crashes
@@ -1162,6 +1377,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     pictureAfterInputPending?.cancel()
     pictureAfterInputPending = nil
     lastPicture = nil
+    clearFitReply()
+    waitForMouseUp(false)
     webView.stopLoading()
     webView.navigationDelegate = nil
     webView.uiDelegate = nil
@@ -1381,6 +1598,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       var s = state
       s.mediaSession = sessions.current?.session
       set(s, .mediaSession)
+    case WebKitPageScripts.fitHandler:
+      if frame.isMainFrame { fitReported(body) }
     case WebKitPageScripts.iconHandler:
       // The page's own icon, as a Chromium page's (its links, else its site's /favicon.ico), which Dew's loader fetches.
       guard frame.isMainFrame, let links = WebKitFavicon.links(in: body) else { return }
@@ -1994,6 +2213,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isCrashed = false
     // Its icon is the new document's, once it says (`iconHandler`).
     s.faviconURL = nil
+    fitDocumentChanged()
     // The old document's sessions, its frames' too, went with it.
     sessions.reset()
     sessionFrames.removeAll()
@@ -2338,6 +2558,16 @@ final class DewWebView: WKWebView {
   var revealed = false
 
   override func hitTest(_ point: NSPoint) -> NSView? { revealed ? super.hitTest(point) : nil }
+
+  // The page width fit's pane (`WebKitBrowserHandle.fitViewportChanged`).
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    page?.fitViewportChanged()
+  }
+  override func viewDidEndLiveResize() {
+    super.viewDidEndLiveResize()
+    page?.fitResizeEnded()
+  }
 
   // MARK: Pointer shield
 
