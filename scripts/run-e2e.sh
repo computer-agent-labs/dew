@@ -29,6 +29,8 @@
 #                   with --account-data: everything is in the account's folder and profiles)
 #                   webkit-store-relaunch = two launches on one profile: webkit-store-write (a protected-video page
 #                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile)
+#                   webkit-cookie-relaunch = two launches on one profile: webkit-cookie-write (a WebKit page sets a
+#                   cookie), then webkit-cookie-read (no WebKit page yet: the store lists it and keeps an imported one)
 #                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
 #                   microphone Never kept in a separate-cookies workspace's profile only), then media-merge-verify
 #                   (that workspace's page shown: the Never is the site's row)
@@ -169,6 +171,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     sidebar-stuck-relaunch)
       PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
+    webkit-cookie-relaunch) PHASES=("webkit-cookie-write:1" "webkit-cookie-read:0") ;;   # WebKitStoreRelaunchE2ESuites
     security-warnings-lookalike)   # SecurityWarningE2ESuites: the lookalike names to the fixture server (Chromium skips
       # the rules list's first and last items, which carry the quotes that keep its spaces in one argument)
       PHASES=("security-warning-lookalike-seed:1" "security-warning-lookalike-check:0")

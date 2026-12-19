@@ -32,6 +32,10 @@ final class WebKitBrowserEngine: BrowserEngine {
   private var privateStores: [String: WKWebsiteDataStore] = [:]
   /// The persistent profiles' stores of the open account, made once each: pages and the cookie port share one.
   private var stores: [UUID: WKWebsiteDataStore] = [:]
+  /// Each store readied for cookies (`readyCookies(of:)`), with the readying: by the store object, so a store made again
+  /// for the same profile (an account opened again) is readied again.
+  private var cookiesReady: [ObjectIdentifier: (store: WeakStore, readying: Task<Void, Never>)] = [:]
+  private struct WeakStore { weak var store: WKWebsiteDataStore? }
   /// Each persistent store's profile (a service worker's notification names its store).
   private var storeProfiles: [UUID: ProfileKind] = [:]
   private var nextID = 0
@@ -538,7 +542,9 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
     guard !cookies.isEmpty else { return 0 }
-    let store = store(for: profile).httpCookieStore
+    let dataStore = store(for: profile)
+    await readyCookies(of: dataStore, profile: profile)
+    let store = dataStore.httpCookieStore
     await Self.writeCookies(cookies) { cookie, done in
       store.setCookie(cookie, completionHandler: done)
     }
@@ -551,7 +557,22 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   func allCookies(profile: ProfileKind) async -> [CookieRecord] {
     guard let store = existingStore(for: profile) else { return [] }
+    await readyCookies(of: store, profile: profile)
     return await store.httpCookieStore.allCookies().map(CookieRecord.init(httpCookie:))
+  }
+
+  /// On macOS 15 and 26, a saved store opened in a new process reads as having no cookies until a page on it has
+  /// loaded, whatever it holds. Listing its cookie records first makes its cookie reads and writes right. That costs
+  /// tens of milliseconds the first time and almost nothing after, and it runs once per store object, shared by callers
+  /// that come at once, before the store's first cookie read or write. A private store starts empty and needs none.
+  private func readyCookies(of store: WKWebsiteDataStore, profile: ProfileKind) async {
+    guard !profile.isIncognito else { return }
+    let key = ObjectIdentifier(store)
+    if let entry = cookiesReady[key], entry.store.store === store { return await entry.readying.value }
+    cookiesReady = cookiesReady.filter { $0.value.store.store != nil }
+    let readying = Task { @MainActor in _ = await store.dataRecords(ofTypes: [WKWebsiteDataTypeCookies]) }
+    cookiesReady[key] = (WeakStore(store: store), readying)
+    await readying.value
   }
 
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {

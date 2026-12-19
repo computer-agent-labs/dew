@@ -118,8 +118,19 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var importCookiesCalls = 0
   /// A cookie a page sets right after `importCookies` wrote this one (tests of a write racing a page).
   public var cookieSetAfterImport: (@MainActor (CookieRecord) -> CookieRecord?)?
+  /// A store as WebKit's can be in a new process (macOS 15 and 26) when nothing readies it: until a page on its profile
+  /// loaded, reads come back empty whatever it holds, and with `dropsWrites` its writes are lost too, each still
+  /// reported as stored.
+  public struct ColdCookieStore {
+    public var dropsWrites: Bool
+    public init(dropsWrites: Bool = false) { self.dropsWrites = dropsWrites }
+  }
+  /// Profiles whose store is cold (`ColdCookieStore`) until one of their pages loads.
+  public var coldCookieStores: [ProfileKind: ColdCookieStore] = [:]
+  func pageLoaded(profile: ProfileKind) { coldCookieStores[profile] = nil }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     importCookiesCalls += 1
+    if coldCookieStores[profile]?.dropsWrites == true { return cookies.filter { rejectCookie?($0) != true }.count }
     var stored = 0
     for cookie in cookies where rejectCookie?(cookie) != true {
       cookieStores[profile, default: [:]][cookie.key] = cookie
@@ -129,7 +140,8 @@ public final class MockBrowserEngine: BrowserEngine {
     return stored
   }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] {
-    Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
+    guard coldCookieStores[profile] == nil else { return [] }
+    return Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
   }
   public func flushCookies(profile: ProfileKind) async {}
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
@@ -361,6 +373,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     let policy = delegate?.browser(self, decidePolicyFor: request) ?? .allow
     guard policy == .allow else { return }
     loadedURLs.append(url)
+    engine?.pageLoaded(profile: profile)
     history = Array(history.prefix(index + 1)) + [(url, MockPage.title(for: url))]
     index = history.count - 1
     if !request.isRedirect || state.navigationPendingSince == nil {

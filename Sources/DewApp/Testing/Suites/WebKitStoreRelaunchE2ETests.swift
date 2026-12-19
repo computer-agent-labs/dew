@@ -13,7 +13,35 @@ import WebKit
 /// - webkit-store-delete: relaunched, the flag that stores were made (`webKitStoresUsed`) is in this data folder's
 ///   settings, not the Mac-wide domain; no WebKit page made, Delete Profile on it (Settings › Profiles › Delete
 ///   Profile): the app keeps running and WebKit no longer lists the store.
+///
+/// A saved store's cookies in a new process, `scripts/run-e2e.sh webkit-cookie-relaunch` (explicit only): on macOS 15 and
+/// 26 a saved store reads as having no cookies, and loses writes, until a page on it has loaded, unless the engine
+/// readies it first (`WebKitBrowserEngine.readyCookies`). Later macOS doesn't do this, so only a run there (`--macos`)
+/// tells the readying apart.
+/// - webkit-cookie-write: a fixture page in WebKit on the shared profile sets a cookie, which WebKit's store then lists.
+/// - webkit-cookie-read: relaunched, before any WebKit page, WebKit's store lists that cookie and takes an imported one;
+///   then a WebKit page's request carries both.
 final class WebKitStoreRelaunchE2ESuites: E2ESuiteProvider {
+  static let keptName = "dewkept", importedName = "dewimported"
+
+  /// The fixture server's pages open in WebKit for the rest of the test.
+  @MainActor static func fixturesInWebKit(_ ctx: E2EContext) throws {
+    let base = try ctx.fixture("/")
+    DRMRouteMatcher.e2eHosts = [try ctx.unwrap(base.host, "fixture host") + ":" + String(try ctx.unwrap(base.port, "fixture port"))]
+    ctx.onCleanup { DRMRouteMatcher.e2eHosts = [] }
+  }
+
+  /// A page of `url` in a new workspace, shown and loaded, on the shared profile in WebKit.
+  @MainActor static func webKitPage(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ title: String, _ url: URL,
+                                    fixtureReady: Bool) async throws -> any BrowserHandle {
+    let a = try await ctx.workspace(d, title, tree: [("page", [])], urls: [url])
+    try await ctx.clickRow(d, w, a["page"])
+    let b = try await ctx.readyBrowser(d, w, a["page"], fixtureReady: fixtureReady, timeout: 30)
+    ctx.expectEqual(b.pageEngine, .webkit, "the page's engine")
+    ctx.expectEqual(b.profile, .shared, "the page's profile")
+    return b
+  }
+
   override func suites() -> [E2ESuite] {
     let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
     return [
@@ -69,6 +97,48 @@ final class WebKitStoreRelaunchE2ESuites: E2ESuiteProvider {
           try await ctx.waitUntil("WebKit no longer lists the store", timeout: 20, poll: 0.5) {
             !(await WKWebsiteDataStore.allDataStoreIdentifiers).contains(id)
           }
+        }
+      },
+      E2ESuite("webkit-cookie-write", explicitOnly: true) { s in
+        s.test("a cookie a WebKit page on the shared profile sets is in WebKit's store as Dew quits", timeout: 90, requires: web) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          ctx.expect(app.preferences.playProtectedVideoWithWebKit, "Play protected video with WebKit is on")
+          try Self.fixturesInWebKit(ctx)
+          let value = "v\(Int.random(in: 100_000...999_999))"
+          _ = try await Self.webKitPage(ctx, d, w, "WebKit cookies", try ctx.fixture("/cookie/set", ["name": Self.keptName, "value": value,
+                                                                                                    "maxAge": "3600"]), fixtureReady: true)
+          let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+          try await ctx.waitUntil("WebKit's store lists the cookie", timeout: 10) {
+            await engine.allCookies(profile: .shared).contains { $0.name == Self.keptName && $0.value == value }
+          }
+          try ctx.persistExpected(["webkit-cookie-value": value])
+        }
+      },
+      E2ESuite("webkit-cookie-read", explicitOnly: true) { s in
+        s.test("relaunched, before any WebKit page, WebKit's store lists its saved cookie and keeps an imported one; a page gets both",
+               timeout: 90, requires: web) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let value = try ctx.unwrap(ctx.persistedExpected()["webkit-cookie-value"], "webkit-cookie-write's cookie")
+          let routing = try ctx.unwrap(app.runtime.engine.routing, "the routing engine")
+          ctx.expect(routing.webKit == nil, "no WebKit engine made in this launch yet")
+          let engine = try ctx.unwrap(routing.webKitEngine() as? WebKitBrowserEngine, "the WebKit engine")
+          let saved = await engine.allCookies(profile: .shared)
+          ctx.expect(saved.contains { $0.name == Self.keptName && $0.value == value }, "WebKit's store lists the saved cookie",
+                     "\(saved.count) cookies")
+          let host = try ctx.unwrap(try ctx.fixture("/").host, "fixture host")
+          let imported = "i\(Int.random(in: 100_000...999_999))"
+          let stored = await engine.importCookies([CookieRecord(domain: host, name: Self.importedName, path: "/", value: imported,
+                                                                isSecure: false, sameSite: .lax, expiresDate: Date().addingTimeInterval(3600),
+                                                                partitionKey: nil)], profile: .shared)
+          ctx.expectEqual(stored, 1, "the import's count")
+          try Self.fixturesInWebKit(ctx)
+          let b = try await Self.webKitPage(ctx, d, w, "WebKit cookies back", try ctx.fixture("/cookie/get"), fixtureReady: false)
+          let body = try await ctx.js(b, "document.body.innerText").string ?? ""
+          let sent = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: String] ?? [:]
+          ctx.expectEqual(sent[Self.keptName], value, "the saved cookie came with the page's request")
+          ctx.expectEqual(sent[Self.importedName], imported, "the imported one too")
         }
       },
     ]
