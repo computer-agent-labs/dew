@@ -1751,13 +1751,11 @@ extension UISuites {
       // it: the space bar and the arrows reach it.
       await press(NSPoint(x: w.frame.minX + w.frame.width * 0.25, y: w.frame.maxY - w.frame.height * 0.22))
       ctx.expect(w.isKeyWindow, "a click on the float gives it the keyboard", "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
-      // Dew is still in the background (`NSApp.isActive` reads true now): a request from another device is notified.
-      let request = LiveKeyRequests.Approval(id: "float-\(UUID().uuidString)", commit: "c", name: "MacBook Air", stage: .asking)
-      KeyRequestNotification.post(request, stillOpen: { false })
-      ctx.expect(KeyRequestNotification.wasPosted(request), "with the float's keyboard, another device's request is still notified",
-                 "NSApp.isActive \(NSApp.isActive)")
-      // So is an agent's question: no needs-you card shows in a browser window behind the app in front.
-      ctx.expect(p.app.services.needsYou.notifies("float-\(UUID().uuidString)"), "with the float's keyboard, an agent's question is notified, not a card",
+      // Dew is still in the background (`NSApp.isActive` reads true now): another device's key request or an agent's
+      // question is notified (`NeedsYou.notifies`, the gate both go through), since no needs-you card shows in a browser
+      // window behind the app in front.
+      ctx.expect(p.app.services.needsYou.notifies("float-\(UUID().uuidString)"),
+                 "with the float's keyboard, a key request or an agent's question is notified, not a card",
                  "NSApp.isActive \(NSApp.isActive), card host \(p.app.services.needsYou.pickHost().map { "\($0)" } ?? "none")")
       let playing = await paused()
       FloatMouse.key(49); await ctx.sleep(1.0)
