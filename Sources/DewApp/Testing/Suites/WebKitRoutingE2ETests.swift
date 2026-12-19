@@ -1168,34 +1168,45 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await tryAgain(first, "first-load")
       }
 
-      s.test("the sign-in carry-over: a listed site's cookies in Chromium reach its first WebKit page, checked against the page's own read", timeout: 90,
-             requires: web) { ctx in
+      s.test("a site's cookies follow it into WebKit: a listed site's cookies in Chromium reach its first WebKit page's first request, checked against the page's own read",
+             timeout: 90, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: false)
-        let key = try ctx.unwrap(WebKitPlaybackFailures.key(site: "E2E fixture", profile: .shared), "key")
-        @MainActor func forgetPort() {
-          let left = (app.preferences.store.stringArray(forKey: WebKitRouting.portedKey) ?? []).filter { $0 != key }
-          app.preferences.store.set(left, forKey: WebKitRouting.portedKey)
-        }
-        forgetPort()
-        ctx.onCleanup { forgetPort() }
+        let site = try ctx.unwrap(try ctx.fixture("/").host.map(SiteMatching.site(of:)), "the fixture's site")
+        let follow = app.runtime.webKitRouting.follow
+        follow.forget(site: site, profile: .shared)
+        ctx.onCleanup { follow.forget(site: site, profile: .shared) }
         let value = "v\(Int.random(in: 100_000...999_999))"
+        // Each page's load starts once: counted as the app starts it, and in the server's log (below).
+        let setStarts = Self.countNavigations(ctx, app) { $0.path == "/cookie/set" && $0.query?.contains("value=\(value)") == true }
+        let portStarts = Self.countNavigations(ctx, app) { $0.query?.contains("n=port&r=\(value)") == true }
         // Off: a Chromium page of the fixture site sets a session cookie (it stays open: the port's DevTools read).
         let (_, c) = try await Self.open(ctx, app, d, w, "/cookie/set", query: ["name": "dewport", "value": value, "maxAge": "600"])
         ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
         Self.setSwitch(app, true)
-        let (_, k) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "port"])
+        let (_, k) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "port", "r": value])
         ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
         let cookie = try await Self.js(k, "document.cookie") as? String ?? ""
         ctx.expect(cookie.contains("dewport=\(value)"), "the cookie is in the WebKit page", cookie)
         // The server's own log: the WebKit page's very first request to the service already carried it.
         let (log, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": "/drm/plain.html"]))
-        let seen = ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains("n=port") == true }
+        let seen = ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains("n=port&r=\(value)") == true }
         let first = try ctx.unwrap(seen.first?["headers"] as? [String: Any], "the WebKit page's first request in the server's log")
         ctx.log("first request to the service: \(seen.count) logged; ua \(first["ua"] as? String ?? "-"); cookie names \((first["cookie"] as? String ?? "").split(separator: ";").map { $0.split(separator: "=").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? "" })")
         ctx.expect((first["ua"] as? String)?.contains("Chrome/") == false, "it was the WebKit page's", first["ua"] as? String ?? "")
         ctx.expect((first["cookie"] as? String)?.contains("dewport=\(value)") == true, "the cookie came with the WebKit page's first HTTP request",
                    first["cookie"] as? String ?? "no Cookie header")
-        ctx.expect((app.preferences.store.stringArray(forKey: WebKitRouting.portedKey) ?? []).contains(key), "once per service and profile")
+        ctx.expect(follow.isJoined(site: site, profile: .shared), "the site joined")
+        await ctx.sleep(0.3)  // a second load would follow the first at once
+        let (setLog, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": "/cookie/set"]))
+        let setSeen = ((try JSONSerialization.jsonObject(with: setLog) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains("value=\(value)") == true }
+        ctx.expectEqual(setSeen.count, 1, "the Chromium page's load: one request")
+        ctx.expectEqual(setStarts.count, 1, "the Chromium page's load: started once")
+        let portRequests = try await Self.requestCount(ctx, "/drm/plain.html", "n=port&r=\(value)")
+        ctx.expectEqual(portRequests, 1, "the WebKit page's load: one request")
+        ctx.expectEqual(portStarts.count, 1, "the WebKit page's load: started once")
+        let join: WebKitCookieFollow.Report? = follow.reports.last(where: { (report: WebKitCookieFollow.Report) -> Bool in report.kind == .join })
+        ctx.expect(join != nil, "a join ran")
+        if let join { ctx.log("join: \(join.sites) site(s), \(join.written) written, \(join.milliseconds) ms") }
 
         // Pipelined cookie writes deduplicate by (domain, path, name) keeping last (host-only vs domain distinct) and
         // run concurrently in bounded waves.
@@ -1229,6 +1240,153 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         for done in secondWave { done() }
         await writeTask.value
         ctx.expectEqual(waveSizes, [2, 2], "writeCookies pipelines in bounded waves")
+      }
+
+      s.test("a site's cookies follow it to a new Chromium page: a sign-in a WebKit page of the site makes by fetch, with no load, comes with the next Chromium page's first request",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let site = try ctx.unwrap(try ctx.fixture("/").host.map(SiteMatching.site(of:)), "the fixture's site")
+        let follow = app.runtime.webKitRouting.follow
+        follow.forget(site: site, profile: .shared)
+        ctx.onCleanup { follow.forget(site: site, profile: .shared) }
+        let routing = try ctx.unwrap(app.runtime.engine.routing, "routing")
+        let value = "f\(Int.random(in: 100_000...999_999))"
+        // The site's WebKit page, a Chromium page of it, and one more page of it, loaded only once it's shown.
+        let tree = try await ctx.workspace(d, "WebKit follow", tree: [("live", []), ("before", []), ("after", [])],
+                                           urls: [try ctx.fixture("/drm/plain.html", ["n": "live", "r": value]),
+                                                  try ctx.fixture("/tab", ["n": "before-\(value)"]),
+                                                  try ctx.fixture("/tab", ["n": "after-\(value)"])])
+        try await ctx.clickRow(d, w, tree["live"])
+        let k = try await ctx.readyBrowser(d, w, tree["live"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+        ctx.expect(follow.isJoined(site: site, profile: .shared), "the site joined")
+        // The site's own Engine set to Chromium: its next pages load there, and the WebKit page stays where it is.
+        let row = PagePreference(host: try ctx.unwrap(try ctx.fixture("/").host(), "fixture host"))
+        row.engine = .chromium
+        app.library.addPagePreference(row)
+        ctx.onCleanup { app.library.removePagePreference(row) }
+        // A Chromium page of the site loads after it.
+        try await ctx.clickRow(d, w, tree["before"])
+        let c = try await ctx.readyBrowser(d, w, tree["before"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(c.pageEngine, .chromium, "c.pageEngine")
+        let liveTab = try ctx.unwrap(UUID(uuidString: tree["live"]).flatMap { app.library.tab(withID: $0) }, "the WebKit page's tab")
+        let stillOpen: Bool = app.runtime.browser(for: liveTab).map { (page: any BrowserHandle) -> Bool in page === k } ?? false
+        ctx.expect(stillOpen, "the WebKit page is still open")
+        // The WebKit page signs in by fetch: no load of either engine sees it (macOS 26 doesn't report it either).
+        _ = try await Self.js(k, "fetch('/cookie/set?name=dewlive&value=\(value)&maxAge=600'); 1")
+        try await ctx.waitUntil("WebKit's store has the sign-in", timeout: 10) {
+          (await routing.allCookies(profile: .shared, in: .webkit) ?? []).contains { $0.name == "dewlive" && $0.value == value }
+        }
+        let early = try await Self.requestCount(ctx, "/tab", "n=after-\(value)")
+        ctx.expectEqual(early, 0, "the next page hasn't loaded yet")
+        try await ctx.clickRow(d, w, tree["after"])
+        let a = try await ctx.readyBrowser(d, w, tree["after"], fixtureReady: false, timeout: 30)
+        ctx.expectEqual(a.pageEngine, .chromium, "a.pageEngine")
+        let (log, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": "/tab"]))
+        let seen = ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? [])
+          .filter { ($0["url"] as? String)?.contains("n=after-\(value)") == true }.compactMap { $0["headers"] as? [String: Any] }
+        let first = try ctx.unwrap(seen.first, "the new Chromium page's first request in the server's log")
+        ctx.expect((first["cookie"] as? String)?.contains("dewlive=\(value)") == true, "the WebKit sign-in came with the new Chromium page's first request",
+                   "cookie header \((first["cookie"] as? String) == nil ? "missing" : "without it")")
+        // What a Chromium load of the site waits for while its WebKit page is open and nothing changed (the check it now
+        // makes; the page's request goes once WebKit's read shows nothing to bring).
+        var waits: [Double] = []
+        let url = try ctx.fixture("/tab", ["n": "wait"])
+        for _ in 0..<7 {
+          let t0 = ContinuousClock.now
+          await follow.ready(for: url, profile: .shared, in: .chromium)
+          waits.append(Double((ContinuousClock.now - t0) / .microseconds(1)) / 1000)
+          await ctx.sleep(0.2)
+        }
+        ctx.metric("webkit-follow.chromium-load-with-a-webkit-page-open", samples: waits)
+        ctx.log("a Chromium load with the site's WebKit page open waited \(waits.map { String(format: "%.1f", $0) }.joined(separator: ", ")) ms")
+      }
+
+      s.test("a site's cookies follow it back to Chromium: a cookie a WebKit page set comes with the Chromium page's first request when the page goes to Chromium",
+             timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let site = try ctx.unwrap(try ctx.fixture("/").host.map(SiteMatching.site(of:)), "the fixture's site")
+        let follow = app.runtime.webKitRouting.follow
+        follow.forget(site: site, profile: .shared)
+        ctx.onCleanup { follow.forget(site: site, profile: .shared) }
+        let value = "w\(Int.random(in: 100_000...999_999))", back = "n=back&r=\(value)"
+        let starts = Self.countNavigations(ctx, app) { $0.query?.contains(back) == true }
+        let (tab, k) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "back", "r": value])
+        ctx.expectEqual(k.pageEngine, .webkit, "k.pageEngine")
+        ctx.expect(follow.isJoined(site: site, profile: .shared), "the site joined")
+        // A sign-in in the WebKit page: its cookie, in WebKit's store only.
+        let routing = try ctx.unwrap(app.runtime.engine.routing, "routing")
+        let reportsBefore = routing.webKitCookieReports
+        _ = try await Self.js(k, "document.cookie = 'dewback=\(value); max-age=600; path=/'; 1")
+        try await ctx.waitUntil("WebKit's store has the page's cookie", timeout: 10) {
+          (await routing.allCookies(profile: .shared, in: .webkit) ?? []).contains { $0.name == "dewback" && $0.value == value }
+        }
+        await ctx.sleep(1)
+        // What WebKit reports of a page's cookies (`WKHTTPCookieStoreObserver`): one set by script (above), and one a
+        // response sets. Logged, not checked: the follow takes what isn't reported as possible either way.
+        let byScript = routing.webKitCookieReports - reportsBefore
+        _ = try await Self.js(k, "fetch('/cookie/set?name=dewresponse&value=\(value)'); 1")
+        try await ctx.waitUntil("WebKit's store has the response's cookie", timeout: 10) {
+          (await routing.allCookies(profile: .shared, in: .webkit) ?? []).contains { $0.name == "dewresponse" }
+        }
+        await ctx.sleep(1)
+        let byResponse = routing.webKitCookieReports - reportsBefore - byScript
+        ctx.metric("webkit-cookie-reports.script", Double(byScript), unit: "count")
+        ctx.metric("webkit-cookie-reports.response", Double(byResponse), unit: "count")
+        ctx.log("WebKit's change reports: \(byScript) for a cookie set by script, \(byResponse) for one a response set")
+        _ = try await Self.js(k, "fetch('/cookie/set?name=dewresponse&maxAge=0'); 1")
+        try await ctx.waitUntil("the response's cookie is gone again", timeout: 10) {
+          !(await routing.allCookies(profile: .shared, in: .webkit) ?? []).contains { $0.name == "dewresponse" }
+        }
+        let inChromium = await routing.allCookies(profile: .shared, in: .chromium) ?? []
+        ctx.expect(!inChromium.contains { $0.name == "dewback" && $0.value == value }, "not in Chromium's yet")
+        // The server's own log: the page's requests, the WebKit page's first. The Chromium page's waits for the copy, so
+        // it's waited for there, not by the tab's state.
+        func requests() async throws -> [[String: Any]] {
+          let (log, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": "/drm/plain.html"]))
+          return ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains(back) == true }
+            .compactMap { $0["headers"] as? [String: Any] }
+        }
+        let webKitUA = try ctx.unwrap(try await requests().first?["ua"] as? String, "the WebKit page's request in the server's log")
+        app.runtime.webKitRouting.tryIn(tab, .chromium)
+        // Until the Chromium page has its document, the tab reads as loading (its load waits for the copy; the page's
+        // empty start ends before it), sampled faster than the copy takes.
+        let counts = LoadSampleCounts()
+        let sampler = Task { @MainActor in
+          while !Task.isCancelled {
+            if app.runtime.browser(for: tab)?.state.documentURL?.query?.contains(back) != true {
+              counts.samples += 1
+              if !tab.liveState.loadState.isLoading { counts.notLoading += 1 }
+            }
+            try? await Task.sleep(for: .milliseconds(2))
+          }
+        }
+        try await ctx.waitUntil("the Chromium page's first request in the server's log", timeout: 20) {
+          try await requests().contains { ($0["ua"] as? String) != webKitUA }
+        }
+        try await ctx.waitUntil("the Chromium page's document", timeout: 20) {
+          app.runtime.browser(for: tab)?.state.documentURL?.query?.contains(back) == true
+        }
+        sampler.cancel()
+        ctx.log("before its document: \(counts.samples) sample(s), \(counts.notLoading) not loading")
+        ctx.expect(counts.samples > 0 && counts.notLoading == 0, "the tab read as loading until the Chromium page had its document",
+                   "\(counts.notLoading) of \(counts.samples) samples not loading")
+        ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .chromium, "the page in Chromium")
+        let first = try ctx.unwrap(try await requests().first { ($0["ua"] as? String) != webKitUA }, "the Chromium page's first request")
+        ctx.expect((first["cookie"] as? String)?.contains("dewback=\(value)") == true, "WebKit's cookie came with the Chromium page's first request",
+                   "cookie header \((first["cookie"] as? String) == nil ? "missing" : "without it")")
+        // Each engine's page loaded once: one request each, one start each.
+        await ctx.sleep(0.3)  // a second load would follow the first at once
+        let all = try await requests()
+        ctx.expectEqual(all.filter { ($0["ua"] as? String) == webKitUA }.count, 1, "the WebKit page's load: one request")
+        ctx.expectEqual(all.filter { ($0["ua"] as? String) != webKitUA }.count, 1, "the Chromium page's load: one request")
+        ctx.expectEqual(starts.count, 2, "one load started in each engine")
+        let copy = follow.reports.last { $0.kind == .load }
+        ctx.expect(copy != nil, "a check ran before the Chromium page's request")
+        if let copy { ctx.log("back to Chromium: \(copy.sites) site(s), \(copy.written) written, \(copy.milliseconds) ms") }
+        if let join = follow.reports.first(where: { $0.kind == .join }) {
+          ctx.log("join: \(join.sites) site(s), \(join.written) written, \(join.milliseconds) ms")
+        }
       }
 
       s.test("a private page's WebKit store is its own and non-persistent; a shared page's is the fixed persistent one", timeout: 90, requires: web) { ctx in
@@ -3313,6 +3471,25 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   }
 
   /// `expression`'s value in the page (JSON).
+  /// Counts the main-frame navigations the app starts (`TabRuntime.onMainFrameNavigationStarting`) whose URL matches,
+  /// until the test ends.
+  @MainActor static func countNavigations(_ ctx: E2EContext, _ app: AppState, _ matches: @escaping @MainActor (URL) -> Bool) -> NavigationCount {
+    let counter = NavigationCount()
+    let earlier = app.runtime.onMainFrameNavigationStarting
+    app.runtime.onMainFrameNavigationStarting = { id, url in
+      if matches(url) { counter.count += 1 }
+      earlier?(id, url)
+    }
+    ctx.onCleanup { app.runtime.onMainFrameNavigationStarting = earlier }
+    return counter
+  }
+
+  /// The fixture server's logged requests to `path` whose URL contains `token`.
+  @MainActor static func requestCount(_ ctx: E2EContext, _ path: String, _ token: String) async throws -> Int {
+    let (log, _) = try await URLSession.shared.data(from: try ctx.fixture("/__requests", ["path": path]))
+    return ((try JSONSerialization.jsonObject(with: log) as? [[String: Any]]) ?? []).filter { ($0["url"] as? String)?.contains(token) == true }.count
+  }
+
   @MainActor static func js(_ b: any BrowserHandle, _ expression: String) async throws -> Any? {
     guard let raw = try await b.evaluateJavaScript(expression) else { return nil }
     return try JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed)
@@ -3491,3 +3668,8 @@ private struct SplitMix64: RandomNumberGenerator {
 
 /// WebKit's frame tree (`_frames:`): WebKit answers on the main thread; it only passes through a continuation.
 private struct WebKitFrameTree: @unchecked Sendable { let root: NSObject? }
+/// Samples of a tab's load state (the cookie-follow E2E).
+@MainActor private final class LoadSampleCounts { var samples = 0, notLoading = 0 }
+
+/// Navigations counted as they start (`WebKitRoutingE2ESuites.countNavigations`).
+@MainActor final class NavigationCount { var count = 0 }

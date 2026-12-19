@@ -12,6 +12,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool { false }
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
   func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings { PageSiteSettings() }
+  func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)? { nil }
   func browserDidRequestClose(_ browser: any BrowserHandle) {}
   func browserDidClose(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.dismissUnseen() }
@@ -75,10 +76,15 @@ public extension BrowserEngine {
     await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
   }
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
+  func startReadyingCookies(profile: ProfileKind) {}
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     WebsiteDataInventory(records: WebsiteDataCatalog.records(from: await allCookies(profile: profile)))
   }
   func flushCookies(profile: ProfileKind) async {}
+  func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
+    await allCookies(profile: profile).filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }
+  }
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) {}
   func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {
     pageEngine == .chromium ? await allCookies(profile: profile) : nil
   }

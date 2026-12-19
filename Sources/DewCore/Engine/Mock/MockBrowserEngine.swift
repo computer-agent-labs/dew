@@ -120,30 +120,67 @@ public final class MockBrowserEngine: BrowserEngine {
   public var cookieSetAfterImport: (@MainActor (CookieRecord) -> CookieRecord?)?
   /// A store as WebKit's can be in a new process (macOS 15 and 26) when nothing readies it: until a page on its profile
   /// loaded, reads come back empty whatever it holds, and with `dropsWrites` its writes are lost too, each still
-  /// reported as stored.
+  /// reported as stored. `readiedByEngine`: the engine readies it before its first cookie read or write, as the WebKit
+  /// engine does (`WebKitBrowserEngine.readyCookies`); off, it stays cold until a page loads.
   public struct ColdCookieStore {
     public var dropsWrites: Bool
-    public init(dropsWrites: Bool = false) { self.dropsWrites = dropsWrites }
+    public var readiedByEngine: Bool
+    public init(dropsWrites: Bool = false, readiedByEngine: Bool = true) {
+      self.dropsWrites = dropsWrites
+      self.readiedByEngine = readiedByEngine
+    }
   }
   /// Profiles whose store is cold (`ColdCookieStore`) until one of their pages loads.
   public var coldCookieStores: [ProfileKind: ColdCookieStore] = [:]
   func pageLoaded(profile: ProfileKind) { coldCookieStores[profile] = nil }
+  private func readyCookies(profile: ProfileKind) {
+    if coldCookieStores[profile]?.readiedByEngine == true { coldCookieStores[profile] = nil }
+  }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     importCookiesCalls += 1
+    if let importCookiesHold { await importCookiesHold() }
+    readyCookies(profile: profile)
     if coldCookieStores[profile]?.dropsWrites == true { return cookies.filter { rejectCookie?($0) != true }.count }
     var stored = 0
+    let now = Date()
     for cookie in cookies where rejectCookie?(cookie) != true {
-      cookieStores[profile, default: [:]][cookie.key] = cookie
+      // An expired write deletes, as in both engines, when a test asks (`expiredWritesDelete`).
+      cookieStores[profile, default: [:]][cookie.key] = expiredWritesDelete && cookie.isExpired(at: now) ? nil : cookie
       stored += 1
       if let set = cookieSetAfterImport?(cookie) { cookieStores[profile, default: [:]][set.key] = set }
     }
+    if stored > 0, let cookieChanged { Task { @MainActor in cookieChanged(profile) } }
     return stored
   }
+  /// An expired cookie written deletes the stored one, as in both engines (off: stored as written, for tests of what an
+  /// importer sends).
+  public var expiredWritesDelete = false
+  /// Awaited before each `importCookies` writes (tests of what happens while a write is under way).
+  public var importCookiesHold: (@MainActor () async -> Void)?
+  /// `allCookies` reads so far.
+  public private(set) var allCookiesReads = 0
+  /// A cookie a page sets right after the `n`th `allCookies` read (1-based) returned (tests of a write racing a page).
+  public var cookieSetAfterRead: (@MainActor (Int) -> CookieRecord?)?
+  /// Awaited before each `allCookies` read answers (tests of what waits for a read).
+  public var allCookiesHold: (@MainActor () async -> Void)?
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] {
+    allCookiesReads += 1
+    if let allCookiesHold { await allCookiesHold() }
+    readyCookies(profile: profile)
     guard coldCookieStores[profile] == nil else { return [] }
-    return Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
+    let read = Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
+    if let set = cookieSetAfterRead?(allCookiesReads) { cookieStores[profile, default: [:]][set.key] = set }
+    return read
   }
   public func flushCookies(profile: ProfileKind) async {}
+  /// What `observeCookieChanges` was given: `importCookies` reports each write after it, as WebKit does; a page's cookie
+  /// a test sets in `cookieStores` reports nothing (macOS 26 makes no report for a page's response cookie).
+  public private(set) var cookieChanged: (@MainActor (ProfileKind) -> Void)?
+  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { cookieChanged = changed }
+  /// A cookie a page set that the store doesn't report (as macOS 26's WebKit makes no report for a response cookie).
+  public func pageSetCookieUnreported(_ cookie: CookieRecord, profile: ProfileKind) {
+    cookieStores[profile, default: [:]][cookie.key] = cookie
+  }
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     allowedOnce[profile]?.remove("\(kind.rawValue)|\(origin.absoluteString)")
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value
@@ -369,10 +406,31 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
 
   private func navigate(_ request: NavigationRequest) {
-    let url = request.url
     let policy = delegate?.browser(self, decidePolicyFor: request) ?? .allow
     guard policy == .allow else { return }
+    // As WebKit's page does: work the delegate asks for before a main-frame request runs first, the request waiting.
+    if pageEngine == .webkit, request.isMainFrame, let work = delegate?.browser(self, workBeforeRequestOf: request) {
+      heldRequests += 1
+      Task { @MainActor [weak self] in
+        let goes = await work()
+        self?.heldRequests -= 1
+        if goes { self?.proceed(request) }
+      }
+      return
+    }
+    proceed(request)
+  }
+
+  /// Main-frame requests waiting on the delegate's work (`workBeforeRequestOf`).
+  public private(set) var heldRequests = 0
+
+  /// The names of the cookies in this page's store as each main-frame request went (what that request carried).
+  public private(set) var cookieNamesAtRequests: [Set<String>] = []
+
+  private func proceed(_ request: NavigationRequest) {
+    let url = request.url
     loadedURLs.append(url)
+    if request.isMainFrame { cookieNamesAtRequests.append(Set(engine?.cookieStores[profile]?.values.map(\.name) ?? [])) }
     engine?.pageLoaded(profile: profile)
     history = Array(history.prefix(index + 1)) + [(url, MockPage.title(for: url))]
     index = history.count - 1
@@ -517,6 +575,18 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     let request = NavigationRequest(url: history[t].url, isMainFrame: true, userGesture: true, isRedirect: false,
                                     transition: "link", isBackForward: true)
     guard (delegate?.browser(self, decidePolicyFor: request) ?? .allow) == .allow else { return }
+    if pageEngine == .webkit, let work = delegate?.browser(self, workBeforeRequestOf: request) {
+      heldRequests += 1
+      Task { @MainActor [weak self] in
+        let goes = await work()
+        guard let self else { return }
+        self.heldRequests -= 1
+        guard goes else { return }
+        self.index = t
+        self.startLoad(self.history[t].url)
+      }
+      return
+    }
     index = t
     startLoad(history[t].url)
   }

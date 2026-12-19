@@ -101,6 +101,13 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.allCookies(profile: profile)
   }
 
+  public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
+    guard !refuse() else { return [] }
+    return await wrapped.cookies(profile: profile, mayBeIn: sites)
+  }
+
+  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { wrapped.observeCookieChanges(changed) }
+
   public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     guard !refuse() else { return WebsiteDataInventory() }
     let inventory = await wrapped.websiteDataInventory(profile: profile)

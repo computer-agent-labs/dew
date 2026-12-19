@@ -30,7 +30,7 @@ final class WebKitBrowserEngine: BrowserEngine {
   private var macAppearanceObservation: NSKeyValueObservation?
   private var pages: [WeakPage] = []
   private var privateStores: [String: WKWebsiteDataStore] = [:]
-  /// The persistent profiles' stores of the open account, made once each: pages and the cookie port share one.
+  /// The persistent profiles' stores of the open account, made once each: pages and the cookie copy share one.
   private var stores: [UUID: WKWebsiteDataStore] = [:]
   /// Each store readied for cookies (`readyCookies(of:)`), with the readying: by the store object, so a store made again
   /// for the same profile (an account opened again) is readied again.
@@ -156,6 +156,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     storeProfiles[id] = profile
     applyThirdPartyCookies(to: store)
     storageAccess.sweep()  // grants that ran out while no store was open: WebKit's yeses go (`forgetWebKitGrants`)
+    observe(store, profile: profile)
     return store
   }
 
@@ -570,7 +571,10 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int {
     guard !cookies.isEmpty else { return 0 }
-    let dataStore = store(for: profile)
+    return await setCookies(cookies, in: store(for: profile), profile: profile)
+  }
+
+  private func setCookies(_ cookies: [HTTPCookie], in dataStore: WKWebsiteDataStore, profile: ProfileKind) async -> Int {
     await readyCookies(of: dataStore, profile: profile)
     let store = dataStore.httpCookieStore
     await Self.writeCookies(cookies) { cookie, done in
@@ -580,12 +584,16 @@ final class WebKitBrowserEngine: BrowserEngine {
   }
 
   /// An expired cookie deletes the store's cookie with its name, domain and path (`deleteCookie`: a write of an expired
-  /// cookie isn't one WebKit documents as a delete); the rest are written.
+  /// cookie isn't one WebKit documents as a delete); the rest are written. The store is the profile's when the call
+  /// comes: another account's profiles opening meanwhile don't move the writes into theirs.
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     let now = Date()
     let gone = Set(cookies.filter { $0.isExpired(at: now) }.map(\.key))
+    let kept = cookies.filter { !$0.isExpired(at: now) }.compactMap(\.httpCookie)
+    let existing = existingStore(for: profile)
+    let target = kept.isEmpty ? nil : existing ?? store(for: profile)
     var deleted = 0
-    if !gone.isEmpty, let dataStore = existingStore(for: profile) {
+    if !gone.isEmpty, let dataStore = existing {
       await readyCookies(of: dataStore, profile: profile)
       let store = dataStore.httpCookieStore
       for cookie in await store.allCookies() where gone.contains(CookieRecord(httpCookie: cookie).key) {
@@ -593,13 +601,59 @@ final class WebKitBrowserEngine: BrowserEngine {
         deleted += 1
       }
     }
-    return await setCookies(cookies.filter { !$0.isExpired(at: now) }.compactMap(\.httpCookie), profile: profile) + deleted
+    guard let target else { return deleted }
+    return await setCookies(kept, in: target, profile: profile) + deleted
+  }
+
+  /// Writes the store's cookies to disk now: WebKit's private `_flushCookiesToDiskWithCompletionHandler:` where WebKit
+  /// has it (else nothing: WebKit writes a change a few seconds after it). Bounded, so a quit never hangs on it.
+  func flushCookies(profile: ProfileKind) async {
+    guard let cookies = existingStore(for: profile)?.httpCookieStore else { return }
+    let selector = NSSelectorFromString("_flushCookiesToDiskWithCompletionHandler:")
+    guard cookies.responds(to: selector) else { return }
+    await WebKitCookieFollow.run(within: .seconds(1)) {
+      await withCheckedContinuation { (flushed: CheckedContinuation<Void, Never>) in
+        let completion: @convention(block) () -> Void = { flushed.resume() }
+        _ = cookies.perform(selector, with: completion)
+      }
+    }
   }
 
   func allCookies(profile: ProfileKind) async -> [CookieRecord] {
     guard let store = existingStore(for: profile) else { return [] }
     await readyCookies(of: store, profile: profile)
     return await store.httpCookieStore.allCookies().map(CookieRecord.init(httpCookie:))
+  }
+
+  /// What `observeCookieChanges` was given, and each persistent store's observer (a store keeps its observers weakly).
+  private var cookieChanged: (@MainActor (ProfileKind) -> Void)?
+  private var cookieObservers: [UUID: CookieChangeRelay] = [:]
+
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) {
+    cookieChanged = changed
+    for (id, store) in stores { if let profile = storeProfiles[id] { observe(store, profile: profile) } }
+  }
+
+  private func observe(_ store: WKWebsiteDataStore, profile: ProfileKind) {
+    guard cookieChanged != nil, let id = storeIdentifier(for: profile), cookieObservers[id] == nil else { return }
+    let relay = CookieChangeRelay { [weak self] in self?.cookieChanged?(profile) }
+    cookieObservers[id] = relay
+    store.httpCookieStore.add(relay)
+  }
+
+  /// Converts only the cookies whose domain can be one of `sites`'.
+  func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
+    guard let store = existingStore(for: profile) else { return [] }
+    await readyCookies(of: store, profile: profile)
+    return await store.httpCookieStore.allCookies().filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }
+      .map(CookieRecord.init(httpCookie:))
+  }
+
+  /// Starts readying `profile`'s store for cookies now (`readyCookies(of:profile:)`), for a caller that will read or
+  /// write its cookies soon.
+  func startReadyingCookies(profile: ProfileKind) {
+    let store = store(for: profile)
+    Task { @MainActor [weak self] in await self?.readyCookies(of: store, profile: profile) }
   }
 
   /// On macOS 15 and 26, a saved store opened in a new process reads as having no cookies until a page on it has
@@ -918,5 +972,14 @@ extension WebKitBrowserEngine: PasskeyStoreEngine {
     guard store !== passkeyStore else { return }
     passkeyStore = store
     rebuildPageScripts()
+  }
+}
+
+/// A store's `WKHTTPCookieStoreObserver`: WebKit calls it on the main thread.
+private final class CookieChangeRelay: NSObject, WKHTTPCookieStoreObserver {
+  private let changed: @MainActor () -> Void
+  init(_ changed: @escaping @MainActor () -> Void) { self.changed = changed }
+  func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+    if Thread.isMainThread { MainActor.assumeIsolated { changed() } } else { Task { @MainActor in changed() } }
   }
 }

@@ -37,8 +37,8 @@ public struct ProtectedVideoBar: Equatable, Sendable {
 /// engine a page opens in and when it switches (`EngineRouter`, `EngineSwitchLock`, `DRMRouteMatcher`),
 /// protected playback's failures (`ProtectedPlaybackClassifier`) through the visit's funnel (`ProtectedVideoFunnel`):
 /// WebKit fails → Chromium by itself; Chromium fails → the bar. The page menu's manual exits are saved per site
-/// (`PagePreference.engine`). The sign-in carry-over (`WebKitCookiePort`) runs before a service's first WebKit page in a
-/// profile, and the one-time sign-in note on its first sign-in page there. Off (the switch, or an engine without WebKit:
+/// (`PagePreference.engine`). A site's cookies follow it between the engines (`WebKitCookieFollow`), ready before each
+/// request; the one-time sign-in note shows on a service's first sign-in page in a WebKit page of a profile. Off (the switch, or an engine without WebKit:
 /// `RoutingEngine`), nothing here runs: `isOn` is the only thing asked.
 @MainActor
 public final class WebKitRouting {
@@ -52,9 +52,12 @@ public final class WebKitRouting {
   /// with the page (`browserClosed`).
   private var children: Set<BrowserID> = []
   private var barSerial = 0
-  /// The cookie ports under way, per service, profile and account: a second page entering the service waits for the
-  /// first's (one import at a time, never two racing for the same store).
-  private var portsInFlight: [String: Task<Bool, Never>] = [:]
+  /// A site's cookies in both engines (`WebKitCookieFollow`).
+  public private(set) lazy var follow: WebKitCookieFollow = {
+    let follow = WebKitCookieFollow(runtime: runtime, defaults: defaults)
+    follow.log = { [weak self] in self?.log?($0) }
+    return follow
+  }()
 
   private struct Page {
     var lock = EngineSwitchLock()
@@ -73,9 +76,6 @@ public final class WebKitRouting {
     var edited = false
     /// Counts the page's main-frame navigations: a deferred load or switch goes only if none began since.
     var serial = 0
-    /// The services (`WebKitPlaybackFailures.key`) whose cookie port this page tried: once per page (one that couldn't
-    /// run is tried again by the next page entering the service).
-    var portTried: Set<String> = []
     /// The bar's Try in WebKit / Load in Chromium for this visit (its site): it wins over the site's saved choice until
     /// the visit ends, and isn't saved.
     var barChoice: (site: String, engine: PageEngine)?
@@ -113,8 +113,7 @@ public final class WebKitRouting {
     .init(bundleID: "org.mozilla.firefox", name: "Firefox"),
   ]
   public static let signInNote = "Sign in once here with your password; Dew keeps it."
-  /// The services and profiles whose cookies were carried over (`willLoad`), and whose sign-in note showed.
-  public static let portedKey = "webKitCookiePorted"
+  /// The services and profiles whose sign-in note showed.
   public static let notedKey = "webKitSignInNoted"
 
   /// The browser to offer beside Safari: the person's default when it's on `otherBrowsers` and installed, else the first
@@ -305,16 +304,6 @@ public final class WebKitRouting {
   /// The tab's main-frame navigations so far (`switchTarget`): a deferred load or switch checks nothing began since.
   func navigationSerial(of tab: BrowserTab) -> Int { pages[tab.id]?.serial ?? 0 }
 
-  /// A main-frame navigation in a WebKit page enters a listed service whose cookies weren't carried over yet in the
-  /// profile (another service than the one the page opened on): it's held, the port runs, then it loads. True: held.
-  func portsFirst(for request: NavigationRequest, in tab: BrowserTab, browser: any BrowserHandle) -> Bool {
-    guard isOn, browser.pageEngine == .webkit, request.isMainFrame, !request.isRedirect,
-          EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody),
-          pages[tab.id]?.lock.isHeld != true, portKey(for: request.url, profile: browser.profile, tab: tab) != nil else { return false }
-    willLoad(browser, in: tab, url: request.url)
-    return true
-  }
-
   /// The engine Back to `url` (the page an engine switch left, in `was`; `TabRuntime.goBack`) loads it in: Chromium
   /// with the switch off, else the routing decision for it now (a saved choice or failure since), `was` where nothing
   /// says otherwise. The lock sees the page Back goes to too (a sign-in or payment page keeps `was`); and, as
@@ -378,7 +367,7 @@ public final class WebKitRouting {
     runtime.engine.setProtectedPlaybackWatch(isOn)
     guard !isOn else { return }
     let kept = pages
-    // What a navigation left waiting (a cookie port's held load, a deferred switch) goes: every page's count moves on.
+    // What a navigation left waiting (a load held for the site's cookies, a deferred switch) goes: every page's count moves on.
     pages = kept.mapValues { var fresh = Page(); fresh.serial = $0.serial &+ 1; return fresh }
     runtime.closeWebKitPopups()
     for id in runtime.tabIDsWithBrowsers {
@@ -421,9 +410,6 @@ public final class WebKitRouting {
     tab.liveState.protectedVideoBar = nil
     guard browser.pageEngine == .webkit, let url, SiteMatching.host(of: url) != nil else { return }
     noteSignIn(tab, url: url, profile: browser.profile)
-    // A service's first document here that no port ran before (a redirect, Back, a page Dew didn't load): its port now,
-    // for what loads next.
-    if isOn, let port = portKey(for: url, profile: browser.profile, tab: tab) { runPort(port, for: browser, in: tab, then: nil) }
   }
 
   func loadFinished(_ tab: BrowserTab, url: URL?) {
@@ -561,127 +547,89 @@ public final class WebKitRouting {
 
   // MARK: Loading a WebKit page
 
-  /// The service of `url` whose cookies `profile` hasn't had carried into WebKit (nor tried to, in `tab`'s page).
-  private func portKey(for url: URL, profile: ProfileKind, tab: BrowserTab) -> (key: String, match: DRMRouteMatch)? {
-    guard !profile.isIncognito, runtime.engine.routing != nil, let match = DRMRouteMatcher.shipped.match(url),
-          let key = WebKitPlaybackFailures.key(site: match.service, profile: profile), pages[tab.id]?.portTried.contains(key) != true,
-          !(defaults.stringArray(forKey: Self.portedKey) ?? []).contains(key) else { return nil }
-    return (key, match)
-  }
-
-  /// `handle` is about to load `url` in `tab`: a WebKit page of a service the profile hasn't had in WebKit first gets
-  /// the service's cookies from Chromium (`WebKitCookiePort`), then loads, unless the page navigated meanwhile or isn't
-  /// the tab's any more. `source`: the Chromium page an engine switch is leaving (no longer the tab's, still live);
-  /// `sourceDone` runs once the port no longer reads through it.
+  /// `handle` is about to load `url` in `tab`: once the site's cookies are ready in `handle`'s engine
+  /// (`WebKitCookieFollow.ready`), `load` runs (nil: `handle` loads `url`), unless the page navigated meanwhile or isn't
+  /// the tab's any more. At once when nothing needs doing. `source`: the page an engine switch is leaving (no longer the
+  /// tab's, still live), read through first; `sourceDone` runs once that's over.
   func willLoad(_ handle: any BrowserHandle, in tab: BrowserTab, url: URL, source: (any BrowserHandle)? = nil,
-                sourceDone: (@MainActor () -> Void)? = nil) {
-    guard handle.pageEngine == .webkit, let port = portKey(for: url, profile: handle.profile, tab: tab) else {
-      handle.load(url)
+                sourceDone: (@MainActor () -> Void)? = nil, load: (@MainActor () -> Void)? = nil) {
+    let profile = handle.profile, engine = handle.pageEngine
+    let go = load ?? { [weak handle] in handle?.load(url) }
+    guard follow.needsWork(for: url, profile: profile, in: engine) else {
+      go()
       sourceDone?()
       return
     }
-    runPort(port, for: handle, in: tab, then: url, source: source, sourceDone: sourceDone)
-  }
-
-  /// Runs the cookie port for `port`'s service into `handle`'s store, then loads `url` there (nil: nothing to load),
-  /// unless the page navigated meanwhile or isn't the tab's any more.
-  private func runPort(_ port: (key: String, match: DRMRouteMatch), for handle: any BrowserHandle, in tab: BrowserTab, then url: URL?,
-                       source: (any BrowserHandle)? = nil, sourceDone: (@MainActor () -> Void)? = nil) {
-    guard let routing = runtime.engine.routing else { sourceDone?(); return }
-    let key = port.key
-    pages[tab.id, default: Page()].portTried.insert(key)
-    let hosts = DRMRouteList.cookieHosts[port.match.service] ?? [port.match.ruleHost]
-    let profile = handle.profile
-    let serial = navigationSerial(of: tab), account = routing.accountGeneration
-    let flight = "\(key)#\(account)"
-    let port: Task<Bool, Never>
-    let joined = portsInFlight[flight]
-    if let joined {
-      port = joined
-    } else {
-      port = Task { @MainActor [weak self, weak source] in
-        guard let self else { return false }
-        let ran = await self.portCookies(hosts: hosts, profile: profile, routing: routing, account: account, source: source)
-        if ran { self.markPorted(key) }
-        self.portsInFlight[flight] = nil
-        return ran
+    let serial = navigationSerial(of: tab), account = runtime.engine.routing?.accountGeneration
+    // Until it goes, the tab reads as loading, whatever the page's empty start reports (`TabRuntime.apply`).
+    let tabID = tab.id, held = ObjectIdentifier(handle)
+    runtime.heldLoads[tabID] = (held, url)
+    // A WebKit page with no page to read through first starts at once: its request waits at WebKit's own policy answer
+    // (`workBeforeRequest`), which joins this same check, so WebKit's process and page start while the check runs and
+    // nothing reaches the site before the cookies are in.
+    if engine == .webkit, source == nil {
+      go()
+      Task { @MainActor [weak self] in
+        defer { sourceDone?() }
+        guard let self else { return }
+        await self.follow.ready(for: url, profile: profile, in: engine, account: account)
+        if self.runtime.heldLoads[tabID]?.page == held { self.runtime.heldLoads[tabID] = nil }
       }
-      portsInFlight[flight] = port
+      return
     }
     Task { @MainActor [weak self, weak handle, weak tab, weak source] in
       defer { sourceDone?() }
-      let ran = await port.value
       guard let self else { return }
-      // The port this page joined couldn't read Chromium (its page had no DevTools answer): once more, with the
-      // Chromium page this page's own switch is leaving, before it loads without the service's cookies.
-      if !ran, joined != nil, let source, routing.accountGeneration == account,
-         await self.portCookies(hosts: hosts, profile: profile, routing: routing, account: account, source: source) {
-        self.markPorted(key)
-      }
-      guard let url else { return }
-      guard let handle, let tab, self.runtime.browser(for: tab) === handle, self.navigationSerial(of: tab) == serial else {
-        self.log?("webkit routing: the page moved on during the cookie port: its load was dropped")
+      await self.follow.ready(for: url, profile: profile, in: engine, source: source, account: account)
+      if self.runtime.heldLoads[tabID]?.page == held { self.runtime.heldLoads[tabID] = nil }
+      // Another account's profiles opened meanwhile: this page is the account's that left.
+      guard let handle, let tab, self.runtime.browser(for: tab) === handle, self.navigationSerial(of: tab) == serial,
+            self.runtime.engine.routing?.accountGeneration == account else {
+        // Still the tab's page and nothing else began in it (the account changed): it says so, not loading for ever.
+        if let handle, let tab, self.runtime.browser(for: tab) === handle, !handle.state.isLoading, tab.liveState.loadState.isLoading {
+          tab.liveState.loadState = .notLoaded
+        }
+        self.log?("webkit routing: the page moved on while its site's cookies were copied: its load was dropped")
         return
       }
-      handle.load(url)
+      go()
     }
   }
 
-  private func markPorted(_ key: String) {
-    var ported = Set(defaults.stringArray(forKey: Self.portedKey) ?? [])
-    ported.insert(key)
-    defaults.set(ported.sorted(), forKey: Self.portedKey)
+  /// A load `willLoad` started at once: its tab reads as loading until the request's wait ends (before the request goes,
+  /// so none of the page's own load events is missed), then as the page says.
+  private func releaseHeldLoad(of browser: any BrowserHandle) {
+    guard let tab = runtime.tab(for: browser), runtime.heldLoads[tab.id]?.page == ObjectIdentifier(browser) else { return }
+    runtime.heldLoads[tab.id] = nil
   }
 
-  /// Copies what both of Chromium's reads agree on into the WebKit store of the account the port began in; false when
-  /// the check couldn't run (no live Chromium page of the profile to ask, or the account changed meanwhile).
-  private func portCookies(hosts: [String], profile: ProfileKind, routing: RoutingEngine, account: Int,
-                           source: (any BrowserHandle)?) async -> Bool {
-    let pages = [source].compactMap { $0 } + runtime.tabIDsWithBrowsers.compactMap { runtime.browser(forTabID: $0) }
-    let live = pages
-      .first { $0.pageEngine == .chromium && $0.capabilities.hasDevTools && $0.profile.isSameJar(as: profile) && !$0.state.isCrashed }
-    let tabRead: [WebKitCookiePort.TabCookie]?
-    if let live, let json = try? await live.devToolsMethod("Network.getAllCookies", params: [:]) {
-      tabRead = WebKitCookiePort.tabCookies(fromDevTools: json)
-    } else {
-      tabRead = nil
+  /// What a WebKit page's main-frame navigation waits for before its request (`BrowserHandleDelegate`): the site's
+  /// cookies, copied into its store (a link, a typed address, Back, a form, a redirect, a pop-up's first load). A tab's
+  /// page that began another navigation meanwhile, or that the switch turned off moved on (`settingChanged`), drops it.
+  func workBeforeRequest(of request: NavigationRequest, in browser: any BrowserHandle) -> (@MainActor () async -> Bool)? {
+    guard request.isMainFrame, browser.pageEngine == .webkit else { return nil }
+    let url = request.url, profile = browser.profile
+    guard follow.needsWork(for: url, profile: profile, in: .webkit) else {
+      releaseHeldLoad(of: browser)
+      return nil
     }
-    let chromium = await routing.primary.allCookies(profile: profile)
-    let webKit = routing.webKitEngine()
-    let existing = await webKit.allCookies(profile: profile)
-    guard routing.accountGeneration == account else {
-      log?("webkit routing: cookie port dropped (the account changed)")
-      return false
-    }
-    let plan = WebKitCookiePort.plan(chromium: chromium, tab: tabRead, hosts: hosts, webKit: existing)
-    if let skipped = plan.skipped {
-      log?("webkit routing: cookie port skipped (\(skipped.rawValue); partitioned \(plan.partitioned), opaque \(plan.opaque), ambiguous \(plan.ambiguous))")
-      return skipped != .noDevToolsRead
-    }
-    // At each cookie's write: one WebKit's store got or changed since its read (a page there signed in meanwhile, the
-    // batch's earlier writes awaiting) stays. Read again just before that cookie's write, never once for the batch.
-    var stored = 0, changed = 0
-    for cookie in plan.cookies {
-      let now = await webKit.allCookies(profile: profile)
-      guard routing.accountGeneration == account else {
-        log?("webkit routing: cookie port dropped (the account changed)")
+    let tab = runtime.tab(for: browser), serial = tab.map(navigationSerial(of:)), account = runtime.engine.routing?.accountGeneration
+    return { [weak self, weak tab, weak browser] in
+      guard let self else { return false }
+      await self.follow.ready(for: url, profile: profile, in: .webkit, account: account)
+      if let browser { self.releaseHeldLoad(of: browser) }
+      // Another account's profiles opened meanwhile: this page is the account's that left, and its request doesn't go.
+      guard self.runtime.engine.routing?.accountGeneration == account else {
+        // Still the tab's page and nothing else began in it: it says so, not loading for ever.
+        if let tab, let browser, self.runtime.browser(for: tab) === browser, !browser.state.isLoading, tab.liveState.loadState.isLoading {
+          tab.liveState.loadState = .notLoaded
+        }
+        self.log?("webkit routing: the page's account left while its site's cookies were copied: its request was dropped")
         return false
       }
-      guard !WebKitCookiePort.unchangedSinceRead([cookie], read: existing, now: now).isEmpty else { changed += 1; continue }
-      stored += await webKit.importCookies([cookie], profile: profile)
+      guard let serial else { return true }
+      return tab.map(self.navigationSerial(of:)) == serial
     }
-    // A store that lost the writes has none of them: the port isn't done, and the service's next WebKit page runs it
-    // again. A store can lose them when it isn't ready for cookies yet (macOS 15 and 26, before its first page). Only
-    // cookies it wrote count: one WebKit can't take (no name) is never written, and its port is done.
-    if stored > 0 {
-      let after = await webKit.allCookies(profile: profile)
-      if !plan.cookies.contains(where: { cookie in after.contains { $0.key == cookie.key && $0.value == cookie.value } }) {
-        log?("webkit routing: cookie port wrote \(stored) and WebKit has none of them: not done")
-        return false
-      }
-    }
-    log?("webkit routing: cookie port copied \(stored) of \(plan.cookies.count) (partitioned \(plan.partitioned), opaque \(plan.opaque), kept \(plan.alreadyInWebKit), changed since the read \(changed))")
-    return true
   }
 }
 
