@@ -3013,7 +3013,7 @@ public final class TabRuntime {
           (hostChanged || abs(observedZoom) <= 0.0001 || recorded.map { abs(observedZoom - $0) <= 0.0001 } == true))
       || (allowObservedZoom && previousHost.flatMap { siteZoomsFromSettings.level(for: $0, profile: browser.profile) }
           .map { abs(observedZoom - $0) <= 0.0001 } == true)
-      || (allowObservedZoom && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
+      || (allowObservedZoom && !finishedLoading && (recorded.map { abs(observedZoom - $0) <= 0.0001 } ?? false))
       || (recorded == nil && allowObservedZoom && abs(observedZoom) <= 0.0001 && abs(level) > 0.0001)
     if shouldApply {
       if let tabID {
