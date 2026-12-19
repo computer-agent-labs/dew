@@ -87,9 +87,9 @@ public final class ApplePasswordsProcessTransport: ApplePasswordsTransport, @unc
   }
 
   /// Hands the running helper over (`ApplePasswordsKeeper`): `start` gets the helper's stdin (to write) and stdout (to
-  /// read) and starts whatever takes them, then Dew lets go of both and of the helper, which runs on. Dew stays its
-  /// parent, as macOS's code panel needs. False (Dew keeps it): no helper runs, or `start` didn't. Called with no
-  /// message under way: Dew pairs or quits.
+  /// read) and starts whatever takes them, and once it says they were taken, Dew lets go of both and of the helper, which
+  /// runs on. Dew stays its parent, as macOS's code panel needs. False (Dew keeps it): no helper runs, or `start` didn't
+  /// take it. Called with no message under way: Dew pairs or quits.
   public func handOver(_ start: (_ input: Int32, _ output: Int32) -> Bool) -> Bool {
     lock.withLock {
       guard let process, process.isRunning, let pipe,
