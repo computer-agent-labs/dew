@@ -32,6 +32,9 @@ extension AppState {
     }
     let cookies = LiveCookies(stores: cookieStores)
     cookies.opensIn = { [weak self] profile, site in self?.runtime.webKitRouting.engine(forSite: site, profile: profile.engineProfile) ?? .chromium }
+    // Both engines changed a site: the one its two stores are made level from (`WebKitCookieFollow.lead`) wins, so sync
+    // never sends the set the follow overwrote.
+    cookies.leads = { [weak self] profile, site in self?.runtime.webKitRouting.follow.lead(site: site, profile: profile.engineProfile) }
     // Its marks of this Mac's two stores are the account's: kept while sync is off, and across a reset or a join.
     cookies.marks = runtime.webKitRouting.syncMarks
     // What WebKit's stores may hold unsent: the first check opens one to read it (`WebKitCookieNote`).
@@ -41,6 +44,7 @@ extension AppState {
     cookies.turns = runtime.webKitRouting.cookieTurns
     cookies.turns.leaseRanOut = { NSLog("Dew: cookie stores: a job's turn ran out its lease; the next one goes") }
     live.cookies = cookies
+    live.beforeCookieCheck = { [weak self] in await self?.runtime.webKitRouting.follow.checkAll() }
     // End-to-end encrypted history: sealed by this Mac only with
     // `sync.encryptedHistory` on, off for everyone until another Mac can approve a new one.
     live.keyStore = keyStore

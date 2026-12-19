@@ -3302,6 +3302,9 @@ public final class LiveSyncService: LiveSyncTap {
 
   // MARK: Cookies
 
+  /// Runs before each cookie check reads the stores: the app levels the sites whose cookies follow them between engines.
+  @ObservationIgnored public var beforeCookieCheck: (@MainActor () async -> Void)?
+
   /// The cookies are read as the checks start (after a launch's first sync, or when Cookies sync turns on) and every
   /// `cookieInterval` (`checkCookies`): what changed is pending. Nothing reads them at quit, so a change made after the
   /// last check goes up at the next launch's first check.
@@ -3362,6 +3365,9 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
+    guard isActive, syncsCookies, cookies != nil, ledger?.state.baseUnread == false else { return }
+    // Each site whose cookies follow it into WebKit is level in both stores first (`WebKitCookieFollow`).
+    await beforeCookieCheck?()
     guard isActive, syncsCookies, let cookies, let ledger, !ledger.state.baseUnread else { return }
     let seen = ledger.state.base
     // Another Mac's sets written after the check begins: left out, applied by its end or not, as the read may be from

@@ -96,9 +96,19 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.importCookies(cookies, profile: profile)
   }
 
+  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, while proceed: @escaping @MainActor () -> Bool) async -> Int {
+    guard !refuse() else { return 0 }
+    return await wrapped.importCookies(cookies, profile: profile, while: proceed)
+  }
+
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] {
     guard !refuse() else { return [] }
     return await wrapped.allCookies(profile: profile)
+  }
+
+  public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
+    guard !refuse() else { return [] }
+    return await wrapped.cookies(profile: profile, mayBeIn: sites)
   }
 
   public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { wrapped.observeCookieChanges(changed) }

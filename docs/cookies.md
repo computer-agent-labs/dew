@@ -20,6 +20,7 @@ fixtures are synthetic.
 | flush | `BrowserEngine.flushCookies(profile:)` | CefCookieManager::FlushStore |
 | where stores are | `WebKitCookieStores`, `SigmaOSStoreLocator`, `SigmaOSCookieImportPlan` | |
 | SigmaOS import | `SigmaOSCookieImportPlan` + `SigmaOSCookieImporter` (`Import/SigmaOSCookieImport.swift`), `ImportSystem+SigmaOS.swift` | counts only |
+| between the engines on a Mac | `WebKitCookieFollow` (marks and writes: `WebKitCookieJars`; Chromium's second read: `WebKitCookiePort.verified`) | see "A site's cookies between the engines" |
 | live sync | `LiveCookies`: `CookieRecord` ↔ one record per profile and site (`LiveCookieValue`), then `ChromiumCookieRules.prepare` and `importCookies` (`LiveCookies.apply`); WebKit pages' store beside Chromium's (`BrowserEngine.allCookies(profile:in:)`), written with `WebKitCookieRules` | persistent cookies only; never a partitioned one (Limitations); see "Live sync with WebKit pages" |
 
 Readers describe the source faithfully; target-specific changes happen only in `ChromiumCookieRules`,
@@ -239,8 +240,9 @@ on a Mac by sync.
   read. A site with no cookies left in
   either engine keeps no mark, so marks stay at about 15 bytes a cookie: a profile with 300 such sites of 10
   cookies in each engine keeps about 100 KB. The engine whose set
-  changed since its mark goes up; both changed, the engine the site opens in on this Mac
-  (`WebKitRouting.engine(forSite:profile:)`); neither, the lead's. In the lead any change counts; in the other engine
+  changed since its mark goes up; both changed, the engine its two stores are made level from
+  (`WebKitCookieFollow.lead`, below: a page open in one engine only, else the site's latest load), else the engine the
+  site opens in on this Mac (`WebKitRouting.engine(forSite:profile:)`); neither, the lead's. In the lead any change counts; in the other engine
   only a cookie it gained or changed, never one it lost: its cookies of the site aren't the account's set, and one of
   them expiring while the site is used in the other engine would otherwise send its older set, or an empty one, over
   the account's, and sign the other Macs out. A sign-out there that only deletes cookies doesn't go up either; the next
@@ -252,9 +254,10 @@ on a Mac by sync.
   in either engine (WebKit's store is opened for it when it may hold something unsent: below). The same after a crash
   or a force quit.
 - **Where marks are kept** (`LiveCookieMarks`, the one type that reads and writes them): the account's settings
-  (`AccountCookieMarks`), the marks, whether a read kept them and the key in one setting, written whole. They describe
-  this Mac's stores, not the account's rows, so they stay while Cookies sync is off and across a reset or a join of
-  the sync account. They never leave the Mac: settings sync sends only the settings it names. A check keeps its marks before it notes the change. If it stops between the two, the
+  (`AccountCookieMarks`), the marks, whether a read kept them and the key in one setting, written whole, beside the
+  marks that keep a site's two stores level (below). They describe this Mac's stores, not the account's rows, so they
+  stay while Cookies sync is off and across a reset or a join of the sync account. They never leave the Mac: settings
+  sync sends only the settings it names. A check keeps its marks before it notes the change. If it stops between the two, the
   next check finds the change still: the mark keeps which engine's set is this Mac's, and the change is against the
   account's set.
 - **The first check of a build with this** (no marks kept yet): a WebKit set goes up only for a site the account
@@ -315,8 +318,148 @@ on a Mac by sync.
   that protection: a kill within a few seconds of a change can still lose it.
 - **WebKit's rules** (`WebKitCookieRules`): Chromium's (validity, prefixes, 400 days, no partitioned cookie), and a
   cookie with no SameSite is written as Lax, never as WebKit's None. An expired one deletes (`deleteCookie`).
-- **Not done:** a site that moves to the other engine on this Mac doesn't take its cookies along (only the protected
-  video copy, `WebKitCookiePort`, does). Partitioned cookies can't be told on either engine (Limitations).
+- Before each check reads the stores, the sites whose cookies follow them between the engines are brought level
+  (`LiveSyncService.beforeCookieCheck`, below), so the two stores of a joined site hold the same set.
+- Partitioned cookies can't be told on Chromium's side (Limitations); WebKit's say their partition (below), and never
+  sync.
+
+## A site's cookies between the engines
+
+On a Mac, a site's cookies follow it between Chromium and WebKit (`WebKitCookieFollow`), with or without sync.
+
+- **Which sites.** A site joins in a profile the first time a page of it opens in WebKit there (its Engine row, "WebKit
+  for everything", Open in WebKit, the DRM list). A DRM-list service's sign-in hosts join with it
+  (`DRMRouteList.cookieHosts`). A site that never opened in WebKit is Chromium's alone, and nothing reads it. Private
+  profiles never join. It holds with WebKit routing's switch off too: the bar's Try in WebKit opens a WebKit page, and
+  its site joins and follows the same way (only an engine that makes no WebKit pages runs none of this).
+- **The join.** Chromium's cookies of the site that WebKit's store lacks go in; what WebKit's store already has stays
+  and goes to Chromium. Nothing is deleted.
+- **Before the first request.** A WebKit page's main-frame navigation (a new page, an engine switch, a link, a typed
+  address, Back, a form post, a redirect, a pop-up's first load) holds WebKit's policy answer until the site's writes
+  are done (`BrowserHandleDelegate.browser(_:workBeforeRequestOf:)`). A new WebKit page's load starts at once, so
+  WebKit's process and page start while the check runs; only that answer waits. Same-site subresources come after it, so they
+  have the cookies too; third-party ones don't need them (WebKit as Dew runs it blocks third-party cookies). It waits
+  only while something goes into WebKit's store for it: with nothing new in Chromium for the site (none of its
+  cookies, no change since its mark, no session cookies to bring back), the request goes once Chromium's store is
+  read, and the rest of the check comes after it. A Chromium page of a joined site (an engine switch, a new page)
+  waits the same way, for what goes into Chromium's store: when WebKit's cookies of the site may have changed since
+  the last check (below), or while a WebKit page of the site is open or has been since the mark (it can change them with
+  no load). It goes at
+  once, before either store is read, while WebKit's store is known unchanged since the site's mark: no change reported
+  or written there since the mark's read began (Dew's own writes there, another Mac's set, count from before the write
+  starts), and no WebKit page of the site open in the profile since the mark's read began: on screen or hidden, a
+  pop-up, a mini-window's, or the page an engine switch or Back is leaving, which is no longer its tab's but stays live
+  under the switch's cover until the new page draws (a page frozen for Back has no document, so it doesn't count). macOS
+  27 reports every change, a page's own too (a response's or a script's), but some time after the store has it (up to
+  about 120 ms measured on a busy Mac); macOS 15 and 26 report none a page makes. Either way a sign-in or sign-out a
+  page just made, open or just closed, would go out with the load as the old cookies, and the answer, setting a cookie
+  in Chromium, would be copied back over it. Otherwise its request goes once WebKit's store is read and shows no change
+  since the mark: about 2 to 3 ms more per Chromium load while a WebKit page of the site is open, up to about 400 ms
+  measured on a very busy Mac, and one such read for the first Chromium load after the site's last WebKit page closed
+  (about 1.3 ms median measured, under 2.4 ms); that read takes the mark again, so the load after it goes at once. A load that joins a check under way whose WebKit read began before WebKit's
+  latest change waits for that check, then for one of its own. Never in a run with no WebKit engine (WebKit's store isn't read until one runs). A Chromium page's own link
+  into a joined site can't be held: the next check carries what it changed. A page an engine switch left, frozen for
+  Back, comes back (Back, Forward) and loads its entry again only once the site's cookies are ready in its engine,
+  either way: what the other engine's page changed meanwhile comes with that load. A freed Chromium page, shown,
+  loads again at once, so it shows only once they are, with the page it replaces over it until it draws. A WebKit page waits there
+  too rather than at its policy answer, since its entry comes back from its saved state. While its load waits, a page
+  shows its old document and isn't counted as an open page of the site: with both stores changed, the site's latest
+  document leads, not the page coming back.
+- **A change the load missed.** A load goes at once only with no WebKit page of the site open since the mark, but WebKit
+  can still change the site's cookies then without a page of it: a service worker, a third-party cookie set from
+  another site's page (WebKit as Dew runs it blocks those by default; partitioned ones never cross), a request that
+  outlives its page. Such a change is reported late on macOS 27 (above) and not at all before, so a load in that window
+  goes with the old set. The check after the load carries WebKit's change to Chromium. When the
+  load's answer changed the site in Chromium too, both stores changed since the mark, and the usual rules decide: the
+  engine with the only page of the site open leads, here the load's, so a new sign-in is lost in both engines.
+- **Reads.** Each store's read converts only the cookies whose domain can be one of the sites' (a suffix test before
+  the exact one), and sorts them by site, with each site's hashes, off the main thread in one pass; the marks' hashes
+  and their save are worked out off it too, and a mark is kept only if the site's mark didn't change meanwhile. Every check reads both stores, WebKit's while Chromium's is read; nothing is kept from an earlier
+  check's read. WebKit's change reports (`WKHTTPCookieStoreObserver`) only mark sites for a check (below): WebKit
+  doesn't report every change before macOS 27 (15 and 26 report no cookie a page sets, by script or response).
+- **Which way.** Each joined site keeps a mark (`WebKitCookieJars.Mark`): a hash of each store's set as last made
+  level (never a cookie), and the engine of its latest load. The hash is of each store's set as the check first read
+  it, with what the store has after the check's writes for the cookies it wrote alone: a cookie another page sets
+  after that read isn't taken as level, so the next check carries it (one the check would have written isn't
+  written, and the site keeps its old mark). The account's settings keep every joined site's mark, a
+  site's with no cookies in either store too. The store that changed since the
+  mark is copied into the other (`mirror`: what it lacks or keeps otherwise is written, what only it has is deleted).
+  Both changed: the engine that alone has a page of the site open leads, else the site's latest load's (this run's
+  latest document, else the mark's); with pages in both,
+  nothing is written until one closes. Each store is read again just before its writes (WebKit's not when the check's
+  own read of it was its last wait and nothing waited since, so a new read would be taken at the same point): a cookie a
+  page set since the first read stays, and the site keeps its old mark for the next check. This holds on macOS 26 too,
+  where WebKit reports no change: it rests on when the read was taken, not on change reports.
+- **A copy is on disk before its mark.** A store holds a change in memory for a while (Chromium writes its cookies to
+  disk every 30 s, WebKit a few seconds after a change), so before a check saves its marks it flushes each store whose
+  set of a site it marks differs from that site's last mark: one it wrote, and one whose page changed it (the change it
+  copied, or a change a check finds both stores already have), both at once (`RoutingEngine.flushFollowedCookies`,
+  bounded at 1 s). A mark saved first, and the change then lost to a kill or a crash, would take that store, back at
+  its old set, for the one that changed, and copy the old set back: a sign-out undone. When the store doesn't confirm it (the flush fails, or doesn't answer in time), no
+  site of the check takes a mark, and the store stays owed its flush: the profile's
+  next check flushes it before any mark, even when that check writes nothing (two stores level only in memory aren't
+  level on disk). Meanwhile the old mark tells the stores apart, one still at its old set (the other leads) or both
+  level at the new one. A load that needed a copy waits for the flush too, within the 3 s it waits at most. A WebKit
+  that lacks its private flush can never confirm, so it counts as on disk: its marks are saved as before the flush,
+  without that protection.
+- **A cold WebKit store.** On macOS 15 and 26, a saved WebKit store opened in a new process reads as having no cookies
+  until a page on it loaded, whatever it holds. The engine readies a store before its first cookie read or write (it
+  lists its cookie records once), and starts that for each profile with joined sites (and the default one) as soon as
+  the WebKit engine is made. Every read is of a
+  readied store, so an empty one is true (a sign-out or a data clear) and goes like any other change. A store that
+  still lost a join's writes (it said it stored them, and the read after has none of them) leaves the site without a
+  mark, so its next WebKit load copies again. A store made from the app group's folder (`WebKitStoreLocation`) is
+  readied and watched the same way as one WebKit keeps; one moved there at launch moves before its first use, which
+  may be the follow's read.
+- **A load waits at most 3 seconds** (`loadWait`): past it, the page loads as things are and the copy goes on into
+  the other store. Into the page's own store, its answer may be setting the site's cookies from then on: each write
+  left goes only after a read of the store finds the page hasn't set that cookie since the check's read. A cookie it
+  set stays, the site keeps its old mark, and the next check, with the page's document the site's latest, carries it
+  into the other store with the rest. Every check holds its profile's turn (`CookieTurns`, above) while it reads,
+  writes and marks, so none reads a set another check or live sync is halfway writing; a load's check goes before
+  waiting background ones, and a load that went at once never waits for it.
+- **When.** Before a page's request, as above; every 5 minutes for the sites loaded this run; before live sync reads
+  the stores; and at quit (or an account switch), bounded at 1.5 s, followed by a write of WebKit's stores to disk
+  (WebKit's private `_flushCookiesToDiskWithCompletionHandler:`, bounded at 1 s, skipped where WebKit lacks it).
+  The check at quit levels the two stores on this Mac only: nothing goes up to the account at quit (live sync, above).
+  A joined site's load in one engine checks it when the other may have changed it since: a page of the site committed
+  there (a tab, or Dew's own Google sign-in window), or Dew wrote its cookies there from outside a page (another Mac's
+  set from live sync, an import: `RoutingEngine.onCookiesWritten`); for WebKit also a change its store reported while a
+  WebKit page of the site was open, and for a Chromium load any open WebKit page of the site. Chromium reports no
+  cookie changes, so one an extension makes (`chrome.cookies.set`) reaches WebKit at the 5-minute check or the site's
+  next Chromium load.
+- **Session cookies.** Chromium keeps them across launches (`persist_session_cookies`); WebKit loses them at quit. At a
+  joined site's first WebKit load of a run, Chromium's come back first. Once the run's WebKit engine is made (never
+  at launch, and never to do this), a warm-up a second later reads Chromium's store once per profile and brings back
+  the session cookies of every joined site with some there; from then on a joined site's first WebKit
+  load waits for none (one with none in Chromium was never due one). A load before the warm-up waits for its own
+  site's alone. After a switch of account, the next account's warm-up starts as its profiles open, once the run has a
+  WebKit engine, before any WebKit page of it. Session hashes are compared within a run only, so WebKit's losing them is never a sign-out copied
+  into Chromium.
+- **Partitions.** Every copy of a Secure cookie into WebKit is checked against DevTools' `Network.getAllCookies` (the
+  second read `WebKitCookiePort.verified` takes; partitioned and opaque cookies are Secure, so a site's copy with none
+  needs no check, and neither does a join that copies nothing): no partitioned or opaque cookie goes, and a read the two
+  disagree on copies nothing that time. With no Chromium page of the profile open, a hidden one is made for the read and
+  kept a minute; when the WebKit engine is made, a profile whose joined sites had Secure cookies gets it at once.
+  WebKit's own read says a cookie's partition (`StoragePartition` in `HTTPCookie.properties`, verified on macOS 26.6
+  and 27.2; macOS 15.7 stores a first-party partitioned cookie as a plain one and drops third-party ones), so a
+  partitioned WebKit cookie never goes to Chromium or sync.
+- **Limits.** Local storage, IndexedDB and service workers don't move. A storage access grant isn't copied. A service
+  worker that starts before the site's first page of the run sends what the store had. A change a Chromium page made
+  by its own link reaches WebKit at the next check or WebKit load, whichever is first. A change WebKit makes with no
+  page of the site open since the mark (a service worker, a third-party cookie, which WebKit blocks by default, or a
+  request that outlives its page), reported up to about 120 ms late on a busy Mac on macOS 27 and not at all before,
+  can miss a Chromium load that goes in that window; if that load's answer sets a cookie of the site in Chromium, a new
+  sign-in is lost in both engines (and a sign-out the site still accepts the old session after can be undone the same
+  way). A load that needs
+  a copy waits for the job holding its profile's turn (a check of every site, a wave of another Mac's sets) to finish.
+  Once it has the turn it asks the at-once rule again (no WebKit page of the site open since that job's mark): when that
+  job left its sites level with nothing reported in WebKit since, it goes with no read of its own. Otherwise it reads
+  both stores. Its wait is the rest of that job's turn, so a load that must
+  copy and starts during a check of every site waits longer than one that doesn't: on macOS 27 with 31 joined sites,
+  a median of about 71 to 74 ms, against about 10 ms when loads didn't wait for the turn. It grows with slow hidden-page
+  reads and with more joined sites (a check of every site held the turn about 250 to 270 ms at 300 sites, about 500
+  ms with one site to copy), up to the load's 3-second cap.
 
 ## Engine-switch design notes
 

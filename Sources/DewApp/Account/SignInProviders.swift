@@ -146,6 +146,10 @@ final class GoogleSignInSession {
         return flow.fail("Couldn't open Google sign-in. Try again, or continue with email.")
       }
       let browser = GoogleBrowserSignInWindow(engine: engine)
+      // Google's cookies it sets in Chromium's store reach a joined site's next WebKit page, as a tab's sign-in does.
+      browser.onLoad = { url in
+        (NSApp.delegate as? AppDelegate)?.appState?.runtime.webKitRouting.follow.documentCommitted(url, profile: .shared, engine: .chromium)
+      }
       browserWindow = browser
       let flow = flow
       browser.start(url: url, over: window, isReturn: { flow.isReturn($0) }) { result in

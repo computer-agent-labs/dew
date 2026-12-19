@@ -13,6 +13,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool { false }
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
   func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings { PageSiteSettings() }
+  func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)? { nil }
   func browserDidRequestClose(_ browser: any BrowserHandle) {}
   func browserDidClose(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.dismissUnseen() }
@@ -75,7 +76,12 @@ public extension BrowserEngine {
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
   }
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, while proceed: @escaping @MainActor () -> Bool) async -> Int {
+    guard proceed() else { return 0 }
+    return await importCookies(cookies, profile: profile)
+  }
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
+  func startReadyingCookies(profile: ProfileKind) {}
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     WebsiteDataInventory(records: WebsiteDataCatalog.records(from: await allCookies(profile: profile)))
   }
@@ -83,6 +89,9 @@ public extension BrowserEngine {
   func flushCookiesConfirmed(profile: ProfileKind) async -> CookieFlushResult {
     await flushCookies(profile: profile)
     return .onDisk
+  }
+  func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
+    await allCookies(profile: profile).filter { WebKitCookieJars.domain($0.domain, mayBeIn: sites) }
   }
   func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) {}
   func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {

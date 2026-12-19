@@ -37,7 +37,10 @@
 #                   webkit-store-group-kept (relaunched: both cookies and local storage kept; Delete Profile clears
 #                   the store), webkit-store-group-gone (relaunched: the deleted store's folder is removed)
 #                   webkit-cookie-relaunch = two launches on one profile: webkit-cookie-write (a WebKit page sets a
-#                   cookie), then webkit-cookie-read (no WebKit page yet: the store lists it and keeps an imported one)
+#                   cookie), then webkit-cookie-read (no WebKit page yet: the store lists it and keeps an imported one);
+#                   pass --extra "--webkit-store-team=E2ETEST" for the app group's folder
+#                   webkit-cookie-relaunch-move = the same, the write in WebKit's own place and the read with an app
+#                   group claimed: the store moves into the group's folder before the read's first use of it
 #                   sync-webkit-cookies-relaunch = two launches on one profile: sync-webkit-cookies-seed (a WebKit
 #                   page's cookie goes up, and another's sign-out there just before the quit), then
 #                   sync-webkit-cookies-relaunched (no WebKit page yet: the first cookie check opens WebKit's store and
@@ -217,6 +220,9 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
     webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0" "webkit-store-deleted:0") ;;   # WebKitStoreRelaunchE2ESuites
     webkit-cookie-relaunch) PHASES=("webkit-cookie-write:1" "webkit-cookie-read:0") ;;   # WebKitStoreRelaunchE2ESuites
+    webkit-cookie-relaunch-move)   # WebKitStoreRelaunchE2ESuites: the read after the store moved into the group's folder
+      PHASES=("webkit-cookie-write:1" "webkit-cookie-read:0")
+      PHASE_EXTRA=(webkit-cookie-write "--webkit-store-team=none" webkit-cookie-read "--webkit-store-team=E2ETEST") ;;
     webkit-store-group)   # WebKitStoreRelaunchE2ESuites: WebKit's place with no group, then the app group's folder
       PHASES=("webkit-store-group-old:1" "webkit-store-group-move:0" "webkit-store-group-kept:0" "webkit-store-group-gone:0")
       PHASE_EXTRA=(webkit-store-group-old "--webkit-store-team=none" webkit-store-group-move "--webkit-store-team=E2ETEST"

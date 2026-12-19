@@ -2309,6 +2309,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
                          mainFrame: isMain)
         return .cancel
       }
+      // What has to be ready before the request goes (the site's cookies in this page's store): the answer waits for it.
+      if isMain, let work = delegate.browser(self, workBeforeRequestOf: navigation), !(await work()) { return .cancel }
       // Its origin's notification permission, in WebKit before the document exists.
       WebKitNotifications.shared.navigating(to: url, profile: profile)
       return .allow

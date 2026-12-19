@@ -172,6 +172,8 @@ extension AppDelegate {
     }
     // A cookie call live sync's canceled sync was waiting on ends while this account's profiles are still open.
     await services?.liveSync?.finished()
+    // So does the last check of the sites whose cookies follow them into WebKit.
+    await services?.runtime.webKitRouting.follow.finish()
     await engine.closeAccountProfiles()
     await services?.closeDatabase()
     services?.letGo()

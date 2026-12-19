@@ -1,15 +1,13 @@
 import Foundation
 
-/// The sign-in carry-over into a WebKit page: on a service's first WebKit
-/// entry in a non-private profile, its cookies (rule hosts and session hosts) are copied from Chromium, only those both
-/// of Chromium's reads agree on. CEF's cookie manager (`BrowserEngine.allCookies`) can't tell partitioned (CHIPS)
-/// cookies, so it's checked against DevTools' `Network.getAllCookies` on a live Chromium page of the same profile
-/// (the lab's `DRMLab.bindSource`): a partitioned or opaque cookie never goes, an identity only one read has stops the
-/// whole port (it can't be told which jar is whose), and so does a read that can't run. What goes is DevTools' record of
-/// it (its value and flags), the read that says it's unpartitioned: a cookie replaced between the two reads by a
-/// partitioned one of the same identity never goes as a plain one. A cookie is never widened
-/// (a host-only one stays host-only; no SameSite becomes Lax, Chromium's default, never WebKit's "none"), and a cookie
-/// WebKit already has is kept. Local storage and IndexedDB don't move (Max kept its sign-in there).
+/// Chromium's cookies of a site as they go into WebKit's store (`WebKitCookieFollow`): only those both of Chromium's
+/// reads agree on. CEF's cookie manager (`BrowserEngine.allCookies`) can't tell partitioned (CHIPS) cookies, so it's
+/// checked against DevTools' `Network.getAllCookies` on a Chromium page of the same profile (the lab's
+/// `DRMLab.bindSource`): a partitioned or opaque cookie never goes, an identity only one read has stops the whole copy
+/// (it can't be told which jar is whose), and so does a read that can't run. What goes is DevTools' record of it (its
+/// value and flags), the read that says it's unpartitioned: a cookie replaced between the two reads by a partitioned
+/// one of the same identity never goes as a plain one. A cookie is never widened (a host-only one stays host-only).
+/// Local storage and IndexedDB don't move.
 public enum WebKitCookiePort {
   /// A cookie's identity in one jar: host-only or domain, domain, path, name.
   public struct Identity: Hashable, Sendable {
@@ -64,7 +62,6 @@ public enum WebKitCookiePort {
     case noDevToolsRead = "no-devtools-read"
     /// An identity is in one read and not the other.
     case identityMismatch = "identity-mismatch"
-    case nothingToCopy = "nothing-to-copy"
   }
 
   public struct Plan: Sendable, Equatable {
@@ -73,7 +70,6 @@ public enum WebKitCookiePort {
     public var partitioned = 0
     public var opaque = 0
     public var ambiguous = 0
-    public var alreadyInWebKit = 0
     public var expired = 0
   }
 
@@ -100,22 +96,17 @@ public enum WebKitCookiePort {
     }
   }
 
-  /// Of `cookies` (a plan's, made against WebKit's store as `read` found it), those whose identity WebKit's store
-  /// still holds as it did then (`now`, read again just before the write): one a WebKit page set or changed meanwhile
-  /// (a new sign-in) is never overwritten by Chromium's.
-  public static func unchangedSinceRead(_ cookies: [CookieRecord], read: [CookieRecord], now: [CookieRecord]) -> [CookieRecord] {
-    func values(_ records: [CookieRecord]) -> [Identity: String] {
-      Dictionary(records.map { (Identity(domain: $0.domain, path: $0.path, name: $0.name), $0.value) }, uniquingKeysWith: { a, _ in a })
+  /// Chromium's cookies of `site` (a registrable domain) that both of Chromium's reads agree on, as they are: what the
+  /// jars check copies into WebKit (`WebKitCookieFollow`). Skipped (no cookies) when the reads disagree or DevTools' can't
+  /// run; an empty set with no skip is a site Chromium has no cookies of.
+  public static func verified(chromium: [CookieRecord], tab: [TabCookie]?, site: String, now: Date = Date()) -> Plan {
+    // A site's cookie has a domain ending in it: the site lookup (DevTools' read holds every cookie of the profile) only
+    // for those.
+    func forHosts(_ id: Identity) -> Bool {
+      id.domain.lowercased().hasSuffix(site) && WebsiteDataCatalog.site(ofCookieDomain: id.domain) == site
     }
-    let before = values(read), after = values(now)
-    return cookies.filter { let id = Identity(domain: $0.domain, path: $0.path, name: $0.name); return before[id] == after[id] }
-  }
-
-  /// What to copy for `hosts`. `tab`: DevTools' read (nil: it couldn't run). `webKit`: what the WebKit store has.
-  public static func plan(chromium: [CookieRecord], tab: [TabCookie]?, hosts: [String], webKit: [CookieRecord], now: Date = Date()) -> Plan {
     var plan = Plan()
     guard let tab else { plan.skipped = .noDevToolsRead; return plan }
-    func forHosts(_ id: Identity) -> Bool { hosts.contains { id.isSent(to: $0) } }
     var tabPlain: [Identity: [TabCookie]] = [:], tabPartitioned: Set<Identity> = [], tabOpaque: Set<Identity> = []
     for cookie in tab where forHosts(cookie.identity) {
       if cookie.opaque { tabOpaque.insert(cookie.identity) }
@@ -127,7 +118,6 @@ public enum WebKitCookiePort {
       let id = Identity(domain: cookie.domain, path: cookie.path, name: cookie.name)
       if forHosts(id) { cef[id, default: []].append(cookie) }
     }
-    let have = Set(webKit.map { Identity(domain: $0.domain, path: $0.path, name: $0.name) })
     var mismatch = false
     var eligible: [CookieRecord] = []
     for id in Set(cef.keys).union(tabPlain.keys).union(tabPartitioned).union(tabOpaque).sorted(by: { "\($0)" < "\($1)" }) {
@@ -146,12 +136,9 @@ public enum WebKitCookiePort {
         cookie.expiresDate = verified.expiresDate
       }
       if cookie.isExpired(at: now) { plan.expired += 1; continue }
-      if have.contains(id) { plan.alreadyInWebKit += 1; continue }
-      if cookie.sameSite == .unspecified { cookie.sameSite = .lax }
       eligible.append(cookie)
     }
     if mismatch { plan.skipped = .identityMismatch; return plan }
-    if eligible.isEmpty { plan.skipped = .nothingToCopy; return plan }
     plan.cookies = eligible
     return plan
   }

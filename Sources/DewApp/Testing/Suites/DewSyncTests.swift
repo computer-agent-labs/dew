@@ -1042,7 +1042,7 @@ final class DewSyncSuites: E2ESuiteProvider {
     E2ESuite("sync-webkit-cookies", explicitOnly: true) { s in
       s.summary = "WebKit pages' cookies in live sync (mock server): a WebKit page's sign-in goes up from WebKit's store; another Mac's set reaches the site's WebKit pages, and its cookies the set doesn't have go"
       let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
-      s.test("a WebKit page's cookie goes up to the account from WebKit's store, and nothing is copied into Chromium's", timeout: 180,
+      s.test("a WebKit page's cookie goes up to the account from WebKit's store, and reaches Chromium's as the site's two stores are made level before the check", timeout: 180,
              requires: web) { ctx in
         let t = try await WebKitCookieSync(ctx, email: "sync-webkit-up@example.com")
         let value = "v\(Int.random(in: 100_000...999_999))"
@@ -1053,8 +1053,9 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await t.round()
         let sent = try await t.sentValue("t5_webkit_up")
         ctx.expectEqual(sent, value, "the WebKit page's cookie is in the account's set of the site")
+        // The site's stores are made level before sync reads them (`WebKitCookieFollow`), so Chromium's has it too.
         let chromium = await t.app.engine.allCookies(profile: .shared)
-        ctx.expect(!chromium.contains { $0.name == "t5_webkit_up" }, "Chromium's store didn't get it")
+        ctx.expectEqual(chromium.first { $0.name == "t5_webkit_up" }?.value, value, "Chromium's store has it too")
       }
       s.test("another Mac's set reaches a WebKit page of the site, and the site's cookies the set doesn't have go from WebKit's store",
              timeout: 180, requires: web) { ctx in
@@ -1079,6 +1080,48 @@ final class DewSyncSuites: E2ESuiteProvider {
         let cookie = try await WebKitRoutingE2ESuites.js(page, "document.cookie") as? String ?? ""
         ctx.expect(cookie.contains("t5_webkit_new=\(value)"), "the other Mac's cookie is in the WebKit page", cookie)
         ctx.expect(!cookie.contains("t5_webkit_old"), "this Mac's cookie the set doesn't have went", cookie)
+      }
+      // A sign-in a WebKit page made (an HttpOnly cookie from the server) goes up, and reaches Chromium's store as the
+      // stores are made level; another Mac's sign-out (an empty set of the site) then leaves both stores signed out, and
+      // the site's next Chromium and WebKit pages load signed out (`/cookie/get` answers with what each request carried).
+      s.test("another Mac's sign-out reaches both stores: the site's next Chromium and WebKit pages load signed out",
+             timeout: 180, requires: web) { ctx in
+        let t = try await WebKitCookieSync(ctx, email: "sync-webkit-out@example.com")
+        let name = "t5_webkit_out"
+        let value = "v\(Int.random(in: 100_000...999_999))"
+        _ = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/cookie/set",
+                                                  query: ["name": name, "value": value, "maxAge": "604800", "httpOnly": "1"])
+        await t.live.checkCookies()
+        try await t.round()
+        ctx.expectEqual(try await t.sentValue(name), value, "the WebKit page's sign-in went up")
+        @MainActor func stores() async -> [PageEngine: Bool] {
+          var has: [PageEngine: Bool] = [:]
+          for engine in PageEngine.allCases {
+            has[engine] = (await t.app.engine.allCookies(profile: .shared, in: engine) ?? []).contains { $0.name == name }
+          }
+          return has
+        }
+        ctx.expectEqual(await stores(), [.chromium: true, .webkit: true], "both stores have the sign-in")
+        let answer = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": t.email, "deviceId": "e2e-other-mac", "changes": [[
+          "collection": LiveSyncRecords.cookies, "id": t.key.id,
+          "set": [LiveCookies.field: [[] as [Any], Date().timeIntervalSince1970 * 1000]],
+        ] as [String: Any]]])
+        ctx.expect((answer["rejected"].array ?? []).isEmpty, "the other Mac's sign-out was taken", "\(answer["rejected"])")
+        try await t.round()
+        ctx.expectEqual(await stores(), [.chromium: false, .webkit: false], "the other Mac's sign-out reached both stores")
+        @MainActor func carried(in engine: PageEngine) async throws -> Bool {
+          let row = PagePreference(host: t.host)
+          row.engine = engine
+          t.app.library.addPagePreference(row)
+          defer { t.app.library.removePagePreference(row) }
+          let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/cookie/get", query: ["e": engine.rawValue])
+          ctx.expectEqual(page.pageEngine, engine, "a \(engine) page of the site")
+          let body = try await WebKitRoutingE2ESuites.js(page, "document.body.innerText") as? String ?? ""
+          return body.contains(name)
+        }
+        ctx.expect(try await !carried(in: .chromium), "the site's Chromium page loads signed out")
+        ctx.expect(try await !carried(in: .webkit), "the site's WebKit page loads signed out")
+        ctx.expectEqual(await stores(), [.chromium: false, .webkit: false], "still signed out in both stores")
       }
     },
     // Two launches on one profile: `scripts/run-e2e.sh sync-webkit-cookies-relaunch`. A WebKit store made in a new process

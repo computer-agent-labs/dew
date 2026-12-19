@@ -2314,7 +2314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                                        queue: .main) { _ in write() }
       }
     }
+    let cookieFollow = appState?.runtime.webKitRouting.follow
     Task { @MainActor [weak self] in
+      // The sites whose cookies follow them into WebKit: a last check, and WebKit's stores written to disk (bounded).
+      await cookieFollow?.finish()
       QuitMarks.mark("engine.awaitStart")
       await engine.shutdown()
       QuitMarks.mark("engine.awaitDone")

@@ -109,6 +109,14 @@ final class LiveSyncWebKitCookiesTests: XCTestCase {
     await a.live.checkCookies()
     try await a.round()
     XCTAssertEqual(sent("mail.example", "ts"), "webkit-3", "both changed: where mail opens here")
+
+    // Both changed where the two stores are made level from Chromium's (`WebKitCookieFollow.lead`): Chromium's goes up.
+    a.leads["mail.example"] = .chromium
+    a.cookieStore.set("ts", "chromium-4", domain: ".mail.example")
+    aWebKit.set("ts", "webkit-4", domain: ".mail.example")
+    await a.live.checkCookies()
+    try await a.round()
+    XCTAssertEqual(sent("mail.example", "ts"), "chromium-4", "both changed: the follow's lead over where it opens")
   }
 
   /// A check that stopped after keeping its marks and before noting the change (the app quit between the two): the
