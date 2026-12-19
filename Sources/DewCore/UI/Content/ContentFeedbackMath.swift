@@ -6,10 +6,11 @@ public enum FindInPageCopy {
   /// Counting stops at 1000; past it the label says "More than 1000 matches".
   public static let maxMatches = 1000
 
-  /// Match label next to the field: "N of M matches" / "No matches" / "More than 1000 matches";
-  /// `nil` before the first result (no label; ‹ › are there, off).
+  /// Match label next to the field: "N of M matches" / "No matches" / "More than 1000 matches", or "Found" when the
+  /// engine couldn't count (`FindResult.isCounted`); `nil` before the first result (no label; ‹ › are there, off).
   public static func matchLabel(for result: FindResult?) -> String? {
     guard let result else { return nil }
+    if !result.isCounted { return result.matchCount > 0 ? "Found" : "No matches" }
     if result.matchCount > maxMatches { return "More than \(maxMatches) matches" }
     if result.matchCount <= 0 { return "No matches" }
     let ordinal = min(max(result.activeMatchOrdinal, 1), result.matchCount)

@@ -7,5 +7,7 @@ enum WebKitPrivateCalls {
   static let viewSelectors = [
     // Print: a frame's own `window.print()` prints that frame (else the whole page).
     "_printOperationWithPrintInfo:forFrame:",
+    // Find: every match highlighted, counted and placed (`_WKFindDelegate`); public `find` says only whether one is there.
+    "_findString:options:maxCount:", "_setFindDelegate:", "_hideFindUI",
   ]
 }

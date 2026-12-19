@@ -156,6 +156,34 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         ctx.expect(shot.titles.contains("View page source"), "View page source in the page's menu", "\(shot.titles)")
       }
 
+      // The find bar on a WebKit page with 12 matches: its count, then two steps on (a picture of each; before this
+      // change it said "1 of 1" for any hit).
+      s.test("shots: find bar on a WebKit page with 12 matches", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/find/many.html", query: ["n": "12"])
+        // The matches below the bar, large enough to see their highlights in the picture.
+        _ = try await Self.pageWorld(b, "(() => { document.body.style.cssText = 'padding: 120px 40px; font: 28px/1.6 system-ui'; return true; })()")
+        let live = tab.liveState
+        ctx.onCleanup { live.isFinding = false; live.findQuery = "" }
+        live.findQuery = "match"
+        live.isFinding = true
+        try await ctx.waitUntil("the bar searched", timeout: 5) { live.findResult?.isFinal == true }
+        await ctx.sleep(0.5)
+        ctx.log("first: \(FindInPageCopy.matchLabel(for: live.findResult) ?? "-")")
+        ctx.capture(w, "webkit-find-first")
+        for _ in 0..<2 {
+          let before = live.findResult
+          b.find("match", forward: true, matchCase: false, findNext: true)
+          _ = await ctx.poll(timeout: 3) { live.findResult != before }
+        }
+        await ctx.sleep(0.5)
+        let label = FindInPageCopy.matchLabel(for: live.findResult) ?? "-"
+        ctx.log("after two steps: \(label)")
+        ctx.capture(w, "webkit-find-third")
+        // The highlights are drawn by WebKit on screen only: a run with screen captures only.
+        if let screen = w.screen { ctx.captureScreen(screen, "webkit-find-third-screen") }
+        ctx.expectEqual(label, "3 of 12 matches", "the count and the place")
+      }
     }]
   }
 

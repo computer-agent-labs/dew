@@ -153,6 +153,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     webView.page = self
     webView.navigationDelegate = self
     webView.uiDelegate = self
+    if webView.responds(to: Self.setFindDelegateSelector) { webView.perform(Self.setFindDelegateSelector, with: findAnswers) }
     // Its frames say they're there from the first document on (`WebKitDevTools.frames`); the page content reads them.
     devTools.prepare()
     pageContentReader = WebKitPageContent(webView: webView, devTools: devTools)
@@ -656,20 +657,70 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   // MARK: Find, zoom, media
 
+  /// The search under way (its text and case) until `stopFinding`, and its last answer.
+  private var finding: (text: String, matchCase: Bool)?
+  private var lastFind: FindResult?
+  /// WebKit's private find delegate's answers (`WebKitFindAnswers`), set on each web view (`attach`).
+  private lazy var findAnswers = WebKitFindAnswers(page: self)
+
+  /// Find, as Chromium's find bar: WebKit's private find (`_findString:options:maxCount:`) highlights every match,
+  /// shows the current one, and says how many there are (to 1001: "More than 1000") and where the current one is
+  /// (`WebKitFindAnswers`). A new search starts from the top of the page (the selection, the last search's match, is
+  /// let go first); the same search asked again changes nothing. Without the private find, public `find` says only
+  /// whether there's a match ("Found").
   func find(_ text: String, forward: Bool, matchCase: Bool, findNext: Bool) {
+    guard !closed else { return }
+    let newSearch = finding.map { $0.text != text || $0.matchCase != matchCase } ?? true
+    if !findNext, !newSearch, let lastFind {
+      delegate?.browser(self, findResult: lastFind)
+      return
+    }
+    finding = (text, matchCase)
+    if newSearch {
+      lastFind = nil
+      webView.evaluateJavaScript("getSelection().removeAllRanges()", in: nil, in: WebKitPageScripts.world) { _ in }
+    }
+    guard let findString = Self.privateFind(on: webView) else { return publicFind(text, forward: forward, matchCase: matchCase) }
+    var options = WebKitFindAnswers.Option.wrapAround.union([.showFindIndicator, .showHighlight, .determineMatchIndex])
+    if !matchCase { options.insert(.caseInsensitive) }
+    if !forward { options.insert(.backwards) }
+    findString(webView, Self.findStringSelector, text as NSString, options.rawValue, UInt(WebKitFindResults.maxCount))
+  }
+
+  /// WebKit's answer for the search (`WebKitFindAnswers`); one for an earlier text is dropped.
+  fileprivate func findAnswered(_ result: FindResult, for text: String) {
+    guard !closed, finding?.text == text else { return }
+    lastFind = result
+    delegate?.browser(self, findResult: result)
+  }
+
+  private func publicFind(_ text: String, forward: Bool, matchCase: Bool) {
     let configuration = WKFindConfiguration()
     configuration.backwards = !forward
     configuration.caseSensitive = matchCase
     configuration.wraps = true
     webView.find(text, configuration: configuration) { [weak self] result in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        let found = result.matchFound
-        self.delegate?.browser(self, findResult: FindResult(matchCount: found ? 1 : 0, activeMatchOrdinal: found ? 1 : 0, isFinal: true))
-      }
+      MainActor.assumeIsolated { self?.findAnswered(WebKitFindResults.uncounted(found: result.matchFound), for: text) }
     }
   }
+
+  private static let findStringSelector = NSSelectorFromString("_findString:options:maxCount:")
+  private static let hideFindSelector = NSSelectorFromString("_hideFindUI")
+  private static let setFindDelegateSelector = NSSelectorFromString("_setFindDelegate:")
+  private typealias FindString = @convention(c) (AnyObject, Selector, NSString, UInt, UInt) -> Void
+
+  /// WebKit's private find, when this WebKit has it and its delegate.
+  private static func privateFind(on view: WKWebView) -> FindString? {
+    guard view.responds(to: findStringSelector), view.responds(to: setFindDelegateSelector),
+          let imp = view.method(for: findStringSelector) else { return nil }
+    return unsafeBitCast(imp, to: FindString.self)
+  }
+
   func stopFinding(clearSelection: Bool) {
+    finding = nil
+    lastFind = nil
+    // The highlights and the current match's indicator go.
+    if webView.responds(to: Self.hideFindSelector) { webView.perform(Self.hideFindSelector) }
     if clearSelection { webView.evaluateJavaScript("getSelection().removeAllRanges()", in: nil, in: WebKitPageScripts.world) { _ in } }
   }
 
@@ -2196,6 +2247,35 @@ final class DewWebView: WKWebView {
     let id: String
     let context: ContextMenuContext
     init(id: String, context: ContextMenuContext) { self.id = id; self.context = context }
+  }
+}
+
+/// WebKit's private find delegate for a page (`_WKFindDelegate`, held weakly by the web view): its answers to
+/// `_findString:options:maxCount:` as the find bar's result (`WebKitFindResults`).
+@MainActor
+final class WebKitFindAnswers: NSObject {
+  /// WebKit's find options (`_WKFindOptions`).
+  struct Option: OptionSet {
+    let rawValue: UInt
+    static let caseInsensitive = Option(rawValue: 1 << 0)
+    static let backwards = Option(rawValue: 1 << 3)
+    static let wrapAround = Option(rawValue: 1 << 4)
+    static let showFindIndicator = Option(rawValue: 1 << 6)
+    static let showHighlight = Option(rawValue: 1 << 7)
+    static let determineMatchIndex = Option(rawValue: 1 << 9)
+  }
+
+  private weak var page: WebKitBrowserHandle?
+  init(page: WebKitBrowserHandle) { self.page = page }
+
+  @objc(_webView:didFindMatches:forString:withMatchIndex:)
+  func webView(_ webView: WKWebView, didFindMatches matches: UInt, forString string: String, withMatchIndex index: Int) {
+    page?.findAnswered(WebKitFindResults.found(matches: matches, index: index), for: string)
+  }
+
+  @objc(_webView:didFailToFindString:)
+  func webView(_ webView: WKWebView, didFailToFindString string: String) {
+    page?.findAnswered(WebKitFindResults.notFound, for: string)
   }
 }
 

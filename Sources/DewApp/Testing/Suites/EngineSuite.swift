@@ -1387,48 +1387,14 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Find, zoom, focus, keys
-      s.test("find: counts, ordinals, case sensitivity, >1000 matches", requires: web) { ctx in
-        let br = try await ctx.openBrowser(try ctx.fixture("/find/"))
-        @MainActor func find(_ text: String, forward: Bool = true, matchCase: Bool = false, next: Bool = false) async throws -> FindResult {
-          let n = br.probe.findResults.count
-          br.handle.find(text, forward: forward, matchCase: matchCase, findNext: next)
-          try await ctx.waitUntil("final find result for \(text)", timeout: 5) { br.probe.findResults.dropFirst(n).contains { $0.isFinal } }
-          return br.probe.findResults.dropFirst(n).last { $0.isFinal }!
+      // Both engines: a WebKit page counts with WebKit's private find (to 1001, "More than 1000").
+      s.test("find: counts, ordinals, case sensitivity, >1000 matches, on a Chromium and a WebKit page", requires: web) { ctx in
+        for engine in [PageEngine.chromium, .webkit] {
+          let br = engine == .webkit ? try await WebKitPromptsE2ESuites.webKitPage(ctx, "/find/")
+            : try await ctx.openBrowser(try ctx.fixture("/find/"))
+          try await Self.findChecks(ctx, br, engine)
+          br.handle.close(force: true)
         }
-        let r1 = try await find("needle")
-        ctx.log("find results so far: \(br.probe.findResults.map { "\($0.matchCount)/\($0.activeMatchOrdinal)\($0.isFinal ? "F" : "")" })")
-        ctx.expectEqual(r1.matchCount, 7, "needle ×7 (case-insensitive, hidden excluded)")
-        ctx.expectEqual(r1.activeMatchOrdinal, 1, "first match active")
-        let r2 = try await find("needle", next: true)
-        ctx.expectEqual(r2.activeMatchOrdinal, 2, "find next → ordinal 2")
-        let r3 = try await find("needle", forward: false, next: true)
-        ctx.expectEqual(r3.activeMatchOrdinal, 1, "find previous → ordinal 1")
-        ctx.expectEqual(try await find("needle", matchCase: true).matchCount, 5, "case-sensitive needle ×5")
-        ctx.expectEqual(try await find("zebra").matchCount, 1, "zebra ×1")
-        ctx.expectEqual(try await find("dew-absent").matchCount, 0, "no matches")
-        br.handle.stopFinding(clearSelection: true)
-
-        // The count is the page's: the match it names is the one the page shows. A search activated nothing (CEF's
-        // `findNext: false` is Chrome's `find_match`), so the count said 1 with no match current, every step showed the
-        // match before the one counted, and the first step went to whichever frame the page had focused.
-        br.handle.load(try ctx.fixture("/find/far.html"))
-        try await ctx.waitForLoad(br, url: try ctx.fixture("/find/far.html"))
-        for (step, (forward, next, ordinal)) in [(true, false, 1), (true, true, 2), (true, true, 3), (true, true, 1), (false, true, 3)].enumerated() {
-          let r = try await find("beacon", forward: forward, next: next)
-          ctx.expectEqual(r.matchCount, 3, "beacon ×3")
-          ctx.expectEqual(r.activeMatchOrdinal, ordinal, "step \(step): the count")
-          let shown = await ctx.poll(timeout: 3, interval: 0.1) {
-            (try? await ctx.js(br.handle, "(r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('m\(ordinal)').getBoundingClientRect())").bool) == true
-          }
-          let scrollY = (try? await ctx.js(br.handle, "scrollY").double) ?? -1
-          ctx.expect(shown, "step \(step): the page shows match \(ordinal), the one counted", "scrollY \(scrollY)")
-        }
-        br.handle.stopFinding(clearSelection: true)
-
-        br.handle.load(try ctx.fixture("/find/many.html"))
-        try await ctx.waitForLoad(br, url: try ctx.fixture("/find/many.html"))
-        ctx.expectEqual(try await find("match").matchCount, 1500, "1500 matches")
-        br.handle.stopFinding(clearSelection: true)
       }
 
       s.test("zoom: setZoomLevel changes CSS viewport; per-host scope recorded", requires: web) { ctx in
@@ -2636,6 +2602,52 @@ final class EngineSuites: E2ESuiteProvider {
       EngineSuites.addDiscardTests(s, web: web.union([.foreground]))   // kept: never run in a background sweep (needs Chromium patch 0009)
 
     }]
+  }
+
+  /// The find checks of the `find:` test, on `br` (a Chromium or a WebKit page).
+  @MainActor static func findChecks(_ ctx: E2EContext, _ br: E2EBrowser, _ engine: PageEngine) async throws {
+    @MainActor func find(_ text: String, forward: Bool = true, matchCase: Bool = false, next: Bool = false) async throws -> FindResult {
+      let n = br.probe.findResults.count
+      br.handle.find(text, forward: forward, matchCase: matchCase, findNext: next)
+      try await ctx.waitUntil("final find result for \(text)", timeout: 5) { br.probe.findResults.dropFirst(n).contains { $0.isFinal } }
+      return br.probe.findResults.dropFirst(n).last { $0.isFinal }!
+    }
+    let r1 = try await find("needle")
+    ctx.log("\(engine): find results so far: \(br.probe.findResults.map { "\($0.matchCount)/\($0.activeMatchOrdinal)\($0.isFinal ? "F" : "")" })")
+    ctx.expectEqual(r1.matchCount, 7, "needle ×7 (case-insensitive, hidden excluded)")
+    ctx.expectEqual(r1.activeMatchOrdinal, 1, "first match active")
+    let r2 = try await find("needle", next: true)
+    ctx.expectEqual(r2.activeMatchOrdinal, 2, "find next → ordinal 2")
+    let r3 = try await find("needle", forward: false, next: true)
+    ctx.expectEqual(r3.activeMatchOrdinal, 1, "find previous → ordinal 1")
+    ctx.expectEqual(try await find("needle", matchCase: true).matchCount, 5, "case-sensitive needle ×5")
+    ctx.expectEqual(try await find("zebra").matchCount, 1, "zebra ×1")
+    ctx.expectEqual(try await find("dew-absent").matchCount, 0, "no matches")
+    br.handle.stopFinding(clearSelection: true)
+
+    // The count is the page's: the match it names is the one the page shows. A search activated nothing (CEF's
+    // `findNext: false` is Chrome's `find_match`), so the count said 1 with no match current, every step showed the
+    // match before the one counted, and the first step went to whichever frame the page had focused.
+    br.handle.load(try ctx.fixture("/find/far.html"))
+    try await ctx.waitForLoad(br, url: try ctx.fixture("/find/far.html"))
+    for (step, (forward, next, ordinal)) in [(true, false, 1), (true, true, 2), (true, true, 3), (true, true, 1), (false, true, 3)].enumerated() {
+      let r = try await find("beacon", forward: forward, next: next)
+      ctx.expectEqual(r.matchCount, 3, "beacon ×3")
+      ctx.expectEqual(r.activeMatchOrdinal, ordinal, "step \(step): the count")
+      let shown = await ctx.poll(timeout: 3, interval: 0.1) {
+        (try? await ctx.js(br.handle, "(r => r.top >= 0 && r.bottom <= innerHeight)(document.getElementById('m\(ordinal)').getBoundingClientRect())").bool) == true
+      }
+      let scrollY = (try? await ctx.js(br.handle, "scrollY").double) ?? -1
+      ctx.expect(shown, "step \(step): the page shows match \(ordinal), the one counted", "scrollY \(scrollY)")
+    }
+    br.handle.stopFinding(clearSelection: true)
+
+    br.handle.load(try ctx.fixture("/find/many.html"))
+    try await ctx.waitForLoad(br, url: try ctx.fixture("/find/many.html"))
+    let many = try await find("match")
+    if engine == .chromium { ctx.expectEqual(many.matchCount, 1500, "1500 matches") }
+    ctx.expectEqual(FindInPageCopy.matchLabel(for: many), "More than 1000 matches", "\(engine): more than 1000")
+    br.handle.stopFinding(clearSelection: true)
   }
 
   /// The page's own process: a Chromium page's main renderer; a WebKit page's web content process (WebKit's private

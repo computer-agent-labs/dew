@@ -424,8 +424,12 @@ public struct FindResult: Sendable, Equatable {
   public var matchCount: Int
   public var activeMatchOrdinal: Int
   public var isFinal: Bool
-  public init(matchCount: Int, activeMatchOrdinal: Int, isFinal: Bool) {
+  /// The engine counted the matches. False: it only knows whether there is one (`matchCount` 1 or 0), so no count is
+  /// shown ("Found"), never a made-up "1 of 1".
+  public var isCounted: Bool
+  public init(matchCount: Int, activeMatchOrdinal: Int, isFinal: Bool, isCounted: Bool = true) {
     self.matchCount = matchCount; self.activeMatchOrdinal = activeMatchOrdinal; self.isFinal = isFinal
+    self.isCounted = isCounted
   }
 }
 

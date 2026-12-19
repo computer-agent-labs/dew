@@ -12,12 +12,16 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(FindInPageCopy.matchLabel(for: FindResult(matchCount: 1001, activeMatchOrdinal: 1, isFinal: true)), "More than 1000 matches")
     // Intermediate Chromium results can carry ordinal −1 / 0.
     XCTAssertEqual(FindInPageCopy.matchLabel(for: FindResult(matchCount: 4, activeMatchOrdinal: -1, isFinal: false)), "1 of 4 matches")
+    // An engine that can't count says whether there's a match, never a made-up "1 of 1".
+    XCTAssertEqual(FindInPageCopy.matchLabel(for: FindResult(matchCount: 1, activeMatchOrdinal: 1, isFinal: true, isCounted: false)), "Found")
+    XCTAssertEqual(FindInPageCopy.matchLabel(for: FindResult(matchCount: 0, activeMatchOrdinal: 0, isFinal: true, isCounted: false)), "No matches")
   }
 
   func testFindStepping() {
     XCTAssertFalse(FindInPageCopy.canStep(nil))
     XCTAssertFalse(FindInPageCopy.canStep(FindResult(matchCount: 0, activeMatchOrdinal: 0, isFinal: true)))
     XCTAssertTrue(FindInPageCopy.canStep(FindResult(matchCount: 2, activeMatchOrdinal: 1, isFinal: true)))
+    XCTAssertTrue(FindInPageCopy.canStep(FindResult(matchCount: 1, activeMatchOrdinal: 1, isFinal: true, isCounted: false)))
   }
 
   // MARK: Toast stack
