@@ -876,7 +876,10 @@ enum PixelSidebarRow {
       try await ctx.waitUntil("\(look): its fan ends", timeout: 3) { WorkspaceOverviewState.shown?.fanning == false }
       await ctx.sleep(0.8)
       shoot(rig, "overview", "rest", look, rect: whole)
-      if let card = UIAnchors.ids(prefix: "workspaceOverview.card.", in: rig.w).sorted().first.flatMap({ frame(rig, $0) }) {
+      // The leftmost card on screen, the lowest of a column (y grows upward here): the same card every run. A card's id
+      // ends in its workspace's id, new each run, so the first id sorted was a different card from one run to the next.
+      let cards = UIAnchors.ids(prefix: "workspaceOverview.card.", in: rig.w).compactMap { frame(rig, $0) }
+      if let card = cards.min(by: { ($0.minX, $0.minY) < ($1.minX, $1.minY) }) {
         await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: rig.w)
         await ctx.sleep(0.6)
         shoot(rig, "overview", "row-hover", look, rect: whole)
