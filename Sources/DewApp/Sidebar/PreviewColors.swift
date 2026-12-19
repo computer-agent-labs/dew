@@ -74,11 +74,35 @@ final class PreviewColors {
   static var appliesForTesting = 0
   static var writesForTesting = 0
 
+  private struct SlotKey: Equatable {
+    var setting: ColorSchemeSetting
+    var customTheme: CustomTheme
+    var systemIsDark: Bool
+    var includeFaviconColor: Bool
+    var glassFrame: Bool
+    var incognito: Bool
+    var frostVeilDark: Bool
+    var pages: Inputs.Pages
+
+    init(_ inputs: Inputs, _ pages: Inputs.Pages) {
+      setting = inputs.setting
+      customTheme = inputs.customTheme
+      systemIsDark = inputs.systemIsDark
+      includeFaviconColor = inputs.includeFaviconColor
+      glassFrame = inputs.glassFrame
+      incognito = inputs.incognito
+      frostVeilDark = inputs.frostVeilDark
+      self.pages = pages
+    }
+  }
+
   @ObservationIgnored private var palette: Palette?
   @ObservationIgnored private var backdrops = (plain: 0, frosted: 0)
+  @ObservationIgnored private var paletteKey: SlotKey?
   /// During a chain's hold, the frame's from the workspace's own pages (`Inputs.own`).
   @ObservationIgnored private var ownPalette: Palette?
   @ObservationIgnored private var ownBackdrops = (plain: 0, frosted: 0)
+  @ObservationIgnored private var ownKey: SlotKey?
   @ObservationIgnored private var applied: Inputs?
 
   /// `workspace`'s inputs as the window will read them once it's current (`AppState.updatePalette`,
@@ -165,9 +189,18 @@ final class PreviewColors {
     Self.appliesForTesting += 1
     let started = CACurrentMediaTime()
     defer { SwitchCost.add("preview.colors", ms: (CACurrentMediaTime() - started) * 1000) }
+    let pagesKey = SlotKey(inputs, inputs.pages)
+    if paletteKey != pagesKey, ownKey == pagesKey, ownPalette != nil {
+      swap(&self.palette, &self.ownPalette)
+      swap(&self.backdrops, &self.ownBackdrops)
+      swap(&self.paletteKey, &self.ownKey)
+    }
     let palette = self.palette ?? Self.palette(inputs, app: app)
     self.palette = palette
-    Self.configure(palette, inputs, inputs.pages, backdrops: &backdrops, app: app)
+    if paletteKey != pagesKey || inputs.pages.plainBackdrops + inputs.pages.frostedBackdrops > 0 {
+      Self.configure(palette, inputs, inputs.pages, backdrops: &backdrops, app: app)
+      paletteKey = pagesKey
+    }
     let selection = palette.neutralSelection
     let colors = RowInputs.PaletteColors(accent: palette.accent, accentAlt: palette.accentAlt, accentIcon: palette.accentIcon,
                                          accentAltIcon: palette.accentAltIcon, neutralPage: selection?.page)
@@ -189,10 +222,15 @@ final class PreviewColors {
       Self.writesForTesting += 1
     }
     var framed = palette
-    if let own = inputs.own {
-      framed = ownPalette ?? Self.palette(inputs, app: app)
-      ownPalette = framed
-      Self.configure(framed, inputs, own, backdrops: &ownBackdrops, app: app)
+    if let own = inputs.own, own != inputs.pages {
+      let wantedOwnKey = SlotKey(inputs, own)
+      let ownPal = ownPalette ?? Self.palette(inputs, app: app)
+      ownPalette = ownPal
+      if ownKey != wantedOwnKey || own.plainBackdrops + own.frostedBackdrops > 0 {
+        Self.configure(ownPal, inputs, own, backdrops: &ownBackdrops, app: app)
+        ownKey = wantedOwnKey
+      }
+      framed = ownPal
     }
     frame = framed.background
     frameDark = framed.resolvedColorScheme == .dark

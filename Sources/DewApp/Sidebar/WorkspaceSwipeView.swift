@@ -901,8 +901,10 @@ final class WorkspaceColumnPreview: NSView {
   /// `WorkspaceSwipeView.cardRoom`.
   var cardRoom: CGFloat { didSet { if cardRoom != oldValue { refreshSoon() } } }
   private let title = TitlePreview()
-  private let actions = ActionsPreview()
+  private var actions: ActionsPreview?
   private var rows: [NSView] = []
+  /// The text scale it was last laid out at: resumed from the reuse pool at another, it rebuilds.
+  private var laidOutTextScale: CGFloat?
   private var observation: StateObservation?
   /// Its workspace's colors as they will be once current, for its rows and titles (`PreviewColors`), read in an
   /// observation of their own: a page's colors arriving as it loads don't build its rows again.
@@ -977,7 +979,6 @@ final class WorkspaceColumnPreview: NSView {
     identifier = NSUserInterfaceItemIdentifier(E2EViewFrames.previewIdentifier)
     setAccessibilityElement(false)
     addSubview(title)
-    addSubview(actions)
     // Its colors first, so its rows are built with them.
     colorsObservation = StateObservation(value: { [weak self] in
       guard let self, let ws = self.workspace else { return PreviewColors.Inputs() }
@@ -1161,7 +1162,18 @@ final class WorkspaceColumnPreview: NSView {
       favorites = nil
     }
     title.show(shown.title)
-    actions.show(shown.actions)
+    if shown.pinnedSection {
+      actions?.removeFromSuperview()
+      actions = nil
+    } else {
+      let view = actions ?? {
+        let view = ActionsPreview()
+        addSubview(view)
+        actions = view
+        return view
+      }()
+      view.show(shown.actions)
+    }
     // The views by their rows' ids: a row still there shows its new content in its view (`RowContent.view(reusing:)`,
     // which makes another when the kind of view changed: a page joining or leaving a folder's card), so only rows that
     // came or went get new views. Everything set on a row below is set again on a kept one.
@@ -1169,13 +1181,18 @@ final class WorkspaceColumnPreview: NSView {
     let before = rows
     rows = []
     let built = rowsInView()
-    actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area
       // as the list's; a folder's drop area clear (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
       if case .actions = row.kind {
-        view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
+        let atTop = index == 0
+        if let existing = kept.removeValue(forKey: row.id) as? ActionsPreviewRow, existing.atTop == atTop {
+          existing.show(shown.actions)
+          view = existing
+        } else {
+          view = ActionsPreviewRow(info: shown.actions, atTop: atTop)
+        }
       } else if case .pinDropArea(taken: false) = row.kind {
         // "Drop here to lock" as the list draws it (`PreviewRow`). The rows read here have no drag and no hover reveal, so
         // it isn't among them at rest (it shows only on hover or during a drag).
@@ -1272,6 +1289,7 @@ final class WorkspaceColumnPreview: NSView {
     defer { LaunchTally.end("swipePreview.layout", launchTally) }
     super.layout()
     guard workspace != nil else { return }
+    laidOutTextScale = DewType.scale
     let width = bounds.width
     // The favorites, `favoritesToTitle` above the title (the row on: no tile to center on).
     var y = columnStart
@@ -1288,7 +1306,7 @@ final class WorkspaceColumnPreview: NSView {
       y += Pixel.round(shown.titleToList, scale: window?.backingScaleFactor ?? 2)
     } else {
       y += Pixel.round(Sidebar.titleToActions, scale: window?.backingScaleFactor ?? 2)
-      actions.frame = CGRect(x: 0, y: y, width: width, height: TabListRowMetrics.actionsHeight)
+      actions?.frame = CGRect(x: 0, y: y, width: width, height: TabListRowMetrics.actionsHeight)
       y += TabListRowMetrics.actionsRowHeight(atTop: true)
     }
     // The rows at the column's width (the list's insets put them there).
@@ -1364,7 +1382,7 @@ final class WorkspaceColumnPreview: NSView {
     var drew = false
     for look in looks {
       drew = title.warm(look) || drew
-      drew = actions.warm(look) || drew
+      if let actions { drew = actions.warm(look) || drew }
       for case let row as ActionsPreviewRow in rows { drew = row.warm(look) || drew }
     }
     if drew { SwitchCost.add("preview.warm", ms: (CACurrentMediaTime() - started) * 1000) }
@@ -1652,7 +1670,7 @@ final class WorkspaceColumnPreview: NSView {
   /// above it when it isn't the first row.
   final class ActionsPreviewRow: NSView {
     private let line = ActionsPreview()
-    private let atTop: Bool
+    let atTop: Bool
 
     init(info: ActionsPreview.Info, atTop: Bool) {
       self.atTop = atTop
@@ -1660,6 +1678,8 @@ final class WorkspaceColumnPreview: NSView {
       line.show(info)
       addSubview(line)
     }
+
+    func show(_ info: ActionsPreview.Info) { line.show(info) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
