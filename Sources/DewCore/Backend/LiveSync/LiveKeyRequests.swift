@@ -120,7 +120,7 @@ public final class LiveKeyRequests {
   public nonisolated static let ownAsksAnHour = 1
   /// Forgets this device's counts of answers and requests (tests only: each E2E starts from none).
   public nonisolated static func forgetCounts(in defaults: UserDefaults) {
-    for key in [answersKey, asksKey, ownAsksKey, answeredRequestsKey, openRequestsKey] { defaults.removeObject(forKey: key) }
+    for key in [answersKey, asksKey, ownAsksKey, limitedKey, answeredRequestsKey, openRequestsKey] { defaults.removeObject(forKey: key) }
   }
   nonisolated static let answersKey = "sync.keyRequests.answered"
   /// The requests this Mac answered (Show numbers) and when, by asking device: kept across launches, so a request this
@@ -131,6 +131,9 @@ public final class LiveKeyRequests {
   /// (`restoreOpenRequests`).
   nonisolated static let openRequestsKey = "sync.keyRequests.open"
   nonisolated static let asksKey = "sync.keyRequests.asked"
+  /// When the server refused a request of this device's as over the account's hour (`limited`): the account's count,
+  /// which other devices and earlier installs use up too, so this device's own count can't say when it's over.
+  nonisolated static let limitedKey = "sync.keyRequests.limitedByServer"
   nonisolated static let ownAsksKey = "sync.keyRequests.askedByItself"
 
   public private(set) var ask: Ask = .none
@@ -204,7 +207,7 @@ public final class LiveKeyRequests {
       }
       return false
     }
-    guard recent(Self.asksKey).count < Self.asksAnHour else {
+    guard !overTheHour else {
       asker = nil
       ask = .limited
       dropUnfinishable()
@@ -224,6 +227,9 @@ public final class LiveKeyRequests {
                              create: true))
     return true
   }
+
+  /// Past the hour's 5 by this device's count, or the server refused one as over the account's in the last hour.
+  private var overTheHour: Bool { recent(Self.asksKey).count >= Self.asksAnHour || !recent(Self.limitedKey).isEmpty }
 
   /// A request of this Mac's may still be open that it can never finish: one made before a relaunch or a reset, or
   /// before Ask ran into the hour's limit (its one-off keys are in memory only). It goes, so the other Macs' cards go too
@@ -261,7 +267,10 @@ public final class LiveKeyRequests {
 
   private func keepOpenRequests() {
     guard let defaults else { return }
-    let open = rows.values.filter { $0.id != device && !$0.deleted && !isExpired($0) }.sorted { $0.id < $1.id }
+    // Not one this Mac allowed or turned down: Don't allow before Show numbers sends nothing, so its row stays.
+    let open = rows.values.filter { row in
+      row.id != device && !row.deleted && !isExpired(row) && !(row.fields["commit"]?.string.map(settled.contains) ?? false)
+    }.sorted { $0.id < $1.id }
     if open.isEmpty {
       if defaults.object(forKey: Self.openRequestsKey) != nil { defaults.removeObject(forKey: Self.openRequestsKey) }
       return
@@ -337,6 +346,7 @@ public final class LiveKeyRequests {
           row.fields["by"]?.string == device, let pub = row.fields["pub"]?.string, let nonce = row.fields["nonce"]?.string,
           let sealed = mine.answerer.seal(key, commit: commit, pub: pub, nonce: nonce, account: account, device: id) else { return false }
     settled.insert(commit)
+    keepOpenRequests()
     outbox.append(LiveChange(collection: SyncJoin.collection, id: id, set: ["sealed": [.string(sealed), .number(nowMS)]]))
     approvals.removeAll { $0.id == id }
     return true
@@ -349,6 +359,7 @@ public final class LiveKeyRequests {
       return
     }
     settled.insert(commit)
+    keepOpenRequests()
     guard row.fields["by"]?.string == device else {
       approvals.removeAll { $0.id == id }
       return
@@ -469,7 +480,7 @@ public final class LiveKeyRequests {
     lastAccount = account
     lastKey = key
     // Past the hour's 5: once the hour has gone by, Ask is offered again.
-    if ask == .limited, recent(Self.asksKey).count < Self.asksAnHour { ask = .notAsked }
+    if ask == .limited, !overTheHour { ask = .notAsked }
     showOthers(account: account, key: key)
   }
 
@@ -485,7 +496,7 @@ public final class LiveKeyRequests {
     for r in rejected where r.collection == SyncJoin.collection {
       if r.id == device {
         switch r.reason {
-        case "limited": asker = nil; ask = .limited
+        case "limited": asker = nil; ask = .limited; note(Self.limitedKey)
         case "stale" where asker != nil: asker = nil; ask = .unanswered
         default: break
         }

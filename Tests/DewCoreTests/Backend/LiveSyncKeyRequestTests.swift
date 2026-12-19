@@ -252,12 +252,19 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     XCTAssertEqual(a.live.keyRequests.approvals.map(\.id), ["mac-x"], "the delete ended mac-y's card")
 
     server.plantJoin("mac-z")
+    server.plantJoin("mac-w")
     try await rounds(a, n: 1)
     XCTAssertTrue(a.live.keyRequests.approvals.contains { $0.id == "mac-z" })
+    // Don't allow before Show numbers sends nothing: the row stays on the server, but the card is done here.
+    await a.live.refuseKeyRequest("mac-z")
+    try await a.relaunch()
+    try await rounds(a, n: 1)
+    XCTAssertFalse(a.live.keyRequests.approvals.contains { $0.id == "mac-z" }, "turned down: it doesn't come back")
+    XCTAssertTrue(a.live.keyRequests.approvals.contains { $0.id == "mac-w" })
     a.clock += SyncJoin.lifetime + 120
     try await a.relaunch()
     try await rounds(a, n: 1)
-    XCTAssertFalse(a.live.keyRequests.approvals.contains { $0.id == "mac-z" }, "ran out while A was closed")
+    XCTAssertFalse(a.live.keyRequests.approvals.contains { $0.id == "mac-w" }, "ran out while A was closed")
   }
 
   /// Past the hour's 5 requests the page offers no Ask; once the hour has gone by it does again.
@@ -271,6 +278,19 @@ final class LiveSyncKeyRequestTests: XCTestCase {
     now += 3_601
     requests.tick(account: account, key: nil)
     XCTAssertEqual(requests.ask, .notAsked, "Ask is offered again")
+
+    // The server's own limit (the account's, which other devices use up too): this device's count says nothing about
+    // it, so its hour runs from the refusal.
+    requests.startAsking()
+    requests.sent([], rejected: [.init(collection: SyncJoin.collection, id: "mac-b", reason: "limited")])
+    XCTAssertEqual(requests.ask, .limited)
+    now += 60
+    requests.tick(account: account, key: nil)
+    XCTAssertEqual(requests.ask, .limited, "not offered again a minute on")
+    XCTAssertFalse(requests.startAsking())
+    now += 3_601
+    requests.tick(account: account, key: nil)
+    XCTAssertEqual(requests.ask, .notAsked, "an hour after the refusal")
   }
 
   /// The key came another way (iCloud Keychain, the code) before the request went up: it never goes.
