@@ -153,6 +153,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     webView.page = self
     webView.navigationDelegate = self
     webView.uiDelegate = self
+    webView.shieldPointer(ignoresMouseMoves)
     if webView.responds(to: Self.setFindDelegateSelector) { webView.perform(Self.setFindDelegateSelector, with: findAnswers) }
     // Its frames say they're there from the first document on (`WebKitDevTools.frames`); the page content reads them.
     devTools.prepare()
@@ -697,7 +698,22 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     guard !closed else { return false }
     return (try? await webView.evaluateJavaScript("document.hasFocus()", in: nil, contentWorld: WebKitPageScripts.world)) as? Bool == true
   }
-  func setIgnoresMouseMoves(_ ignore: Bool) {}
+  /// The floating sidebar, a card or a mini-window over the page: the page hears no pointer moves meanwhile, as a
+  /// Chromium page under Dew's shield. What the page lit under the pointer before stays lit until the pointer is back:
+  /// WebKit keeps an element's hover when the pointer leaves the page (as Safari does), where Chromium clears it.
+  func setIgnoresMouseMoves(_ ignore: Bool) {
+    guard !closed, ignore != ignoresMouseMoves else { return }
+    ignoresMouseMoves = ignore
+    let window = webView.window
+    let inWindow = window.map { $0.convertPoint(fromScreen: NSEvent.mouseLocation) } ?? .zero
+    let pointerOnPage = window != nil && webView.visibleRect.contains(webView.convert(inWindow, from: nil))
+    webView.shieldPointer(ignore)
+    // Covered under a still pointer: the page's pointer gives way to the arrow at once; what covers it sets its own.
+    if ignore, pointerOnPage, window?.isKeyWindow == true { NSCursor.arrow.set() }
+  }
+
+  /// The pointer shield is up (`setIgnoresMouseMoves`): a freed page's new web view gets it too.
+  private var ignoresMouseMoves = false
   /// Only while the web view is out of the page's container: entering, WebKit says so before it moves the view, and
   /// leaving, it puts the view back and waits for a paint before it says it's out. Its window then is the browser
   /// window (or the mini-window), never the video window.
@@ -2313,6 +2329,65 @@ final class DewWebView: WKWebView {
   var revealed = false
 
   override func hitTest(_ point: NSPoint) -> NSView? { revealed ? super.hitTest(point) : nil }
+
+  // MARK: Pointer shield
+
+  /// The page hears no pointer moves (`WebKitBrowserHandle.setIgnoresMouseMoves`). WebKit hears them two ways: its
+  /// tracking areas' owner (WebKit's own object, not this view), taken out of the view while shielded and put back after;
+  /// and, as first responder, the window's moves, dropped here. A WebKit with no tracking area on the view is told by its
+  /// private call (`_setIgnoresMouseMoveEvents:`) instead.
+  private(set) var pointerShielded = false
+  private var heldTrackingAreas: [NSTrackingArea] = []
+  private var privatelyIgnoring = false
+  private static let ignoreMovesSelector = NSSelectorFromString("_setIgnoresMouseMoveEvents:")
+
+  func shieldPointer(_ on: Bool) {
+    guard on != pointerShielded else { return }
+    pointerShielded = on
+    if on {
+      holdTrackingAreas()
+      if heldTrackingAreas.isEmpty { ignoreMovesPrivately(true) }
+    } else {
+      for area in heldTrackingAreas { addTrackingArea(area) }
+      heldTrackingAreas.removeAll()
+      ignoreMovesPrivately(false)
+    }
+  }
+
+  private func holdTrackingAreas() {
+    for area in trackingAreas where !heldTrackingAreas.contains(where: { $0 === area }) {
+      removeTrackingArea(area)
+      heldTrackingAreas.append(area)
+    }
+  }
+
+  private func ignoreMovesPrivately(_ on: Bool) {
+    guard on != privatelyIgnoring, responds(to: Self.ignoreMovesSelector), let call = method(for: Self.ignoreMovesSelector) else { return }
+    privatelyIgnoring = on
+    unsafeBitCast(call, to: (@convention(c) (AnyObject, Selector, ObjCBool) -> Void).self)(self, Self.ignoreMovesSelector, ObjCBool(on))
+  }
+
+  // WebKit adding its areas again while shielded: out again.
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if pointerShielded { holdTrackingAreas() }
+  }
+
+  // Pointer action: none — drops pointer moves while Dew's shield covers the page
+  override func mouseMoved(with event: NSEvent) {
+    if pointerShielded { return }
+    super.mouseMoved(with: event)
+  }
+
+  /// An agent's pointer move (`WebKitDevTools`): the page hears it under the shield too, as a Chromium page under Dew's
+  /// shield hears an agent's input. Only the person's pointer is shielded.
+  func agentMouseMoved(with event: NSEvent) {
+    let ignoring = privatelyIgnoring
+    if ignoring { ignoreMovesPrivately(false) }
+    super.mouseMoved(with: event)
+    if ignoring { ignoreMovesPrivately(true) }
+  }
+
   // A person's click or key press on the page (`WebKitBrowserHandle.mayStartDownload`); WebKit handles the event as before.
   // Pointer action: none — counts a person's click for the page's download limit
   override func mouseDown(with event: NSEvent) { page?.userInteracted(); super.mouseDown(with: event) }

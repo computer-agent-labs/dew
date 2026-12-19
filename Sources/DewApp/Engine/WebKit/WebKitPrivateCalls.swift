@@ -15,5 +15,7 @@ enum WebKitPrivateCalls {
     "_displayCaptureState", "_setDisplayCaptureState:completionHandler:", "_stopMediaCapture",
     // Task Manager: the page's processes, and End process (else SIGKILL on the page's process).
     "_webProcessIdentifier", "_gpuProcessIdentifier", "_networkProcessIdentifier", "_killWebContentProcessAndResetState",
+    // Hover under the floating sidebar: only when WebKit has no tracking area on the web view to take out.
+    "_setIgnoresMouseMoveEvents:",
   ]
 }

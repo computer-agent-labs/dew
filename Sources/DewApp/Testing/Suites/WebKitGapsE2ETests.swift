@@ -455,6 +455,57 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(crashes, 0, "not counted as a crash")
         ctx.expectEqual(runtime.browser(for: tab).map { $0 === b }, true, "the same page, its history kept")
       }
+
+      // The floating sidebar out over a WebKit page: the page under its panel hears no pointer (a box under the panel
+      // doesn't light as the pointer crosses it, and no moves reach the page), as a Chromium page's; once it goes, the
+      // page has the pointer back. The pointer starts off the box: WebKit keeps an element's hover when the pointer
+      // leaves the page (as Safari does), so a box lit before stays lit. The real pointer: only with the app in front.
+      s.test("hover: a WebKit page under the floating sidebar hears no pointer; it has it back once the sidebar goes", timeout: 90,
+             requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let floating = app.layout.leftPanelFloatingEnabled, showing = app.layout.showLeftPanel
+        ctx.onCleanup { app.setLeftPanel(showing: showing, floating: floating) }
+        app.setLeftPanel(showing: false, floating: true)
+        let (_, b) = try await Self.page(ctx, app, d, w, "/cursor/hover.html")
+        // The box where the panel comes out, clear of the page's left edge.
+        _ = try await Self.pageWorld(b, "(() => { const s = document.getElementById('box').style; s.left = '60px'; s.width = '200px'; return true; })()")
+        try await ctx.env.ensureForeground(w)
+        await ctx.sleep(0.6)
+        @MainActor func page() -> NSRect { b.view.convert(b.view.bounds, to: nil) }
+        @MainActor func moves() async -> Int { ((try? await Self.pageWorld(b, "window.__moves")) as? Int) ?? -1 }
+        @MainActor func lit() async -> Bool { ((try? await Self.pageWorld(b, "document.getElementById('box').matches(':hover')")) as? Bool) ?? false }
+        @MainActor func pointer(to p: NSPoint) async {
+          for dx in [8.0, 4.0, 0.0] {
+            await E2EInput.hover(to: NSPoint(x: p.x + dx, y: p.y), in: w)
+            await ctx.sleep(0.03)
+          }
+          await ctx.sleep(0.3)
+        }
+        await pointer(to: NSPoint(x: page().midX, y: page().midY))
+        try await ctx.waitUntil("the page hears the pointer off the box", timeout: 3) { await moves() > 0 }
+        ctx.expect(!(await lit()), "off the box, it isn't lit")
+        await pointer(to: NSPoint(x: 0.5, y: page().midY))
+        try await ctx.waitUntil("the floating sidebar comes out", timeout: 3) { app.layout.showLeftPanel }
+        await ctx.sleep(0.5)
+        let panel = NSPoint(x: page().minX + 110, y: page().midY)
+        try ctx.require(page().contains(panel), "the panel's point is over the page")
+        let before = await moves()
+        await pointer(to: panel)
+        await pointer(to: NSPoint(x: panel.x + 20, y: panel.y + 30))
+        await pointer(to: NSPoint(x: panel.x - 10, y: panel.y - 40))
+        let shielded = await moves()
+        ctx.expect(!(await lit()), "under the panel, the box under the pointer isn't lit")
+        ctx.expectEqual(shielded, before, "and no pointer moves reach the page")
+        _ = ctx.capture(w, "webkit-hover-under-sidebar")
+        let under = await moves()
+
+        withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
+        await ctx.sleep(0.6)
+        await pointer(to: NSPoint(x: page().minX + 160, y: page().midY))
+        await pointer(to: NSPoint(x: page().minX + 170, y: page().midY + 10))
+        try await ctx.waitUntil("the sidebar away, the box lights under the pointer", timeout: 3) { await lit() }
+        ctx.expect(await moves() > under, "and the page hears the pointer's moves")
+      }
     }]
   }
 

@@ -431,7 +431,8 @@ final class WebKitDevTools {
     }
     switch type {
     case "mouseMoved":
-      if let e = event(.mouseMoved) { webView.mouseMoved(with: e) }
+      // Past Dew's pointer shield (a card or the floating sidebar over the page): it shields the person's pointer only.
+      if let e = event(.mouseMoved) { (webView as? DewWebView)?.agentMouseMoved(with: e) ?? webView.mouseMoved(with: e) }
     case "mousePressed":
       // A right click opens a native menu (it would wait for a person), and a `<select>`'s list too: never opened here.
       guard button != "right" else { throw WebKitDevToolsUnsupported(what: "a right click") }
