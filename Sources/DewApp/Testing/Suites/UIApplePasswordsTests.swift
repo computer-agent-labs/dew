@@ -478,8 +478,15 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           await still(sw, "ap-settings-5-connected")
           system.env.modals.dismiss()
           try await ctx.waitUntil("Settings gone", timeout: 5) { PreferencesView.sheets(for: system.env) == nil }
+          let appleOnly = "e2e-unpaired-apple-only"
+          helper.addLogin(host: "unpaired.example", username: appleOnly, password: "e2e-unpaired-pass")
+          passwords.applePasswords.freshFor = 0
+          defer { passwords.applePasswords.freshFor = 60 }
+          if await passwords.controller.store.loadLogins(forHost: "unpaired.example") { passwords.controller.storeDidChange() }
+          ctx.expect(passwords.controller.allCredentials().contains { $0.username == appleOnly }, "the Passwords app's own, while paired")
           passwords.applePasswords.e2eUse(helper, session: nil)
           try await ctx.waitUntil("not paired", timeout: 5) { !passwords.applePasswordsPaired && passwords.usesApplePasswords }
+          ctx.expect(!passwords.controller.allCredentials().contains { $0.username == appleOnly }, "unpaired: gone from the list")
           sw = try await openSettings()
           await still(sw, "ap-settings-6-unpaired")
         }
