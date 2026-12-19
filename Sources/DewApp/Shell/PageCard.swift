@@ -342,6 +342,8 @@ final class PageCard: NSView {
       }
     } else {
       app.sideBrowserContainer = container
+      // Its page sent to the main pane as the split closes: the card slides out with a live mirror of it.
+      container.mirrorsLeavingPage = { [weak self] in self?.goesWithoutPage ?? false }
     }
     container.onHidePreFirstLoadCover = { [weak self] tabID in
       self?.hidePrePaintImmediately(for: tabID)
@@ -483,15 +485,23 @@ final class PageCard: NSView {
   /// fade New Page's backdrop or another page's card in its place). In the observation flush: reads the app.
   private func holdsChange() -> Bool {
     if leaving { return true }
-    guard pane == .side, !isHidden, window != nil else { return false }
-    let rightPanel = app.rightPanel
-    let showsPage = rightPanel.showing && rightPanel.width > 0 && !rightPanel.showHover && PaneToolbarTint.sideShowsPage(app)
-    guard !showsPage else { return false }
+    guard pane == .side, !isHidden, window != nil, !sideShowsPage else { return false }
     held.forLeave = true
     // The root lays out (its shell state changed with this), and fades the card or, shown after all, ends the hold
     // (`place`).
     superview?.needsLayout = true
     return true
+  }
+
+  /// The right panel shows a side page (else the side card is about to go, or going). Reads the app.
+  private var sideShowsPage: Bool {
+    let rightPanel = app.rightPanel
+    return rightPanel.showing && rightPanel.width > 0 && !rightPanel.showHover && PaneToolbarTint.sideShowsPage(app)
+  }
+
+  /// The side card, on screen, goes now (its page left with the split closing), with a slide or fade to show it in.
+  private var goesWithoutPage: Bool {
+    pane == .side && AnimationPolicy.app.enabled && !isHiddenOrHasHiddenAncestor && window != nil && !sideShowsPage
   }
 
   /// Ends a hold: what the observations read meanwhile is what the card shows now. Stored values only (also from the
@@ -1683,6 +1693,9 @@ final class PageCard: NSView {
     // `animated` reaches only a browser made a turn later (`inAnimatedUpdate`): `show` shows an existing one.
     attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size,
                   animated: animated) { browser in
+      // The side card never takes a page the main pane shows: sent there as the split closed, it's the main pane's while
+      // this card slides out with its mirror, and a show mid-slide (its shrink hold ending) left the main pane empty.
+      if self.pane == .side, self.app.displayedPrimaryTab === tab { return }
       LaunchMarks.mark("page.firstEngineView")
       // While the page switches engine, the page it leaves stays until the new one's first document (`switchEngine`).
       let shown = self.app.runtime.shownView(for: tab) ?? browser.view

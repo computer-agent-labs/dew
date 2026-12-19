@@ -567,6 +567,45 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     NotificationCenter.default.post(name: Self.attachmentDidChange, object: self)
   }
 
+  /// Asked when the page shown here leaves for another container (`show` there): true keeps a live mirror of it here
+  /// (`PageMirror`) for the card sliding away without it. The side card's, while it goes (`PageCard`).
+  var mirrorsLeavingPage: (@MainActor () -> Bool)?
+  /// That mirror, until the slide is over (`endMirror`), this container shows a page again, or `mirrorTimeout`.
+  private var mirror: PageMirror?
+  /// Longest a mirror stays, in designed seconds (a slide that never starts or ends: nothing to follow).
+  static let mirrorTimeout: Double = 1
+
+  /// `page`, shown here, leaves for another container: a mirror in its place when `mirrorsLeavingPage` asks for one.
+  /// Nil under an engine with no compositor layer host (the mock's): the card goes on without one.
+  private func mirrorPageLeaving(_ page: NSView) {
+    guard mirrorsLeavingPage?() == true, let pageLayer = page.layer, let mirror = PageMirror(of: page) else { return }
+    endMirror()
+    mirror.showUnderPage(page)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    // Where the page is (its inset under the band), not at the container's origin.
+    mirror.layer.position = pageLayer.position
+    CATransaction.commit()
+    self.mirror = mirror
+    Task { @MainActor [weak self, weak mirror] in
+      try? await Task.sleep(for: .seconds(Motion.duration(Self.mirrorTimeout)))
+      if let self, let mirror, self.mirror === mirror { self.endMirror() }
+    }
+  }
+
+  /// Takes out the mirror of a page that left (`mirrorsLeavingPage`).
+  func endMirror() {
+    guard let mirror else { return }
+    self.mirror = nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    mirror.layer.removeFromSuperlayer()
+    CATransaction.commit()
+  }
+
+  /// A mirror of a page that left is shown here (E2E).
+  var showsMirror: Bool { mirror?.layer.superlayer === layer }
+
   func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false, inAnimatedUpdate: Bool = false) {
     let hadShown = hasShownView, hadView = subviews.first
     defer {
@@ -581,6 +620,9 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       if dividerResizePage === sub { endDividerResize(place: false) }
       sub.removeFromSuperview()
     }
+    // A page, or none, shown here now: a mirror of the one that left goes (with no slide to end it, as when the side
+    // pane stays open on a side view, it stayed until its timeout).
+    endMirror()
     guard let browserView else {
       endDividerResize(place: false)
       liveTop = nil
@@ -594,6 +636,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     // resize a turn later, which holds the window's frames until the page has drawn again. Added at the end of `show`.
     var framedBeforeAttach: NSView?
     if browserView.superview !== self {
+      if let left = browserView.superview as? BrowserContainerView { left.mirrorPageLeaving(browserView) }
       browserView.removeFromSuperview()
       if Self.attachesBeforeFraming { addSubview(browserView) } else { framedBeforeAttach = browserView }
       if ShellPerfCounters.enabled { ShellPerfCounters.browserAttaches += 1; ShellPerfCounters.touch() }

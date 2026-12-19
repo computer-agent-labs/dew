@@ -37,13 +37,13 @@ final class ExtensionsSystem {
   let sidePanels = ExtensionSidePanels()
   private(set) var popup: PopupSession?
   /// The docked popup that just left the right panel (back to its icon, or to the center) while the panel slides shut:
-  /// the side view keeps showing it, its page as a mirror (`ExtensionPageMirror`), until the slide is over
+  /// the side view keeps showing it, its page as a mirror (`PageMirror`), until the slide is over
   /// (`endLeavingSide`). Nil when nothing slides (animations off).
   private(set) var leavingSide: LeavingSidePopup?
   struct LeavingSidePopup {
     let extensionID: String
     let contentSize: CGSize
-    let mirror: ExtensionPageMirror?
+    let mirror: PageMirror?
     /// The window whose right panel it left (`holdSide(in:)`): only that panel's slide ends it.
     fileprivate(set) weak var window: AnyObject?
     fileprivate let id = UUID()
@@ -738,7 +738,7 @@ final class ExtensionsSystem {
     session.placement = placement
     if previous == .side, AnimationPolicy.app.enabled, let handle = session.handle {
       // The right panel slides shut: the side view shows the page as it was there while the page moves on at once.
-      let mirror = ExtensionPageMirror(of: handle.view)
+      let mirror = PageMirror(of: handle.view)
       let leaving = LeavingSidePopup(extensionID: session.extensionID, contentSize: session.contentSize, mirror: mirror)
       leavingSide = leaving
       // Shown where the page is now, under it: there the moment the page leaves, before the side card draws again.

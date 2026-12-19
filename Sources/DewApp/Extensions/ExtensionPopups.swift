@@ -301,7 +301,7 @@ final class ExtensionBrowserBox: NSView {
 
   /// Shows `handle`'s view (another page this box showed goes); the page gets the keyboard when `focus`.
   func show(_ handle: any BrowserHandle, focus: Bool) {
-    ExtensionPageMirror.removeMirrors(from: layer)  // the page back after sliding shut with its mirror
+    PageMirror.removeMirrors(from: layer)  // the page back after sliding shut with its mirror
     let view = handle.view
     guard view.superview !== self else { shown = view; self.handle = handle; return }
     if let old = shown, old !== view, old.superview === self { old.removeFromSuperview() }
@@ -891,7 +891,7 @@ final class ExtensionSidePopup: NSView {
     name.stringValue = now.name
     icon.id = session.extensionID
     live = now.live
-    // Sliding shut: the page is in the popover now, its mirror under where it was (`ExtensionPageMirror.showUnderPage`).
+    // Sliding shut: the page is in the popover now, its mirror under where it was (`PageMirror.showUnderPage`).
     if now.live { box.show(handle, focus: true) }
     needsLayout = true
   }

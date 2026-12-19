@@ -915,6 +915,8 @@ final class AppState {
     // Over (gone past the edge, or opened again on its way): an extension popup that left this window's panel lets its
     // side view go back now.
     if !out { extensions?.endLeavingSide(from: self) }
+    // The mirror of a page that left the side card for the main pane goes with the slide (`mirrorsLeavingPage`).
+    if !out { (sideBrowserContainer as? BrowserContainerView)?.endMirror() }
   }
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
@@ -924,8 +926,9 @@ final class AppState {
   /// Requests under 0.1 s apart are still debounced (`refreshDisplayedTabs(nextTurn:)`), and drag "hover mode" keeps the
   /// debounce: the drop target opening and closing during a drag, and the requests of its end (0.1 s), as before.
   /// Only while the panel is showing: a close keeps the debounce (the page stays in the card as it slides shut, as
-  /// before), and so does a request during the open's 10 ms step (`toggleSplitScreen` setting the side view type first),
-  /// so the `showing` change that follows gets the next turn rather than the burst rule.
+  /// before) unless its page went to the main pane (`paneShowsPageSentAcross`: both panes at once), and so does a
+  /// request during the open's 10 ms step (`toggleSplitScreen` setting the side view type first), so the `showing`
+  /// change that follows gets the next turn rather than the burst rule.
   func refreshSidePane() {
     // A page sent across: both panes now (`paneShowsPageSentAcross`).
     if paneShowsPageSentAcross {
@@ -954,12 +957,14 @@ final class AppState {
   /// away. Both panes change in the same step, not after the 100 ms debounce, which is for a page that goes (closed, or
   /// switched off): meanwhile the pane it left kept it as its own, and a layout in between (the side pane growing for a
   /// page's sign-in chooser) had that pane take the page's view back from the other, then drop it when it moved on.
-  /// A page sent to Main that closes the split keeps the debounce: the side card slides out with it (`sideCardSliding`),
-  /// as for any close, and a send back to Side before then turns the slide back with the page still in it.
+  /// A page sent to Main that closes the split goes at once too: the side card slides out with a live mirror of it
+  /// (`BrowserContainerView.mirrorsLeavingPage`) while the page itself is in the main pane. Sent to a split that's still
+  /// opening, it waits for the open's step, where both panes change together (`showSidePageAtOpenStep`): changed before,
+  /// the page was in neither pane until then, hidden from the engine on its way.
   var paneShowsPageSentAcross: Bool {
     guard !isClosed, let ws = currentWorkspace else { return false }
-    if let shown = displayedPrimaryTab, shown !== mainPaneTab, shown === ws.secondaryTab { return true }
-    if let shown = displayedSecondaryTab, shown !== ws.secondaryTab, shown === mainPaneTab, splitScreenShowsSideTab { return true }
+    if let shown = displayedPrimaryTab, shown !== mainPaneTab, shown === ws.secondaryTab, splitScreenShowsSideTab { return true }
+    if let shown = displayedSecondaryTab, shown !== ws.secondaryTab, shown === mainPaneTab { return true }
     return false
   }
 
