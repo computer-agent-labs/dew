@@ -325,11 +325,16 @@ extension UISuites {
 
       // On the cut-off title a second time (a text's anchor is made anew on each hover), the window moves the row
       // from under the pointer while its tooltip waits: no tooltip beside a title the pointer is no longer on.
+      // Down by one row, so the row above (its title shown whole: no tooltip of its own) comes under the pointer: the
+      // window stays on its screen. Moved sideways past its screen's edge, onto another display, a window can be put
+      // back where it was, and the title comes back under the pointer.
       let startFrame = w.frame
+      let above = try ctx.unwrap(await ctx.rowFrame(d, short), "short row")
       row = try await rest(on: cut)
-      w.setFrameOrigin(NSPoint(x: w.frame.minX + row.maxX + 40, y: w.frame.minY))
+      w.setFrameOrigin(NSPoint(x: w.frame.minX, y: w.frame.minY - abs(above.midY - row.midY)))
       await ctx.sleep(1.6)
-      ctx.expect(shown() == nil, "no tooltip beside a cut-off title that moved away while its tooltip waited")
+      ctx.expect(shown() == nil, "no tooltip beside a cut-off title that moved away while its tooltip waited",
+                 "window \(w.frame), from \(startFrame)")
       w.setFrame(startFrame, display: true)
     }
 
