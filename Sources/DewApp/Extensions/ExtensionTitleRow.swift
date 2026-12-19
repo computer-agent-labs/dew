@@ -314,7 +314,8 @@ final class ExtensionPillCluster: NSView {
         let place = frame.offsetBy(dx: clusterEnd, dy: 0)
         let at = back ? drawn(view).offsetBy(dx: clusterNow, dy: 0) : place
         LayerMotion.holdStill(view, in: layer, frame: frame.offsetBy(dx: at.minX - place.minX, dy: 0))
-        Self.edgeWipe(view, at: (at.minX, place.minX), edges: edges(place, going: false), motion: fold, keeps: false)
+        Self.edgeWipe(view, at: (at.minX, place.minX), edges: edges(place, going: false), in: layer, moved: clusterEnd - clusterNow,
+                      motion: fold, keeps: false)
         LayerMotion.set(view, frame: frame, animation: fold)
       } else if !view.frame.isEmpty {
         LayerMotion.set(view, frame: frame, animation: fold)
@@ -325,7 +326,8 @@ final class ExtensionPillCluster: NSView {
     for wipe in wipes where wipe.into {
       let at = drawn(wipe.view).offsetBy(dx: clusterNow, dy: 0)
       LayerMotion.holdStill(wipe.view, in: layer, frame: at.offsetBy(dx: -clusterEnd, dy: 0))
-      Self.edgeWipe(wipe.view, at: (at.minX, at.minX), edges: edges(at, going: true), motion: fold, keeps: true)
+      Self.edgeWipe(wipe.view, at: (at.minX, at.minX), edges: edges(at, going: true), in: layer, moved: clusterEnd - clusterNow,
+                    motion: fold, keeps: true)
     }
   }
 
@@ -335,9 +337,12 @@ final class ExtensionPillCluster: NSView {
   private typealias Edges = (left: (now: CGFloat, end: CGFloat), right: (now: CGFloat, end: CGFloat)?)
 
   /// A pin coming or going on a fold (`layout()`), drawn at `at` (its minX in its row's points, now and once the move
-  /// ends), cut at `edges`: everything of it outside them is hidden. Coming, the cut is gone once the move ends; going
-  /// (`keeps`), it stays until the pin is removed.
-  private static func edgeWipe(_ view: NSView, at: (now: CGFloat, end: CGFloat), edges: Edges, motion: Animation, keeps: Bool) {
+  /// ends), cut at `edges`: everything of it outside them is hidden. The edges ride the cluster (`container`, which the
+  /// fold `moved` this far), so the cut goes with the cluster's motions, an earlier one still running (turned back)
+  /// included, and on its own curve from the edges' places in it now to their places at the end. Coming, the cut is gone
+  /// once the move ends; going (`keeps`), it stays until the pin is removed.
+  private static func edgeWipe(_ view: NSView, at: (now: CGFloat, end: CGFloat), edges: Edges, in container: CALayer, moved: CGFloat,
+                               motion: Animation, keeps: Bool) {
     guard let layer = view.layer else { return }
     // Between the edges, in the pin's own points with it drawn at `x`.
     func shown(_ left: CGFloat, _ right: CGFloat?, _ x: CGFloat) -> CGRect {
@@ -345,9 +350,10 @@ final class ExtensionPillCluster: NSView {
     }
     let mask = CALayer()
     mask.backgroundColor = NSColor.black.cgColor
-    LayerMotion.set(mask, frame: shown(edges.left.now, edges.right?.now, at.now), animation: nil)
+    LayerMotion.set(mask, frame: shown(edges.left.now + moved, edges.right.map { $0.now + moved }, at.now), animation: nil)
     layer.mask = mask
     LayerMotion.set(mask, frame: shown(edges.left.end, edges.right?.end, at.end), animation: motion)
+    LayerMotion.follow(mask, motionsOf: container)
     guard !keeps else { return }
     LayerMotion.after(motion, on: mask) { [weak layer, weak mask] in
       guard let layer, let mask, layer.mask === mask else { return }

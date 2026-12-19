@@ -432,7 +432,7 @@ enum LayerMotion {
     stop(layer, "position")
     layer.position.x = x + layer.anchorPoint.x * layer.bounds.width
     CATransaction.commit()
-    counterMotions(of: container, on: layer)
+    addMotions(of: container, to: layer, sign: -1)
   }
 
   /// A view's frame set at once to `frame` (in `container`'s points, where it's going), held there on screen along x as
@@ -446,17 +446,24 @@ enum LayerMotion {
       stop(layer, "bounds.size")
     }
     CATransaction.commit()
-    if let layer = view.layer { counterMotions(of: container, on: layer) }
+    if let layer = view.layer { addMotions(of: container, to: layer, sign: -1) }
   }
 
-  /// Each of `container`'s position motions under way, added to `layer` the other way along x.
-  private static func counterMotions(of container: CALayer, on layer: CALayer) {
+  /// `layer` (inside something held still in `container`, a cut over it) moved along x by each of `container`'s
+  /// position motions under way, so it goes where `container` goes on screen, on its curves, the earlier ones still
+  /// running included.
+  static func follow(_ layer: CALayer, motionsOf container: CALayer) {
+    addMotions(of: container, to: layer, sign: 1)
+  }
+
+  /// Each of `container`'s position motions under way, added to `layer` along x (`sign` -1: the other way).
+  private static func addMotions(of container: CALayer, to layer: CALayer, sign: CGFloat) {
     for key in container.animationKeys() ?? [] where key.hasPrefix("dew.position.") {
       guard let running = container.animation(forKey: key) as? CABasicAnimation, running.isAdditive,
             let from = (running.fromValue as? NSValue)?.pointValue, let to = (running.toValue as? NSValue)?.pointValue,
             let copy = running.copy() as? CABasicAnimation else { continue }
-      copy.fromValue = NSValue(point: CGPoint(x: -from.x, y: 0))
-      copy.toValue = NSValue(point: CGPoint(x: -to.x, y: 0))
+      copy.fromValue = NSValue(point: CGPoint(x: sign * from.x, y: 0))
+      copy.toValue = NSValue(point: CGPoint(x: sign * to.x, y: 0))
       serial &+= 1
       layer.add(copy, forKey: "dew.position.\(serial)")
     }

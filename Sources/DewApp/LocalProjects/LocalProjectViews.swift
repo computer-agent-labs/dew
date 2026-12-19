@@ -408,13 +408,16 @@ final class LocalProjectChip: NSView {
       }
       let cut = CALayer()
       cut.backgroundColor = NSColor.black.cgColor
-      // Everything before the edge, in the part's own points with it drawn at `x` (row points).
+      // Everything before the edge, in the part's own points with it drawn at `x` (row points). The edge rides the
+      // button: on its own curve from its place in it now to its place at the end, and with the button's motions (an
+      // earlier one still running, turned back, included).
       func shown(_ edge: CGFloat, _ x: CGFloat) -> CGRect {
         CGRect(x: -4000, y: -40, width: max(0, edge - x + 4000), height: place.height + 80)
       }
-      LayerMotion.set(cut, frame: shown(buttonNow + edge.from, now), animation: nil)
+      LayerMotion.set(cut, frame: shown(buttonEnd + edge.from, now), animation: nil)
       part.mask = cut
       LayerMotion.set(cut, frame: shown(buttonEnd + edge.to, end), animation: motion)
+      LayerMotion.follow(cut, motionsOf: layer)
     }
   }
 

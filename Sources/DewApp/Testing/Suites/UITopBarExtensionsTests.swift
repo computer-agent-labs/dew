@@ -654,8 +654,8 @@ extension UISuites {
         ctx.log("\(name): \(samples.list.count) samples over \(String(format: "%.2f", samples.list.last?.time ?? 0)) s")
         return samples.list
       }
-      /// A pin or the Extensions button stepping along the row on its own (against the row's end) between two samples:
-      /// those that stay ride the row's end, and those being covered or uncovered glide against it, never jump.
+      /// A pin or the Extensions button stepping a place on its own between two samples: moving both against the row's
+      /// end and on screen. Those that stay ride the row's end; those being covered or uncovered hold still on screen.
       @MainActor func steps(_ samples: [PinFoldSample], _ name: String) -> [String] {
         var found: [String] = []
         var first: Int?
@@ -663,7 +663,7 @@ extension UISuites {
           for (id, now) in b.places where now.maxX - now.x >= 1 {
             guard let was = a.places[id], was.shownMaxX - was.shownX > 0.5, now.shownMaxX - now.shownX > 0.5 else { continue }
             let moved = (now.x - b.rowMaxX) - (was.x - a.rowMaxX)
-            if abs(moved) > 16 {
+            if abs(moved) > 16, abs(now.x - was.x) > 16 {
               found.append("at \(String(format: "%.3f", b.time)) s: \(Int(moved)) pt against the row's end")
               first = first ?? i
             }
