@@ -85,6 +85,47 @@ extension WebKitBrowserHandle {
     return decision == .allow
   }
 
+  // MARK: Storage access
+
+  /// WebKit's private calls for a frame's `requestStorageAccess()` (no public one; without them the page's request never
+  /// answers). WebKit makes them only after a click in the frame, for a frame whose site the person used directly, as in
+  /// Safari; it refuses the rest itself (and allows them all with third-party cookies on, without asking).
+  @objc(_webView:requestStorageAccessPanelForDomain:underCurrentDomain:completionHandler:)
+  func webKitRequestStorageAccess(_ webView: WKWebView, domain: String, underCurrentDomain topDomain: String,
+                                  completionHandler: @escaping (Bool) -> Void) {
+    Task { @MainActor in completionHandler(await self.storageAccess(site: domain, topSite: topDomain)) }
+  }
+
+  @objc(_webView:requestStorageAccessPanelForDomain:underCurrentDomain:forQuirkDomains:completionHandler:)
+  func webKitRequestStorageAccess(_ webView: WKWebView, domain: String, underCurrentDomain topDomain: String,
+                                  forQuirkDomains quirkDomains: NSDictionary, completionHandler: @escaping (Bool) -> Void) {
+    webKitRequestStorageAccess(webView, domain: domain, underCurrentDomain: topDomain, completionHandler: completionHandler)
+  }
+
+  /// A frame of `site` on this page (of `topSite`) asks for its cookies: the page's site settings and the answers kept
+  /// answer it (`WebKitStorageAccess`), else Dew asks as for a Chromium page ("Use its cookies and site data on
+  /// <site>": Always allow, Not now).
+  func storageAccess(site: String, topSite: String) async -> Bool {
+    guard let engine, let delegate, !closed else { return false }
+    let access = engine.storageAccess
+    let page = state.documentURL
+    let allowsSite = page.map { engine.allowsThirdPartyCookies(onPage: $0, profile: profile) } ?? false
+    switch access.answer(site: site, topSite: topSite, profile: profile, allowsSite: allowsSite) {
+    case .allow: return true
+    case .refuse: return false
+    case .ask: break
+    }
+    let origin = URL(string: "\(page?.scheme ?? "https")://\(WebKitStorageAccess.site(site))")
+    let decision = await answer(ifClosed: PermissionDecision?.none) { answered in
+      delegate.browser(self, requestsPermission: WebKitStorageAccessRequest(origin: origin, pageURL: page, answer: { answered($0) }))
+      return nil
+    }
+    // Nil: nobody saw it (the page closed, or no window showed it): nothing is kept.
+    guard let decision else { return false }
+    access.answered(site: site, topSite: topSite, profile: profile, allowed: decision == .allow)
+    return decision == .allow
+  }
+
   // MARK: Camera and microphone
 
   /// Camera / microphone, in the order a Chromium page's go: a Never for the site refuses, an Allow for all of it
@@ -415,6 +456,26 @@ final class WebKitPermissionRequest: PermissionRequest {
     let answer = self.answer
     self.answer = nil
     answer?(decision, remember)
+  }
+}
+
+/// A WebKit page's storage-access question for one of its frames: the same card as a Chromium page's ("Always allow",
+/// "Not now"). Its answer is nil when nobody saw it (`dismissUnseen`), which counts toward nothing.
+@MainActor
+final class WebKitStorageAccessRequest: PermissionRequest {
+  let origin: URL?
+  let pageURL: URL?
+  var kinds: Set<PermissionKind> { [.storageAccess] }
+  private var answer: ((PermissionDecision?) -> Void)?
+  init(origin: URL?, pageURL: URL?, answer: @escaping (PermissionDecision?) -> Void) {
+    self.origin = origin; self.pageURL = pageURL; self.answer = answer
+  }
+  func respond(_ decision: PermissionDecision, remember: Bool) { finish(decision) }
+  func dismissUnseen() { finish(nil) }
+  private func finish(_ decision: PermissionDecision?) {
+    let answer = self.answer
+    self.answer = nil
+    answer?(decision)
   }
 }
 

@@ -53,6 +53,8 @@ final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
   var origin: URL? { base.origin }
   var kinds: Set<PermissionKind> { base.kinds }
   var canAllowOnce: Bool { base.canAllowOnce }
+  /// A frame's storage access names the page's site ("on <site>"), not "on other sites".
+  var pageURL: URL? { base.pageURL }
   var wants: String { DewPermissionPrompts.wants(kinds) }
   var outcome: DewPermissionPrompts.Outcome? { answer.outcome }
 

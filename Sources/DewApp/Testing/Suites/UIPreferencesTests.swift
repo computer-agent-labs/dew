@@ -1608,7 +1608,7 @@ extension UISuites {
   }
 }
 
-private extension E2EContext {
+extension E2EContext {
   /// `view` drawn at 2x into a PNG artifact (the hosts' screens are 1x): AppKit draws it, so effects macOS composites on
   /// top (glass behind it, shadows outside it) don't show; the 1x `capture` of its window has them.
   func capture2x(_ view: NSView?, _ name: String) {
@@ -1620,7 +1620,9 @@ private extension E2EContext {
     view.cacheDisplay(in: view.bounds, to: rep)
     if let png = rep.representation(using: .png, properties: [:]) { _ = attach(png, name: E2EContext.slug(name) + ".png") }
   }
+}
 
+private extension E2EContext {
   /// Clicks a switch on the open Settings tab `page` (its `SettingsPage` id), scrolling the tab until the switch is in sight.
   func clickSettingsSwitch(_ id: String, on page: String, in w: NSWindow) async throws {
     let f = try await visibleControl("preferences.toggle.\(id)", in: w, "\(id) switch", scrollingIn: "preferences.\(page).list")

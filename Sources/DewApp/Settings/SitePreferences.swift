@@ -1038,6 +1038,12 @@ final class SitePreferencesView: NSView {
     }
     ViewAnchors.tag(picker, "sitePreferences.thirdPartyCookies")
     row("Third-party cookies", control: picker, width: 120)
+    if let tabID, app.runtime.browser(forTabID: tabID)?.pageEngine == .webkit {
+      // A WebKit page can't let every frame use its cookies on one site: Allowed answers its frames' requests for them
+      // (`requestStorageAccess()`), which WebKit sends only for sites the person used directly.
+      wrapped("On WebKit pages, only frames that ask, from sites you've used.")
+      if case let .wrapped(label)? = items.last { ViewAnchors.tag(label, "sitePreferences.thirdPartyCookies.webKit") }
+    }
     let grants = editor.storageAccessGrants
     shownGrants = grants.map(\.site)
     for grant in grants {

@@ -158,7 +158,8 @@ public final class RoutingEngine: BrowserEngine {
     webKit?.setThirdPartyCookiesAllowed(allowed)
   }
 
-  // Third-party cookies per site live in Chromium only (patch 0054); WebKit-routed sites keep WebKit's own rules.
+  // Third-party cookies per site live in Chromium (patch 0054); a WebKit page reads them there when its frames ask for
+  // their cookies, and a private WebKit page's are the WebKit engine's (Chromium has no context for it).
   public var supportsThirdPartyCookiesPerSite: Bool { primary.supportsThirdPartyCookiesPerSite }
   // Workers' user agents are Chromium's (patch 0076); a WebKit page's are Safari's shape anyway.
   public var supportsWorkerUserAgents: Bool { primary.supportsWorkerUserAgents }
@@ -172,11 +173,16 @@ public final class RoutingEngine: BrowserEngine {
 
   @discardableResult
   public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
-    primary.setThirdPartyCookies(allowed, onSite: site, profile: profile)
+    let set = primary.setThirdPartyCookies(allowed, onSite: site, profile: profile)
+    if profile.isIncognito, let webKit { return webKit.setThirdPartyCookies(allowed, onSite: site, profile: profile) || set }
+    // A persistent profile's row is Chromium's alone; Blocked also takes back the yeses WebKit kept from it.
+    if !allowed { _ = webKitForData?.setThirdPartyCookies(false, onSite: site, profile: profile) }
+    return set
   }
 
   public func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
     primary.areThirdPartyCookiesAllowed(onSite: site, profile: profile)
+      || (profile.isIncognito && webKit?.areThirdPartyCookiesAllowed(onSite: site, profile: profile) == true)
   }
 
   public func thirdPartyCookieSites(profile: ProfileKind) -> [String] { primary.thirdPartyCookieSites(profile: profile) }
@@ -187,14 +193,23 @@ public final class RoutingEngine: BrowserEngine {
     primary.whenProfileReady(profile, run: block)
   }
 
+  /// Chromium's grants, then a WebKit page's prompt's for sites Chromium has none for (one line per embedded site).
   public func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
-    primary.storageAccessGrants(onSite: site, profile: profile)
+    let chromium = primary.storageAccessGrants(onSite: site, profile: profile)
+    guard let webKit = webKitForData else { return chromium }
+    let hosts = Set(chromium.map { Self.grantHost($0.site) })
+    return chromium + webKit.storageAccessGrants(onSite: site, profile: profile).filter { !hosts.contains(Self.grantHost($0.site)) }
   }
 
   @discardableResult
   public func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
-    primary.revokeStorageAccess(for: embeddedSite, onSite: site, profile: profile)
+    let chromium = primary.revokeStorageAccess(for: embeddedSite, onSite: site, profile: profile)
+    let webKit = webKitForData?.revokeStorageAccess(for: embeddedSite, onSite: site, profile: profile) == true
+    return chromium || webKit
   }
+
+  /// "https://google.com" (Chromium's) and "google.com" (WebKit's) name one site.
+  private static func grantHost(_ site: String) -> String { URL(string: site)?.host(percentEncoded: false) ?? site }
 
   public func setColorScheme(_ scheme: BrowserColorScheme) {
     colorScheme = scheme

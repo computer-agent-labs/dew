@@ -905,6 +905,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     if policy == .allow, navigationAction.targetFrame?.isMainFrame ?? true, let url = navigationAction.request.url {
       tryHttpsFirst(url, method: navigationAction.request.httpMethod ?? "GET", preferences: preferences)
       if let delegate { applySiteSettings(delegate.browser(self, siteSettingsFor: url), to: preferences) }
+      engine?.storageAccess.sweep()  // a grant that ran out: WebKit's own yes goes before the page's frames ask
     }
     return (policy, preferences)
   }

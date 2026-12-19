@@ -264,8 +264,18 @@ enum EngineWiring {
     let mayAsk = !options.isDevOrTestLaunch || options.passthroughSwitches["system-notifications"] != nil
     return RoutingEngine(primary: engine, defaults: AppDelegate.profileDefaults(options)) {
       // Its pages' site prompts and notifications share Chromium's site settings.
-      WebKitBrowserEngine(account: account, dataRoot: root, settings: engine, mayAskMacOSForNotifications: mayAsk)
+      WebKitBrowserEngine(account: account, dataRoot: root, settings: engine, accountSettings: { accountSettings(options, folder: $0) },
+                          mayAskMacOSForNotifications: mayAsk)
     }
+  }
+
+  /// An account's own settings (its folder's `settings.plist`, removed with it), by its folder's name; the launch's where
+  /// its data isn't divided by account.
+  static func accountSettings(_ options: LaunchOptions, folder: String?) -> UserDefaults? {
+    guard options.accountDirectory != nil, let folder else { return AppDelegate.profileDefaults(options) }
+    let file = AccountDataFolders(root: options.resolvedUserDataDirectory).folderURL(folder)
+      .appendingPathComponent(AccountDataFolders.settingsFileName)
+    return UserDefaults(suiteName: file.standardizedFileURL.path)
   }
 
   /// Chromium's root (`root_cache_path`). Each account's data of its own: `Accounts/Chromium`, every account's website

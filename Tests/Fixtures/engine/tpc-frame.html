@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>tpc frame</title>
 <!-- Embedded on another site by tpc-top.html. "read": whether the unpartitioned cookie tpc=1 is visible and
-     hasStorageAccess(); "rsa": requestStorageAccess() with no click in the frame, then the same. Opened on its own with
+     hasStorageAccess(); "write": sets its own tpw=1 first, then reads; "rsa": requestStorageAccess() with no click in the frame, then the same. Opened on its own with
      ?set, it sets tpc=1 first-party, as a site you visited does. "arm URL": the next click in the frame opens URL in a
      pop-up, as Google's sign-in button frame does on the page that embeds it. -->
 <script>
@@ -17,6 +17,8 @@ addEventListener('message', async e => {
   const { id, cmd } = e.data || {};
   let rsa = null;
   if (typeof cmd === 'string' && cmd.startsWith('arm ')) { armed = cmd.slice(4); }
+  // "write": the frame sets a cookie of its own (tpw=1), then the same as "read".
+  if (cmd === 'write') { document.cookie = 'tpw=1; Path=/; Max-Age=600'; }
   if (cmd === 'rsa') {
     try { await document.requestStorageAccess(); rsa = 'ok'; } catch (err) { rsa = 'denied'; }
   }

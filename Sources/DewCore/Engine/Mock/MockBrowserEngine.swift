@@ -200,6 +200,27 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
   public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }
+  /// A site's third-party cookies (Allowed) and its storage-access grants, per profile, by the site's host (tests).
+  public var thirdPartyCookieHosts: [ProfileKind: Set<String>] = [:]
+  public var storageAccessGrantsByHost: [ProfileKind: [String: [StorageAccessGrant]]] = [:]
+  @discardableResult
+  public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
+    guard let host = site.host() else { return false }
+    if allowed { thirdPartyCookieHosts[profile, default: []].insert(host) } else { thirdPartyCookieHosts[profile]?.remove(host) }
+    return true
+  }
+  public func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
+    site.host().map { thirdPartyCookieHosts[profile]?.contains($0) == true } ?? false
+  }
+  public func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
+    site.host().flatMap { storageAccessGrantsByHost[profile]?[$0] } ?? []
+  }
+  @discardableResult
+  public func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
+    guard let host = site.host(), let grants = storageAccessGrantsByHost[profile]?[host], grants.contains(where: { $0.site == embeddedSite }) else { return false }
+    storageAccessGrantsByHost[profile]?[host] = grants.filter { $0.site != embeddedSite }
+    return true
+  }
   public private(set) var protectedPlaybackWatch = false
   public func setProtectedPlaybackWatch(_ on: Bool) { protectedPlaybackWatch = on }
   /// Accounts whose profiles were switched to, in order (tests).

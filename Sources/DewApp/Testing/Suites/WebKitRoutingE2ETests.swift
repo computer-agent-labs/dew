@@ -331,6 +331,132 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         view.dismiss?()
       }
 
+      // Settings › Websites › Third-party cookies on a WebKit page (`WebKitBrowserEngine.setThirdPartyCookiesAllowed`).
+      // Off (the default): WebKit's own blocking, the frame sees none of its cookies. On: its store lets frames use
+      // their cookies and set new ones, as a Chromium page's do, from the page's next load. Off again: blocked again.
+      s.test("site settings: Third-party cookies on lets a WebKit page's frames use their cookies; off, WebKit's own blocking",
+             timeout: 120, requires: web) { ctx in
+        let c = try await Self.thirdPartyCookiePage(ctx, usedDirectly: true)
+        let off = try await c.frame("write")
+        ctx.log("off: \(off)")
+        ctx.expect(!off.cookie && !off.names.contains("tpw"), "off: the frame sees no cookie and can't set one", "\(off)")
+        await Self.captureSettingsWebsites(ctx, c.app, c.w, "webkit-tpc-settings-off")
+
+        c.app.setBoolPreference(.allowThirdPartyCookies, true)
+        try await c.reload()
+        let on = try await c.frame("write")
+        ctx.log("on: \(on)")
+        ctx.expect(on.cookie, "on: the frame sees its cookie", "\(on)")
+        ctx.expect(on.names.contains("tpw"), "on: the frame sets a cookie of its own", "\(on)")
+        await Self.captureSettingsWebsites(ctx, c.app, c.w, "webkit-tpc-settings-on")
+
+        c.app.setBoolPreference(.allowThirdPartyCookies, false)
+        try await c.reload()
+        let again = try await c.frame("read")
+        ctx.expect(!again.cookie, "off again: blocked again", "\(again)")
+      }
+
+      // A site's own "Third-party cookies: Allowed" on a WebKit page: Dew answers its frames' requests for their cookies
+      // (`requestStorageAccess()`) yes, without asking; frames that don't ask stay blocked. The row says so.
+      s.test("site settings: a WebKit page's site row Allowed answers its frames' requests for their cookies, and says it covers only those",
+             timeout: 120, requires: web) { ctx in
+        let c = try await Self.thirdPartyCookiePage(ctx, usedDirectly: true)
+        guard c.app.engine.supportsThirdPartyCookiesPerSite else { try ctx.skip("the engine has no per-site third-party cookies") }
+        let commands = try ctx.unwrap(c.app.commandSystem, "commands")
+        let top = c.top
+        let editor = try ctx.unwrap(commands.sitePreferenceEditor(host: top.host(), privateProfile: nil, pageURL: top), "the site's editor")
+        let menu = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 720), styleMask: [.borderless], backing: .buffered, defer: false)
+        ctx.env.registerOwnWindow(menu)
+        ctx.onCleanup {
+          menu.orderOut(nil)
+          editor.setThirdPartyCookiesAllowed(false)
+        }
+        @MainActor func showMenu(_ name: String) async throws {
+          menu.contentView = UISuites.siteMenuView(app: c.app, commands: commands, host: top.host(), pageURL: top, tabID: c.tab.id)
+          menu.orderFront(nil)
+          try await ctx.waitUntil("the site menu", timeout: 5) { E2EViewFrames.frame("sitePreferences.thirdPartyCookies", in: menu) != nil }
+          await Self.captureLightAndDark(ctx, c.app, menu, name) {
+            UISuites.siteMenuView(app: c.app, commands: commands, host: top.host(), pageURL: top, tabID: c.tab.id)
+          }
+        }
+        try await showMenu("webkit-tpc-site-row-blocked")
+        ctx.expect(E2EViewFrames.frame("sitePreferences.thirdPartyCookies.webKit", in: menu) != nil, "the row's WebKit line")
+
+        editor.setThirdPartyCookiesAllowed(true)
+        await ctx.sleep(1)  // the site's pages reload with it; then once more, from here
+        try await c.reload()
+        ctx.expect(!(try await c.frame("read")).cookie, "Allowed: a frame that doesn't ask stays blocked")
+        let asked = try await c.requestStorageAccess(answering: nil)
+        ctx.expectEqual(asked.result, "ok", "the frame's request is answered yes")
+        ctx.expectEqual(asked.questions, 0, "without asking")
+        let after = try await c.frame("read")
+        ctx.expect(after.cookie, "the frame that asked sees its cookie", "\(after)")
+        try await showMenu("webkit-tpc-site-row-allowed")
+
+        // Back to Blocked: WebKit's own yes goes too (else it answers the frame itself, "ok"), with the frame's site's mark
+        // as used, so it refuses without a question until the person uses that site again; then Dew asks. (The site's
+        // pages reload with the change, and the frame's load starts a new record of its site: its refusal is the check.)
+        editor.setThirdPartyCookiesAllowed(false)
+        await ctx.sleep(1)
+        var blocked = CookiePage.Asked(result: "", questions: 0, kinds: [], pageHost: nil)
+        _ = await ctx.poll(timeout: 15) {
+          try? await c.reload()
+          blocked = (try? await c.requestStorageAccess(answering: nil)) ?? blocked
+          return blocked.result == "denied"
+        }
+        ctx.expect(blocked.result == "denied" && blocked.questions == 0, "Blocked again: no, until the site is used again", "\(blocked)")
+        try await c.useDirectly()
+        try await c.reload()
+        let asks = try await c.requestStorageAccess(answering: false)
+        ctx.expect(asks.result == "denied" && asks.questions == 1, "then Dew asks: the row no longer answers", "\(asks)")
+      }
+
+      // Dew's question for a WebKit page's frame asking for its cookies, as a Chromium page's ("<frame's site> would like
+      // to: Use its cookies and site data on <site>", Always allow / Not now). WebKit asks only for a site the person used
+      // directly: one never used is refused without a question. Always allow: yes, kept 30 days, listed in the site's
+      // settings with Remove. Not now: no, asked again; a third one refuses the site's next asks without a question.
+      s.test("site settings: a WebKit page's frame asking for its cookies gets Dew's question: Always allow grants and lists it, a third Not now stops asking",
+             timeout: 180, requires: web) { ctx in
+        let c = try await Self.thirdPartyCookiePage(ctx, usedDirectly: false)
+        let never = try await c.requestStorageAccess(answering: nil)
+        ctx.expectEqual(never.result, "denied", "a frame whose site was never used directly is refused")
+        ctx.expectEqual(never.questions, 0, "without a question (WebKit's rule)")
+
+        try await c.useDirectly()
+        let allowed = try await c.requestStorageAccess(answering: true, capture: "webkit-tpc-prompt")
+        ctx.expectEqual(allowed.questions, 1, "asked")
+        ctx.expectEqual(allowed.kinds, [.storageAccess], "a storage-access question")
+        ctx.expectEqual(allowed.pageHost, c.top.host(), "naming the page's site")
+        ctx.expectEqual(allowed.result, "ok", "Always allow: yes")
+        ctx.expect((try await c.frame("read")).cookie, "the frame sees its cookie")
+        let commands = try ctx.unwrap(c.app.commandSystem, "commands")
+        let editor = try ctx.unwrap(commands.sitePreferenceEditor(host: c.top.host(), privateProfile: nil, pageURL: c.top), "the site's editor")
+        if c.app.engine.supportsThirdPartyCookiesPerSite {
+          ctx.expect(editor.storageAccessGrants.contains { $0.site.contains("localhost") }, "the site's settings list the grant",
+                     "\(editor.storageAccessGrants)")
+        }
+        try await c.reload()
+        let kept = try await c.requestStorageAccess(answering: nil)
+        ctx.expect(kept.result == "ok" && kept.questions == 0, "kept: yes again without a question", "\(kept)")
+        ctx.expect(c.engine.revokeStorageAccess(for: "localhost", onSite: c.top, profile: .shared), "Remove takes it away")
+        // WebKit's own yes goes with it (else WebKit answers the frame itself), and with it the frame's site's mark as
+        // used: WebKit refuses it without a question until the person uses it again.
+        try await ctx.waitUntil("WebKit's record of the frame's site gone", timeout: 10) { await !c.hasWebKitRecord() }
+        try await c.reload()
+        let removed = try await c.requestStorageAccess(answering: nil)
+        ctx.expect(removed.result == "denied" && removed.questions == 0, "after Remove: no, until the site is used again", "\(removed)")
+        try await c.useDirectly()
+
+        for n in 1...3 {
+          try await c.reload()
+          let refused = try await c.requestStorageAccess(answering: false)
+          ctx.expect(refused.result == "denied" && refused.questions == 1, "Not now \(n): asked, then no", "\(refused)")
+        }
+        try await c.reload()
+        let blocked = try await c.requestStorageAccess(answering: nil)
+        ctx.expect(blocked.result == "denied" && blocked.questions == 0, "after a third Not now: no, without a question", "\(blocked)")
+      }
+
       // A message from a frame with an opaque origin (sandboxed, an empty protocol) made the app trap building the
       // frame's origin URL (`WebKitBrowserHandle.url(of:)`): here the media watcher's report of the frame's playing video.
       s.test("a WebKit page whose sandboxed frame plays a video: the frame's report arrives, and the app stays up", timeout: 60,
@@ -2544,6 +2670,196 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     return (app, d, w)
   }
 
+  // MARK: Third-party cookies
+
+  /// A WebKit page of the fixture's site (127.0.0.1) embedding the other host's frame (localhost: another site), the
+  /// frame's site holding its own cookie `tpc=1` as a site the person signed in to does, Third-party cookies off. WebKit
+  /// asks Dew about a frame's request only for a site the person used directly (`useDirectly`, which WebKit logs from a
+  /// person's own clicks on that site's page).
+  @MainActor final class CookiePage {
+    let ctx: E2EContext, app: AppState, w: NSWindow, tab: BrowserTab, page: WebKitBrowserHandle, engine: WebKitBrowserEngine
+    let top: URL, frameSite: URL
+    init(ctx: E2EContext, app: AppState, w: NSWindow, tab: BrowserTab, page: WebKitBrowserHandle, engine: WebKitBrowserEngine,
+         top: URL, frameSite: URL) {
+      (self.ctx, self.app, self.w, self.tab, self.page, self.engine, self.top, self.frameSite) = (ctx, app, w, tab, page, engine, top, frameSite)
+    }
+
+    struct Frame: CustomStringConvertible {
+      var cookie: Bool, names: [String], has: String
+      var description: String { "cookie \(cookie), names \(names), hasStorageAccess \(has)" }
+    }
+
+    /// The frame's answer to `cmd` ("read", "write"), read in the top page.
+    func frame(_ cmd: String) async throws -> Frame {
+      let json = try await ctx.js(page, "ask('\(cmd)')").string ?? "{}"
+      let o = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+      return Frame(cookie: o["cookie"] as? Bool ?? false, names: o["names"] as? [String] ?? [], has: "\(o["has"] ?? "-")")
+    }
+
+    /// The page again, from a new document (`__old` marks the one before), its frame loaded.
+    func reload() async throws {
+      _ = try await ctx.js(page, "window.__old = true")
+      page.reload(ignoringCache: false)
+      try await ctx.waitForJS(page, "!window.__old && typeof ask === 'function' && document.readyState === 'complete'", timeout: 15)
+      _ = try await ctx.js(page, "frameReady.then(() => true)")
+    }
+
+    /// WebKit's record of the person using the frame's site as a page (its click on that site): the test's stand-in for
+    /// a visit with clicks, which a background run can't make.
+    func useDirectly() async throws {
+      let store = engine.store(for: .shared)
+      let log = NSSelectorFromString("_logUserInteraction:completionHandler:")
+      try ctx.require(store.responds(to: log), "WebKit can log a site's use")
+      typealias Log = @convention(c) (AnyObject, Selector, NSURL, @escaping @convention(block) () -> Void) -> Void
+      await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        unsafeBitCast(store.method(for: log), to: Log.self)(store, log, frameSite as NSURL) { done.resume() }
+      }
+    }
+
+    /// WebKit still keeps a record (its grants, its mark as used) for the frame's site.
+    func hasWebKitRecord() async -> Bool {
+      let records = await engine.store(for: .shared).dataRecords(ofTypes: [WebKitBrowserEngine.trackingRecordType])
+      return records.contains { $0.displayName == "localhost" }
+    }
+
+    struct Asked: CustomStringConvertible {
+      var result: String, questions: Int, kinds: Set<PermissionKind>, pageHost: String?
+      var description: String { "\(result), \(questions) question(s)" }
+    }
+
+    /// The frame asks for its cookies with a click of its own (WebKit asks only then; a script run in the frame has one).
+    /// `answering`: the question's answer as its card's buttons give it (Always allow, Not now), nil when none is expected.
+    /// `capture`: its card, shot in light and dark before it's answered.
+    func requestStorageAccess(answering allow: Bool?, capture: String? = nil) async throws -> Asked {
+      let info = try ctx.unwrap(await childFrame(), "the frame")
+      let task = Task { @MainActor [page] () -> String in
+        let r = try? await page.webView.callAsyncJavaScript(
+          "try { await document.requestStorageAccess(); return 'ok' } catch (e) { return 'denied' }", arguments: [:], in: info,
+          contentWorld: .page)
+        return r as? String ?? "error"
+      }
+      var asked = Asked(result: "", questions: 0, kinds: [], pageHost: nil)
+      if let allow {
+        try await ctx.waitUntil("the question", timeout: 10) { !self.questions().isEmpty }
+        asked.questions = questions().count
+        let (presenter, modal) = try ctx.unwrap(questions().last, "the question")
+        guard case .permission(let request, _) = modal else { try ctx.fail("not a permission question: \(modal.id)") }
+        asked.kinds = request.kinds
+        asked.pageHost = request.pageURL?.host()
+        if let capture {
+          try await ctx.waitUntil("its card shows", timeout: 5) { self.app.runtime.shownView(for: self.tab) != nil }
+          await ctx.sleep(0.5)
+          await WebKitRoutingE2ESuites.captureLightAndDark(ctx, app, w, capture, rebuild: nil)
+        }
+        let answers = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
+        ctx.log("answered: \(allow ? answers.allowTitle : answers.refuseTitle)")
+        request.respond(allow ? .allow : answers.refusal, remember: answers.remember(allow: allow, toggle: false))
+        presenter.remove(id: modal.id)
+      } else {
+        // None expected: WebKit or Dew answers by itself; a question that came up anyway is counted and turned down.
+        _ = await ctx.poll(timeout: 2) { !self.questions().isEmpty }
+        asked.questions = questions().count
+        for (presenter, modal) in questions() {
+          if case .permission(let r, _) = modal { r.dismissUnseen() }
+          presenter.remove(id: modal.id)
+        }
+      }
+      asked.result = await task.value
+      return asked
+    }
+
+    func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
+      ModalCards.allPresenters(app).flatMap { presenter in
+        presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+      }
+    }
+
+    /// The page's one frame (WebKit's frame tree, a private call: no public one names a frame).
+    private func childFrame() async -> WKFrameInfo? {
+      let frames = NSSelectorFromString("_frames:")
+      guard page.webView.responds(to: frames) else { return nil }
+      typealias Frames = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSObject?) -> Void) -> Void
+      let root = await withCheckedContinuation { (done: CheckedContinuation<WebKitFrameTree, Never>) in
+        unsafeBitCast(page.webView.method(for: frames), to: Frames.self)(page.webView, frames) {
+          done.resume(returning: WebKitFrameTree(root: $0))
+        }
+      }.root
+      let child = (root?.value(forKey: "childFrames") as? [NSObject])?.first
+      return child?.value(forKey: "info") as? WKFrameInfo
+    }
+  }
+
+  @MainActor static func thirdPartyCookiePage(_ ctx: E2EContext, usedDirectly: Bool) async throws -> CookiePage {
+    let (app, d, w) = try await setUp(ctx, on: true)
+    let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+    var frame = URLComponents(url: f.url("/engine/tpc-frame.html", [:], alt: true), resolvingAgainstBaseURL: false)!
+    frame.host = "localhost"
+    let frameURL = try ctx.unwrap(frame.url, "the frame's address")
+    var site = frame
+    site.path = "/"
+    site.queryItems = nil
+    let frameSite = try ctx.unwrap(site.url, "the frame's site")
+    let savedAllow = app.preferences.allowThirdPartyCookies
+    let savedScheme = app.preferences.colorScheme
+    app.setBoolPreference(.allowThirdPartyCookies, false)
+    let (tab, b) = try await open(ctx, app, d, w, "/engine/tpc-top.html", query: ["frame": frameURL.absoluteString])
+    ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+    let page = try ctx.unwrap(b as? WebKitBrowserHandle, "the WebKit page")
+    let engine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+    ctx.onCleanup {
+      app.modals.dismiss()
+      app.preferences.colorScheme = savedScheme
+      app.updatePalette()
+      app.setBoolPreference(.allowThirdPartyCookies, savedAllow)
+      engine.storageAccess.forget(.shared)  // its answers, saved in the run's data folder
+    }
+    // Nothing left from an earlier test: Dew's answers, and WebKit's records of sites used and of grants (a private type
+    // `allWebsiteDataTypes` leaves out) with the cookies.
+    engine.storageAccess.forget(.shared)
+    await engine.store(for: .shared).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes().union([WebKitBrowserEngine.trackingRecordType]),
+                                                modifiedSince: .distantPast)
+    // The frame's site's own cookie, as set when the person signed in there.
+    let cookie = try ctx.unwrap(HTTPCookie(properties: [.domain: "localhost", .path: "/", .name: "tpc", .value: "1",
+                                                        .expires: Date().addingTimeInterval(3600)]), "the cookie")
+    await engine.store(for: .shared).httpCookieStore.setCookie(cookie)
+    let c = CookiePage(ctx: ctx, app: app, w: w, tab: tab, page: page, engine: engine, top: try ctx.unwrap(b.state.url, "the page's address"),
+                       frameSite: frameSite)
+    if usedDirectly { try await c.useDirectly() }
+    try await c.reload()
+    return c
+  }
+
+  /// `window` captured in light and dark, at 1x and drawn at 2x. `rebuild`: a borderless window's content made again
+  /// in each appearance (its background color is read once).
+  @MainActor static func captureLightAndDark(_ ctx: E2EContext, _ app: AppState, _ window: NSWindow, _ name: String,
+                                             rebuild: (() -> NSView)?) async {
+    for dark in [false, true] {
+      app.preferences.colorScheme = dark ? .dark : .light
+      app.updatePalette()
+      if let rebuild, let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) {
+        window.appearance = appearance
+        var built: NSView?
+        appearance.performAsCurrentDrawingAppearance { built = rebuild() }
+        window.contentView = built
+      }
+      window.contentView?.layoutSubtreeIfNeeded()
+      await ctx.sleep(0.4)
+      ctx.capture(window, "\(name)-\(dark ? "dark" : "light")")
+      ctx.capture2x(rebuild != nil ? window.contentView : (window.contentView?.superview ?? window.contentView), "\(name)-\(dark ? "dark" : "light")-2x")
+    }
+    app.preferences.colorScheme = .light
+    app.updatePalette()
+  }
+
+  /// Settings › Websites, in light and dark.
+  @MainActor static func captureSettingsWebsites(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, _ name: String) async {
+    guard let env = app.commandSystem?.env else { return }
+    env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+    _ = await ctx.poll(timeout: 5) { env.modals.modal == .accountPreferences(.websiteSettings(.settings)) }
+    await captureLightAndDark(ctx, app, w, name, rebuild: nil)
+    env.modals.dismiss()
+  }
+
   /// The one other browser `setUp` says is installed ("Open in Brave").
   static let otherBrowserID = "com.brave.Browser"
 
@@ -3031,3 +3347,6 @@ private struct SplitMix64: RandomNumberGenerator {
     return z ^ (z >> 31)
   }
 }
+
+/// WebKit's frame tree (`_frames:`): WebKit answers on the main thread; it only passes through a continuation.
+private struct WebKitFrameTree: @unchecked Sendable { let root: NSObject? }

@@ -56,12 +56,24 @@ final class WebKitBrowserEngine: BrowserEngine {
 
   /// The site prompts' answers and Website settings (Chromium's, `settings`; private pages' here).
   let siteDecisions: WebKitSiteDecisions
+  /// Chromium, whose site settings these pages share: a site's "Third-party cookies" row among them.
+  private let settings: (any BrowserEngine)?
+  /// An account's own settings (in its folder, so they go with it), where its storage-access answers are saved; nil:
+  /// kept for the run.
+  private let accountSettings: (String?) -> UserDefaults?
+  /// Frames' storage-access answers for the open account (`makeStorageAccess`).
+  private(set) var storageAccess = WebKitStorageAccess()
 
   /// `settings`: the engine whose site settings a WebKit page's prompts share (Chromium, `RoutingEngine.primary`).
-  init(account: String?, dataRoot: URL, settings: (any BrowserEngine)? = nil, mayAskMacOSForNotifications: Bool = false) {
+  /// `accountSettings`: an account's own settings, by its folder's name, where frames' storage-access answers are kept.
+  init(account: String?, dataRoot: URL, settings: (any BrowserEngine)? = nil, accountSettings: @escaping (String?) -> UserDefaults? = { _ in nil },
+       mayAskMacOSForNotifications: Bool = false) {
     self.account = account
     self.dataRoot = dataRoot.standardizedFileURL.path
+    self.settings = settings
+    self.accountSettings = accountSettings
     siteDecisions = WebKitSiteDecisions(shared: settings)
+    storageAccess = makeStorageAccess()
     let notifications = WebKitNotifications.shared
     notifications.engine = self
     notifications.setting = { [weak self] origin, profile in
@@ -111,6 +123,7 @@ final class WebKitBrowserEngine: BrowserEngine {
       if let store = privateStores[id] { return store }
       let store = WKWebsiteDataStore.nonPersistent()
       privateStores[id] = store
+      applyThirdPartyCookies(to: store)
       return store
     }
     let id = storeIdentifier(for: profile)!
@@ -118,6 +131,8 @@ final class WebKitBrowserEngine: BrowserEngine {
     let store = WKWebsiteDataStore(forIdentifier: id)
     stores[id] = store
     storeProfiles[id] = profile
+    applyThirdPartyCookies(to: store)
+    storageAccess.sweep()  // grants that ran out while no store was open: WebKit's yeses go (`forgetWebKitGrants`)
     return store
   }
 
@@ -246,6 +261,109 @@ final class WebKitBrowserEngine: BrowserEngine {
     }
   }
 
+  // MARK: Third-party cookies
+
+  /// Settings › Websites › Third-party cookies. On: every store lets frames use their cookies, as Chromium pages do
+  /// (WebKit's tracking prevention off and its cookie policy Always, both private calls: tracking prevention off alone
+  /// still refuses new cookies to a frame whose site was never visited). Off: WebKit's own rules (tracking prevention,
+  /// cookies only from sites visited). Applies to every request from now on: open pages' frames get it at their next
+  /// load, as Chromium pages' do. Each store gets the setting as it opens, off included: none keeps an earlier run's.
+  private var thirdPartyCookiesAllowed = false
+
+  func setThirdPartyCookiesAllowed(_ allowed: Bool) {
+    guard allowed != thirdPartyCookiesAllowed else { return }
+    thirdPartyCookiesAllowed = allowed
+    for store in Array(stores.values) + Array(privateStores.values) { applyThirdPartyCookies(to: store) }
+  }
+
+  /// WebKit's own default cookie policy ("Allow from websites I visit").
+  static let webKitCookiePolicy = HTTPCookie.AcceptPolicy.onlyFromMainDocumentDomain
+
+  private func applyThirdPartyCookies(to store: WKWebsiteDataStore) {
+    let allowed = thirdPartyCookiesAllowed
+    let tracking = NSSelectorFromString("_setResourceLoadStatisticsEnabled:")
+    let policy = NSSelectorFromString("_setCookieAcceptPolicy:completionHandler:")
+    guard store.responds(to: tracking), store.httpCookieStore.responds(to: policy) else {
+      // Without both calls the setting can't reach WebKit pages: they keep WebKit's own blocking.
+      NSLog("Dew: WebKit third-party cookies: private calls missing; WebKit pages keep its own blocking")
+      return
+    }
+    typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
+    typealias SetPolicy = @convention(c) (AnyObject, Selector, UInt, @escaping @convention(block) () -> Void) -> Void
+    unsafeBitCast(store.method(for: tracking), to: SetBool.self)(store, tracking, !allowed)
+    let cookies = store.httpCookieStore
+    unsafeBitCast(cookies.method(for: policy), to: SetPolicy.self)(
+      cookies, policy, (allowed ? HTTPCookie.AcceptPolicy.always : Self.webKitCookiePolicy).rawValue, {})
+  }
+
+  // A private page's "Third-party cookies" row (Chromium has no context for a WebKit page's private profile): kept here.
+  // A persistent profile's is Chromium's (`settings`), written there first (`RoutingEngine`); this engine hears its
+  // Blocked ones too.
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
+    guard let top = WebKitStorageAccess.site(of: site) else { return false }
+    if profile.isIncognito { storageAccess.setSiteAllowed(allowed, topSite: top, profile: profile) }
+    if !allowed {
+      // Blocked: the yeses the row gave its frames go from WebKit too (it keeps them), where the row no longer allows
+      // them (a private page whose own row still does keeps its).
+      let profiles = ([profile] + storageAccess.privateProfiles(of: profile)).filter { !allowsThirdPartyCookies(onPage: site, profile: $0) }
+      for forget in storageAccess.rowBlocked(topSite: top, profiles: profiles) { forgetWebKitGrants(of: forget.site, profile: forget.profile) }
+    }
+    return profile.isIncognito
+  }
+  /// A private page's row: its own, or its workspace's, which it follows as a Chromium private page does (Chromium's
+  /// cookie settings carry into its incognito profiles).
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
+    guard profile.isIncognito, let top = WebKitStorageAccess.site(of: site) else { return false }
+    if storageAccess.isSiteAllowed(topSite: top, profile: profile) { return true }
+    return WebKitStorageAccess.parent(of: profile).map { settings?.areThirdPartyCookiesAllowed(onSite: site, profile: $0) == true } ?? false
+  }
+
+  /// Whether `page`'s site has "Third-party cookies: Allowed" (Chromium's row, or a private page's own here).
+  func allowsThirdPartyCookies(onPage page: URL, profile: ProfileKind) -> Bool {
+    settings?.areThirdPartyCookiesAllowed(onSite: page, profile: profile) == true || areThirdPartyCookiesAllowed(onSite: page, profile: profile)
+  }
+
+  // The site's settings list these grants beside Chromium's, with Remove (`RoutingEngine`).
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
+    guard let top = WebKitStorageAccess.site(of: site) else { return [] }
+    return storageAccess.grants(onTopSite: top, profile: profile)
+  }
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
+    guard let top = WebKitStorageAccess.site(of: site),
+          storageAccess.revoke(site: embeddedSite, onTopSite: top, profile: profile) else { return false }
+    forgetWebKitGrants(of: WebKitStorageAccess.site(named: embeddedSite), profile: profile)
+    return true
+  }
+
+  /// WebKit's tracking-prevention record (private: `allWebsiteDataTypes` leaves it out).
+  static let trackingRecordType = "_WKWebsiteDataTypeResourceLoadStatistics"
+
+  /// WebKit keeps a yes of its own and answers the frame's next asks with it, without asking Dew. No call takes one
+  /// grant away, so the frame's site's whole record goes: its grants on every site, and its mark as a site the person
+  /// used. WebKit asks again once they use it directly; Dew answers it on the other sites it kept a yes for (their rows
+  /// stay listed: still Dew's answer, as WebKit's ask after any lapse of that mark).
+  private func forgetWebKitGrants(of site: String, profile: ProfileKind) {
+    guard let store = existingStore(for: profile) else { return }
+    let types: Set<String> = [Self.trackingRecordType]
+    store.fetchDataRecords(ofTypes: types) { records in
+      let matching = records.filter { WebKitStorageAccess.site($0.displayName) == site }
+      guard !matching.isEmpty else { return }
+      store.removeData(ofTypes: types, for: matching) {}
+    }
+  }
+
+  static let storageAccessKey = "webKitStorageAccess"
+
+  /// The open account's answers, saved in its own settings (removing the account removes them); a grant that runs out
+  /// takes WebKit's yes with it.
+  private func makeStorageAccess() -> WebKitStorageAccess {
+    let defaults = accountSettings(account), key = Self.storageAccessKey
+    let saved = defaults?.dictionary(forKey: key) as? [String: Data] ?? [:]
+    return WebKitStorageAccess(saved: saved, save: { records in
+      if records.isEmpty { defaults?.removeObject(forKey: key) } else { defaults?.set(records, forKey: key) }
+    }, expired: { [weak self] in self?.forgetWebKitGrants(of: $0.site, profile: $0.profile) })
+  }
+
   /// A free name for `name` in `folder` (`DownloadNaming`, made if missing), held until the download ends.
   func reserveDestination(in folder: URL, name: String) -> URL {
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -276,6 +394,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     pools[WebKitNotifications.profileKey(page.profile)] = nil
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     siteDecisions.forget(page.profile)
+    storageAccess.forget(page.profile)
   }
 
   /// A page committed a document or closed: an Allow for this visit ends for a site no page of its profile shows.
@@ -416,6 +535,7 @@ final class WebKitBrowserEngine: BrowserEngine {
   func deleteProfileData(_ profile: ProfileKind) async {
     cancelDownloads(of: profile)
     forgetAutomaticDownloads(of: profile)
+    storageAccess.forget(profile)
     for page in livePages where page.profile.isSameJar(as: profile) { page.close(force: true) }
     if case .incognito(let id, _) = profile {
       privateStores[id]?.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
@@ -479,7 +599,10 @@ final class WebKitBrowserEngine: BrowserEngine {
     stores.removeAll()
   }
 
-  func openProfiles(ofAccount account: String) { self.account = account }
+  func openProfiles(ofAccount account: String) {
+    self.account = account
+    storageAccess = makeStorageAccess()
+  }
 
   func shutdown() async {
     for page in livePages { page.close(force: true) }
