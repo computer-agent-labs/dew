@@ -1071,6 +1071,22 @@ final class WebKitExtensionHost: NSObject {
     sites.contains { host == $0 || host.hasSuffix("." + $0) }
   }
 
+  /// Whether WebKit's list actions are kept in `listActions` (a test turns it on; off, nothing is kept).
+  var recordsListActions = false
+  /// The list actions WebKit reported while `recordsListActions`, newest last (at most 500): the list, the request's
+  /// address and what the list did to it (`blockedLoad`, `redirected` and the like).
+  private(set) var listActions: [(list: String, url: URL, did: [String])] = []
+
+  /// What a list action WebKit reported did (its true flags), for `listActions`.
+  func noteListAction(_ action: NSObject, list: String, url: URL) {
+    guard recordsListActions else { return }
+    let did = ["blockedLoad", "blockedCookies", "madeHTTPS", "redirected", "modifiedHeaders"].filter {
+      action.responds(to: NSSelectorFromString($0)) && (action.value(forKey: $0) as? Bool) == true
+    }
+    listActions.append((list, url, did))
+    if listActions.count > 500 { listActions.removeFirst(listActions.count - 500) }
+  }
+
   // MARK: Pages
 
   /// A WebKit page made with this host's controller (a private one too): it runs the extensions that apply to it.

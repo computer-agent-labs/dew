@@ -1129,6 +1129,13 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     }
   }
 
+  /// A content rule list acted on one of this page's requests (WebKit's private delegate call): kept for a check that
+  /// asks (`WebKitExtensionHost.recordsListActions`).
+  @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
+  func _webView(_ webView: WKWebView, contentRuleListWithIdentifier identifier: String, performedAction action: NSObject, forURL url: URL) {
+    if #available(macOS 15.4, *) { extensionHost(of: webView)?.noteListAction(action, list: identifier, url: url) }
+  }
+
   /// The extension host whose controller this page's WebKit view runs, if any.
   @available(macOS 15.4, *)
   private func extensionHost(of webView: WKWebView) -> WebKitExtensionHost? {
