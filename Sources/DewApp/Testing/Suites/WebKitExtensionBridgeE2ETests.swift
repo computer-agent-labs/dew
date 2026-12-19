@@ -592,6 +592,62 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         _ = ctx.capture(w, "webkit-extension-bridge/tab-calls")
       }
 
+      s.test("a WebKit page freed in place keeps its extensions: its stand-in's document goes with the page's, at the address the page keeps; shown again, the content script runs in its next document and the stand-in follows its title and address",
+             timeout: 150, requires: web) { ctx in
+        guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }
+        guard DewExtensionBridge.available else { try ctx.skip("this engine has no patch 0077 (one extension, Chromium's)") }
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        guard app.runtime.keepsHistoryWhenFreeing else { try ctx.envBlocked("this engine can't free pages in place") }
+        let extensions = ctx.engine.extensions
+        let id = try await extensions.loadUnpacked(at: try ctx.checkoutFile("Tests/Fixtures/extension/bridge-page-probe"))
+        ctx.onCleanup { try? await extensions.uninstall(id) }
+        await extensions.refresh()
+        let host = try await WebKitExtensionsE2ESuites.host(ctx, app)
+        try await ctx.waitUntil("the probe in WebKit", timeout: 15) { host.statuses.first { $0.id == id }?.loaded == true }
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let address = f.url("/extension-matrix/light.html", ["n": "freed-a"])
+        let tree = try await ctx.workspace(d, "WebKit freed extensions", tree: [("page", []), ("other", [])],
+                                           urls: [address, f.url("/nav/a.html", ["n": "freed-other"], alt: true)])
+        try await ctx.clickRow(d, w, tree["page"])
+        let b = try await ctx.readyBrowser(d, w, tree["page"], fixtureReady: false, timeout: 30)
+        let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "page tab")
+        let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
+        @MainActor func probed() async throws {
+          try await ctx.waitForJS(b, "location.search.includes('n=freed-a') && document.readyState !== 'loading' "
+                                    + "&& document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
+        }
+        try await probed()
+        let standIn = try ctx.unwrap(WebKitExtensionBridge.shared.standIn(for: page), "its stand-in")
+        try await ctx.waitUntil("its stand-in has the page's address", timeout: 15) {
+          standIn.state.url?.absoluteString == address.absoluteString
+        }
+        _ = try await ctx.js(standIn, "(window.__freedMark = true, true)")
+
+        try await ctx.clickRow(d, w, tree["other"])
+        _ = try await ctx.readyBrowser(d, w, tree["other"], fixtureReady: false, timeout: 30)
+        await ctx.sleep(0.5)
+        ctx.expect(app.runtime.discard(tab), "the hidden WebKit page is freed in place")
+        ctx.expect(page.webView.url == nil, "its document went (a new, empty web view)")
+        // The stand-in's document goes too (what the extension had open in it closes), at the address the page keeps.
+        try await ctx.waitUntil("its stand-in's document went", timeout: 15) {
+          (try? await ctx.js(standIn, "window.__freedMark === true ? 'old' : 'new'"))?.string == "new"
+        }
+        ctx.expect(WebKitExtensionBridge.shared.standIn(for: page) === standIn, "the same stand-in")
+        ctx.expectEqual(standIn.state.url?.absoluteString, address.absoluteString, "at the address the page keeps")
+
+        try await ctx.clickRow(d, w, tree["page"])
+        try await ctx.waitUntil("it loads again where it was", timeout: 20) {
+          !tab.liveState.isDiscarded && b.state.url?.query()?.contains("freed-a") == true && !b.state.isLoading
+        }
+        try await probed()
+        // Its new web view's title and History API address reach the stand-in, as before it was freed.
+        _ = try await ctx.js(b, "(document.title = 'Freed and back', history.replaceState(null, '', location.pathname + '?n=freed-a&same=1'), true)")
+        try await ctx.waitUntil("the stand-in follows its title and address", timeout: 15) {
+          standIn.state.title == "Freed and back" && standIn.state.url?.query()?.contains("same=1") == true
+        }
+        _ = ctx.capture(w, "webkit-extension-bridge/freed-in-place")
+      }
+
       s.test("a page runs only its profile's extensions: no stand-in without one, storage changes only from its profile (a separate profile's apart, a private page's from its parent), a click on a private page's button runs the extension there, and an account's close ends its stand-ins",
              timeout: 180, requires: web) { ctx in
         guard #available(macOS 15.4, *) else { try ctx.skip("WebKit runs extensions from macOS 15.4 on") }

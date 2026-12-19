@@ -374,6 +374,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     discardedInteraction = interaction
     // The new web view's document is one nobody has used yet.
     personInteracted = false
+    // Its stand-in's document goes with this one (what extensions had open in it closes, as a tab Chrome discards keeps
+    // its address but not its document): told while the web view still has the address.
+    if #available(macOS 15.4, *) { WebKitExtensionBridge.shared.pageChanged(self, newDocument: true) }
     observations.removeAll()
     webView.stopLoading()
     webView.navigationDelegate = nil
@@ -391,6 +394,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     webView = Self.makeWebView(configuration, in: view)
     webView.pageZoom = zoom  // the page's zoom (`setZoomLevel`), kept in Dew's state too
     attach()
+    if #available(macOS 15.4, *) { extensionHost(of: webView)?.pageViewReplaced(self) }
     if let colorScheme { applyColorScheme(colorScheme) }
     // What the old document had going goes with it, as a Chromium page's freeing clears it.
     state.isDiscarded = true

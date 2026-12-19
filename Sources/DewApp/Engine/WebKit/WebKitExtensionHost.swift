@@ -1076,15 +1076,26 @@ final class WebKitExtensionHost: NSObject {
   /// A WebKit page made with this host's controller (a private one too): it runs the extensions that apply to it.
   func pageOpened(_ page: WebKitBrowserHandle) {
     guard !pages.contains(where: { $0 === page }) else { return }
-    let view = page.webView
+    pageEntries.append((WeakPage(page), Self.watch(page)))
+    WebKitExtensionBridge.shared.serve(page, extensions: applicable(to: page))
+  }
+
+  /// `page`'s web view was replaced (freed in place, `WebKitBrowserHandle.discard`): its address and title are watched
+  /// on the new one.
+  func pageViewReplaced(_ page: WebKitBrowserHandle) {
+    guard let index = pageEntries.firstIndex(where: { $0.page.page === page }) else { return }
+    pageEntries[index].watch = Self.watch(page)
+  }
+
+  /// Its address and title, on the web view it has now: the stand-in follows them.
+  private static func watch(_ page: WebKitBrowserHandle) -> [NSKeyValueObservation] {
     let changed: @MainActor () -> Void = { [weak page] in
       if let page { WebKitExtensionBridge.shared.pageChanged(page, newDocument: false) }
     }
-    pageEntries.append((WeakPage(page), [
-      view.observe(\.url) { _, _ in MainActor.assumeIsolated { changed() } },
-      view.observe(\.title) { _, _ in MainActor.assumeIsolated { changed() } },
-    ]))
-    WebKitExtensionBridge.shared.serve(page, extensions: applicable(to: page))
+    return [
+      page.webView.observe(\.url) { _, _ in MainActor.assumeIsolated { changed() } },
+      page.webView.observe(\.title) { _, _ in MainActor.assumeIsolated { changed() } },
+    ]
   }
 
   func pageClosed(_ page: WebKitBrowserHandle) {
