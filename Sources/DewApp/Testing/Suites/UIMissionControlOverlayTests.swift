@@ -441,7 +441,8 @@ extension UISuites {
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
         p.standardOutput = out
-        p.standardError = out
+        // Output only: `defaults read` of a missing key says so on stderr, which isn't its value.
+        p.standardError = FileHandle.nullDevice
         try? p.run()
         p.waitUntilExit()
         return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -463,6 +464,45 @@ extension UISuites {
       guard overlays.diagnostics().contains("state=none") else {
         throw E2EEnvBlocked(description: "a Mission Control left open didn't close: \(overlays.diagnostics())")
       }
+      // The strip shows the other stages, so it needs another app's window: with Dew's window alone it has nothing to
+      // show and no window of its own, and Stage Manager on looks like Stage Manager off. A Finder window on a folder of
+      // the test's own is that other stage; Dew coming forward puts it in the strip.
+      @MainActor func finderWindows() -> Int {
+        (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap(WindowServerWindow.init(info:))
+          .filter { $0.owner == "Finder" && $0.layer == 0 }.count
+      }
+      @MainActor func finderAXWindows() -> [AXUIElement] {
+        guard AXIsProcessTrusted(),
+              let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { return [] }
+        var windows: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(finder.processIdentifier), kAXWindowsAttribute as CFString,
+                                            &windows) == .success else { return [] }
+        return windows as? [AXUIElement] ?? []
+      }
+      // Only a window the reveal opened is closed. With Finder's "Open folders in tabs instead of new windows" the folder
+      // comes up as a tab in a window that was already open, which then has its title: closing that window would close
+      // the tabs beside it too. That tab is left; removing the folder is enough there.
+      @MainActor func closeFinderWindow(titled title: String, openedSince before: [AXUIElement]) {
+        for window in finderAXWindows() where !before.contains(where: { CFEqual($0, window) }) {
+          var name: CFTypeRef?
+          var close: CFTypeRef?
+          guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &name) == .success, name as? String == title,
+                AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &close) == .success, let close else { continue }
+          AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
+        }
+      }
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-stage-\(UUID().uuidString.prefix(8))")
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let item = folder.appendingPathComponent("stage.txt")
+      try Data("stage".utf8).write(to: item)
+      let finderBefore = finderAXWindows()
+      ctx.onCleanup {
+        closeFinderWindow(titled: folder.lastPathComponent, openedSince: finderBefore)
+        try? FileManager.default.removeItem(at: folder)
+      }
+      NSWorkspace.shared.activateFileViewerSelecting([item])
+      // Finder may show it in a window it already had open: any Finder window is a stage of its own.
+      try await ctx.waitUntil("a Finder window on the screen", timeout: 10) { finderWindows() > 0 }
       try await ctx.env.ensureForeground(w)
       let frameBefore = w.frame
       let windowsBefore = windowManagerWindows()
