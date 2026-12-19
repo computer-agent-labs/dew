@@ -1411,11 +1411,13 @@ extension UISuites {
                    FrontSampler.hasCalls ? "\(answered) of \(looks.count) looks answered" : "no _CPSGetFrontProcess, CPSGetKeyFocusProcess or _CPSEqualProcess on this macOS")
         // The click on the float makes Dew the front app for the press itself (as any click on a window of its own
         // does), and it can stay so for a moment as the button comes up. A stretch of looks with Dew in front lasts at most
-        // from its first look to the next look without it.
-        var held = 0.0, longest = 0.0, from: Double?
+        // from its first look to the next look without it; it can have ended as early as its own last look, so the gap after
+        // that last look is the reads' own slack (one look's worth, the longest such gap, allowed once, and no more than the run's usual gap: below).
+        var held = 0.0, longest = 0.0, slack = 0.0, from: Double?, lastDew = 0.0
         var stretches: [String] = []
         for (index, look) in looks.enumerated() {
           if look.dewFront {
+            lastDew = look.at
             if from == nil {
               from = look.at
               let gap = index > 0 ? look.at - looks[index - 1].at : 0
@@ -1424,6 +1426,7 @@ extension UISuites {
           } else if let begun = from {
             held += look.at - begun
             longest = max(longest, look.at - begun)
+            slack = max(slack, look.at - lastDew)
             stretches[stretches.count - 1] += String(format: " to %.1f ms", look.at)
             from = nil
           }
@@ -1436,11 +1439,16 @@ extension UISuites {
         let unread = looks.count - answered
         let slowest = looks.map(\.took).max() ?? 0
         let gaps = zip(looks, looks.dropFirst()).map { $1.at - $0.at }
+        // The slack is one look's usual gap at most (the 95th percentile of this run's gaps): a stall of the reads right as
+        // a stretch ended says nothing about when it did, and isn't allowed.
+        let usualGap = gaps.sorted().dropFirst(Int(Double(gaps.count) * 0.95)).first ?? 0
+        slack = min(slack, usualGap)
         ctx.log(String(format: "minimize from Finder: Dew in front in %d of %d looks (key focus in %d; %d unanswered), at most %.1f ms in all, longest %.1f ms; %@; released at %.1f ms; looks %.1f ms apart at most, the slowest read %.2f ms",
                        dewLooks, looks.count, focusLooks, unread, held, longest, stretches.joined(separator: ", "), released,
                        gaps.max() ?? 0, slowest))
-        ctx.expect(held <= 16, "minimize from Finder: Dew has the front and the menu bar no more than a frame in all",
-                   String(format: "at most %.1f ms in all, longest %.1f ms: %@", held, longest, stretches.joined(separator: ", ")))
+        ctx.expect(held <= 16 + slack, "minimize from Finder: Dew has the front and the menu bar no more than a frame in all",
+                   String(format: "at most %.1f ms in all, longest %.1f ms, %.1f ms of it the reads' slack: %@", held, longest, slack,
+                          stretches.joined(separator: ", ")))
         let after = looks.filter { $0.dewFront && $0.at > released + 30 }.map { Int($0.at) }
         ctx.expect(after.isEmpty, "minimize from Finder: Finder has the front and the menu bar from just after the release on",
                    "Dew's at \(after.prefix(8)) ms of \(looks.count) looks")
