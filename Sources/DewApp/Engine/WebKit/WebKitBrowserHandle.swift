@@ -120,6 +120,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     let passkeys = WebKitPasskeyPage()
     self.passkeys = passkeys
     controller.addScriptMessageHandler(passkeys, contentWorld: WebKitPageScripts.world, name: WebKitPasskeys.handlerName)
+    controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.iconHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
     container.layer?.backgroundColor = NSColor.white.cgColor  // color: the page's white until it reports its own (`refresh`)
@@ -1380,6 +1381,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       var s = state
       s.mediaSession = sessions.current?.session
       set(s, .mediaSession)
+    case WebKitPageScripts.iconHandler:
+      // The page's own icon, as a Chromium page's (its links, else its site's /favicon.ico), which Dew's loader fetches.
+      guard frame.isMainFrame, let links = WebKitFavicon.links(in: body) else { return }
+      var s = state
+      s.faviconURL = WebKitFavicon.pick(links, page: committedURL ?? state.url)
+      set(s, .favicon)
     case WebKitPageScripts.editHandler:
       // Something typed into a field: a reload would lose it (the funnel's unsaved-input check).
       delegate?.browserUserDidEdit(self)
@@ -1985,6 +1992,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.hasProtectedVideo = false
     s.isAudible = false
     s.isCrashed = false
+    // Its icon is the new document's, once it says (`iconHandler`).
+    s.faviconURL = nil
     // The old document's sessions, its frames' too, went with it.
     sessions.reset()
     sessionFrames.removeAll()

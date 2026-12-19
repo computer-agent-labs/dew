@@ -37,10 +37,40 @@ enum WebKitPageScripts {
   }
   static let focusHandler = "dewFocus"
 
+  /// The page's icon links (`<link rel~=icon>`, in document order), told as they change (`WebKitFavicon` picks one), in
+  /// the main frame only. Looked at once the document is parsed, then on changes in its head (a page that sets its icon
+  /// later, or changes it to show a count), at most every 100 ms.
+  static let iconHandler = "dewIcon"
+  static let iconWatcher = """
+  (() => {
+    const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(iconHandler);
+    if (!h) return;
+    let last = null, pending = false;
+    const read = () => {
+      pending = false;
+      const out = [];
+      for (const l of document.querySelectorAll('link[rel]')) {
+        if (!l.relList || !l.relList.contains('icon') || !l.href) continue;
+        out.push(l.href);
+        if (out.length >= \(WebKitFavicon.maxLinks)) break;
+      }
+      const now = JSON.stringify(out);
+      if (now !== last) { last = now; try { h.postMessage(now); } catch (e) {} }
+    };
+    read();
+    const head = document.head || document.documentElement;
+    new MutationObserver(() => { if (!pending) { pending = true; setTimeout(read, 100); } })
+      .observe(head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel'] });
+    // Back from the back/forward cache: its commit is a new one for the app, which drops the icon until it's told again.
+    window.addEventListener('pageshow', e => { if (e.persisted) { last = null; read(); } }, true);
+  })();
+  """
+
   static var userScripts: [WKUserScript] {
     [WKUserScript(source: sessionKeeper, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page),
      WKUserScript(source: watcher, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world),
-     WKUserScript(source: WebKitFocusScript.source(handler: focusHandler), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)]
+     WKUserScript(source: WebKitFocusScript.source(handler: focusHandler), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world),
+     WKUserScript(source: iconWatcher, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world)]
   }
 
   /// The events between `sessionKeeper` (the page's world) and the watcher (Dew's): DOM events reach every world, and

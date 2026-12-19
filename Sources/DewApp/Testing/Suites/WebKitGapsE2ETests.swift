@@ -506,6 +506,22 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the sidebar away, the box lights under the pointer", timeout: 3) { await lit() }
         ctx.expect(await moves() > under, "and the page hears the pointer's moves")
       }
+
+      // A WebKit page's own icon, as a Chromium page's: its `<link rel=icon>`, on its row; the next page's its own; one the
+      // page changes later follows (before, a WebKit page had no icon of its own).
+      s.test("favicon: a WebKit page's row shows the page's own icon, and follows a change", timeout: 60, requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
+        let page = try ctx.unwrap(b.state.url, "its address")
+        func icon(_ color: String) -> URL? { URL(string: "/favicon.png?color=\(color)", relativeTo: page)?.absoluteURL }
+        try await ctx.waitUntil("its own icon", timeout: 5) { b.state.faviconURL == icon("e11d48") && tab.faviconURL == icon("e11d48") }
+        await ctx.sleep(1)
+        _ = ctx.capture(w, "webkit-favicon")
+        b.load(try ctx.fixture("/nav/b.html"))
+        try await ctx.waitUntil("the next page's own", timeout: 10) { tab.faviconURL == icon("2563eb") }
+        _ = try await Self.pageWorld(b, "(document.querySelector('link[rel=icon]').href = '/favicon.png?color=16a34a', true)")
+        try await ctx.waitUntil("a change the page makes", timeout: 5) { tab.faviconURL == icon("16a34a") }
+      }
     }]
   }
 
