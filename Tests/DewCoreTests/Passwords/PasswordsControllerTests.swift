@@ -1105,16 +1105,29 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertNil(separateSites.pendingSaves[tab], "a two-step username belongs only to its password site")
   }
 
+  // not timing: the hide is at least 300 ms after the blur however slow the Mac; only the canceled hide comes sooner
   func testBlurHidesUnlessThePointerIsOnTheList() async throws {
     let controller = makeController()
     focus(controller)
+    // A hide sends the page its list as not showing: awaited, and timed from the second blur.
+    let clock = ContinuousClock()
+    var hiddenAt: ContinuousClock.Instant?
+    let hidden = expectation(description: "the second blur hides the list")
+    let runScript = controller.runScript
+    controller.runScript = { tabID, script in
+      runScript(tabID, script)
+      if script.contains(#""showing":false"#), hiddenAt == nil { hiddenAt = clock.now; hidden.fulfill() }
+    }
     send(controller, #"{"type":"blur","token":"\#(token)"}"#)
     controller.cancelHide(tab)
-    try await Task.sleep(for: .milliseconds(40))
     XCTAssertEqual(controller.suggestions[tab]?.visible, true)
+    // The canceled hide was due 10 ms on; this one is due 300 ms on, so one sooner is the canceled one.
+    controller.blurDelay = .milliseconds(300)
+    let blurred = clock.now
     send(controller, #"{"type":"blur","token":"\#(token)"}"#)
-    try await Task.sleep(for: .milliseconds(40))
+    await fulfillment(of: [hidden], timeout: 5)
     XCTAssertEqual(controller.suggestions[tab]?.visible, false)
+    XCTAssertGreaterThanOrEqual(try XCTUnwrap(hiddenAt) - blurred, .milliseconds(300), "the canceled hide never ran")
   }
 
   func testFillTargetRejectsReplacementFramePromotedDuringAuthentication() async throws {
