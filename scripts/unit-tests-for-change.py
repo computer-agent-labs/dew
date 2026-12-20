@@ -11,9 +11,11 @@
                                                         one line for `make test UNIT_BASE=…`: ALL, NONE or the
                                                         -only-testing: flags (the reasons go to stderr)
     scripts/unit-tests-for-change.py --default-base     the base a plain `make test` uses: the merge-base of HEAD
-                                                        with origin/main (main without an origin), or ALL (HEAD on
-                                                        main, the main branch out, no such ref, or an origin
-                                                        that is a folder); the mode line goes to stderr
+                                                        with origin/main (main without an origin); HEAD itself
+                                                        when it is on main and Private/ has a change of its own;
+                                                        or ALL (HEAD on main with none, the main branch out, no
+                                                        such ref, or an origin that is a folder); the mode line
+                                                        goes to stderr
     scripts/unit-tests-for-change.py --check-run DERIVED_DATA FLAGS…
                                                         after the run: fails when it ran no test, or when a selected
                                                         class didn't run every one of its tests (passed, failed and
@@ -1055,7 +1057,8 @@ def default_base():
     origin is a folder (a clone of a local checkout, or a copy of a bare base.git) can't tell how old its main is, so it
     runs everything unless UNIT_BASE is given. HEAD on main (the merge-base is HEAD itself) runs everything: an empty
     change must never run nothing, and main gets the full suite. So does a checkout with the main (or master) branch out,
-    even one ahead of origin/main: its commits are main's."""
+    even one ahead of origin/main: its commits are main's. HEAD on main with Private/, as a checkout of its own, having a
+    change of its own is the exception (private_only): then the base is HEAD, and the change is Private/'s."""
     try:
         head = git("rev-parse", "--verify", "HEAD^{commit}").strip()
     except (subprocess.CalledProcessError, OSError):
@@ -1078,7 +1081,7 @@ def default_base():
         except subprocess.CalledProcessError:
             return "ALL", None, f"HEAD and {ref} share no commit"
         if base == head:
-            return "ALL", None, f"HEAD {head[:9]} is on {ref}, no change to select for"
+            return private_only(head, ref)
         try:
             branch = git("symbolic-ref", "--quiet", "--short", "HEAD").strip()
         except subprocess.CalledProcessError:
@@ -1088,6 +1091,28 @@ def default_base():
         return "BASE", base, f"the merge-base of HEAD and {ref}"
     return "ALL", None, f"no {' or '.join(refs)} in this checkout"
 
+
+def private_only(head, ref):
+    """default_base's answer for a public HEAD on main: ("BASE", HEAD, why) when Private/ is a checkout of its own with
+    a change of its own (commits since its merge-base with its main, or uncommitted or untracked files), so public is
+    diffed at HEAD and Private/ from its own base (select); else ("ALL", None, why), as for any HEAD on main. Private/'s
+    main (or master) branch out with commits of its own runs everything too: they are its main's, as public's would be."""
+    on = f"HEAD {head[:9]} is on {ref}"
+    private = private_checkout()
+    if not isinstance(private, tuple):
+        return "ALL", None, f"{on}, no change to select for"
+    root, pbase = private
+    phead = git("rev-parse", "HEAD", cwd=root).strip()
+    if phead == pbase and clean(root):
+        return "ALL", None, f"{on}, no change to select for"
+    try:
+        branch = git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=root).strip()
+    except subprocess.CalledProcessError:
+        branch = None   # detached
+    if phead != pbase and branch in ("main", "master"):
+        return "ALL", None, (f"{on}, and Private/ has {branch} out, {phead[:9]}, ahead of its main: its commits are "
+                             "main's")
+    return "BASE", head, f"{on}; Private/ has a change of its own since {pbase[:9]}, its merge-base with its main"
 
 def private_checkout():
     """Private/ when it is a checkout of its own (Private/.git): (its root, its base), the base being the merge-base of

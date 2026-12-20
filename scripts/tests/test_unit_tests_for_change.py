@@ -807,6 +807,27 @@ class DefaultBaseTests(SelectorTests):
     def test_on_main_it_runs_everything(self):
         self.assertEqual(selector.default_base(), ("ALL", None, f"HEAD {self.base[:9]} is on main, no change to select for"))
 
+    def test_on_main_a_change_of_privates_own_diffs_public_at_its_head(self):
+        self.private_checkout()
+        pbase = self.private("rev-parse", "HEAD").strip()
+        self.git("checkout", "-q", "-b", "work")
+        on_main = f"HEAD {self.base[:9]} is on main"
+        self.assertEqual(selector.default_base(), ("ALL", None, f"{on_main}, no change to select for"), "a clean Private/")
+        why = f"{on_main}; Private/ has a change of its own since {pbase[:9]}, its merge-base with its main"
+        self.write("Private/docs/notes.md", "# Notes\nmore\n")
+        self.assertEqual(selector.default_base(), ("BASE", self.base, why), "uncommitted")
+        self.private("switch", "-q", "-c", "work")
+        self.private("commit", "-q", "-am", "notes")
+        self.assertEqual(selector.default_base(), ("BASE", self.base, why), "committed")
+        self.assertEqual(selector.select(self.base)[:2], ("SOME", set()), "a private doc: no unit test")
+        # Private/'s main branch out, ahead of its origin/main: its commits are main's, as public's would be.
+        self.private("update-ref", "refs/remotes/origin/main", pbase)
+        self.private("branch", "-f", "main", "HEAD")
+        self.private("switch", "-q", "main")
+        verdict, base, why = selector.default_base()
+        self.assertEqual((verdict, base), ("ALL", None))
+        self.assertIn("Private/ has main out", why)
+
     def test_a_branch_without_an_origin_uses_its_merge_base_with_main(self):
         self.branch_with("docs/testing.md", "# Testing\nmore\n")
         self.assertEqual(selector.default_base(), ("BASE", self.base, "the merge-base of HEAD and main"))
@@ -1267,6 +1288,32 @@ class LastPassTests(unittest.TestCase):
         picked, line, _ = self.pick()
         self.assertIn(f"Private/ doesn't descend from {phead[:9]}", line)
         self.assertIn("DewCoreTests/TipDeckTests", picked)
+
+    def test_a_change_only_private_has_picks_from_publics_head_and_is_remembered(self):
+        # Public's HEAD is on main: only Private/'s own change is selected for, and a pass of it records both heads.
+        self.private_checkout()
+        self.private("switch", "-q", "-c", "work")
+        self.write("Private/docs/notes.md", "# Notes\nmore\n")
+        self.private("commit", "-q", "-am", "notes")
+        picked, line, _ = self.pick()
+        self.assertEqual(picked, "NONE", "a private doc")
+        self.assertIn(f"from the PR's base {self.base[:9]} (HEAD {self.base[:9]} is on main; Private/ has", line)
+        self.write("Private/Tests/DewCoreTests/Search/RankSpellTests.swift",
+                   "import XCTest\nfinal class RankSpellTests: XCTestCase {\n  func testIt() { rankAll(); rankAll() }\n}\n")
+        self.private("commit", "-q", "-am", "speller")
+        self.assertEqual(self.pick()[0], {"DewCoreTests/RankSpellTests"})
+        heads = (self.base, self.private("rev-parse", "HEAD").strip())
+        self.assertEqual(self.call("--tested-heads")[1], f"{heads[0]},{heads[1]}\n")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            selector.record_run(heads, 0, test_results("RankSpellTests"), ["-only-testing:DewCoreTests/RankSpellTests"],
+                                "host T1")
+        self.assertIn(f"remembered {self.base[:9]} as passed", out.getvalue())
+        self.write("Private/docs/notes.md", "# Notes\nmore\nagain\n")
+        self.private("commit", "-q", "-am", "notes again")
+        picked, line, err = self.pick()
+        self.assertEqual(picked, "NONE")
+        self.assertIn(f"from the last head that passed, {self.base[:9]}", line)
+        self.assertIn(f"Private/ {heads[1][:9]}..its working tree", err)
 
 class RunCheckTests(unittest.TestCase):
     @staticmethod
