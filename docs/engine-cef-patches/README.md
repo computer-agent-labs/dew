@@ -785,3 +785,56 @@ before, behind its hook.
   its plain error card. Release engines have it from `4C4C4481` on.
 
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
+
+0077, 0101 and 0104 joined the 158 release engine (2026-12-20): engine `4C4C4496-5555-3144-A11B-15F60F42E836`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C446F-5555-3144-A136-9FC4877012F4` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C4481`
+and `4C4C44D6`, built `--official` with all 83 patches applied in name order: `4C4C4481`'s 80 unchanged, and these
+three. No file they touch is under `r1-storage-paths.txt`. They change no feature default and touch neither os_crypt,
+the cookie store's code nor profile storage: 0077's chrome.storage export goes through `StorageFrontend`'s existing
+calls, and for data 0101 only takes access away.
+
+- `0077-extension-bridge-for-other-engines.patch` (one extension, Chromium's, for pages in another engine). Ports
+  opened as a stand-in tab's content script or frame, stand-ins free of content scripts, and their scripting calls,
+  captures and tab calls (`tabs.update`, `reload`, `goBack`, `goForward`, `duplicate`) go to the embedder, and so
+  does chrome.storage. A stand-in's document is a placeholder the engine serves at the page's address, and a stand-in
+  is never discarded and adds nothing to history. `dew_extension_bridge_frame_v1` names the page's subframes, as an
+  extension's content scripts there see them: that extension's webNavigation lists them (`getAllFrames`, `getFrame`)
+  and gets their documents' events. `dew_extension_bridge_tab_id_v1` is a stand-in's tab id as extensions see it.
+  `dew_extension_storage_v1` reads and writes an extension's chrome.storage through `StorageFrontend`, after the checks
+  Chrome's storage API makes (`managed` read-only). `dew_extension_state_v1` is what an
+  extension set up at run time (its enabled rulesets, static rules turned off, dynamic and session rules, registered
+  content scripts), and an `extensionStateChanged` event says when that changes. A stand-in is closed still marked:
+  its going ends its channels, scripts, captures and tab calls. Exports `dew_extension_bridge_*_v1`,
+  `dew_extension_storage_v1` and `dew_extension_state_v1`; engine self-test `extbridge`. Without its exports
+  (`DewExtensionBridge.available`) WebKit pages run no extensions. Release engines have it from `4C4C4496` on.
+- `0101-stand-ins-share-a-process.patch` (0077's stand-ins of every site go in one renderer process kept for stand-ins,
+  `EmbedderIsolationInfo::CreateForDewStandIn`, a mark on the process lock and site info, instead of a process per
+  site). Sharing it, a stand-in commits nothing but Dew's placeholder and follows no redirect, and its frames bind only
+  an allowlist of interfaces; what would reach outside it (downloads, dialogs, fullscreen, new windows and URLs opened
+  elsewhere, protocol handlers, menus and drags, history, focus and its window) is refused, by name in the log (once
+  per process and name). Data: the process hosts its placeholders' origins but reads data for none
+  (`CanAccessDataForCommittedOrigin` fails with `dew_stand_in_restrictions`, as a PDF process's does), and its frames
+  get no cookie manager, IndexedDB, Cache Storage, storage buckets, file system manager, service worker container or
+  workers. Network: every network loader factory its frames get (their own, their isolated worlds', keepalive and
+  prefetch) refuses each request with `ERR_ACCESS_DENIED`, by scheme in the log (once per process). The `filesystem:`
+  and `chrome-extension:` factories stay: the data refusal above covers `filesystem:`, and `chrome-extension:` serves
+  only web-accessible resources. Only the C++ process policy is patched: Chromium's Rust one (off by default, and Dew
+  turns it on nowhere) has none of it, and its lock transition already refuses the re-lock below. A stand-in's first
+  site re-locks an unused any-site process with the stand-in's isolation info; upstream plans to remove the C++ path's
+  leave to lock an any-site process twice (crbug.com/568893320), and 0101 then needs another way to mark that process.
+  It needs 0077. One export, in 0077's bridge file: `dew_stand_in_process_v1(browser_id)` gives the stand-in page's
+  renderer pid (0 while it starts, -1 for a page that isn't a stand-in). On an engine without it each stand-in takes
+  the process its site would. Release engines have it from `4C4C4496` on.
+- `0104-security-warnings-ask-embedder.patch` (Chrome's full-page security warnings for a form sent from a secure page
+  to an insecure address and for a lookalike site ask the embedder, and Chrome's safety tip bubble never shows). Where
+  the insecure-form and lookalike throttles turn a page away with their warning, they call the hook set with
+  `dew_set_security_warning_hook_v1` (browser id, the warning: 1 insecure form, 2 lookalike, the URL, the warned URL,
+  and for a lookalike the site it looks like when there is one) and commit an empty page instead of Chrome's, so no
+  Chrome title reaches the tab. The warning page itself is still made and kept by the tab helper, so
+  `dew_security_warning_command_v1(browser id, url, command)` answers it with Chrome's own commands (1 proceed, 0 don't
+  proceed) while it is the page's: Send anyway resubmits the form this once; Continue to site lets the lookalike
+  through until the browser quits (the profile's own in-memory allowlist, its own for an off-the-record profile);
+  don't proceed opens the suggested site in its place. While the hook is set the safety tip observer finishes its
+  check without the bubble. Without the exports each warning is the app's plain error card over Chrome's page.
+  Release engines have it from `4C4C4496` on.

@@ -325,7 +325,7 @@ bool FedCmEnabled();
 bool HttpsFirstAsksEmbedderSupported();
 // Registers the hook (no-op without the patch). After CefInitialize, on the UI thread.
 void InstallHttpsFirstHook();
-// Chromium patch 0104 (docs/engine-cef-patches/pending/0104-security-warnings-ask-embedder.patch): a form on a secure
+// Chromium patch 0104 (docs/engine-cef-patches/0104-security-warnings-ask-embedder.patch): a form on a secure
 // page sent to an insecure address, and a lookalike site, tell Dew before their load error, and Chrome shows neither
 // its own warning page nor its safety tip bubble while Dew has its hook; Dew shows its warning, whose buttons are
 // Chrome's own. Without the patch, they stay Dew's usual error card.

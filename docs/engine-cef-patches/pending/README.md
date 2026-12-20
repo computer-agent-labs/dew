@@ -20,52 +20,13 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-- `0077-extension-bridge-for-other-engines.patch`: one extension, Chromium's, for pages in another engine: ports opened
-  as a stand-in tab's content script or frame, stand-ins free of content scripts, their scripting calls, captures and
-  tab calls (`tabs.update`, `reload`, `goBack`, `goForward`, `duplicate`) to the embedder, and chrome.storage for the
-  embedder. A stand-in's document is a placeholder the engine serves at the page's address, and a stand-in is never
-  discarded. `dew_extension_bridge_frame_v1` names the page's subframes, as an extension's content scripts there see
-  them: that extension's webNavigation lists them (`getAllFrames`, `getFrame`) and gets their documents' events.
-  `dew_extension_bridge_tab_id_v1` is a stand-in's tab id as extensions see it. `dew_extension_state_v1` is what an
-  extension set up at run time (its enabled rulesets, static rules turned off, dynamic and session rules, registered
-  content scripts), and an `extensionStateChanged` event says when that changes. A stand-in is closed still marked:
-  its going ends its channels, scripts, captures and tab calls. Exports `dew_extension_bridge_*_v1`,
-  `dew_extension_storage_v1` and `dew_extension_state_v1`; engine self-test `extbridge`. Without its exports
-  (`DewExtensionBridge.available`) WebKit pages run no extensions.
-- `0101-stand-ins-share-a-process.patch`: 0077's stand-ins of every site go in one renderer process kept for stand-ins
-  (`EmbedderIsolationInfo::CreateForDewStandIn`, a mark on the process lock and site info), instead of a process per
-  site. Sharing it, a stand-in commits nothing but Dew's placeholder and follows no redirect, and its frames bind only
-  an allowlist of interfaces; what would reach outside it (downloads, dialogs, fullscreen, new windows and URLs opened
-  elsewhere, protocol handlers, menus and drags, history, focus and its window) is refused, by name in the log (once per
-  process and name). Data: the process hosts its placeholders' origins but reads data for none
-  (`CanAccessDataForCommittedOrigin` fails with `dew_stand_in_restrictions`, as a PDF process's does), and its frames
-  get no cookie manager, IndexedDB, Cache Storage, storage buckets, file system manager, service worker container or
-  workers. Network: every network loader factory its frames get (their own, their isolated worlds', keepalive and
-  prefetch) refuses each request with `ERR_ACCESS_DENIED`, by scheme in the log (once per process). The `filesystem:`
-  and `chrome-extension:` factories stay: the data refusal above covers `filesystem:`, and `chrome-extension:` serves
-  only web-accessible resources. Only the C++ process policy is patched: Chromium's Rust one
-  (`ChildProcessSecurityPolicyRust` and `ChildProcessSecurityPolicyRustProcessState`, off by default, and Dew turns
-  neither on) has none of it, and its lock transition already refuses the re-lock below. A stand-in's first site
-  re-locks an unused any-site process with the stand-in's isolation info; upstream plans to remove the C++ path's leave
-  to lock an any-site process twice (crbug.com/568893320), and 0101 then needs another way to mark that process. It
-  needs 0077, and on an engine without it each stand-in takes the process its site would. One export, in 0077's bridge
-  file: `dew_stand_in_process_v1(browser_id)` gives the stand-in page's renderer pid from the browser process (0 while
-  it starts, -1 for a page that isn't a stand-in), since a stand-in's frames are refused CEF's frame interface and can't
-  answer for themselves. The extbridge self-test's process rows read it, and go ENV on an engine without it.
-- `0104-security-warnings-ask-embedder.patch`: Chrome's full-page security warnings for a form sent from a secure page
-  to an insecure address and for a lookalike site ask the embedder, and Chrome's safety tip bubble never shows. Where
-  the insecure-form and lookalike throttles turn a page away with their warning, they call the hook set with
-  `dew_set_security_warning_hook_v1` (browser id, the warning: 1 insecure form, 2 lookalike, the URL, the warned URL,
-  and for a lookalike the site it looks like when there is one) and commit an empty page instead of Chrome's, so no
-  Chrome title reaches the tab. The warning page itself is still made and kept by the tab helper, so
-  `dew_security_warning_command_v1(browser id, url, command)` answers it with Chrome's own commands (1 proceed, 0 don't
-  proceed) while it is the page's: Send anyway resubmits the form this once; Continue to site lets the lookalike
-  through until the browser quits (the profile's own allowlist, its own for an off-the-record profile); don't proceed
-  opens the suggested site in its place. While the hook is set the safety tip observer finishes its check without the
-  bubble. One concern, three Chromium files and the tab helper plus CEF's exports: an embedder showing security
-  warnings its own way. Without the exports each warning is the app's plain error card over Chrome's page.
+Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
 
-`0026-COVERAGE.md` stays here, which code links to.
+On 2026-12-20: 0077 (one extension, Chromium's, for pages in another engine: `dew_extension_bridge_*_v1`,
+`dew_extension_storage_v1`, `dew_extension_state_v1`), 0101 (0077's stand-ins share one renderer process,
+`dew_stand_in_process_v1`) and 0104 (security warnings ask the embedder, `dew_set_security_warning_hook_v1`) moved to
+the top level, with the official 158 engine that holds them (`4C4C4496-5555-3144-A11B-15F60F42E836`, and
+`4C4C446F-5555-3144-A136-9FC4877012F4` for Intel); their stories are in `../README.md`.
 
 On 2026-12-18: 0098 (the floating video window is a non-activating panel, `DewNativeWidgetMacNSPanel`), 0100 (the
 floating video window's controls stay up under the pointer), 0102 (Task Manager names extension processes and loads a
