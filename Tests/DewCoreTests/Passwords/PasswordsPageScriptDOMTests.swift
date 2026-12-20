@@ -127,18 +127,6 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await webView.evaluateJavaScript(script)
   }
 
-  /// Awaits a bounded timer inside the page using `callAsyncJavaScript` (avoiding `requestAnimationFrame`, which
-  /// WebKit may suspend in a windowless `WKWebView`) so async observers, timers, and message posts flush before
-  /// asserting absence.
-  private func drainPage(ms: Int = 120) async throws {
-    _ = try await webView.callAsyncJavaScript(
-      "await new Promise(function (resolve) { setTimeout(function () { resolve(0); }, ms); }); return 0;",
-      arguments: ["ms": ms],
-      in: nil,
-      contentWorld: .page
-    )
-  }
-
   private func dispatch(_ payload: PasswordsPageScript.DispatchPayload) async throws {
     if !payload.token.isEmpty, let frame = recorder.frames[payload.token] {
       _ = try await webView.evaluateJavaScript(PasswordsPageScript.dispatchScript(payload) + " 0", in: frame, contentWorld: .page)
@@ -482,14 +470,24 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await until { self.recorder.last("focus") != nil }
     let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
     try await dispatch(.list(origin: "https://login.example.com", token: token, showing: true, highlighted: true))
-    // The watch's first call (a look at the field) comes with the next frame: counted from after it.
-    try await Task.sleep(for: .milliseconds(200))
+    // The watch's first call (a look at the field) comes with the next frame, and can watch again from it: counted from
+    // after two frames' intersection callbacks. An observer made later on the same field is called back after the
+    // watch's, in the same task (or, should the view hold frames back, after 3 s).
+    for _ in 0..<2 {
+      _ = try await webView.callAsyncJavaScript("""
+        await new Promise(function (seen) {
+          var o = new IntersectionObserver(function () { o.disconnect(); seen(0); }); o.observe(document.getElementById('u'));
+          setTimeout(function () { o.disconnect(); seen(0); }, 3000);
+        }); return 0;
+        """, arguments: [:], in: nil, contentWorld: .page)
+    }
     try await js("""
       window.__looks = 0;
       var u = document.getElementById('u'), own = u.getBoundingClientRect.bind(u);
       u.getBoundingClientRect = function () { window.__looks++; return own(); }; 0
       """)
-    try await Task.sleep(for: .milliseconds(1300))
+    // Past the 1 s timer that looks again at a field clipped away, on the page's clock.
+    try await PageScriptInjection.drainPage(webView, ms: 1100)
     let looks = try await js("window.__looks") as? Int
     XCTAssertEqual(looks, 0, "a still field isn't looked at")
 
@@ -558,7 +556,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(20))
     }
     XCTAssertTrue(sawDown, "down arrow keydown must reach the populated password field")
-    try await drainPage(ms: 80)
+    try await PageScriptInjection.drainPage(webView, ms: 80)
     XCTAssertNil(recorder.last("key"), "keys on a populated field after detached blur must not be swallowed")
   }
 
@@ -942,7 +940,8 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
           setTimeout(function () { a.textContent = ''; }, 30);
         }, 10); 0
         """)
-      try await Task.sleep(for: .milliseconds(300))
+      try await until(timeout: 3) { self.recorder.last("fields")?["hasPassword"] as? Bool == true }
+      try await PageScriptInjection.drainPage(webView, ms: 100)
       XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true, "\(order)")
       XCTAssertNil(recorder.last("focus"), "\(order)")
     }
@@ -1503,7 +1502,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(schedLabelReply?["submitted"] as? Bool, true, "unmutated button should schedule the 120ms submit timer")
     // Mutate button text AFTER the 120ms timer is scheduled and BEFORE it fires.
     try await js("document.getElementById('bs').textContent = 'Delete my account'; 0")
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let labelClicks = try await js("window.__btnClicked") as? Int
     XCTAssertEqual(labelClicks, 0, "button mutated to Delete my account during 120ms delay must not be clicked")
 
@@ -1513,7 +1512,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
                                                                                      token: sendToken, username: "octo", password: "secret"))) as? [String: Any]
     XCTAssertEqual(schedResetReply?["submitted"] as? Bool, true)
     try await js("document.getElementById('bs').setAttribute('type', 'reset'); 0")
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let resetClicks = try await js("window.__btnClicked") as? Int
     XCTAssertEqual(resetClicks, 0, "submit button mutated to type=reset during 120ms delay must not be clicked")
 
@@ -1521,7 +1520,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await js("var b = document.getElementById('bs'); b.setAttribute('type', 'submit'); document.getElementById('us').value = ''; document.getElementById('ps').value = ''; 0")
     _ = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                    token: sendToken, username: "octo", password: "secret")))
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let positiveClicks = try await js("window.__btnClicked") as? Int
     XCTAssertEqual(positiveClicks, 1, "unmutated submit button must be clicked once by the 120ms timer")
 
@@ -1667,7 +1666,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     _ = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                    token: actTok, username: "octo", password: "secret")))
     try await js("document.getElementById('fact').action = 'https://evil.example/steal'; 0")
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let actClicks = try await js("window.__actClicks") as? Int
     XCTAssertEqual(actClicks, 0, "mutating form.action during 120ms delay must cancel submit click")
   }
@@ -1693,7 +1692,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       """)
     let disReply = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                               token: disTok, username: "octo", password: "secret"))) as? [String: Any]
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let disClicks = try await js("window.__disClicks") as? Int
     let pdisVal = try await js("document.getElementById('pdis').value") as? String
     XCTAssertEqual(disClicks, 0, "initially-disabled submit button must reject action mutation on enable")
@@ -1755,7 +1754,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     _ = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                    token: smsTok, username: nil, password: nil, code: "123456")))
     try await js("document.getElementById('ctext').textContent = 'We sent an SMS code to your phone'; 0")
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let smsClicks = try await js("window.__smsClicks") as? Int
     XCTAssertEqual(smsClicks, 0, "challenge changing to SMS during 120ms submit delay must cancel submit click")
 
@@ -1808,7 +1807,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     _ = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                    token: baseTok, username: "octo", password: "secret")))
     try await js("var b = document.createElement('base'); b.target = '_blank'; document.head.appendChild(b); 0")
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let baseClicks = try await js("window.__baseClicks") as? Int
     XCTAssertEqual(baseClicks, 0, "adding <base target> during 120ms delay must cancel submit click")
 
@@ -1831,7 +1830,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       """)
     let dcReply = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                              token: dcTok, username: "octo", password: "secret", code: "654321"))) as? [String: Any]
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let cdcVal = try await js("document.getElementById('cdc').value") as? String
     let dcClicks = try await js("window.__dcClicks") as? Int
     XCTAssertEqual(dcReply?["code"] as? Bool, true)
@@ -2570,7 +2569,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       """)
     let ncClkReply = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                                 token: ncClkTok, username: "octo", password: "secret"))) as? [String: Any]
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let ncNativeFired = try await js("window.__ncNativeClickFired") as? Int
     let ncFakeCalled = try await js("window.__ncFakeClickCalled") as? Int
     XCTAssertEqual(ncClkReply?["submitted"] as? Bool, true)
@@ -2613,7 +2612,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await js("window.__imgBtnClicks = 0; document.getElementById('imgbtn').addEventListener('click', function () { window.__imgBtnClicks++; }); 0")
     let imgReply = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                               token: imgTok, username: "octo", password: "secret"))) as? [String: Any]
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let imgBtnClicks = try await js("window.__imgBtnClicks") as? Int
     XCTAssertEqual(imgReply?["submitted"] as? Bool, false, "earlier external image submitter must take precedence over later Sign in button")
     XCTAssertEqual(imgReply?["button"] as? String, "Proceed externally")
@@ -2777,7 +2776,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       """)
     let tgReply = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                              token: tgTok, username: "octo", password: "secret"))) as? [String: Any]
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let tgpVal = try await js("document.getElementById('tgp').value") as? String
     let tgClicks = try await js("window.__tgClicks") as? Int
     XCTAssertEqual(tgReply?["user"] as? Bool, true)
@@ -2801,7 +2800,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await js("window.__ivCancelClicks = 0; document.getElementById('imgcancel').addEventListener('click', function () { window.__ivCancelClicks++; }); 0")
     let ivReply = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                              token: ivTok, username: "octo", password: "secret"))) as? [String: Any]
-    try await Task.sleep(for: .milliseconds(220))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     let ivCancelClicks = try await js("window.__ivCancelClicks") as? Int
     XCTAssertEqual(ivReply?["submitted"] as? Bool, false, "image submitter with value='Submit' and alt='Cancel' must not auto-submit")
     XCTAssertEqual(ivReply?["button"] as? String, "Cancel", "image submitter name must use alt, ignoring value")
@@ -2917,11 +2916,11 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let ucVals = try await js("document.getElementById('uc1').value + document.getElementById('uc2').value") as? String
     XCTAssertEqual(ucReply?["code"] as? Bool, true, "split code auto-advance must keep unfocused-pointer fill intact")
     XCTAssertEqual(ucVals, "48")
-    try await drainPage(ms: 60)
+    try await PageScriptInjection.drainPage(webView, ms: 60)
     XCTAssertEqual(recorder.all("focus").count, ucFocusBeforeFill, "completing split code fill on box 2 must not re-announce focus on box 1")
     // Deleting the last digit in continuation box #uc2 must NOT report #uc2 as a username field.
     try await js("var c2 = document.getElementById('uc2'); c2.value = ''; c2.dispatchEvent(new Event('input', { bubbles: true })); 0")
-    try await drainPage(ms: 80)
+    try await PageScriptInjection.drainPage(webView, ms: 80)
     XCTAssertEqual(recorder.all("focus").count, ucFocusBeforeFill, "emptying a split-code continuation box must not report username focus")
 
     // A split-code form that auto-submits synchronously from an unlabelled final box's input listener must not
@@ -2940,7 +2939,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let sautoReply = try await js(PasswordsPageScript.dispatchScript(.fillCode(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                                                                                token: sautoTok, code: "64", expectedFieldId: sautoId, fromFocus: true))) as? [String: Any]
     XCTAssertEqual(sautoReply?["code"] as? Bool, true)
-    try await drainPage(ms: 80)
+    try await PageScriptInjection.drainPage(webView, ms: 80)
     XCTAssertTrue(recorder.all("username").isEmpty, "auto-submitting from a split-code final box's input handler must not record its digit as a username")
 
     // Split-code widgets where every box carries autocomplete="one-time-code" must not open a picker on continuation boxes.
@@ -2951,7 +2950,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       </form>
       """)
     try await js("document.getElementById('ao2').focus(); 0")
-    try await drainPage(ms: 100)
+    try await PageScriptInjection.drainPage(webView, ms: 100)
     XCTAssertTrue(recorder.all("focus").isEmpty, "focusing a continuation one-time-code box before fill must not open a picker")
     try await js("document.getElementById('ao1').focus(); 0")
     try await until { self.recorder.last("focus")?["field"] as? String == "code" }
@@ -2968,7 +2967,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       a2.dispatchEvent(new Event('input', { bubbles: true }));
       a2.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0
       """)
-    try await drainPage(ms: 100)
+    try await PageScriptInjection.drainPage(webView, ms: 100)
     XCTAssertEqual(recorder.all("focus").count, aoFocusAfterFill, "focusing, clearing, or clicking a continuation one-time-code box must not open a picker")
     try await js("var a1 = document.getElementById('ao1'); a1.value = ''; a1.focus(); 0")
     try await until { self.recorder.all("focus").count > aoFocusAfterFill && self.recorder.last("focus")?["field"] as? String == "code" }
@@ -3105,7 +3104,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       sr.getElementById('shpwbtn').focus();
       window.__shpwRoot = sr; 0
       """)
-    try await drainPage(ms: 120)
+    try await PageScriptInjection.drainPage(webView, ms: 120)
     XCTAssertNil(recorder.last("fields"), "button-only shadow root must not announce login fields")
     try await js("""
       var f = document.createElement('form');
@@ -3140,7 +3139,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     // 65a. Unfocused pointerdown inside a child iframe does not announce focus, and an unfocused pointerdown on a
     // second iframe field while the first keeps focus must not overwrite the watched field or break its fill.
     try await js("document.getElementById('cf').contentDocument.getElementById('cfc').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0")
-    try await drainPage(ms: 120)
+    try await PageScriptInjection.drainPage(webView, ms: 120)
     let subUnfocusedCount = recorder.all("focus").filter { !$0.isMainFrame }.count
     XCTAssertEqual(subUnfocusedCount, 0, "unfocused pointerdown in a subframe must not announce focus")
 
@@ -3150,7 +3149,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let cfpTok = try XCTUnwrap(cfpFocus.body["token"] as? String)
     let cfpId = try XCTUnwrap(cfpFocus.body["fieldId"] as? Int)
     try await js("document.getElementById('cf').contentDocument.getElementById('cfp2').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0")
-    try await drainPage(ms: 80)
+    try await PageScriptInjection.drainPage(webView, ms: 80)
     try await dispatch(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
                              token: cfpTok, username: "", password: "subframe-first-pw",
                              expectedFieldId: cfpId, fromFocus: true))
@@ -3171,7 +3170,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     let topId = try XCTUnwrap(topFocus.body["fieldId"] as? Int)
     let topBlursBefore65b = recorder.all("blur").count
     try await js("window.dispatchEvent(new FocusEvent('blur')); 0")
-    try await drainPage(ms: 60)
+    try await PageScriptInjection.drainPage(webView, ms: 60)
     let bodyBlurDetached = recorder.all("blur").dropFirst(topBlursBefore65b).contains {
       $0.isMainFrame && $0.body["token"] as? String == topTok && $0.body["detached"] as? Bool == true
     }
@@ -3203,7 +3202,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     // when that button blurs during pointerdown leaving body focus, top-frame unfocused-pointer fill succeeds.
     let keptBtnFocusBefore = recorder.all("focus").count
     try await js("document.getElementById('topbtn').focus(); document.getElementById('topc').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0")
-    try await drainPage(ms: 120)
+    try await PageScriptInjection.drainPage(webView, ms: 120)
     XCTAssertEqual(recorder.all("focus").count, keptBtnFocusBefore, "pointerdown while a button keeps focus must not open a picker")
 
     let blurBtnFocusBefore = recorder.all("focus").count
@@ -3251,7 +3250,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       mut.id = 'admut';
       document.body.appendChild(mut); 0
       """)
-    try await drainPage(ms: 120)
+    try await PageScriptInjection.drainPage(webView, ms: 120)
     let mainAdoptedFields = recorder.all("fields").filter { $0.isMainFrame }
     XCTAssertTrue(mainAdoptedFields.isEmpty, "adopted shadow host moved into an iframe must not be reported by the main frame")
 
@@ -3275,7 +3274,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       idoc.adoptNode(f);
       idoc.body.appendChild(f); 0
       """)
-    try await drainPage(ms: 120)
+    try await PageScriptInjection.drainPage(webView, ms: 120)
     let mainMoveFocus = recorder.all("focus").dropFirst(moveFocusBefore).filter { $0.isMainFrame }
     XCTAssertTrue(mainMoveFocus.isEmpty, "adopting a form into an iframe before pointerdown timer fires must not publish focus under the old frame")
 
@@ -3300,10 +3299,10 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       idoc.adoptNode(f);
       idoc.body.appendChild(f); 0
       """)
-    try await drainPage(ms: 80)
+    try await PageScriptInjection.drainPage(webView, ms: 80)
     let adpMainBlurBefore = recorder.all("blur").filter { $0.isMainFrame }.count
     try await js("var p = document.getElementById('adpfr').contentDocument.getElementById('adpp'); p.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); 0")
-    try await drainPage(ms: 80)
+    try await PageScriptInjection.drainPage(webView, ms: 80)
     let adpMainBlurAfter = recorder.all("blur").filter { $0.isMainFrame }.count
     XCTAssertEqual(adpMainBlurAfter, adpMainBlurBefore, "focusout on an adopted password input inside an iframe must not emit a main-frame blur")
   }

@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import DewCore
 
@@ -60,6 +61,18 @@ enum PageScriptInjection {
       document.addEventListener('DOMContentLoaded', function () { parsed = true; post(); });
     })();
     """
+
+  /// Awaits a bounded timer inside the page using `callAsyncJavaScript` (avoiding `requestAnimationFrame`, which
+  /// WebKit may suspend in a windowless `WKWebView`) so async observers, timers, and message posts flush before
+  /// asserting absence.
+  @MainActor static func drainPage(_ webView: WKWebView, ms: Int = 120) async throws {
+    _ = try await webView.callAsyncJavaScript(
+      "await new Promise(function (resolve) { setTimeout(function () { resolve(0); }, ms); }); return 0;",
+      arguments: ["ms": ms],
+      in: nil,
+      contentWorld: .page
+    )
+  }
 }
 
 /// The two page scripts share the field detector as one prelude, which the engine evaluates once per frame for both
