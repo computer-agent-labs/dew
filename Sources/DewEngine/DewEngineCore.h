@@ -349,8 +349,11 @@ NS_SWIFT_UI_ACTOR
                           profile:(DewProfileKind)kind
                         profileID:(nullable NSString*)profileID
                        completion:(void (^)(DewWebsiteDataClearResult result))completion;
-/// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore).
-- (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(nullable NSString*)profileID completion:(void (^)(void))completion;
+/// Writes a profile's pending cookie changes to disk (CefCookieManager::FlushStore). `flushed`: the store answered that
+/// it's done; NO with no cookie manager (no account's profiles open), or one that refused the flush.
+- (void)flushCookiesForProfile:(DewProfileKind)kind
+                     profileID:(nullable NSString*)profileID
+                    completion:(void (^)(BOOL flushed))completion;
 - (void)cookiesForURL:(NSURL*)url
               profile:(DewProfileKind)kind
             profileID:(nullable NSString*)profileID

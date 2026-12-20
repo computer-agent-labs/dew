@@ -812,19 +812,54 @@ final class FakeDoorbells: ConvexDoorbellDriverFactory, @unchecked Sendable {
 @MainActor
 final class FakeCookieStore: LiveCookieStore {
   var cookies: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
+  /// Not open in this run (WebKit's before its first page): `cookiesIfOpen` reads nothing until a read opens it.
+  var closed = false
+  /// Run at each read, before it answers (something that happens while a check reads).
+  var duringRead: (() -> Void)?
 
   func allCookies(profile: ProfileKind) async -> [CookieRecord] {
-    (cookies[profile] ?? [:]).values.filter { !$0.isExpired(at: Date()) }.sorted { $0.name < $1.name }
+    closed = false
+    duringRead?()
+    return (cookies[profile] ?? [:]).values.filter { !$0.isExpired(at: Date()) }.sorted { $0.name < $1.name }
   }
+
+  func cookiesIfOpen(profile: ProfileKind) async -> [CookieRecord]? { closed ? nil : await allCookies(profile: profile) }
+
+  /// Run after each cookie a write stores, before the next (something that happens while a slow write goes on).
+  var afterEachWrite: (() async -> Void)?
+
+  /// Each cookie a write stored, in order.
+  private(set) var writes: [CookieRecord.Key] = []
 
   func importCookies(_ list: [CookieRecord], profile: ProfileKind) async -> Int {
     for c in list {
       if c.isExpired(at: Date()) { cookies[profile]?[c.key] = nil } else { cookies[profile, default: [:]][c.key] = c }
+      writes.append(c.key)
+      await afterEachWrite?()
     }
     return list.count
   }
 
-  func flushCookies(profile: ProfileKind) async {}
+  /// What a flush answers: `.onDisk` writes the store to disk; `.failed` writes nothing; `.noFlush` (a WebKit with no
+  /// flush) writes nothing now, as WebKit writes it on its own later.
+  var flush = CookieFlushResult.onDisk
+  /// The store as its disk has it (`markOnDisk`, a confirmed flush): a kill (`kill`) brings it back to that.
+  private var onDisk: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
+
+  /// Run as a flush starts, before it answers (a slow one waits here).
+  var duringFlush: (() async -> Void)?
+
+  func flushCookies(profile: ProfileKind) async -> CookieFlushResult {
+    await duringFlush?()
+    if flush == .onDisk { onDisk[profile] = cookies[profile] }
+    return flush
+  }
+
+  /// Everything the store has now is on disk.
+  func markOnDisk() { onDisk = cookies }
+
+  /// The app was killed: what no flush wrote to disk is gone.
+  func kill() { cookies = onDisk }
 
   func set(_ name: String, _ value: String, domain: String, profile: ProfileKind = .shared) {
     let c = CookieRecord(domain: domain, name: name, path: "/", value: value, isSecure: true, expiresDate: Date().addingTimeInterval(86_400 * 30))
@@ -861,6 +896,18 @@ final class LiveMac {
   private(set) var tips: Tips
   /// The engine's cookies (`cookieStore:` in `init`: another Mac's store, to share one).
   let cookieStore: FakeCookieStore
+  /// WebKit pages' cookies beside Chromium's (`webKitStore:` in `init`), and the engine each site opens in here (by
+  /// site; Chromium when absent).
+  let webKitStore: FakeCookieStore?
+  var opensIn: [String: PageEngine] = [:]
+  /// The profiles with a WebKit page open (`LiveCookies.webKitPageOpen`).
+  var webKitPages: Set<ProfileKind> = []
+  /// Whether each profile's WebKit store may hold something unsent, in the account's settings as in the app (a new one
+  /// at each relaunch, from what was saved).
+  var cookieNote: WebKitCookieNote? { live.cookies?.note }
+  /// The cookie marks of a Mac with a WebKit store (the account's settings, as in the app).
+  var cookieMarks: [String: LiveCookieJars] { live.cookies?.marks?.marks ?? [:] }
+  var cookieMarksSeeded: Bool { live.cookies?.marks?.seeded ?? false }
   private(set) var live: LiveSyncService
   let server: FakeLiveServer
   var clock: Double
@@ -877,9 +924,10 @@ final class LiveMac {
 
   /// `newHere`: the account hasn't been used on this Mac before (its tips note when it arrived: `Tips`).
   init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary(),
-       newHere: Bool = false, cookieStore: FakeCookieStore = FakeCookieStore()) async {
+       newHere: Bool = false, cookieStore: FakeCookieStore = FakeCookieStore(), webKitStore: FakeCookieStore? = nil) async {
     self.deviceID = deviceID
     self.cookieStore = cookieStore
+    self.webKitStore = webKitStore
     self.server = server
     self.library = library
     self.clock = clock
@@ -927,7 +975,17 @@ final class LiveMac {
   private func configure(_ live: LiveSyncService) {
     live.sync = sync
     sync.live = live
-    live.cookies = LiveCookies(store: cookieStore)
+    if let webKitStore {
+      let cookies = LiveCookies(stores: [.chromium: cookieStore, .webkit: webKitStore])
+      cookies.opensIn = { [weak self] _, site in self?.opensIn[site] ?? .chromium }
+      // The marks where the app keeps them: the account's settings.
+      cookies.marks = AccountCookieMarks(defaults: defaults)
+      cookies.note = WebKitCookieNote(defaults: defaults)
+      cookies.webKitPageOpen = { [weak self] profile in self?.webKitPages.contains(profile.engineProfile) ?? false }
+      live.cookies = cookies
+    } else {
+      live.cookies = LiveCookies(store: cookieStore)
+    }
     live.usesDoorbell = false
     if olderBuild { live.learnedRecords = AppDatabase.learnedRecordSets.firstIndex(of: AppDatabase.commandRecordKeys)! }
     // Only the test's own rounds sync.
@@ -1039,4 +1097,11 @@ extension XCTestCase {
     LiveSyncFormat.forTests = 1
     addTeardownBlock { LiveSyncFormat.forTests = nil }
   }
+}
+
+/// Lets the main actor's ready tasks run, until `done` (work off the main actor included), failing past a bound.
+@MainActor
+func untilDone(_ done: () -> Bool, _ what: String = "", file: StaticString = #filePath, line: UInt = #line) async {
+  for _ in 0..<100_000 where !done() { await Task.yield() }
+  if !done() { XCTFail("never: \(what)", file: file, line: line) }
 }

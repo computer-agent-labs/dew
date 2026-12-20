@@ -180,6 +180,14 @@ public struct CookieRecord: Sendable, Codable, Hashable {
     let created = (cookie.properties?[HTTPCookiePropertyKey("Created")] as? NSNumber)?.doubleValue
     self.init(domain: cookie.domain, name: cookie.name, path: cookie.path, value: cookie.value, isSecure: cookie.isSecure,
               isHTTPOnly: cookie.isHTTPOnly, sameSite: sameSite, expiresDate: cookie.isSessionOnly ? nil : cookie.expiresDate,
-              creationDate: created.map(Date.init(timeIntervalSinceReferenceDate:)))
+              creationDate: created.map(Date.init(timeIntervalSinceReferenceDate:)), partitionKey: Self.partition(of: cookie.properties))
+  }
+
+  /// A Foundation cookie's CHIPS partition: CFNetwork's `StoragePartition` property (the top-level site, as the
+  /// binarycookies file keeps it). It isn't documented: verified on macOS 26 and 27, where a `Partitioned` cookie has it
+  /// and an ordinary one doesn't; macOS 15 keeps no partitioned cookies (a third-party one is dropped, a first-party one
+  /// stored as an ordinary one). An empty one is none.
+  static func partition(of properties: [HTTPCookiePropertyKey: Any]?) -> String? {
+    (properties?[HTTPCookiePropertyKey("StoragePartition")] as? String).flatMap { $0.isEmpty ? nil : $0 }
   }
 }

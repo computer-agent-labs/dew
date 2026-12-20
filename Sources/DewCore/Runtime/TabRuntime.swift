@@ -558,6 +558,8 @@ public final class TabRuntime {
   public func browser(for tab: BrowserTab) -> (any BrowserHandle)? { browsers[tab.id] }
   /// The tabs that have a browser now.
   public var tabIDsWithBrowsers: [UUID] { Array(browsers.keys) }
+  /// The popups' and Peeks' pages (no tab of their own).
+  var popupBrowsers: [any BrowserHandle] { Array(popupHandles.values) }
   /// A tab's browser by its id.
   public func browser(forTabID id: UUID) -> (any BrowserHandle)? { browsers[id] }
 
@@ -6331,6 +6333,7 @@ public final class TabRuntime {
       }
       guard let runtime, let tab = runtime.tab(for: browser) else {
         if let runtime, runtime.popupSource(of: browser) != nil {
+          runtime.webKitRouting.popupDocumentCommitted(browser)
           if let committedURL = browser.addresses.document,
              committedURL.scheme?.lowercased() != "chrome-error",
              !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {

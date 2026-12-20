@@ -1949,10 +1949,24 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
   /// (CHIPS) cookies without their partition key.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// Calls `changed` with a profile whose cookie store reported a change (an engine whose store reports them: WebKit's
+  /// `WKHTTPCookieStoreObserver`). A report can come late or not at all (macOS 26 makes none for a page's response
+  /// cookie), so it only ever says a read may be out of date, never that one isn't.
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void)
   /// Lists stored website data on demand, including sites with no open page.
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
+  /// `flushCookies`, answering whether the store confirmed its changes are on disk (`CookieFlushResult`). Unbounded:
+  /// callers bound the wait (`CookieTurns.run(within:)`).
+  func flushCookiesConfirmed(profile: ProfileKind) async -> CookieFlushResult
+  /// A page engine's own cookie store, for live sync, which reads and writes each engine's (`LiveCookies`): `.chromium`
+  /// is this engine's own (`allCookies`, `importCookies`, `flushCookiesConfirmed`); another page engine's is nil (nothing stored:
+  /// 0) where this engine has none. Only `RoutingEngine` has WebKit's. An expired cookie deletes the one with its name,
+  /// domain and path.
+  func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]?
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int
+  func flushCookiesConfirmed(profile: ProfileKind, in pageEngine: PageEngine) async -> CookieFlushResult
   /// Deletes cookies and site storage for the selected site keys in one profile.
   /// Engines without storage-aware filtering can report partial coverage.
   @discardableResult
@@ -2074,4 +2088,15 @@ public extension BrowserEngine {
   func pumpLaunchWork() {}
   func pumpLaunchWork(budgetMs: Double) { pumpLaunchWork() }
   @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool { true }
+}
+
+/// What a cookie store's flush answered (`BrowserEngine.flushCookiesConfirmed`).
+public enum CookieFlushResult: Sendable, Equatable {
+  /// The store confirmed its changes are on disk.
+  case onDisk
+  /// The store has no flush to call (WebKit without its private one): it writes a change on its own a few seconds after
+  /// it, and nothing can ever confirm that. Callers go on as before there was a flush, unprotected against a kill.
+  case noFlush
+  /// It failed, or there was no store open to flush.
+  case failed
 }

@@ -185,6 +185,15 @@ public final class LiveSyncService: LiveSyncTap {
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
   @ObservationIgnored private var clearedHere: [String: Int] = [:]
   @ObservationIgnored private var clears = 0
+  /// Another Mac's cookie sets written into the engines and not applied yet (record keys): written a wave at a time under
+  /// the profile's cookie turn, they count as applied once their stores confirm they're on disk (`LiveCookies.apply`).
+  /// A cookie check leaves them out meanwhile: the account's set isn't shown yet, so the written one would look like
+  /// this Mac's change. One whose stores didn't confirm stays out until a later write of it does (until a quit at most).
+  @ObservationIgnored private var cookieApplying: Set<String> = []
+  /// Each set's latest write into the engines (`cookieApplying`), numbered in order: a cookie check leaves out a site
+  /// written after it began, as its read may be from before that write.
+  @ObservationIgnored private var cookieWrites = 0
+  @ObservationIgnored private var cookieWrittenAt: [String: Int] = [:]
   /// Cookie sets of this Mac's that are written all the same (record keys, until written): the ones the server refused as
   /// part of a wipe (`live.ts` `cookieWipe`), which come back whole over whatever the sites set here since (a page
   /// restored at launch, signed out); and the account's sets a fresh join brings to data with no sync state (signed in
@@ -445,6 +454,8 @@ public final class LiveSyncService: LiveSyncTap {
     cookieTask = nil
     clearedHere = [:]
     cookieRestores = []
+    cookieApplying = []
+    cookieWrittenAt = [:]
     doorbell?.stop()
     doorbell = nil
     isDoorbellConnected = false
@@ -2442,15 +2453,22 @@ public final class LiveSyncService: LiveSyncTap {
         Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
           .notice("cookies: \(ownSets.count, privacy: .public) of this Mac's own sets came back, not written")
       }
-      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, ownSets: ownSets, while: proceed)
+      let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
+      let (failed, stored, jars, unconfirmed) = await cookies.apply(cookiePlan, profiles: library.profiles, ownSets: ownSets,
+                                                                    willWrite: { [weak self] in self?.willWriteCookies($0) },
+                                                                    while: proceed)
       guard isActive, self.ledger === ledger else { return }
+      // A set shown as applied (`applied` below) is compared with from now. One not confirmed on disk, or written and
+      // then stopped (not shown), stays out of the checks until a later write of it is.
       if proceed() {
+        cookieApplying.subtract(planned.map(\.string))
+        cookieApplying.formUnion(unconfirmed.map(\.string))
         // A set written all the same is done with once written; one that wasn't stays so when it's tried again.
         cookieRestores.subtract(cookiePlan.upserts.keys.filter { !failed.contains($0) }.map(\.string))
         result.failed = failed
         // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
         for key in stored.keys { result.declined[key] = [LiveCookies.field] }
-        let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
+        cookies.marks?.keep(jars, seeded: false)
         ledger.mutate { state -> Set<String> in
           state.historyKeys.resealedCookies.subtract(planned.filter { !failed.contains($0) }.map(\.string))
           var changed = LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
@@ -3284,7 +3302,9 @@ public final class LiveSyncService: LiveSyncTap {
 
   // MARK: Cookies
 
-  /// The cookies are read every `cookieInterval` (and at quit, `checkCookies`): what changed is pending.
+  /// The cookies are read as the checks start (after a launch's first sync, or when Cookies sync turns on) and every
+  /// `cookieInterval` (`checkCookies`): what changed is pending. Nothing reads them at quit, so a change made after the
+  /// last check goes up at the next launch's first check.
   private func startCookieChecks() {
     cookieTask?.cancel()
     cookieTask = nil
@@ -3315,34 +3335,150 @@ public final class LiveSyncService: LiveSyncTap {
     if syncsCookies { Task { [weak self] in await self?.checkCookies() } }
   }
 
+  /// The profile part (`LiveCookies.profileKey`) of a cookie record key (`cookies/<profile>/<site>`).
+  private static func cookieProfileKey(_ k: String) -> String? {
+    guard let key = LiveRecordKey(string: k), key.collection == LiveSyncRecords.cookies, let slash = key.id.firstIndex(of: "/") else { return nil }
+    return String(key.id[..<slash])
+  }
+
+  /// The stores whose own set of a site a check notes, sends (`sending`) or marks: for a site with a mark (`jar`, one
+  /// WebKit's store has had), each engine whose prints differ from the mark kept (`since`), and the engine whose set
+  /// goes up; for one with none, Chromium's alone.
+  static func cookieStores(of jar: LiveCookieJars?, since kept: LiveCookieJars?, sending: Bool) -> Set<PageEngine> {
+    guard let jar else { return [.chromium] }
+    var engines: Set<PageEngine> = sending ? [jar.lead] : []
+    for engine in PageEngine.allCases where jar.cookies[engine.rawValue] != kept?.cookies[engine.rawValue] { engines.insert(engine) }
+    return engines
+  }
+
+  /// Another Mac's sets about to be written into the engines: out of the cookie checks until applied.
+  private func willWriteCookies(_ keys: [LiveRecordKey]) {
+    cookieWrites += 1
+    for key in keys {
+      cookieApplying.insert(key.string)
+      cookieWrittenAt[key.string] = cookieWrites
+    }
+  }
+
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
     guard isActive, syncsCookies, let cookies, let ledger, !ledger.state.baseUnread else { return }
     let seen = ledger.state.base
+    // Another Mac's sets written after the check begins: left out, applied by its end or not, as the read may be from
+    // before the write (`changedMeanwhile` misses one whose row came before: its row's time stays the same).
+    let writesBefore = cookieWrites
     let version = cookiePreferenceVersion
     // Clears made before this read began: what it finds of their sites is after them.
     let clearedBefore = clears
-    let records = await cookies.records(profiles: library.profiles)
+    // Each engine's store (WebKit's beside Chromium's): a site's set from the engine that changed it (`LiveCookies.read`).
+    let base: (LiveRecordKey) -> LiveFields? = { key in seen[key.string].flatMap { $0.isDeleted ? nil : $0.fields } }
+    // Each profile's note as the read starts (`WebKitCookieNote`): a document committed after it keeps the note set.
+    let stamps = Dictionary(library.profiles.map { (LiveCookies.profileKey($0), cookies.note?.stamp($0.engineProfile) ?? 0) }) { a, _ in a }
+    var read = await cookies.read(profiles: library.profiles, base: base)
+    // A profile whose WebKit store this read couldn't read (`unread`: it may have changed since its last read, in a run
+    // with Cookies sync off or after the last check before a quit or a crash) is opened and read, as its first page would
+    // be, when it may hold something unsent: its note is set (a WebKit page of it since its last read), or a site signed
+    // in in the account has no mark and nothing in Chromium (a whole sign-out there, which could be WebKit's set). So a
+    // sign-out in WebKit just before a quit goes up at the next launch's first check, without waiting for a WebKit page.
+    // At most once a run (WebKit's store is open after it); other launches never make the WebKit engine.
+    if !read.unread.isEmpty {
+      var opening = Set(library.profiles.filter { cookies.note?.isSet($0.engineProfile) == true }.map(LiveCookies.profileKey)).intersection(read.unread)
+      for (k, _) in ledger.state.base {
+        guard let key = LiveRecordKey(string: k), k.hasPrefix(LiveSyncRecords.cookies + "/"), read.records[key] == nil, !read.held.contains(key),
+              read.jars[k] == nil, let slash = key.id.firstIndex(of: "/") else { continue }
+        let profileKey = String(key.id[..<slash])
+        if read.unread.contains(profileKey), !opening.contains(profileKey), LiveCookies.hasCookies(base(key)) { opening.insert(profileKey) }
+      }
+      if !opening.isEmpty { read = await cookies.read(profiles: library.profiles, openingWebKit: opening, base: base) }
+    }
+    let records = read.records
+    // A read that outlasted its turn may have met a site another job was writing: it notes nothing (the next one reads).
+    guard read.whole else { return }
+    let applyingAtRead = cookieApplying
     // The person cleared website data during this read: it may be from before the clear, and would take back the empty
     // sets the clear's own check notes (that check, which follows every clear, reads it whole).
     guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
     // A site the server has cookies for and this Mac has none: an empty set, unless the profile itself is unreadable
     // or waiting to be applied from the account (`isAwayProfile`).
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
+    // Never one this read couldn't tell: one it `held`, or one with no mark in a profile whose WebKit store it didn't
+    // read (`unread`) and the account has no cookies for. It waits for a read that can.
     let loadedProfileKeys = Set(library.profiles.map(LiveCookies.profileKey))
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
-      guard let key = LiveRecordKey(string: k), local[key] == nil else { continue }
+      guard let key = LiveRecordKey(string: k), local[key] == nil, !read.held.contains(key) else { continue }
       if let slash = key.id.firstIndex(of: "/") {
         let profileKey = String(key.id[..<slash])
         if !loadedProfileKeys.contains(profileKey), isAwayProfile(profileKey, state: ledger.state) { continue }
+        if read.jars[k] == nil, read.unread.contains(profileKey) { continue }
       }
       local[key] = .some(LiveCookies.emptySet)
     }
-    // A site whose set changed while the cookies were read (another Mac's, applied meanwhile): read again next time.
-    local = local.filter { key, _ in seen[key.string]?.times[LiveCookies.field] == ledger.state.base[key.string]?.times[LiveCookies.field] }
+    // Another Mac's sets written and not applied yet, as the read ran or since: left out (`cookieApplying`).
+    let applying = applyingAtRead.union(cookieApplying)
+    local = local.filter { key, _ in !applying.contains(key.string) }
+    // Each store whose own change of a site this check is about to note, send or mark is on disk first: a change sent
+    // from memory and then lost to a kill would be read at the next launch as the old set, and that sent back as this
+    // Mac's change. Outside the turns, with `LiveCookies.flushWait` to answer (a check holds no page up, and a throttled
+    // store can be slow). A site whose stores don't all confirm notes and marks nothing this time, and the store keeps
+    // the change for the next check; the profile's other sites go on.
+    var probe = ledger.state
+    let kept = cookies.marks?.marks ?? [:]
+    var owed: [String: Set<PageEngine>] = [:]
+    for k in LiveSyncEngine.diff(local, state: &probe, now: nowMS) where Self.cookieProfileKey(k) != nil {
+      owed[k, default: []].formUnion(Self.cookieStores(of: read.jars[k], since: kept[k], sending: true))
+    }
+    for (k, jar) in read.jars where !applying.contains(k) && kept[k] != jar && Self.cookieProfileKey(k) != nil {
+      owed[k, default: []].formUnion(Self.cookieStores(of: jar, since: kept[k], sending: false))
+    }
+    var flushing: [String: Set<PageEngine>] = [:]
+    for (k, engines) in owed { if let profileKey = Self.cookieProfileKey(k) { flushing[profileKey, default: []].formUnion(engines) } }
+    let flushes = library.profiles.compactMap { profile -> (String, Task<Set<PageEngine>, Never>)? in
+      let profileKey = LiveCookies.profileKey(profile)
+      // WebKit's store wasn't read (`unread`): nothing of it is noted, sent or marked.
+      guard var engines = flushing[profileKey] else { return nil }
+      if read.unread.contains(profileKey) { engines.remove(.webkit) }
+      return (profileKey, Task { @MainActor [engines] in await cookies.notOnDisk(profile.engineProfile, engines: engines) })
+    }
+    var notOnDisk: [String: Set<PageEngine>] = [:]
+    for (profileKey, flush) in flushes {
+      let engines = await flush.value
+      if !engines.isEmpty { notOnDisk[profileKey] = engines }
+    }
+    guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
+    // Another Mac's sets written or applied while the check flushed and worked out its sets: left out too.
+    let applyingNow = applying.union(cookieApplying).union(cookieWrittenAt.filter { $0.value > writesBefore }.keys)
+    let leftOut = { (k: String) in
+      applyingNow.contains(k) || Self.cookieProfileKey(k).flatMap { notOnDisk[$0] }.map { !$0.isDisjoint(with: owed[k] ?? []) } == true
+    }
+    local = local.filter { key, _ in !leftOut(key.string) }
+    // A site whose set changed while the cookies were read (another Mac's, come in meanwhile): read again next time.
+    let changedMeanwhile = Set(seen.keys).union(ledger.state.base.keys).filter {
+      $0.hasPrefix(LiveSyncRecords.cookies + "/") && seen[$0]?.times[LiveCookies.field] != ledger.state.base[$0]?.times[LiveCookies.field]
+    }
+    local = local.filter { key, _ in !changedMeanwhile.contains(key.string) }
+    // Their marks too: the apply that changed the set kept its own. Kept before the change is noted: stopped between
+    // the two, the next read still finds it (a mark keeps which engine's set is this Mac's, and the change is against
+    // the account's set).
+    let jars = read.jars.filter { k, _ in !changedMeanwhile.contains(k) && !leftOut(k) }
+    // Seeded once WebKit's stores were read: a WebKit set with no mark is new after that.
+    cookies.marks?.keep(jars, seeded: read.unread.isEmpty)
     ledger.mutate { LiveSyncEngine.diff(local, state: &$0, now: nowMS) }
     // The sets the server deleted that this Mac still has as they were go up again so.
     if !ledger.state.cookiesLost.isEmpty { ledger.mutate { LiveSyncEngine.restoreLostCookies(local, state: &$0) } }
+    // A profile's note clears once a check read its WebKit store and nothing of its cookies waits to go up, with no
+    // WebKit page of it open (an open one can change them unreported), and no site of it left for the next read (its
+    // set changed meanwhile). A change this check found clears it at the check after its push: a kill meanwhile leaves
+    // it set, and the next launch's first check reads the store again.
+    if let note = cookies.note {
+      for profile in library.profiles where note.isSet(profile.engineProfile) {
+        let profileKey = LiveCookies.profileKey(profile)
+        let prefix = LiveCookies.key(profileKey: profileKey, site: "").string
+        guard !read.unread.contains(profileKey), !cookies.webKitPageOpen(profile),
+              !ledger.state.pending.keys.contains(where: { $0.hasPrefix(prefix) }), notOnDisk[profileKey] == nil,
+              !changedMeanwhile.union(applyingNow).contains(where: { $0.hasPrefix(prefix) }) else { continue }
+        note.sent(profile.engineProfile, upTo: stamps[profileKey] ?? 0)
+      }
+    }
     markCleared(read: Set(local.keys.map(\.string)), before: clearedBefore)
     if ledger.state.hasPending { schedulePush(urgent: false) }
     writeState()

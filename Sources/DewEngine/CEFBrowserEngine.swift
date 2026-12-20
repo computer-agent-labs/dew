@@ -222,11 +222,16 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     }
   }
 
-  func flushCookies(profile: ProfileKind) async {
+  func flushCookies(profile: ProfileKind) async { _ = await flushCookiesConfirmed(profile: profile) }
+
+  /// On disk once the store answers its flush; failed with no cookie manager to flush (no account's profiles open) or
+  /// one that refused it.
+  func flushCookiesConfirmed(profile: ProfileKind) async -> CookieFlushResult {
     let (kind, id) = Self.coreProfile(profile)
-    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-      core.flushCookies(forProfile: kind, profileID: id) { c.resume() }
+    let flushed = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+      core.flushCookies(forProfile: kind, profileID: id) { c.resume(returning: $0) }
     }
+    return flushed ? .onDisk : .failed
   }
 
   /// Model → engine (docs/cookies.md "Mapping"). Partition keys can't be passed to CEF (callers drop partitioned

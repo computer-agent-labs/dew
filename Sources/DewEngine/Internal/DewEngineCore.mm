@@ -4046,32 +4046,34 @@ static NSString* const kWebStoreLabelScript =
   }
 }
 
-- (void)flushCookiesForProfile:(DewProfileKind)kind profileID:(NSString*)profileID completion:(void (^)(void))completion {
+- (void)flushCookiesForProfile:(DewProfileKind)kind
+                     profileID:(NSString*)profileID
+                    completion:(void (^)(BOOL flushed))completion {
   CefRefPtr<CefRequestContext> context = [self existingRequestContextForKind:kind profileID:profileID];
   CefRefPtr<CefCookieManager> manager = context ? context->GetCookieManager(nullptr) : nullptr;
   class Flushed : public CefCompletionCallback {
    public:
-    explicit Flushed(void (^done)(void)) : done_(done) {}
+    explicit Flushed(void (^done)(BOOL)) : done_(done) {}
     void OnComplete() override {
-      void (^done)(void) = done_;
+      void (^done)(BOOL) = done_;
       dispatch_async(dispatch_get_main_queue(), ^{
-        done();
+        done(YES);
       });
     }
 
    private:
-    void (^done_)(void);
+    void (^done_)(BOOL);
     IMPLEMENT_REFCOUNTING(Flushed);
   };
   __block BOOL called = NO;
-  void (^once)(void) = ^{
+  void (^once)(BOOL) = ^(BOOL flushed) {
     if (!called) {
       called = YES;
-      completion();
+      completion(flushed);
     }
   };
   if (!manager || !manager->FlushStore(new Flushed(once))) {
-    once();
+    once(NO);
   }
 }
 

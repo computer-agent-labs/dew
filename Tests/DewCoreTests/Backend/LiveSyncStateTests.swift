@@ -1062,6 +1062,6 @@ private final class HeldCookieStore: LiveCookieStore {
     return await inner.importCookies(cookies, profile: profile)
   }
 
-  func flushCookies(profile: ProfileKind) async {}
+  func flushCookies(profile: ProfileKind) async -> CookieFlushResult { .onDisk }
   func release() { gate?.resume(); gate = nil }
 }

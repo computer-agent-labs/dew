@@ -139,6 +139,7 @@ public final class MockBrowserEngine: BrowserEngine {
       stored += 1
       if let set = cookieSetAfterImport?(cookie) { cookieStores[profile, default: [:]][set.key] = set }
     }
+    if stored > 0, let cookieChanged { Task { @MainActor in cookieChanged(profile) } }
     return stored
   }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] {
@@ -146,6 +147,10 @@ public final class MockBrowserEngine: BrowserEngine {
     return Array((cookieStores[profile] ?? [:]).values).sorted { ($0.domain, $0.name, $0.path) < ($1.domain, $1.name, $1.path) }
   }
   public func flushCookies(profile: ProfileKind) async {}
+  /// What `observeCookieChanges` was given: `importCookies` reports each write after it, as WebKit does; a page's cookie
+  /// a test sets in `cookieStores` reports nothing (macOS 26 makes no report for a page's response cookie).
+  public private(set) var cookieChanged: (@MainActor (ProfileKind) -> Void)?
+  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { cookieChanged = changed }
   public func setContentSetting(_ kind: ContentSettingKind, origin: URL, value: ContentSettingValue, profile: ProfileKind) {
     allowedOnce[profile]?.remove("\(kind.rawValue)|\(origin.absoluteString)")
     contentSettings["\(kind.rawValue)|\(origin.absoluteString)"] = value

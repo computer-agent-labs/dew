@@ -101,6 +101,8 @@ public final class AccountScopedEngine: BrowserEngine {
     return await wrapped.allCookies(profile: profile)
   }
 
+  public func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void) { wrapped.observeCookieChanges(changed) }
+
   public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     guard !refuse() else { return WebsiteDataInventory() }
     let inventory = await wrapped.websiteDataInventory(profile: profile)
@@ -110,6 +112,26 @@ public final class AccountScopedEngine: BrowserEngine {
   public func flushCookies(profile: ProfileKind) async {
     guard !refuse() else { return }
     await wrapped.flushCookies(profile: profile)
+  }
+
+  public func flushCookiesConfirmed(profile: ProfileKind) async -> CookieFlushResult {
+    guard !refuse() else { return .failed }
+    return await wrapped.flushCookiesConfirmed(profile: profile)
+  }
+
+  public func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {
+    guard !refuse() else { return nil }
+    return await wrapped.allCookies(profile: profile, in: pageEngine)
+  }
+
+  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int {
+    guard !refuse() else { return 0 }
+    return await wrapped.importCookies(cookies, profile: profile, in: pageEngine)
+  }
+
+  public func flushCookiesConfirmed(profile: ProfileKind, in pageEngine: PageEngine) async -> CookieFlushResult {
+    guard !refuse() else { return .failed }
+    return await wrapped.flushCookiesConfirmed(profile: profile, in: pageEngine)
   }
 
   public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {

@@ -70,6 +70,13 @@ public final class WebKitRouting {
   private unowned let runtime: TabRuntime
   public let failures: WebKitPlaybackFailures
   private let defaults: UserDefaults
+  /// Live sync's marks of this Mac's two cookie stores (`LiveCookies.marks`), in the account's settings.
+  public private(set) lazy var syncMarks = AccountCookieMarks(defaults: defaults)
+  /// Whether each profile's WebKit store may hold a cookie change live sync hasn't sent (`LiveCookies.note`), in the
+  /// account's settings: noted at each WebKit document (`documentCommitted`) and each change WebKit's store reports.
+  public private(set) lazy var syncNote = WebKitCookieNote(defaults: defaults)
+  /// One job at a time reads or writes a profile's cookie stores (`CookieTurns`): live sync's.
+  public let cookieTurns = CookieTurns()
   private var pages: [UUID: Page] = [:]
   /// Pages another page opened (popups, `target=_blank`): they keep their opener's engine for their whole life. Gone
   /// with the page (`browserClosed`).
@@ -180,6 +187,9 @@ public final class WebKitRouting {
     self.runtime = runtime
     self.defaults = defaults
     failures = WebKitPlaybackFailures(defaults: defaults)
+    // A change WebKit's store reports is noted too: one can come with no WebKit page open (a late response, a
+    // keepalive request or a service worker after the last page closed), after a check cleared the note.
+    runtime.engine.routing?.onWebKitCookiesReported = { [weak self] in self?.syncNote.note($0) }
   }
 
   /// The switch is on and the engine makes WebKit pages.
@@ -303,6 +313,20 @@ public final class WebKitRouting {
   /// ("WebKit for everything"), else Chromium. A page that routes elsewhere doesn't take it.
   func spareEngine(for profile: ProfileKind) -> PageEngine {
     isOn && !profile.isIncognito ? defaultEngineHere : .chromium
+  }
+
+  /// Whether a WebKit page of `profile` is open, a popup or Peek included (live sync's note stays set while one is:
+  /// `LiveCookies.webKitPageOpen`).
+  public func hasWebKitPage(profile: ProfileKind) -> Bool {
+    let pages = runtime.tabIDsWithBrowsers.compactMap { runtime.browser(forTabID: $0) } + runtime.popupBrowsers
+    return pages.contains { $0.pageEngine == .webkit && $0.profile == profile }
+  }
+
+  /// The engine a new non-private page of `site` (a registrable domain) opens in, on this Mac: where live sync writes
+  /// another Mac's cookies of the site (`LiveCookies.opensIn`). WebKit when its address or its `www.` one would.
+  public func engine(forSite site: String, profile: ProfileKind) -> PageEngine {
+    let urls = ["https://\(site)/", "https://www.\(site)/"].compactMap(URL.init(string:))
+    return urls.contains { wouldRouteToWebKit(url: $0, profile: profile) } ? .webkit : .chromium
   }
 
   /// True when a new non-private page for `url` in `profile` would open in WebKit instead of Chromium (used to avoid
@@ -476,6 +500,8 @@ public final class WebKitRouting {
     let returned = SiteMatching.host(of: url) != nil ? page.funnel.documentCommitted(url, engine: browser.pageEngine) : nil
     pages[tab.id] = page
     tab.liveState.pageEngine = browser.pageEngine
+    // Noted before the document's scripts run: from here the page can change WebKit's cookies.
+    if browser.pageEngine == .webkit, SiteMatching.host(of: url) != nil { syncNote.note(browser.profile) }
     // Each document its own bar (the old one's actions were for its address), an empty one's too; the page put back in
     // the engine its visit started in (both failed) shows the bar with Report.
     tab.liveState.protectedVideoBar = nil
@@ -485,6 +511,14 @@ public final class WebKitRouting {
     // A service's first document here that no port ran before (a redirect, Back, a page Dew didn't load): its port now,
     // for what loads next.
     if isOn, let port = portKey(for: url, profile: browser.profile, tab: tab) { runPort(port, for: browser, in: tab, then: nil) }
+  }
+
+  /// A popup's or Peek's main document committed: a WebKit one notes live sync's note, as a page's does (sign-ins often
+  /// happen in popups).
+  func popupDocumentCommitted(_ browser: any BrowserHandle) {
+    if browser.pageEngine == .webkit, SiteMatching.host(of: browser.state.documentURL ?? browser.state.url) != nil {
+      syncNote.note(browser.profile)
+    }
   }
 
   func loadFinished(_ tab: BrowserTab, url: URL?) {

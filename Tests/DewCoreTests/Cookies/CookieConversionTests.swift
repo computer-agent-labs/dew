@@ -157,6 +157,14 @@ final class CookieConversionTests: XCTestCase {
     XCTAssertEqual(back.creationDate, original.creationDate)
     XCTAssertEqual(back.sameSite, .strict)
     XCTAssertTrue(back.isHostOnly && back.isSecure)
+    XCTAssertNil(back.partitionKey)
+
+    // A partitioned one (CFNetwork's `StoragePartition`, as WebKit's store gives it on macOS 26 and later) keeps its
+    // partition, so it's never taken for an ordinary cookie of its site.
+    var properties = try XCTUnwrap(http.properties)
+    properties[HTTPCookiePropertyKey("StoragePartition")] = "https://top.test"
+    XCTAssertEqual(CookieRecord(httpCookie: try XCTUnwrap(HTTPCookie(properties: properties))).partitionKey, "https://top.test")
+    XCTAssertNil(CookieRecord.partition(of: [HTTPCookiePropertyKey("StoragePartition"): ""]), "an empty one is none")
   }
 
   func testDecodesRecordsWithoutTheNewFields() throws {

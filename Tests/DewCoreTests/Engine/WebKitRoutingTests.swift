@@ -1937,6 +1937,31 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(chromium.clearedProfiles.isEmpty && webKit.clearedProfiles.isEmpty, "cookie clearing doesn't request a full website-data clear")
   }
 
+  /// Live sync reads and writes each engine's own cookies (`LiveCookies`): WebKit's only once the engine is made in the
+  /// run, never made to be read (none where no WebKit store was ever made, not known in a later run before its first
+  /// page), and a write to one never reaches the other.
+  func testLiveSyncReadsAndWritesEachEnginesOwnCookies() async {
+    _ = await chromium.importCookies([cookie("a.example", "c")], profile: .shared)
+    let unused = await routing.allCookies(profile: .shared, in: .webkit)
+    XCTAssertEqual(unused, [], "no WebKit store ever: none")
+    XCTAssertEqual(webKitMade, 0)
+    let stored = await routing.importCookies([cookie("b.example", "w")], profile: .shared, in: .webkit)
+    XCTAssertEqual(stored, 1)
+    let webKitRead = await routing.allCookies(profile: .shared, in: .webkit)
+    let chromiumRead = await routing.allCookies(profile: .shared, in: .chromium)
+    XCTAssertEqual(webKitRead?.map(\.name), ["w"])
+    XCTAssertEqual(chromiumRead?.map(\.name), ["c"], "a WebKit write never reaches Chromium")
+
+    let later = RoutingEngine(primary: chromium, defaults: defaults) { [unowned self] in
+      self.webKitMade += 1
+      return MockBrowserEngine(loadDuration: .zero)
+    }
+    let made = webKitMade
+    let notOpen = await later.allCookies(profile: .shared, in: .webkit)
+    XCTAssertNil(notOpen, "a later run before its first WebKit page: not read")
+    XCTAssertEqual(webKitMade, made, "nothing is made to read it")
+  }
+
   func testDataClearingReachesBothEngines() async {
     let none = await routing.websiteDataInventory(profile: .shared)
     XCTAssertTrue(none.records.isEmpty)
@@ -2005,5 +2030,51 @@ final class WebKitRoutingTests: XCTestCase {
     await settle()
     XCTAssertEqual(page(tab).pageEngine, .webkit)
     XCTAssertTrue(page(tab).profile.isIncognito, "the WebKit engine is asked for the private context (a non-persistent store)")
+  }
+
+  // MARK: Live sync's note
+
+  /// A cookie change WebKit's store reports with no WebKit page open (a late response, a keepalive request or a service
+  /// worker after the last page closed) sets live sync's note again after a check cleared it, so the next launch's first
+  /// check reads WebKit's store.
+  func testAWebKitStoreReportWithNoPageOpenSetsLiveSyncsNoteAgain() async {
+    let note = runtime.webKitRouting.syncNote
+    _ = routing.webKitEngine()
+    note.note(.shared)
+    note.sent(.shared, upTo: note.stamp(.shared))
+    XCTAssertFalse(note.isSet(.shared), "a check sent everything: the note is clear")
+    XCTAssertTrue(runtime.tabIDsWithBrowsers.isEmpty, "no page is open")
+
+    _ = await webKit.importCookies([cookie(".example.com", "late")], profile: .shared)
+    await settle()
+
+    XCTAssertTrue(note.isSet(.shared), "the store's report sets the note")
+    XCTAssertFalse(note.isSet(.isolated(id: UUID().uuidString)), "only the profile whose store reported")
+  }
+
+  /// A WebKit page's sign-in popup (no tab of its own) sets live sync's note at each document, as a page does, and
+  /// counts as an open WebKit page while it's open, with the page that opened it asleep.
+  func testAWebKitPopupsDocumentSetsLiveSyncsNoteAndCountsAsAnOpenPage() async throws {
+    let note = runtime.webKitRouting.syncNote
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .webkit)
+    let host = PopupHost()
+    runtime.host = host
+    page(tab).simulateWindowOpen(url: URL(string: "https://accounts.example.com/signin")!, disposition: .newPopup,
+                                 features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await settle()
+    let popup = try XCTUnwrap(host.shown.first as? MockBrowserHandle)
+    XCTAssertEqual(popup.pageEngine, .webkit, "the popup keeps its opener's engine")
+    // The page that opened it is put to sleep; the popup stays.
+    runtime.unload(tab)
+    await settle()
+    XCTAssertTrue(host.closed.isEmpty)
+    note.sent(.shared, upTo: note.stamp(.shared))
+    XCTAssertFalse(note.isSet(.shared))
+
+    popup.simulateNavigation(to: URL(string: "https://accounts.example.com/signed-in")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertTrue(note.isSet(.shared), "the popup's document set the note")
+    XCTAssertTrue(runtime.webKitRouting.hasWebKitPage(profile: .shared), "the popup is an open WebKit page")
   }
 }
