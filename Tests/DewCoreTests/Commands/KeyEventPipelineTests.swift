@@ -60,7 +60,7 @@ final class KeyEventPipelineTests: XCTestCase {
   }
 
   // MARK: Fast paths (key delay): the same shortcuts with and without them
-  // The exhaustive sweeps over every key and setting: KeyEventFastPathSweepTests.
+  // The exhaustive sweeps over every key and setting: KeyEventFastPathSweepTests.swift, a class per mode and preference.
 
   /// A key whose label tier names a shortcut that isn't reserved and whose typed character names a reserved one
   /// (Classic ⌘T): the earlier tier wins, so nothing runs before the page, with or without the fast path; and the other
