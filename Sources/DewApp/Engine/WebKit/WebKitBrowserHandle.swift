@@ -460,6 +460,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   private var hadKeyboard = false
   private var driveEnds: Task<Void, Never>?
   private var lendWatchers: [NSObjectProtocol] = []
+  /// The check, 150 ms after the lent page's window last changed, that it still shows there (`lend`).
+  private var showsAgainCheck: Task<Void, Never>?
   /// The page is leaving or rejoining its container for a drive: what its web view says of the keyboard meanwhile
   /// isn't the person's doing.
   private var moving = false
@@ -551,18 +553,25 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     moving = false
     webView.frame = host.contentView?.bounds ?? NSRect(origin: .zero, size: size)
     host.orderFront(nil)
-    // Its window coming back shows the page there again: once it still shows a moment later, as a window can read as
-    // uncovered for an instant while what covers it redraws.
+    // Its window coming back shows the page there again: once it still shows 150 ms after the window's last change. A
+    // covered window can read as uncovered for an instant, again and again, while windows over it change (this page's
+    // own host coming and going among them): each change starts the wait over, so only a window that stays shown counts.
     if let window {
       let center = NotificationCenter.default
       let lent = ObjectIdentifier(host)
       let check: @Sendable (Notification) -> Void = { [weak self] note in
         let what = note.name.rawValue
         Task { @MainActor [weak self] in
-          guard self?.showsInPlace == true else { return }
-          try? await Task.sleep(for: .milliseconds(150))
-          guard let self, agentHost.map(ObjectIdentifier.init) == lent, showsInPlace else { return }
-          endDrive(because: "its window shows again (\(what))")
+          // Still this lend: a step queued before the drive ended leaves a later lend's wait alone.
+          guard let self, agentHost.map(ObjectIdentifier.init) == lent else { return }
+          showsAgainCheck?.cancel()
+          showsAgainCheck = nil
+          guard showsInPlace else { return }
+          showsAgainCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self, agentHost.map(ObjectIdentifier.init) == lent, showsInPlace else { return }
+            endDrive(because: "its window shows again (\(what))")
+          }
         }
       }
       lendWatchers = [
@@ -597,6 +606,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     driveEnds = nil
     for watcher in lendWatchers { NotificationCenter.default.removeObserver(watcher) }
     lendWatchers.removeAll()
+    showsAgainCheck?.cancel()
+    showsAgainCheck = nil
     agentHost = nil
     moving = true
     if !closed {
