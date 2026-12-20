@@ -94,13 +94,19 @@ extension UISuites {
         await ctx.sleep(1)
         var energy = ProcessEnergy()
         _ = energy.rates(ProcessCensus.current(), at: Date())
-        let top = await Self.topPower(pid, seconds: 4)
+        let (top, topRan) = await Self.topPower(pid, seconds: 4)
         let ours = energy.rates(ProcessCensus.current(), at: Date())?[pid]
         _ = try await ctx.js(browser, "(clearInterval(window.__busy), 1)")
+        // A Mac whose `top` stalls reading its processes (one stuck in the kernel, memory short) samples late and reads a
+        // busy page low: its figure is no reading to compare with or record. Only the comparison is skipped; the rest of
+        // the test passes or fails on its own.
+        let topOnTime = topRan <= 4 + 2
         if let ours { ctx.metric("task_manager.energy_impact.busy_page", ours, unit: "count") }
-        if let top { ctx.metric("task_manager.top_power.busy_page", top, unit: "count") }
-        ctx.log("busy page: Energy Impact \(ours.map { String(format: "%.1f", $0) } ?? "?"), top's POWER \(top.map { String(format: "%.1f", $0) } ?? "?")")
-        if let ours, let top, top > 5 {
+        if let top, topOnTime { ctx.metric("task_manager.top_power.busy_page", top, unit: "count") }
+        ctx.log("busy page: Energy Impact \(ours.map { String(format: "%.1f", $0) } ?? "?"), top's POWER \(top.map { String(format: "%.1f", $0) } ?? "?") (top ran \(String(format: "%.1f", topRan)) s)")
+        if !topOnTime {
+          ctx.log(String(format: "busy page: the Energy Impact comparison skipped: top took %.1f s for its 4 s sample", topRan))
+        } else if let ours, let top, top > 5 {
           ctx.expect(ours / top > 0.6 && ours / top < 1.6, "Energy Impact near Activity Monitor's", "ours \(ours), top \(top)")
         }
       }
@@ -285,21 +291,25 @@ extension UISuites {
   }
 
   /// `top`'s POWER (Activity Monitor's Energy Impact) for `pid` over `seconds`: its second sample.
-  @MainActor static func topPower(_ pid: pid_t, seconds: Int) async -> Double? {
+  /// `pid`'s POWER over `seconds` as `top` reads it, and how long `top` ran.
+  @MainActor static func topPower(_ pid: pid_t, seconds: Int) async -> (power: Double?, ran: TimeInterval) {
+    let started = Date()
     let top = Process()
     top.executableURL = URL(fileURLWithPath: "/usr/bin/top")
     top.arguments = ["-l", "2", "-s", String(seconds), "-stats", "pid,power", "-pid", String(pid)]
     let out = Pipe()
     top.standardOutput = out
     top.standardError = FileHandle.nullDevice
-    guard (try? top.run()) != nil else { return nil }
+    guard (try? top.run()) != nil else { return (nil, 0) }
     let data = await Task.detached { out.fileHandleForReading.readDataToEndOfFile() }.value
+    let ran = Date().timeIntervalSince(started)
     let text = String(decoding: data, as: UTF8.self)
-    guard let header = text.range(of: "PID", options: .backwards) else { return nil }
-    return text[header.upperBound...].split(separator: "\n").dropFirst().lazy.compactMap { row -> Double? in
+    guard let header = text.range(of: "PID", options: .backwards) else { return (nil, ran) }
+    let power = text[header.upperBound...].split(separator: "\n").dropFirst().lazy.compactMap { row -> Double? in
       let f = row.split(separator: " ")
       return f.count >= 2 && pid_t(f[0]) == pid ? Double(f[1]) : nil
     }.first
+    return (power, ran)
   }
 }
 
