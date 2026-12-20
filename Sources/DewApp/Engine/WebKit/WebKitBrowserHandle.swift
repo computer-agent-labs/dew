@@ -444,6 +444,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     picturesWhileShown(visible)
     fitShown = visible
     updateFitAvailability()
+    if visible { printHeld() }
   }
 
   // MARK: Driven while it doesn't show (`WebKitAgentHost`)
@@ -654,6 +655,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     // Its passkey requests end (Dew's passkey card with them) and its fields' tokens go, as at a new document.
     fieldTokens.removeAll()
     passkeys.documentEnded()
+    documentEndsForPrint()
     painted = false
     paintAnswered = false
     commits &+= 1  // a paint check under way is the old document's
@@ -1040,16 +1042,31 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// The page's own `print()` calls, throttled as Chromium's are, for the page's whole life: a page that reloads itself
   /// or moves on doesn't start again (Chromium's count is its frame's print helper's, which navigation doesn't reset).
   private var pagePrints = ScriptedPrintThrottle()
+  /// A hidden page's own `print()`, held until the page shows, as a Chromium page's (engine patch 0056): the call
+  /// returns at once, and the sheet comes when the page shows, if its document is still there (the last call held; the
+  /// frame it named, nil the whole page).
+  private var heldPrint: AnyObject??
+  /// Moves with each document that goes (`documentEndsForPrint`): a held print runs only for the document that held it.
+  private var printDocument = 0
+
+  /// The page's document goes (a new one, a freeze, a crash, a close): its held print with it.
+  private func documentEndsForPrint() {
+    heldPrint = nil
+    printDocument &+= 1
+  }
 
   /// The print panel for the page, or for `frame` (the page's own `window.print()` from a frame: that frame alone, as
   /// Chromium prints it, through WebKit's private `_printOperationWithPrintInfo:forFrame:`, else the whole page). One at
   /// a time, and not over another sheet on the window (a question, another page's print): nothing then. `done` runs
-  /// once the sheet is gone, printed or not (the page's `print()` returns then).
-  private func runPrint(frame: AnyObject?, done: (@MainActor () -> Void)?) {
+  /// once the sheet is gone, printed or not (the page's `print()` returns then). `frameOnly`: a held print that named a
+  /// frame prints that frame or nothing (one gone meanwhile has no operation: never the whole page instead).
+  private func runPrint(frame: AnyObject?, frameOnly: Bool = false, done: (@MainActor () -> Void)?) {
     // Not while an agent drives it out of sight (`WebKitAgentHost`, a window nobody sees): the page's print() returns.
     guard !closed, !printing, agentHost == nil, let window = webView.window, window.attachedSheet == nil else { done?(); return }
     let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo.shared
-    let operation = frame.flatMap { framePrintOperation(info, frame: $0) } ?? webView.printOperation(with: info)
+    let framed = frame.flatMap { framePrintOperation(info, frame: $0) }
+    if frameOnly, frame != nil, framed == nil { done?(); return }
+    let operation = framed ?? webView.printOperation(with: info)
     // WebKit's printing view starts with no size, and prints blank pages until it has one.
     operation.view?.frame = webView.bounds
     operation.showsPrintPanel = true
@@ -1508,6 +1525,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     closed = true
     endDrive(because: "the page closed")
     passkeys.documentEnded()
+    documentEndsForPrint()
     observations.removeAll()
     pictureAfterInputPending?.cancel()
     pictureAfterInputPending = nil
@@ -2365,6 +2383,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     focusFrames.removeAll()
     fieldTokens.removeAll()
     passkeys.documentEnded()
+    documentEndsForPrint()
     s.isEditableFocused = false
     personInteracted = false
     leavingForReload = false
@@ -2452,6 +2471,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     focusFrames.removeAll()
     fieldTokens.removeAll()
     passkeys.documentEnded()
+    documentEndsForPrint()
     s.isEditableFocused = false
     // Its sound, video and player went with its process (as a Chromium page's when its renderer goes).
     s.hasVideo = false
@@ -2649,6 +2669,7 @@ extension WebKitBrowserHandle: WKUIDelegate {
   /// Safari (`afterprint` then); WebKit still lets the panel lay out the pages of the page that waits.
   @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
   func webView(_ webView: WKWebView, printFrame frame: AnyObject?, pdfFirstPageSize: CGSize, completionHandler: @escaping @MainActor @Sendable () -> Void) {
+    if holdsPrint(frame) { completionHandler(); return }
     // Too soon after its last one (`ScriptedPrintThrottle`): ignored, and `print()` returns at once.
     guard pagePrints.allows(at: Date()) else { completionHandler(); return }
     runPrint(frame: frame, done: completionHandler)
@@ -2657,8 +2678,31 @@ extension WebKitBrowserHandle: WKUIDelegate {
   /// The same call from a WebKit that has no completion for it.
   @objc(_webView:printFrame:)
   func webView(_ webView: WKWebView, printFrame frame: AnyObject?) {
+    if holdsPrint(frame) { return }
     guard pagePrints.allows(at: Date()) else { return }
     runPrint(frame: frame, done: nil)
+  }
+
+  /// The page doesn't show (`setVisible`): `frame`'s print is held.
+  private func holdsPrint(_ frame: AnyObject?) -> Bool {
+    guard !fitShown else { return false }
+    heldPrint = .some(frame)
+    return true
+  }
+
+  /// Shown: a held print runs, after the turn that showed it, as if the page called `print()` again then.
+  private func printHeld() {
+    guard let held = heldPrint else { return }
+    heldPrint = nil
+    let document = printDocument
+    DispatchQueue.main.async { [weak self] in
+      // Its document gone meanwhile: dropped, as a Chromium page's (the same window and document, or nothing).
+      guard let self, !self.closed, self.printDocument == document else { return }
+      // Hidden again meanwhile: held again, as a Chromium page's.
+      if self.holdsPrint(held) { return }
+      guard self.pagePrints.allows(at: Date()) else { return }
+      self.runPrint(frame: held, frameOnly: true, done: nil)
+    }
   }
 
   /// The PDF viewer's save button (WebKit's private UI delegate call): its data saves as a download.

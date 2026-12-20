@@ -100,6 +100,53 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         ctx.expect(window.attachedSheet == nil, "no second sheet from the loop")
       }
 
+      // A hidden page's own print() is held until the page shows, as a Chromium page's: the call returns at once, no sheet
+      // comes over the page in front, and the sheet comes when the page shows.
+      s.test("print: a hidden WebKit page's print() returns at once, and its sheet comes when the page shows", timeout: 90,
+             requires: web) { ctx in
+        let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let tree = try await ctx.workspace(d, "Print hold", tree: [("held", []), ("front", [])],
+                                           urls: [f.url("/dew/print-preview.html", [:]), f.url("/nav/a.html", [:])])
+        let (held, front) = (tree["held"], tree["front"])
+        try await ctx.clickRow(d, w, held)
+        let b = try await ctx.readyBrowser(d, w, held, fixtureReady: false, timeout: 30)
+        try ctx.require(b.pageEngine == .webkit, "a WebKit page")
+        let window = try ctx.unwrap(b.view.window, "the page's window")
+        ctx.onCleanup { if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) } }
+        try await ctx.clickRow(d, w, front)
+        _ = try await ctx.readyBrowser(d, w, front, fixtureReady: false, timeout: 30)
+        try await ctx.waitUntil("the first page hidden", timeout: 10) { b.view.window == nil || b.view.isHiddenOrHasHiddenAncestor }
+        _ = try await WebKitRoutingE2ESuites.js(b, "(window.__returned = false, setTimeout(() => { print(); window.__returned = true }, 0), true)")
+        try await ctx.waitUntil("its print() returned", timeout: 5) {
+          (try? await WebKitRoutingE2ESuites.js(b, "window.__returned")) as? Bool == true
+        }
+        await ctx.sleep(0.5)
+        ctx.expect(window.attachedSheet == nil, "no print sheet over the page in front")
+        try await ctx.clickRow(d, w, held)
+        try await ctx.waitUntil("shown, its print sheet is up", timeout: 10) { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        try await ctx.waitUntil("the sheet closed", timeout: 10) { window.attachedSheet == nil }
+
+        // A held print from a frame that's gone by the time the page shows: nothing, never the whole page instead.
+        try await ctx.clickRow(d, w, front)
+        try await ctx.waitUntil("hidden again", timeout: 10) { b.view.window == nil || b.view.isHiddenOrHasHiddenAncestor }
+        _ = try await WebKitRoutingE2ESuites.js(b, """
+          (() => { window.__framePrinted = false; const f = document.createElement('iframe'); f.id = 'printer';
+            f.srcdoc = '<p>frame</p>'; f.onload = () => { f.contentWindow.print(); window.__framePrinted = true; };
+            document.body.append(f); return true; })()
+          """)
+        try await ctx.waitUntil("the frame's print() returned", timeout: 5) {
+          (try? await WebKitRoutingE2ESuites.js(b, "window.__framePrinted")) as? Bool == true
+        }
+        _ = try await WebKitRoutingE2ESuites.js(b, "(document.getElementById('printer').remove(), true)")
+        await ctx.sleep(2.2)  // past the throttle's 2 s since the last print, so only the frame's going stops it
+        try await ctx.clickRow(d, w, held)
+        try await ctx.waitUntil("shown again", timeout: 10) { b.view.window === window && !b.view.isHiddenOrHasHiddenAncestor }
+        await ctx.sleep(1.5)
+        ctx.expect(window.attachedSheet == nil, "the gone frame's print: no sheet")
+      }
+
       // A page an agent drives out of sight (lent to a window nobody sees) gets no print sheet: its print() returns at once
       // (a sheet there would show from nowhere, or sit unseen with print() waiting on it).
       // In front: a background run keeps Dew on a desktop of its own, where a drive never lends the page.
