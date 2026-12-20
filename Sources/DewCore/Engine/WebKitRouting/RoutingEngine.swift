@@ -130,6 +130,34 @@ public final class RoutingEngine: BrowserEngine {
   }
   public func flushCookies(profile: ProfileKind) async { await primary.flushCookies(profile: profile) }
 
+  // Each engine's own store, for live sync (`LiveCookies`). WebKit's is read only once the engine is made in this run,
+  // never made to be read: nil until then (`LiveCookieStore.cookiesIfOpen`), none where no WebKit store was ever made.
+  // What its stores hold may have changed since live sync last read them (a run with Cookies sync off, or a quit after
+  // the last check), so live sync opens it to read when that matters (`LiveCookies.read(openingWebKit:)`). A write
+  // makes the engine, as a WebKit page would.
+  public func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {
+    switch pageEngine {
+    case .chromium: return await primary.allCookies(profile: profile)
+    case .webkit:
+      guard let webKit else { return webKitStoresUsed ? nil : [] }
+      let generation = accountGeneration
+      let cookies = await webKit.allCookies(profile: profile)
+      return accountGeneration == generation ? cookies : nil
+    }
+  }
+  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int {
+    switch pageEngine {
+    case .chromium: return await primary.importCookies(cookies, profile: profile)
+    case .webkit: return await webKitEngine().importCookies(cookies, profile: profile)
+    }
+  }
+  public func flushCookies(profile: ProfileKind, in pageEngine: PageEngine) async {
+    switch pageEngine {
+    case .chromium: await primary.flushCookies(profile: profile)
+    case .webkit: await webKit?.flushCookies(profile: profile)
+    }
+  }
+
   @discardableResult
   public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
     let generation = accountGeneration

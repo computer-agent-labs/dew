@@ -2209,7 +2209,7 @@ public final class LiveSyncService: LiveSyncTap {
         Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
           .notice("cookies: \(ownSets.count, privacy: .public) of this Mac's own sets came back, not written")
       }
-      let (failed, stored) = await cookies.apply(cookiePlan, profiles: library.profiles, ownSets: ownSets, while: proceed)
+      let (failed, stored, jars) = await cookies.apply(cookiePlan, profiles: library.profiles, ownSets: ownSets, while: proceed)
       guard isActive, self.ledger === ledger else { return }
       if proceed() {
         // A set written all the same is done with once written; one that wasn't stays so when it's tried again.
@@ -2218,6 +2218,7 @@ public final class LiveSyncService: LiveSyncTap {
         // What the engine stored otherwise than sent stays this Mac's own (held), not its change.
         for key in stored.keys { result.declined[key] = [LiveCookies.field] }
         let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
+        cookies.marks?.keep(jars, seeded: false)
         ledger.mutate { state -> Set<String> in
           state.historyKeys.resealedCookies.subtract(planned.filter { !failed.contains($0) }.map(\.string))
           LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
@@ -3073,17 +3074,42 @@ public final class LiveSyncService: LiveSyncTap {
     let version = cookiePreferenceVersion
     // Clears made before this read began: what it finds of their sites is after them.
     let clearedBefore = clears
-    let records = await cookies.records(profiles: library.profiles)
+    // Each engine's store (WebKit's beside Chromium's): a site's set from the engine that changed it (`LiveCookies.read`).
+    let base: (LiveRecordKey) -> LiveFields? = { key in seen[key.string].flatMap { $0.isDeleted ? nil : $0.fields } }
+    var read = await cookies.read(profiles: library.profiles, base: base)
+    // A site signed in in the account that this read would leave out of the empty sets because WebKit's store wasn't
+    // read (`unread`: it may have changed since its last read, in a run with Cookies sync off or after the last check
+    // before a quit): WebKit's store is opened and read, so its sign-out isn't kept from the other Macs until a WebKit
+    // page. At most once a run (WebKit's store is open after it), and only for a whole sign-out in Chromium of a site
+    // with no mark; other launches never make the WebKit engine.
+    if !read.unread.isEmpty, ledger.state.base.contains(where: { k, record in
+      guard let key = LiveRecordKey(string: k), k.hasPrefix(LiveSyncRecords.cookies + "/"), read.records[key] == nil, !read.held.contains(key),
+            read.jars[k] == nil, let slash = key.id.firstIndex(of: "/"), read.unread.contains(String(key.id[..<slash])) else { return false }
+      return LiveCookies.hasCookies(base(key))
+    }) {
+      read = await cookies.read(profiles: library.profiles, openingWebKit: true, base: base)
+    }
+    let records = read.records
     // The person cleared website data during this read: it may be from before the clear, and would take back the empty
     // sets the clear's own check notes (that check, which follows every clear, reads it whole).
     guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
     // A site the server has cookies for and this Mac has none: an empty set.
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
+    // Never one this read couldn't tell: one it `held`, or one with no mark in a profile whose WebKit store it didn't
+    // read (`unread`) and the account has no cookies for. It waits for a read that can.
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
-      if let key = LiveRecordKey(string: k), local[key] == nil { local[key] = .some(LiveCookies.emptySet) }
+      guard let key = LiveRecordKey(string: k), local[key] == nil, !read.held.contains(key) else { continue }
+      if read.jars[k] == nil, let slash = key.id.firstIndex(of: "/"), read.unread.contains(String(key.id[..<slash])) { continue }
+      local[key] = .some(LiveCookies.emptySet)
     }
     // A site whose set changed while the cookies were read (another Mac's, applied meanwhile): read again next time.
     local = local.filter { key, _ in seen[key.string]?.times[LiveCookies.field] == ledger.state.base[key.string]?.times[LiveCookies.field] }
+    // Their marks too: the apply that changed the set kept its own. Kept before the change is noted: stopped between
+    // the two, the next read still finds it (a mark keeps which engine's set is this Mac's, and the change is against
+    // the account's set).
+    let jars = read.jars.filter { k, _ in seen[k]?.times[LiveCookies.field] == ledger.state.base[k]?.times[LiveCookies.field] }
+    // Seeded once WebKit's stores were read: a WebKit set with no mark is new after that.
+    cookies.marks?.keep(jars, seeded: read.unread.isEmpty)
     ledger.mutate { LiveSyncEngine.diff(local, state: &$0, now: nowMS) }
     // The sets the server deleted that this Mac still has as they were go up again so.
     if !ledger.state.cookiesLost.isEmpty { ledger.mutate { LiveSyncEngine.restoreLostCookies(local, state: &$0) } }
