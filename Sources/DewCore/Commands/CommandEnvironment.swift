@@ -787,7 +787,7 @@ public final class CommandEnvironment {
   public func editTabURL(_ tabID: UUID, keyboardShortcut: Bool = false) {
     // A New Page showing its own search: that field is its address field; it takes the keyboard, its text selected.
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal, request.newPageID == tabID {
-      currentLazySearchModel()?.requestFieldFocus()
+      currentLazySearchModel()?.showAlreadyHere()
       return
     }
     // A New Page whose search isn't up (Modern's Esc left it, it never opened: a New Page restored at launch, or another

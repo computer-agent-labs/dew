@@ -3018,6 +3018,13 @@ final class HintSystem {
     cardDoneRow = nil
     clearTourSections()
     sweepPracticePages(clearHome: true)
+    // A fresh account can finish its walkthrough with no genuine pages. Leave its regular workspace on a usable New
+    // Page, using the same command path as ⌘T so the page's own search is open and ready for typing (design rule M12).
+    if let app = run?.app, app.isActiveWindow, let workspace = app.currentWorkspace,
+       !workspace.isPrivate, !workspace.isBuiltIn, workspace.tabs.isEmpty,
+       let env = services?.commandSystem?.env {
+      env.newPageCommand(inSide: false)
+    }
     // The sidebar stays as it is: the tour opened it docked, the person's own from here on. Only one it opened over the
     // page (a small window, focus mode) and still out there closes again.
     if let run, run.showedSidebar, let app = run.app, !app.isClosed, app.layout.showLeftPanel,

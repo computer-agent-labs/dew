@@ -486,6 +486,15 @@ extension UISuites {
         ctx.expectEqual(search.alreadyHereCount, cues + 2, "⌘T under Reduce Motion: the veil")
         ctx.expect(workspace.tabs.count == 1 && page.isPrimary && env.isEmbeddedNewPageSearch(env.modals.modal),
                    "⌘T under Reduce Motion: still on the New Page")
+
+        let beforeAddress = search.alreadyHereCount
+        film?.key("⌘L")
+        film?.mark("⌘L: press")
+        env.run(.editActivePageLink, keyboardShortcut: true)
+        await ctx.sleep(0.6)
+        ctx.expectEqual(search.alreadyHereCount, beforeAddress + 1, "⌘L: the search uses the same already-here bounce")
+        ctx.expect(workspace.tabs.count == 1 && page.isPrimary && env.isEmbeddedNewPageSearch(env.modals.modal),
+                   "⌘L: still on the same New Page")
         if let film, let frames = try? await film.finish() { ctx.log("FILM already-here: \(frames) frames") }
         env.modals.clickOut(keyboardShortcut: true)
         try await ctx.waitUntil("Esc: the private window closes", timeout: 5) { priv.isClosed }

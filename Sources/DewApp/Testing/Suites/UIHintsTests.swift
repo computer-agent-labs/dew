@@ -1841,6 +1841,33 @@ extension UISuites {
       }
     }
 
+    s.test("tips: ending a walkthrough in a page-less workspace leaves a New Page with its search open",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let empty = app.actions.createWorkspace(title: "Tips empty home", icon: "🧹")
+      ctx.onCleanup {
+        if app.library.workspaces.contains(empty) {
+          app.actions.deleteWorkspace(empty, undoable: false, userInitiated: false)
+        }
+      }
+      ctx.expect(empty.tabs.isEmpty && app.currentWorkspace === empty, "the walkthrough starts on a page-less workspace")
+
+      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "the walkthrough starts")
+      try await wait(ctx, hints, "the first walkthrough card") { hints.isTourRunning && hints.tourCard != nil }
+      hints.send(.tourSkip)
+
+      try await ctx.waitUntil("a fresh New Page and its search remain after the walkthrough", timeout: 5) {
+        guard !hints.isTourRunning, app.currentWorkspace === empty, empty.tabs.count == 1,
+              empty.tabs.first?.isFreshNewPage == true else { return false }
+        return env.isEmbeddedNewPageSearch(env.modals.modal)
+      }
+      let page = try ctx.unwrap(empty.tabs.first, "the landing New Page")
+      ctx.expect(page.isPrimary && env.isEmbeddedNewPageSearch(env.modals.modal), "the landing search is the New Page's own field")
+      _ = ctx.capture(w, "tips-empty-home-after-walkthrough")
+    }
+
     // "Show me" keeps ✓ + Next without granting mastery credit and detaches genuine subpages; "Skip tour" ends the tour
     // at once, sweeps practice pages, leaves the sidebar out (docked), and opens the Ask Dew skip receipt in the footer.
     // In a small window the tour opens the hidden sidebar over the page, and it closes again at the end.
