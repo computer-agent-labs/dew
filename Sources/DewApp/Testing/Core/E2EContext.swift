@@ -158,6 +158,36 @@ final class E2EContext {
   /// Runs when the test ends, whatever its outcome; the last added runs first.
   func onCleanup(_ body: @escaping @MainActor () async -> Void) { cleanups.append(body) }
 
+  /// Overrides a `UserDefaults.standard` key for this process only (`UserDefaults.argumentDomain`), restoring the prior
+  /// process-local override during test cleanup. Unlike `UserDefaults.standard.set(_:forKey:)`, this never writes to
+  /// the shared bundle persistent domain via `cfprefsd`, so concurrent E2E launches and parallel shards cannot clobber
+  /// each other's defaults.
+  func setProcessDefault(_ value: (any Sendable)?, forKey key: String) {
+    var domain = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+    let hadPrevious = domain.keys.contains(key)
+    let previous = domain[key]
+    if let value {
+      domain[key] = value
+    } else {
+      domain.removeValue(forKey: key)
+    }
+    UserDefaults.standard.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+    onCleanup {
+      var restored = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+      if hadPrevious, let previous {
+        restored[key] = previous
+      } else {
+        restored.removeValue(forKey: key)
+      }
+      UserDefaults.standard.setVolatileDomain(restored, forName: UserDefaults.argumentDomain)
+    }
+  }
+
+  /// Reads the current process-local override set in `UserDefaults.argumentDomain`, if any.
+  func processDefault(forKey key: String) -> Any? {
+    UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[key]
+  }
+
   /// Runs when the test ends, after every `onCleanup` body (those undo what the test did in what it made: a workspace's
   /// deletion goes here, so they still find it), in the order added.
   func onLateCleanup(_ body: @escaping @MainActor () async -> Void) { lateCleanups.append(body) }

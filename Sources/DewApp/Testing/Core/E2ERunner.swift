@@ -70,6 +70,32 @@ final class E2ERunner {
   var foregroundFilter: E2ERegistry.ForegroundFilter? {
     options.passthroughSwitches["e2e-foreground"].flatMap { $0 }.flatMap(E2ERegistry.ForegroundFilter.init(rawValue:))
   }
+  private var activeShard: E2EShard?
+
+  private func resolveShardConfig() -> (shard: E2EShard?, durations: [String: Double]?, error: String?) {
+    let hasShard = options.passthroughSwitches.keys.contains("e2e-shard")
+    let hasTimings = options.passthroughSwitches.keys.contains("e2e-shard-timings")
+    guard hasShard else {
+      if hasTimings { return (nil, nil, "--e2e-shard-timings requires --e2e-shard=i/N") }
+      return (nil, nil, nil)
+    }
+    guard let raw = options.passthroughSwitches["e2e-shard"].flatMap({ $0 }),
+          let shard = E2EShard(spec: raw) else {
+      let shown = options.passthroughSwitches["e2e-shard"].flatMap({ $0 }) ?? ""
+      return (nil, nil, "invalid --e2e-shard='\(shown)': expected 1-based i/N with 1 <= i <= N")
+    }
+    guard hasTimings else { return (shard, nil, nil) }
+    guard let path = options.passthroughSwitches["e2e-shard-timings"].flatMap({ $0 }) else {
+      return (nil, nil, "--e2e-shard-timings requires a file path")
+    }
+    do {
+      let data = try Data(contentsOf: URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+      let durations = try E2EShard.parseDurations(from: data)
+      return (shard, durations, nil)
+    } catch {
+      return (nil, nil, "cannot load --e2e-shard-timings='\(path)': \(error.localizedDescription)")
+    }
+  }
 
   // MARK: Run
 
@@ -85,11 +111,25 @@ final class E2ERunner {
       await finish(exitCode: 0)
       return
     }
+    let shardConfig = resolveShardConfig()
+    if let error = shardConfig.error {
+      await finish(exitCode: 2, note: error)
+      return
+    }
+    activeShard = shardConfig.shard
     let unfiltered = E2ERegistry.select(spec, from: all)
-    let selection = E2ERegistry.select(spec, from: all, foreground: foregroundFilter)
+    let fgFiltered = E2ERegistry.select(spec, from: all, foreground: foregroundFilter)
     // `--e2e-foreground=only|skip` that leaves nothing of a selection that matched: nothing to run on that side, a pass.
-    if let foregroundFilter, !unfiltered.allSatisfy({ $0.1.isEmpty }), selection.isEmpty {
+    if let foregroundFilter, !unfiltered.allSatisfy({ $0.1.isEmpty }), fgFiltered.isEmpty {
       e2eLog.notice("--e2e-foreground=\(foregroundFilter.rawValue, privacy: .public): none of the tests '\(self.spec, privacy: .public)' selects is on that side; nothing to run")
+      await finish(exitCode: 0)
+      return
+    }
+    let selection = E2ERegistry.select(spec, from: all, foreground: foregroundFilter,
+                                       shard: shardConfig.shard, shardDurations: shardConfig.durations)
+    // `--e2e-shard=i/N` with `i > matched count`: valid partition with 0 tests in this shard, a pass.
+    if let shard = shardConfig.shard, !fgFiltered.allSatisfy({ $0.1.isEmpty }), selection.isEmpty {
+      e2eLog.notice("--e2e-shard=\(shard.description, privacy: .public): no tests assigned to this shard for '\(self.spec, privacy: .public)'; nothing to run")
       await finish(exitCode: 0)
       return
     }
@@ -465,7 +505,7 @@ final class E2ERunner {
   }
 
   private func writeResults(complete: Bool, exitCode code: Int32? = nil) {
-    var run = E2ERunResult(requested: spec, startedAt: runStart, finishedAt: complete ? Date() : nil,
+    var run = E2ERunResult(requested: spec, shard: activeShard?.description, startedAt: runStart, finishedAt: complete ? Date() : nil,
                            durationMs: Double(e2eNowNs() - runStartNs) / 1e6, environment: environmentInfo(), tests: results,
                            crashReports: crashReports, launch: timeline.relative(), summary: summary(), exitCode: code ?? exitCode(),
                            complete: complete)
@@ -489,7 +529,8 @@ final class E2ERunner {
   private func writeCatalog(_ suites: [E2ESuite]) {
     let cat = suites.map { s -> [String: Any] in
       // foregroundFilter: this app takes `--e2e-foreground=only|skip` (the host's split runs check for it).
-      ["suite": s.name, "explicitOnly": s.explicitOnly, "summary": s.summary, "foregroundFilter": true,
+      // shardFilter: this app takes `--e2e-shard=i/N` (and optional `--e2e-shard-timings=PATH`).
+      ["suite": s.name, "explicitOnly": s.explicitOnly, "summary": s.summary, "foregroundFilter": true, "shardFilter": true,
        "tests": s.tests.map { ["name": $0.name, "tags": $0.tags, "timeout": $0.timeout, "requires": $0.requirements.map(\.rawValue).sorted()] }]
     }
     if let data = try? JSONSerialization.data(withJSONObject: cat, options: [.prettyPrinted, .sortedKeys]) {

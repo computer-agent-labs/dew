@@ -108,6 +108,8 @@ struct E2EEnvironmentInfo: Codable, Sendable {
 struct E2ERunResult: Codable, Sendable {
   var schema = 1
   var requested: String
+  /// Set when run with `--e2e-shard=i/N` (e.g. `"2/4"`).
+  var shard: String? = nil
   var startedAt: Date
   var finishedAt: Date?
   var durationMs: Double

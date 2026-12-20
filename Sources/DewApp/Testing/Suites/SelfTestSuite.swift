@@ -602,6 +602,38 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(E2ERegistry.select("fg-front", from: suites, foreground: .skip).isEmpty, "a side with no test of the spec selects nothing")
       }
 
+      s.test("runner: --e2e-shard=i/N partitions a selection deterministically and composes with --e2e-foreground") { ctx in
+        let mixed = E2ESuite("sh-mixed") { m in
+          m.test("a plain") { _ in }
+          m.test("b front", requires: [.foreground]) { _ in }
+          m.test("c plain") { _ in }
+          m.test("d plain") { _ in }
+        }
+        let extra = E2ESuite("sh-extra") { e in
+          e.test("e plain") { _ in }
+          e.test("f plain") { _ in }
+        }
+        let suites = [mixed, extra]
+        func names(_ sel: [(E2ESuite, [E2ETestCase])]) -> [String] { sel.flatMap { s, t in t.map { "\(s.name)/\($0.name)" } } }
+        let fullBg = names(E2ERegistry.select("sh-*", from: suites, foreground: .skip))
+        ctx.expectEqual(fullBg.count, 5, "5 background tests selected")
+        var union: [String] = []
+        for i in 1...4 {
+          let shard = try ctx.unwrap(E2EShard(index: i, total: 4), "shard \(i)/4")
+          union += names(E2ERegistry.select("sh-*", from: suites, foreground: .skip, shard: shard))
+        }
+        ctx.expectEqual(union.count, fullBg.count, "no duplicates or drops across 4 shards")
+        ctx.expectEqual(Set(union), Set(fullBg), "union of shards equals the background selection")
+        let emptyShard = try ctx.unwrap(E2EShard(index: 6, total: 6), "shard 6/6")
+        ctx.expect(E2ERegistry.select("sh-*", from: suites, foreground: .skip, shard: emptyShard).isEmpty, "shard index > count selects nothing")
+        let probeKey = "DewE2EProcessDefaultProbe_\(UUID().uuidString)"
+        ctx.setProcessDefault("shard-local", forKey: probeKey)
+        ctx.expectEqual(UserDefaults.standard.string(forKey: probeKey), "shard-local", "process-local default visible via UserDefaults.standard")
+        let bundleID = Bundle.main.bundleIdentifier ?? ""
+        let persisted = bundleID.isEmpty ? nil : UserDefaults.standard.persistentDomain(forName: bundleID)?[probeKey]
+        ctx.expect(persisted == nil, "process-local default does not write to shared persistent domain")
+      }
+
       s.test("runner: timeout helper abandons a hung body") { ctx in
         let t0 = e2eNowNs()
         let outcome = await withTimeout(0.2) { try await Task.sleep(nanoseconds: 5_000_000_000) }

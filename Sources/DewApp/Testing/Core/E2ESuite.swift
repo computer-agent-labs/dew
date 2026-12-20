@@ -2,6 +2,7 @@
 @testable import Dew
 #endif
 import AppKit
+import DewCore
 import ObjectiveC
 
 // MARK: - Suite definition API
@@ -140,14 +141,26 @@ enum E2ERegistry {
   /// pass (`skip`) and only the tagged ones in front (`only`).
   enum ForegroundFilter: String, Sendable { case only, skip }
 
-  /// `select`, then only the tests `foreground` keeps (nil keeps all). Suites left with no test are dropped.
-  static func select(_ spec: String, from suites: [E2ESuite], foreground: ForegroundFilter?) -> [(E2ESuite, [E2ETestCase])] {
-    let selection = select(spec, from: suites)
-    guard let foreground else { return selection }
-    return selection.compactMap { suite, tests in
-      let kept = tests.filter { $0.requirements.contains(.foreground) == (foreground == .only) }
-      return kept.isEmpty ? nil : (suite, kept)
+  /// `select`, then only the tests `foreground` keeps (nil keeps all), then optional deterministic shard partitioning
+  /// (`--e2e-shard=i/N`). Suites left with no test are dropped.
+  static func select(
+    _ spec: String,
+    from suites: [E2ESuite],
+    foreground: ForegroundFilter?,
+    shard: E2EShard? = nil,
+    shardDurations: [String: Double]? = nil
+  ) -> [(E2ESuite, [E2ETestCase])] {
+    var selection = select(spec, from: suites)
+    if let foreground {
+      selection = selection.compactMap { suite, tests in
+        let kept = tests.filter { $0.requirements.contains(.foreground) == (foreground == .only) }
+        return kept.isEmpty ? nil : (suite, kept)
+      }
     }
+    if let shard {
+      selection = shard.filter(selection, durations: shardDurations) { "\($0.name)/\($1.name)" }
+    }
+    return selection
   }
 
   /// Parses `--e2e=` selections: "all", "engine", "engine,selftest", "engine/popup*" (glob on test names), "list".

@@ -92,6 +92,10 @@
 #                   refused for a spec that is several launches):
 #                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
 #                   foreground. A side with no test passes (exit 0). DEW_E2E_FOREGROUND_TESTS=only|skip does the same
+#   --shard i/N     deterministic 1-based shard i of N (app: --e2e-shard=i/N; refused for multi-launch specs). Composes
+#                   with --foreground-tests and globs. DEW_E2E_SHARD=i/N does the same.
+#   --shard-timings PATH  optional JSON timings file (flat {"suite/name": ms} or prior results.json) for duration-balanced
+#                   LPT sharding (app: --e2e-shard-timings=PATH). Requires --shard. DEW_E2E_SHARD_TIMINGS=PATH does the same.
 #   SPEC "A;;B"     separate launches, in order, each on a fresh profile ("A,B" is one launch running A's tests then B's);
 #                   each part one plain launch (relaunch, all, sync-cookie-signout… are refused there: run them alone).
 #                   ";;", not ";": a single ";" is in many test names ("…; Wait hides it…"), so it stays part of the glob
@@ -121,7 +125,7 @@ source "$ROOT/scripts/e2e-background.sh"
 log() { print -r -- "[run-e2e $(date +%H:%M:%S)] $*" }
 
 SPEC="all"; BUILD=1; CONFIG=Debug; MOCK=0; CAPTURE=1; TIMEOUT=900; TIMEOUT_SET=0; EXTRA=""; KEEP=0; OPEN=0; PHASE_ARGS=(); STRICT_FG=0; SOURCE_PROFILE=""
-FG_TESTS="${DEW_E2E_FOREGROUND_TESTS:-}"; LIST_PHASES=0
+FG_TESTS="${DEW_E2E_FOREGROUND_TESTS:-}"; SHARD="${DEW_E2E_SHARD:-}"; SHARD_TIMINGS="${DEW_E2E_SHARD_TIMINGS:-}"; LIST_PHASES=0
 APP_OVERRIDE="${DEW_E2E_APP:-}"
 while (( $# )); do
   case "$1" in
@@ -138,7 +142,9 @@ while (( $# )); do
     --open) OPEN=1 ;;
     --screenshots-appear-active) EXTRA="${EXTRA:+$EXTRA }--e2e-screenshots-appear-active" ;;
     --shots) EXTRA="${EXTRA:+$EXTRA }--e2e-shots" ;;
-    --foreground-tests) FG_TESTS="$2"; shift ;;
+    --foreground-tests) FG_TESTS="${2:-}"; (( $# >= 2 )) && shift ;;
+    --shard) SHARD="${2:-}"; (( $# >= 2 )) && shift ;;
+    --shard-timings) SHARD_TIMINGS="${2:-}"; (( $# >= 2 )) && shift ;;
     --list-phases) LIST_PHASES=1 ;;
     --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -150,6 +156,17 @@ while (( $# )); do
 done
 
 [[ "$FG_TESTS" == (|only|skip) ]] || { echo "--foreground-tests takes only or skip, not '$FG_TESTS'" >&2; exit 2 }
+if [[ -n "$SHARD" ]]; then
+  if [[ ! "$SHARD" =~ '^[1-9][0-9]*/[1-9][0-9]*$' ]] || (( ${SHARD%/*} > ${SHARD#*/} )); then
+    echo "--shard takes 1-based i/N with 1 <= i <= N, not '$SHARD'" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$SHARD_TIMINGS" ]]; then
+  [[ -n "$SHARD" ]] || { echo "--shard-timings requires --shard i/N" >&2; exit 2; }
+  [[ -r "$SHARD_TIMINGS" && -f "$SHARD_TIMINGS" ]] || { echo "--shard-timings: unreadable file '$SHARD_TIMINGS'" >&2; exit 2; }
+  SHARD_TIMINGS="${SHARD_TIMINGS:A}"
+fi
 # Drawing Dew as in front makes its own reads of key window and app-active say yes: the foreground tests are the ones
 # that check those with Dew really in front, so with only them it would fake exactly what they check. The flag or the
 # app argument through --extra.
@@ -287,6 +304,10 @@ resolve_phases() {
     echo "--foreground-tests only filters a spec that is one launch; '$SPEC' is ${#PHASES}" >&2
     exit 2
   fi
+  if [[ -n "$SHARD" ]] && (( ${#PHASES} > 1 )); then
+    echo "--shard only partitions a spec that is one launch; '$SPEC' is ${#PHASES}" >&2
+    exit 2
+  fi
 }
 # A spec refused here is refused before anything is built or launched (a subshell: the launches are resolved for real
 # further down, where their settings apply). Not in the internal per-launch call (--launch-phase): it gets its launch's
@@ -384,6 +405,8 @@ run_app() {
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)
   (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   [[ -n "${DEW_E2E_FOREGROUND_TESTS:-}" ]] && args+=("--e2e-foreground=$DEW_E2E_FOREGROUND_TESTS")
+  [[ -n "${DEW_E2E_SHARD:-}" ]] && args+=("--e2e-shard=$DEW_E2E_SHARD")
+  [[ -n "${DEW_E2E_SHARD_TIMINGS:-}" ]] && args+=("--e2e-shard-timings=$DEW_E2E_SHARD_TIMINGS")
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
   [[ "${DEW_E2E_SCREEN_CAPTURE:-}" == 1 ]] && args+=(--e2e-screen-capture)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
@@ -796,11 +819,16 @@ SCRATCH="${SCRATCH:a}"   # no doubled or trailing slashes: the app and the proce
 TS="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$ROOT/artifacts/e2e"
 # Runs can start in the same second: background runs go side by side, from one checkout too.
-DEST="$ROOT/artifacts/e2e/$TS"
-for n in {2..100}; do
-  mkdir "$DEST" 2>/dev/null && break
-  DEST="$ROOT/artifacts/e2e/$TS-$n"
-done
+if [[ -n "${DEW_E2E_OUTPUT_DIR:-}" ]]; then
+  DEST="${DEW_E2E_OUTPUT_DIR:a}"
+  mkdir -p "$DEST" || exit 2
+else
+  DEST="$ROOT/artifacts/e2e/$TS"
+  for n in {2..100}; do
+    mkdir "$DEST" 2>/dev/null && break
+    DEST="$ROOT/artifacts/e2e/$TS-$n"
+  done
+fi
 WORK="$(mktemp -d "$SCRATCH/dew-e2e-$TS-XXXX")" || exit 2
 [[ -z ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]] || print -r -- "$DEST" > "$DEW_E2E_DISPLAY_EVIDENCE_DIR/artifacts"
 PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-profile-$TS-XXXX")" || exit 2
@@ -869,7 +897,8 @@ export DEW_E2E_REAL_PROFILE="$SOURCE_PROFILE"
 export DEW_E2E_APP="$APP"
 export DEW_E2E_PROFILE="$PROFILE" DEW_E2E_FX_URL="$FX_URL" DEW_E2E_MOCK="$MOCK" DEW_E2E_CAPTURE="$CAPTURE" \
        DEW_E2E_TIMEOUT="$TIMEOUT" DEW_E2E_TIMEOUT_GIVEN="$TIMEOUT_SET" DEW_E2E_TIMEOUT_PER_TEST="${DEW_E2E_TIMEOUT_PER_TEST:-20}" \
-       DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG" DEW_E2E_FOREGROUND_TESTS="$FG_TESTS"
+       DEW_E2E_EXTRA="$EXTRA" DEW_E2E_STRICT_FG="$STRICT_FG" DEW_E2E_FOREGROUND_TESTS="$FG_TESTS" \
+       DEW_E2E_SHARD="$SHARD" DEW_E2E_SHARD_TIMINGS="$SHARD_TIMINGS"
 log "fixtures at $FX_URL"
 
 # Short, filesystem-safe directory name for a spec (long globs → prefix + checksum).
@@ -941,7 +970,7 @@ else
 fi
 EXT_CRASH=($DEST/*/crash-external/*(N))
 (( ${#EXT_CRASH} )) && { log "CRASH REPORTS: ${EXT_CRASH[*]}"; (( RC < 1 )) && RC=1; }
-ln -sfn "${DEST:t}" "$ROOT/artifacts/e2e/latest"
+[[ -n "${DEW_E2E_OUTPUT_DIR:-}" ]] || ln -sfn "${DEST:t}" "$ROOT/artifacts/e2e/latest"
 log "artifacts: $DEST (exit $RC)"
 (( OPEN )) && open "$DEST"
 rm -rf "$WORK"
