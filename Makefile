@@ -95,9 +95,12 @@ endif
 # the base touched. The base is UNIT_BASE=<commit>, else the last head whose run of its pick passed, when HEAD descends
 # from it on the same PR base, else the merge-base of HEAD with origin/main (main without an origin); a run of a clean
 # checkout with no UNIT_BASE is remembered for the next (the picker's "The last head that passed"). It runs everything
-# when HEAD is on main or has the main branch out (an empty change never runs nothing), when there's no such ref, in a copy whose origin is a folder (UNIT_BASE gives it a base), or when Private/ is a
-# checkout of its own with commits ahead of its main or uncommitted files (this diff can't see them). UNIT_ALL=1 runs
-# everything by hand, and wins over UNIT_BASE: it is the explicit ask for the full run (UNIT_ALL=0 is ignored).
+# when HEAD is on main or has the main branch out (an empty change never runs nothing), when there's no such ref, or in
+# a copy whose origin is a folder (UNIT_BASE gives it a base). Private/, as a checkout of its own, counts from its own
+# base (its merge-base with its main): with HEAD on main, a change in Private/ alone (commits since that base, or
+# uncommitted or untracked files) is picked from, but Private/ with its main branch out and commits ahead runs
+# everything (they are its main's). UNIT_ALL=1 runs everything by hand, and wins over UNIT_BASE: it is the explicit ask
+# for the full run (UNIT_ALL=0 is ignored).
 # UNIT_HEAD=<commit> is a guard: it must be the commit the checkout has out, or the run is ALL. All three count only
 # from the command line, never from the environment. The first line says which mode ran and why. Every full run, and
 # a selective one whose change touches project.yml or Config/, first runs the configurations check
