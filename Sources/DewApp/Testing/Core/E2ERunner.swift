@@ -201,7 +201,7 @@ final class E2ERunner {
       let check = await E2ELoginItemsAlert.close()
       ctx.log(String(format: "Login Items alert check: %.0f ms", check.ms) + (check.note.map { ", \($0)" } ?? ", none showing"))
     }
-    if let was = await E2EInput.parkRealPointer() { ctx.log("real pointer parked at the menu bar's middle; it was at \(was)") }
+    if let was = await E2EInput.parkRealPointer() { ctx.log("real pointer parked; it was at \(was)") }
     E2EScreenshotsAppearActive.refresh()
     let ghostBefore = environment.ghostKeyEvents.count
     let lostBefore = lostClicks

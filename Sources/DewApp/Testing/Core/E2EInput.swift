@@ -48,29 +48,46 @@ extension WindowInput {
     await move(to: point, in: window, modifiers: modifiers)
   }
 
-  /// Where the real pointer rests when a foreground test starts: the middle of the main display's menu bar, where no
-  /// Dew view has a tracking area and neither the Dock nor a hot corner reacts. A click doesn't move the real pointer
-  /// and a hover leaves it where it went, so without this a test began wherever the previous test, or the previous
-  /// launch, left it, and a view that appeared under it took the hover (the command bar's highlight on its third row,
-  /// Peek's keep button already under the pointer so its tooltip never started). A posted move to the key window at
-  /// the same spot ends the hover the old spot had, as `hover` keeps the warp and the posted event together. Like
-  /// `hover`, it moves the real pointer only while Dew is in front or behind because a test put it there, never once
-  /// someone else took the front (a foreground run on a person's Mac they switched away from). Background runs never
-  /// move it (their pointer is `E2EVirtualPointer`). Returns where the pointer was and what was under it, or nil when it
-  /// was there already or wasn't moved.
+  /// Where the real pointer rests when a foreground test starts: the middle of the menu-bar strip of the screen the
+  /// test's window is on (the main display's when there's no window), where no Dew view has a tracking area and neither
+  /// the Dock nor a hot corner reacts. A click doesn't move the real pointer and a hover leaves it where it went, so
+  /// without this a test began wherever the previous test, or the previous launch, left it, and a view that appeared
+  /// under it took the hover (the command bar's highlight on its third row, Peek's keep button already under the
+  /// pointer so its tooltip never started). It's the window's own screen because real-pointer moves start from here in
+  /// a straight line: parked on the main display with the window on another one, the line to the window crossed its top
+  /// strip from the side and hovered what it passed (the workspace chip, before a pill's pickup or edge scroll). From
+  /// the window's own screen the way in is the same as on a Mac with one display. When that spot is under the window (a
+  /// display with no menu bar of its own, as with "Displays have separate Spaces" off, which the window fills to the
+  /// top, or the window full screen there), it parks on the main display's menu bar instead. A posted move to the key
+  /// window at the same spot ends the hover the old spot had, as `hover` keeps the warp and the posted event together.
+  /// Like `hover`, it moves the real pointer only while Dew is in front or behind because a test put it there, never
+  /// once someone else took the front (a foreground run on a person's Mac they switched away from). Background runs
+  /// never move it (their pointer is `E2EVirtualPointer`). Returns where the pointer was, what was under it and the
+  /// screen it was parked on, or nil when it was there already or wasn't moved.
   static func parkRealPointer() async -> String? {
     guard NSApp.isActive || ActivationWatch.isBehindOnPurpose, !E2EBackground.enabled,
           let primary = NSScreen.screens.first else { return nil }
+    let window = (NSApp.keyWindow ?? NSApp.mainWindow).flatMap { $0.isVisible ? $0 : nil }
+    func spot(on screen: NSScreen) -> NSPoint { NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 4) }
+    var screen = window?.screen ?? primary
+    var covered: NSScreen?
+    if let window, screen != primary, window.frame.contains(spot(on: screen)) {
+      covered = screen
+      screen = primary
+    }
     let was = NSEvent.mouseLocation
-    let park = NSPoint(x: primary.frame.midX, y: primary.frame.maxY - 4)
+    let park = spot(on: screen)
     guard hypot(was.x - park.x, was.y - park.y) > 2 else { return nil }
     let under = windowDescription(at: was)
     NSCursor.setHiddenUntilMouseMoves(false)
+    // CG's global space: top-left origin, the main display's.
     CGWarpMouseCursorPosition(CGPoint(x: park.x, y: primary.frame.maxY - park.y))
-    if let window = NSApp.keyWindow ?? NSApp.mainWindow, window.isVisible {
+    if let window {
       await move(to: window.convertPoint(fromScreen: park), in: window)
     }
-    return "(\(Int(was.x)), \(Int(was.y))) over \(under)"
+    var which = screen == primary ? "the main display" : "\(screen.localizedName) \(NSStringFromRect(screen.frame))"
+    if let covered { which += " (the window covers the top of \(covered.localizedName) \(NSStringFromRect(covered.frame)))" }
+    return "(\(Int(was.x)), \(Int(was.y))) over \(under); parked on \(which)"
   }
 
   /// The window under a screen point, for logs: Dew's own by its class (never a title: pages name them), another app's
