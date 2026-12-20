@@ -233,7 +233,7 @@ extension UISuites {
       @MainActor func leaveWithNoExit() {
         let off = w.convertPoint(toScreen: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5))
         if let primary = NSScreen.screens.first {
-          CGWarpMouseCursorPosition(CGPoint(x: off.x, y: primary.frame.maxY - off.y))
+          E2ERealInput.warp(CGPoint(x: off.x, y: primary.frame.maxY - off.y))
         }
       }
       leaveWithNoExit()

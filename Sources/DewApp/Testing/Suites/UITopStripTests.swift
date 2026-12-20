@@ -841,8 +841,8 @@ extension UISuites {
       let source = CGEventSource(stateID: .hidSystemState)
       @MainActor func point(_ p: NSPoint) async {
         let real = w.convertPoint(toScreen: p)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: real.x, y: screenTop - real.y),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: real.x, y: screenTop - real.y),
+                mouseButton: .left))
         await ctx.sleep(0.05)
       }
       // A hand's move: a few steps from just off the target onto it.

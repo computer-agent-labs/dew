@@ -249,7 +249,7 @@ enum E2EInputSources {
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: down)
       event?.flags = flags
-      event?.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
       try? await Task.sleep(nanoseconds: 40_000_000)
     }
     try? await Task.sleep(nanoseconds: 60_000_000)

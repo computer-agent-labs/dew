@@ -151,6 +151,14 @@ if [[ "$FG_TESTS" == only && " $EXTRA " == *" --e2e-screenshots-appear-active "*
   exit 2
 fi
 
+# The app's --e2e-background-real-input lets a background run post real input (the held-input suite's ⌘ held for the
+# whole Mac). Only a run that has the Mac to itself may: a test Mac's exclusive run says so with DEW_E2E_EXCLUSIVE=1,
+# and in background mode this script passes the switch itself. Asked for any other way, it's refused.
+if [[ " $EXTRA " == *" --e2e-background-real-input "* && "${DEW_E2E_EXCLUSIVE:-}" != 1 ]]; then
+  echo "--e2e-background-real-input posts real input for the whole Mac: only a run that has the Mac to itself (DEW_E2E_EXCLUSIVE=1, a test Mac's exclusive run) passes it" >&2
+  exit 2
+fi
+
 # The app launches SPEC takes, in order ("SUITE-SPEC:RESET", RESET 1 for a fresh profile), and their own arguments.
 # `--list-phases` prints the specs: a runner can classify a spec that is several launches (relaunch, quit-marks…) by
 # the suites those launches run.
@@ -370,6 +378,9 @@ run_app() {
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
+  # Real input in background mode: only in a run that has the Mac to itself (above), never through another way in.
+  args=(${args:#--e2e-background-real-input})
+  [[ "${DEW_E2E_EXCLUSIVE:-}" == 1 ]] && (( ${#BG_ARGS} )) && args+=(--e2e-background-real-input)
   # A test Mac's own 2x screen (its runner sets these on a Mac that has one; a spec run gets the same arguments through
   # --extra, which come first): the screen in every run, its hidden desktop in a background one. Only a 2x pixel run
   # uses them (PixelScreen.hostScreen).

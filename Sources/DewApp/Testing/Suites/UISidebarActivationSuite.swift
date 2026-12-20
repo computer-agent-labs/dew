@@ -46,7 +46,7 @@ final class UISidebarActivationSuites: E2ESuiteProvider {
         firstWindow.close()
         try await ctx.waitUntil("that window closed", timeout: 3) { first.isClosed }
         await ctx.sleep(0.5)
-        CGWarpMouseCursorPosition(CGPoint(x: spot.x, y: top - spot.y))
+        E2ERealInput.warp(CGPoint(x: spot.x, y: top - spot.y))
         await ctx.sleep(0.3)
         let at = NSEvent.mouseLocation
         guard hypot(at.x - spot.x, at.y - spot.y) < 2 else { try ctx.envBlocked("the pointer didn't rest on the spot: \(at) for \(spot)") }
@@ -57,8 +57,8 @@ final class UISidebarActivationSuites: E2ESuiteProvider {
         ctx.log("the window opened under the resting pointer at \(spot), before a move: \(lit)")
         ctx.capture(window, "resting-pointer-open")
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: spot.x + 2, y: top - spot.y),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: spot.x + 2, y: top - spot.y),
+                mouseButton: .left))
         try await ctx.waitUntil("its first move hovers Clear", timeout: 3) { second.sidebar.hoveringCleanUp }
         ctx.capture(window, "resting-pointer-first-move")
       }
@@ -97,8 +97,7 @@ final class UISidebarActivationSuites: E2ESuiteProvider {
         let source = CGEventSource(stateID: .hidSystemState)
         @MainActor func post(_ type: CGEventType, _ p: NSPoint) {
           let s = w.convertPoint(toScreen: p)
-          CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: s.x, y: top - s.y), mouseButton: .left)?
-            .post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: s.x, y: top - s.y), mouseButton: .left))
         }
         // Each target found again right before its press (a drop can move rows), the pair made again if a drag took S out.
         @MainActor func target(_ kind: String) async -> NSRect? {

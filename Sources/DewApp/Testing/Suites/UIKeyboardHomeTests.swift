@@ -314,15 +314,15 @@ enum KeyboardHomeKeys {
     if flags.contains(.maskCommand) {
       let down = CGEvent(keyboardEventSource: source, virtualKey: command, keyDown: true)
       down?.flags = .maskCommand
-      down?.post(tap: .cghidEventTap)
+      E2ERealInput.post(down)
     }
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
       event?.flags = flags
-      event?.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
     }
     if flags.contains(.maskCommand) {
-      CGEvent(keyboardEventSource: source, virtualKey: command, keyDown: false)?.post(tap: .cghidEventTap)
+      E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: command, keyDown: false))
     }
   }
 }

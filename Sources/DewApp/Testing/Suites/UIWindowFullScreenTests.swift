@@ -1063,8 +1063,8 @@ extension UISuites {
       ctx.log("window frame \(NSStringFromRect(w.frame)), screen frame \(NSStringFromRect(screen.frame)), visible \(NSStringFromRect(screen.visibleFrame)), content \(NSStringFromRect(w.contentView?.frame ?? .zero)), key \(w.isKeyWindow), floating \(layout.leftPanelFloatingEnabled), shown \(layout.showLeftPanel)")
       /// A real move to `p` in screen points (bottom-left origin), through the window server.
       @MainActor func move(_ p: NSPoint) {
-        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: p.x, y: primaryTop - p.y),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: p.x, y: primaryTop - p.y),
+                mouseButton: .left))
       }
       let midY = screen.frame.midY
       let from = NSPoint(x: screen.frame.midX, y: midY)

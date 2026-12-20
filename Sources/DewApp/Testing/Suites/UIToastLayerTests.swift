@@ -37,7 +37,7 @@ extension UISuites {
         for i in 1...n {
           let t = CGFloat(i) / CGFloat(n)
           let p = CGPoint(x: start.x + (target.x - start.x) * t, y: top - (start.y + (target.y - start.y) * t))
-          CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
           try? await Task.sleep(nanoseconds: 8_000_000)
         }
         await ctx.sleep(0.35)

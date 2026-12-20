@@ -17,8 +17,8 @@ import DewCore
   guard !overlays.diagnostics().contains("state=none") else { return }
   ctx.log("closing a Mission Control left open: \(overlays.diagnostics())")
   let middle = NSScreen.screens.first.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? .zero
-  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: middle, mouseButton: .left)?.post(tap: .cghidEventTap)
-  for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap) }
+  E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: middle, mouseButton: .left))
+  for down in [true, false] { E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)) }
   await ctx.sleep(1.2)
   if !overlays.diagnostics().contains("state=none") {
     let p = Process()
@@ -384,7 +384,7 @@ extension UISuites {
         for i in 1...12 {
           let t = CGFloat(i) / 12
           let p = CGPoint(x: start.x + (point.x - start.x) * t, y: start.y + (point.y - start.y) * t)
-          CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
           await ctx.sleep(0.02)
         }
       }

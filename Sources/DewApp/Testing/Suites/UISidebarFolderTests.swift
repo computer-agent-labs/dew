@@ -449,12 +449,12 @@ extension UISuites {
       let screenHeight = try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY
       @MainActor func post(_ type: CGEventType, _ point: NSPoint) {
         let p = w.convertPoint(toScreen: point)
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: screenHeight - p.y),
-                mouseButton: .right)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: screenHeight - p.y),
+                mouseButton: .right))
       }
       @MainActor func key(_ code: CGKeyCode) async {
         for down in [true, false] {
-          CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
           await ctx.sleep(0.03)
         }
       }

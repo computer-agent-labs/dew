@@ -144,7 +144,7 @@ extension UISuites {
       @MainActor func pointer(to windowPoint: NSPoint) async {
         let screen = t.w.convertPoint(toScreen: windowPoint)
         at = CGPoint(x: screen.x, y: screenTop - screen.y)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left))
         await ctx.sleep(0.2)
       }
       await pointer(to: t.point)
@@ -156,7 +156,7 @@ extension UISuites {
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        event.post(tap: .cghidEventTap)
+        E2ERealInput.post(event)
       }
       let film = E2EVideoRecorder.isRequested
         ? E2EWindowFilm(window: t.w, directory: ctx.artifactDirectory.appendingPathComponent("shelves-swipes-video"), fps: 30)

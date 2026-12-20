@@ -228,9 +228,9 @@ extension SelfTestRunner {
       let source = CGEventSource(stateID: .hidSystemState)
       if let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
          let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left),
-         CGPreflightPostEventAccess() {
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+         CGPreflightPostEventAccess(), E2ERealInput.canPost {   // background mode: the accessibility press below
+        E2ERealInput.post(down)
+        E2ERealInput.post(up)
         return "mouse"
       }
     }

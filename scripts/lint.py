@@ -156,6 +156,14 @@
    objects, and with Xcode's prefix mapping on the path is a placeholder no file is at. Tests find the checkout at run
    time: `TestCheckout` (Tests/DewCoreTests) in the unit tests, `E2ECheckout` (Sources/DewApp/Testing/Core) in the
    harness.
+29. Input through the window server goes through `E2ERealInput` (Sources/DewApp/Testing/Core/E2ERealInput.swift): no
+   other Swift file under Sources/ or Tests/ posts a `CGEvent` (`post(tap:`, with or without a dot or a space, `tap:`
+   on the next line too; `postToPid`, `postToPSN`, `tapPostEvent`), warps the cursor (`CGWarpMouseCursorPosition`,
+   `CGDisplayMoveCursorToPoint`) or ties it back to the mouse (`CGAssociateMouseAndMouseCursorPosition`), called or
+   named as a function value. That input
+   moves the Mac's one pointer and keyboard state, shared with whoever else uses the Mac; `E2ERealInput` posts none of it
+   in a background run and fails the test that tried, so a background run can share the Mac with a person, a
+   foreground run and other background runs. Code, not comments.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -394,6 +402,24 @@ def swiftui_imports(rel, lines):
     """An import of SwiftUI or Swift Charts: Dew's UI is AppKit."""
     return [(rel, i + 1, line.strip(WHITESPACES), "imports SwiftUI or Swift Charts: Dew's UI is AppKit only (docs/app-ui.md)")
             for i, line in enumerate(lines) if SWIFTUI_IMPORT.search(line.split("//")[0])]
+
+
+# 29. Input through the window server: only E2ERealInput posts it.
+REAL_INPUT = re.compile(r"\bpost\s*\(\s*tap\s*:|\bpostTo(Pid|PSN)\b|\btapPostEvent\b|"
+                        r"\b(CGWarpMouseCursorPosition|CGDisplayMoveCursorToPoint|CGAssociateMouseAndMouseCursorPosition)\b")
+REAL_INPUT_GATE = "DewApp/Testing/Core/E2ERealInput.swift"
+
+
+def real_input(rel, lines):
+    """Input posted through the window server anywhere but `E2ERealInput` (rule 29). The file's code is read as one
+    text, so a call split over lines (`post(` here, `tap:` on the next) is still one."""
+    if rel == REAL_INPUT_GATE:
+        return []
+    code = "\n".join(unquoted(code_of(line)) for line in lines)
+    hit = sorted({code.count("\n", 0, m.start()) for m in REAL_INPUT.finditer(code)})
+    return [(rel, i + 1, lines[i].strip(WHITESPACES), "posts input through the window server (the Mac's one pointer "
+             "and keyboard): go through `E2ERealInput` (post / warp / associateMouse), which a background run refuses")
+            for i in hit]
 
 
 def float16(rel, lines):
@@ -1563,6 +1589,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         findings += swiftui_imports(rel, lines)
         findings += float16(rel, lines)
         findings += file_path_lookups(rel, lines)
+        findings += real_input(rel, lines)
         findings += arm64_only(rel, lines)
         findings += element_enabled(rel, lines)
         findings += text_size(rel, lines)
@@ -1586,6 +1613,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
             findings += british_spelling("../" + tests_dir + "/" + rel, test_lines)
             findings += float16("../" + tests_dir + "/" + rel, test_lines)
             findings += file_path_lookups("../" + tests_dir + "/" + rel, test_lines)
+            findings += real_input("../" + tests_dir + "/" + rel, test_lines)
     problems = []
     if own:
         problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]

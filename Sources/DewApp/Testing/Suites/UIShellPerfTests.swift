@@ -120,8 +120,8 @@ enum ShellPerf {
       let inWindow = page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil)
       let onScreen = w.convertPoint(toScreen: inWindow)
       let top = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY   // CG global coordinates: from the main screen's top
-      CGWarpMouseCursorPosition(CGPoint(x: onScreen.x, y: top - onScreen.y))
-      CGAssociateMouseAndMouseCursorPosition(1)
+      E2ERealInput.warp(CGPoint(x: onScreen.x, y: top - onScreen.y))
+      E2ERealInput.associateMouse()
       ctx.log(String(format: "pointer parked at %.0f,%.0f in the window (page middle)", inWindow.x, inWindow.y))
     }
 

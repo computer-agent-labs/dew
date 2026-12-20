@@ -212,6 +212,8 @@ final class E2ERunner {
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
     let windowsBefore = E2ELeftoverWindows.openAtStart()
+    // A body the test before left running (a timeout) can post after its test ended: not this test's refusals.
+    _ = E2ERealInput.takeRefusals()
     let transientsBefore = E2ELeftoverWindows.transients()
     // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
     // launch to find, and the window saves it as it changes.
@@ -249,6 +251,12 @@ final class E2ERunner {
       for leak in await E2EBackgroundKeyFocus.drainLeaks() {
         ctx.expect(false, "background mode: Dew's windows leave the Mac's keyboard with the app in front", leak)
       }
+    }
+    // Background mode: the test tried to post input through the window server, the Mac's one pointer and keyboard
+    // (`E2ERealInput` refused it). A failure of the test, whatever it checked: a test that posts real input needs
+    // `.foreground`, which background mode doesn't run.
+    for refusal in E2ERealInput.takeRefusals() {
+      ctx.expect(false, "background mode posts no real input (a test that posts it needs .foreground)", refusal)
     }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore
     if ghostKeys > 0 {

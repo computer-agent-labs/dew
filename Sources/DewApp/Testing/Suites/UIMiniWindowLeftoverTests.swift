@@ -332,7 +332,7 @@ private func onVirtualMac() -> Bool {
     for i in 1...n {
       let t = CGFloat(i) / CGFloat(n)
       let p = NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
-      CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cg(p), mouseButton: .left)?.post(tap: .cghidEventTap)
+      E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: cg(p), mouseButton: .left))
       try? await Task.sleep(nanoseconds: 8_000_000)
     }
   }
@@ -341,7 +341,7 @@ private func onVirtualMac() -> Bool {
     try? await Task.sleep(nanoseconds: 80_000_000)
     let p = cg(window.convertPoint(toScreen: point))
     for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+      E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
       try? await Task.sleep(nanoseconds: 80_000_000)
     }
     try? await Task.sleep(nanoseconds: 150_000_000)
@@ -350,7 +350,7 @@ private func onVirtualMac() -> Bool {
   static func press(_ key: Character) async {
     guard let code: CGKeyCode = ["d": 2, "\r": 36, "\u{1b}": 53][key] else { return }
     for down in [true, false] {
-      CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+      E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down))
       try? await Task.sleep(nanoseconds: 70_000_000)
     }
   }

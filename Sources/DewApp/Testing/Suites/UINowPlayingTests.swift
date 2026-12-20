@@ -1327,8 +1327,8 @@ extension UISuites {
         let box = KeySeen()
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { box.got = true; return $0 }
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: true)?.post(tap: .cghidEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: false)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: true))
+        E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: false))
         await ctx.sleep(0.4)
         if let monitor { NSEvent.removeMonitor(monitor) }
         let pageKeys = try? await ctx.js(p.browser, "window.__keys")
@@ -2712,7 +2712,7 @@ private enum FloatMouse {
     let point = CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - p.y)
     let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
     event?.flags = []  // a plain click, whatever modifier the window server thinks is down
-    event?.post(tap: .cghidEventTap)
+    E2ERealInput.post(event)
   }
 
   /// In small steps from where the pointer is, then a moment for the float's controls to show.
@@ -2758,14 +2758,14 @@ private enum FloatMouse {
 
   /// A key pressed (and released), with ⌘ held around it when asked: to whatever has the keyboard.
   static func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
-    if flags.contains(.maskCommand) { let d = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true); d?.flags = .maskCommand; d?.post(tap: .cghidEventTap) }
+    if flags.contains(.maskCommand) { let d = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true); d?.flags = .maskCommand; E2ERealInput.post(d) }
     for down in [true, false] {
       let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
       e?.flags = flags
-      e?.post(tap: .cghidEventTap)
+      E2ERealInput.post(e)
       usleep(40_000)
     }
-    if flags.contains(.maskCommand) { let u = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false); u?.flags = []; u?.post(tap: .cghidEventTap) }
+    if flags.contains(.maskCommand) { let u = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: false); u?.flags = []; E2ERealInput.post(u) }
   }
 
   static func drag(from p: NSPoint, by d: CGVector) async {

@@ -75,8 +75,8 @@ extension UISuites {
       // The pointer rests on the page (cursor rects only matter under it), without a mouse event.
       if let top = NSScreen.screens.first?.frame.maxY {
         let p = w.convertPoint(toScreen: page.convert(NSPoint(x: page.bounds.midX, y: page.bounds.midY), to: nil))
-        CGWarpMouseCursorPosition(CGPoint(x: p.x, y: top - p.y))
-        CGAssociateMouseAndMouseCursorPosition(1)
+        E2ERealInput.warp(CGPoint(x: p.x, y: top - p.y))
+        E2ERealInput.associateMouse()
       }
       let key = env.shortcuts.shortcuts(for: .focusMode).first
       ctx.log(key == nil ? "no focus-mode key in this mapping: the command runs directly" : "F press: the focus-mode shortcut")

@@ -394,7 +394,7 @@ extension UISuites {
     let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: button)
     event?.setIntegerValueField(.mouseEventClickState, value: 1)
     if type != .mouseMoved { event?.setIntegerValueField(.mouseEventNumber, value: number) }
-    event?.post(tap: .cghidEventTap)
+    E2ERealInput.post(event)
   }
 
   /// A new press: its own number, then its mouse-down.

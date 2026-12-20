@@ -288,7 +288,7 @@ extension UISuites {
       ctx.log("Finder's item is at \(from) (global, top-left origin)")
       let source = CGEventSource(stateID: .hidSystemState)
       func post(_ type: CGEventType, _ p: CGPoint) {
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
       }
 
       for where_ in [SidebarPlacement.left, .top] {

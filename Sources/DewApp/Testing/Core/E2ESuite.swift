@@ -40,7 +40,8 @@ enum E2ERequirement: String, Sendable, Hashable {
   /// or the first responder, or reads what shows behind the window. Clicks, drags and scrolls alone don't need it (they
   /// reach an inactive app). Background mode doesn't run it (ENV), and there any other test's failure is a failure: an
   /// untagged test that fails there only because the app isn't in front needs the tag. Other runs bring the app to the
-  /// front for every test (`ctx.shell()` / `ensureForeground`) and run it.
+  /// front for every test (`ctx.shell()` / `ensureForeground`) and run it. A test that posts real input (an HID
+  /// event, a cursor warp: `E2ERealInput`) needs it too: background mode refuses the post and fails the test.
   case foreground
 }
 

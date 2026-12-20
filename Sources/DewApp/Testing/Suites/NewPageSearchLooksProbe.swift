@@ -134,8 +134,8 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
           let s = w.convertPoint(toScreen: p)
           let at = CGPoint(x: s.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - s.y)
           for dy: CGFloat in [-4, 0] {
-            CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
-                    mouseCursorPosition: CGPoint(x: at.x, y: at.y + dy), mouseButton: .left)?.post(tap: .cghidEventTap)
+            E2ERealInput.post(CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
+                    mouseCursorPosition: CGPoint(x: at.x, y: at.y + dy), mouseButton: .left))
             await ctx.sleep(0.12)
           }
         }

@@ -42,7 +42,7 @@ extension WindowInput {
     if NSApp.isActive || ActivationWatch.isBehindOnPurpose, !E2EBackground.enabled, let primary = NSScreen.screens.first {
       NSCursor.setHiddenUntilMouseMoves(false)
       let screen = window.convertPoint(toScreen: point)
-      CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))
+      E2ERealInput.warp(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))
       noteCoveredSpot(screen)
     }
     await move(to: point, in: window, modifiers: modifiers)
@@ -81,7 +81,7 @@ extension WindowInput {
     let under = windowDescription(at: was)
     NSCursor.setHiddenUntilMouseMoves(false)
     // CG's global space: top-left origin, the main display's.
-    CGWarpMouseCursorPosition(CGPoint(x: park.x, y: primary.frame.maxY - park.y))
+    E2ERealInput.warp(CGPoint(x: park.x, y: primary.frame.maxY - park.y))
     if let window {
       await move(to: window.convertPoint(fromScreen: park), in: window)
     }

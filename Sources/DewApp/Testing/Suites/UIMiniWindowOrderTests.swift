@@ -36,7 +36,7 @@ extension UISuites {
       let primary = try ctx.unwrap(NSScreen.screens.first, "primary display")
       let pointer = NSEvent.mouseLocation
       let previewMode = app.library.linkPreviewMode
-      @MainActor func warp(to point: NSPoint) { CGWarpMouseCursorPosition(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) }
+      @MainActor func warp(to point: NSPoint) { E2ERealInput.warp(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) }
       let sampler = WindowOrderSampler()
       ctx.onCleanup {
         _ = sampler.stop()
@@ -140,7 +140,7 @@ extension UISuites {
       func key(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags = []) {
         let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: code, keyDown: down)
         event?.flags = flags
-        event?.post(tap: .cghidEventTap)
+        E2ERealInput.post(event)
       }
 
       // A link clicked in another app: Launch Services makes Dew active and sends it the link, as for a real click.
@@ -295,11 +295,11 @@ extension UISuites {
       /// A real click at `point` (global, top-left).
       @MainActor func click(at point: CGPoint) async {
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
         await ctx.sleep(0.3)
-        CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left))
         await ctx.sleep(0.08)
-        CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left))
       }
       let item = try ctx.unwrap(dockItem(), "Dew's item in the Dock")
       try await everyWindowForward("Dock") { await click(at: item) }

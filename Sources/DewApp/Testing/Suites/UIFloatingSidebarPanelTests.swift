@@ -389,8 +389,8 @@ extension UISuites {
       /// A real pointer event at `point` in `window` (through the window server).
       @MainActor func post(_ type: CGEventType, _ point: NSPoint, in window: NSWindow, button: CGMouseButton = .left) {
         let screen = window.convertPoint(toScreen: point)
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: screen.x, y: screenHeight - screen.y),
-                mouseButton: button)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: screen.x, y: screenHeight - screen.y),
+                mouseButton: button))
       }
       /// The real pointer along a line, as a hand moves it (60 moves a second).
       @MainActor func glide(from a: NSPoint, to b: NSPoint, in window: NSWindow, steps: Int = 18) async {
@@ -402,7 +402,7 @@ extension UISuites {
       }
       @MainActor func key(_ code: CGKeyCode) async {
         for down in [true, false] {
-          CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
           await ctx.sleep(0.03)
         }
       }

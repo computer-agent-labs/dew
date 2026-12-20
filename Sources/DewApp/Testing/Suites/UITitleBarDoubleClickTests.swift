@@ -613,7 +613,7 @@ enum RealPointer {
     let y = (NSScreen.screens.first?.frame.maxY ?? 0) - p.y
     let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: y), mouseButton: .left)
     event?.setIntegerValueField(.mouseEventClickState, value: clicks)
-    event?.post(tap: .cghidEventTap)
+    E2ERealInput.post(event)
   }
 
   /// Presses at `point` (window coordinates), moves `wobble` points right and down in four steps, and lets go there.

@@ -33,7 +33,7 @@ extension UISuites {
       // The bar opens on the pointer's display: the real cursor goes there (a warp: no permission, Dew active).
       let primary = try ctx.unwrap(NSScreen.screens.first, "primary display")
       let pointer = NSEvent.mouseLocation
-      @MainActor func warp(to point: NSPoint) { CGWarpMouseCursorPosition(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) }
+      @MainActor func warp(to point: NSPoint) { E2ERealInput.warp(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) }
       ctx.onCleanup { warp(to: pointer) }
       @MainActor func barShown() -> Bool {
         guard let panel = delegate.quickSearch.window else { return false }

@@ -33,8 +33,7 @@ extension UISuites {
         return CGPoint(x: screen.x, y: screenTop - screen.y)
       }
       @MainActor func mouse(_ type: CGEventType, at point: NSPoint, in window: NSWindow) {
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: quartzPoint(point, in: window), mouseButton: .left)?
-          .post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: quartzPoint(point, in: window), mouseButton: .left))
       }
       @MainActor func wheel(dx: Int32, dy: Int32, at point: NSPoint, in window: NSWindow, phase: NSEvent.Phase = [], momentum: Int64 = 0) {
         guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) else { return }
@@ -42,7 +41,7 @@ extension UISuites {
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        event.post(tap: .cghidEventTap)
+        E2ERealInput.post(event)
       }
       @MainActor func fling(dx: Int32, dy: Int32, at point: NSPoint, in window: NSWindow, step: @MainActor () -> Void) async {
         wheel(dx: dx, dy: dy, at: point, in: window, phase: .began)
@@ -114,8 +113,8 @@ extension UISuites {
       let source = CGEventSource(stateID: .hidSystemState)
       @MainActor func post(_ type: CGEventType, _ p: NSPoint) {
         let real = w.convertPoint(toScreen: p)
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: real.x, y: screenTop - real.y),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: real.x, y: screenTop - real.y),
+                mouseButton: .left))
       }
       @MainActor func move(_ start: NSPoint, to end: NSPoint) async {
         for step in 1...10 {

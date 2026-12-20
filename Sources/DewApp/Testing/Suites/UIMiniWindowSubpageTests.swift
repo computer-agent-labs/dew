@@ -209,11 +209,11 @@ extension UISuites {
           let point = CGPoint(x: onScreen.x, y: primary.frame.maxY - onScreen.y)
           if let shots, let screen = NSScreen.screens.first { ctx.captureScreen(screen, "\(shots)-asked") }
           let source = CGEventSource(stateID: .hidSystemState)
-          CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
           await ctx.sleep(0.2)
-          CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left))
           await ctx.sleep(0.08)
-          CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left))
         } else {
           await E2EInput.press(.returnKey, in: mini)
         }
@@ -239,7 +239,7 @@ extension UISuites {
 
       let pointer = NSEvent.mouseLocation
       ctx.onCleanup {
-        if let primary = NSScreen.screens.first { CGWarpMouseCursorPosition(CGPoint(x: pointer.x, y: primary.frame.maxY - pointer.y)) }
+        if let primary = NSScreen.screens.first { E2ERealInput.warp(CGPoint(x: pointer.x, y: primary.frame.maxY - pointer.y)) }
       }
       // `--e2e-subpage-cases=behind,click,minimized,hidden,windows,fullscreen,display,desktop-move,desktop-real,desktop-fallback` runs
       // only those (all by default).
@@ -590,11 +590,11 @@ extension OrderCase {
     if let screen = w.screen { ctx.captureScreen(screen, "cold-subpage-before") }
     let clickAt = CGPoint(x: miniBounds.minX + offset.x, y: miniBounds.minY + offset.y)
     let source = CGEventSource(stateID: .hidSystemState)
-    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: clickAt, mouseButton: .left)?.post(tap: .cghidEventTap)
+    E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: clickAt, mouseButton: .left))
     await ctx.sleep(0.3)
-    CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: clickAt, mouseButton: .left)?.post(tap: .cghidEventTap)
+    E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: clickAt, mouseButton: .left))
     await ctx.sleep(0.08)
-    CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: clickAt, mouseButton: .left)?.post(tap: .cghidEventTap)
+    E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: clickAt, mouseButton: .left))
     await ctx.sleep(1.5)
     if let screen = w.screen { ctx.captureScreen(screen, "cold-subpage-asked") }
     let miniNumber = windows(pid).first { $0.bounds == miniBounds }?.number
@@ -670,13 +670,13 @@ extension OrderCase {
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: right ? 0x7C : 0x7B, keyDown: down)
       event?.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
-      event?.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
     }
     // ⌃ let go: the arrow's flags left the window server holding it, and every click after was a ⌃-click (a right click
     // to Chromium).
     let release = CGEvent(keyboardEventSource: source, virtualKey: 0x3B, keyDown: false)
     release?.flags = []
-    release?.post(tap: .cghidEventTap)
+    E2ERealInput.post(release)
     _ = await ctx.poll(timeout: 3) { DesktopSpaces.active() == to }
     await ctx.sleep(0.5)
   }

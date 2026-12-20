@@ -488,12 +488,13 @@ enum HintScenarios {
     func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
     let screenHeight = NSScreen.screens.first?.frame.height ?? 0
     func under(_ point: NSPoint) -> Int { NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) }
-    let posts = AXIsProcessTrusted()
+    // Background mode posts no real input (`E2ERealInput`): the nearest way left, as without the permission.
+    let posts = AXIsProcessTrusted() && E2ERealInput.canPost
     func click(_ point: NSPoint) async {
       if posts {
         let at = CGPoint(x: point.x, y: screenHeight - point.y)
         for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-          CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: at, mouseButton: .left))
           await wait(type == .mouseMoved ? 150 : 60)
         }
       } else if let target = NSApp.window(withWindowNumber: under(point)) {
@@ -566,8 +567,8 @@ enum HintScenarios {
     }
     HintPresenter.extraRoom = 0
     HintPanel.onForward = nil
-    if let pointerBefore {
-      CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pointerBefore, mouseButton: .left)?.post(tap: .cghidEventTap)
+    if posts, let pointerBefore {
+      E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pointerBefore, mouseButton: .left))
     }
     try? lines.joined(separator: "\n").write(to: UIScenarios.snapshotDir.appendingPathComponent("hintrealclick.txt"), atomically: true, encoding: .utf8)
   }

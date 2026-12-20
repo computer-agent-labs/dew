@@ -181,7 +181,7 @@ extension UISuites {
     stretches.isEmpty ? "never" : stretches.map { String(format: "%.0f–%@ ms", $0.from, $0.to.map { String(format: "%.0f", $0) } ?? "end") }.joined(separator: ", ")
   }
 
-  func warp(to point: NSPoint) { CGWarpMouseCursorPosition(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) }
+  func warp(to point: NSPoint) { E2ERealInput.warp(CGPoint(x: point.x, y: primary.frame.maxY - point.y)) }
 
   /// The main window key (unless `activate` is false), then Finder in front with the folder's window.
   func finderInFront(_ label: String, activate: Bool = true) async throws {
@@ -256,7 +256,7 @@ extension UISuites {
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
       event?.flags = flags
-      event?.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
     }
   }
 
@@ -266,7 +266,7 @@ extension UISuites {
     func key(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
       let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
       event?.flags = flags
-      event?.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
     }
     key(0x37, true, .maskCommand)
     await ctx.sleep(0.08)

@@ -45,8 +45,7 @@ extension UISuites {
         return CGPoint(x: screen.x, y: screenTop - screen.y)
       }
       @MainActor func mouse(_ type: CGEventType, at point: NSPoint) {
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: quartz(point), mouseButton: .left)?
-          .post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: quartz(point), mouseButton: .left))
       }
       @MainActor func click(_ point: NSPoint) async {
         mouse(.mouseMoved, at: point)
@@ -60,7 +59,7 @@ extension UISuites {
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        event.post(tap: .cghidEventTap)
+        E2ERealInput.post(event)
       }
       @MainActor func descendants<V: NSView>(_ type: V.Type, in view: NSView) -> [V] {
         if let view = view as? V { return [view] }

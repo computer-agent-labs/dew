@@ -7,7 +7,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// The first-launch intro under other apps' prompts (explicit only: `--e2e=intro`; it takes the whole screen and slides
-/// the other windows aside, so a test Mac runs it exclusive). Automation's switches turn the intro off, so this app
+/// the other windows aside, so a test Mac runs it exclusive; every test is `.foreground`, as it posts real input and
+/// a background run comes back ENV). Automation's switches turn the intro off, so this app
 /// only drives: each test opens a second copy of itself as a brand-new person's first launch (an empty profile of its
 /// own, signed out, through LaunchServices, `--intro` as a dev copy needs) and watches it from outside
 /// (`SignInIntroWatch`: `--intro-watch`), while real macOS prompts come up from other processes at set moments of the
@@ -72,7 +73,7 @@ enum IntroLaunch {
 
   static func add(_ s: E2ESuite) {
     func launch(_ name: String, _ steps: [Step], film: Bool = false) {
-      s.test(name, timeout: 150) { ctx in try await run(ctx, steps, film: film) }
+      s.test(name, timeout: 150, requires: [.foreground]) { ctx in try await run(ctx, steps, film: film) }
     }
     launch("no prompt: the intro plays to its end", [], film: true)
     launch("a system alert up before it starts", [Step(.alert)], film: true)
@@ -106,7 +107,7 @@ enum IntroLaunch {
     // started: a real click on it must.
     // Several launches: who has the keyboard at the click differs from one to the next (the box, in about half).
     for n in 1...6 {
-      s.test("keychain click \(n): a real click on Get started with the box under the intro", timeout: 150) { ctx in
+      s.test("keychain click \(n): a real click on Get started with the box under the intro", timeout: 150, requires: [.foreground]) { ctx in
         try await run(ctx, [Step(.keychain, at: 0.3)], film: n == 1, clickGetStarted: true)
       }
     }
@@ -114,7 +115,7 @@ enum IntroLaunch {
     // Get started; once the intro is done a password box that's up has it, to be typed into. Space, not Return: should
     // the box have the keyboard after all, a space lands in its password field and answers nothing.
     func welcome(_ n: Int, _ name: String, _ steps: [Step], _ extra: [String] = []) {
-      s.test("welcome \(n): \(name) and Space on Get started", timeout: 150) { ctx in
+      s.test("welcome \(n): \(name) and Space on Get started", timeout: 150, requires: [.foreground]) { ctx in
         try await run(ctx, steps, film: n == 1 || n == 4, keyGetStarted: true, extra: extra)
       }
     }
@@ -133,10 +134,10 @@ enum IntroLaunch {
     // Now and then macOS refuses every ask of Dew's to be the active app under a box (3 of 24 launches): there
     // the key panel has the keys, as in the launches that leave it alone to.
     welcome(11, "the key panel alone under a Keychain box at 0.3 s", [Step(.keychain, at: 0.3)], ["--intro-keyboard=panel"])
-    s.test("a swipe to another Space at 2.5 s ends it and leaves nothing behind", timeout: 150) { ctx in
+    s.test("a swipe to another Space at 2.5 s ends it and leaves nothing behind", timeout: 150, requires: [.foreground]) { ctx in
       try await run(ctx, [], swipeAt: 2.5)
     }
-    s.test("census: the macOS asks a fresh copy raises at its first launch", timeout: 240) { ctx in try await census(ctx) }
+    s.test("census: the macOS asks a fresh copy raises at its first launch", timeout: 240, requires: [.foreground]) { ctx in try await census(ctx) }
   }
 
   // MARK: Census
@@ -644,16 +645,16 @@ enum IntroLaunch {
   /// ⌃→ or ⌃←: Mission Control's move to the next or the previous Space.
   private static func swipe(right: Bool) {
     let control: CGKeyCode = 59
-    CGEvent(keyboardEventSource: nil, virtualKey: control, keyDown: true)?.post(tap: .cghidEventTap)
+    E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: control, keyDown: true))
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: nil, virtualKey: right ? 124 : 123, keyDown: down)
       event?.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
-      event?.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
     }
     // Let go, with no modifier left on the event.
     let up = CGEvent(keyboardEventSource: nil, virtualKey: control, keyDown: false)
     up?.flags = []
-    up?.post(tap: .cghidEventTap)
+    E2ERealInput.post(up)
   }
 
   /// The share of light pixels (every channel over `floor`) in a picture of the card's middle, the card alone
@@ -854,10 +855,10 @@ enum IntroLaunch {
           } else {
             ctx.log(String(format: "%.2f s: click \(clicks) on Get started at (%.0f, %.0f); in front: ", clock, point.x, point.y)
                     + (NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"))
-            CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+            E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
             await ctx.sleep(0.15)
             for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-              CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+              E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left))
               await ctx.sleep(0.06)
             }
           }
@@ -896,7 +897,7 @@ enum IntroLaunch {
             pressedUnder.append(panelKey ? "panel" : "card")
             ctx.log(String(format: "%.2f s: Space (\(wantsLater ? "after Get started" : "\(keys)")); the copy: \(lastKeyboard)", clock))
             for down in [true, false] {
-              CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down)?.post(tap: .cghidEventTap)
+              E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: down))
               await ctx.sleep(0.06)
             }
           }

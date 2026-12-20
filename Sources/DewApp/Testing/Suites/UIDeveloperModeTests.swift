@@ -595,7 +595,7 @@ final class DeveloperSubmenuOpen {
   }
 
   private static func key(_ code: CGKeyCode) {
-    for down in [true, false] { CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap) }
+    for down in [true, false] { E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)) }
   }
 }
 

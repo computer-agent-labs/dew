@@ -88,7 +88,7 @@ enum E2EHeldModifiers {
     for step in HeldModifierKeys.releaseSequence(for: flags) {
       guard let event = CGEvent(keyboardEventSource: source, virtualKey: step.keyCode, keyDown: step.down) else { continue }
       event.flags = step.flags
-      event.post(tap: .cghidEventTap)
+      E2ERealInput.post(event)
     }
   }
 

@@ -114,7 +114,7 @@ extension UISuites {
       let screenHeight = NSScreen.screens.first?.frame.height ?? 0
       let cgPoint = CGPoint(x: page.x, y: screenHeight - page.y)
       for type in [CGEventType.leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: cgPoint, mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: cgPoint, mouseButton: .left))
         await ctx.sleep(0.05)
       }
       if await ctx.poll(timeout: 1.5, { list.phase == .hidden }) {

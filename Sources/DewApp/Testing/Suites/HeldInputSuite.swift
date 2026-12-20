@@ -40,41 +40,48 @@ final class HeldInputSuites: E2ESuiteProvider {
       // would turn the foreground run's or the person's clicks into ⌘-clicks. It refuses (ENV) while any other Dew runs
       // (`DewWire.isDew`: Dew's ids, the host's dev copies among them): a foreground run's,
       // in front or not, reads the Mac's ⌘ too. Other background runs on the host refuse it as well, and so does the
-      // user's own Dew: a refusal costs a rerun, a stuck ⌘ costs someone's clicks.
+      // user's own Dew: a refusal costs a rerun, a stuck ⌘ costs someone's clicks. Background mode posts no real input
+      // (`E2ERealInput`) but here, and only with `--e2e-background-real-input`, which a run passes only when it has the
+      // Mac to itself (a test Mac's exclusive run): ENV without it.
       s.test("background: a ⌘ held for the whole Mac isn't a background Dew's", timeout: 15) { ctx in
         guard E2EBackground.enabled else { try ctx.skip("background mode only") }
-        guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
-        let me = ProcessInfo.processInfo.processIdentifier
-        let otherDews = NSWorkspace.shared.runningApplications.filter { app in
-          app.processIdentifier != me
-            && DewWire.isDew(bundleIdentifier: app.bundleIdentifier)
-        }
-        if !otherDews.isEmpty {
-          let named = otherDews.map { "\($0.bundleIdentifier ?? "?") pid \($0.processIdentifier)" }.joined(separator: ", ")
-          throw E2EEnvBlocked(description: "another Dew is running (\(named)): a ⌘ held for the whole Mac would reach it")
-        }
-        let source = CGEventSource(stateID: .hidSystemState)
-        func command(_ down: Bool) {
-          let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: down)
-          event?.flags = down ? .maskCommand : []
-          event?.post(tap: .cghidEventTap)
-        }
-        command(true)
-        defer { command(false) }
-        let deadline = Date().addingTimeInterval(2)
-        while !Self.commandHeld(), Date() < deadline { await ctx.sleep(0.05) }
-        guard Self.commandHeld() else {
-          throw E2EEnvBlocked(description: "a posted ⌘ down didn't reach the Mac's key state (\(Self.hex(E2EHeldModifiers.systemFlags())))")
-        }
-        ctx.log("⌘ down for the Mac: \(Self.hex(E2EHeldModifiers.systemFlags()))")
-        ctx.expect(!NSEvent.modifierFlags.contains(.command), "Dew's NSEvent.modifierFlags doesn't have the Mac's ⌘",
-                   "0x\(String(NSEvent.modifierFlags.rawValue, radix: 16))")
-        command(false)
-        let up = Date().addingTimeInterval(2)
-        while Self.commandHeld(), Date() < up { await ctx.sleep(0.05) }
-        ctx.expect(!Self.commandHeld(), "and the Mac's ⌘ is let go after", Self.hex(E2EHeldModifiers.systemFlags()))
+        try await E2ERealInput.allowingInBackground { try await Self.backgroundCommand(ctx) }
       }
     }]
+  }
+
+  /// The background test's body: ⌘ down for the whole Mac, Dew's own modifier flags read, ⌘ up.
+  private static func backgroundCommand(_ ctx: E2EContext) async throws {
+    guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
+    let me = ProcessInfo.processInfo.processIdentifier
+    let otherDews = NSWorkspace.shared.runningApplications.filter { app in
+      app.processIdentifier != me
+        && DewWire.isDew(bundleIdentifier: app.bundleIdentifier)
+    }
+    if !otherDews.isEmpty {
+      let named = otherDews.map { "\($0.bundleIdentifier ?? "?") pid \($0.processIdentifier)" }.joined(separator: ", ")
+      throw E2EEnvBlocked(description: "another Dew is running (\(named)): a ⌘ held for the whole Mac would reach it")
+    }
+    let source = CGEventSource(stateID: .hidSystemState)
+    func command(_ down: Bool) {
+      let event = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: down)
+      event?.flags = down ? .maskCommand : []
+      E2ERealInput.post(event)
+    }
+    command(true)
+    defer { command(false) }
+    let deadline = Date().addingTimeInterval(2)
+    while !Self.commandHeld(), Date() < deadline { await ctx.sleep(0.05) }
+    guard Self.commandHeld() else {
+      throw E2EEnvBlocked(description: "a posted ⌘ down didn't reach the Mac's key state (\(Self.hex(E2EHeldModifiers.systemFlags())))")
+    }
+    ctx.log("⌘ down for the Mac: \(Self.hex(E2EHeldModifiers.systemFlags()))")
+    ctx.expect(!NSEvent.modifierFlags.contains(.command), "Dew's NSEvent.modifierFlags doesn't have the Mac's ⌘",
+               "0x\(String(NSEvent.modifierFlags.rawValue, radix: 16))")
+    command(false)
+    let up = Date().addingTimeInterval(2)
+    while Self.commandHeld(), Date() < up { await ctx.sleep(0.05) }
+    ctx.expect(!Self.commandHeld(), "and the Mac's ⌘ is let go after", Self.hex(E2EHeldModifiers.systemFlags()))
   }
 
   /// Set once the posted ⌘ down really showed in the Mac's key state (else the checks after it prove nothing).
@@ -88,7 +95,7 @@ final class HeldInputSuites: E2ESuiteProvider {
     let source = CGEventSource(stateID: .hidSystemState)
     let down = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true)
     down?.flags = .maskCommand
-    down?.post(tap: .cghidEventTap)
+    E2ERealInput.post(down)
     E2EInput.modifierTransitions([.command], down: true, in: w)
     _ = await E2EDragGesture.begin(at: NSPoint(x: 60, y: 60), in: w)
     let deadline = Date().addingTimeInterval(2)

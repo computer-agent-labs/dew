@@ -717,7 +717,7 @@ extension CommandTrackSuites {
       @MainActor func hidPress(_ keyCode: CGKeyCode) async {
         let source = CGEventSource(stateID: .hidSystemState)
         for down in [true, false] {
-          CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down)?.post(tap: .cghidEventTap)
+          E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down))
           await ctx.sleep(0.04)
         }
       }
@@ -2139,7 +2139,7 @@ extension CommandTrackSuites {
     let s = window.convertPoint(toScreen: point)
     let p = CGPoint(x: s.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - s.y)
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+      E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
       try? await Task.sleep(nanoseconds: 90_000_000)
     }
     try? await Task.sleep(nanoseconds: 150_000_000)

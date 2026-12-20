@@ -421,6 +421,33 @@ class LintTests(unittest.TestCase):
                                        "func check(_ v: Int, file: StaticString = #filePath, line: UInt = #line) {\n"
                                        "  XCTAssertEqual(v, 1, file: file, line: line); other(file: #filePath)\n}\n"
                                        "/// Never from `#filePath`.\nlet x = 1 // not URL(fileURLWithPath: #filePath)\n"), [])
+    # 29. Input through the window server goes through E2ERealInput.
+
+    def test_real_input_outside_the_gate_fails_in_sources_and_tests(self):
+        for code in ("CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)",
+                     "event.post(tap: .cgSessionEventTap)", "e?.postToPid(pid)", "CGWarpMouseCursorPosition(p)",
+                     "CGAssociateMouseAndMouseCursorPosition(1)", "CGDisplayMoveCursorToPoint(id, p)",
+                     "post(tap: .cghidEventTap)", "event.post (tap: .cghidEventTap)", "e.tapPostEvent(proxy)",
+                     "let warp = CGWarpMouseCursorPosition", "let f = e.postToPSN"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", f"import AppKit\n{code}\n"), [(2, code)])
+        self.findings("DewApp/Testing/Suites/A.swift", "import AppKit\n")   # the last case above, gone
+        # A helper on CGEvent, its call split over two lines: the line the call starts on.
+        text = "import AppKit\nextension CGEvent {\n  func send() {\n    post(\n      tap: .cghidEventTap)\n  }\n}\n"
+        self.assertEqual(self.findings("DewApp/Testing/Suites/B.swift", text), [(4, "post(")])
+        self.write("Tests/DewCoreTests/A.swift", "import XCTest\nlet _ = CGWarpMouseCursorPosition(.zero)\n")
+        new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertIn(("../Tests/DewCoreTests/A.swift", 2), [(rel, line) for rel, line, _, _ in new])
+
+    def test_real_input_in_the_gate_through_it_or_in_a_comment_is_fine(self):
+        self.assertEqual(self.findings("DewApp/Testing/Core/E2ERealInput.swift",
+                                       "import AppKit\nevent.post(tap: tap)\nCGWarpMouseCursorPosition(point)\n"), [])
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift",
+                                       "import AppKit\nE2ERealInput.post(event)\nE2ERealInput.warp(p)\n"
+                                       "// was event?.post(tap: .cghidEventTap)\nlet s = \"CGWarpMouseCursorPosition(\" // a name\n"
+                                       "NotificationCenter.default.post(\n  name: .a, object: nil)\n"
+                                       "let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap,\n"
+                                       "  options: .listenOnly, eventsOfInterest: 0, callback: c, userInfo: nil)\n"), [])
 
     # 24. Apple silicon's code has an Intel counterpart.
 

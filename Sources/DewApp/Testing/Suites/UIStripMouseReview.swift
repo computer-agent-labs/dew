@@ -315,8 +315,8 @@ extension UISuites {
       let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
       @MainActor func post(_ type: CGEventType, _ p: NSPoint) {
         let real = t.w.convertPoint(toScreen: p)
-        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: real.x, y: screenTop - real.y),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
+        E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: real.x, y: screenTop - real.y),
+                mouseButton: .left))
       }
       @MainActor func nudge(_ f: NSRect, fraction: CGFloat, shot: String) async {
         let p = r.at(f, fraction)
