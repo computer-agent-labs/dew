@@ -289,8 +289,19 @@ extension UISuites {
         // Chromium ignores clicks on a dialog for a double-click interval after it shows (`InputEventActivationProtector`,
         // against a double-click meant for the page): a person's click comes later than that.
         await ctx.sleep(NSEvent.doubleClickInterval + 0.15)
-        let found = b.contentView.flatMap { find($0, depth: 0) }
+        // The button's accessibility frame can still be where the bubble was before it moved (the window narrowed under
+        // it): a person clicks the button where it's drawn, inside the bubble, so the frame is read until it's there.
+        var found: (NSRect, String)?, reads = 0
+        _ = await ctx.poll(timeout: 2, interval: 0.05) {
+          found = b.contentView.flatMap { find($0, depth: 0) }
+          reads += 1
+          return found.map { b.frame.contains(NSPoint(x: $0.0.midX, y: $0.0.midY)) } ?? false
+        }
         ctx.expect(found != nil, "the bubble has its Continue as button", "\(b.frame)")
+        if let (button, _) = found {
+          if reads > 1 { ctx.log("the button's frame inside the bubble after \(reads) reads") }
+          ctx.expect(b.frame.contains(NSPoint(x: button.midX, y: button.midY)), "the button inside the bubble", "button \(button) bubble \(b.frame)")
+        }
         guard let (button, title) = found else { return }
         ctx.log("clicking \"\(title)\" at \(button)")
         await E2EInput.click(at: b.convertPoint(fromScreen: NSPoint(x: button.midX, y: button.midY)), in: b)
