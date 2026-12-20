@@ -960,6 +960,141 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expectEqual(personalData, nativeClear ? erased : expected, "the result matches Personal's closed-site data")
       }
     },
+    E2ESuite("sync-webkit-cookies", explicitOnly: true) { s in
+      s.summary = "WebKit pages' cookies in live sync (mock server): a WebKit page's sign-in goes up from WebKit's store; another Mac's set reaches the site's WebKit pages, and its cookies the set doesn't have go"
+      let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
+      s.test("a WebKit page's cookie goes up to the account from WebKit's store, and nothing is copied into Chromium's", timeout: 180,
+             requires: web) { ctx in
+        let t = try await WebKitCookieSync(ctx, email: "sync-webkit-up@example.com")
+        let value = "v\(Int.random(in: 100_000...999_999))"
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/cookie/set",
+                                                              query: ["name": "t5_webkit_up", "value": value, "maxAge": "604800"])
+        ctx.expectEqual(page.pageEngine, .webkit, "the fixture site opens in a WebKit page")
+        await t.live.checkCookies()
+        try await t.round()
+        let sent = try await t.sentValue("t5_webkit_up")
+        ctx.expectEqual(sent, value, "the WebKit page's cookie is in the account's set of the site")
+        let chromium = await t.app.engine.allCookies(profile: .shared)
+        ctx.expect(!chromium.contains { $0.name == "t5_webkit_up" }, "Chromium's store didn't get it")
+      }
+      s.test("another Mac's set reaches a WebKit page of the site, and the site's cookies the set doesn't have go from WebKit's store",
+             timeout: 180, requires: web) { ctx in
+        let t = try await WebKitCookieSync(ctx, email: "sync-webkit-down@example.com")
+        _ = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/cookie/set",
+                                                  query: ["name": "t5_webkit_old", "value": "here", "maxAge": "604800"])
+        await t.live.checkCookies()
+        try await t.round()
+        let first = try await t.sentValue("t5_webkit_old")
+        ctx.expectEqual(first, "here", "this Mac's WebKit set went up first")
+        let value = "v\(Int.random(in: 100_000...999_999))"
+        let expires = (Date().timeIntervalSince1970 / 86_400 + 7).rounded(.up) * 86_400
+        let answer = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": t.email, "deviceId": "e2e-other-mac", "changes": [[
+          "collection": LiveSyncRecords.cookies, "id": t.key.id,
+          "set": [LiveCookies.field: [[["name": "t5_webkit_new", "domain": t.host, "path": "/", "value": value, "expires": expires]],
+                                      Date().timeIntervalSince1970 * 1000]],
+        ] as [String: Any]]])
+        ctx.expect((answer["rejected"].array ?? []).isEmpty, "the other Mac's set was taken", "\(answer["rejected"])")
+        try await t.round()
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/drm/plain.html", query: ["n": "sync-down"])
+        ctx.expectEqual(page.pageEngine, .webkit, "a WebKit page of the site")
+        let cookie = try await WebKitRoutingE2ESuites.js(page, "document.cookie") as? String ?? ""
+        ctx.expect(cookie.contains("t5_webkit_new=\(value)"), "the other Mac's cookie is in the WebKit page", cookie)
+        ctx.expect(!cookie.contains("t5_webkit_old"), "this Mac's cookie the set doesn't have went", cookie)
+      }
+    },
+    // Two launches on one profile: `scripts/run-e2e.sh sync-webkit-cookies-relaunch`. A WebKit store made in a new process
+    // answers no cookies (macOS 15 and 26) until it has read them, its cookies still on disk.
+    E2ESuite("sync-webkit-cookies-seed", explicitOnly: true) { s in
+      s.summary = "WebKit pages' cookies across a relaunch, launch 1 (mock server): a WebKit page's cookie goes up, stays in WebKit's store, and the account stays signed in with Cookies sync on"
+      s.test("a WebKit page's cookie goes up to the account and stays for the relaunch", timeout: 180,
+             requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let t = try await WebKitCookieSync(ctx, email: DewSyncSuites.webKitRelaunchEmail, phase: .seed)
+        let value = "v\(Int.random(in: 100_000...999_999))"
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/cookie/set",
+                                                              query: ["name": "t5_webkit_kept", "value": value, "maxAge": "604800"])
+        ctx.expectEqual(page.pageEngine, .webkit, "the fixture site opens in a WebKit page")
+        await t.live.checkCookies()
+        try await t.round()
+        ctx.expectEqual(try await t.sentValue("t5_webkit_kept"), value, "the WebKit page's cookie is in the account's set of the site")
+        // Two sites signed in in Chromium alone, which WebKit's store never has: the relaunch signs out of each.
+        let signedIn = DewSyncSuites.signOutSites.map { site in
+          CookieRecord(domain: "." + site, name: DewSyncSuites.signOutCookie(site), path: "/", value: "1",
+                       expiresDate: Date().addingTimeInterval(604_800))
+        }
+        let stored = await t.app.engine.importCookies(signedIn, profile: .shared, in: .chromium)
+        ctx.expectEqual(stored, signedIn.count, "Chromium has the two sites' cookies")
+        await t.live.checkCookies()
+        try await t.round()
+        for site in DewSyncSuites.signOutSites {
+          ctx.expectEqual(try await t.sentValue(DewSyncSuites.signOutCookie(site), site: site), "1", "the account is signed in to \(site)")
+        }
+        let time = try ctx.unwrap(try await t.sentTime(), "the set's time")
+        try ctx.persistExpected(["sync-webkit-kept": value, "sync-webkit-time": String(time)])
+      }
+    },
+    E2ESuite("sync-webkit-cookies-relaunched", explicitOnly: true) { s in
+      s.summary = "WebKit pages' cookies across a relaunch, launch 2 (mock server): before any WebKit page, cookie checks send nothing for the site and don't make the WebKit engine, and the account keeps the WebKit page's cookie; a Chromium sign-out of a site WebKit never had opens WebKit's store to read it and goes up, timed against one with WebKit open, with what WebKit's processes cost at rest"
+      s.test("relaunched with no WebKit page yet: a cookie check sends no empty set, and the account keeps the WebKit page's cookie",
+             timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let saved = ctx.persistedExpected()
+        let value = try ctx.unwrap(saved["sync-webkit-kept"], "launch 1's cookie (did sync-webkit-cookies-seed run on this profile?)")
+        let time = try ctx.unwrap(saved["sync-webkit-time"].flatMap(Double.init), "launch 1's time of the set")
+        let t = try await WebKitCookieSync(ctx, email: DewSyncSuites.webKitRelaunchEmail, phase: .relaunched)
+        let routing = try ctx.unwrap(t.app.runtime.engine.routing, "the routing engine")
+        ctx.expect(routing.webKitStoresUsed, "the relaunch knows WebKit stores were made: cookie checks read WebKit's")
+        ctx.expect(t.app.library.allTabs.allSatisfy { t.app.runtime.browser(for: $0)?.pageEngine != .webkit }, "no WebKit page yet")
+        // The launch's own check (sync starts with one) and this one: neither sends anything for the site.
+        await t.live.checkCookies()
+        try await t.round()
+        ctx.expectEqual(try await t.sentValue("t5_webkit_kept"), value, "the account still has the WebKit page's cookie")
+        ctx.expectEqual(try await t.sentTime(), time, "nothing went up for the site")
+        ctx.expect(routing.webKit == nil, "cookie checks don't make the WebKit engine: its stores stay closed until a WebKit page")
+
+        // A sign-out in Chromium of a site WebKit never had, while WebKit's store isn't open (it may have changed since its
+        // last read): the check opens WebKit's store and reads it first, and the sign-out goes up at once. What that
+        // costs: the check's time against a second sign-out's with WebKit open, and WebKit's processes at rest.
+        @MainActor func signOut(_ site: String) async throws -> Double {
+          let name = DewSyncSuites.signOutCookie(site)
+          let gone = (await t.app.engine.allCookies(profile: .shared, in: .chromium) ?? []).filter { $0.name == name }.map { c -> CookieRecord in
+            var c = c
+            c.expiresDate = Date(timeIntervalSince1970: 1)
+            return c
+          }
+          ctx.expectEqual(gone.count, 1, "Chromium has \(site)'s cookie")
+          _ = await t.app.engine.importCookies(gone, profile: .shared, in: .chromium)
+          let start = ContinuousClock.now
+          await t.live.checkCookies()
+          try await t.round()
+          let ms = (ContinuousClock.now - start) / .milliseconds(1)
+          let sent = try await t.sentValue(name, site: site)
+          ctx.expect(sent == nil, "the sign-out of \(site) went up")
+          return ms
+        }
+        let closed = PerfProcesses.usage()
+        await ctx.sleep(10)
+        let closedIdle = PerfProcesses.usage()
+        let opening = try await signOut(DewSyncSuites.signOutSites[0])
+        ctx.expect(routing.webKit != nil, "the check opened WebKit's store to read it")
+        await ctx.sleep(3)
+        let opened = PerfProcesses.usage()
+        await ctx.sleep(10)
+        let openedIdle = PerfProcesses.usage()
+        let open = try await signOut(DewSyncSuites.signOutSites[1])
+        ctx.metric("sync.cookie_signout.opening_webkit_ms", opening)
+        ctx.metric("sync.cookie_signout.webkit_open_ms", open)
+        DewSyncSuites.recordAtRest(ctx, "closed", from: closed, to: closedIdle)
+        DewSyncSuites.recordAtRest(ctx, "opened", from: opened, to: openedIdle)
+        ctx.log(String(format: "sign-out to upload: %.0f ms opening WebKit's store, %.0f ms with it open", opening, open))
+
+        let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, t.app, t.d, t.w, "/drm/plain.html", query: ["n": "sync-relaunch"])
+        ctx.expectEqual(page.pageEngine, .webkit, "a WebKit page of the site")
+        let cookie = try await WebKitRoutingE2ESuites.js(page, "document.cookie") as? String ?? ""
+        ctx.expect(cookie.contains("t5_webkit_kept=\(value)"), "launch 1's cookie is in WebKit's store", cookie)
+        await t.live.checkCookies()
+        try await t.round()
+        ctx.expectEqual(try await t.sentTime(), time, "read with a WebKit page loaded: nothing changed, nothing goes up")
+      }
+    },
     E2ESuite("sync-cookie-signout", explicitOnly: true) { s in
       s.summary = "Signing out with cookie sync on (run-e2e.sh launches it with --account-data): a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account gets none of them through 6 minutes of cookie checks (mock server)"
       s.test("a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account signed in here gets none of them",
@@ -1444,6 +1579,135 @@ final class DewSyncSuites: E2ESuiteProvider {
                "this Mac never writes what the other Mac's run is doing")
     await ctx.sleep(0.5)
     ctx.capture(w, "sync-agents-reply-delivered")
+  }
+
+  /// The `sync-webkit-cookies` specs' setup: signed in to the mock server with Cookies sync on, rounds the spec drives,
+  /// WebKit routing on with the fixture site on the protected-video list (its pages open in WebKit), and the fixture
+  /// site's test cookies gone from both engines' stores at the end. Across a relaunch (`Phase`): the first launch stays
+  /// signed in with Cookies sync on and leaves its cookies, and the next carries on in the account, then cleans up.
+  @MainActor
+  struct WebKitCookieSync {
+    enum Phase { case single, seed, relaunched }
+
+    let ctx: E2EContext
+    let email: String
+    let app: AppState
+    let live: LiveSyncService
+    let d: any E2EShellDriving
+    let w: NSWindow
+    let host: String
+    let key: LiveRecordKey
+
+    init(_ ctx: E2EContext, email: String, phase: Phase = .single) async throws {
+      try DewSyncSuites.refusePrivateRun(ctx)
+      self.ctx = ctx
+      self.email = email
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      self.app = app
+      let backend = try E2EDew.backend(ctx)
+      let sync = try ctx.unwrap(backend.sync, "cloud sync")
+      let live = try ctx.unwrap(app.liveSync, "live sync")
+      self.live = live
+      if phase == .relaunched {
+        try ctx.require(backend.account.isSignedIn && backend.account.profile?.email == email, "the relaunch is still signed in to \(email)",
+                        backend.account.profile?.email ?? "signed out")
+        ctx.onCleanup { if backend.account.isSignedIn { backend.account.logOut() } }
+      } else {
+        try await E2EDew.resetMock(ctx)
+        try await E2EDew.signIn(ctx, email: email, staysSignedIn: phase == .seed)
+      }
+      let savedAutoSync = sync.autoSync, savedPoll = live.pollInterval, savedCookies = live.cookieInterval
+      let savedUrgent = live.urgentDelay, savedAmbient = live.ambientDelay
+      live.urgentDelay = .seconds(3600)
+      live.ambientDelay = .seconds(3600)
+      live.pollInterval = .seconds(3600)
+      live.cookieInterval = .seconds(3600)
+      let page = try ctx.fixture("/cookie/set")
+      host = try ctx.unwrap(page.host, "the fixture host")
+      let site = try ctx.unwrap(WebsiteDataCatalog.site(ofCookieDomain: host), "the fixture host's site")
+      key = LiveCookies.key(profileKey: "personal", site: site)
+      let (_, driver, window) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+      d = driver
+      w = window
+      let engine = app.engine
+      ctx.onCleanup {
+        live.urgentDelay = savedUrgent
+        live.ambientDelay = savedAmbient
+        live.pollInterval = savedPoll
+        live.cookieInterval = savedCookies
+        // The seed's cookies and Cookies sync stay for the relaunch.
+        guard phase != .seed else { return }
+        sync.setAutoSync([], showNotification: false)
+        for pageEngine in PageEngine.allCases {
+          let mine = (await engine.allCookies(profile: .shared, in: pageEngine) ?? []).filter { $0.name.hasPrefix("t5_webkit_") }
+          let gone = mine.map { c -> CookieRecord in
+            var c = c
+            c.expiresDate = Date(timeIntervalSince1970: 1)
+            return c
+          }
+          if !gone.isEmpty { _ = await engine.importCookies(gone, profile: .shared, in: pageEngine) }
+        }
+        sync.setAutoSync(phase == .relaunched ? [] : savedAutoSync, showNotification: false)
+      }
+      if phase != .relaunched {
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        try await round()
+      }
+    }
+
+    func round() async throws {
+      try await ctx.waitUntil("live sync is ready", timeout: 15) { !live.isSyncing }
+      app.session.flushSynchronously()
+      await live.syncNow()
+      try await ctx.waitUntil("live sync finished", timeout: 15) { !live.isSyncing }
+      ctx.expect(live.lastError == nil, "the round completed without an error", live.lastError ?? "")
+    }
+
+    /// The account's row of a site's cookies (`{collection, id, fields, times}`): the fixture site's by default.
+    private func row(_ key: LiveRecordKey? = nil) async throws -> JSONValue? {
+      let id = (key ?? self.key).id
+      let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+      return records.first { $0["collection"].string == LiveSyncRecords.cookies && $0["id"].string == id }
+    }
+
+    /// The value of the cookie `name` in the account's set of the fixture site, or of `site`.
+    func sentValue(_ name: String, site: String? = nil) async throws -> String? {
+      let key = site.map { LiveCookies.key(profileKey: "personal", site: $0) }
+      return try await row(key)?["fields"][LiveCookies.field].array?.first { $0["name"].string == name }?["value"].string
+    }
+
+    /// When the account's set of the fixture site last changed (the server's time of its field).
+    func sentTime() async throws -> Double? {
+      try await row()?["times"][LiveCookies.field].double
+    }
+  }
+
+  /// The `sync-webkit-cookies-relaunch` launches' account.
+  static let webKitRelaunchEmail = "sync-webkit-relaunch@example.com"
+  /// Its two sites signed in in Chromium alone, and each one's cookie.
+  static let signOutSites = ["t5-signout-a.example", "t5-signout-b.example"]
+  static func signOutCookie(_ site: String) -> String { "t5_webkit_signout_" + String(site.split(separator: ".")[0].suffix(1)) }
+
+  /// What the app and WebKit's processes cost at rest between two samples (`PerfProcesses`): footprint at the end, and CPU
+  /// time and wakeups over the stretch, in all and WebKit's alone, and how many WebKit processes. Counts and timings only.
+  @MainActor
+  static func recordAtRest(_ ctx: E2EContext, _ name: String, from a: [String: PerfProcesses.Usage], to b: [String: PerfProcesses.Usage]) {
+    let prefix = "sync.cookie_signout.at_rest.\(name)"
+    let webKit = { (u: [String: PerfProcesses.Usage]) in u.filter { $0.key.hasPrefix("webkit_") } }
+    func cpuMs(_ a: [String: PerfProcesses.Usage], _ b: [String: PerfProcesses.Usage]) -> Double {
+      b.reduce(0) { sum, e in sum + Double(e.value.cpuNs &- (a[e.key]?.cpuNs ?? 0)) / 1e6 }
+    }
+    func wakeups(_ a: [String: PerfProcesses.Usage], _ b: [String: PerfProcesses.Usage]) -> Double {
+      b.reduce(0) { sum, e in sum + Double(e.value.wakeups &- (a[e.key]?.wakeups ?? 0)) }
+    }
+    ctx.metric("\(prefix).footprint_mb.total", b.values.reduce(0) { $0 + $1.footprintMB }, unit: "MB")
+    ctx.metric("\(prefix).footprint_mb.webkit", webKit(b).values.reduce(0) { $0 + $1.footprintMB }, unit: "MB")
+    ctx.metric("\(prefix).footprint_mb.main", b["main"]?.footprintMB ?? 0, unit: "MB")
+    ctx.metric("\(prefix).cpu_ms.total", cpuMs(a, b))
+    ctx.metric("\(prefix).cpu_ms.webkit", cpuMs(webKit(a), webKit(b)))
+    ctx.metric("\(prefix).wakeups.total", wakeups(a, b), unit: "count")
+    ctx.metric("\(prefix).wakeups.webkit", wakeups(webKit(a), webKit(b)), unit: "count")
+    ctx.metric("\(prefix).webkit_processes", Double(webKit(b).values.reduce(0) { $0 + $1.count }), unit: "count")
   }
 
   /// A real profile's session is never uploaded or replaced by a test, even against the local mock.
