@@ -8,7 +8,7 @@ public enum WebKitDrivePlace: Equatable, Sendable {
   /// It shows where it is: nothing to do.
   case inPlace
   /// Lent for the drive. `stillPicture`: it leaves a window that can show again (covered, minimized, on another desktop,
-  /// a hidden Dew), so its last picture stays there in its place until it's back.
+  /// a hidden Dew), so it still shows in its place there until it's back (live, or as its last picture).
   case lent(stillPicture: Bool)
   /// It stays where it is, at once: lending it wouldn't make it run (`Held` says why).
   case stays(Held)

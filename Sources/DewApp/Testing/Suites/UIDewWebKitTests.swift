@@ -343,11 +343,14 @@ extension UISuites {
         ctx.expect(!host.isKeyWindow, "\(name): not key")
         ctx.expect(!(NSApp.accessibilityWindows() ?? []).contains { ($0 as AnyObject) === host }, "\(name): not in accessibility")
       }
-      @MainActor func drives(_ id: String, _ page: WebKitBrowserHandle, hits: Int, _ name: String) async {
+      /// Drives the page with dew; the time its first call (a click) took.
+      @discardableResult @MainActor func drives(_ id: String, _ page: WebKitBrowserHandle, hits: Int, _ name: String) async -> Duration {
         let front = w.firstResponder
         let (key, main) = (NSApp.keyWindow, NSApp.mainWindow)
         let before = shownWindows()
+        let started = ContinuousClock.now
         let clicked = await dew("click", "#hit", "--tab", id)
+        let firstCall = ContinuousClock.now - started
         ctx.expect(clicked.status == 0, "\(name): dew click", clicked.stderr)
         ctx.expectEqual(await dew("js", "window.__hits", "--tab", id).json as? Int, hits, "\(name): the click got there")
         let typed = await dew("type", "\(hits)", "--into", "#first", "--tab", id)
@@ -371,6 +374,7 @@ extension UISuites {
         let shot = await dew("screenshot", "--page", file, "--tab", id)
         ctx.expect(shot.status == 0 && NSImage(contentsOf: scratch.appendingPathComponent(file)) != nil, "\(name): the page draws for a screenshot", shot.stderr)
         nothingCameForward(page, name, keyboard: front, key: key, main: main, shown: before)
+        return firstCall
       }
 
       // A background tab: no window at all. It stays a background tab.
@@ -389,7 +393,7 @@ extension UISuites {
       ctx.expectEqual(await dew("go", shown.id).status, 0, "dew go back")
 
       // The window covered by another, as wide as the screen: the page goes to a window of its own, above every window, and
-      // its picture stays in its place.
+      // it shows live in its place.
       // A new one each time: macOS can read the window as uncovered under one put back up after `orderOut`.
       let screenFrame = try ctx.unwrap(w.screen, "its screen").frame
       @MainActor func coverWindow() -> NSWindow {
@@ -403,8 +407,30 @@ extension UISuites {
       var cover = coverWindow()
       try await ctx.waitUntil("covered, the page is hidden", timeout: 5) { await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true }
       ctx.expect(NSApp.keyWindow === w, "the cover doesn't take the key window")
-      await drives(shown.id, shown.page, hits: 1, "a covered window's page")
-      ctx.expect(shown.page.view.subviews.contains { $0 is NSImageView }, "its picture stays in its place")
+      let mirroredStep = await drives(shown.id, shown.page, hits: 1, "a covered window's page")
+      // Live in its place: what the agent changes on the page shows there, in the covered window's own picture (what Mission
+      // Control, App Exposé and window thumbnails show).
+      /// The page's color in its place, from the covered window's own picture: in its left margin, halfway down.
+      @MainActor func colorInPlace() -> WindowServerCapture.Pixel? {
+        let at = shown.page.view.convert(NSPoint(x: 10, y: shown.page.view.bounds.midY), to: nil)
+        return WindowServerCapture.windowImage(w).flatMap {
+          WindowServerCapture.pixel($0, atTopLeftPoint: CGPoint(x: at.x, y: w.frame.height - at.y), scale: w.backingScaleFactor)
+        }
+      }
+      @MainActor func isMagenta(_ p: WindowServerCapture.Pixel?) -> Bool { p.map { $0.r > 200 && $0.g < 80 && $0.b > 200 } ?? false }
+      /// The covered window's own picture as an artifact, the page still lent as it's taken.
+      @MainActor func grab(_ name: String) {
+        if let image = WindowServerCapture.windowImage(w), let png = WindowServerCapture.pngData(image) { ctx.attach(png, name: name + ".png") }
+        ctx.expect(shown.page.agentHost != nil, "\(name): the page is still lent", "last drive ended because \(shown.page.driveEndedBecause ?? "none ended")")
+      }
+      let paint = "document.documentElement.style.background = 'rgb(255, 0, 255)'; 1"
+      let unpaint = "document.documentElement.style.background = ''; 1"
+      ctx.expect(shown.page.lentMirror != nil && !shown.page.view.subviews.contains { $0 is NSImageView }, "a live mirror of it stays in its place")
+      grab("covered-window-before-change")
+      ctx.expectEqual(await dew("js", paint, "--tab", shown.id).status, 0, "dew js: the page's background changed")
+      try await ctx.waitUntil("the change shows in its place", timeout: 3) { isMagenta(colorInPlace()) }
+      grab("covered-window-after-change")
+      _ = await dew("js", unpaint, "--tab", shown.id)
 
       // WebKit's own pop-ups and full screen, asked for by the agent's clicks on the lent page, above every window: nothing
       // shows over the person's screen, nothing takes a click or the keyboard, and the desktop doesn't change.
@@ -443,10 +469,62 @@ extension UISuites {
         ctx.expect(spaces.count == 0 && !w.styleMask.contains(.fullScreen), "the desktop didn't change")
         nothingCameForward(shown.page, "WebKit's pop-ups", keyboard: front, key: key, main: main, shown: before)
       }
-      cover.orderOut(nil)
-      try await ctx.waitUntil("uncovered, it's back in its window", timeout: 5) {
-        shown.page.agentHost == nil && shown.page.webView.window === w && !shown.page.view.subviews.contains { $0 is NSImageView }
+      // From here on each cover comes right after the last one went. macOS doesn't count a window as covering while it
+      // animates in, and the page still reads hidden until it has seen the last cover go: so a cover waits until the window
+      // itself reads covered, and taking it away waits until the page reads shown again.
+      @MainActor func uncovered(_ name: String) async throws {
+        cover.orderOut(nil)
+        try await ctx.waitUntil(name, timeout: 5) {
+          guard shown.page.agentHost == nil, shown.page.webView.window === w, shown.page.lentMirror == nil,
+                !shown.page.view.subviews.contains(where: { $0 is NSImageView }), shown.page.showsInPlace else { return false }
+          return await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == false
+        }
       }
+      @MainActor func covered(_ name: String) async throws {
+        cover = coverWindow()
+        try await ctx.waitUntil(name, timeout: 5) {
+          guard !shown.page.showsInPlace else { return false }
+          return await dew("js", "document.hidden", "--tab", shown.id).json as? Bool == true
+        }
+      }
+      try await uncovered("uncovered, it's back in its window")
+
+      // Where the window it's lent to can't be mirrored, its last picture stays in its place instead, and the drive works
+      // as with the mirror.
+      WindowMirror.contextNotFoundForTests = true
+      ctx.onCleanup { WindowMirror.contextNotFoundForTests = false }
+      try await covered("covered, no mirror: the page is hidden")
+      let stillStarted = ContinuousClock.now
+      let stillClick = await dew("click", "#hit", "--tab", shown.id)
+      let stillStep = ContinuousClock.now - stillStarted
+      ctx.expect(stillClick.status == 0, "no mirror: dew click", stillClick.stderr)
+      ctx.expectEqual(await dew("js", "window.__hits", "--tab", shown.id).json as? Int, 2, "no mirror: the click got there")
+      ctx.expect(shown.page.agentHost != nil && shown.page.lentMirror == nil && shown.page.view.subviews.contains { $0 is NSImageView },
+                 "no mirror: its picture stays in its place")
+      grab("covered-window-still-before-change")
+      ctx.expectEqual(await dew("js", paint, "--tab", shown.id).status, 0, "no mirror: dew js")
+      try? await Task.sleep(for: .seconds(1))
+      ctx.expect(!isMagenta(colorInPlace()), "no mirror: the picture in its place is the one from before the change")
+      grab("covered-window-still-after-change")
+      _ = await dew("js", unpaint + "; window.__hits = 1", "--tab", shown.id)
+      try await uncovered("no mirror: uncovered, it's back in its window")
+      // The first call after a lend, with the mirror (no picture taken first) and without, a few times each.
+      var times: [String: [Duration]] = ["mirror": [mirroredStep], "still picture": [stillStep]]
+      for mirrored in [true, false, true, false, true, false] {
+        WindowMirror.contextNotFoundForTests = !mirrored
+        try await covered("covered for a timed click")
+        let started = ContinuousClock.now
+        let clicked = await dew("click", "#hit", "--tab", shown.id)
+        times[mirrored ? "mirror" : "still picture", default: []].append(ContinuousClock.now - started)
+        ctx.expect(clicked.status == 0, "timed click", clicked.stderr)
+        ctx.expect(shown.page.agentHost != nil, "timed click: the page is lent", "last drive ended because \(shown.page.driveEndedBecause ?? "none ended")")
+        try await uncovered("uncovered after a timed click")
+      }
+      WindowMirror.contextNotFoundForTests = false
+      for (kind, list) in times.sorted(by: { $0.key < $1.key }) {
+        ctx.log("first dew click after a lend, \(kind): " + list.map { "\(Int($0 / .milliseconds(1))) ms" }.joined(separator: ", "))
+      }
+      _ = await dew("js", "window.__hits = 1", "--tab", shown.id)
 
       // An outside agent's raw calls with no focus emulation first: a click starts the drive, and ending it puts the page back.
       cover = coverWindow()

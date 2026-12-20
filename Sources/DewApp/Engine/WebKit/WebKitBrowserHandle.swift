@@ -453,8 +453,11 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   static let drivenFor: Duration = .seconds(30)
   /// The window the page is lent to while an agent drives it (`drive`), nil otherwise.
   private(set) var agentHost: WebKitAgentHost?
-  /// The page's last picture, in its place in the window it was lent from (one that can show again: covered,
-  /// minimized, on another desktop, or Dew hidden), until it comes back.
+  /// The page as it runs in the window it's lent to, shown live in its place in the window it was lent from (one that
+  /// can show again: covered, minimized, on another desktop, or Dew hidden), until it comes back (`WindowMirror`): that
+  /// window's own picture keeps up with it, for Mission Control, App Exposé, window thumbnails and what shows of it.
+  private(set) var lentMirror: NSView?
+  /// The page's last picture in that place instead, where the lent window can't be mirrored.
   private var stillPicture: NSImageView?
   /// The web view had the keyboard in the window it was lent from: it gets it back there.
   private var hadKeyboard = false
@@ -500,13 +503,22 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     case .lent(let stillPicture): still = stillPicture
     }
     let from = view.window
+    let host = WebKitAgentHost(size: view.bounds.size, on: WebKitAgentHost.screen(for: from))
+    var mirror: CALayer?
     var picture: NSImage?
     if still {
-      picture = try? await webView.takeSnapshot(configuration: nil)
-      // The page may have moved, shown or closed during the picture.
-      guard !closed, agentHost == nil, !showsInPlace, webView.superview === view, view.window === from else { return nil }
+      host.displayIfNeeded()   // its layers get the context a mirror shows
+      mirror = WindowMirror.layer(showing: host)
+      if mirror == nil {
+        picture = try? await webView.takeSnapshot(configuration: nil)
+        // The page may have moved, shown or closed during the picture.
+        guard !closed, agentHost == nil, !showsInPlace, webView.superview === view, view.window === from else {
+          host.close()
+          return nil
+        }
+      }
     }
-    lend(from: from, picture: picture)
+    lend(from: from, to: host, mirror: mirror, picture: picture)
     await untilRunning()
     return nil
   }
@@ -530,12 +542,21 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     }
   }
 
-  private func lend(from window: NSWindow?, picture: NSImage?) {
+  private func lend(from window: NSWindow?, to host: WebKitAgentHost, mirror: CALayer?, picture: NSImage?) {
     let size = view.bounds.size
-    let host = WebKitAgentHost(size: size, on: WebKitAgentHost.screen(for: window))
     agentHost = host
     hadKeyboard = window.map { ($0.firstResponder as? NSView)?.isDescendant(of: webView) == true } ?? false
-    if let picture {
+    if let mirror {
+      let shown = NSView(frame: view.bounds)
+      shown.wantsLayer = true
+      shown.autoresizingMask = [.width, .height]
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      shown.layer?.addSublayer(mirror)
+      CATransaction.commit()
+      view.addSubview(shown, positioned: .above, relativeTo: webView)
+      lentMirror = shown
+    } else if let picture {
       let still = NSImageView(frame: view.bounds)
       still.image = picture
       still.imageScaling = .scaleAxesIndependently
@@ -619,6 +640,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
       configuration.preferences.isElementFullscreenEnabled = true
       WebKitBrowserEngine.setPrivatePreference("allowsPictureInPictureMediaPlayback", true, in: configuration.preferences)
     }
+    lentMirror?.removeFromSuperview()
+    lentMirror = nil
     stillPicture?.removeFromSuperview()
     stillPicture = nil
     host.orderOut(nil)
@@ -1866,7 +1889,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// before then gets the keyboard now; an automatic one only if nobody moved the keyboard since (`RevealFocus`).
   fileprivate func revealIfUncovered(removing leaving: NSView? = nil) {
     guard paintAnswered, !webView.revealed, !closed else { return }
-    guard !view.subviews.contains(where: { $0 !== webView && $0 !== leaving && $0 !== stillPicture && !Self.isInspectorView($0) })
+    guard !view.subviews.contains(where: { $0 !== webView && $0 !== leaving && $0 !== stillPicture && $0 !== lentMirror && !Self.isInspectorView($0) })
     else { return }
     webView.revealed = true
     applyRevealFocus()
