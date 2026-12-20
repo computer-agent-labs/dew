@@ -24,7 +24,6 @@ extension UISuites {
 
     s.test("lag: every click on a workspace tile goes to its workspace (40 clicks, like a person)", timeout: 300, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let layout = app.layout
       if layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -36,7 +35,9 @@ extension UISuites {
         if layout.leftPanelFloatingEnabled != floating { layout.leftPanelFloatingEnabled = floating }
       }
       await ctx.sleep(0.5)
-      // The profile's own workspaces with the most pages whose tiles are in view (a fresh profile: two new ones).
+      // The profile's own workspaces with the most pages whose tiles are in view in the workspace row (a fresh profile:
+      // two new ones).
+      _ = try await ctx.workspaceRowTile(d, w, try ctx.unwrap(d.e2eCurrentWorkspaceID(), "the current workspace"), app: app)
       var targets = app.library.regularVisibleWorkspaces
         .filter { !app.library.isShownInOtherWindow($0) && app.e2eDropFrames(in: w).visibleWorkspaceFrame($0.id) != nil }
         .sorted { $0.tabs.count > $1.tabs.count }.prefix(2).map(\.id.uuidString)
@@ -60,7 +61,8 @@ extension UISuites {
           await d.e2eSelectWorkspace(id: targets[(i + 1) % 2])
           await ctx.sleep(0.4)
         }
-        let tile = try await ctx.visibleWorkspaceTile(d, w, target)
+        // The row opened by its title, as a person opens it, then the tile: each click closes the row.
+        let tile = try await ctx.workspaceRowTile(d, w, target, app: app)
         let point = NSPoint(x: tile.midX, y: tile.midY)
         await E2EInput.hover(to: point, in: w)
         await ctx.sleep(0.15)
@@ -89,7 +91,6 @@ extension UISuites {
     s.test("lag: a page's permission question doesn't take a click on a workspace tile; it stays with its page", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
       let restore = LagLayout.dock(app)
@@ -117,7 +118,7 @@ extension UISuites {
 
       // A click on another workspace's tile: it goes there; the question stays with the page left behind, unanswered.
       try await ask()
-      let tile = try await ctx.visibleWorkspaceTile(d, w, away.ws)
+      let tile = try await ctx.workspaceRowTile(d, w, away.ws, app: app)
       await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
       await ctx.sleep(0.15)
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)

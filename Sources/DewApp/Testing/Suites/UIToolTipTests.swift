@@ -13,7 +13,6 @@ extension UISuites {
     s.test("tooltips: own bubble with no tip, below, above and beside its control; on screen at the screen's edge; past the row for a row's button",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.classicSidebarOn()
       let t = try await ctx.workspace(d, "Tips", tree: [("a", []), ("b", [])])
       try await ctx.clickRow(d, w, t["a"])
       try await ctx.env.ensureForeground(w)
@@ -130,7 +129,9 @@ extension UISuites {
       w.setFrame(startFrame, display: true)
       await ctx.sleep(0.3)
 
-      // Beside a workspace tile: on the tile's right, level with it.
+      // Beside a workspace tile of Classic sidebar's column: on the tile's right, level with it. (The workspace row's tiles
+      // have theirs below them, and a click there closes the row: the row's tests.) Classic sidebar for this part only.
+      await ctx.classicSidebarOn()
       let tile = try await ctx.visibleWorkspaceTile(d, w, try ctx.unwrap(d.e2eCurrentWorkspaceID(), "workspace"))
       (layout, control) = try await hover("workspace tile", tile)
       // What the cursor reads over a button known to show the hand (`dewPointerStyle(.link)` on the tile itself).
@@ -171,6 +172,8 @@ extension UISuites {
       ctx.expect(duringDrag?.dragging == true, "the tile is being dragged", "\(String(describing: duringDrag))")
       ctx.expect(duringDrag?.tip == false, "no tooltip while a tile is dragged", "\(String(describing: duringDrag))")
       await ctx.sleep(0.3)
+      app.setBoolPreference(.classicSidebar, false)
+      await E2EInput.settle(0.3)
 
       // A page row's lock: out past the whole row, level with the lock, so it never covers the row's ✓.
       let rowID = try ctx.unwrap(t["b"], "row")
@@ -344,13 +347,14 @@ extension UISuites {
     s.test("tooltips: the bubble follows the theme, on glass and on a solid frame; a long name wraps beside its keys",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme, previousSolid = app.forcesSolidFrame
       ctx.onCleanup {
         app.forcesSolidFrame = previousSolid
         app.colorScheme = previousScheme
       }
+      // The workspace row as a grid: its list shows each name on its line, with no tooltip.
+      workspaceRowGrid(ctx, try ctx.unwrap(app.workspaceRow, "the workspace row"))
       let long = "Tips for a workspace whose name goes on and on, well past the width a tooltip's text gets on one line"
       let t = try await ctx.workspace(d, long, tree: [("a", [])])
       try await ctx.clickRow(d, w, t["a"])
@@ -362,10 +366,13 @@ extension UISuites {
       @MainActor func shown() -> ToolTipWindow? {
         w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
-      @MainActor func hover(_ label: String, _ control: NSRect) async throws -> ToolTipWindow {
+      /// `control`'s tooltip, the pointer away first; `openRow` opens the workspace row after that and returns the
+      /// control's frame there (its tile).
+      @MainActor func hover(_ label: String, _ control: NSRect, openRow: (() async throws -> NSRect)? = nil) async throws -> ToolTipWindow {
         await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
         try await ctx.waitUntil("\(label): no tooltip before", timeout: 3) { shown() == nil }
         await ctx.sleep(0.6)
+        let control = try await openRow?() ?? control
         await E2EInput.hover(to: NSPoint(x: control.midX, y: control.midY), in: w)
         do {
           try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { shown()?.layout != nil }
@@ -396,9 +403,10 @@ extension UISuites {
           ctx.expect(!tip.hasShadow, "\(label): the window casts no shadow")
           ctx.expect(tip.layout?.bubble.height == 35, "\(label): one row is 35 pt tall", "\(String(describing: tip.layout))")
 
-          // The workspace's long name wraps at the text's widest, its key caps beside it.
-          let tile = try await ctx.visibleWorkspaceTile(d, w, try ctx.unwrap(d.e2eCurrentWorkspaceID(), "workspace"))
-          tip = try await hover("\(label) long name", tile)
+          // The workspace's long name wraps at the text's widest, its key caps beside it: its tile in the workspace row,
+          // opened once the pointer is away.
+          let current = try ctx.unwrap(d.e2eCurrentWorkspaceID(), "workspace")
+          tip = try await hover("\(label) long name", .zero) { try await ctx.workspaceRowTile(d, w, current, app: app) }
           let bubble = try ctx.unwrap(tip.layout?.bubble, "\(label) long name layout")
           ctx.expect(bubble.height > 50 && bubble.height < 110, "\(label): the long name wraps (up to 3 lines)", "\(bubble)")
           ctx.expect(bubble.width >= DewToolTipMetrics.maxTextWidth && bubble.width < DewToolTipMetrics.maxTextWidth + 140,

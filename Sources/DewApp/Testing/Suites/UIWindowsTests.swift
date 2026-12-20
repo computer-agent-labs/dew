@@ -201,7 +201,6 @@ extension UISuites {
     s.test("windows: picking a workspace another window shows brings that window forward; this one keeps its own", timeout: 60,
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
-      await ctx.classicSidebarOn()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let first = try ctx.unwrap(delegate.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
@@ -222,11 +221,11 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: b.ws)
       try await ctx.waitUntil("the second window shows B", timeout: 10) { ctx.isDisplayed(d, w2, b["b"]) }
 
-      // Back in the first window, a click on B's tile (pressed in: another window shows it) brings the second window forward.
+      // Back in the first window, a click on B's tile in its workspace row (pressed in: another window shows it) brings
+      // the second window forward.
       try await ctx.env.ensureForeground(w)
       try await ctx.waitUntil("the first window is active", timeout: 3) { windows.active === first }
-      let tile = await ctx.revealInWorkspaceColumn(d, w) { d.e2eWorkspaceTileFrame(workspaceID: b.ws) }
-      let frame = try ctx.unwrap(tile.frame, "B's tile in the first window")
+      let frame = try await ctx.workspaceRowTile(d, w, b.ws, app: first)
       ctx.capture(w, "windows-first-with-b-elsewhere")
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       try await ctx.waitUntil("the second window comes forward, active and key", timeout: 4) {
