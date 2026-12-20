@@ -382,9 +382,7 @@ final class ErrorPageContentTests: XCTestCase {
   /// The card's raccoon is the game's own: the game's sprite code (its `PAL`, its `SRC` parts and the `compose` calls
   /// that make `SPR`), run in JavaScriptCore from the bundled page, gives the very rows and colors `RaccoonCardArt` has.
   func testTheCardsRaccoonIsTheGamesOwnArt() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-    let page = try String(contentsOf: root.appendingPathComponent("Sources/DewApp/Resources/CatchTheRaccoon.html"), encoding: .utf8)
+    let page = try String(contentsOf: TestCheckout.file("Sources/DewApp/Resources/CatchTheRaccoon.html"), encoding: .utf8)
     func slice(from start: String, through end: String) throws -> String {
       let from = try XCTUnwrap(page.range(of: start), "the game has no \(start)")
       let last = try XCTUnwrap(page.range(of: end, range: from.upperBound..<page.endIndex), "the game has no \(end)")

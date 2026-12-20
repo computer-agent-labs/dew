@@ -7,10 +7,7 @@ import XCTest
 /// nowhere fails here.
 @MainActor
 final class DewPointerActionsTests: XCTestCase {
-  static var checkout: URL {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-  }
+  static var checkout: URL { TestCheckout.root }
   static var sources: URL { checkout.appendingPathComponent("Sources") }
   /// The private side's sources (docs/public-repo.md), when the checkout has them: its handlers are marked there.
   static var privateSources: URL? {

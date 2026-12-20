@@ -568,8 +568,7 @@ final class AnalyticsClientTests: XCTestCase {
       XCTAssertLessThanOrEqual(group.detail.split(separator: " ").count, 5, "Setup's \(group.title) says it in five words at most")
     }
 
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let page = try String(contentsOf: root.appendingPathComponent("docs/analytics.md"), encoding: .utf8)
+    let page = try String(contentsOf: TestCheckout.file("docs/analytics.md"), encoding: .utf8)
     for entry in AnalyticsEvent.baseCatalog {
       XCTAssertTrue(page.contains("| `\(entry.name)` | \(entry.when.capitalizingFirstLetter()) | \(entry.carries.capitalizingFirstLetter()) |"),
                     "docs/analytics.md doesn't have \(entry.name)'s line as the code has it")

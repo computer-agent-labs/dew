@@ -6,10 +6,7 @@ import XCTest
 /// (`ui/anchors`).
 @MainActor
 final class UIAnchorCatalogTests: XCTestCase {
-  static var repositoryRoot: URL {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-  }
+  static var repositoryRoot: URL { TestCheckout.root }
 
   /// Sources, and Private/Sources when the checkout has it (docs/public-repo.md): one app's code, in two trees.
   static let sourceFiles: [(url: URL, text: String)] = {

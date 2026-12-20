@@ -171,6 +171,10 @@ When you write tests:
   screenshots instead.
 - Don't sleep in tests that use fakes: advance a clock the test controls, or wait for the work's own completion.
 - Rules about the source text (a forbidden API, a required comment) go in `scripts/lint.py`, not in unit tests.
+- Read a fixture or source file through `TestCheckout.file("Tests/…")`, never from `#filePath`: the tests find the
+  checkout when they run (`DEW_TEST_CHECKOUT`, which `make test` sets, else the checkout the test bundle was built
+  in, else the working folder's, else the project Xcode's scheme runs them from), so a build moved to another folder
+  still finds its files.
 
 ### E2E tests
 

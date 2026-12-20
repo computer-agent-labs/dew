@@ -43,7 +43,7 @@ DewCoreTests, so its sources and tests are DewCore's and its test classes are fo
 are matched by their path inside Private/, whose layout mirrors public's (a Swift file under its Sources is read by
 the source scans as one under Sources/ is), and by Private/scripts/unit_test_paths.py's rows.
 
-What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
+What the tests build and read (project.yml, and the TestCheckout lookups in Tests/DewCoreTests):
 - DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore and Sources/DewShared), with
   no test host, each with Private/'s own when the checkout has it. DewEngineTests compiles Tests/DewEngineTests
   against Sources/DewEngine's headers (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp,
@@ -52,9 +52,9 @@ What the tests build and read (project.yml, and the #filePath lookups in Tests/D
   Sources/; every class in Tests/DewCoreTests/Help (Private/'s too) reads Sources/DewApp/Resources/Help; the
   sealed-fields test reads the mock backend's table. Private/scripts/unit_test_paths.py adds the private
   repository's own (docs/public-repo.md), when the checkout has it. Fixtures the tests read inside Tests/ are test
-  support (ALL). A test file that reads a repository path (#filePath as a path, a path built from `file:`,
-  repositoryRoot) and holds no READERS or FIXTURE_READERS class makes every change outside the test files ALL
-  (scripts/tests checks the repository has none).
+  support (ALL). A test file that reads a repository path (TestCheckout.file, .root or .privateRoot, #filePath as a
+  path, a path built from `file:`, repositoryRoot) and holds no READERS or FIXTURE_READERS class makes every change
+  outside the test files ALL (scripts/tests checks the repository has none).
 
 How it decides, file by file (the run is the union; one ALL makes it ALL):
 - a DewCore source file, changed or new: the test files named after it (Foo.swift -> FooTests*.swift), the test
@@ -206,12 +206,14 @@ UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/", "Tests/Fixtures/agents/")
 # Private/scripts/unit_test_paths.py adds its own.
 FIXTURE_READERS = ["FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests"]
 
-# A DewCoreTests file that reads a repository path at run time: #filePath used as a path (not a `file:` default), a
-# path built from a `file:` argument, or repositoryRoot. Each one must hold a class from READERS or FIXTURE_READERS (a
+# A DewCoreTests file that reads a repository path at run time: TestCheckout.file, .root or .privateRoot (how tests
+# find the checkout), or, as older code did, #filePath used as a path (not a `file:` default), a path built from a
+# `file:` argument, or repositoryRoot. Each one must hold a class from READERS or FIXTURE_READERS (a
 # file with no class: the test files that name what it declares); while one doesn't, every change outside the unit
 # targets runs everything, since nobody knows what that test reads.
 ASSERT_FILE_DEFAULT = re.compile(r"\bfile:\s*StaticString\s*=\s*#filePath")
-READS_REPO = re.compile(r"#filePath|\brepositoryRoot\b|fileURLWithPath:\s*\"\\\(file\)\"")
+READS_REPO = re.compile(
+    r"\bTestCheckout\.(?:file|root|privateRoot)\b|#filePath|\brepositoryRoot\b|fileURLWithPath:\s*\"\\\(file\)\"")
 
 
 def reads_repo(text):

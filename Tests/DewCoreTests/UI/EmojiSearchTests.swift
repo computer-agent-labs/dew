@@ -5,10 +5,7 @@ import XCTest
 /// names and keywords, made by `scripts/generate-sidebar-emojis.py`), and its word-start matching.
 final class EmojiSearchTests: XCTestCase {
   static let rows: [EmojiSearch.Row] = {
-    // This file is Tests/DewCoreTests/UI/EmojiSearchTests.swift.
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-    let tsv = root.appendingPathComponent("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv")
+    let tsv = TestCheckout.file("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv")
     return EmojiSearch.rows(tsv: (try? String(contentsOf: tsv, encoding: .utf8)) ?? "")
   }()
 

@@ -178,8 +178,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
   /// The app's table is the mock's (scripts/mock-dew/sync.mjs): the same sealed fields per collection, and the same
   /// collections with opaque ids.
   func testTheSealedTableIsTheMocks() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
+    let root = TestCheckout.root
     func table(_ path: String, start: String, entry: String) throws -> (fields: [String: Set<String>], opaque: Set<String>) {
       let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
       let from = try XCTUnwrap(text.range(of: start), "\(path) has its SEALED table")

@@ -149,6 +149,13 @@
    `Target/Class/testName` a line, as `xcodebuild -only-testing:` takes them, read as a test run reads it (`#` starts a
    comment anywhere on a line, a trailing `()` is dropped): an id that names no test, Swift or Objective-C, fails, and
    so does a listed test marked not timing.
+28. No file found through `#filePath`: under Sources/ and Tests/ (Private/'s too), `#filePath` is only an assertion
+   helper's `file:` (`file: StaticString = #filePath`, or passed on as `file: #filePath`), and no path is made from
+   such a `file` (`fileURLWithPath: "\\(file)"`, `URL(filePath: "\\(file)")`, `file.description`). Anything else
+   compiles the checkout's path into the build, so a build tree moved to another folder can't reuse its compiled
+   objects, and with Xcode's prefix mapping on the path is a placeholder no file is at. Tests find the checkout at run
+   time: `TestCheckout` (Tests/DewCoreTests) in the unit tests, `E2ECheckout` (Sources/DewApp/Testing/Core) in the
+   harness.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -396,6 +403,38 @@ def float16(rel, lines):
     return [(rel, i + 1, line.strip(WHITESPACES), "names Swift's Float16, which Intel Macs don't have: use `Half` "
              "(Sources/DewCore/DesignSystem/Half.swift), bit for bit the same")
             for i, line in enumerate(lines) if FLOAT16.search(code_of(line))]
+
+
+# 28. No file found through `#filePath`.
+FILE_PATH = re.compile(r"#filePath\b")
+# The one use left: an assertion helper's `file:` default, or passing its own `file:` on.
+FILE_PATH_ASSERTION = re.compile(r"\bfile:\s*(?:StaticString\s*=\s*)?#filePath\b")
+# A path made from such a `file`: `fileURLWithPath:` or `URL(filePath:)` given `"\(file)"`, `String(describing: file)`,
+# `String("\(file)")` or `file.description`, on the same line or the next.
+FILE_PATH_LABEL = re.compile(r"\b(?:fileURLWithPath|filePath):\s*")
+FILE_PATH_OF_FILE = re.compile(
+    r"(?:String\(\s*)?\"\\\(\s*file\s*\)\"|String\(describing:\s*file\s*\)|\bfile\.description\b")
+
+
+def path_from_file(code, next_code):
+    for m in FILE_PATH_LABEL.finditer(code):
+        rest = code[m.end():] or next_code.lstrip()
+        if FILE_PATH_OF_FILE.match(rest):
+            return True
+    return False
+
+
+def file_path_lookups(rel, lines):
+    """A `#filePath` that isn't an assertion's `file:`, or a path made from that `file`."""
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        next_code = code_of(lines[i + 1]) if i + 1 < len(lines) else ""
+        if FILE_PATH.search(FILE_PATH_ASSERTION.sub("", code)) or path_from_file(code.rstrip(), next_code):
+            found.append((rel, i + 1, line.strip(WHITESPACES),
+                          "finds a file through #filePath, which compiles the checkout's path into the build: use "
+                          "TestCheckout (unit tests) or E2ECheckout (the harness), which find it when the tests run"))
+    return found
 
 
 # 24. Apple silicon's code needs an Intel counterpart.
@@ -1523,6 +1562,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         strict += found
         findings += swiftui_imports(rel, lines)
         findings += float16(rel, lines)
+        findings += file_path_lookups(rel, lines)
         findings += arm64_only(rel, lines)
         findings += element_enabled(rel, lines)
         findings += text_size(rel, lines)
@@ -1545,6 +1585,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
             findings += swiftui_imports("../" + tests_dir + "/" + rel, test_lines)
             findings += british_spelling("../" + tests_dir + "/" + rel, test_lines)
             findings += float16("../" + tests_dir + "/" + rel, test_lines)
+            findings += file_path_lookups("../" + tests_dir + "/" + rel, test_lines)
     problems = []
     if own:
         problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]

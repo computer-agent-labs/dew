@@ -779,6 +779,20 @@ class SelectorTests(unittest.TestCase):
                    FILES["Tests/DewCoreTests/Search/QueryRankerTests.swift"] + EDIT)
         self.assertEqual(self.run_selector()[:2], ("SOME", {"DewCoreTests/QueryRankerTests"}))
 
+    def test_a_test_that_reads_through_test_checkout_unlisted_runs_everything(self):
+        # How tests find the checkout now: TestCheckout.file, .root or .privateRoot, each a reader of its own.
+        for n, call in enumerate(('TestCheckout.file("docs/testing.md")',
+                                  'TestCheckout.root.appendingPathComponent("docs")',
+                                  'TestCheckout.privateRoot.appendingPathComponent("docs")')):
+            with self.subTest(call):
+                self.write("Tests/DewCoreTests/Search/DocsLinkTests.swift",
+                           f"import XCTest\nfinal class DocsLinkTests: XCTestCase {{\n  let root = {call}\n}}\n")
+                self.base = self.commit(f"an unlisted reader: {call}")
+                self.write(f"docs/testing-{n}.md", "# Testing\nmore\n")   # a doc only that reader might read
+                verdict, _, why = self.run_selector()
+                self.assertEqual(verdict, "ALL")
+                self.assertIn("DocsLinkTests.swift", why[0])
+
     def test_this_repository_lists_every_test_that_reads_its_files(self):
         # The same check on the real repository: a test that reads repository files must be in READERS/FIXTURE_READERS.
         os.chdir(self.old_cwd)

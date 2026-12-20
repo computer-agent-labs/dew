@@ -8,8 +8,7 @@ import XCTest
 /// in the run's boot session, a report that isn't a crash, a file that isn't a report, and a helper's report (never
 /// opened).
 final class CrashReportsTests: XCTestCase {
-  private static let fixtures = URL(fileURLWithPath: "\(#filePath)").deletingLastPathComponent()
-    .appendingPathComponent("Fixtures/CrashReports", isDirectory: true)
+  private static let fixtures = TestCheckout.file("Tests/DewCoreTests/Services/Fixtures/CrashReports")
   private static let appID = "com.dewbrowser.macos"
   private static let boot = "11111111-AAAA-4BBB-8CCC-DDDDDDDDDDDD"
   private static let run = CrashReports.Run(pid: 5667, launchedAt: CrashReports.date("2026-10-29 00:50:00.00 -0700")!, bootSession: boot)

@@ -8,7 +8,7 @@ import DewEngine
 /// A bare AppKit window to exercise the engine without the Dew UI.
 ///   --engine-harness                                  interactive harness
 ///   --engine-harness --engine-selftest=<name|all>     scripted checks, JSON + captures to --e2e-output, then quit
-///   --fixtures-dir=<path>                             fixture root (default: Tests/Fixtures/engine in the source tree)
+///   --fixtures-dir=<path>                             fixture root (default: Tests/Fixtures/engine in E2ECheckout's checkout)
 @MainActor
 enum EngineHarness {
   static var controller: HarnessController?
@@ -19,15 +19,20 @@ enum EngineHarness {
     NSApp.delegate = c
   }
 
-  /// Source-tree fixture directory (resolved at build time) unless overridden.
+  /// The fixture folder: `--fixtures-dir`, else the checkout's `Tests/Fixtures/engine` (E2ECheckout), else
+  /// `missingFixtures`.
   static func fixturesRoot(_ options: LaunchOptions) -> URL {
     if case let .some(.some(dir)) = options.passthroughSwitches["fixtures-dir"] {
       return URL(fileURLWithPath: (dir as NSString).expandingTildeInPath)
     }
-    let here = URL(fileURLWithPath: #filePath)  // Sources/DewApp/Testing/Engine/EngineHarness.swift
-    return here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/engine")
+    return E2ECheckout.file(fixturesPath) ?? missingFixtures
   }
+
+  static let fixturesPath = "Tests/Fixtures/engine"
+  /// The fixture folder when no checkout has one: a path no file is at, which names the problem, so every load from it
+  /// fails saying so rather than reading another folder's files. The harness logs why at launch.
+  static let missingFixtures = URL(fileURLWithPath: "/no-checkout-found-set-DEW_E2E_CHECKOUT-or-fixtures-dir")
+    .appendingPathComponent(fixturesPath)
 }
 
 /// One harness tab.
@@ -98,7 +103,9 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
   func applicationDidFinishLaunching(_ notification: Notification) {
     installMenu()
     buildWindow()
-    let server = FixtureServer(root: EngineHarness.fixturesRoot(options))
+    let root = EngineHarness.fixturesRoot(options)
+    if root == EngineHarness.missingFixtures { record("fixtures: \(E2ECheckout.missing(EngineHarness.fixturesPath))") }
+    let server = FixtureServer(root: root)
     do {
       try server.start()
       fixtures = server

@@ -24,8 +24,7 @@ final class FieldDetectorTests: XCTestCase {
   private var waiter: LoadWaiter!
   private var recorder: Recorder!
 
-  static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().appendingPathComponent("Fixtures/autofill")
+  static let fixtures = TestCheckout.file("Tests/Fixtures/autofill")
 
   private func load(html: String) async throws {
     let configuration = WKWebViewConfiguration()

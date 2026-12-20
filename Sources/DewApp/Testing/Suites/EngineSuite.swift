@@ -2734,17 +2734,13 @@ extension E2EContext {
     return try await waitForJS(br.handle, "window.__probeAnswer", timeout: 25)
   }
 
-  /// A file of the checkout the app runs from: the one run-e2e.sh runs in (`DEW_E2E_CHECKOUT`; an app copied from
-  /// another Mac sits beside neither its build tree nor a checkout), else the one it was built in, else the one beside
-  /// the app (a run on another Mac can keep the app beside an uploaded checkout, `repo`).
+  /// A file of the checkout the app runs from (E2ECheckout: the one run-e2e.sh runs in, else the one whose build folder
+  /// holds the app, else one beside the app).
   func checkoutFile(_ path: String) throws -> URL {
-    let run = ProcessInfo.processInfo.environment["DEW_E2E_CHECKOUT"].map { URL(fileURLWithPath: $0) }
-    let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-    let beside = Bundle.main.bundleURL.deletingLastPathComponent()
-    let candidates = ([run].compactMap { $0 } + [built, beside.appendingPathComponent("repo"), beside])
-      .map { $0.appendingPathComponent(path) }
-    return try unwrap(candidates.first { FileManager.default.fileExists(atPath: $0.path) }, "\(path) in the checkout")
+    let candidates = E2ECheckout.candidates()
+    let found = E2ECheckout.file(path, candidates: candidates)
+    try require(found != nil, "\(path) in the checkout", found == nil ? E2ECheckout.missing(path, candidates: candidates) : nil)
+    return found!
   }
 
   /// The microphone fixture (`Tests/Fixtures/extension/mic`), loaded unpacked once per launch.

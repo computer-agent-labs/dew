@@ -592,3 +592,8 @@ schemes:
     test:
       config: Debug
       targets: [DewCoreTests, DewEngineTests]
+      # Where the project is when the tests run (TestCheckout's last way to find the checkout, after DEW_TEST_CHECKOUT,
+      # the test bundle's checkout and the working folder's): Xcode's test button, with DerivedData outside the
+      # checkout and nothing set. A scheme setting, not compiled, so it puts no path in any compiled object.
+      environmentVariables:
+        DEW_TEST_SCHEME_CHECKOUT: $(SRCROOT)

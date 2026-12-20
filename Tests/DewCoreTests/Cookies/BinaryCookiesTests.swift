@@ -4,9 +4,7 @@ import XCTest
 /// Files WebKit wrote itself on macOS 27.0 (26A5416b) through a synthetic probe app (docs/cookies.md). Synthetic
 /// cookies only.
 enum WebKitCookieFixtures {
-  static func url(_ name: String, file: StaticString = #filePath) -> URL {
-    URL(fileURLWithPath: "\(file)").deletingLastPathComponent().appendingPathComponent("Fixtures/\(name)")
-  }
+  static func url(_ name: String) -> URL { TestCheckout.file("Tests/DewCoreTests/Cookies/Fixtures/\(name)") }
 
   /// A store laid out as SigmaOS's (a cookie file of its own, no partitioned cookies).
   static var sigmaOSStore: Data { get throws { try Data(contentsOf: url("webkit-macos27-sigmaos-store.binarycookies")) } }

@@ -6,10 +6,7 @@ import XCTest
 /// its text whatever its buttons hold.
 @MainActor
 final class ReportShowTests: XCTestCase {
-  static var repositoryRoot: URL {
-    URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-  }
+  static var repositoryRoot: URL { TestCheckout.root }
 
   /// The mock's copy, which a checkout without the server has too.
   static var mockTargetsFile: URL { repositoryRoot.appendingPathComponent("scripts/mock-dew/showTargets.json") }

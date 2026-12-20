@@ -391,6 +391,37 @@ class LintTests(unittest.TestCase):
         new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual(new, [])
 
+    # 28. No file found through #filePath.
+
+    def test_a_file_found_through_file_path_fails_in_sources_and_tests(self):
+        for code in ("let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()",
+                     "let here = \"\\(#filePath)\"",
+                     "URL(fileURLWithPath: \"\\(file)\").deletingLastPathComponent()",
+                     "let p = URL(fileURLWithPath: String(describing: file))",
+                     "let p = URL(filePath: \"\\(file)\")",
+                     "let p = URL(fileURLWithPath: file.description)",
+                     "let p = URL(fileURLWithPath: String(\"\\(file)\"))",
+                     "func f(file: StaticString = #filePath) { g(#filePath) }"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"import Foundation\n{code}\n"), [(2, code)])
+        # The path given on the next line.
+        self.assertEqual(self.findings("DewApp/A.swift", "import Foundation\nlet p = URL(fileURLWithPath:\n"
+                                       "  \"\\(file)\")\n"), [(2, "let p = URL(fileURLWithPath:")])
+        # Paths from anything but that `file` are fine.
+        self.assertEqual(self.findings("DewApp/A.swift", "import Foundation\nlet p = URL(filePath: \"\\(dir)/a\")\n"
+                                       "let q = URL(fileURLWithPath: profile.description)\n"), [])
+        self.write("Tests/DewCoreTests/A.swift", "import XCTest\nlet u = URL(fileURLWithPath: #filePath)\n")
+        self.write("Private/Tests/DewCoreTests/B.swift", "import XCTest\nlet u = URL(fileURLWithPath: #filePath)\n")
+        new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual([(rel, line) for rel, line, _, _ in new if rel.startswith("../")],
+                         [("../Tests/DewCoreTests/A.swift", 2), ("../Private/Tests/DewCoreTests/B.swift", 2)])
+
+    def test_an_assertions_file_or_file_path_in_a_comment_is_fine(self):
+        self.assertEqual(self.findings("DewApp/A.swift", "import XCTest\n"
+                                       "func check(_ v: Int, file: StaticString = #filePath, line: UInt = #line) {\n"
+                                       "  XCTAssertEqual(v, 1, file: file, line: line); other(file: #filePath)\n}\n"
+                                       "/// Never from `#filePath`.\nlet x = 1 // not URL(fileURLWithPath: #filePath)\n"), [])
+
     # 24. Apple silicon's code has an Intel counterpart.
 
     def test_arm64_code_without_an_intel_branch_fails(self):

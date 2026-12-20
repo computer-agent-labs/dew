@@ -105,7 +105,9 @@ endif
 UNIT_BASE := $(if $(filter command line,$(origin UNIT_BASE)),$(UNIT_BASE))
 UNIT_HEAD := $(if $(filter command line,$(origin UNIT_HEAD)),$(UNIT_HEAD))
 UNIT_FULL := $(if $(filter command line,$(origin UNIT_ALL)),$(filter-out 0,$(UNIT_ALL)))
-UNIT_TEST = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) test
+# The tests find their fixtures in this checkout (Tests/DewCoreTests/TestCheckout.swift): xcodebuild hands TEST_RUNNER_
+# variables to them without the prefix.
+UNIT_TEST = TEST_RUNNER_DEW_TEST_CHECKOUT='$(CURDIR)' xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) test
 CHECK_CONFIGS = python3 scripts/check-release-e2e.py
 PICKER = python3 scripts/unit-tests-for-change.py
 UNIT_BUILD = xcodebuild -project Dew.xcodeproj -scheme Dew -configuration Debug -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build-for-testing
