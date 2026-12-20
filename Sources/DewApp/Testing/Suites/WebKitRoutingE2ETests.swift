@@ -1804,6 +1804,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.onCleanup { if tab.liveState.isInPictureInPicture { b.exitPictureInPicture() } }
         _ = try await Self.js(b, "document.getElementById('play').click(), true")
         try await ctx.waitUntil("the page plays, with a media session", timeout: 10) { tab.liveState.mediaSession?.isPlaying == true }
+        // The page names its track once its play() has resolved, a moment after it plays.
+        _ = await ctx.poll(timeout: 5) { tab.liveState.mediaSession?.title.isEmpty == false }
         let session = try ctx.unwrap(tab.liveState.mediaSession, "the session")
         ctx.expect(session.title.hasPrefix("Track 1") && session.artist == "The Fixtures", "title and artist from navigator.mediaSession",
                    "\(session.title) / \(session.artist)")
