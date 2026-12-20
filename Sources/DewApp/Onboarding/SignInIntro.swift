@@ -2028,6 +2028,7 @@ final class SignInIntroWatch {
     var report: [String: Any] = ["playedThrough": playedThrough, "frames": frames, "lastQuarter": lastQuarter,
                                  "at": Date().timeIntervalSince1970, "keys": keys, "maxKeyboardGap": maxGap]
     report.merge(intro.framePace) { old, _ in old }
+    if let wait = IntroStage.asideWait { report["stationaryWait"] = Double(wait.milliseconds) / 1000; report["stationaryHeld"] = wait.stationary }
     write("done.json", report)
     Task { @MainActor [self] in
       // From the card's rest (the other windows back, a few seconds on a slow day), not from the last frame.

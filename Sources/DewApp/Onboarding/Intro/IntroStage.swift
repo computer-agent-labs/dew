@@ -66,6 +66,9 @@ enum IntroStage {
   private static var backFlip: ShowDesktopFlip?
   /// Show Desktop has been seen on since Dew asked for it.
   private static var seenOn = false
+  /// How long the flip aside waited for the window server to hold Dew's windows as stationary, and whether it did by then
+  /// (the intro's E2E watch reports it).
+  private(set) static var asideWait: (milliseconds: Int, stationary: Bool)?
   /// Dew's windows kept in place, with their own behavior to put back.
   private static var kept: [(window: NSWindow, behavior: NSWindow.CollectionBehavior)] = []
   private static var terminating: NSObjectProtocol?
@@ -97,6 +100,7 @@ enum IntroStage {
     asideFlip = nil
     backFlip = nil
     seenOn = false
+    asideWait = nil
     backUnconfirmed = false
   }
 
@@ -120,7 +124,10 @@ enum IntroStage {
       MainActor.assumeIsolated { spaceChanged() }
     }
     log.notice("sliding the other windows aside")
-    asideFlip = flipShowDesktop()
+    // Once the window server holds Dew's windows as stationary: their new behavior reaches it on its own time, tens of ms
+    // later or more, and Show Desktop can work out its layout as soon as some 20 ms after the flip. Dew's windows would
+    // then still be ordinary ones to it and slide aside with the rest.
+    asideFlip = flipShowDesktop(waitingFor: windows)
     terminating = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                          queue: .main) { _ in MainActor.assumeIsolated { slideBackNow() } }
     // Watches for the user bringing them back (a click on the desktop, say) until Dew flips it back itself. The slide
@@ -276,9 +283,62 @@ enum IntroStage {
   }
 
   /// Show Desktop on or off: Mission Control opened with "1", as the Show Desktop key does. The flip follows its outcome.
+  /// `waitingFor`: sent once the window server holds each of these windows as stationary, or `stationaryWait` after the
+  /// call at most, unless the desk has settled or been let go by then (it then comes to nothing at once).
   @discardableResult
-  private static func flipShowDesktop() -> ShowDesktopFlip {
+  private static func flipShowDesktop(waitingFor windows: [NSWindow] = []) -> ShowDesktopFlip {
     let flip = ShowDesktopFlip()
+    guard !windows.isEmpty else {
+      openShowDesktop(for: flip)
+      return flip
+    }
+    flipWhenStationary(flip, windows: windows.map(\.windowNumber), since: CACurrentMediaTime())
+    return flip
+  }
+
+  /// How long a flip waits at most for the window server to hold Dew's windows as stationary (tens of ms as a rule, up to
+  /// some 200 ms on a slow Mac, and the checks can run late while the intro starts; past this, or without its call on a
+  /// later macOS, the flip goes anyway).
+  private static let stationaryWait: CFTimeInterval = 0.5
+
+  private static func flipWhenStationary(_ flip: ShowDesktopFlip, windows: [Int], since start: CFTimeInterval) {
+    guard !relinquished, desk == .aside || desk == .returning else { return flip.finish(opened: false) }
+    let waited = CACurrentMediaTime() - start
+    let held = windows.allSatisfy(heldStationary)
+    guard held || waited >= stationaryWait else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.004) {
+        MainActor.assumeIsolated { flipWhenStationary(flip, windows: windows, since: start) }
+      }
+      return
+    }
+    log.notice("Show Desktop flip after \(Int(waited * 1000), privacy: .public) ms: Dew's windows \(held ? "stationary" : "not stationary yet", privacy: .public)")
+    asideWait = (Int(waited * 1000), held)
+    // Switched on meanwhile by the person: a flip now would switch it off again. It comes to nothing, and the desk then
+    // goes as with Dew's own (back at the end, or left to them if they switch it off first).
+    if showDesktopOn {
+      log.notice("Show Desktop came on during the wait: no flip")
+      return flip.finish(opened: false)
+    }
+    openShowDesktop(for: flip)
+  }
+
+  private typealias MainConnection = @convention(c) () -> Int32
+  private typealias GetWindowTags = @convention(c) (Int32, UInt32, UnsafeMutablePointer<UInt64>, Int32) -> Int32
+  private static let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
+  private static let mainConnection = skyLight.flatMap { dlsym($0, "SLSMainConnectionID") }.map { unsafeBitCast($0, to: MainConnection.self) }
+  private static let getWindowTags = skyLight.flatMap { dlsym($0, "SLSGetWindowTags") }.map { unsafeBitCast($0, to: GetWindowTags.self) }
+  /// The window server's tag for a stationary window: what `.stationary` becomes there (probed on 26.6.2).
+  private static let stationaryTag: UInt64 = 1 << 38
+
+  /// The window server holds the window as stationary: its tags, read through SkyLight's private call. False without it.
+  private static func heldStationary(_ number: Int) -> Bool {
+    guard number > 0, let mainConnection, let getWindowTags else { return false }
+    var tags: [UInt64] = [0, 0]
+    let error = tags.withUnsafeMutableBufferPointer { getWindowTags(mainConnection(), UInt32(number), $0.baseAddress!, 64) }
+    return error == 0 && tags[0] & stationaryTag != 0
+  }
+
+  private static func openShowDesktop(for flip: ShowDesktopFlip) {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.arguments = ["1"]
     configuration.activates = false
@@ -288,7 +348,6 @@ enum IntroStage {
       if let error { log.error("Show Desktop: \(error.localizedDescription, privacy: .public)") }
       flip.finish(opened: error == nil)
     }
-    return flip
   }
 }
 

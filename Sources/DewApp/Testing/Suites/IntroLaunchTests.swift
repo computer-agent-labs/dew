@@ -809,6 +809,7 @@ enum IntroLaunch {
     var behindGlass = 0, overGlass = 0, samples = 0, front = 0
     var firstOver: String?
     var cardWidth: CGFloat = 0
+    var cardHome: CGRect?, cardMoved: String?
     var doneAt: Double?
     var swipeChecked = false, swipedBack = false, swipeIgnored = false
     var swipeTime: Double?
@@ -914,10 +915,21 @@ enum IntroLaunch {
       let glass = all.firstIndex { $0.pid == pid_t(pid) && $0.layer > 1000 && $0.number != card && $0.bounds.width >= (NSScreen.main?.frame.width ?? 0) - 2 }
       let cardIndex = all.firstIndex { $0.number == card }
       if let cardIndex { cardWidth = all[cardIndex].bounds.width }
+      // While it plays, the card stays where its first frame put it: the other windows slide aside around it.
+      // Not once the test swipes to another Space, which carries the card off with its Space.
+      if doneAt == nil, swipeTime == nil, let cardIndex {
+        let bounds = all[cardIndex].bounds
+        if let cardHome {
+          if bounds != cardHome, cardMoved == nil { cardMoved = String(format: "%.2f s: ", clock) + "\(bounds), from \(cardHome)" }
+        } else {
+          cardHome = bounds
+        }
+      }
       samples += 1
       if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid_t(pid) { front += 1 }
       var line = String(format: "%.2f", clock) + " glass=\(glass.map { "\($0)" } ?? "-") card=\(cardIndex.map { "\($0)" } ?? "-")"
         + "(layer \(cardIndex.map { all[$0].layer } ?? -1)) front=\(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")"
+      if let cardIndex, let cardHome, all[cardIndex].bounds != cardHome { line += " card at \(all[cardIndex].bounds)" }
       for prompt in raised where !prompt.ended {
         guard let index = all.firstIndex(where: { $0.number == prompt.window }) else { continue }
         line += " \(prompt.kind.rawValue)=\(index)(layer \(all[index].layer))"
@@ -960,6 +972,8 @@ enum IntroLaunch {
       await ctx.sleep(0.1)
     }
     ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "windows.txt")
+    ctx.expect(cardMoved == nil, "the card stays in place while the intro plays, as the other windows slide aside",
+               cardMoved ?? "")
     if keychainService != nil {
       // Nobody answers the box, so the copy's read is still waiting; an answer here means macOS never asked.
       let answer = json(watch.appendingPathComponent("keychain.json"))
@@ -1029,6 +1043,12 @@ enum IntroLaunch {
     let frames = done["frames"] as? Int ?? 0
     ctx.log("ended at \(doneAt.map { String(format: "%.2f", $0) } ?? "?") s: played through \(playedThrough), \(frames) frames; at rest: \(rest); the card in the window list: \(windows().first { $0.number == card }.map { "layer \($0.layer) \($0.bounds)" } ?? "not on screen")")
     ctx.metric("intro.frames", Double(frames), unit: "frames")
+    // How long the slide aside waited for the window server to hold the card as stationary (recorded, not judged).
+    if let wait = done["stationaryWait"] as? Double {
+      ctx.metric("intro.stationaryWait", wait * 1000)
+      ctx.log(String(format: "the slide aside waited %.0f ms for the card to be stationary: ", wait * 1000)
+              + (done["stationaryHeld"] as? Bool == true ? "stationary" : "not stationary yet"))
+    }
     // The frames' pace (recorded, not judged: a prompt's coming costs the Mac a frame or two whatever Dew does).
     if let longest = done["longestFrame"] as? Double {
       ctx.metric("intro.longestFrame", longest * 1000)
