@@ -140,7 +140,8 @@ final class FaviconLoaderTests: XCTestCase {
     let loader = makeLoader()
     let entry = loader.entry(for: favicon)   // persist defaults to false (a private page, or a caller that can't tell)
     try await waitUntil("image") { entry.image != nil }
-    try await Task.sleep(for: .milliseconds(100))
+    // Whether it's written is settled with the image (the write itself comes later, off the main actor).
+    XCTAssertFalse(entry.onDisk)
     XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
 
     // The same icon asked for by a page that isn't private: written then.
@@ -472,7 +473,10 @@ final class FaviconLoaderTests: XCTestCase {
     store.save(FaviconTestImages.image(red: 0, green: 0, blue: 1), for: favicon)
     _ = loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: true)
     try await waitUntil("the icon on disk") { loader.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: true) != nil }
-    try await Task.sleep(for: .milliseconds(100))
+    // Once every lookup started so far has ended, whatever it asked for (not after a fixed time: a loaded Mac ends
+    // them late), so one a bug sends to a server is counted too.
+    let asked = loader.entryURLs.count
+    try await waitUntil("every lookup came back") { loader.loadsFinished >= asked }
     XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: missing, pageURL: page, isPrivate: true), "not fetched meanwhile")
     XCTAssertEqual(StubNetwork.requestCount, 0, "nothing asked of the network")
 
@@ -650,7 +654,10 @@ final class FaviconLoaderTests: XCTestCase {
                  URL(string: "http://grafana.corp.internal/d/1")!, URL(string: "http://api.localhost:3000/")!] {
       XCTAssertNil(loader.rowImage(engineImage: nil, faviconURL: nil, pageURL: page, isPrivate: false, preferOffline: false), "\(page)")
     }
-    try await Task.sleep(for: .milliseconds(100))
+    // Once every lookup started so far has ended, whatever it asked for (not after a fixed time: a loaded Mac ends
+    // them late), so one a bug sends to a server is counted too.
+    let asked = loader.entryURLs.count
+    try await waitUntil("every lookup came back") { loader.loadsFinished >= asked }
     XCTAssertEqual(StubNetwork.requestCount, 0, "no speculative network fetch while loading or for loopback hosts")
 
     // Disk-cached icons still resolve immediately under preferOffline: true without hitting the network.

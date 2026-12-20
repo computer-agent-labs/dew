@@ -511,14 +511,15 @@ final class PrivateBrowsingTests: XCTestCase {
     let cached = URL(string: "https://cached.example/favicon.ico")!, missing = URL(string: "https://missing.example/favicon.ico")!
     XCTAssertNil(cache.image(for: cached, offline: true))
     XCTAssertNil(cache.image(for: missing, offline: true))
-    try await Task.sleep(for: .milliseconds(50))
+    // Once the lookups have answered (not after a fixed time: a loaded Mac runs them late).
+    for _ in 0..<500 where cache.image(for: cached, offline: true) == nil { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertTrue(cache.image(for: cached, offline: true) === stored, "an icon already on this Mac shows")
     XCTAssertNil(cache.image(for: missing, offline: true))
     XCTAssertNil(cache.accentColor(for: missing, offline: true))
     try await Task.sleep(for: .milliseconds(50))
     XCTAssertEqual(asked.urls, [], "nothing asked of the loader that goes to the network")
     _ = cache.image(for: missing)
-    try await Task.sleep(for: .milliseconds(50))
+    for _ in 0..<500 where asked.urls.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertEqual(asked.urls, [missing], "elsewhere it loads as before")
   }
 

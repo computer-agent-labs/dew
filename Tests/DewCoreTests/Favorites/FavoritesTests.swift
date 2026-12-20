@@ -1306,6 +1306,11 @@ final class FavoriteRuntimeTests: XCTestCase {
   /// A login link to another app in a favorite never turns the favorite into that app.
   func testAFavoritesSignInPeekSignedInOnAnotherSiteBecomesAPageAndTheFavoriteStays() async throws {
     runtime.signInGrace = 0.05
+    // The grace runs on the test's clock: it has run out once the clock moves past it, however late a loaded Mac would
+    // wake a real timer.
+    let time = VirtualTime()
+    defer { time.finish() }
+    runtime.signInSleep = { await time.sleep($0) }
     let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: favorite)
     mock(favorite).simulateWindowOpen(url: URL(string: "https://grafana.example/login")!, disposition: .newForegroundTab)
@@ -1313,7 +1318,7 @@ final class FavoriteRuntimeTests: XCTestCase {
     let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
     (peek as! MockBrowserHandle).simulateAddressChange(to: URL(string: "https://grafana.example/d/home")!)
-    try? await Task.sleep(for: .milliseconds(200))
+    await time.advance(by: .milliseconds(50))
     XCTAssertNil(runtime.popupHandle(for: favorite), "the Peek is gone")
     let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "grafana.example" }, "the signed-in app: a page of its own")
     XCTAssertTrue(runtime.browser(for: page) === peek, "the Peek's browser, signed in")
@@ -1327,6 +1332,11 @@ final class FavoriteRuntimeTests: XCTestCase {
   /// page, signed in; one signed in on another site never is (above).
   func testAFavoritesSignInPeekSentBackToItsSiteIsTheFavorite() async throws {
     runtime.signInGrace = 0.05
+    // The grace runs on the test's clock: it has run out once the clock moves past it, however late a loaded Mac would
+    // wake a real timer.
+    let time = VirtualTime()
+    defer { time.finish() }
+    runtime.signInSleep = { await time.sleep($0) }
     let favorite = actions.addFavorite(url: URL(string: "https://app.slack.com/client")!)!
     runtime.ensureBrowser(for: favorite)
     let before = mock(favorite)
@@ -1335,7 +1345,7 @@ final class FavoriteRuntimeTests: XCTestCase {
     let peek = try XCTUnwrap(runtime.popupHandle(for: favorite))
     XCTAssertTrue(runtime.isPeek(peek))
     (peek as! MockBrowserHandle).simulateNavigation(to: URL(string: "https://app.slack.com/client/T1")!)
-    try? await Task.sleep(for: .milliseconds(200))
+    await time.advance(by: .milliseconds(50))
     XCTAssertNil(runtime.popupHandle(for: favorite), "the Peek is gone")
     XCTAssertTrue(runtime.browser(for: favorite) === peek, "the applet is the Peek's page, signed in")
     XCTAssertTrue(before.isClosed)

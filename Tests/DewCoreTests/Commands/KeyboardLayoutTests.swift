@@ -244,7 +244,8 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(french.pipeline.handleKeyDown(event(french, keyCode: q, .command), snapshot: page), .consume)
     XCTAssertEqual(french.env.modals.modal, .quitting)
     _ = french.pipeline.handleKeyUp(event(french, keyCode: q, []), snapshot: page)
-    try await Task.sleep(nanoseconds: 150_000_000)
+    // Once the hold timer has run (not after a fixed time: a loaded Mac runs it late, after a check).
+    await french.pipeline.quitTimerSettled()
     XCTAssertEqual(terminated, 0, "a tap, not a hold")
     // Dvorak – QWERTY ⌘: ⌘ + the QWERTY Q key, released after ⌘ (it types "'" without ⌘).
     let dq = try rig("com.apple.keylayout.DVORAK-QWERTYCMD")
@@ -254,7 +255,7 @@ final class KeyboardLayoutTests: XCTestCase {
     let usQ = try XCTUnwrap(USKeyLayout.keyCode(for: "q"))
     XCTAssertEqual(dq.pipeline.handleKeyDown(event(dq, keyCode: usQ, .command), snapshot: page), .consume)
     _ = dq.pipeline.handleKeyUp(event(dq, keyCode: usQ, []), snapshot: page)
-    try await Task.sleep(nanoseconds: 150_000_000)
+    await dq.pipeline.quitTimerSettled()
     XCTAssertEqual(dqTerminated, 0, "the release ended the hold")
   }
 

@@ -194,13 +194,17 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testLazyBrowserMirrorsStateAndRecordsHistory() async throws {
+    // The visit is written off the main actor: counted once it's in, however late a loaded Mac gets to it.
+    let recorded = expectation(description: "the visit is written")
+    recorded.assertForOverFulfill = false
+    runtime.onVisitRecorded = { _, _ in recorded.fulfill() }
     let tab = openTab("https://github.com/dewbrowser")
     XCTAssertTrue(tab.liveState.hasBrowser)
     XCTAssertEqual(tab.title, "Github – dewbrowser")
     XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
     XCTAssertNotNil(tab.faviconURL)
     XCTAssertNotNil(tab.liveState.pageTopColor)
-    try await Task.sleep(for: .milliseconds(100))
+    await fulfillment(of: [recorded], timeout: 10)
     let count = try await HistoryStore(database: db).itemCount()
     XCTAssertEqual(count, 1)
   }
