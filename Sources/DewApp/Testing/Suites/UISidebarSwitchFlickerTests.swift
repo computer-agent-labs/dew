@@ -1195,6 +1195,115 @@ extension UISuites {
         ctx.expect(after.count >= 10 && flashes.isEmpty, "blend-flash: landed on the dark one, the sidebar never shows the light one's colors",
                    "\(flashes.count) of \(after.count) frames much lighter than it settles")
       }
+
+      // Recycle pool: a preview parked when its workspace leaves [-2…2] resumes without tracking areas when unchanged,
+      // and refreshes rows, colors and text scale when mutated while parked.
+      let homePage = try page(h, 0)
+      let wasPinned = homePage.pinned
+      let savedTextSize = app.textSize
+      ctx.onCleanup {
+        if homePage.pinned != wasPinned { app.actions.togglePin(homePage, notify: false) }
+        app.textSize = savedTextSize
+        home.theme = nil
+      }
+      let swipeView = try ctx.unwrap(row.swipe.view, "recycle: swipe view")
+      app.actions.goToWorkspace(projects)
+      try await ctx.waitUntil("recycle: on Projects with Home at -1", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -1) == home.id
+      }
+      app.actions.goToWorkspace(blendLight)
+      try await ctx.waitUntil("recycle: on Blend Light with Home parked", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugIsRecycledForTesting(home.id)
+      }
+      // Unchanged resume: re-enters window at -2 with no tracking areas left on CreatePageRow or other subviews.
+      app.actions.goToWorkspace(third)
+      try await ctx.waitUntil("recycle: Home resumed unchanged at -2", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
+      }
+      w.displayIfNeeded()
+      await ctx.sleep(0.1)
+      ctx.expect(swipeView.debugPreviewHasTrackingAreasForTesting(at: -2) == false,
+                 "recycle: unchanged resumed preview owns no tracking areas")
+      let homeAccentBefore = swipeView.debugPreviewAccent(of: home.id)
+      let homeRowsBefore = swipeView.debugPreviewRows(at: -2) ?? []
+      // Park again, mutate pages (pin h0) and theme while parked, then resume.
+      app.actions.goToWorkspace(blendLight)
+      try await ctx.waitUntil("recycle: Home parked before mutations", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugIsRecycledForTesting(home.id)
+      }
+      app.actions.togglePin(homePage, notify: false)
+      home.theme = CustomTheme.default.taking(CustomTheme.colorPresets[2])
+      app.actions.goToWorkspace(third)
+      try await ctx.waitUntil("recycle: Home resumed after mutations at -2", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
+      }
+      w.displayIfNeeded()
+      await ctx.sleep(0.1)
+      let homeRowsAfter = swipeView.debugPreviewRows(at: -2) ?? []
+      let homeAccentAfter = swipeView.debugPreviewAccent(of: home.id)
+      ctx.expect(homeRowsAfter != homeRowsBefore && swipeView.debugPreviewLineHasPin(at: -2) == true,
+                 "recycle: resumed preview shows page pinned while parked", "before=\(homeRowsBefore) after=\(homeRowsAfter)")
+      ctx.expect(homeAccentAfter != homeAccentBefore,
+                 "recycle: resumed preview shows theme changed while parked", "before=\(homeAccentBefore ?? "-") after=\(homeAccentAfter ?? "-")")
+      ctx.expect(swipeView.debugPreviewHasTrackingAreasForTesting(at: -2) == false,
+                 "recycle: mutated resumed preview owns no tracking areas")
+      app.actions.togglePin(homePage, notify: false)
+      home.theme = nil
+      try await ctx.waitUntil("recycle: Home settled after restoring pin and theme", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewLineHasPin(at: -2) == false
+      }
+      // Park again, change only text size while parked, then resume and check row height updated.
+      let rowHeightBefore = try ctx.unwrap(swipeView.debugPreviewPageRowHeightForTesting(at: -2), "recycle: page row height before text size")
+      app.actions.goToWorkspace(blendLight)
+      try await ctx.waitUntil("recycle: Home parked before text size change", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugIsRecycledForTesting(home.id)
+      }
+      app.textSize = savedTextSize == .larger ? .default : .larger
+      app.actions.goToWorkspace(third)
+      try await ctx.waitUntil("recycle: Home resumed after text size change at -2", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
+      }
+      w.displayIfNeeded()
+      await ctx.sleep(0.1)
+      let rowHeightAfter = try ctx.unwrap(swipeView.debugPreviewPageRowHeightForTesting(at: -2), "recycle: page row height after text size")
+      ctx.expect(abs(rowHeightAfter - rowHeightBefore) >= 1 && abs(rowHeightAfter - RowSize.pitch) < 1,
+                 "recycle: resumed preview updates row height after text size change while parked",
+                 "before=\(rowHeightBefore) after=\(rowHeightAfter) pitch=\(RowSize.pitch)")
+      ctx.expect(swipeView.debugPreviewHasTrackingAreasForTesting(at: -2) == false,
+                 "recycle: text-size resumed preview owns no tracking areas")
+      app.textSize = savedTextSize
+
+      // Scheme change while parked: Home built under Dark, parked, color scheme switches to Light, then Home resumes
+      // and becomes current; its resumed preview must match the real column pixel-for-pixel.
+      let savedScheme = app.colorScheme
+      ctx.onCleanup { app.colorScheme = savedScheme }
+      app.colorScheme = .dark
+      app.actions.goToWorkspace(projects)
+      try await ctx.waitUntil("recycle: Home waiting at -1 under dark", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -1) == home.id && app.palette.resolvedColorScheme == .dark
+      }
+      app.actions.goToWorkspace(blendLight)
+      try await ctx.waitUntil("recycle: Home parked under dark", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugIsRecycledForTesting(home.id)
+      }
+      app.colorScheme = .light
+      try await ctx.waitUntil("recycle: window switched to light while Home parked", timeout: 5) {
+        app.palette.resolvedColorScheme == .light
+      }
+      app.actions.goToWorkspace(third)
+      try await ctx.waitUntil("recycle: Home resumed under light at -2", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
+      }
+      app.actions.goToWorkspace(home)
+      try await ctx.waitUntil("recycle: Home current with resumed preview at 0", timeout: 5) {
+        app.currentWorkspace === home && swipeView.previewsSettledForTesting && swipeView.debugPreviewMismatch(height: 1) != nil
+      }
+      w.displayIfNeeded()
+      await ctx.sleep(0.1)
+      let schemeMismatch = try ctx.unwrap(swipeView.debugPreviewMismatch(height: 260), "recycle: scheme-change preview mismatch")
+      ctx.log("recycle scheme change (dark->light): preview vs real column \(String(format: "%.2f", schemeMismatch * 100)) % differ")
+      ctx.expect(schemeMismatch < 0.02, "recycle: preview resumed after scheme change matches the real column (\(String(format: "%.2f", schemeMismatch * 100)) % differ)")
+      app.colorScheme = savedScheme
     }
 
     // A swipe between workspaces filmed as the window server shows it (the whole window: the frame around the card is

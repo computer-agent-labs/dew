@@ -115,9 +115,34 @@ final class WorkspaceSwipeView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Recently evicted previews, detached from `strip` with observations paused so a quick swipe back
+  /// reattaches them instead of rebuilding their view trees (bounded to `maxRecycledPreviews`).
+  private var recycledPreviews: [(id: UUID, preview: WorkspaceColumnPreview)] = []
+  private static let maxRecycledPreviews = 4
+
+  private func parkPreview(_ id: UUID, _ preview: WorkspaceColumnPreview) {
+    if blendLooked === preview { blendLooked = nil }
+    if glassTurnedTo === preview { glassTurnedTo = nil }
+    Slot.remove(preview)
+    preview.park()
+    recycledPreviews.removeAll { $0.id == id || $0.preview.workspace == nil }
+    recycledPreviews.append((id, preview))
+    if recycledPreviews.count > Self.maxRecycledPreviews {
+      recycledPreviews.removeFirst(recycledPreviews.count - Self.maxRecycledPreviews)
+    }
+  }
+
+  private func takeRecycled(_ workspace: Workspace) -> WorkspaceColumnPreview? {
+    guard let index = recycledPreviews.firstIndex(where: { $0.id == workspace.id }) else { return nil }
+    let preview = recycledPreviews.remove(at: index).preview
+    guard preview.workspace === workspace else { return nil }
+    return preview
+  }
+
   /// `WorkspaceSwipeCarousel.dismantleNSView`: the swipe ends with the view.
   func uninstall() {
     observation?.cancel()
+    recycledPreviews.removeAll()
     swipe?.end()
     // A blend a stand-in or a chain's hold kept ends with the view: the frame lays out the palette's own again (its
     // layout leaves a blending frame alone).
@@ -175,12 +200,14 @@ final class WorkspaceSwipeView: NSView {
           stalePreviews.insert(id)
         }
       }
+      for entry in recycledPreviews { entry.preview.markDirty() }
       if !stalePreviews.isEmpty { scheduleWarmup() }
     } else if levelsChanged {
       for (id, preview) in previews where cover?.id == id
         || (swipe?.isActive == true && (handingOff ? swipe?.handoff?.id == id : offsets[id] != 0)) {
         preview.refreshThemeColors()
       }
+      for entry in recycledPreviews { entry.preview.markDirty() }
     }
     if swipe?.isActive != true { placePreviews() }
   }
@@ -243,9 +270,10 @@ final class WorkspaceSwipeView: NSView {
     for (k, workspace) in wanted { next[workspace.id] = k }
     if let cover { next[cover.id] = 0 }
     for (id, preview) in previews where next[id] == nil {
-      Slot.remove(preview)
+      parkPreview(id, preview)
       previews[id] = nil
-      stalePreviews.remove(id)
+      // Drawn in the light or dark before the change: resumed, it rebuilds.
+      if stalePreviews.remove(id) != nil { preview.markDirty() }
     }
     offsets = next
     CATransaction.begin()
@@ -299,9 +327,16 @@ final class WorkspaceSwipeView: NSView {
   @discardableResult
   private func build(_ workspace: Workspace, at k: Int) -> WorkspaceColumnPreview? {
     let started = CACurrentMediaTime()
-    SwitchCost.count("preview.build")
-    let preview = WorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size, addressInSidebar: addressInSidebar,
-                                         cardRoom: cardRoom)
+    let preview: WorkspaceColumnPreview
+    if let reused = takeRecycled(workspace) {
+      SwitchCost.count("preview.reuse")
+      reused.resume(size: bounds.size, addressInSidebar: addressInSidebar, cardRoom: cardRoom)
+      preview = reused
+    } else {
+      SwitchCost.count("preview.build")
+      preview = WorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size, addressInSidebar: addressInSidebar,
+                                       cardRoom: cardRoom)
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     preview.onLookWarmOwed = { [weak self] in self?.scheduleWarmup() }
@@ -390,6 +425,25 @@ final class WorkspaceSwipeView: NSView {
     previews[id].map { ($0.rowsForTesting, $0.drawsEmptyAreaForTesting) }
   }
 
+  /// Test only: whether `id`'s preview is currently parked in the recycle pool.
+  func debugIsRecycledForTesting(_ id: UUID) -> Bool { recycledPreviews.contains { $0.id == id } }
+
+  /// Test only: whether any view inside the preview waiting `k` columns from the current one owns a tracking area.
+  func debugPreviewHasTrackingAreasForTesting(at k: Int) -> Bool? {
+    guard let id = offsets.first(where: { $0.value == k })?.key, let preview = previews[id] else { return nil }
+    func hasTracking(_ view: NSView) -> Bool {
+      if view.trackingAreas.contains(where: { $0.owner !== nil }) { return true }
+      return view.subviews.contains(where: hasTracking)
+    }
+    return hasTracking(preview)
+  }
+
+  /// Test only: the frame height of the first page row in the preview waiting `k` columns from the current one.
+  func debugPreviewPageRowHeightForTesting(at k: Int) -> CGFloat? {
+    guard let id = offsets.first(where: { $0.value == k })?.key else { return nil }
+    return previews[id]?.pageRowHeightForTesting
+  }
+
   /// The current workspace's own preview is built, parked behind the real column (tests).
   var currentPreviewBuilt: Bool { offsets.contains { $0.value == 0 && previews[$0.key] != nil } }
   /// The workspace whose preview waits `k` columns from the current one (tests).
@@ -435,6 +489,7 @@ final class WorkspaceSwipeView: NSView {
     guard let workspace = wanted[k] else { return false }
     if let old = previews[workspace.id] { Slot.remove(old) }
     previews[workspace.id] = nil
+    recycledPreviews.removeAll { $0.id == workspace.id }
     guard let preview = build(workspace, at: k) else { return false }
     preview.size = size
     preview.refresh()
@@ -614,7 +669,7 @@ final class WorkspaceSwipeView: NSView {
       place(cover.host, at: k)
       cover.host.isHidden = k == 0
     } else {
-      Slot.remove(cover.host)
+      parkPreview(id, cover.host)
       previews[id] = nil
       offsets[id] = nil
     }
@@ -905,6 +960,8 @@ final class WorkspaceColumnPreview: NSView {
   private var rows: [NSView] = []
   /// The text scale it was last laid out at: resumed from the reuse pool at another, it rebuilds.
   private var laidOutTextScale: CGFloat?
+  private var parked = false
+  private var dirtyWhileParked = false
   private var observation: StateObservation?
   /// Its workspace's colors as they will be once current, for its rows and titles (`PreviewColors`), read in an
   /// observation of their own: a page's colors arriving as it loads don't build its rows again.
@@ -979,18 +1036,79 @@ final class WorkspaceColumnPreview: NSView {
     identifier = NSUserInterfaceItemIdentifier(E2EViewFrames.previewIdentifier)
     setAccessibilityElement(false)
     addSubview(title)
+    startObservations(forceRebuild: true)
+    DewSidebarSpacing.observe(self) { [weak self] in
+      guard let self else { return }
+      if self.parked { self.dirtyWhileParked = true } else { self.refresh() }
+    }
+    DewType.observe(self) { [weak self] in
+      guard let self else { return }
+      if self.parked { self.dirtyWhileParked = true } else { self.refresh() }
+    }
+  }
+
+  private func startObservations(forceRebuild: Bool) {
     // Its colors first, so its rows are built with them.
+    colorsObservation?.cancel()
     colorsObservation = StateObservation(value: { [weak self] in
       guard let self, let ws = self.workspace else { return PreviewColors.Inputs() }
       return PreviewColors.inputs(self.app, ws)
     }, first: { [weak self] inputs in self?.applyColors(inputs) }, onChange: { [weak self] inputs, _ in self?.applyColors(inputs) })
     // Built from what the observation read, its first reading and each change: the rows are built once per change.
+    observation?.cancel()
     observation = StateObservation(value: { [weak self] in
       guard let self, let ws = self.workspace else { return Shown() }
       return Shown(self.app, ws)
-    }, first: { [weak self] shown in self?.rebuild(shown) }, onChange: { [weak self] shown, _ in self?.stateChanged(shown) })
-    DewSidebarSpacing.observe(self) { [weak self] in self?.refresh() }
-    DewType.observe(self) { [weak self] in self?.refresh() }
+    }, first: { [weak self] shown in
+      guard let self else { return }
+      if forceRebuild || shown != self.shown { self.rebuild(shown) }
+    }, onChange: { [weak self] shown, _ in self?.stateChanged(shown) })
+  }
+
+  /// Detached from `strip` into the swipe view's reuse pool: pause observations and clear any temporary appearance.
+  func park() {
+    parked = true
+    refreshQueued = false
+    heldRows = false
+    heldColors = false
+    rowsLive = false
+    leftInSwipe = false
+    lookOwed = false
+    if appearance != nil { appearance = nil }
+    observation?.cancel()
+    observation = nil
+    colorsObservation?.cancel()
+    colorsObservation = nil
+  }
+
+  /// Marks a parked preview so `resume(size:)` refreshes its rows and subviews (e.g. after a color-scheme change).
+  func markDirty() { dirtyWhileParked = true }
+
+  /// Re-attached from the reuse pool: resume observations and rebuild only if its size, place in the column, text scale or
+  /// state changed while parked.
+  func resume(size newSize: CGSize, addressInSidebar newAddress: Bool, cardRoom newCardRoom: CGFloat) {
+    parked = false
+    let sizeChanged = size != newSize
+    if sizeChanged { size = newSize }
+    // The swipe view tells only its shown previews (`WorkspaceSwipeView.addressInSidebar`, `cardRoom`); the refresh their
+    // change queues is dropped below, for the rebuild.
+    let placeChanged = addressInSidebar != newAddress || cardRoom != newCardRoom
+    if placeChanged {
+      addressInSidebar = newAddress
+      cardRoom = newCardRoom
+    }
+    refreshQueued = false
+    heldRows = false
+    heldColors = false
+    leftInSwipe = false
+    let textScaleChanged = laidOutTextScale.map { $0 != DewType.scale } ?? false
+    let wasDirty = dirtyWhileParked
+    let mustRebuild = sizeChanged || placeChanged || dirtyWhileParked || textScaleChanged
+    dirtyWhileParked = false
+    startObservations(forceRebuild: mustRebuild)
+    if wasDirty {
+      for view in rows { view.needsLayout = true }
+    }
   }
 
   private func stateChanged(_ given: Shown) {
@@ -1232,6 +1350,7 @@ final class WorkspaceColumnPreview: NSView {
   /// Test only (`debugPreviewRows`).
   var rowsForTesting: [SidebarRow] { rowsBuilt }
   var drawsEmptyAreaForTesting: Bool { rows.contains { $0 is EmptyDropArea } }
+  var pageRowHeightForTesting: CGFloat? { rows.first(where: { Self.pageRow($0) != nil })?.frame.height }
 
   /// `TabListController.makeRowContent`; nil for the line (`ActionsPreviewRow`, drawn only) and the drop areas (their own
   /// views in `rebuild`, or clear).

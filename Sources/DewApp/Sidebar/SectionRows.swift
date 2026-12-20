@@ -293,6 +293,10 @@ final class CreatePageRow: NSView, HoversUnderModal {
   weak var workspace: Workspace? {
     didSet {
       guard workspace !== oldValue else { return }
+      if workspace != nil, let tracking {
+        removeTrackingArea(tracking)
+        self.tracking = nil
+      }
       observeState()
       readState()
       tagForTips()
@@ -573,7 +577,9 @@ final class CreatePageRow: NSView, HoversUnderModal {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("createPage.trackingAreas", launchTally) }
     super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
+    if let tracking { removeTrackingArea(tracking); self.tracking = nil }
+    // Swipe neighbor previews (`workspace != nil`) are read-only and never hover.
+    guard workspace == nil else { return }
     // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)

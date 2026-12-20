@@ -106,14 +106,39 @@ enum WorkspaceIconImage {
   /// (`SpecialWorkspaceGlyph.glyph(for:)`, read with the icon), Dew's own workspaces draw their tile's glyph at rest in
   /// its place, `fontSize` × 4/3 square as the tiles' (15 pt → 20), centered on the box, in `color` or the label's
   /// (so the Agent hub's title shows its own glyph, not the Dew mark it has stored).
+  private struct DrawKey: Hashable {
+    var glyphString: String?
+    var special: SpecialWorkspaceGlyph?
+    var ink: RGBA
+    var fontSize: CGFloat
+    var weight: CGFloat
+    var box: CGFloat
+    var maxGlyphWidth: CGFloat?
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+  }
+  private static var cache: [DrawKey: Drawn] = [:]
+
   static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, loaded: NSImage?, color: NSColor?, fontSize: CGFloat,
                    weight: NSFont.Weight, box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance,
                    scale: CGFloat) -> Drawn? {
-    if let special { return still(special, color: color, side: fontSize * 4 / 3, box: box, appearance: appearance, scale: scale) }
+    if let special {
+      let key = DrawKey(glyphString: nil, special: special, ink: (color ?? .textPrimary).rgba(for: appearance),
+                        fontSize: fontSize, weight: weight.rawValue, box: box, maxGlyphWidth: maxGlyphWidth,
+                        appearance: appearance.name, scale: scale)
+      if let hit = cache[key] { return hit }
+      let drawn = still(special, color: color, side: fontSize * 4 / 3, box: box, appearance: appearance, scale: scale)
+      if let drawn {
+        if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = drawn
+      }
+      return drawn
+    }
+    let fallback: String
     switch icon {
     case .symbolOrEmoji(let s):
-      return glyph(s, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
-    case .image(_, let fallback), .favicon(_, let fallback):
+      fallback = s
+    case .image(_, let s), .favicon(_, let s):
       if let image = loaded {
         return render(CGSize(width: box, height: box), box: CGSize(width: box, height: box), appearance: appearance, scale: scale) { rect in
           NSBezierPath(roundedRect: rect, xRadius: imageCornerRadius ?? 0, yRadius: imageCornerRadius ?? 0).addClip()
@@ -122,8 +147,19 @@ enum WorkspaceIconImage {
           image.draw(in: CGRect(x: rect.midX - s.width * k / 2, y: rect.midY - s.height * k / 2, width: s.width * k, height: s.height * k))
         }
       }
-      return glyph(fallback, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
+      fallback = s
     }
+    let key = DrawKey(glyphString: fallback, special: nil, ink: (color ?? .textPrimary).rgba(for: appearance),
+                      fontSize: fontSize, weight: weight.rawValue, box: box, maxGlyphWidth: maxGlyphWidth,
+                      appearance: appearance.name, scale: scale)
+    if let hit = cache[key] { return hit }
+    let drawn = glyph(fallback, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth,
+                      appearance: appearance, scale: scale)
+    if let drawn {
+      if cache.count >= 128 { cache.removeAll(keepingCapacity: true) }
+      cache[key] = drawn
+    }
+    return drawn
   }
 
   /// The icon beside the workspace's name in the sidebar, in its box (`RowSize.workspaceTitleIcon`): what's seen of it is
