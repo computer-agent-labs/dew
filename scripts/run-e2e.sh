@@ -31,6 +31,9 @@
 #                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile)
 #                   webkit-cookie-relaunch = two launches on one profile: webkit-cookie-write (a WebKit page sets a
 #                   cookie), then webkit-cookie-read (no WebKit page yet: the store lists it and keeps an imported one)
+#                   sync-webkit-cookies-relaunch = two launches on one profile: sync-webkit-cookies-seed (a WebKit
+#                   page's cookie goes up, signed in with Cookies sync on), then sync-webkit-cookies-relaunched (no
+#                   WebKit page yet: cookie checks send nothing for the site; a Chromium sign-out opens WebKit's store)
 #                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
 #                   microphone Never kept in a separate-cookies workspace's profile only), then media-merge-verify
 #                   (that workspace's page shown: the Never is the site's row)
@@ -176,6 +179,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
       # the rules list's first and last items, which carry the quotes that keep its spaces in one argument)
       PHASES=("security-warning-lookalike-seed:1" "security-warning-lookalike-check:0")
       PHASE_EXTRA=(security-warning-lookalike-check "--host-resolver-rules='x,MAP google.com 127.0.0.1,MAP google.com.dew-warm-up.net 127.0.0.1,MAP google.com.dew-lookalike.net 127.0.0.1,MAP xn--ggle-0nda.com 127.0.0.1,MAP xn--dwtest-3of.com 127.0.0.1,y'") ;;
+    sync-webkit-cookies-relaunch) PHASES=("sync-webkit-cookies-seed:1" "sync-webkit-cookies-relaunched:0") ;;   # DewSyncSuites
     app-icon-relaunch) PHASES=("app-icon-pick:1" "app-icon-kept:0") ;;   # AppIconE2ESuites
     app-icon-relaunch-accounts)   # the same with account data, as for its users
       PHASES=("app-icon-pick:1" "app-icon-kept:0")

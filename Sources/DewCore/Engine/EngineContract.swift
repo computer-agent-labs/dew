@@ -1906,6 +1906,13 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
+  /// A page engine's own cookie store, for live sync, which reads and writes each engine's (`LiveCookies`): `.chromium`
+  /// is this engine's own (`allCookies`, `importCookies`, `flushCookies`); another page engine's is nil (nothing stored:
+  /// 0) where this engine has none. Only `RoutingEngine` has WebKit's. An expired cookie deletes the one with its name,
+  /// domain and path.
+  func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]?
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int
+  func flushCookies(profile: ProfileKind, in pageEngine: PageEngine) async
   /// Deletes cookies and site storage for the selected site keys in one profile.
   /// Engines without storage-aware filtering can report partial coverage.
   @discardableResult

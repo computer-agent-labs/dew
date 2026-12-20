@@ -1593,6 +1593,31 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(chromium.clearedProfiles.isEmpty && webKit.clearedProfiles.isEmpty, "cookie clearing doesn't request a full website-data clear")
   }
 
+  /// Live sync reads and writes each engine's own cookies (`LiveCookies`): WebKit's only once the engine is made in the
+  /// run, never made to be read (none where no WebKit store was ever made, not known in a later run before its first
+  /// page), and a write to one never reaches the other.
+  func testLiveSyncReadsAndWritesEachEnginesOwnCookies() async {
+    _ = await chromium.importCookies([cookie("a.example", "c")], profile: .shared)
+    let unused = await routing.allCookies(profile: .shared, in: .webkit)
+    XCTAssertEqual(unused, [], "no WebKit store ever: none")
+    XCTAssertEqual(webKitMade, 0)
+    let stored = await routing.importCookies([cookie("b.example", "w")], profile: .shared, in: .webkit)
+    XCTAssertEqual(stored, 1)
+    let webKitRead = await routing.allCookies(profile: .shared, in: .webkit)
+    let chromiumRead = await routing.allCookies(profile: .shared, in: .chromium)
+    XCTAssertEqual(webKitRead?.map(\.name), ["w"])
+    XCTAssertEqual(chromiumRead?.map(\.name), ["c"], "a WebKit write never reaches Chromium")
+
+    let later = RoutingEngine(primary: chromium, defaults: defaults) { [unowned self] in
+      self.webKitMade += 1
+      return MockBrowserEngine(loadDuration: .zero)
+    }
+    let made = webKitMade
+    let notOpen = await later.allCookies(profile: .shared, in: .webkit)
+    XCTAssertNil(notOpen, "a later run before its first WebKit page: not read")
+    XCTAssertEqual(webKitMade, made, "nothing is made to read it")
+  }
+
   func testDataClearingReachesBothEngines() async {
     let none = await routing.websiteDataInventory(profile: .shared)
     XCTAssertTrue(none.records.isEmpty)

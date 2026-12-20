@@ -79,6 +79,15 @@ public extension BrowserEngine {
     WebsiteDataInventory(records: WebsiteDataCatalog.records(from: await allCookies(profile: profile)))
   }
   func flushCookies(profile: ProfileKind) async {}
+  func allCookies(profile: ProfileKind, in pageEngine: PageEngine) async -> [CookieRecord]? {
+    pageEngine == .chromium ? await allCookies(profile: profile) : nil
+  }
+  func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int {
+    pageEngine == .chromium ? await importCookies(cookies, profile: profile) : 0
+  }
+  func flushCookies(profile: ProfileKind, in pageEngine: PageEngine) async {
+    if pageEngine == .chromium { await flushCookies(profile: profile) }
+  }
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   var supportsThirdPartyCookiesPerSite: Bool { false }

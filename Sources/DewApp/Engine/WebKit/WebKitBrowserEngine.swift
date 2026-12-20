@@ -579,8 +579,21 @@ final class WebKitBrowserEngine: BrowserEngine {
     return cookies.count
   }
 
+  /// An expired cookie deletes the store's cookie with its name, domain and path (`deleteCookie`: a write of an expired
+  /// cookie isn't one WebKit documents as a delete); the rest are written.
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
-    await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
+    let now = Date()
+    let gone = Set(cookies.filter { $0.isExpired(at: now) }.map(\.key))
+    var deleted = 0
+    if !gone.isEmpty, let dataStore = existingStore(for: profile) {
+      await readyCookies(of: dataStore, profile: profile)
+      let store = dataStore.httpCookieStore
+      for cookie in await store.allCookies() where gone.contains(CookieRecord(httpCookie: cookie).key) {
+        await store.deleteCookie(cookie)
+        deleted += 1
+      }
+    }
+    return await setCookies(cookies.filter { !$0.isExpired(at: now) }.compactMap(\.httpCookie), profile: profile) + deleted
   }
 
   func allCookies(profile: ProfileKind) async -> [CookieRecord] {

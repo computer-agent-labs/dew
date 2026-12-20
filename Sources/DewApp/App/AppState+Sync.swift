@@ -25,7 +25,16 @@ extension AppState {
                                   tips: tips)
     let live = LiveSyncService(backend: backend, sources: sources, session: session, history: history)
     live.sync = sync
-    live.cookies = LiveCookies(store: EngineCookieStore(engine: engine))
+    // Each page engine's cookies: WebKit pages' sync too, from WebKit's own store (`LiveCookies`).
+    var cookieStores: [PageEngine: any LiveCookieStore] = [.chromium: EngineCookieStore(engine: engine)]
+    if let routing = engine.routing {
+      cookieStores[.webkit] = EngineCookieStore(engine: engine, pageEngine: .webkit, routing: routing)
+    }
+    let cookies = LiveCookies(stores: cookieStores)
+    cookies.opensIn = { [weak self] profile, site in self?.runtime.webKitRouting.engine(forSite: site, profile: profile.engineProfile) ?? .chromium }
+    // Its marks of this Mac's two stores are the account's: kept while sync is off, and across a reset or a join.
+    cookies.marks = runtime.webKitRouting.syncMarks
+    live.cookies = cookies
     // End-to-end encrypted history: sealed by this Mac only with
     // `sync.encryptedHistory` on, off for everyone until another Mac can approve a new one.
     live.keyStore = keyStore

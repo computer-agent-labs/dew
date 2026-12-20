@@ -45,6 +45,8 @@ public final class WebKitRouting {
   private unowned let runtime: TabRuntime
   public let failures: WebKitPlaybackFailures
   private let defaults: UserDefaults
+  /// Live sync's marks of this Mac's two cookie stores (`LiveCookies.marks`), in the account's settings.
+  public private(set) lazy var syncMarks = AccountCookieMarks(defaults: defaults)
   private var pages: [UUID: Page] = [:]
   /// Pages another page opened (popups, `target=_blank`): they keep their opener's engine for their whole life. Gone
   /// with the page (`browserClosed`).
@@ -242,6 +244,13 @@ public final class WebKitRouting {
   func engine(forPageOpening url: URL, from source: BrowserTab) -> PageEngine {
     guard isOn else { return .chromium }
     return decision(url: url, request: nil, tab: source, current: .chromium, popup: false, lockHeld: EngineSwitchLock.isLockPage(url)).engine
+  }
+
+  /// The engine a new non-private page of `site` (a registrable domain) opens in, on this Mac: where live sync writes
+  /// another Mac's cookies of the site (`LiveCookies.opensIn`). WebKit when its address or its `www.` one would.
+  public func engine(forSite site: String, profile: ProfileKind) -> PageEngine {
+    let urls = ["https://\(site)/", "https://www.\(site)/"].compactMap(URL.init(string:))
+    return urls.contains { wouldRouteToWebKit(url: $0, profile: profile) } ? .webkit : .chromium
   }
 
   /// True when a new non-private page for `url` in `profile` would open in WebKit instead of Chromium (used to avoid

@@ -46,6 +46,21 @@ public struct CookieConversionReport: Sendable, Equatable, Codable {
   }
 }
 
+/// Rules for handing `CookieRecord`s to WebKit's store (`WKHTTPCookieStore`, model → WebKit): Chromium's
+/// (`ChromiumCookieRules`: the same validity, prefix and 400-day rules, partitioned cookies dropped), and a cookie with
+/// no SameSite goes as Lax: the store can't keep "unspecified" and would keep it as None, sent cross-site, which widens
+/// it. Lax is what Chromium does with an unspecified one.
+public enum WebKitCookieRules {
+  public static func prepare(_ cookies: [CookieRecord], now: Date = Date()) -> (cookies: [CookieRecord], report: CookieConversionReport) {
+    var (list, report) = ChromiumCookieRules.prepare(cookies, now: now)
+    for i in list.indices where list[i].sameSite == .unspecified {
+      list[i].sameSite = .lax
+      report.adjustedSameSite += 1
+    }
+    return (list, report)
+  }
+}
+
 /// Rules for handing `CookieRecord`s to Chromium (model → Chromium). Mirrors what `CanonicalCookie::CreateSanitizedCookie`
 /// and `CookieMonster::SetCanonicalCookie` would reject or change, so the report explains every cookie that doesn't
 /// arrive (docs/cookies.md "Mapping").
