@@ -15,7 +15,10 @@ import WebKit
 ///   delegate's `notificationPermissionsForWebsiteDataStore:`). A private context's pool gets no provider and no push:
 ///   it never says "granted". The shared service-worker manager is never pushed to: a worker's permission comes from its
 ///   store's seed or its calling page, never from that manager's map (measured on macOS 26.7).
-/// - Showing: the provider's `show` (a page's `new Notification`, a service worker's `showNotification`). Checked again
+/// - Showing: the provider's `show` (a page's `new Notification`, a service worker's `showNotification`), or for a store
+///   made from a folder (`WebKitFolderStores`, which has no identifier for WebKit to name the store by) its delegate's
+///   `websiteDataStore:showNotification:`, which WebKit calls instead of the provider: the store, so the profile, comes
+///   with it, and clicks and closes go back through the store. Checked again
 ///   for the page's profile and its mute (`WebNotificationMuting`): a page's own, and for a service worker's, every
 ///   open page of its site in that profile muted (Chromium's filter wraps `showNotification` in the calling page, which
 ///   WebKit doesn't name). Then posted; a click shows the page and fires its `onclick` (a service worker gets
@@ -79,7 +82,9 @@ final class WebKitNotifications: NSObject {
     // The store's private `_delegate` property (its setter is `set_delegate:`; there's no `_setDelegate:`).
     let setter = NSSelectorFromString("set_delegate:")
     if objc_getAssociatedObject(store, Self.delegateKey) == nil, store.responds(to: setter) {
-      let delegate = StoreDelegate(profile: profile, owner: self)
+      // A folder store's shows its workers' notifications itself (`FolderStoreDelegate`).
+      let delegate = store.isPersistent && store.identifier == nil && !profile.isIncognito
+        ? FolderStoreDelegate(profile: profile, owner: self) : StoreDelegate(profile: profile, owner: self)
       objc_setAssociatedObject(store, Self.delegateKey, delegate, .OBJC_ASSOCIATION_RETAIN)
       store.perform(setter, with: delegate)
     }
@@ -236,16 +241,88 @@ final class WebKitNotifications: NSObject {
     let icon = spi.string(spi.copyIconURL(notification)).flatMap { $0.isEmpty ? nil : URL(string: $0) }
     let silent = spi.getAlert.map { $0(notification) == 2 } ?? false
     let page = persistent ? nil : engine?.livePages.first { $0.pageRef == pageRef }
-    let profile: ProfileKind?
+    let fields = Fields(id: id, persistent: persistent, originKey: originKey, title: title, body: body, tag: tag, icon: icon, silent: silent)
     if let page {
-      profile = page.profile
+      deliver(fields, profile: page.profile, page: page, answer: .provider(manager))
     } else if persistent {
       let store = spi.copyDataStoreIdentifier.flatMap { spi.string($0(notification)) }.flatMap(UUID.init(uuidString:))
-      profile = store.flatMap { engine?.profile(forStoreIdentifier: $0) }
+      // A folder store's workers' come through its delegate instead (`FolderStoreDelegate`): none should name no store.
+      if store == nil { NSLog("Dew: WebKit notifications: a worker's notification named no store") }
+      deliver(fields, profile: store.flatMap { engine?.profile(forStoreIdentifier: $0) }, page: nil, answer: .provider(manager))
     } else {
-      profile = nil
+      deliver(fields, profile: nil, page: nil, answer: .provider(manager))
     }
-    let close = { spi.withArray([spi.uint64Create(id)]) { spi.didClose(manager, $0) } }
+  }
+
+  /// A folder store's worker's notification (`websiteDataStore:showNotification:`): its store's profile. WebKit's
+  /// `_WKNotificationData`, read through its `dictionaryRepresentation` (WebCore's keys), which also answers its click and
+  /// close.
+  fileprivate func show(_ notificationData: NSObject, store: WKWebsiteDataStore, profile: ProfileKind) {
+    let selector = NSSelectorFromString("dictionaryRepresentation")
+    guard notificationData.responds(to: selector), let data = notificationData.perform(selector)?.takeUnretainedValue() as? NSDictionary else {
+      NSLog("Dew: WebKit notifications: a worker's notification without its data")
+      return
+    }
+    e2eTrace?.append("shown: keys " + ((data.allKeys as? [String]) ?? []).sorted().joined(separator: ","))
+    func text(_ key: String) -> String { data["WebNotification\(key)Key"] as? String ?? "" }
+    let icon = text("IconURL")
+    let fields = Fields(id: 0, persistent: true, originKey: text("Origin"), title: text("Title"), body: text("Body"), tag: text("Tag"),
+                        icon: icon.isEmpty ? nil : URL(string: icon), silent: (data["WebNotificationSilentKey"] as? Bool) ?? false)
+    deliver(fields, profile: profile, page: nil, answer: .store(store, data))
+  }
+
+  /// What `show` read from a notification.
+  private struct Fields {
+    let id: UInt64, persistent: Bool, originKey: String, title: String, body: String, tag: String, icon: URL?, silent: Bool
+  }
+
+  /// How a notification is answered: through the manager that showed it (its id), or its store (its data).
+  private enum Answer {
+    case provider(UnsafeRawPointer)
+    case store(WKWebsiteDataStore, NSDictionary)
+  }
+
+  /// A store's notification event (`_processPersistentNotificationClick:` / `Close:`): its worker's `notificationclick`
+  /// or `notificationclose`.
+  private static func storeEvent(_ name: String, _ store: WKWebsiteDataStore?, _ data: NSDictionary?) {
+    let selector = NSSelectorFromString("_processPersistentNotification\(name):completionHandler:")
+    guard let store, let data, store.responds(to: selector), let imp = store.method(for: selector) else {
+      shared.e2eTrace?.append("\(name): not sent")
+      return
+    }
+    typealias Event = @convention(c) (AnyObject, Selector, NSDictionary, @escaping @convention(block) (Bool) -> Void) -> Void
+    unsafeBitCast(imp, to: Event.self)(store, selector, data) { handled in
+      MainActor.assumeIsolated { shared.e2eTrace?.append("\(name): handled \(handled)") }
+    }
+  }
+
+  /// Automation: what the folder-store path did (counts, booleans and key names only), when a test asks.
+  var e2eTrace: [String]? {
+    get { TestLaunch.isCompiled ? trace : nil }
+    set { if TestLaunch.isCompiled { trace = newValue } }
+  }
+  private var trace: [String]?
+
+  /// Tells WebKit a notification closed (its page's or worker's `close` event).
+  private func close(_ note: WebKitSiteNotification) {
+    if let manager = note.manager {
+      guard let spi else { return }
+      spi.withArray([spi.uint64Create(note.id)]) { spi.didClose(manager, $0) }
+    } else {
+      Self.storeEvent("Close", note.store, note.data)
+    }
+  }
+
+  private func deliver(_ fields: Fields, profile: ProfileKind?, page: WebKitBrowserHandle?, answer: Answer) {
+    guard let spi else { return }
+    let (id, persistent, originKey, title, body, tag, icon, silent) =
+      (fields.id, fields.persistent, fields.originKey, fields.title, fields.body, fields.tag, fields.icon, fields.silent)
+    let note: WebKitSiteNotification
+    switch answer {
+    case .provider(let manager): note = WebKitSiteNotification(manager: manager, id: id, persistent: persistent, page: page)
+    case .store(let store, let data): note = WebKitSiteNotification(store: store, data: data)
+    }
+    let close = { [weak self] in self?.close(note) }
     guard let profile, let origin = URL(string: originKey) else { close(); return }
     // Muted: the page's own; a service worker's when every open page of its site in the profile is (none open: shown,
     // as on Chromium, whose filter sees only a page's calls).
@@ -262,10 +339,9 @@ final class WebKitNotifications: NSObject {
       return
     }
     guard SiteNotificationPolicy.mayShow(setting: setting(origin, profile), isPrivate: profile.isIncognito) else { close(); return }
-    let note = WebKitSiteNotification(manager: manager, id: id, persistent: persistent, page: page)
     let key = tag.isEmpty ? nil : SiteNotificationRegistry<WebKitSiteNotification>.Key(profile: Self.profileKey(profile), origin: originKey, tag: tag)
     let (identifier, replaced) = registry.add(note, key: key)
-    if let replaced { spi.withArray([spi.uint64Create(replaced.id)]) { spi.didClose(replaced.manager, $0) } }
+    if let replaced { self.close(replaced) }
     let content = SiteNotificationPoster.Content(identifier: identifier, title: title, site: origin.host ?? originKey, body: body,
                                                   icon: icon, silent: silent)
     poster.post(content, isCurrent: { [weak self] in self?.registry.payload(for: identifier) === note }) { [weak self] shown in
@@ -274,7 +350,8 @@ final class WebKitNotifications: NSObject {
         // Closed (or replaced) while macOS was being asked: it doesn't stay up.
         if self.registry.payload(for: identifier) == nil { self.poster.remove([identifier]) }
       } else if shown {
-        spi.didShow(manager, id)
+        // A store's (no manager): WebKit took it as shown when it handed it over.
+        if let manager = note.manager { spi.didShow(manager, id) }
       } else if self.registry.payload(for: identifier) === note {
         self.registry.remove(identifier)
         close()
@@ -310,7 +387,18 @@ final class WebKitNotifications: NSObject {
     AppActivation.activate()
     guard let spi, let note = registry.remove(identifier) else { return }
     if let page = note.page { page.notificationClicked() }
-    spi.didClick(note.manager, note.id)
+    if let manager = note.manager { spi.didClick(manager, note.id) } else { Self.storeEvent("Click", note.store, note.data) }
+  }
+
+  /// A folder store's worker's `registration.getNotifications()`: what it has on screen (WebKit asks the delegate only).
+  fileprivate func displayed(in store: WKWebsiteDataStore, origin: WKSecurityOrigin) -> [NSDictionary] {
+    let port = origin.port == 0 ? "" : ":\(origin.port)"
+    let key = URL(string: "\(origin.protocol)://\(origin.host)\(port)").flatMap(Self.originString)
+    let held = registry.payloads.filter { $0.data != nil }
+    let listed = held.filter { $0.store === store && ($0.data?["WebNotificationOriginKey"] as? String) == key }
+    e2eTrace?.append("displayed: \(held.count) held, \(held.filter { $0.store === store }.count) of this store, "
+                     + "\(held.filter { ($0.data?["WebNotificationOriginKey"] as? String) == key }.count) of the origin, \(listed.count) listed")
+    return listed.compactMap(\.data)
   }
 
   // MARK: Service workers
@@ -324,7 +412,7 @@ final class WebKitNotifications: NSObject {
 
   /// The data store's private delegate (one per store): its profile's permission seed and `openWindow`.
   @MainActor
-  final class StoreDelegate: NSObject {
+  class StoreDelegate: NSObject {
     let profile: ProfileKind
     weak var owner: WebKitNotifications?
     init(profile: ProfileKind, owner: WebKitNotifications) { self.profile = profile; self.owner = owner }
@@ -338,17 +426,37 @@ final class WebKitNotifications: NSObject {
       completionHandler(owner?.openWindow(url, profile: profile))
     }
   }
+
+  /// A folder store's delegate: also shows its workers' notifications, which WebKit then sends here and not to the
+  /// provider, and lists them for `getNotifications()`.
+  @MainActor
+  final class FolderStoreDelegate: StoreDelegate {
+    @objc func websiteDataStore(_ store: WKWebsiteDataStore, showNotification notificationData: NSObject) {
+      owner?.show(notificationData, store: store, profile: profile)
+    }
+
+    @objc func websiteDataStore(_ store: WKWebsiteDataStore, getDisplayedNotificationsForWorkerOrigin origin: WKSecurityOrigin,
+                                completionHandler: @escaping ([NSDictionary]) -> Void) {
+      completionHandler(owner?.displayed(in: store, origin: origin) ?? [])
+    }
+  }
 }
 
-/// A notification on screen: enough to answer its page (or worker) through WebKit.
+/// A notification on screen: enough to answer its page (or worker) through WebKit: the manager that showed it and its
+/// id, or for a folder store's worker's, its store and data.
 @MainActor
 final class WebKitSiteNotification {
-  let manager: UnsafeRawPointer
+  let manager: UnsafeRawPointer?
   let id: UInt64
   let persistent: Bool
   weak var page: WebKitBrowserHandle?
+  weak var store: WKWebsiteDataStore?
+  let data: NSDictionary?
   init(manager: UnsafeRawPointer, id: UInt64, persistent: Bool, page: WebKitBrowserHandle?) {
-    self.manager = manager; self.id = id; self.persistent = persistent; self.page = page
+    self.manager = manager; self.id = id; self.persistent = persistent; self.page = page; self.data = nil
+  }
+  init(store: WKWebsiteDataStore, data: NSDictionary) {
+    self.manager = nil; self.id = 0; self.persistent = true; self.page = nil; self.store = store; self.data = data
   }
 }
 

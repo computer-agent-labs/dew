@@ -245,3 +245,10 @@ if [[ -f "$APP/Contents/MacOS/Dew.debug.dylib" ]]; then
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/Dew.debug.dylib" >/dev/null
 fi
 codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" "$APP" >/dev/null
+# A team's identity also claims the app group its WebKit stores go in (scripts/app-group-entitlements.sh).
+source "$ROOT/scripts/app-group-entitlements.sh"
+GROUP_ENT="$(mktemp -t dew-entitlements)"
+if dew_group_entitlements "$APP" "$GROUP_ENT"; then
+  codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$GROUP_ENT" "$APP" >/dev/null
+fi
+rm -f "$GROUP_ENT"

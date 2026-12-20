@@ -88,6 +88,9 @@ public final class SiteNotificationRegistry<Payload: AnyObject> {
 
   public func payload(for identifier: String) -> Payload? { entries[identifier]?.payload }
 
+  /// Every notification held now.
+  public var payloads: [Payload] { entries.keys.sorted().compactMap { entries[$0]?.payload } }
+
   /// Forgets a notification (clicked, closed by the page, its page gone). Returns what it held.
   @discardableResult public func remove(_ identifier: String) -> Payload? {
     guard let entry = entries.removeValue(forKey: identifier) else { return nil }

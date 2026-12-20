@@ -33,9 +33,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       s.tearDown = { _ in
         guard let app = (NSApp.delegate as? AppDelegate)?.appState,
               let engine = app.runtime.engine.routing?.webKit as? WebKitBrowserEngine,
-              let id = engine.storeIdentifier(for: .shared) else { return }
+              engine.storeIdentifier(for: .shared) != nil else { return }
         await engine.closeAccountProfiles()
-        try? await WKWebsiteDataStore.remove(forIdentifier: id)
+        await engine.deleteProfileData(.shared)
       }
 
       // First: "on before the first WebKit page" is before any of the suite's WebKit pages.
@@ -1237,7 +1237,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let sharedStore = try ctx.unwrap((shared as? WebKitBrowserHandle)?.webView.configuration.websiteDataStore, "shared store")
         ctx.expect(sharedStore.isPersistent, "persistent")
         let webKitEngine = try ctx.unwrap(app.runtime.engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
-        ctx.expectEqual(sharedStore.identifier, webKitEngine.storeIdentifier(for: .shared), "the shared profile's fixed id (this data folder's)")
+        switch webKitEngine.storePlace(for: .shared) {
+        case .identifier(let id): ctx.expectEqual(sharedStore.identifier, id, "the shared profile's fixed id (this data folder's)")
+        case .folder: ctx.expectEqual(sharedStore.identifier, nil, "a store made from the app group's folder has no identifier")
+        case nil: ctx.expect(false, "the shared profile has a store")
+        }
         let ws = app.actions.createWorkspace(title: "E2E private WebKit", icon: Workspace.incognitoIcon, isPrivate: true, closesWhenEmpty: false, goTo: false)
         ctx.onLateCleanup { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         let url = try ctx.fixture("/drm/plain.html", ["n": "private"])
@@ -2554,6 +2558,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let third = try ctx.unwrap(posted.last, "the third")
         try await ctx.waitUntil("close() takes the banner off", timeout: 3) { removed.contains(third.identifier) }
 
+        WebKitNotifications.shared.e2eTrace = []
+        ctx.onCleanup {
+          ctx.log("folder-store path: " + (WebKitNotifications.shared.e2eTrace ?? []).joined(separator: "; "))
+          WebKitNotifications.shared.e2eTrace = nil
+        }
         // A service worker's notification (`registration.showNotification`): posted for the site's profile; a click runs
         // the worker's notificationclick.
         _ = try await ctx.js(b, """
@@ -2563,14 +2572,25 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
             .then(() => __sw.push('shown'), e => __sw.push('error ' + e)); return 1 })()
           """)
         try await ctx.waitForJS(b, "__sw.includes('shown')", timeout: 10)
+        try await ctx.waitUntil("the worker's notification is posted", timeout: 5) { posted.last?.title == "Dew E2E worker" }
         let worker = try ctx.unwrap(posted.last, "the worker's")
-        ctx.expectEqual(worker.title, "Dew E2E worker", "the worker's notification is posted")
+        // `registration.getNotifications()`: a store made from the app group's folder shows its workers' notifications
+        // through its delegate, which lists them (`FolderStoreDelegate`).
+        _ = try await ctx.js(b, "(navigator.serviceWorker.ready.then(r => r.getNotifications()).then(n => __sw.push('listed ' + n.length)), 1)")
+        let listed = try await ctx.waitForJS(b, "__sw.find(m => String(m).startsWith('listed'))", timeout: 5).string ?? ""
+        let webKitEngine = try ctx.unwrap(engine.routing?.webKit as? WebKitBrowserEngine, "the WebKit engine")
+        if case .folder = webKitEngine.storePlace(for: .shared) {
+          ctx.expectEqual(listed, "listed 1", "the worker lists its notification")
+        } else {
+          ctx.log("identifier store: the worker's getNotifications() \(listed)")
+        }
         poster.clicked(worker.identifier)
         try await ctx.waitForJS(b, "__sw.includes('swclick')", timeout: 5)
         // Its click opening a window (`clients.openWindow`, the data store's delegate): a new page in the profile.
         let openPath = "/nav/a.html"
         _ = try await ctx.js(b, "(navigator.serviceWorker.ready.then(r => r.showNotification('Dew E2E opens', { data: { open: '\(openPath)?sw=1' } })).then(() => __sw.push('shown2')), 1)")
         try await ctx.waitForJS(b, "__sw.includes('shown2')", timeout: 10)
+        try await ctx.waitUntil("the opening one is posted", timeout: 5) { posted.last?.title == "Dew E2E opens" }
         poster.clicked(try ctx.unwrap(posted.last, "the opening one").identifier)
         try await ctx.waitUntil("the worker's openWindow opens a page", timeout: 10) {
           app.library.allTabs.contains { $0.url?.path == openPath && $0.url?.query == "sw=1" }

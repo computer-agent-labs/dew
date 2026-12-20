@@ -27,8 +27,15 @@
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
-#                   webkit-store-relaunch = two launches on one profile: webkit-store-write (a protected-video page
-#                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile)
+#                   webkit-store-relaunch = three launches on one profile: webkit-store-write (a protected-video page
+#                   makes a profile's WebKit store), then webkit-store-delete (no WebKit page yet, Delete Profile),
+#                   then webkit-store-deleted (relaunched: the store's folder hasn't come back); pass
+#                   --extra "--webkit-store-team=E2ETEST" for the app group's folder
+#                   webkit-store-group = four launches on one profile: webkit-store-group-old (no app group: a
+#                   page's HttpOnly cookie in WebKit's own place), webkit-store-group-move (an app group claimed,
+#                   --webkit-store-team: the store moves into the group's folder, the cookie comes along),
+#                   webkit-store-group-kept (relaunched: both cookies and local storage kept; Delete Profile clears
+#                   the store), webkit-store-group-gone (relaunched: the deleted store's folder is removed)
 #                   webkit-cookie-relaunch = two launches on one profile: webkit-cookie-write (a WebKit page sets a
 #                   cookie), then webkit-cookie-read (no WebKit page yet: the store lists it and keeps an imported one)
 #                   media-merge-relaunch = two launches on one profile with account data: media-merge-seed (a
@@ -178,8 +185,12 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
                    sidebar-relaunch-reopen "--account-data") ;;
     sidebar-stuck-relaunch)
       PHASES=("sidebar-stuck-relaunch-seed:1" "sidebar-stuck-relaunch-1:0" "sidebar-stuck-relaunch-2:0" "sidebar-stuck-relaunch-3:0") ;;
-    webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0") ;;   # WebKitStoreRelaunchE2ESuites
+    webkit-store-relaunch) PHASES=("webkit-store-write:1" "webkit-store-delete:0" "webkit-store-deleted:0") ;;   # WebKitStoreRelaunchE2ESuites
     webkit-cookie-relaunch) PHASES=("webkit-cookie-write:1" "webkit-cookie-read:0") ;;   # WebKitStoreRelaunchE2ESuites
+    webkit-store-group)   # WebKitStoreRelaunchE2ESuites: WebKit's place with no group, then the app group's folder
+      PHASES=("webkit-store-group-old:1" "webkit-store-group-move:0" "webkit-store-group-kept:0" "webkit-store-group-gone:0")
+      PHASE_EXTRA=(webkit-store-group-old "--webkit-store-team=none" webkit-store-group-move "--webkit-store-team=E2ETEST"
+                   webkit-store-group-kept "--webkit-store-team=E2ETEST" webkit-store-group-gone "--webkit-store-team=E2ETEST") ;;
     security-warnings-lookalike)   # SecurityWarningE2ESuites: the lookalike names to the fixture server (Chromium skips
       # the rules list's first and last items, which carry the quotes that keep its spaces in one argument)
       PHASES=("security-warning-lookalike-seed:1" "security-warning-lookalike-check:0")

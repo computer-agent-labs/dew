@@ -57,7 +57,8 @@
 //   /ua-hints/workers?as=X       the same reads in a service worker (/ua-hints/sw.js?as=X, scope /ua-hints/as-X/, its
 //                                script's own request headers included) and a shared worker (/ua-hints/shared.js?as=X):
 //                                window.__ua is {service, shared}; the page unregisters its service worker after
-//   /cookie/set?name=n&value=v&maxAge=s   sets a persistent cookie; /cookie/get → JSON of cookies
+//   /cookie/set?name=n&value=v&maxAge=s[&httpOnly=1]   sets a persistent cookie (HttpOnly, as a sign-in's: pages can't
+//                                read it); /cookie/get → JSON of the cookies its request carried
 //   /theme?meta=RRGGBB&top=RRGGBB&bg=RRGGBB&title=t  page with theme-color meta and colored top band
 //   /favicon.svg?shape=comment   the Discussion fixture's speech bubble (dewAgent/agent-comment-icon.svg)
 //   /favicon.svg?color=RRGGBB    SVG favicon;  /favicon.png?color=RRGGBB  16x16 PNG favicon
@@ -691,7 +692,7 @@ async function route(req, res, url, isAlt) {
     const name = (q.get('name') || 'e2e').replace(/[^A-Za-z0-9_-]/g, '');
     const value = (q.get('value') || '1').replace(/[^A-Za-z0-9_.-]/g, '');
     const maxAge = clampInt(q.get('maxAge'), 86400 * 30, 0, 86400 * 400);
-    return sendHTML(res, 200, page('Cookie set', `<p>Set ${esc(name)}=${esc(value)}</p><script>F.report('set', ${JSON.stringify({name, value})}); F.ready();</script>`), {'Set-Cookie': `${name}=${value}; Max-Age=${maxAge}; Path=/; SameSite=Lax`});
+    return sendHTML(res, 200, page('Cookie set', `<p>Set ${esc(name)}=${esc(value)}</p><script>F.report('set', ${JSON.stringify({name, value})}); F.ready();</script>`), {'Set-Cookie': `${name}=${value}; Max-Age=${maxAge}; Path=/; SameSite=Lax${q.get('httpOnly') === '1' ? '; HttpOnly' : ''}`});
   }
   if (p === '/cookie/get') {
     const cookies = Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => { const i = c.indexOf('='); return [c.slice(0, i), c.slice(i + 1)]; }));

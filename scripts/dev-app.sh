@@ -431,6 +431,7 @@ if (( real )); then
   # signatures), with a designated requirement on its identifier, so a permission granted to one copy holds for the
   # next. The name is scripts/dev-name.sh's, letters and digits only.
   source "$ROOT/scripts/dev-name.sh"
+  source "$ROOT/scripts/app-group-entitlements.sh"
   named="$INSTANCE/$(dew_dev_name "$title").app"
   rm -rf "$INSTANCE"/*.app(N)
   identity="${DEW_SIGN_IDENTITY:-}"
@@ -448,7 +449,16 @@ if (( real )); then
     /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$plist" 2>/dev/null || true
     codesign --force --sign "${identity:--}" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" \
       -r="designated => identifier \"$bundle_id\"" "$named" 2>&1 | grep -v ': replacing existing signature$' >&2
-    return ${pipestatus[1]}
+    (( ${pipestatus[1]} == 0 )) || return 1
+    # The build's app group claim, which its WebKit stores are in (scripts/app-group-entitlements.sh).
+    local entitlements="$(mktemp -t dew-entitlements)" signed=0
+    if dew_group_entitlements "$named" "$entitlements"; then
+      codesign --force --sign "$identity" --timestamp=none --entitlements "$entitlements" \
+        -r="designated => identifier \"$bundle_id\"" "$named" 2>&1 | grep -v ': replacing existing signature$' >&2
+      signed=${pipestatus[1]}
+    fi
+    rm -f "$entitlements"
+    return $signed
   }
   name_copy || { print -u2 "could not make the named copy $named"; stop_instance "$INSTANCE"; exit 1 }
   APP="$named"

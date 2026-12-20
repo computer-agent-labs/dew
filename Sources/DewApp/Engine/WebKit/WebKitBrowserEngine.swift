@@ -5,8 +5,10 @@ import WebKit
 
 /// Dew's WebKit engine: system `WKWebView` pages for WebKit routing
 /// (FairPlay). Made by `RoutingEngine` on the first WebKit page, never at launch. Each profile has its own store:
-/// `WKWebsiteDataStore(forIdentifier:)` with an id fixed per account and profile (shared, a workspace's isolated one),
-/// a private page's context `.nonPersistent()`, shared with the pages it opens and emptied when its last page closes.
+/// an id fixed per account and profile (shared, a workspace's isolated one): made from a folder in the app group's
+/// container, which macOS keeps other apps out of, when the app claims one (`WebKitStoreLocation`, `WebKitFolderStores`),
+/// else `WKWebsiteDataStore(forIdentifier:)` where WebKit keeps it. A private page's context is `.nonPersistent()`,
+/// shared with the pages it opens and emptied when its last page closes.
 /// Extensions and DevTools are Chromium's only: a WebKit page has none (`PageCapabilities.none`). Its site prompts
 /// (location, camera, microphone, screen sharing) answer from Chromium's site settings and keep their answers there
 /// (`siteDecisions`), so both engines' pages share them; a private page's are kept here.
@@ -21,7 +23,7 @@ final class WebKitBrowserEngine: BrowserEngine {
   var versionDescription: String { "WebKit (system, Safari \(SafariShapedUserAgent.installedSafariVersion() ?? "?"))" }
 
   /// The open account's folder name: its stores are its own (`openProfiles(ofAccount:)`).
-  private var account: String?
+  private(set) var account: String?
   /// Dew's website data folder: WebKit keeps its stores in the app's own library, so a test run's or a dev copy's data
   /// folder keys its stores apart from the person's.
   private let dataRoot: String
@@ -181,12 +183,86 @@ final class WebKitBrowserEngine: BrowserEngine {
     }
     let id = storeIdentifier(for: profile)!
     if let store = stores[id] { return store }
-    let store = WKWebsiteDataStore(forIdentifier: id)
+    let store: WKWebsiteDataStore
+    let place: WebKitStoreLocation.Place
+    if let kept = folderStores[id] {
+      // Used again this run (after an account switch, or deleted and used again): the same store, as
+      // `forIdentifier:` gives back an identifier store's, so WebKit never has two sessions on one folder.
+      (store, place) = (kept.store, .folder(kept.folder))
+      WebKitStoreLocation.unmarkDeleted(kept.folder)
+    } else if case .identifier(let earlier)? = storePlaces[id] {
+      // An identifier store this run used (one whose move failed isn't moved while WebKit may have it open).
+      (store, place) = (WKWebsiteDataStore(forIdentifier: earlier), .identifier(earlier))
+    } else {
+      (store, place) = Self.makeStore(id, location: storeLocation)
+    }
+    if case .folder(let folder) = place { folderStores[id] = (store, folder) }
     stores[id] = store
+    storePlaces[id] = place
     storeProfiles[id] = profile
     applyThirdPartyCookies(to: store)
     storageAccess.sweep()  // grants that ran out while no store was open: WebKit's yeses go (`forgetWebKitGrants`)
     return store
+  }
+
+  /// Where each persistent store made this run is (kept through account switches).
+  private var storePlaces: [UUID: WebKitStoreLocation.Place] = [:]
+  /// The folder stores made this run, for the rest of it: WebKit gives no way back to a live one.
+  private var folderStores: [UUID: (store: WKWebsiteDataStore, folder: URL)] = [:]
+
+  /// Where this run's persistent stores are (`WebKitStoreLocation`): the app group's container when the app claims
+  /// one, else WebKit's own place. Worked out at the first persistent store, so a run with no WebKit page never asks.
+  private(set) lazy var storeLocation: WebKitStoreLocation = {
+    let location = Self.makeStoreLocation()
+    let swept = location.sweepDeleted()
+    if swept > 0 { NSLog("Dew: WebKit stores: %d deleted folders removed", swept) }
+    return location
+  }()
+
+  /// Automation: the groups the app's signature is taken to claim, in place of its own (`--webkit-store-team`). The Mac
+  /// hosts' builds are ad hoc and claim none; everything after the claim (macOS's folder for the group, the write test,
+  /// the move) is the shipping path.
+  static var e2eClaimedGroups: [String]?
+
+  static func makeStoreLocation() -> WebKitStoreLocation {
+    let bundleID = Bundle.main.bundleIdentifier ?? ""
+    let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+    let claimed = e2eClaimedGroups ?? claimedAppGroups()
+    let (root, choice) = WebKitStoreLocation.chooseRoot(
+      folderStores: WebKitFolderStores.available,
+      group: WebKitStoreLocation.group(claimedGroups: claimed, bundleID: bundleID),
+      container: { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) },
+      canWrite: { WebKitStoreLocation.canWrite($0) })
+    NSLog("Dew: WebKit stores: %@", String(describing: choice))
+    return WebKitStoreLocation(root: root, identifierRoot: WebKitStoreLocation.identifierRoot(library: library, bundleID: bundleID))
+  }
+
+  /// The app groups this app's signature claims.
+  static func claimedAppGroups() -> [String] {
+    guard let task = SecTaskCreateFromSelf(nil),
+          let value = SecTaskCopyValueForEntitlement(task, "com.apple.security.application-groups" as CFString, nil) else { return [] }
+    return value as? [String] ?? []
+  }
+
+  /// A persistent store: made from its folder in the group's container (its old folder moved there first), else an
+  /// identifier store where WebKit keeps it.
+  static func makeStore(_ id: UUID, location: WebKitStoreLocation) -> (WKWebsiteDataStore, WebKitStoreLocation.Place) {
+    let (place, move) = location.place(for: id)
+    if move != .none { NSLog("Dew: WebKit store %@: %@", id.uuidString, String(describing: move)) }
+    if case .folder(let folder) = place {
+      if let store = WebKitFolderStores.store(at: folder) { return (store, place) }
+      // Can't happen once `available` said yes; a moved folder goes back so the identifier store finds its data.
+      NSLog("Dew: WebKit store %@: no folder store, using WebKit's place", id.uuidString)
+      if move == .moved { try? FileManager.default.moveItem(at: folder, to: location.identifierFolder(for: id)) }
+    }
+    return (WKWebsiteDataStore(forIdentifier: id), .identifier(id))
+  }
+
+  /// Where a persistent profile's store is this run (or will be, before it's made).
+  func storePlace(for profile: ProfileKind) -> WebKitStoreLocation.Place? {
+    guard let id = storeIdentifier(for: profile) else { return nil }
+    if let place = storePlaces[id] { return place }
+    return storeLocation.folder(for: id).map { .folder($0) } ?? .identifier(id)
   }
 
   /// A store that exists now, never one made for asking: an incognito context without pages has none.
@@ -709,13 +785,29 @@ final class WebKitBrowserEngine: BrowserEngine {
     }
     guard let id = storeIdentifier(for: profile) else { return }
     stores[id] = nil
+    let open = folderStores[id]
+    let deletion = storeLocation.deletion(for: id, made: storePlaces.removeValue(forKey: id))
     // WebKit's class-level store calls crash (in the completion's hop back to the main run loop) when they are the
     // process's first WebKit call: a relaunch with no WebKit page yet that deletes a profile. An API object first sets
     // WebKit up; an in-memory store writes nothing.
     _ = WKWebsiteDataStore.nonPersistent()
+    let all = WKWebsiteDataStore.allWebsiteDataTypes()
+    if let folder = deletion.folder {
+      if let open, open.folder == folder {
+        // Open this run: WebKit clears it (its session forgets it too) and may still write there, so the folder goes at
+        // the next launch, before any store opens, unless the profile is used again first (it keeps this store). Marked
+        // first, so a quit during the clear still has it removed.
+        WebKitStoreLocation.markDeleted(folder)
+        await open.store.removeData(ofTypes: all, modifiedSince: .distantPast)
+      } else {
+        // Not opened this run (the profile lock keeps other copies of the app out): nothing has it open.
+        do { try FileManager.default.removeItem(at: folder) } catch { NSLog("Dew: WebKit store %@: folder not removed", id.uuidString) }
+      }
+    }
+    guard deletion.identifierStore else { return }
     do { try await WKWebsiteDataStore.remove(forIdentifier: id) } catch {
       // Still in use (a page closing): its data goes at least.
-      await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+      await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: all, modifiedSince: .distantPast)
     }
   }
 
