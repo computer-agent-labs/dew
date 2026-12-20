@@ -643,7 +643,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       <label>Confirm password <input id="c" type="password" name="password2" \(Self.field)></label><button>Create account</button></form>
       """)
     for id in ["n", "e", "p", "c"] { try await js("document.getElementById('\(id)').focus(); 0") }
-    try await Task.sleep(for: .milliseconds(150))
+    try await PageScriptInjection.drainPage(webView, ms: 150)
     XCTAssertNil(recorder.last("focus"), "no suggestions on a sign-up form")
     try await js("""
       document.getElementById('n').value = 'Ada Lovelace'; document.getElementById('e').value = 'ada@example.com';

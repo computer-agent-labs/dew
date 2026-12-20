@@ -291,7 +291,7 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     }
     XCTAssertTrue(decoded.isPostalAddress)
     try await js("document.getElementById('go').click(); 0")
-    try await Task.sleep(for: .milliseconds(100))
+    try await PageScriptInjection.drainPage(webView, ms: 100)
     XCTAssertEqual(recorder.all("submit").count, 1, "the same address is reported once")
   }
 
