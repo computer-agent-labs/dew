@@ -3014,6 +3014,27 @@ extension E2EContext {
     return try unwrap(tile, "workspace tile in the column's visible part")
   }
 
+  /// A workspace's tile in the default sidebar's workspace row (window coordinates): the row opened first, as a person
+  /// opens it, with a click on the workspace title's button, then scrolled with the wheel to the tile (the list shows six
+  /// workspaces, and opens scrolled to the current one).
+  func workspaceRowTile(_ d: any E2EShellDriving, _ w: NSWindow, _ workspaceID: String, app: AppState? = nil) async throws -> NSRect {
+    let app = try unwrap(app ?? (d as? E2EShellAdapter)?.app, "app state")
+    let row = try unwrap(app.workspaceRow, "the workspace row")
+    if !row.isInteractive {
+      let toggle = try await visibleControl("workspaceRow.toggle", in: w, "the workspace title's button")
+      await E2EInput.hover(to: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+      await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+      try await waitUntil("the workspace row opens", timeout: 3) { row.isInteractive }
+    }
+    await revealInWorkspaceColumn(d, w) { d.e2eWorkspaceTileFrame(workspaceID: workspaceID) }
+    var tile: NSRect?
+    _ = await poll(timeout: 2) {
+      tile = (d as? E2EShellAdapter)?.e2eVisibleWorkspaceTileFrame(workspaceID: workspaceID)
+      return tile != nil
+    }
+    return try unwrap(tile, "the workspace's tile in the open row")
+  }
+
   func clickRow(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) async throws {
     try await env.ensureForeground(w)
     let f = try unwrap(await rowFrame(d, id), "row frame for \(name(d, id))")

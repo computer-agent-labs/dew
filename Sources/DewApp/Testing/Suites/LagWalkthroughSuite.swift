@@ -85,14 +85,15 @@ final class LagWalkthroughSuites: E2ESuiteProvider {
             await ctx.sleep(0.2)
             await filmed("\(tag)-page-key-previous") { await LagInput.press(next, in: w) }
           }
-          // Workspace tiles: away to another workspace (not filmed: its pages are the profile's), back by its tile.
+          // Workspace tiles, in the workspace row the title opens: away to another workspace (not filmed: its pages are the
+          // profile's), back by its tile.
           if let other = app.library.regularVisibleWorkspaces.first(where: { $0.id.uuidString != t.ws && !app.library.isShownInOtherWindow($0) }),
-             let away = try? await ctx.visibleWorkspaceTile(d, w, other.id.uuidString) {
+             let away = try? await ctx.workspaceRowTile(d, w, other.id.uuidString, app: app) {
             await E2EInput.hover(to: NSPoint(x: away.midX, y: away.midY), in: w)
             await E2EInput.click(at: NSPoint(x: away.midX, y: away.midY), in: w)
             _ = await ctx.poll(timeout: 3) { app.currentWorkspace === other }
             await ctx.sleep(0.5)
-            if let back = try? await ctx.visibleWorkspaceTile(d, w, t.ws) {
+            if let back = try? await ctx.workspaceRowTile(d, w, t.ws, app: app) {
               await E2EInput.hover(to: NSPoint(x: back.midX, y: back.midY), in: w)
               await ctx.sleep(0.15)
               await filmed("\(tag)-tile-click-back") { await E2EInput.click(at: NSPoint(x: back.midX, y: back.midY), in: w) }
