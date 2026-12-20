@@ -362,7 +362,10 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(sent["expMonth"] as? Int, 4)
     XCTAssertEqual(sent["expYear"] as? Int, 2028)
     XCTAssertNil(sent["csc"])
-    XCTAssertFalse(String(describing: submit).contains("123"), "the security code is never read")
+    // The frame's token is random hex, which can hold "123" too: it's left out of the search.
+    var read = submit
+    read["token"] = nil
+    XCTAssertFalse(String(describing: read).contains("123"), "the security code is never read")
   }
 
   func testCardExpiryInOneLongField() async throws {
