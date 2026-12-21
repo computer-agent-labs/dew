@@ -1057,6 +1057,7 @@ extension UISuites {
         // The left side's hover and drags, filmed (the window stream, as the docking test's) for a look: its frames go in
         // the artifacts, the sidebar's side of the window, with their times.
         let stream = onRight ? nil : try? await E2EWindowStream.start(w, maxFrames: 400, within: 3)
+        if let stream { ctx.onCleanup { _ = await stream.stop() } }
         let filmStart = ProcessInfo.processInfo.systemUptime
         // Hovered: the pill, inside the panel against its edge, under the pointer. On the edge's outer half (on the
         // page), past the hover's 100 ms, the panel is still out.

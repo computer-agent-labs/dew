@@ -741,7 +741,9 @@ extension UISuites {
     try await act()
     try await ctx.waitUntil("\(name): the switch landed", timeout: 5) { app.currentWorkspace === target }
     await ctx.sleep(0.9)
-    let frames = await stream.stop().filter { $0.contentScale == 1 }
+    let rawFrames = await stream.stop()
+    let stats = stream.stats
+    let frames = rawFrames.filter { $0.contentScale == 1 }
     // The sidebar down to its bottom bar: a button pressed there (the recent workspace's) eases its own look.
     let column = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
     let barTop = ["sidebar.bottomWorkspace.recent", "sidebar.allWorkspaces", "sidebar.create"]
@@ -753,7 +755,13 @@ extension UISuites {
       guard let image = E2EScreenSampler.crop(f.image, part: sidebar, of: shot) else { return nil }
       return (f.time, image, Self.pixels(image, pw, ph))
     }
-    ctx.expect(crops.count >= 20, "\(name): the sidebar was recorded through the switch", "\(crops.count) frames")
+    let spanMs: String = if let first = crops.first, let last = crops.last {
+      String(format: "%.0f..%.0fms", (first.time - t0) * 1000, (last.time - t0) * 1000)
+    } else { "none" }
+    let detail = "raw=\(rawFrames.count) scale1=\(frames.count) \(stats.summary)"
+    ctx.log("\(name) stream: crops=\(crops.count) span=\(spanMs) \(detail)")
+    ctx.expect(crops.count >= 20, "\(name): the sidebar was recorded through the switch",
+               "\(crops.count) frames (\(detail))")
     guard let first = crops.first, let last = crops.last else {
       return Result(name: name, frames: 0, changes: [], between: [], marks: [:])
     }

@@ -951,7 +951,10 @@ extension UISuites {
       let grid = (0..<5).flatMap { i in (0..<5).map { j in
         NSPoint(x: card.bounds.width * (0.1 + 0.2 * CGFloat(i)), y: card.bounds.height * (0.1 + 0.2 * CGFloat(j))) } }
       let stream: E2EWindowStream? = E2EWindowStream.isAvailable ? try? await E2EWindowStream.start(w, maxFrames: 300) : nil
-      if let stream { _ = await ctx.poll(timeout: 1) { stream.frameCount > 0 } }
+      if let stream {
+        ctx.onCleanup { _ = await stream.stop() }
+        _ = await ctx.poll(timeout: 1) { stream.frameCount > 0 }
+      }
       let switchedAt = ProcessInfo.processInfo.systemUptime
       app.actions.goToWorkspace(spaces[1])
       try await ctx.waitUntil("the switch commits the New Page", timeout: 3) {

@@ -19,12 +19,54 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     var contentScale: CGFloat = 1
   }
 
+  struct Stats: Sendable {
+    var complete = 0
+    var idle = 0
+    var blank = 0
+    var suspended = 0
+    var otherStatus = 0
+    var imageFailed = 0
+    var droppedMaxFrames = 0
+    var lockWaitMs = 0
+    var lockAcquired = true
+    var streamError: String?
+
+    var summary: String {
+      var parts = [
+        "complete=\(complete)",
+        "idle=\(idle)",
+        "blank=\(blank)",
+        "suspended=\(suspended)",
+        "other=\(otherStatus)",
+        "imgFail=\(imageFailed)",
+        "maxDrop=\(droppedMaxFrames)",
+      ]
+      if !lockAcquired {
+        parts.append("lock=none")
+      } else if lockWaitMs > 0 {
+        parts.append("lockWait=\(lockWaitMs)ms")
+      }
+      if let streamError { parts.append("err=\(streamError)") }
+      return parts.joined(separator: " ")
+    }
+  }
+
+  private final class Delegate: NSObject, SCStreamDelegate, @unchecked Sendable {
+    var onStop: ((Error) -> Void)?
+    func stream(_ stream: SCStream, didStopWithError error: any Error) { onStop?(error) }
+  }
+
   private let stream: SCStream
-  private let queue = DispatchQueue(label: "e2e.window-stream")
+  private let delegate: Delegate
+  private let queue = DispatchQueue(label: "e2e.window-stream", qos: .userInteractive)
   private let lock = NSLock()
   private var frames: [Frame] = []
+  private var _stats = Stats()
+  private var lockFd: Int32?
   private var stopped = false
   private let maxFrames: Int
+
+  var stats: Stats { lock.withLock { _stats } }
 
   static var isAvailable: Bool { CGPreflightScreenCaptureAccess() }
   /// Why ScreenCaptureKit refused this launch's first window stream for want of Screen Recording, though the preflight
@@ -45,6 +87,14 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
 
   @MainActor private static func record(_ window: NSWindow, maxFrames: Int, within limit: TimeInterval) async throws -> E2EWindowStream {
     let scWindow = try await ownWindow(window, within: limit)
+    // Concurrent `SCStream` captures across parallel background runs share macOS's ScreenCaptureKit pipeline and starve
+    // frame delivery down to ~5-10 callbacks/s (`idle=0`). Serialize active streams across processes with a non-blocking
+    // `flock` poll so each recording runs uncontested and the kernel releases the lock automatically if a process exits.
+    let acquired = try await acquireStreamLock(within: max(limit, 30))
+    var handedOff = false
+    defer {
+      if !handedOff, let fd = acquired?.fd { Self.releaseStreamLock(fd) }
+    }
     let filter = SCContentFilter(desktopIndependentWindow: scWindow)
     let config = SCStreamConfiguration()
     // The window's own frame as the window server has it, at its pixels: one point of the window is `scale` pixels.
@@ -56,17 +106,91 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     config.queueDepth = 8
     config.showsCursor = false
     config.pixelFormat = kCVPixelFormatType_32BGRA
-    let recorder = E2EWindowStream(stream: SCStream(filter: filter, configuration: config, delegate: nil), maxFrames: maxFrames)
-    try recorder.stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: recorder.queue)
-    let started = await withTimeout(limit) {
-      try await recorder.stream.startCapture()
-      // Started after the limit had already abandoned it (whose stop failed on a stream not yet started): stopped here.
-      if recorder.isStopped { try? await recorder.stream.stopCapture() }
+    let delegate = Delegate()
+    let recorder = E2EWindowStream(stream: SCStream(filter: filter, configuration: config, delegate: delegate),
+                                   delegate: delegate, maxFrames: maxFrames,
+                                   lockFd: acquired?.fd, lockWaitMs: acquired?.waitMs ?? 0)
+    handedOff = true
+    delegate.onStop = { [weak recorder] error in
+      recorder?.lock.withLock {
+        let ns = error as NSError
+        recorder?._stats.streamError = "\(ns.domain)(\(ns.code)): \(ns.localizedDescription)"
+      }
     }
-    // Abandoned, a start that comes back later would record for the rest of the launch: stopped now, without waiting.
-    if started.isTimeout { recorder.abandon() }
-    try bounded(started, "the window stream's start", limit)
+    var abandoned = false
+    do {
+      try recorder.stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: recorder.queue)
+      let started = await withTimeout(limit) {
+        try await recorder.stream.startCapture()
+        // Started after the limit had already abandoned it (whose stop failed on a stream not yet started): stopped here.
+        if recorder.isStopped { try? await recorder.stream.stopCapture() }
+      }
+      // Abandoned, a start that comes back later would record for the rest of the launch: stopped now, without waiting.
+      if started.isTimeout {
+        abandoned = true
+        recorder.abandon()
+      }
+      try bounded(started, "the window stream's start", limit)
+    } catch {
+      if !abandoned { recorder.releaseStreamLock() }
+      throw error
+    }
     return recorder
+  }
+
+  /// Path to the cross-process lock file shared by parallel E2E runs on this Mac (never unlinked, so every process
+  /// locks the same inode).
+  private static func streamLockPaths() -> [String] {
+    let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/state/dew-gui", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    return [
+      dir.appendingPathComponent(".window-stream.lock").path,
+      "/tmp/dew-e2e-window-stream-\(getuid()).lock",
+    ]
+  }
+
+  private static func openStreamLockFile() -> Int32? {
+    for path in streamLockPaths() {
+      let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+      if fd >= 0 { return fd }
+    }
+    return nil
+  }
+
+  /// Acquires an exclusive `flock` across processes without blocking the main actor or cooperative threads.
+  private static func acquireStreamLock(within timeout: TimeInterval) async throws -> (fd: Int32, waitMs: Int)? {
+    guard let fd = openStreamLockFile() else { return nil }
+    var locked = false
+    defer { if !locked { _ = close(fd) } }
+    let start = ProcessInfo.processInfo.systemUptime
+    let deadline = start + timeout
+    while true {
+      if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+        locked = true
+        let waitMs = Int(((ProcessInfo.processInfo.systemUptime - start) * 1000).rounded())
+        return (fd, waitMs)
+      }
+      let err = errno
+      if err == EINTR { continue }
+      if err != EWOULDBLOCK && err != EAGAIN { return nil }
+      if ProcessInfo.processInfo.systemUptime >= deadline {
+        throw E2EFailure(description: String(format: "another window stream didn't finish in %.0f s", timeout))
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+  }
+
+  private static func releaseStreamLock(_ fd: Int32) {
+    _ = flock(fd, LOCK_UN)
+    _ = close(fd)
+  }
+
+  private func releaseStreamLock() {
+    let fd: Int32? = lock.withLock {
+      defer { lockFd = nil }
+      return lockFd
+    }
+    if let fd { Self.releaseStreamLock(fd) }
   }
 
   /// `error`, or an environment block when it's ScreenCaptureKit refusing Screen Recording (kept for the launch).
@@ -85,7 +209,10 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
   private func abandon() {
     lock.withLock { stopped = true }
     try? stream.removeStreamOutput(self, type: .screen)
-    Task { [self] in try? await self.stream.stopCapture() }
+    Task { [self] in
+      _ = await withTimeout(3) { try await self.stream.stopCapture() }
+      self.releaseStreamLock()
+    }
   }
 
   @MainActor private final class Listed { var content: SCShareableContent? }
@@ -119,9 +246,17 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     }
   }
 
-  private init(stream: SCStream, maxFrames: Int) {
+  private init(stream: SCStream, delegate: Delegate, maxFrames: Int, lockFd: Int32?, lockWaitMs: Int) {
     self.stream = stream
+    self.delegate = delegate
     self.maxFrames = maxFrames
+    self.lockFd = lockFd
+    self._stats.lockAcquired = lockFd != nil
+    self._stats.lockWaitMs = lockWaitMs
+  }
+
+  deinit {
+    releaseStreamLock()
   }
 
   /// Hands over the frames recorded so far and clears the buffer while keeping the stream running.
@@ -139,24 +274,54 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
 
   /// Stops recording; the frames shown, oldest first, handed over: the stream keeps none, so a later stop (a test's
   /// cleanup) returns none and a test's many streams don't hold their full-window images until it ends. A stop that
-  /// hangs (ScreenCaptureKit's, on a host) is left after `limit` seconds: the frames come back all the same, and none after.
+  /// hangs (ScreenCaptureKit's, on a host) is left after `limit` seconds: the frames come back all the same, and none
+  /// after. Releases the cross-process stream lock once `stopCapture()` finishes or after `limit` seconds if it hangs.
   func stop(within limit: TimeInterval = 3) async -> [Frame] {
-    _ = await withTimeout(limit) { try await self.stream.stopCapture() }
-    return lock.withLock {
+    let needsStop = lock.withLock { () -> Bool in
+      let wasStopped = stopped
       stopped = true
+      return !wasStopped
+    }
+    if needsStop {
+      _ = await withTimeout(limit) { try await self.stream.stopCapture() }
+    }
+    let collected = lock.withLock {
       defer { frames = [] }
       return frames
     }
+    releaseStreamLock()
+    return collected
   }
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-    guard type == .screen, sampleBuffer.isValid,
-          let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-          let info = attachments.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
-          let buffer = sampleBuffer.imageBuffer, let image = Self.image(buffer) else { return }
+    guard type == .screen, sampleBuffer.isValid else { return }
+    let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]]
+    let info = attachments?.first
+    let status = (info?[.status] as? Int).flatMap(SCFrameStatus.init(rawValue:))
+    lock.withLock {
+      switch status {
+      case .complete: _stats.complete += 1
+      case .idle: _stats.idle += 1
+      case .blank: _stats.blank += 1
+      case .suspended: _stats.suspended += 1
+      default: _stats.otherStatus += 1
+      }
+    }
+    guard status == .complete, let info else { return }
+    guard let buffer = sampleBuffer.imageBuffer, let image = Self.image(buffer) else {
+      lock.withLock { _stats.imageFailed += 1 }
+      return
+    }
     let time = CMTimeGetSeconds(sampleBuffer.presentationTimeStamp)
     let contentScale = (info[.contentScale] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 1
-    lock.withLock { if !stopped, frames.count < maxFrames { frames.append(Frame(time: time, image: image, contentScale: contentScale)) } }
+    lock.withLock {
+      if stopped { return }
+      if frames.count < maxFrames {
+        frames.append(Frame(time: time, image: image, contentScale: contentScale))
+      } else {
+        _stats.droppedMaxFrames += 1
+      }
+    }
   }
 
   private static func image(_ buffer: CVPixelBuffer) -> CGImage? {
