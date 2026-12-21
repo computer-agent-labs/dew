@@ -20,21 +20,32 @@ import XCTest
 /// sidebar), hidden inputs or checkboxes doesn't arm it; nothing such a form holds can be saved by a click.
 @MainActor
 final class FieldsClickDOMTests: XCTestCase {
-  final class Recorder: NSObject, WKScriptMessageHandler {
+  @MainActor
+  final class Recorder {
     var messages: [(name: String, type: String)] = []
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    private let waiters = DOMWaiters()
+
+    func receive(_ message: WKScriptMessage) {
       guard let envelope = message.body as? [String: Any], let name = envelope["name"] as? String,
             let body = envelope["body"] as? String,
             let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any],
             let type = object["type"] as? String else { return }
       messages.append((name, type))
+      waiters.notify()
     }
+
     func has(_ name: String, _ type: String) -> Bool { messages.contains { $0.name == name && $0.type == type } }
+
+    /// Whether `name`'s `type` message came within `within` seconds of now. A miss is waited out in full (the scripts
+    /// capture a clicked form one task later; 600 ms is past any wake and the 400 ms card scan).
+    func came(_ name: String, _ type: String, within: TimeInterval = 0.6) async -> Bool {
+      await waiters.waitBool(within: within) { self.has(name, type) }
+    }
   }
 
-  private var webView: WKWebView!
-  private var recorder: Recorder!
-  private var waiter: PasswordsPageScriptDOMTests.LoadWaiter!
+  private nonisolated static let pool = DOMTestWebViewPool.shared
+  private static let viewFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+  private static let baseURL = URL(string: "https://login.example.com/")!
 
   /// The bridge stand-in, and a count of the `click` listeners on `window` and `document` (`__clicks`): the scripts
   /// take `addEventListener` / `removeEventListener` after this runs, so theirs are counted too. Guarded so WebKit's
@@ -59,19 +70,9 @@ final class FieldsClickDOMTests: XCTestCase {
     }
     """
 
-  override func tearDown() async throws {
-    webView?.configuration.userContentController.removeAllScriptMessageHandlers()
-    webView?.navigationDelegate = nil
-    webView = nil
-  }
+  enum Order: String, Sendable { case passwordsFirst, autofillFirst }
 
-  enum Order: String { case passwordsFirst, autofillFirst }
-
-  private func load(_ body: String, mode: FieldsClick, native: Bool = true, order: Order = .passwordsFirst) async throws {
-    webView?.configuration.userContentController.removeAllScriptMessageHandlers()
-    let configuration = WKWebViewConfiguration()
-    recorder = Recorder()
-    configuration.userContentController.add(recorder, name: "dew")
+  private static func scriptSources(mode: FieldsClick, native: Bool, order: Order) -> [String] {
     var sources = [Self.shim]
     if native { sources.append(PageScriptInjection.nativeFormSignalStandIn) }
     let passwords = PasswordsPageScript.userScript(fieldsClick: mode), autofill = AutofillPageScript.userScript(fieldsClick: mode)
@@ -80,73 +81,98 @@ final class FieldsClickDOMTests: XCTestCase {
       let expr = trimmed.hasSuffix(";") ? String(trimmed.dropLast()) : trimmed
       return "window.__dewTestHooks = window.__dewTestHooks || {}; (function (h) { if (h) window.__dewTestHooks[\(Self.literal(eval.name))] = h; })(\(expr));"
     }
-    for source in sources {
-      configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-    }
-    webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
-    waiter = PasswordsPageScriptDOMTests.LoadWaiter()
-    webView.navigationDelegate = waiter
-    webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: "https://login.example.com/")!)
-    try await until(what: "the page to load") { self.waiter.done }
-    try await Task.sleep(for: .milliseconds(150))
+    return sources
   }
 
-  private struct Timeout: Error, CustomStringConvertible { var description: String }
-
-  /// Waits for `condition`, polling every 20 ms; past `timeout` it throws, so a stuck wait fails its test with a message
-  /// instead of holding up the whole run.
-  private func until(timeout: TimeInterval = 5, what: String, _ condition: () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while !condition() {
-      guard Date() < deadline else {
-        throw Timeout(description: "timed out after \(timeout) s waiting for \(what); messages: \((recorder?.messages ?? []).map { "\($0.name):\($0.type)" })")
-      }
-      try await Task.sleep(for: .milliseconds(20))
+  private static func withLoadedPage<T>(_ body: String, mode: FieldsClick, native: Bool = true, order: Order = .passwordsFirst,
+                                        _ run: (DOMTestWebView, Recorder) async throws -> T) async throws -> T {
+    let sources = Self.scriptSources(mode: mode, native: native, order: order)
+    return try await Self.pool.withView(frame: Self.viewFrame, preferredSources: sources) { view in
+      let recorder = Recorder()
+      try await view.load(html: "<!doctype html><html><body>\(body)</body></html>",
+                          baseURL: Self.baseURL,
+                          frame: Self.viewFrame,
+                          sources: sources,
+                          receiver: { recorder.receive($0) })
+      return try await run(view, recorder)
     }
   }
 
-  @MainActor private final class Reply { var result: Result<Any?, any Error>? }
-
-  /// Evaluates `script`, bounded: WebKit's completion handler, polled with a deadline, so a reply that never comes
-  /// fails here instead of awaiting forever.
+  /// Evaluates `script`, bounded via a continuation and timeout so a reply that never comes fails here instead of
+  /// awaiting forever.
   @discardableResult
-  private func js(_ script: String, timeout: TimeInterval = 5) async throws -> Any? {
-    let reply = Reply()
-    webView.evaluateJavaScript(script) { value, error in
-      MainActor.assumeIsolated { reply.result = error.map { .failure($0) } ?? .success(value) }
+  private static func js(_ view: DOMTestWebView, _ recorder: Recorder, _ script: String, timeout: TimeInterval = 5) async throws -> Any? {
+    try await view.evalJS(script, timeout: timeout) {
+      "timed out after \(timeout) s waiting for evaluateJavaScript(\(script.prefix(80))); messages: \(recorder.messages.map { "\($0.name):\($0.type)" })"
     }
-    try await until(timeout: timeout, what: "evaluateJavaScript(\(script.prefix(80)))") { reply.result != nil }
-    return try reply.result!.get()
   }
 
-  /// Whether `name`'s `type` message came within `within` seconds of now. A miss is waited out in full (the scripts
-  /// capture a clicked form one task later; 600 ms is past any wake and the 400 ms card scan).
-  private func came(_ name: String, _ type: String, within: TimeInterval = 0.6) async throws -> Bool {
-    let deadline = Date().addingTimeInterval(within)
-    while Date() < deadline {
-      if recorder.has(name, type) { return true }
-      try await Task.sleep(for: .milliseconds(20))
-    }
-    return recorder.has(name, type)
-  }
-
-  private func clicks() async throws -> [Int] {
-    let value = try await js("[window.__clicks.window, window.__clicks.document]")
+  private static func clicks(_ view: DOMTestWebView, _ recorder: Recorder) async throws -> [Int] {
+    let value = try await js(view, recorder, "[window.__clicks.window, window.__clicks.document]")
     return try XCTUnwrap(value as? [Int])
+  }
+
+  private struct CheckCase: Sendable {
+    var what: String
+    var body: String
+    var act: String
+    var name: String
+    var type: String
+    var saves: [FieldsClick: Bool]
+    var native: Bool = true
+    var orders: [Order] = [.passwordsFirst]
+    var line: UInt
+  }
+
+  /// Runs a batch of cases concurrently across the bounded WebView pool, asserting and logging in deterministic order.
+  private func checkBatch(_ cases: [CheckCase]) async throws {
+    struct WorkItem: Sendable {
+      var index: Int
+      var spec: CheckCase
+      var order: Order
+      var mode: FieldsClick
+    }
+    var items: [WorkItem] = []
+    for spec in cases {
+      for order in spec.orders {
+        for mode in FieldsClick.allCases {
+          items.append(WorkItem(index: items.count, spec: spec, order: order, mode: mode))
+        }
+      }
+    }
+
+    // Schedule expected-miss items first so their full 600 ms absence windows overlap in the first wave while fast
+    // saves finish alongside them, then report results in deterministic original order.
+    let scheduled = items.sorted { lhs, rhs in
+      let lhsMiss = lhs.spec.saves[lhs.mode] == false
+      let rhsMiss = rhs.spec.saves[rhs.mode] == false
+      if lhsMiss != rhsMiss { return lhsMiss }
+      return lhs.index < rhs.index
+    }
+    let scheduledResults = try await DOMTestWebViewPool.runConcurrently(scheduled) { item in
+      try await Self.withLoadedPage(item.spec.body, mode: item.mode, native: item.spec.native, order: item.order) { view, recorder in
+        try await Self.js(view, recorder, item.spec.act + "; 0")
+        return (item.index, await recorder.came(item.spec.name, item.spec.type))
+      }
+    }
+    var results = Array(repeating: false, count: items.count)
+    for (index, got) in scheduledResults {
+      results[index] = got
+    }
+
+    for (item, got) in zip(items, results) {
+      print("fields click: \(item.spec.what) [\(item.spec.native ? "native" : "design B"), \(item.order.rawValue)] \(item.mode.rawValue): \(got ? "saved" : "missed")")
+      XCTAssertEqual(got, item.spec.saves[item.mode],
+                     "\(item.spec.what), \(item.mode.rawValue), \(item.spec.native ? "native" : "design B"), \(item.order.rawValue)",
+                     line: item.spec.line)
+    }
   }
 
   /// One case: loads `body` in each mode, runs `act`, and checks that `name`'s `type` came exactly where `saves` says.
   private func check(_ what: String, body: String, act: String, expect name: String, _ type: String, saves: [FieldsClick: Bool],
                      native: Bool = true, orders: [Order] = [.passwordsFirst], line: UInt = #line) async throws {
-    for order in orders {
-      for mode in FieldsClick.allCases {
-        try await load(body, mode: mode, native: native, order: order)
-        try await js(act + "; 0")
-        let got = try await came(name, type)
-        print("fields click: \(what) [\(native ? "native" : "design B"), \(order.rawValue)] \(mode.rawValue): \(got ? "saved" : "missed")")
-        XCTAssertEqual(got, saves[mode], "\(what), \(mode.rawValue), \(native ? "native" : "design B"), \(order.rawValue)", line: line)
-      }
-    }
+    try await checkBatch([CheckCase(what: what, body: body, act: act, name: name, type: type,
+                                    saves: saves, native: native, orders: orders, line: line)])
   }
 
   private static let field = "style='width:200px;height:20px'"
@@ -203,58 +229,80 @@ final class FieldsClickDOMTests: XCTestCase {
   /// stream replacement + `rebind()`), while a rewritten login form still captures a button click in every click-saving mode.
   func testAnIdleFrameHasNoClickListenerWhenGatedOrAbsent() async throws {
     let want: [FieldsClick: [Int]] = [.always: [0, 2], .flag: [0, 2], .gated: [0, 0], .absent: [0, 0], .narrow: [0, 0]]
-    for mode in FieldsClick.allCases {
-      try await load("<input class='new-todo' \(Self.field)><ul><li><button class='destroy'>x</button></li></ul>", mode: mode)
-      let counts = try await clicks()
-      XCTAssertEqual(counts, want[mode], "\(mode.rawValue): [window, document] click listeners")
-      let privateRebind = try await js("typeof window.__dewFields.rebind === 'undefined' && typeof window.__dewPasswords.rebind === 'undefined' && typeof window.__dewAutofill.rebind === 'undefined'") as? Bool
-      XCTAssertEqual(privateRebind, true, "\(mode.rawValue): rebind stays private off page-visible APIs")
-      // Simulate Document::open() removing all Window and Document listeners, then synchronously calling helper-owned rebind().
-      try await js(
-        "document.open(); " +
-        "window.__clicks = { window: 0, document: 0 }; " +
-        "window.__dewTestHooks['dew-fields'] && window.__dewTestHooks['dew-fields'][1](); " +
-        "window.__dewTestHooks['dew-passwords'] && window.__dewTestHooks['dew-passwords'][1](); " +
-        "window.__dewTestHooks['dew-autofill'] && window.__dewTestHooks['dew-autofill'][1](); " +
-        "document.write('<!doctype html><html><body><input class=\"new-todo\"></body></html>'); " +
-        "document.close(); 0"
-      )
-      try await Task.sleep(for: .milliseconds(160))
-      let afterRebind = try await clicks()
-      XCTAssertEqual(afterRebind, want[mode], "\(mode.rawValue): [window, document] click listeners after document.open() + rebind")
-      // Rewriting to a login form + rebinding must arm and capture a button click in every click-saving mode.
-      try await js(
-        "document.open(); " +
-        "window.__clicks = { window: 0, document: 0 }; " +
-        "window.__dewTestHooks['dew-fields'] && window.__dewTestHooks['dew-fields'][1](); " +
-        "window.__dewTestHooks['dew-passwords'] && window.__dewTestHooks['dew-passwords'][1](); " +
-        "window.__dewTestHooks['dew-autofill'] && window.__dewTestHooks['dew-autofill'][1](); " +
-        "document.write('<!doctype html><html><body>' + \(Self.literal(Self.loginForm)) + '</body></html>'); " +
-        "document.close(); 0"
-      )
-      try await Task.sleep(for: .milliseconds(160))
-      try await js("document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2'; document.getElementById('go').click(); 0")
-      let saved = try await came(PasswordsPageScript.messageName, "submit")
-      XCTAssertEqual(saved, Self.notAbsent[mode], "\(mode.rawValue): click save after document.open() + rebind")
+    struct ModeResult: Sendable {
+      var counts: [Int]
+      var privateRebind: Bool?
+      var afterRebind: [Int]
+      var saved: Bool
+    }
+    let results = try await DOMTestWebViewPool.runConcurrently(Array(FieldsClick.allCases)) { mode in
+      try await Self.withLoadedPage("<input class='new-todo' \(Self.field)><ul><li><button class='destroy'>x</button></li></ul>", mode: mode) { view, recorder in
+        let counts = try await Self.clicks(view, recorder)
+        let privateRebind = try await Self.js(view, recorder, "typeof window.__dewFields.rebind === 'undefined' && typeof window.__dewPasswords.rebind === 'undefined' && typeof window.__dewAutofill.rebind === 'undefined'") as? Bool
+        // Simulate Document::open() removing all Window and Document listeners, then synchronously calling helper-owned rebind().
+        try await Self.js(
+          view, recorder,
+          "document.open(); " +
+          "window.__clicks = { window: 0, document: 0 }; " +
+          "window.__dewTestHooks['dew-fields'] && window.__dewTestHooks['dew-fields'][1](); " +
+          "window.__dewTestHooks['dew-passwords'] && window.__dewTestHooks['dew-passwords'][1](); " +
+          "window.__dewTestHooks['dew-autofill'] && window.__dewTestHooks['dew-autofill'][1](); " +
+          "document.write('<!doctype html><html><body><input class=\"new-todo\"></body></html>'); " +
+          "document.close(); 0"
+        )
+        try await Task.sleep(for: .milliseconds(160))
+        let afterRebind = try await Self.clicks(view, recorder)
+        // Rewriting to a login form + rebinding must arm and capture a button click in every click-saving mode.
+        try await Self.js(
+          view, recorder,
+          "document.open(); " +
+          "window.__clicks = { window: 0, document: 0 }; " +
+          "window.__dewTestHooks['dew-fields'] && window.__dewTestHooks['dew-fields'][1](); " +
+          "window.__dewTestHooks['dew-passwords'] && window.__dewTestHooks['dew-passwords'][1](); " +
+          "window.__dewTestHooks['dew-autofill'] && window.__dewTestHooks['dew-autofill'][1](); " +
+          "document.write('<!doctype html><html><body>' + \(Self.literal(Self.loginForm)) + '</body></html>'); " +
+          "document.close(); 0"
+        )
+        try await Task.sleep(for: .milliseconds(160))
+        try await Self.js(view, recorder, "document.getElementById('u').value = 'octo'; document.getElementById('p').value = 'hunter2'; document.getElementById('go').click(); 0")
+        let saved = await recorder.came(PasswordsPageScript.messageName, "submit")
+        return ModeResult(counts: counts, privateRebind: privateRebind, afterRebind: afterRebind, saved: saved)
+      }
+    }
+    for (mode, result) in zip(FieldsClick.allCases, results) {
+      XCTAssertEqual(result.counts, want[mode], "\(mode.rawValue): [window, document] click listeners")
+      XCTAssertEqual(result.privateRebind, true, "\(mode.rawValue): rebind stays private off page-visible APIs")
+      XCTAssertEqual(result.afterRebind, want[mode], "\(mode.rawValue): [window, document] click listeners after document.open() + rebind")
+      XCTAssertEqual(result.saved, Self.notAbsent[mode], "\(mode.rawValue): click save after document.open() + rebind")
     }
   }
 
   /// A login form taken away after typing is saved in every mode (removal capture, not a click); once its references
   /// are let go of and no password box is left, `gated` takes its listeners off `window`.
   func testAFormTakenAwayIsSavedAndGatedLetsGo() async throws {
-    for mode in FieldsClick.allCases {
-      try await load(Self.loginForm, mode: mode)
-      let before = try await clicks()
-      try await js("var p = document.getElementById('p'); p.focus(); document.getElementById('u').value = 'octo'; p.value = 'hunter2'; " +
-                   "setTimeout(function () { document.getElementById('f').remove(); }, 50); 0")
-      let got = try await came(PasswordsPageScript.messageName, "submit")
-      XCTAssertTrue(got, "\(mode.rawValue): a form taken away is saved")
-      let after = try await clicks()
-      print("fields click: removal \(mode.rawValue): saved \(got), [window, document] listeners \(before) → \(after)")
+    struct ModeResult: Sendable {
+      var before: [Int]
+      var got: Bool
+      var after: [Int]
+    }
+    let results = try await DOMTestWebViewPool.runConcurrently(Array(FieldsClick.allCases)) { mode in
+      try await Self.withLoadedPage(Self.loginForm, mode: mode) { view, recorder in
+        let before = try await Self.clicks(view, recorder)
+        try await Self.js(view, recorder,
+                          "var p = document.getElementById('p'); p.focus(); document.getElementById('u').value = 'octo'; p.value = 'hunter2'; " +
+                          "setTimeout(function () { document.getElementById('f').remove(); }, 50); 0")
+        let got = await recorder.came(PasswordsPageScript.messageName, "submit")
+        let after = try await Self.clicks(view, recorder)
+        return ModeResult(before: before, got: got, after: after)
+      }
+    }
+    for (mode, result) in zip(FieldsClick.allCases, results) {
+      XCTAssertTrue(result.got, "\(mode.rawValue): a form taken away is saved")
+      print("fields click: removal \(mode.rawValue): saved \(result.got), [window, document] listeners \(result.before) → \(result.after)")
       switch mode {
-      case .always, .flag: XCTAssertEqual([before, after], [[0, 2], [0, 2]], mode.rawValue)
-      case .gated, .narrow: XCTAssertEqual([before, after], [[2, 0], [0, 0]], "login (a password box) and address (a form with a control), then none")
-      case .absent: XCTAssertEqual([before, after], [[0, 0], [0, 0]], mode.rawValue)
+      case .always, .flag: XCTAssertEqual([result.before, result.after], [[0, 2], [0, 2]], mode.rawValue)
+      case .gated, .narrow: XCTAssertEqual([result.before, result.after], [[2, 0], [0, 0]], "login (a password box) and address (a form with a control), then none")
+      case .absent: XCTAssertEqual([result.before, result.after], [[0, 0], [0, 0]], mode.rawValue)
       }
     }
   }
@@ -265,12 +313,16 @@ final class FieldsClickDOMTests: XCTestCase {
   /// (`current`) reads the form at once; `flag` / `gated` aren't armed until the wake that follows (both injection
   /// orders).
   func testALoginDrawnAndClickedInOneTaskIsMissedByFlagAndGated() async throws {
-    try await check("login drawn + clicked in one task", body: "<div id='host'></div>",
-                    act: Self.drawLogin + "; document.getElementById('go').click()",
-                    expect: PasswordsPageScript.messageName, "submit", saves: Self.alwaysOnly, orders: [.passwordsFirst, .autofillFirst])
-    try await check("login drawn + clicked in one task", body: "<div id='host'></div>",
-                    act: Self.drawLogin + "; document.getElementById('go').click()",
-                    expect: PasswordsPageScript.messageName, "submit", saves: Self.alwaysOnly, native: false)
+    try await checkBatch([
+      CheckCase(what: "login drawn + clicked in one task", body: "<div id='host'></div>",
+                act: Self.drawLogin + "; document.getElementById('go').click()",
+                name: PasswordsPageScript.messageName, type: "submit", saves: Self.alwaysOnly,
+                native: true, orders: [.passwordsFirst, .autofillFirst], line: #line),
+      CheckCase(what: "login drawn + clicked in one task", body: "<div id='host'></div>",
+                act: Self.drawLogin + "; document.getElementById('go').click()",
+                name: PasswordsPageScript.messageName, type: "submit", saves: Self.alwaysOnly,
+                native: false, line: #line),
+    ])
   }
 
   /// The same sign-in clicked a task later: the wake (or B's observer) armed both modes.
@@ -293,13 +345,16 @@ final class FieldsClickDOMTests: XCTestCase {
   func testATypeFlip() async throws {
     let body = Self.loginForm.replacingOccurrences(of: "type='password'", with: "type='text'")
     let flip = "document.getElementById('u').value = 'octo'; var p = document.getElementById('p'); p.value = 'hunter2'; p.type = 'password'"
+    var batch: [CheckCase] = []
     for native in [true, false] {
-      try await check("type flip + click in one task", body: body, act: flip + "; document.getElementById('go').click()",
-                      expect: PasswordsPageScript.messageName, "submit", saves: Self.alwaysOnly, native: native)
-      try await check("type flip, click next task", body: body,
-                      act: flip + "; setTimeout(function () { document.getElementById('go').click(); }, 50)",
-                      expect: PasswordsPageScript.messageName, "submit", saves: native ? Self.notAbsent : Self.alwaysOnly, native: native)
+      batch.append(CheckCase(what: "type flip + click in one task", body: body, act: flip + "; document.getElementById('go').click()",
+                             name: PasswordsPageScript.messageName, type: "submit", saves: Self.alwaysOnly, native: native, line: #line))
+      batch.append(CheckCase(what: "type flip, click next task", body: body,
+                             act: flip + "; setTimeout(function () { document.getElementById('go').click(); }, 50)",
+                             name: PasswordsPageScript.messageName, type: "submit", saves: native ? Self.notAbsent : Self.alwaysOnly,
+                             native: native, line: #line))
     }
+    try await checkBatch(batch)
   }
 
   /// A form-less username (a two-step login's first step), focused and typed: watched, so armed.
@@ -335,15 +390,17 @@ final class FieldsClickDOMTests: XCTestCase {
   /// The second case: an address form the page draws and fills (nobody focuses it) and clicks within the 400 ms scan
   /// window. Armed by the form's controls at the wake, not by the scan: saved a task later; missed in the same task.
   func testAPageFilledAddressFormClickedWithinTheScanWindow() async throws {
+    var batch: [CheckCase] = []
     for native in [true, false] {
-      try await check("address drawn + clicked in one task", body: "<div id='host'></div>",
-                      act: Self.drawAddress + "; document.getElementById('buy').click()",
-                      expect: AutofillPageScript.messageName, "submit", saves: Self.alwaysOnly, native: native)
-      try await check("address drawn, clicked 50 ms later", body: "<div id='host'></div>",
-                      act: Self.drawAddress + "; setTimeout(function () { document.getElementById('buy').click(); }, 50)",
-                      expect: AutofillPageScript.messageName, "submit", saves: Self.notAbsent, native: native,
-                      orders: native ? [.passwordsFirst, .autofillFirst] : [.passwordsFirst])
+      batch.append(CheckCase(what: "address drawn + clicked in one task", body: "<div id='host'></div>",
+                             act: Self.drawAddress + "; document.getElementById('buy').click()",
+                             name: AutofillPageScript.messageName, type: "submit", saves: Self.alwaysOnly, native: native, line: #line))
+      batch.append(CheckCase(what: "address drawn, clicked 50 ms later", body: "<div id='host'></div>",
+                             act: Self.drawAddress + "; setTimeout(function () { document.getElementById('buy').click(); }, 50)",
+                             name: AutofillPageScript.messageName, type: "submit", saves: Self.notAbsent, native: native,
+                             orders: native ? [.passwordsFirst, .autofillFirst] : [.passwordsFirst], line: #line))
     }
+    try await checkBatch(batch)
   }
 
   /// An address form in the page's HTML, filled and clicked by script: armed since DOMContentLoaded.
@@ -374,18 +431,28 @@ final class FieldsClickDOMTests: XCTestCase {
       ("a form with only a hidden input and a checkbox",
        "<form action='javascript:void(0)'><input type='hidden' name='t' value='x'><input type='checkbox' name='c'></form>", [1, 0], [0, 0]),
     ]
-    for c in cases {
+    struct Item: Sendable { var caseIndex: Int; var body: String; var mode: FieldsClick }
+    var items: [Item] = []
+    for (caseIndex, c) in cases.enumerated() {
       for mode in FieldsClick.allCases {
-        try await load(c.body, mode: mode)
-        let counts = try await clicks()
-        let want: [Int] = switch mode {
-        case .always, .flag: [0, 2]
-        case .gated: c.gated
-        case .absent: [0, 0]
-        case .narrow: c.narrow
-        }
-        XCTAssertEqual(counts, want, "\(c.what), \(mode.rawValue): [window, document] click listeners")
+        items.append(Item(caseIndex: caseIndex, body: c.body, mode: mode))
       }
+    }
+    let countsList = try await DOMTestWebViewPool.runConcurrently(items) { item in
+      try await Self.withLoadedPage(item.body, mode: item.mode) { view, recorder in
+        try await Self.clicks(view, recorder)
+      }
+    }
+    for (item, counts) in zip(items, countsList) {
+      let c = cases[item.caseIndex]
+      let mode = item.mode
+      let want: [Int] = switch mode {
+      case .always, .flag: [0, 2]
+      case .gated: c.gated
+      case .absent: [0, 0]
+      case .narrow: c.narrow
+      }
+      XCTAssertEqual(counts, want, "\(c.what), \(mode.rawValue): [window, document] click listeners")
     }
   }
 
@@ -410,10 +477,12 @@ final class FieldsClickDOMTests: XCTestCase {
     let fill = "document.getElementById('num').value = '4242424242424242'; document.getElementById('holder').value = 'Jane Appleseed'; " +
       "document.getElementById('mm').value = '04'; document.getElementById('yy').value = '2028'"
     let click = "; setTimeout(function () { var p = document.getElementById('pay'); p.focus(); p.click(); }, 50)"
-    try await check("form-less card, page-filled, never focused, clicked", body: card, act: fill + click,
-                    expect: AutofillPageScript.messageName, "submit", saves: Self.noMode)
-    try await check("form-less card, focused, filled, Pay focused and clicked", body: card, act: "document.getElementById('num').focus(); " + fill + click,
-                    expect: AutofillPageScript.messageName, "submit", saves: Self.notAbsent)
+    try await checkBatch([
+      CheckCase(what: "form-less card, page-filled, never focused, clicked", body: card, act: fill + click,
+                name: AutofillPageScript.messageName, type: "submit", saves: Self.noMode, line: #line),
+      CheckCase(what: "form-less card, focused, filled, Pay focused and clicked", body: card, act: "document.getElementById('num').focus(); " + fill + click,
+                name: AutofillPageScript.messageName, type: "submit", saves: Self.notAbsent, line: #line),
+    ])
   }
 
   /// A two-step login's first step in a form with one email box, focused and typed: watched, so armed.

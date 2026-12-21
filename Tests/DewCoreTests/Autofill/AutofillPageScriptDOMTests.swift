@@ -8,56 +8,69 @@ import XCTest
 /// accepts. No network: pages are HTML strings with an https base URL.
 @MainActor
 final class AutofillPageScriptDOMTests: XCTestCase {
-  final class Recorder: NSObject, WKScriptMessageHandler {
+  @MainActor
+  final class Recorder {
     var messages: [[String: Any]] = []
     /// Each frame that posted, by its token: where the harness delivers payloads, as the engine does (by origin).
     var frames: [String: WKFrameInfo] = [:]
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    private let waiters = DOMWaiters()
+
+    func receive(_ message: WKScriptMessage) {
       guard let envelope = message.body as? [String: Any], envelope["name"] as? String == AutofillPageScript.messageName,
             let body = envelope["body"] as? String,
             let object = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: Any] else { return }
       messages.append(object)
       if let token = object["token"] as? String { frames[token] = message.frameInfo }
+      waiters.notify()
     }
     func last(_ type: String) -> [String: Any]? { messages.last { $0["type"] as? String == type } }
     func all(_ type: String) -> [[String: Any]] { messages.filter { $0["type"] as? String == type } }
+
+    func until(timeout: TimeInterval = 5, _ condition: @escaping @MainActor () -> Bool) async throws {
+      try await waiters.wait(
+        timeout: timeout,
+        describeTimeout: { [weak self] in
+          "timed out; messages: \((self?.messages ?? []).map { "\($0["type"] ?? "?")" })"
+        },
+        condition
+      )
+    }
   }
 
-  final class LoadWaiter: NSObject, WKNavigationDelegate {
-    var done = false
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done = true }
-  }
-
-  private var webView: WKWebView!
+  private nonisolated static let pool = DOMTestWebViewPool.shared
+  private static let defaultFrame = CGRect(x: 0, y: 0, width: 800, height: 900)
+  private var host: DOMTestWebView?
+  private var webView: WKWebView! { host?.webView }
   private var recorder: Recorder!
-  private var waiter: LoadWaiter!
-  private let origin = "https://shop.example.com"
+  private static let origin = "https://shop.example.com"
+  private var origin: String { Self.origin }
+
+  override func tearDown() async throws {
+    if let host {
+      Self.pool.checkin(host)
+      self.host = nil
+    }
+    recorder = nil
+  }
 
   /// Which scripts a frame gets, injected as the CEF engine evaluates them (`PageScriptInjection`: the shared detector
   /// once, then each script), or `autofillAsOneScript`: `AutofillPageScript.source`, the detector and this script as one
   /// string, as an engine that doesn't share preludes runs it.
-  enum Scripts { case autofill, passwordsThenAutofill, autofillThenPasswords, autofillAsOneScript }
+  enum Scripts: Sendable { case autofill, passwordsThenAutofill, autofillThenPasswords, autofillAsOneScript }
 
-  /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
-  /// notes its name in `window.__evaluated` first. `native`: patch 0026's native path, its engine played by
-  /// `PageScriptInjection.nativeFormSignalStandIn`.
-  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = [], native: Bool = false) async throws {
-    let configuration = WKWebViewConfiguration()
-    recorder = Recorder()
-    configuration.userContentController.add(recorder, name: "dew")
-    // The bridge stand-in, and a count of the detector's whole-document scans (`__scans`: its one query for every field).
-    let shim = """
-      window.__scans = 0;
-      (function () {
-        var all = Document.prototype.querySelectorAll;
-        Document.prototype.querySelectorAll = function (s) { if (s === 'input,select,textarea') window.__scans++; return all.apply(this, arguments); };
-      })();
-      window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
-      """
-    configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+  private static let shimSource = """
+    window.__scans = 0;
+    (function () {
+      var all = Document.prototype.querySelectorAll;
+      Document.prototype.querySelectorAll = function (s) { if (s === 'input,select,textarea') window.__scans++; return all.apply(this, arguments); };
+    })();
+    window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
+    """
+
+  private static func scriptSources(scripts: Scripts, broken: Set<String>, native: Bool) -> [String] {
+    var sources = [shimSource]
     if native {
-      configuration.userContentController.addUserScript(WKUserScript(source: PageScriptInjection.nativeFormSignalStandIn,
-                                                                     injectionTime: .atDocumentStart, forMainFrameOnly: false))
+      sources.append(PageScriptInjection.nativeFormSignalStandIn)
     }
     let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
     let userScripts: [UserScript] = switch scripts {
@@ -65,36 +78,69 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     case .passwordsThenAutofill: [passwords, autofill]
     case .autofillThenPasswords: [autofill, passwords]
     }
-    let sources: [String] = scripts == .autofillAsOneScript
+    let scriptBodies: [String] = scripts == .autofillAsOneScript
       ? ["(window.__evaluated = window.__evaluated || []).push('one script');\n" + AutofillPageScript.source]
       : PageScriptInjection.evaluations(userScripts, broken: broken).map {
         "(window.__evaluated = window.__evaluated || []).push('\($0.name)');\n" + $0.source
       }
-    for source in sources {
-      configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-    }
-    webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 900), configuration: configuration)
-    waiter = LoadWaiter()
-    webView.navigationDelegate = waiter
-    webView.loadHTMLString("<!doctype html><html><body>\(body)</body></html>", baseURL: URL(string: origin + "/checkout")!)
-    try await until { self.waiter.done }
-    try await Task.sleep(for: .milliseconds(100))
+    sources.append(contentsOf: scriptBodies)
+    return sources
   }
 
-  private func until(timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while !condition() {
-      guard Date() < deadline else {
-        struct Timeout: Error, CustomStringConvertible { var description: String }
-        throw Timeout(description: "timed out; messages: \((recorder?.messages ?? []).map { "\($0["type"] ?? "?")" })")
-      }
-      try await Task.sleep(for: .milliseconds(20))
+  /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
+  /// notes its name in `window.__evaluated` first. `native`: patch 0026's native path, its engine played by
+  /// `PageScriptInjection.nativeFormSignalStandIn`.
+  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = [], native: Bool = false) async throws {
+    let sources = Self.scriptSources(scripts: scripts, broken: broken, native: native)
+    let activeHost: DOMTestWebView
+    if let existing = host {
+      activeHost = existing
+    } else {
+      activeHost = await Self.pool.checkout(frame: Self.defaultFrame, preferredSources: sources)
+      host = activeHost
     }
+    let rec = Recorder()
+    recorder = rec
+    try await activeHost.load(
+      html: "<!doctype html><html><body>\(body)</body></html>",
+      baseURL: URL(string: origin + "/checkout")!,
+      frame: Self.defaultFrame,
+      sources: sources
+    ) { message in
+      rec.receive(message)
+    }
+  }
+
+  private static func withLoadedPage<T>(
+    _ body: String,
+    scripts: Scripts = .autofill,
+    broken: Set<String> = [],
+    native: Bool = false,
+    _ work: @MainActor (DOMTestWebView, Recorder) async throws -> T
+  ) async throws -> T {
+    let sources = Self.scriptSources(scripts: scripts, broken: broken, native: native)
+    return try await Self.pool.withView(frame: Self.defaultFrame, preferredSources: sources) { view in
+      let rec = Recorder()
+      try await view.load(
+        html: "<!doctype html><html><body>\(body)</body></html>",
+        baseURL: URL(string: Self.origin + "/checkout")!,
+        frame: Self.defaultFrame,
+        sources: sources
+      ) { message in
+        rec.receive(message)
+      }
+      return try await work(view, rec)
+    }
+  }
+
+  private func until(timeout: TimeInterval = 5, _ condition: @escaping @MainActor () -> Bool) async throws {
+    try await recorder.until(timeout: timeout, condition)
   }
 
   @discardableResult
   private func js(_ script: String) async throws -> Any? {
-    try await webView.evaluateJavaScript(script)
+    guard let host else { throw DOMTestWebView.Timeout(description: "no web view loaded") }
+    return try await host.evalJS(script)
   }
 
   private func value(_ id: String) async throws -> String? {
@@ -121,10 +167,13 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   /// As the engine delivers it (`BrowserHandle.runScript(_:inFramesWhere:)`): in each frame of the payload's target
   /// origin, and no other.
   private func dispatch(_ payload: AutofillPageScript.DispatchPayload) async throws {
+    guard let host else { throw DOMTestWebView.Timeout(description: "no web view loaded") }
+    var lastFrame: WKFrameInfo?
     for frame in recorder.frames.values where Self.origin(of: frame) == payload.targetOrigin {
-      _ = try? await webView.evaluateJavaScript(AutofillPageScript.dispatchScript(payload) + " 0", in: frame, contentWorld: .page)
+      _ = try? await host.evalJS(AutofillPageScript.dispatchScript(payload) + " 0", in: frame)
+      lastFrame = frame
     }
-    try await Task.sleep(for: .milliseconds(50))
+    try await host.flushMessages(in: lastFrame)
   }
 
   private static let style = "style='display:block;width:220px;height:22px;margin:4px'"
@@ -541,31 +590,42 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   /// Patch 0026's native path: card fields drawn late in a frame during churn are announced from the engine's wake
   /// (Blink's kAdd per input), the address / card script alone and beside the login one, with no page-wide observer.
   func testTheNativePathAnnouncesCardFieldsDrawnLateInAFrame() async throws {
-    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
-      try await load("""
+    struct Outcome: Sendable {
+      let order: Scripts
+      let stats: String?
+      let hadCardFieldsBefore: Bool
+    }
+    let orders: [Scripts] = [.autofill, .passwordsThenAutofill, .autofillThenPasswords]
+    let outcomes = try await DOMTestWebViewPool.runConcurrently(orders) { order in
+      try await Self.withLoadedPage("""
         <iframe id="fr" style="width:400px;height:120px;border:0" srcdoc="<div id='m'></div><div id='noise'></div>"></iframe>
-        """, scripts: order, native: true)
-      for _ in 0..<100 {
-        if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
-        try await Task.sleep(for: .milliseconds(20))
+        """, scripts: order, native: true) { view, rec in
+        for _ in 0..<100 {
+          if (try? await view.evalJS("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+          try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        let stats = try await view.evalJS("JSON.stringify(document.getElementById('fr').contentWindow.__dewFields.stats())") as? String
+        let hadBefore = rec.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }
+        try await view.evalJS("""
+          var d = document.getElementById('fr').contentDocument;
+          window.__noise = setInterval(function () {
+            var n = d.getElementById('noise'); n.appendChild(d.createElement('span'));
+            if (n.childNodes.length > 20) n.textContent = '';
+          }, 5);
+          setTimeout(function () {
+            d.getElementById('m').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+          }, 12); 0
+          """)
+        try await rec.until(timeout: 3) { rec.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+        try await view.evalJS("clearInterval(window.__noise); 0")
+        return Outcome(order: order, stats: stats, hadCardFieldsBefore: hadBefore)
       }
-      try await Task.sleep(for: .milliseconds(150))
-      let stats = try await js("JSON.stringify(document.getElementById('fr').contentWindow.__dewFields.stats())") as? String
-      XCTAssertEqual(stats?.contains("\"native\":true"), true, "\(order): \(stats ?? "nil")")
-      XCTAssertEqual(stats?.contains("\"built\":false"), true, "no page-wide observer (\(order)): \(stats ?? "nil")")
-      XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet (\(order))")
-      try await js("""
-        var d = document.getElementById('fr').contentDocument;
-        window.__noise = setInterval(function () {
-          var n = d.getElementById('noise'); n.appendChild(d.createElement('span'));
-          if (n.childNodes.length > 20) n.textContent = '';
-        }, 5);
-        setTimeout(function () {
-          d.getElementById('m').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
-        }, 12); 0
-        """)
-      try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
-      try await js("clearInterval(window.__noise); 0")
+    }
+    for o in outcomes {
+      XCTAssertEqual(o.stats?.contains("\"native\":true"), true, "\(o.order): \(o.stats ?? "nil")")
+      XCTAssertEqual(o.stats?.contains("\"built\":false"), true, "no page-wide observer (\(o.order)): \(o.stats ?? "nil")")
+      XCTAssertFalse(o.hadCardFieldsBefore, "no card fields yet (\(o.order))")
     }
   }
 
@@ -573,21 +633,34 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   /// card fields were drawn once. They are still announced: a wake never puts off a scan already due. The test takes
   /// the fields away itself, every 100 ms, as a hidden web view's own timers don't keep that pace.
   func testTheNativePathAnnouncesCardFieldsWhileThePageKeepsTakingFieldsAway() async throws {
-    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
-      let pool = String(repeating: "<input type='hidden' name='h' value='x'>", count: 80)
-      try await load("<div id='m'></div><div id='pool'>\(pool)</div>", scripts: order, native: true)
-      try await Task.sleep(for: .milliseconds(150))
-      let card: ([String: Any]) -> Bool = { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] }
-      XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet (\(order))")
-      try await js("document.getElementById('m').innerHTML = \"<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>\"; 0")
-      let start = Date()
-      while !recorder.all("cardFrame").contains(where: card), Date().timeIntervalSince(start) < 4 {
-        try await js("var p = document.getElementById('pool'); if (p.firstChild) p.removeChild(p.firstChild); 0")
-        try await Task.sleep(for: .milliseconds(100))
+    struct Outcome: Sendable {
+      let order: Scripts
+      let hadCardFieldsBefore: Bool
+      let announced: Bool
+      let left: Int
+    }
+    let orders: [Scripts] = [.autofill, .passwordsThenAutofill, .autofillThenPasswords]
+    let poolHtml = String(repeating: "<input type='hidden' name='h' value='x'>", count: 80)
+    let outcomes = try await DOMTestWebViewPool.runConcurrently(orders) { order in
+      try await Self.withLoadedPage("<div id='m'></div><div id='pool'>\(poolHtml)</div>", scripts: order, native: true) { view, rec in
+        try await Task.sleep(for: .milliseconds(150))
+        let card: ([String: Any]) -> Bool = { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] }
+        let hadBefore = rec.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }
+        try await view.evalJS("document.getElementById('m').innerHTML = \"<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>\"; 0")
+        let start = Date()
+        while !rec.all("cardFrame").contains(where: card), Date().timeIntervalSince(start) < 4 {
+          try await view.evalJS("var p = document.getElementById('pool'); if (p.firstChild) p.removeChild(p.firstChild); 0")
+          try await Task.sleep(for: .milliseconds(100))
+        }
+        let left = try await view.evalJS("document.getElementById('pool').childNodes.length") as? Int ?? 0
+        return Outcome(order: order, hadCardFieldsBefore: hadBefore,
+                       announced: rec.all("cardFrame").contains(where: card), left: left)
       }
-      let left = try await js("document.getElementById('pool').childNodes.length") as? Int ?? 0
-      XCTAssertTrue(recorder.all("cardFrame").contains(where: card), "announced while fields were still being taken away (\(order))")
-      XCTAssertGreaterThan(left, 0, "the take-aways hadn't stopped (\(order))")
+    }
+    for o in outcomes {
+      XCTAssertFalse(o.hadCardFieldsBefore, "no card fields yet (\(o.order))")
+      XCTAssertTrue(o.announced, "announced while fields were still being taken away (\(o.order))")
+      XCTAssertGreaterThan(o.left, 0, "the take-aways hadn't stopped (\(o.order))")
     }
   }
 
@@ -595,23 +668,33 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   /// box turned into a password box, K1) are still announced. The page-wide observer attached after they were added has
   /// no record of them, so the engine's wake for them still ticks the watch.
   func testTheNativePathAnnouncesCardFieldsAddedAsTheWatchAttaches() async throws {
-    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
-      try await load("""
+    struct Outcome: Sendable {
+      let order: Scripts
+      let idle: String?
+      let after: String?
+    }
+    let orders: [Scripts] = [.passwordsThenAutofill, .autofillThenPasswords]
+    let outcomes = try await DOMTestWebViewPool.runConcurrently(orders) { order in
+      try await Self.withLoadedPage("""
         <form id="login" action="javascript:void(0)">
           <input id="u" name="username" autocomplete="username" \(Self.style)><input id="p" name="password" \(Self.style)>
         </form>
         <div id="m"></div>
-        """, scripts: order, native: true)
-      try await Task.sleep(for: .milliseconds(150))
-      let idle = try await js("JSON.stringify(window.__dewFields.stats())") as? String
-      XCTAssertEqual(idle?.contains("\"observing\":false"), true, "idle before (\(order)): \(idle ?? "nil")")
-      try await js("""
-        document.getElementById('m').innerHTML = "<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>";
-        document.getElementById('p').type = 'password'; 0
-        """)
-      try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
-      let after = try await js("JSON.stringify(window.__dewFields.stats())") as? String
-      XCTAssertEqual(after?.contains("\"observing\":true"), true, "the login script watches the box (\(order)): \(after ?? "nil")")
+        """, scripts: order, native: true) { view, rec in
+        try await Task.sleep(for: .milliseconds(150))
+        let idle = try await view.evalJS("JSON.stringify(window.__dewFields.stats())") as? String
+        try await view.evalJS("""
+          document.getElementById('m').innerHTML = "<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>";
+          document.getElementById('p').type = 'password'; 0
+          """)
+        try await rec.until(timeout: 3) { rec.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+        let after = try await view.evalJS("JSON.stringify(window.__dewFields.stats())") as? String
+        return Outcome(order: order, idle: idle, after: after)
+      }
+    }
+    for o in outcomes {
+      XCTAssertEqual(o.idle?.contains("\"observing\":false"), true, "idle before (\(o.order)): \(o.idle ?? "nil")")
+      XCTAssertEqual(o.after?.contains("\"observing\":true"), true, "the login script watches the box (\(o.order)): \(o.after ?? "nil")")
     }
   }
 
