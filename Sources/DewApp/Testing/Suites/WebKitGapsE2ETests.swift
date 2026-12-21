@@ -805,8 +805,12 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         app.services.developer.settingChanged()
         let (tab, b) = try await Self.page(ctx, app, d, w, "/nav/a.html")
         let page = try ctx.unwrap(b as? WebKitBrowserHandle, "a WebKit page")
-        let scripts = { page.webView.configuration.userContentController.userScripts.count }
-        let withDew = scripts()
+        // Dew's scripts in its documents: all but the extensions' (E2E's probe extension's), which WebKit keeps in the page.
+        let all = { page.webView.configuration.userContentController.userScripts.map { $0 } }  // a copy: it's live
+        let scripts = { all().filter { script in !page.keptScripts.contains { $0 === script } }.count }
+        let eachOnce = { Set(all().map(ObjectIdentifier.init)).count == all().count }
+        let withDewScripts = all()
+        let withDew = withDewScripts.count
         ctx.expect(withDew > 0, "Dew's scripts in its documents")
         ctx.expect(app.activePageHasPage && !app.activePageIsChromium, "a WebKit page in front: Run this page without Dew is there for it")
         // The command bar's Developer section on it (before, its rows were grayed on a WebKit page).
@@ -829,6 +833,11 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("it runs without Dew", timeout: 5) { tab.liveState.runsWithoutDewSite != nil }
         try await ctx.waitUntil("reloaded", timeout: 15) { !b.state.isLoading && b.state.mainContentLoadedAt != nil }
         ctx.expectEqual(scripts(), 0, "none of Dew's scripts")
+        // Counted again without the extensions' scripts, which stay in the page as they were (none twice).
+        let kept = page.keptScripts
+        let dewCount = withDewScripts.filter { script in !kept.contains { $0 === script } }.count
+        ctx.expect(eachOnce() && kept.allSatisfy { script in withDewScripts.contains { $0 === script } },
+                   "the extensions' scripts stay, each once")
         // Dew's field scripts given again meanwhile (a change to the passkey store, out and back): they wait with the rest,
         // none in the page, and come back once each (`Dew's scripts back`, below).
         let engineRouting = try ctx.unwrap(app.runtime.engine.routing, "WebKit routing")
@@ -868,7 +877,8 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         }
         try await ctx.waitUntil("back with Dew", timeout: 5) { tab.liveState.runsWithoutDewSite == nil }
         ctx.expect(other === b, "the same WebKit page")
-        ctx.expectEqual(scripts(), withDew, "Dew's scripts back")
+        ctx.expectEqual(scripts(), dewCount, "Dew's scripts back")
+        ctx.expect(eachOnce(), "no script in the page twice")
         ctx.expectEqual(try await b.evaluateJavaScript("1"), "1", "the app's script calls answered")
 
         // Slow motion: an animation in the page plays at a quarter of its rate, and at its own once Normal again.

@@ -1158,6 +1158,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   /// Dew's scripts for new documents, out of the page while it runs without Dew (`setRunsWithoutDew`).
   private var heldScripts: [WKUserScript] = []
+  /// The scripts WebKit kept in the page at the last rebuild (`rebuildUserScripts`): the extensions' content scripts.
+  private(set) var keptScripts: [WKUserScript] = []
   /// Slow motion's script for new documents (`setAnimationRate`); nil at Normal.
   private var slowScript: WKUserScript?
   private var animationRate: Double = 1
@@ -1211,10 +1213,16 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   }
 
   /// WebKit takes out user scripts only all together: the page's, minus Dew's while it runs without Dew, plus Slow motion's.
+  /// The extensions' content scripts (WebKit's extension controller's) don't go: they're neither held nor put back, or
+  /// they'd be in the page twice.
   private func rebuildUserScripts() {
     let controller = webView.configuration.userContentController
-    let dew = controller.userScripts.filter { $0 !== slowScript } + heldScripts
+    let before = controller.userScripts.filter { $0 !== slowScript } + heldScripts
     controller.removeAllUserScripts()
+    // A copy: `userScripts` follows the controller's later changes.
+    let kept = controller.userScripts.map { $0 }
+    keptScripts = kept
+    let dew = before.filter { script in !kept.contains { $0 === script } }
     heldScripts = []
     if state.runsWithoutDewSite != nil { heldScripts = dew } else { for script in dew { controller.addUserScript(script) } }
     slowScript = animationRate == 1 ? nil : WKUserScript(source: Self.slowMotionScript(rate: animationRate), injectionTime: .atDocumentStart,
