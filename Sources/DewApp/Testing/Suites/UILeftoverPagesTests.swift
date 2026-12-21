@@ -334,5 +334,101 @@ extension UISuites {
       ctx.expectEqual(favoritePath, "/popup/leftover.html", "the applet stays on its site")
       ctx.capture(w, "sign-in-applet-page")
     }
+
+    s.test("leftover pages: another app's link no app opens leaves the page, and the site's web fallback runs; typed, it fails as a page",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let link = "dew-no-app-e2e://send/?to=1"
+      try ctx.require(NSWorkspace.shared.urlForApplication(toOpen: URL(string: link)!) == nil, "no app opens \(link) here")
+      let page = try ctx.fixture("/popup/app-link-fallback.html", ["to": link, "launch": "load"])
+      let t = try await ctx.workspace(d, "No app", tree: [("load", []), ("click", []), ("own", []), ("blank", []), ("typed", []),
+                                                             ("redirected", [])])
+      @MainActor func open(_ name: String) async throws -> any BrowserHandle {
+        try await ctx.clickRow(d, w, t[name])
+        let b = try await ctx.readyBrowser(d, w, t[name], fixtureReady: false)
+        try await ctx.loadFixture(b, "/popup/leftover.html")
+        return b
+      }
+      @MainActor func errorCard() -> Bool { E2EViewFrames.frame("content.errorPage", in: w) != nil }
+      @MainActor func loadError(_ name: String) -> Int? {
+        UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }?.liveState.loadState.error?.code
+      }
+      // The page's own fallback shows once no app took the link (a second on): the page is still there to show it.
+      @MainActor func staysWithFallback(_ name: String, _ b: any BrowserHandle, _ shot: String) async throws {
+        @MainActor func fallback() async -> Bool {
+          (try? await ctx.js(b, "document.documentElement.dataset.fallback === 'shown'")) == .bool(true)
+        }
+        var shown = false
+        for _ in 0..<30 where !shown {
+          await ctx.sleep(0.2)
+          shown = await fallback()
+        }
+        ctx.capture(w, shot)
+        ctx.expect(shown, "the site's fallback shows")
+        ctx.expect(!errorCard(), "no error over the page")
+        ctx.expect(loadError(name) == nil, "no failed load", "\(loadError(name).map(String.init) ?? "-")")
+        ctx.expectEqual(b.state.url?.path, "/popup/app-link-fallback.html", "the page stays")
+      }
+
+      try await ctx.step("the page opens the link by itself after a redirect: it stays, and offers its web version") {
+        let b = try await open("load")
+        b.load(try ctx.fixture("/redirect", ["to": page.absoluteString]))
+        try await staysWithFallback("load", b, "no-app-link-on-load")
+      }
+
+      try await ctx.step("a click leads there through a redirect: the same") {
+        let b = try await open("click")
+        let via = try ctx.fixture("/redirect", ["to": page.absoluteString]).absoluteString
+        _ = try await ctx.js(b, "(function(){var a=document.createElement('a');a.href=\(ctx.jsString(via));"
+                             + "document.body.appendChild(a);a.click();return true})()", userGesture: true)
+        try await staysWithFallback("click", b, "no-app-link-after-click")
+      }
+
+      try await ctx.step("a click on the page's own app link: the page stays") {
+        let b = try await open("own")
+        b.load(try ctx.fixture("/popup/app-link-fallback.html", ["to": link]))
+        try await ctx.waitForJS(b, "window.__ready === true", timeout: 5)
+        _ = try await ctx.js(b, "document.getElementById('open-app').click(), true", userGesture: true)
+        try await staysWithFallback("own", b, "no-app-link-clicked")
+      }
+
+      try await ctx.step("a new page opened for the link alone has nothing to keep: it fails as a page and says why") {
+        let b = try await open("blank")
+        _ = try await ctx.js(b, "(function(){var a=document.createElement('a');a.href=\(ctx.jsString(link));a.target='_blank';"
+                             + "document.body.appendChild(a);a.click();return true})()", userGesture: true)
+        try await ctx.waitUntil("the new page", timeout: 5) { ctx.children(d, t.ws, of: t["blank"]).count == 1 }
+        let child = ctx.children(d, t.ws, of: t["blank"])[0]
+        try await ctx.waitUntil("Dew can't open this page, in the new page", timeout: 6) {
+          UUID(uuidString: child).flatMap { app.library.tab(withID: $0) }?.liveState.loadState.error?.code
+            == ErrorPageContent.NetError.unknownURLScheme
+        }
+        await ctx.sleep(1.0)   // the card draws
+        ctx.capture(w, "no-app-link-new-page")
+      }
+
+      try await ctx.step("typed, the same link fails as a page and says why") {
+        let b = try await open("typed")
+        b.load(URL(string: link)!)
+        try await ctx.waitUntil("Dew can't open this page", timeout: 6) { errorCard() }
+        ctx.expectEqual(loadError("typed"), ErrorPageContent.NetError.unknownURLScheme, "an unknown scheme")
+        ctx.capture(w, "no-app-link-typed")
+        // Reload clears the card and loads the failed address again (as a reload): it fails again, card and all.
+        b.reload(ignoringCache: false)
+        await ctx.sleep(1.5)
+        ctx.expect(errorCard(), "reloaded, the card shows again")
+        ctx.expectEqual(loadError("typed"), ErrorPageContent.NetError.unknownURLScheme, "reloaded, an unknown scheme again")
+        ctx.capture(w, "no-app-link-typed-reloaded")
+      }
+
+      try await ctx.step("Dew's own load that the server sends on to the link, over a page: it fails as a page and says why") {
+        let b = try await open("redirected")
+        b.load(try ctx.fixture("/redirect", ["to": link]))
+        try await ctx.waitUntil("Dew can't open this page", timeout: 6) { errorCard() }
+        ctx.expectEqual(loadError("redirected"), ErrorPageContent.NetError.unknownURLScheme, "an unknown scheme")
+        await ctx.sleep(1.0)   // the card draws
+        ctx.capture(w, "no-app-link-typed-redirected")
+      }
+    }
   }
 }

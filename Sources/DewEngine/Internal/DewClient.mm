@@ -739,7 +739,19 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
     // "Open <App>?" dialog; the app prompts ("Opening <App>" + Always allow).
     NSURL* handlerApp = [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:url];
     if (!handlerApp) {
-      return false;  // Chromium shows ERR_UNKNOWN_URL_SCHEME.
+      // No app on this Mac opens it. A page asking for it (its script, a click, a redirect, a frame) stays as it is, as
+      // in Chrome: nothing opens and nothing takes its place, so the site's own fallback (its web version) can run.
+      // Dew's own load fails as a page that can't open instead (ERR_UNKNOWN_URL_SCHEME, which says why): the address
+      // typed or opened by Dew, a server redirect of that load (no page of the site loaded to fall back), and a reload
+      // or back or forward to the failed address (the error's own entry, shown again). So does a page that shows
+      // nothing yet (a new page opened for the link).
+      const cef_transition_type_t transition = request->GetTransitionType();
+      const uint32_t source = transition & TT_SOURCE_MASK;
+      const bool ownLoad =
+          main && (source == TT_EXPLICIT || source == TT_RELOAD || (transition & TT_FORWARD_BACK_FLAG) != 0);
+      const std::string shown = main ? frame->GetURL().ToString() : std::string("-");
+      const bool nothingShown = shown.empty() || shown == "about:blank";
+      return !(ownLoad || nothingShown);
     }
     NSURL* origin = ToURL(frame->GetURL());
     DewPromptRequest* req = [DewPromptRequest externalProtocolWithURL:url

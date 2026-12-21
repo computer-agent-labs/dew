@@ -1,0 +1,35 @@
+<!doctype html>
+<html data-fixture="popup.app-link-fallback">
+<head>
+<meta charset="utf-8">
+<title>Open in the app</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+</head>
+<body>
+<h1>Open in the app</h1>
+<p>Like a chat site's "send a message" page: it opens the app link as it loads (<code>launch=load</code>), or on a click
+of <a id="open-app" href="#">Open the app</a>, and offers its web version when no app took it.</p>
+<p id="fallback" hidden>No app opened it: <a href="/nav/a.html">use the web version</a></p>
+<script>
+(function () {
+  var to = F.params.get('to');
+  document.getElementById('open-app').href = to;
+  // No app took the link within a second (the page kept focus and is still shown): offer the web version.
+  var blurred = false;
+  window.addEventListener('blur', function () { blurred = true; });
+  setTimeout(function () {
+    if (blurred || document.hidden) return;
+    document.getElementById('fallback').hidden = false;
+    document.documentElement.dataset.fallback = 'shown';
+  }, 1200);
+  F.ready();
+  function launch() { window.location.href = to; }
+  if (F.params.get('launch') === 'load') {
+    if (document.readyState === 'complete') { launch(); } else { window.addEventListener('load', launch); }
+  }
+})();
+</script>
+</body>
+</html>
