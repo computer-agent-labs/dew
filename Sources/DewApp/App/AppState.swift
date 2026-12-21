@@ -577,6 +577,13 @@ final class AppState {
     return mainPaneTab === tab || (splitScreenShowsSideTab && currentWorkspace?.secondaryTab === tab)
   }
 
+  /// No page shows in the window: no main page or favorite, and no side page in the split screen (an unload of the shown
+  /// page left it so, `AppEffects.showSidebarAfterUnload`).
+  var showsNoPage: Bool {
+    guard let workspace = currentWorkspace else { return true }
+    return workspace.primaryTab == nil && activeFavorite == nil && !(workspace.secondaryTab.map(panesWouldShow) ?? false)
+  }
+
   // MARK: Swipe chain: the panes wait
 
   /// A quick chain of workspace swipes is under way: the sidebar

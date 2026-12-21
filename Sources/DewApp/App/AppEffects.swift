@@ -635,10 +635,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }
   func showSidebarAfterUnload(in workspace: Workspace) {
-    guard app.currentWorkspace === workspace, workspace.primaryTab == nil,
-          !(workspace.secondaryTab.map { app.panesWouldShow($0) } ?? false),
-          app.activeFavorite == nil, !app.layout.showLeftPanel else { return }
-    withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+    guard app.currentWorkspace === workspace, app.showsNoPage, !app.layout.showLeftPanel else { return }
+    // As the edge brings it out, so the pointer leaving it hides it again (the hidden sidebar is always the floating one).
+    app.edgeReveal.revealUntilPointerLeaves()
   }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"

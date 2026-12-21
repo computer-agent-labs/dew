@@ -15,6 +15,9 @@ import DewCore
 /// place of the workspace switcher HUD): ⌘ held, and a workspace switch to show. The sidebar stays out while any lease
 /// holds it, wherever the pointer goes; the last one let go hides it, unless the pointer is on it or a popover of it is
 /// open, and then it stays as if the edge had revealed it, going when the pointer leaves.
+///
+/// Unloading the shown page brings it out too (`revealUntilPointerLeaves`): as the edge's, except it stays until the
+/// pointer has been on it or the window shows a page again.
 @MainActor
 final class EdgeRevealController {
   unowned let app: AppState
@@ -26,7 +29,12 @@ final class EdgeRevealController {
   weak var stoplightIsland: StoplightIsland?
   private var topRevealTask: Task<Void, Never>?
   private var topHideTask: Task<Void, Never>?
-  private(set) var revealedByHover = false
+  private(set) var revealedByHover = false {
+    didSet { if !revealedByHover { waitsForPointer = false } }
+  }
+  /// Out by `revealUntilPointerLeaves`, and neither has the pointer been on it nor has a page shown since: the edge's hide
+  /// holds off until one has.
+  private var waitsForPointer = false
 
   /// What holds the hidden sidebar out besides the edge (workspace row only).
   enum Lease: Hashable {
@@ -180,6 +188,13 @@ final class EdgeRevealController {
     // The panel, and the gap between it and the window's edge (`ShellGeometry.sidebarPanel`).
     let overPanel = x >= 0 && x <= reach && inside
     guard revealedByHover, leases.isEmpty else { return }
+    // Brought out from elsewhere (`revealUntilPointerLeaves`): it stays until the pointer has been on it, wherever the
+    // pointer is now, or until a page shows again (⌘T, a link from another app), which it would otherwise stay over;
+    // from then on it goes as the edge's does.
+    if waitsForPointer {
+      guard overPanel || !app.showsNoPage else { return }
+      waitsForPointer = false
+    }
     if x < -200 || !inside || x > across {
       hide()
     } else if overPanel || x <= 1 {
@@ -217,6 +232,8 @@ final class EdgeRevealController {
   private func reveal() {
     cancelSidebarTimers()
     guard layout.leftPanelFloatingEnabled, !layout.showLeftPanel else { return }
+    // A wait left from an unload's reveal hidden another way (focus mode, the toggle, the CLI) isn't this reveal's.
+    waitsForPointer = false
     revealedByHover = true
     withAppAnimation(.fastSnap) {
       layout.showLeftPanel = true
@@ -227,6 +244,17 @@ final class EdgeRevealController {
       }
     }
     app.updateMouseShield()
+  }
+
+  /// Brings the hidden sidebar out as the edge does, for something other than the pointer (the shown page unloaded:
+  /// `AppEffects.showSidebarAfterUnload`). It stays out until the pointer has been on it, so it shows wherever the
+  /// pointer is, then goes when the pointer leaves it, as the edge's does. A page shown again in the meantime ends the
+  /// wait: the next move off it hides it. Set straight on the layout it was out for
+  /// good: the edge's hide only takes back what it brought out.
+  func revealUntilPointerLeaves() {
+    guard layout.leftPanelFloatingEnabled, !layout.showLeftPanel else { return }
+    reveal()
+    waitsForPointer = revealedByHover
   }
 
   /// A floating strip at the top owns the top edge: the top bar comes and goes with it (`reveal`, `hide`).
