@@ -326,7 +326,8 @@ public final class Preferences {
   /// Half of Settings › Websites › Default settings › "Engine" (`DefaultEngineChoice`; Advanced's "Play protected video
   /// with WebKit" switch before): pages on Dew's DRM list open in a WebKit page (FairPlay) with a Safari-shaped user
   /// agent, with the fallback to Chromium and to Safari or Chrome (`WebKitRouting`). On by default; off, with the
-  /// default row's engine not WebKit, nothing of it runs and WebKit never loads. Synced, with the default row's engine,
+  /// default row's engine not WebKit, nothing switches by itself (a protected video that fails still offers Try in
+  /// WebKit, which loads WebKit then). Synced, with the default row's engine,
   /// so the whole picker is the account's (an older build kept it per Mac, and still does).
   public var playProtectedVideoWithWebKit: Bool {
     didSet { defaults.set(playProtectedVideoWithWebKit, forKey: Keys.playProtectedVideoWithWebKit) }

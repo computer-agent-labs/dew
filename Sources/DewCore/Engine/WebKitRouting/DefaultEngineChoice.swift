@@ -8,7 +8,8 @@ import Foundation
 /// WebKit for protected video on or off as it showed it. Before macOS 15.4 only protected video goes to WebKit
 /// (`WebKitRouting.webKitPagesEverywhere`).
 public enum DefaultEngineChoice: String, CaseIterable, Sendable {
-  /// Every page in Chromium: WebKit never loads, and sites' own Engine choices wait (the old switch off).
+  /// Every page in Chromium, sites' own Engine choices waiting (the old switch off): nothing switches by itself, but a
+  /// protected video that fails still offers Try in WebKit, which loads WebKit then.
   case chromium
   /// Chromium, with the DRM list's streaming sites in WebKit (the default; the old switch on).
   case chromiumWithProtectedVideoInWebKit

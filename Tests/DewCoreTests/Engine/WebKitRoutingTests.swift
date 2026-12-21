@@ -805,7 +805,7 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(bar?.reason, .bothFailed)
     XCTAssertEqual(bar?.offer, .init(report: true), "tried in both: no Try, Report")
     XCTAssertEqual(bar?.otherBrowser?.name, "Chrome", "the bar's second browser")
-    XCTAssertEqual(bar?.reportText, "Protected video on netflix.com doesn't play in Dew. Chromium: license request refused. WebKit: playback error.",
+    XCTAssertEqual(bar?.reportText, "Protected video on netflix.com doesn't play in Dew. Chromium: key request refused. WebKit: playback error.",
                    "the site and the kinds, nothing else")
     page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1b")!, userGesture: true, isRedirect: false)
     await settle()
@@ -822,10 +822,68 @@ final class WebKitRoutingTests: XCTestCase {
   /// A license request no update answered (`licenseUnanswered`: a license server's refusal a player turns into its own
   /// error) on a Chromium page: the bar, as a stall's.
   func testAnUnansweredLicenseShowsTheBar() async {
+    let unanswered = #"{"kind":"license-unanswered","keySystem":"com.widevine.alpha","waitedMs":15050,"everUsable":false,"trusted":true}"#
+    let answered = #"{"kind":"license-answered","keySystem":"com.widevine.alpha","trusted":true}"#
     let tab = await openTab("https://example.com/video/1")
-    report(tab, #"{"kind":"license-unanswered","keySystem":"com.widevine.alpha","waitedMs":15050,"everUsable":false,"trusted":true}"#)
+    report(tab, unanswered)
     XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .stalled)
     XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: true))
+    // The license came after all (the person pressed play on a player that asks only then): the bar goes.
+    report(tab, answered)
+    XCTAssertNil(tab.liveState.protectedVideoBar)
+
+    // After WebKit failed on a listed site: both engines "failed", but an unanswered license never moves the page (it may
+    // be a player waiting for play); the bar offers WebKit, and goes when the license comes.
+    let listed = await openTab("https://www.netflix.com/watch/1")
+    report(listed, webKitFails)
+    await settle()
+    let c = page(listed)
+    XCTAssertEqual(c.pageEngine, .chromium)
+    report(listed, unanswered)
+    await settle()
+    XCTAssertTrue(page(listed) === c, "no move")
+    XCTAssertEqual(listed.liveState.protectedVideoBar?.offer, .init(tryWebKit: true, report: true))
+    report(listed, answered)
+    XCTAssertNil(listed.liveState.protectedVideoBar)
+    // Another failure's bar stays: only the unanswered license's goes with its answer, even when a license went
+    // unanswered after that failure and then came.
+    let refused = await openTab("https://example.com/video/2")
+    report(refused, chromiumFails)
+    report(refused, answered)
+    XCTAssertNotNil(refused.liveState.protectedVideoBar)
+    report(refused, unanswered)
+    report(refused, answered)
+    XCTAssertEqual(refused.liveState.protectedVideoBar?.reason, .failed, "the refused key request's bar stays")
+    // An earlier page's failure doesn't keep the next page's license bar: that page's bar is the license wait's own.
+    let lesson = await openTab("https://example.com/video/3")
+    report(lesson, chromiumFails)
+    XCTAssertEqual(lesson.liveState.protectedVideoBar?.reason, .failed)
+    page(lesson).simulateNavigation(to: URL(string: "https://example.com/video/4")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertNil(lesson.liveState.protectedVideoBar, "the next page starts without the bar")
+    report(lesson, unanswered)
+    XCTAssertEqual(lesson.liveState.protectedVideoBar?.reason, .stalled)
+    report(lesson, answered)
+    XCTAssertNil(lesson.liveState.protectedVideoBar, "the next page's license came: its bar goes")
+    // A stall's bar (no key came, like the license wait) goes when the license comes: a license server slower than 15 s.
+    let slow = await openTab("https://example.com/video/5")
+    report(slow, #"{"kind":"stall","stalledMs":15050,"advanced":false,"paused":false,"hidden":false,"keySystem":"com.widevine.alpha","trusted":true}"#)
+    XCTAssertEqual(slow.liveState.protectedVideoBar?.reason, .stalled)
+    report(slow, unanswered)
+    report(slow, answered)
+    XCTAssertNil(slow.liveState.protectedVideoBar, "the stall's bar goes with the license")
+    // Both failed and put back where the visit started: the license coming there takes the Report bar away too.
+    let back = await openTab("https://example.com/video/6")
+    report(back, unanswered)
+    runtime.webKitRouting.tryIn(back, .webkit)
+    await settle()
+    report(back, webKitFails)
+    await settle()
+    XCTAssertEqual(page(back).pageEngine, .chromium, "put back where the visit started")
+    XCTAssertEqual(back.liveState.protectedVideoBar?.reason, .bothFailed)
+    report(back, unanswered)
+    report(back, answered)
+    XCTAssertNil(back.liveState.protectedVideoBar, "the license came where the page was put back: the bar goes")
   }
 
   /// The switch off is only the automatic switch: Chromium's pages still watch, a failure shows the bar with Try in WebKit,

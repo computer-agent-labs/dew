@@ -470,14 +470,26 @@ public final class WebKitRouting {
   func playbackReport(_ body: String, origin: URL?, isMainFrame: Bool, browser: any BrowserHandle, tab: BrowserTab) {
     guard watches, let report = ProtectedPlaybackReport.decode(body) else { return }
     let engine = browser.pageEngine
+    if report.kind == .licenseAnswered {
+      // The license came after all (a player that asks only once the person presses play, a slow server): the bar the
+      // wait showed goes.
+      guard ProtectedPlaybackClassifier.isThePages(report, frameURL: origin, isMainFrame: isMainFrame, pageURL: browser.state.url),
+            var page = pages[tab.id], page.funnel.licenseAnswered(in: engine) else { return }
+      pages[tab.id] = page
+      tab.liveState.protectedVideoBar = nil
+      log?("webkit routing: the unanswered license came in \(engine.rawValue)")
+      return
+    }
     guard let failure = ProtectedPlaybackClassifier.classify(report, engine: engine, frameURL: origin, isMainFrame: isMainFrame,
                                                              pageURL: browser.state.url) else { return }
     var page = pages[tab.id] ?? Page()
     // Loading it again by itself only when nothing is lost: nothing typed, no sign-in or payment under way, and a
     // document a bodyless GET reached (a form post's isn't loaded again as a GET).
     let held = page.edited || page.lock.isHeld || !page.replayable
+    // A license nobody answered may be a player waiting for the person to press play: the bar only, never a move (the
+    // license coming after all takes the bar away).
     let action = page.funnel.failed(in: engine, failure: failure, automaticWebKit: page.automaticWebKit, hasUnsavedInput: held,
-                                    automatic: isOn)
+                                    automatic: isOn && failure != .licenseUnanswered)
     if case .returnTo(let start) = action {
       // The visit's choice now: back in the engine it started in (Back and its next pages keep it, as the bar's).
       page.automaticWebKit = false

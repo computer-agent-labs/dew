@@ -3,18 +3,30 @@
 <h1>Protected video whose license is refused (E2E)</h1>
 <div id="player"><video id="v" width="320" height="180" muted playsinline></video></div>
 <p id="s">start</p>
+<p id="e"></p>
 <script>
-// WebKit routing's funnel, Chromium (webkit-routing E2E): a Widevine stream (Shaka Player's public demo, its init segment
-// through Media Source) whose license server answers 403 (the fixture server's /status/403) to the page's real license
-// requests, tried twice a second apart as players do. The page then shows its own error and takes its video element out
-// of the page without closing the key session, as a player that disposes of itself on an error does. The element never
-// has an error of its own and never waits for a key while playing: only the license request no update answered shows
-// that playback failed.
+// WebKit routing's license watch, Chromium (webkit-routing E2E): a Widevine stream (Shaka Player's public demo, its init
+// segment through Media Source) whose key session asks for a license as the page loads, nobody pressing play. `mode`:
+// - refused (the default): the license server answers 403 (the fixture server's /status/403), tried twice a second apart
+//   as players do; the page shows its own error and leaves its video element paused in the page, its key session open,
+//   as a player whose error only puts up its message does. The element never has an error of its own and never waits
+//   for a key while playing: only the license request no update answered shows that playback failed.
+// - held: the page holds the license request until the person presses play (a player that asks only then);
+//   `window.__drmPlay()` stands for the press (a script's play() may be refused by the site's Auto-Play): the request
+//   then goes to Shaka's demo license server.
+// - slow: Shaka's demo license server answers, 8 s after the request.
+// - elsewhere: two sessions on the stream's init data: one answered by Shaka's demo license server (a usable key), the
+//   other refused (403) and never answered.
 // Widevine comes with Chromium's component updater, a minute or two into a fresh profile: the page waits for it first.
 const BASE = 'https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/';
+const PROXY = 'https://cwip-shaka-proxy.appspot.com/no_auth';
+const REFUSE = location.origin + '/status/403';
+const mode = new URLSearchParams(location.search).get('mode') || 'refused';
 const v = document.getElementById('v'), s = document.getElementById('s');
-const T = window.__drm = { stage: 'start', licenseRequests: 0, licenseStatus: null, error: null, removed: false };
+const T = window.__drm = { mode, stage: 'start', licenseRequests: 0, licenseStatus: null, updates: 0, usable: false, error: null };
 const say = t => { T.stage = t; s.textContent = t; };
+const look = () => Object.assign(T, { connected: v.isConnected, paused: v.paused, elementError: v.error ? v.error.code : null,
+                                      hidden: document.hidden });
 const config = [{
   initDataTypes: ['cenc'],
   videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: 'SW_SECURE_CRYPTO' }],
@@ -24,10 +36,27 @@ const playerError = why => {
   if (T.error) return;
   T.error = why;
   say('player-error');
-  v.remove();  // the player disposed of: its session stays open
-  T.removed = !v.isConnected;
-  document.getElementById('player').textContent = 'This video is protected. Try another browser.';
+  document.getElementById('e').textContent = 'This video is protected. Try another browser.';
+  look();
 };
+// One license request, answered or refused: a 2xx answer goes to `update`.
+const ask = async (session, message, url) => {
+  T.licenseRequests++;
+  try {
+    const r = await fetch(url, { method: 'POST', body: message });
+    T.licenseStatus = r.status;
+    if (!r.ok) return false;
+    await session.update(await r.arrayBuffer());
+    T.updates++;
+    return true;
+  } catch (err) {
+    T.askError = String(err && (err.name + ': ' + err.message));
+    return false;
+  }
+};
+const watchKeys = session => session.addEventListener('keystatuseschange', () => {
+  session.keyStatuses.forEach(st => { if (st === 'usable') T.usable = true; });
+});
 (async () => {
   say('waiting-for-widevine');
   let access = null;
@@ -43,36 +72,61 @@ const playerError = why => {
   try {
     const keys = await access.createMediaKeys();
     await v.setMediaKeys(keys);
-    let asked = false;
+    let asked = false, pressed = null;
     v.addEventListener('encrypted', async e => {
       if (asked) return;
       asked = true;
       const session = keys.createSession();
+      watchKeys(session);
       session.addEventListener('message', async m => {
-        // Two tries a second apart, then the player's own error.
-        for (let attempt = 0; attempt < 2; attempt++) {
-          T.licenseRequests++;
-          const r = await fetch(location.origin + '/status/403', { method: 'POST', body: m.message });
-          T.licenseStatus = r.status;
-          if (r.ok) { await session.update(await r.arrayBuffer()); return; }
-          await sleep(1000);
+        if (mode === 'refused') {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            if (await ask(session, m.message, REFUSE)) return;
+            await sleep(1000);
+          }
+          playerError('license ' + T.licenseStatus);
+        } else if (mode === 'held') {
+          // Held until the press; a later message (after the license) is answered straight away.
+          if (!T.pressed) {
+            say('held');
+            await new Promise(r => { pressed = r; });
+          }
+          if (await ask(session, m.message, PROXY)) say('answered');
+        } else if (mode === 'slow') {
+          await sleep(8000);
+          await ask(session, m.message, PROXY);
+          say('answered');
+        } else if (mode === 'elsewhere') {
+          await ask(session, m.message, PROXY);
+          const other = keys.createSession();
+          watchKeys(other);
+          other.addEventListener('message', async o => {
+            await ask(other, o.message, REFUSE);
+            say('answered-and-refused');
+          });
+          await other.generateRequest(e.initDataType, e.initData);
         }
-        playerError('license ' + T.licenseStatus);
       });
       await session.generateRequest(e.initDataType, e.initData);
-      say('requested');
     });
+    window.__drmPlay = () => {
+      v.play().then(() => { T.played = true; }, err => { T.played = String(err && err.name); });
+      T.pressed = !!pressed;
+      if (pressed) pressed();
+      return true;
+    };
     const ms = new MediaSource();
     v.src = URL.createObjectURL(ms);
     await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
     const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.42c01e"');
     const init = await fetch(BASE + 'v-0144p-0100k-libx264.mp4', { headers: { Range: 'bytes=0-1093' } });
-    sb.appendBuffer(await init.arrayBuffer());
     say('loading');
-    v.play().catch(() => {});
+    sb.appendBuffer(await init.arrayBuffer());
   } catch (err) {
     T.error = String(err && (err.name || err.message || err));
     say('error');
   }
+  look();
+  setInterval(look, 500);
 })();
 </script></body></html>

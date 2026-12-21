@@ -3027,19 +3027,21 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
             keySystem: (keysKS && keysKS.get(el.mediaKeys)) || null });
     }
   };
-  // Protected playback's failures, for WebKit routing's funnel (the app's ProtectedPlaybackClassifier judges them), only
-  // while WebKit routing is on, Websites › Default settings › Engine other than Chromium (`drmWatch`: the browser's flag
-  // when the document started, then "dew.drmwatch" through the control below; never on, none of these hooks is
-  // installed; turned off, they report nothing): the key system a
+  // Protected playback's failures, for WebKit routing's funnel (the app's ProtectedPlaybackClassifier judges them),
+  // whenever the engine can make WebKit pages, Websites › Default settings › Engine set to Chromium included (`drmWatch`:
+  // the browser's flag when the document started, then "dew.drmwatch" through the control below; never on, none of these
+  // hooks is installed; turned off, they report nothing): the key system a
   // page asked for and was refused when it never got one and media on the page then fails, a key session's generateRequest / update
   // refused, keys gone output-restricted or internal-error (with how many are still usable: one restricted beside a
   // usable one is a quality cap), an element's error while it has media keys, and `waitingforkey` with no playback for
   // 10 s of visible, playing time (a pause keeps what was counted, hidden then shown starts again; any progress ends
   // it; an `update` since the wait began says a license came), and a key session's license request (its `message`) with
-  // no `update` for 15 s while no key in the document was ever usable (a license server that refused: the player raises
-  // its own error, not the element's, and may take its element away at once; the session closed first is a player
-  // done with it). Turned off, the wrappers call straight through. Facts only, a few per document. The page's promises are handed back as promises that settle the
-  // same way (a refusal the page doesn't handle still surfaces as unhandled), never the page's own with a handler added.
+  // no `update` for 15 s of the page showing while no key in the document was ever usable (a license server that
+  // refused: the player raises its own error, not the element's, and its element may wait paused or be taken away; the
+  // session closed first is a player done with it), then that request's answer if it comes after all. Turned off, the
+  // wrappers call straight through. Facts only, a few per document. The page's promises are handed back as promises that
+  // settle the same way (a refusal the page doesn't handle still surfaces as unhandled), never the page's own with a
+  // handler added.
   let drmTold = 0;
   const drm = o => {
     if (!drmWatch || drmTold >= 20) return;
@@ -3049,9 +3051,10 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   };
   // Made with the hooks (`installDrm`): a document with the watch off allocates none of the watch's maps.
   let keysKS = null, sessionKS = null;
-  // License requests not answered yet (each session's latest `message`, when it came), whether any key in the document
-  // was ever usable, and whether the unanswered request was told (once per document).
-  let unanswered = null, everUsable = false, licenseTold = false;
+  // License requests not answered yet (each session's latest `message`: how long the page has shown since, its key
+  // system), the sessions they're on (held weakly, for the count), whether any key in the document was ever usable, and
+  // the unanswered request told (once per document; its answer is told too).
+  let unanswered = null, waiting = null, licenseTimer = 0, everUsable = false, licenseTold = false, toldSession = null;
   const promiseThen = Promise.prototype.then, WeakRefOf = WeakRef;
   const settled = (p, ok, bad) => Reflect.apply(promiseThen, p, [v => { try { ok && ok(v); } catch (e) {} return v; },
                                                                  err => { try { bad && bad(err); } catch (e) {} throw err; }]);
@@ -3137,6 +3140,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     keysKS = new WeakMap();
     sessionKS = new WeakMap();
     unanswered = new WeakMap();
+    waiting = new Set();
     probing = new WeakMap();
     probeCounting = new Set();
     document.addEventListener('visibilitychange', () => {
@@ -3174,8 +3178,15 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     wrapMethod(window.MediaKeySession && MediaKeySession.prototype, 'update', (target, self, args) => {
       if (!drmWatch) return Reflect.apply(target, self, args);
       unanswered.delete(self);  // answered, whatever the CDM makes of it
-      return settled(Reflect.apply(target, self, args), () => { lastUpdate = performance.now(); },
-                     () => drm({ kind: 'update-rejected', keySystem: sessionKS.get(self) || null }));
+      const told = !!toldSession && toldSession.deref() === self;
+      return settled(Reflect.apply(target, self, args), () => {
+        lastUpdate = performance.now();
+        // The request told as unanswered got its license after all (the person pressed play on a player that asks only
+        // then, a slow server): the bar it showed goes, once (a usable key below may have said so first).
+        if (!told || !toldSession) return;
+        toldSession = null;
+        drm({ kind: 'license-answered', keySystem: sessionKS.get(self) || null });
+      }, () => drm({ kind: 'update-rejected', keySystem: sessionKS.get(self) || null }));
     });
     const stalls = new WeakMap();
     // The watched players, held weakly: one taken out of the document while paused (no timer then) can go at once,
@@ -3228,6 +3239,28 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   if (drmWatch) installDrm();
   document.addEventListener('error', onError, true);
   let hookKeySession = null;
+  // Once a second while a license request waits: the count runs only while the page shows (hidden, it starts again), as
+  // the stall's does; it stops with the request's `update`, its session closing, a usable key in the document, or the
+  // one tell.
+  const licenseTick = () => {
+    const now = performance.now();
+    for (const ref of waiting) {
+      const session = ref.deref(), w = session && unanswered.get(session);
+      if (!w) { waiting.delete(ref); continue; }
+      if (document.hidden) { w.counted = 0; w.since = now; continue; }
+      w.counted += now - w.since;
+      w.since = now;
+      if (!drmWatch || licenseTold || everUsable || w.counted < 15000) continue;
+      licenseTold = true;
+      toldSession = new WeakRefOf(session);
+      drm({ kind: 'license-unanswered', keySystem: w.ks, waitedMs: Math.round(w.counted), everUsable: false, hidden: document.hidden });
+    }
+    if (!waiting.size || licenseTold || everUsable || !drmWatch) {
+      clearInterval(licenseTimer);
+      licenseTimer = 0;
+      waiting.clear();
+    }
+  };
   try {
     const MK = window.MediaKeys && MediaKeys.prototype;
     if (MK && typeof MK.createSession === 'function') {
@@ -3244,21 +3277,24 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
             let usable = 0;
             session.keyStatuses.forEach(s => { if (s === 'usable') usable++; else if (s !== 'status-pending') bad.push(s); });
             if (usable) everUsable = true;
+            // A key usable after an unanswered license was told (the player's license came, on this session or a new
+            // one it made on play): the bar it showed goes.
+            if (usable && toldSession && drmWatch) {
+              toldSession = null;
+              drm({ kind: 'license-answered', keySystem: ks });
+            }
             if (bad.length) tell(`key session statuses ${[...new Set(bad)].join(',')}`);
             const broken = bad.find(s => s === 'output-restricted' || s === 'internal-error');
             if (broken) drm({ kind: 'key-status', keySystem: ks, status: broken, usable });
           });
-          // A license request: answered by an `update` (the wrapper above), or told after 15 s while nothing in the
-          // document ever had a usable key. A player's own retries end in an `update` well inside that.
+          // A license request: answered by an `update` (the wrapper above), or told once the page has shown for 15 s
+          // with it unanswered while nothing in the document ever had a usable key (`licenseTick`). A player's own
+          // retries end in an `update` well inside that.
           session.addEventListener('message', e => {
             if (!drmWatch || !unanswered || !e.isTrusted || licenseTold || !ks || !protectedKS(ks) || e.messageType !== 'license-request') return;
-            const asked = performance.now();
-            unanswered.set(session, asked);
-            setTimeout(() => {
-              if (!drmWatch || licenseTold || everUsable || unanswered.get(session) !== asked) return;
-              licenseTold = true;
-              drm({ kind: 'license-unanswered', keySystem: ks, waitedMs: Math.round(performance.now() - asked), everUsable: false });
-            }, 15050);
+            unanswered.set(session, { counted: 0, since: performance.now(), ks });
+            waiting.add(new WeakRefOf(session));
+            if (!licenseTimer) licenseTimer = setInterval(licenseTick, 1000);
           });
           // Closed by the player (torn down, or its keys expired): not a request left waiting.
           try { Reflect.apply(promiseThen, session.closed, [() => { if (unanswered) unanswered.delete(session); }]); } catch (e) {}

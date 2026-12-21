@@ -72,6 +72,8 @@ final class ProtectedPlaybackTests: XCTestCase {
        "a document that played (a spare session it never used)"),
       (.init(kind: .licenseUnanswered, keySystem: ck, waitedMs: 20_000, everUsable: false), .chromium, nil, "Clear Key"),
       (.init(kind: .licenseUnanswered, keySystem: fps, waitedMs: 20_000, everUsable: false), .webkit, nil, "WebKit's watcher sends none"),
+      (.init(kind: .licenseUnanswered, keySystem: wv, hidden: true, waitedMs: 20_000, everUsable: false), .chromium, nil, "a hidden page's"),
+      (.init(kind: .licenseAnswered, keySystem: wv), .chromium, nil, "the license came: no failure"),
     ]
     for (report, engine, frame, why) in rows {
       XCTAssertNil(classify(report, engine, frame: frame), why)
@@ -99,12 +101,12 @@ final class ProtectedPlaybackTests: XCTestCase {
     f.switched(to: .chromium)
     XCTAssertNil(f.documentCommitted(page, engine: .chromium))
     // Both engines failed: back to WebKit, where the visit started, and its document shows the bar with Report.
-    XCTAssertEqual(f.failed(in: .chromium, failure: .licenseUnanswered, automaticWebKit: false, hasUnsavedInput: false), .returnTo(.webkit))
-    XCTAssertEqual(f.failures, [.webkit: .stall, .chromium: .licenseUnanswered], "what failed where, for the report")
+    XCTAssertEqual(f.failed(in: .chromium, failure: .updateRejected, automaticWebKit: false, hasUnsavedInput: false), .returnTo(.webkit))
+    XCTAssertEqual(f.failures, [.webkit: .stall, .chromium: .updateRejected], "what failed where, for the report")
     XCTAssertEqual(f.documentCommitted(page, engine: .webkit), .init(report: true), "the returned document's bar")
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: false, hasUnsavedInput: false), .none, "the bar once per attempt")
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false), .none, "the bar once per attempt")
     f.documentCommitted(URL(string: "https://www.netflix.com/watch/2")!, engine: .webkit)
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false), .showBar(.init(report: true)),
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false), .showBar(.init(report: true)),
                    "each document its own bar; back where it started: nothing to load again, no loop")
     XCTAssertTrue(f.switchedToChromium, "the visit's switches stay")
   }
@@ -112,9 +114,9 @@ final class ProtectedPlaybackTests: XCTestCase {
   func testChromiumFailureOffersWebKitWhenNotTried() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .chromium)
-    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: false), .showBar(.init(tryWebKit: true)))
+    XCTAssertEqual(f.failed(in: .chromium, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false), .showBar(.init(tryWebKit: true)))
     f.switched(to: .webkit)  // Try in WebKit
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: false, hasUnsavedInput: false), .returnTo(.chromium),
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false), .returnTo(.chromium),
                    "both failed: back to Chromium, where the visit started")
     XCTAssertNil(f.documentCommitted(page, engine: .webkit), "a document in another engine than the start: no bar of its own")
   }
@@ -124,13 +126,13 @@ final class ProtectedPlaybackTests: XCTestCase {
   func testAutomaticSwitchOffOffersInstead() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .chromium)
-    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: false, automatic: false), .showBar(.init(tryWebKit: true)))
+    XCTAssertEqual(f.failed(in: .chromium, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false, automatic: false), .showBar(.init(tryWebKit: true)))
     f.switched(to: .webkit)
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: false, hasUnsavedInput: false, automatic: false),
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false, automatic: false),
                    .showBar(.init(tryChromium: true, report: true)), "Load in Chromium, not a switch by itself")
     var g = ProtectedVideoFunnel()
     g.documentCommitted(page, engine: .webkit)
-    XCTAssertEqual(g.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false, automatic: false), .showBar(.init(tryChromium: true)),
+    XCTAssertEqual(g.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false, automatic: false), .showBar(.init(tryChromium: true)),
                    "a listed WebKit page off: no reload by itself")
   }
 
@@ -138,28 +140,28 @@ final class ProtectedPlaybackTests: XCTestCase {
   func testBothFailedWithUnsavedInputOffersTheStartEngine() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .webkit)
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
     f.switched(to: .chromium)
     f.documentCommitted(page, engine: .chromium)
-    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: true), .showBar(.init(tryWebKit: true, report: true)))
+    XCTAssertEqual(f.failed(in: .chromium, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: true), .showBar(.init(tryWebKit: true, report: true)))
   }
 
   func testUnsavedInputHoldsTheSwitch() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .webkit)
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: true), .showBar(.init(tryChromium: true)))
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: true), .showBar(.init(tryChromium: true)))
     XCTAssertFalse(f.switchedToChromium)
   }
 
   func testAnotherSiteIsANewVisit() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .webkit)
-    _ = f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false)
+    _ = f.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false)
     f.documentCommitted(URL(string: "https://www.netflix.com/browse")!, engine: .chromium)
     XCTAssertTrue(f.switchedToChromium, "the same site: the same visit")
     f.documentCommitted(URL(string: "https://www.disneyplus.com/")!, engine: .webkit)
     XCTAssertFalse(f.switchedToChromium)
-    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
+    XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
   }
 
   // MARK: Saved failures

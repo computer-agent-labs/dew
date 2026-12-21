@@ -242,10 +242,10 @@ final class ReportSheet: NSView {
 
   private func load() {
     let draft = backend?.reports.drafts[request.kind] ?? ""
-    // Words it was opened with (`ReportRequest.text`) go after what's drafted, once.
+    // Words it was opened with (`ReportRequest.text`) go after what's drafted, once. They join the draft only when the
+    // person types (`textChanged`): closed untouched, the next report starts without them.
     if let text = request.text, !draft.contains(text) {
       editor.text = draft.isEmpty ? text : draft + "\n\n" + text
-      backend?.reports.drafts[request.kind] = editor.text
     } else {
       editor.text = draft
     }

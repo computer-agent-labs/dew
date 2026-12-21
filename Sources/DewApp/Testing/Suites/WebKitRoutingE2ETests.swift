@@ -20,7 +20,8 @@ import WebKit
 ///   `ProtectedPlaybackClassifier.webKitKeyWaitSeconds`, nothing saved; Chromium: FairPlay refused, then the page's
 ///   stream fails, an explicit error);
 /// - Tests/Fixtures/drm/license-refused.html: Chromium, a Widevine stream whose license server answers 403; the page shows
-///   its own error and takes its video element away, the key session left open (a license request no update answered);
+///   its own error and leaves its video element paused, the key session open (a license request no update answered);
+///   other modes hold the request until play, answer it at 8 s, or answer one session beside a refused one;
 /// - Tests/Fixtures/drm/fairplay.html: the DRM lab's FairPlay fixture (EZDRM's public demo stream and license server);
 ///   `?lic=deny` refuses the license. FairPlay plays only on a physical Mac (a virtual one makes no license request):
 ///   those two are for physical Macs.
@@ -902,7 +903,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("Load in Chromium", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
       }
 
-      s.test("a license server that answers 403: the player's own error, its video taken away, no element error; Chromium still shows the bar with Try in WebKit",
+      s.test("a license server that answers 403: the player's own error, its video left paused with no error of its own; Chromium still shows the bar with Try in WebKit",
              timeout: 330, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/license-refused.html", alt: true)
@@ -918,8 +919,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         if state.contains("\"no-widevine\"") {
           try ctx.skip("Widevine never came: run with --extra \"--component-updater=disable-background-downloads,fast-update\"")
         }
-        ctx.expect(refused && state.contains("\"licenseStatus\":403") && state.contains("\"removed\":true"),
-                   "the license refused (403), the player's error, its element taken away", state)
+        ctx.expect(refused && state.contains("\"licenseStatus\":403") && state.contains("\"connected\":true")
+                     && state.contains("\"paused\":true") && state.contains("\"elementError\":null"),
+                   "the license refused (403), the player's error, its element paused in the page with no error", state)
         // `ProtectedPlaybackClassifier.licenseWaitSeconds` after the request: the bar.
         let shown = await ctx.poll(timeout: 25, interval: 0.5) { tab.liveState.protectedVideoBar != nil }
         if !shown { await Self.captureBoth(ctx, app, w, "license-refused-no-bar") }
@@ -932,6 +934,56 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           app.toasts.visibleToasts.first { $0.id == toastID }?.title == ProtectedVideoBarOverlay.stalledTitle
         }
         await Self.captureBoth(ctx, app, w, "bar-license-refused")
+      }
+
+      s.test("the license watch: a request held until play shows the bar while paused and takes it away once the license comes; one answered at 8 s or beside a usable key shows none",
+             timeout: 480, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let wait = ProtectedPlaybackClassifier.licenseWaitSeconds
+        @MainActor func open(_ mode: String) async throws -> (BrowserTab, any BrowserHandle) {
+          let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/license-refused.html", query: ["mode": mode], alt: true)
+          ctx.expectEqual(b.pageEngine, .chromium, "unlisted: Chromium")
+          return (tab, b)
+        }
+        @MainActor func state(_ b: any BrowserHandle) async -> String { (try? await Self.js(b, "JSON.stringify(window.__drm)")) as? String ?? "" }
+        // Answered 8 s after the request (the first page also waits for Widevine): no bar.
+        let (slow, sb) = try await open("slow")
+        let answered = await ctx.poll(timeout: 280, interval: 1) { let t = await state(sb); return t.contains("\"answered\"") || t.contains("no-widevine") }
+        var t = await state(sb)
+        ctx.log("slow: \(t)")
+        if t.contains("\"no-widevine\"") {
+          try ctx.skip("Widevine never came: run with --extra \"--component-updater=disable-background-downloads,fast-update\"")
+        }
+        ctx.expect(answered && t.contains("\"updates\":1"), "the license came at 8 s", t)
+        await ctx.sleep(wait + 3 - 8)
+        ctx.expect(slow.liveState.protectedVideoBar == nil, "a license answered at 8 s: no bar")
+        // A usable key beside a request refused and never answered: no bar.
+        let (elsewhere, eb) = try await open("elsewhere")
+        try await ctx.waitUntil("one answered, one refused", timeout: 30, poll: 0.5) { await state(eb).contains("\"answered-and-refused\"") }
+        t = await state(eb)
+        ctx.log("elsewhere: \(t)")
+        ctx.expect(t.contains("\"usable\":true") && t.contains("\"licenseStatus\":403"), "a usable key, and a refusal", t)
+        await ctx.sleep(wait + 3)
+        ctx.expect(elsewhere.liveState.protectedVideoBar == nil, "a usable key in the page: no bar")
+        // Held until play, nobody pressing it: the page has shown for the wait with the request unanswered, so the bar shows
+        // (the player may be waiting for the person, or its license refused); once the person presses play and the
+        // license comes, it goes.
+        let (held, hb) = try await open("held")
+        try await ctx.waitUntil("the request held", timeout: 30, poll: 0.5) { await state(hb).contains("\"held\"") }
+        let shown = await ctx.poll(timeout: wait + 8, interval: 0.5) { held.liveState.protectedVideoBar != nil }
+        let heldState = await state(hb)
+        ctx.log("held: \(heldState)")
+        ctx.expect(shown, "paused with the request held: the bar")
+        let pressed = try? await Self.js(hb, "window.__drmPlay()")
+        let came = await ctx.poll(timeout: 20, interval: 0.5) { await state(hb).contains("\"answered\"") }
+        let playedState = await state(hb)
+        ctx.log("held, played (\(String(describing: pressed))): \(playedState)")
+        ctx.expect(came, "played: the license came", playedState)
+        guard came else { return }
+        let gone = await ctx.poll(timeout: 5, interval: 0.2) { held.liveState.protectedVideoBar == nil }
+        ctx.expect(gone, "the license came: the bar went")
+        let toasts = app.toasts.visibleToasts.filter { $0.title == ProtectedVideoBarOverlay.stalledTitle }
+        ctx.expect(toasts.isEmpty, "its toast went too", toasts.map(\.id).joined(separator: ", "))
       }
 
       s.test("a Chromium page whose EME fails shows the bar with Try in WebKit; the menu's engine switch is there and saved, no Safari or other browser off the list",
