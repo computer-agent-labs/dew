@@ -105,6 +105,22 @@ public enum NewPageSearchLook {
     /// The room between the well and the first row (`LazySearch.embeddedListGap`): down to the rows' card and 8 into it.
     public var listGap: CGFloat { fieldPad + Self.cardGap + Self.pad }
 
+    /// The carved mark over the field (`CarvedMark`): its side, its gap over what lies under it, and the least room kept
+    /// over it.
+    public static let markSide: CGFloat = 56
+    public static let markGap: CGFloat = 44
+    public static let markHeadroom: CGFloat = 20
+
+    /// Where the carved mark sits in the search's `area`: centered, `markGap` over the field card's resting top, `lift`
+    /// higher under the tour's line. Worked out from the area alone, so it moves with the card and holds its place on a
+    /// page with no search. Nil in a pane too short or narrow for it: it never touches the band or the field.
+    public func markFrame(in area: CGRect, lift: CGFloat = 0) -> CGRect? {
+      let bottom = fieldTop(in: area) - fieldPad - lift - Self.markGap
+      let y = (bottom - Self.markSide).rounded()
+      guard y >= area.minY + Self.markHeadroom, area.width >= Self.markSide + 2 * Self.margin(in: area.width) else { return nil }
+      return CGRect(x: (area.midX - Self.markSide / 2).rounded(), y: y, width: Self.markSide, height: Self.markSide)
+    }
+
     /// How far under a row its raised key's drop shadow reaches (`Emboss`: 1.25 pt down plus three 1.5 pt blurs; the key's
     /// side 1.5 pt), rounded up.
     public static let rowShadowReach: CGFloat = 6

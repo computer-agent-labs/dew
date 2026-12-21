@@ -7,8 +7,8 @@ import DewCore
 /// The New Page's own search, captured: opened with ⌘T and shown focused and empty (`rest`: the picture clear), with
 /// "github" typed and with "12*7" (an on-Mac answer; both under the typing frost), and with the last row highlighted
 /// (`lastrow`: "sdasda" typed, ↓ to the end, its drop shadow whole under it), and with more rows than shown (`capped`:
-/// 7 or more, the sixth, the last one visible, under the real pointer, its shadow whole), in light and dark on D20 warm
-/// rim in Magic (the Mac's light or dark appearance), D1 clouds and D10 aurora (each picture's own
+/// 7 or more, the sixth, the last one visible, under the real pointer, its shadow whole), in light and dark on the
+/// calm planet in Magic (the Mac's light or dark appearance), the calm clouds and dusk, and the loud D10 aurora (each picture's own
 /// -light or -dark art). Then, on D10: a New Side Page's own search (a narrow pane: the rows' overhang goes first), a
 /// narrow window, the window inactive behind a second one, an incognito workspace's New Page (the floating bar), and the
 /// typing frost coming in under Reduce Motion (a 0.15 s crossfade). One window size, one fixture and one state for every
@@ -147,10 +147,11 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
           _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == text }
         }
 
-        // `name`: the appearance in the capture's name (D20's Magic sets are named by the Mac's appearance).
+        // `name`: the appearance in the capture's name (the planet's Magic sets are named by the Mac's appearance).
         let sets: [(appearance: String, scene: String, tag: String, name: String)] = [
-          ("magic-light", "D20-warm-rim", "D20", "light"), ("magic-dark", "D20-warm-rim", "D20", "dark"),
-          ("light", "D1-clouds", "D1", "light"), ("dark", "D1-clouds", "D1", "dark"),
+          ("magic-light", "calm-planet", "planet", "light"), ("magic-dark", "calm-planet", "planet", "dark"),
+          ("light", "calm-clouds", "clouds", "light"), ("dark", "calm-clouds", "clouds", "dark"),
+          ("light", "calm-dusk", "dusk", "light"), ("dark", "calm-dusk", "dusk", "dark"),
           ("light", "D10-aurora", "D10", "light"), ("dark", "D10-aurora", "D10", "dark"),
         ]
         var missing: [String] = []
@@ -166,11 +167,11 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
         let savedMode = system.env.settings.settings.shortcutMappingMode
         system.env.setMappingMode(.modern)
         await ctx.sleep(0.3)
-        await theme("light", "D1-clouds")
+        await theme("light", "calm-clouds")
         if await openNewPage("modern") {
           await ctx.sleep(1.2)
-          expectNoRowsCard("modern light-D1")
-          ctx.capture(w, "final-rest-modern-light-D1")
+          expectNoRowsCard("modern light-clouds")
+          ctx.capture(w, "final-rest-modern-light-clouds")
         } else {
           missing.append("modern: no bar")
         }

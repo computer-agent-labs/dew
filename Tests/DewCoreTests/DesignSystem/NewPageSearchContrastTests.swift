@@ -15,8 +15,10 @@ import XCTest
 /// Custom preset's frame.
 @MainActor
 final class NewPageSearchContrastTests: XCTestCase {
-  /// The 6 scenes' names, each shipped as a -light and a -dark picture: the 4 daily ones and the captures' 2.
-  private static let scenes = ["D1-clouds", "D3-sun", "D10-aurora", "D19-prism", "D20-warm-rim", "D21-glitch"]
+  /// The 10 scenes' names, each shipped as a -light and a -dark picture: the 7 daily ones and 3 loud ones (setup's clouds
+  /// and the captures' 2), which hold the gate to pictures far from paper.
+  private static let scenes = ["calm-clouds", "calm-sunrise", "calm-mountains", "calm-planet", "calm-dusk",
+                                "calm-wisps", "calm-rim", "D1-clouds", "D10-aurora", "D21-glitch"]
 
   private struct Case {
     var name: String
@@ -206,6 +208,17 @@ final class NewPageSearchContrastTests: XCTestCase {
     // No width floor: a 200 pt Side Page keeps margins and a field.
     XCTAssertEqual(spec.columnWidth(in: 200), 176)
     XCTAssertEqual(spec.columnWidth(in: 1400), 680)
+    // The carved mark: centered over the field's card, clear of it and the band, lifted by the tour's line; none where a
+    // short pane has no room, and none pressed against a narrow one's sides.
+    let pane = CGRect(x: 0, y: 40, width: 1200, height: 760)
+    let card = spec.cards(field: spec.frames(in: pane, barHeight: spec.fieldHeight).well, bar: .zero, rowsShown: false).field
+    let mark = spec.markFrame(in: pane)
+    XCTAssertEqual(mark?.midX, card.midX)
+    XCTAssertEqual(mark?.maxY, card.minY - NewPageSearchLook.Spec.markGap)
+    XCTAssertEqual(spec.markFrame(in: pane, lift: 46)?.maxY, card.minY - 46 - NewPageSearchLook.Spec.markGap)
+    XCTAssertNil(spec.markFrame(in: CGRect(x: 0, y: 40, width: 1200, height: 380)))
+    XCTAssertNotNil(spec.markFrame(in: CGRect(x: 0, y: 40, width: 200, height: 760)))
+    XCTAssertNil(spec.markFrame(in: CGRect(x: 0, y: 40, width: 70, height: 760)))
     // The well 6 pt into its card; the rows' card 10 pt under it, 8 pt round the bar; the first row 8 pt into it.
     let field = CGRect(x: 258, y: 252, width: 684, height: 46)
     let bar = CGRect(x: 243, y: 252, width: 714, height: 46 + spec.listGap + 270 + 8)

@@ -4,7 +4,7 @@ import DewCore
 import IOSurface
 
 /// A new page's backdrop in its card, on Core Animation: the dithered picture where its look has one (`look.picture`,
-/// `BackdropArt`: the 4 daily backgrounds and 8 Custom presets), filling the space it reaches (aspect fill, centered)
+/// `BackdropArt`: the daily backgrounds), filling the space it reaches (aspect fill, centered)
 /// and scaled without smoothing so its dots stay crisp; else the gradient (`NewPageLook`), 33 samples along its ray so
 /// it mixes in sRGB like CSS, linear along its angle or radial in its ellipse, the last color carrying on past the
 /// end. Drawn by RenderBox as SwiftUI's `Canvas` fill draws it (`SwiftUIGradient`), dither included; Core Graphics only
@@ -72,7 +72,9 @@ private final class NewPageGradientCache: @unchecked Sendable {
 @MainActor
 final class NewPage: NSView {
   /// The surface behind a pane, shared by the page card and a swipe landing that hasn't shown its page yet.
-  enum Backdrop { case plain, frosted }
+  /// `marked`: a New Page's or an empty workspace's, with Dew's mark carved into it (`CarvedMark`); `plain`: under one of
+  /// Dew's own pages, whose words lie on the picture.
+  enum Backdrop { case plain, frosted, marked }
 
   static func backdrop(for tab: BrowserTab?, incognito: Bool, liveChat: Bool = false) -> Backdrop? {
     if liveChat { return .frosted }
@@ -80,7 +82,7 @@ final class NewPage: NSView {
       guard page != .catchTheRaccoon else { return nil }
       return page.isFrosted || NativePages.isLive(tab?.url) ? .frosted : .plain
     }
-    return !incognito && (tab?.isNewPage ?? true) ? .plain : nil
+    return !incognito && (tab?.isNewPage ?? true) ? .marked : nil
   }
 
   private let app: AppState
@@ -94,6 +96,17 @@ final class NewPage: NSView {
   /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbor both ways
   /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches, its edges on device pixels (`filledFrame`).
   private let picture = StillLayer()
+  /// Dew's mark carved into the picture (`CarvedMark`), over the search's field: under the typing frost, so it goes as the
+  /// page frosts and comes back as it clears.
+  private let mark = StillLayer()
+  /// The mark is on this page (`Backdrop.marked`).
+  var marked = false { didSet { if marked != oldValue { needsLayout = true } } }
+#if DEW_E2E
+  /// E2E: the carved mark's layer, for where it shows on its way (`ui/empty workspace*`).
+  var e2eMark: CALayer { mark }
+#endif
+  /// How far the search lifts the mark over its resting place (the tour's line over the field); 0: none, or no search.
+  private var markLift: CGFloat = 0
   /// The frost's veil (`NewPageFrost`), over the picture or gradient while `frosted`.
   private let veil = StillLayer()
   /// The typing frost (`TypingFrost`), over the picture and under the search while the New Page's own search has
@@ -162,7 +175,12 @@ final class NewPage: NSView {
   /// The New Page's own search (`NewPageSearchHost`), over the picture, under the band (`searchTopInset`).
   private(set) var searchHost: NewPageSearchHost?
   /// The band's height over the page: the search's room starts under it.
-  var searchTopInset: CGFloat = 0 { didSet { searchHost?.topInset = searchTopInset } }
+  var searchTopInset: CGFloat = 0 {
+    didSet {
+      searchHost?.topInset = searchTopInset
+      if searchTopInset != oldValue { needsLayout = true }
+    }
+  }
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
 
@@ -272,6 +290,8 @@ final class NewPage: NSView {
     picture.masksToBounds = true
     picture.isHidden = true
     layer?.addSublayer(picture)
+    mark.isHidden = true
+    layer?.addSublayer(mark)
     typingFrost.actions = ["bounds": NSNull(), "position": NSNull(), "opacity": NSNull(), "hidden": NSNull()]
     typingFrost.opacity = 0
     typingFrost.isHidden = true
@@ -432,6 +452,7 @@ final class NewPage: NSView {
     LayerMotion.set(self, frame: frame, animation: animation)
     LayerMotion.set(gradient, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     if !picture.isHidden { LayerMotion.set(picture, frame: pictureFrame(frame.size), animation: animation) }
+    placeMark(size: frame.size, animation: animation)
     LayerMotion.set(veil, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     LayerMotion.set(typingFrost, frame: CGRect(origin: .zero, size: frame.size), animation: animation)
     draw(in: frame.size)
@@ -450,7 +471,26 @@ final class NewPage: NSView {
       veil.backgroundColor = (dark ? NSColor.black : NSColor.white).withAlphaComponent(Self.frostVeilOpacity(dark: dark)).cgColor
     }
     if let searchHost, !searchHost.isHidden { searchHost.frame = bounds }
+    placeMark(size: bounds.size, animation: nil)
     layOutTypingFrost(size: bounds.size)
+  }
+
+  /// The carved mark where the search leaves room for it (`NewPageSearchLook.Spec.markFrame`), drawn for the picture's
+  /// own light or dark (Magic can show a dark picture in a light window). Hidden where it doesn't fit.
+  private func placeMark(size: CGSize, animation: Animation?) {
+    let area = CGRect(x: 0, y: searchTopInset, width: size.width, height: max(0, size.height - searchTopInset))
+    guard marked, !frosted, let frame = NewPageSearchLook.spec.markFrame(in: area, lift: markLift) else {
+      mark.isHidden = true
+      return
+    }
+    let scale = window?.backingScaleFactor ?? 2
+    let image = CarvedMark.image(side: frame.width, dark: !look.prefersLightScheme, scale: scale)
+    if (mark.contents as AnyObject?) !== image { mark.contents = image }
+    mark.contentsScale = scale
+    // Coming in, it starts at its place; already there, it moves with the card.
+    let moves = mark.isHidden ? nil : animation
+    mark.isHidden = false
+    LayerMotion.set(mark, frame: frame, animation: moves)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -471,6 +511,7 @@ final class NewPage: NSView {
   /// A new screen's color space (or scale): the frosted picture (or the search glass's blur) is blurred again in it.
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
+    if marked { needsLayout = true }
     guard frosted || searchGlass else { return }
     drawn = nil
     needsLayout = true
@@ -794,6 +835,7 @@ final class NewPage: NSView {
   func showSearch(for tab: BrowserTab?, inSide: Bool) {
     guard let tab else {
       searchHost?.park()
+      markLift = 0
       setTypingFrost(false, animation: nil)
       searchGlass = false
       return
@@ -812,6 +854,11 @@ final class NewPage: NSView {
       made.backdropLook = { [weak self] in self?.look }
       made.frostPending = { [weak self] in self?.frostPending ?? false }
       made.typingFrost = { [weak self] on, animation in self?.setTypingFrost(on, animation: animation) }
+      made.markLift = { [weak self] lift, animation in
+        guard let self, self.markLift != lift else { return }
+        self.markLift = lift
+        self.placeMark(size: self.bounds.size, animation: animation)
+      }
       onFrostPendingChange = { [weak made] _ in made?.needsLayout = true }
       addSubview(made)
       searchHost = made

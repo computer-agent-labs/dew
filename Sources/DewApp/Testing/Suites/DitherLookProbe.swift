@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Look: an empty workspace with each new page background's dithered picture, in the
-/// Light and the Dark theme, one capture each: the 4 daily ones (`NewPageLook.pinnedDate` set to each day in turn).
+/// Light and the Dark theme, one capture each: the 7 daily ones (`NewPageLook.pinnedDate` set to each day in turn).
 /// Explicit only.
 final class DitherLookProbe: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {

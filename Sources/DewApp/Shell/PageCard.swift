@@ -723,8 +723,9 @@ final class PageCard: NSView {
     let peekMotion = peekInset != self.peekInset ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     self.peekInset = peekInset
     if let newPage, !newPage.isHidden {
-      newPage.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
+      // The band's height first: the carved mark moves once, to its place under the new band.
       newPage.searchTopInset = bandHeight
+      newPage.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
     }
     // Update `fill`'s border outset BEFORE `fill.place` (preserving Peek/resize springs), and update `outline` AFTER
     // `outline.place` so `sizeMotionEnds` is already armed before `restingHidden` schedules its hide delay.
@@ -841,9 +842,10 @@ final class PageCard: NSView {
       coverBackdrop = view
       return view
     }()
-    let frosted = kind == .frosted
-    guard view.isHidden || view.frosted != frosted else { return }
+    let frosted = kind == .frosted, marked = kind == .marked
+    guard view.isHidden || view.frosted != frosted || view.marked != marked else { return }
     view.frosted = frosted
+    view.marked = marked
     view.isHidden = false
     placeCoverBackdrop(animation: nil)
   }
@@ -852,6 +854,7 @@ final class PageCard: NSView {
   private func placeCoverBackdrop(animation: Animation?) {
     guard let view = coverBackdrop, !view.isHidden else { return }
     let frame = cover.convert(CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset), from: self)
+    view.searchTopInset = bandHeight
     view.place(frame, cornerRadius: contentRadius, animation: animation)
   }
 
@@ -1389,6 +1392,7 @@ final class PageCard: NSView {
       // Configure frosted, top inset and search glass BEFORE unhiding and placing so `appeared()` counts the right
       // backdrop kind and `place()` draws with `glassFrost` ready on its initial layout.
       view.frosted = page.backdrop == .frosted
+      view.marked = page.backdrop == .marked
       view.searchTopInset = bandHeight
       view.searchGlass = searchTab != nil
       if wasHidden {

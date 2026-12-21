@@ -1,10 +1,13 @@
 import CoreGraphics
 import Foundation
 
-/// The new page / empty workspace background: one of four, a different one each day (not the macOS desktop picture of
+/// The new page / empty workspace background: one of seven, a different one each day (not the macOS desktop picture of
 /// the day, whose loud pictures tint the whole window). Each has a light look and a dark partner; the window's
 /// appearance picks one. Each look is a dithered picture (`BackdropArt`) over its soft CSS gradient (sRGB
-/// interpolation), which shows only if the picture can't load.
+/// interpolation), which shows only if the picture can't load. All are quiet on purpose: each
+/// picture is softened and blended most of the way into the page's near white or near black, then dithered with an even 4 × 4 dot
+/// pattern whose shades stay far enough apart to see, so the page reads as paper and the search and the carved mark
+/// (`CarvedMark`) are what's on it.
 public struct NewPageBackdrop: Equatable, Sendable {
   public var name: String
   public var light: Look
@@ -145,28 +148,44 @@ public struct NewPageBackdrop: Equatable, Sendable {
 
   public static let lavenderSky = NewPageBackdrop(
     name: "Lavender to sky",
-    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)], art: "backdrop-D1-clouds-light"),
-    dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)], art: "backdrop-D1-clouds-dark"))
+    light: Look(.linear(degrees: 160), [("CFC8FF", 0), ("DBE6FF", 1)], art: "backdrop-calm-clouds-light"),
+    dark: Look(.linear(degrees: 160), [("1A1C32", 0), ("1D223B", 1)], art: "backdrop-calm-clouds-dark"))
 
-  public static let butterApricot = NewPageBackdrop(
-    name: "Butter to apricot",
-    light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)], art: "backdrop-D20-warm-rim-light"),
-    dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)], art: "backdrop-D20-warm-rim-dark"))
+  public static let wisps = NewPageBackdrop(
+    name: "Wisps",
+    light: Look(.linear(degrees: 110), [("FED0DA", 0), ("E6D8FB", 1)], art: "backdrop-calm-wisps-light"),
+    dark: Look(.linear(degrees: 110), [("361D2A", 0), ("1F152C", 1)], art: "backdrop-calm-wisps-dark"))
 
-  /// A sunrise (`#FBBC4E` into cream), rising from below the bottom edge.
+  /// A sunrise (pale gold into paper), rising from below the bottom edge.
   public static let sunriseGlow = NewPageBackdrop(
     name: "Sunrise glow",
-    light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FBBC4E", 0), ("FFF8EB", 0.7)],
-               art: "backdrop-D3-sun-light"),
-    dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("C27A1E", 0), ("201710", 0.72)],
-              art: "backdrop-D3-sun-dark"))
+    light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FFDF9D", 0), ("FFF2D8", 0.7)],
+               art: "backdrop-calm-sunrise-light"),
+    dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("502E02", 0), ("1D1510", 0.72)],
+              art: "backdrop-calm-sunrise-dark"))
 
-  public static let skySage = NewPageBackdrop(
-    name: "Sky to sage",
-    light: Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)], art: "backdrop-D19-prism-light"),
-    dark: Look(.linear(degrees: 180), [("1A2636", 0), ("1C2B24", 1)], art: "backdrop-D19-prism-dark"))
+  public static let mountains = NewPageBackdrop(
+    name: "Mountains",
+    light: Look(.linear(degrees: 180), [("DFD2FE", 0), ("C5B5E3", 1)], art: "backdrop-calm-mountains-light"),
+    dark: Look(.linear(degrees: 180), [("1C152E", 0), ("231426", 1)], art: "backdrop-calm-mountains-dark"))
 
-  public static let all: [NewPageBackdrop] = [lavenderSky, butterApricot, sunriseGlow, skySage]
+  public static let planet = NewPageBackdrop(
+    name: "Planet",
+    light: Look(.linear(degrees: 150), [("FFEBD8", 0), ("FFD1A6", 1)], art: "backdrop-calm-planet-light"),
+    dark: Look(.linear(degrees: 150), [("181411", 0), ("3A1E09", 1)], art: "backdrop-calm-planet-dark"))
+
+  public static let dusk = NewPageBackdrop(
+    name: "Dusk",
+    light: Look(.linear(degrees: 180), [("D2D6D9", 0), ("E4E0DC", 1)], art: "backdrop-calm-dusk-light"),
+    dark: Look(.linear(degrees: 180), [("2A2E32", 0), ("3C3834", 1)], art: "backdrop-calm-dusk-dark"))
+
+  public static let warmRim = NewPageBackdrop(
+    name: "Warm rim",
+    light: Look(.linear(degrees: 110), [("FFEACC", 0), ("FFD1AC", 1)], art: "backdrop-calm-rim-light"),
+    dark: Look(.linear(degrees: 110), [("121218", 0), ("14151E", 1)], art: "backdrop-calm-rim-dark"))
+
+  /// In the days' order, so neighbors differ in color.
+  public static let all: [NewPageBackdrop] = [lavenderSky, wisps, sunriseGlow, mountains, planet, dusk, warmRim]
 
   /// The backdrop for `date`'s day: `all[(day of year − 1) mod count]`.
   public static func pick(on date: Date, calendar: Calendar = .current) -> NewPageBackdrop {

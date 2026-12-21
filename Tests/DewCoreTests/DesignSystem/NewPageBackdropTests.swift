@@ -9,11 +9,11 @@ final class NewPageBackdropTests: XCTestCase {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
     func day(_ d: Int) throws -> Date { try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: d, hour: 12))) }
-    XCTAssertEqual(NewPageBackdrop.all.count, 4)
+    XCTAssertEqual(NewPageBackdrop.all.count, 7)
     XCTAssertEqual(NewPageBackdrop.pick(on: try day(1), calendar: calendar), NewPageBackdrop.all[0])
     XCTAssertEqual(NewPageBackdrop.pick(on: try day(2), calendar: calendar), NewPageBackdrop.all[1])
-    XCTAssertEqual(NewPageBackdrop.pick(on: try day(4), calendar: calendar), NewPageBackdrop.all[3])
-    XCTAssertEqual(NewPageBackdrop.pick(on: try day(5), calendar: calendar), NewPageBackdrop.all[0])
+    XCTAssertEqual(NewPageBackdrop.pick(on: try day(7), calendar: calendar), NewPageBackdrop.all[6])
+    XCTAssertEqual(NewPageBackdrop.pick(on: try day(8), calendar: calendar), NewPageBackdrop.all[0])
   }
 
   func testLinearPositionsFollowTheCSSGradientLine() {
@@ -40,19 +40,19 @@ final class NewPageBackdropTests: XCTestCase {
 
   func testColorsMixInSRGBAndCarryOnPastTheEnds() throws {
     let look = NewPageBackdrop.lavenderSky.light
-    XCTAssertEqual(look.color(at: 0).hex, "E5DEF8")
-    XCTAssertEqual(look.color(at: 1).hex, "D8E7F1")
-    XCTAssertEqual(look.color(at: -0.3).hex, "E5DEF8")
-    // Halfway in encoded sRGB, like CSS: (E5 + D8) / 2 = DE.8, (DE + E7) / 2 = E2.8, (F8 + F1) / 2 = F4.8.
+    XCTAssertEqual(look.color(at: 0).hex, "CFC8FF")
+    XCTAssertEqual(look.color(at: 1).hex, "DBE6FF")
+    XCTAssertEqual(look.color(at: -0.3).hex, "CFC8FF")
+    // Halfway in encoded sRGB, like CSS: (CF + DB) / 2 = D5, (C8 + E6) / 2 = D7.
     let mid = look.color(at: 0.5)
-    XCTAssertEqual(mid.r * 255, (0xE5 + 0xD8) / 2.0, accuracy: 1e-6)
-    XCTAssertEqual(mid.g * 255, (0xDE + 0xE7) / 2.0, accuracy: 1e-6)
-    // The glow's cream from 70 % of the way out.
-    XCTAssertEqual(NewPageBackdrop.sunriseGlow.light.color(at: 0.85).hex, "FFF8EB")
+    XCTAssertEqual(mid.r * 255, (0xCF + 0xDB) / 2.0, accuracy: 1e-6)
+    XCTAssertEqual(mid.g * 255, (0xC8 + 0xE6) / 2.0, accuracy: 1e-6)
+    // The glow's paper from 70 % of the way out.
+    XCTAssertEqual(NewPageBackdrop.sunriseGlow.light.color(at: 0.85).hex, "FFF2D8")
   }
 
   /// Light looks are light, so the top bar over them takes dark symbols; dark partners dark. A picture's average isn't
-  /// rounded like a desktop picture's, which took Lavender's loud violet clouds to a dark color.
+  /// rounded like a desktop picture's, which can take a loud light picture to a dark color.
   func testLightLooksAreLightAndDarkPartnersDark() {
     for backdrop in NewPageBackdrop.all {
       XCTAssertTrue(backdrop.light.prefersLightScheme, backdrop.name)
@@ -74,7 +74,7 @@ final class NewPageBackdropTests: XCTestCase {
   /// the top bar and Magic read are the picture's.
   func testEveryBackgroundDrawsItsShippedPicture() throws {
     let looks = NewPageBackdrop.all.flatMap { [("\($0.name) light", $0.light), ("\($0.name) dark", $0.dark)] }
-    XCTAssertEqual(looks.count, 8)
+    XCTAssertEqual(looks.count, 14)
     for (name, look) in looks {
       let picture = try XCTUnwrap(look.picture, "\(name): \(look.art ?? "no picture")")
       XCTAssertEqual(look.average, picture.average, name)
@@ -82,10 +82,20 @@ final class NewPageBackdropTests: XCTestCase {
       XCTAssertEqual(look.color(at: corner, in: box), picture.color(at: corner, in: box), name)
     }
     // The top bar is inked against the picture's dots under it, not its gradient's top edge.
-    let clouds = NewPageBackdrop.lavenderSky.dark
+    let clouds = NewPageBackdrop.Look(.linear(degrees: 160), [("808080", 0), ("808080", 1)], art: "backdrop-D1-clouds-dark")
     XCTAssertEqual(clouds.topBand.count, 5 * 3 * 17)
     // The clouds under its controls: the faded ink doesn't read there, so the controls take full ink.
     XCTAssertTrue(ToolbarInk(backgrounds: clouds.topBand, isDark: !clouds.prefersLightScheme).strong)
+    // The daily pictures are quiet all over: no dot is far from the page's average.
+    for (name, look) in looks {
+      for y in stride(from: 5.0, to: 1000, by: 45) {
+        for x in stride(from: 5.0, to: 1600, by: 45) {
+          let dot = look.color(at: CGPoint(x: x, y: y), in: box)
+          let off = max(abs(dot.r - look.average.r), abs(dot.g - look.average.g), abs(dot.b - look.average.b)) * 255
+          XCTAssertLessThan(off, 64, "\(name) at \(x), \(y)")
+        }
+      }
+    }
     XCTAssertEqual(NewPageBackdrop.Look(.linear(degrees: 180), [("000000", 0), ("FFFFFF", 1)]).topBand.map(\.hex), Array(repeating: "000000", count: 9))
   }
 }

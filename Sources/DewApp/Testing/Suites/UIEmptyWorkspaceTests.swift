@@ -67,6 +67,46 @@ extension UISuites {
       ctx.log("frame \(frame(first)) -> \(color) (expected \(frame(next)))")
       ctx.expect(color == frame(next), "the frame has the next day's color", "\(color) vs \(frame(next))")
     }
+
+    // The mark lies under the top bar's band: as the band goes and comes with focus mode, it glides with its card. It
+    // jumped to its end when the band's height reached the page after the card's own move had begun.
+    s.test("empty workspace: the carved mark glides as focus mode takes the top bar away and brings it back",
+           requires: [.shellDriver]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      guard AnimationPolicy.app.enabled, !Motion.reduceMotion else { try ctx.skip("animations are off: the mark doesn't move") }
+      let restore = LagLayout.dock(app)
+      ctx.onCleanup(restore)
+      _ = try await ctx.workspace(d, "Empty", tree: [])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      @MainActor func newPages(_ view: NSView) -> [NewPage] { ((view as? NewPage).map { [$0] } ?? []) + view.subviews.flatMap(newPages) }
+      for page in ["empty workspace", "New Page"] {
+        if page == "New Page" {
+          await E2EInput.press("t", modifiers: .command, in: w)
+          try await ctx.waitUntil("the New Page's search is up", timeout: 5) {
+            newPages(content).contains { !$0.isHiddenOrHasHiddenAncestor && $0.searchHost?.isHidden == false }
+          }
+        }
+        for on in [true, false] {
+          await ctx.sleep(1.2)   // the last move is over
+          let mark = try ctx.unwrap(newPages(content).first { !$0.isHiddenOrHasHiddenAncestor && !$0.e2eMark.isHidden }?.e2eMark,
+                                    "\(page): the carved mark")
+          let from = mark.position.y
+          var shown: [CGFloat] = []
+          app.setFocusMode(on)
+          let start = Date()
+          while Date().timeIntervalSince(start) < 1 {
+            await ctx.sleep(0.008)
+            shown.append((mark.presentation() ?? mark).position.y)
+          }
+          let to = mark.position.y
+          let between = shown.filter { $0 > min(from, to) + 2 && $0 < max(from, to) - 2 }.count
+          ctx.log("\(page), focus mode \(on ? "on" : "off"): mark \(from) -> \(to), \(between) of \(shown.count) samples on the way")
+          ctx.expect(abs(to - from) > 10, "\(page): the band's height moves the mark", "\(from) -> \(to)")
+          ctx.expect(between >= 3, "\(page): the mark glides there, it doesn't jump", "\(between) samples on the way")
+        }
+      }
+    }
   }
 }
 

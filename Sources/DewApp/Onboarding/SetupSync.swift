@@ -340,7 +340,7 @@ class SetupSkyPicture: NSView {
     glass.frame = local
     glass.cornerRadius = radius
     let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let art = NewPageBackdrop.lavenderSky.look(dark: dark).picture
+    let art = BackdropArt.named("backdrop-D1-clouds-\(dark ? "dark" : "light")")
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     sky.frame = local
@@ -361,8 +361,8 @@ class SetupSkyPicture: NSView {
 }
 
 /// Two Macs syncing, on the right of the Sync step: the app picture's glass frame (`SetupAppPreview`'s: the window's
-/// size scaled to fit, 16 × scale corners, the floating panel's shadow) filled with the clouds picture (Lavender to sky's
-/// dithered art, light or dark with the window: sync goes through the cloud), with this Mac and another side by side, and two
+/// size scaled to fit, 16 × scale corners, the floating panel's shadow) filled with the bright clouds picture
+/// (`backdrop-D1-clouds`, light or dark with the window: sync goes through the cloud), with this Mac and another side by side, and two
 /// lanes of dots between them, the top one going right, the bottom one left. While sync is on, each lane's dots light up
 /// in turn in the accent (a 1.6 s loop); off, they stop and go gray and quiet. Loops pause with Reduce Motion or
 /// animations off (design rule M7): the dots stay lit. Hidden from VoiceOver and from clicks.

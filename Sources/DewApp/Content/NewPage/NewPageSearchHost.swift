@@ -84,6 +84,9 @@ final class NewPageSearchHost: NSView {
   var backdropLook: (() -> NewPageBackdrop.Look?)?
   /// Turns the New Page's typing frost on or off, on the animation given (nil: at once).
   var typingFrost: ((Bool, Animation?) -> Void)?
+  /// Tells the New Page how far the tour's line over the field lifts the carved mark, on the animation given. Not the
+  /// answer strip, which shows only while something is typed and the frost covers the mark.
+  var markLift: ((CGFloat, Animation?) -> Void)?
   /// The typing frost as last asked for.
   private var frostShown = false
   /// The typing tint last solved while typing (kept across fade-out when clearing the field; skipped at rest).
@@ -610,6 +613,7 @@ final class NewPageSearchHost: NSView {
       answerCard = place(card: answerCard, at: nil, radius: 14, motion: nil)
     }
     placeTourLine(line, over: cards.field)
+    markLift?(tourLine.map { cards.field.minY - $0.frame.minY } ?? 0, motion)
     // The side tip, for the session shown: beside its row, or over the field's card where the answer isn't.
     sideTips.follow(sessionID == nil ? nil : search)
     sideTipPlace = sessionID == nil || search == nil ? nil
