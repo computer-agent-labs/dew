@@ -270,6 +270,10 @@ final class DewConnectTests: XCTestCase {
     let plan = DewConnect.plan(.init(mcp: true), dew: dew, on: machine())
     XCTAssertEqual(actions(plan), ["command command add", "claude-code skill left-alone", "cursor skill add", "claude-code mcp add", "cursor mcp left-alone"])
     XCTAssertTrue(DewConnect.text(plan, done: false, machine: machine(), dew: dew).contains("~/.cursor/mcp.json left alone: a different \"dew\" server; --replace replaces it"))
+    // Setup has no Replace and no Terminal: its lines say what's in the way and how to clear it, without the flags.
+    let setup = plan.steps.filter { $0.action == .leftAlone }.map { DewConnect.setupLine($0, machine: machine()) }
+    XCTAssertEqual(setup, ["Claude Code: ~/.claude/skills/dew is another skill, so Dew left it. Move it, then try again.",
+                           "Cursor: ~/.cursor/mcp.json has another \"dew\" server, so Dew left it. Take it out, then try again."])
     _ = DewConnect.apply(plan, dew: dew, on: machine())
     XCTAssertEqual(try read(".claude/skills/dew/SKILL.md"), "my own skill")
     XCTAssertTrue(try read(".cursor/mcp.json").contains("dew-the-other-tool"))
@@ -284,6 +288,53 @@ final class DewConnectTests: XCTestCase {
     XCTAssertTrue(DewConnect.text(replaced, done: true, machine: machine(), dew: dew).contains("What was replaced is kept in"))
     // Removing never takes what isn't Dew's: the replaced ones are Dew's now.
     XCTAssertFalse(try read(".cursor/mcp.json").contains("dew-the-other-tool"))
+  }
+
+  /// A skill link Dew can't make says where and why in words, never the temporary link's name; Settings' row, which
+  /// already names the folder, gets it without the path. Setup's lines for a `dew` command in the way have no flags.
+  func testWhatStopsALinkOrTheCommandIsSaidInWords() throws {
+    try make("Library/Application Support/Code/User")
+    let dew = try makeDew()
+    let files = FileManager.default
+    let skills = home.appendingPathComponent(".agents/skills")
+    func failure() -> DewConnect.Step? {
+      let done = DewConnect.apply(DewConnect.plan(.init(agents: [.vscode], parts: [.skill]), dew: dew, on: machine()), dew: dew, on: machine())
+      return done.steps.first { $0.action == .failed }
+    }
+    // A skills folder Dew can't write in.
+    try files.createDirectory(at: skills, withIntermediateDirectories: true)
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: skills.path)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: skills.path) }
+    let readOnly = try XCTUnwrap(failure())
+    XCTAssertEqual(readOnly.reason, "Dew can't write in ~/.agents/skills")
+    XCTAssertEqual(readOnly.brief, "Dew can't write there")
+    XCTAssertEqual(DewConnect.setupLine(readOnly, machine: machine()), "VS Code: Dew can't write in ~/.agents/skills")
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: skills.path)
+    // A file where a folder on the way should be.
+    try files.removeItem(at: home.appendingPathComponent(".agents"))
+    try write("not a folder", to: ".agents")
+    let notFolder = try XCTUnwrap(failure())
+    XCTAssertEqual(notFolder.reason, "~/.agents isn't a folder")
+    XCTAssertEqual(notFolder.brief, ".agents isn't a folder")
+    // The JSON keeps to the reason.
+    XCTAssertFalse(String(decoding: try JSONEncoder().encode(notFolder), as: UTF8.self).contains("brief"))
+
+    // Another program's dew where Dew would put its own, and nowhere Dew can write.
+    try files.removeItem(at: home.appendingPathComponent(".agents"))
+    try write("#!/bin/sh\n", to: ".local/bin/dew")
+    let other = try XCTUnwrap(DewConnect.plan(.init(agents: [.vscode]), dew: dew, on: machine()).steps.first { $0.kind == .command })
+    XCTAssertEqual(DewConnect.setupLine(other, machine: machine()), "Dew CLI: ~/.local/bin/dew is another program, so Dew left it. Move it, then try again.")
+    try files.removeItem(at: home.appendingPathComponent(".local/bin"))
+    try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: home.appendingPathComponent(".local").path)
+    defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.appendingPathComponent(".local").path) }
+    let nowhere = try XCTUnwrap(DewConnect.plan(.init(agents: [.vscode]), dew: dew, on: machine()).steps.first { $0.kind == .command })
+    XCTAssertEqual(nowhere.action, .blocked)
+    XCTAssertEqual(DewConnect.setupLine(nowhere, machine: machine()), "Dew CLI: Dew can't write in ~/.local/bin")
+    // A plain-words fix after the semicolon stays whole in setup.
+    try files.createDirectory(at: home.appendingPathComponent(".cursor"), withIntermediateDirectories: true)
+    try #"{"mcpServers": {"dew": {"command": "a"}, "dew": {"command": "b"}}}"#.write(to: home.appendingPathComponent(".cursor/mcp.json"), atomically: true, encoding: .utf8)
+    let twice = try XCTUnwrap(DewConnect.plan(.init(agents: [.cursor], mcp: true), dew: dew, on: machine()).steps.first { $0.kind == .mcp })
+    XCTAssertEqual(DewConnect.setupLine(twice, machine: machine()), "Cursor: \"dew\" is in the settings twice; remove one first")
   }
 
   func testUpdatesDewsOwnEntriesAndKeepsWhatThePersonAdded() throws {
@@ -745,6 +796,10 @@ final class DewConnectTests: XCTestCase {
     XCTAssertTrue(shadowed.notes[0].hasPrefix("Another dew at \(other.path)/dew comes first on your PATH"), shadowed.notes[0])
     let missing = DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "/usr/bin"]))
     XCTAssertEqual(missing.notes, ["~/.local/bin isn't on your PATH, so agents can't run dew yet. Add this to your shell profile: export PATH=\"$HOME/.local/bin:$PATH\""])
+    let parts = DewConnect.noteParts(missing.notes[0])
+    XCTAssertEqual(parts.words, "~/.local/bin isn't on your PATH, so agents can't run dew yet. Add this to your shell profile:")
+    XCTAssertEqual(parts.command, "export PATH=\"$HOME/.local/bin:$PATH\"")
+    XCTAssertNil(DewConnect.noteParts(shadowed.notes[0]).command)
     XCTAssertTrue(DewConnect.plan(.init(agents: [.codex]), dew: dew, on: machine(["PATH": "\(local):/usr/bin"])).notes.isEmpty)
   }
 

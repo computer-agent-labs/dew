@@ -100,15 +100,16 @@ enum AgentsSettings {
       var control: Settings.Control = .none
       if connect.canInstallCommand {
         control = .button(title: "Install", prominent: false, id: "dewConnectInstall") { connect.installCommand() }
-      } else if let line = connect.pathLine {
-        control = .button(title: "Copy command", prominent: false, id: "dewCopyPathLine") {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(line, forType: .string)
-        }
       }
       let detail = connect.commandReady ? "Installed" : connect.commandStatus
-      rows.append(Settings.Row(title: "Dew CLI", subtitle: detail, control: control,
-                               frameID: "preferences.agents.command", subtitleBesideTitle: true))
+      if let line = connect.pathLine, !connect.canInstallCommand {
+        // The line to add, in a code block with Copy, as setup's agents page shows it.
+        let row = DewCLIPathLineRow(app: app, status: detail, line: line)
+        rows.append(Settings.Row(title: "Dew CLI", custom: { width in (row, row.height(width: width)) }, frameID: "preferences.agents.command"))
+      } else {
+        rows.append(Settings.Row(title: "Dew CLI", subtitle: detail, control: control,
+                                 frameID: "preferences.agents.command", subtitleBesideTitle: true))
+      }
       // Plain copies of the skill the person changed: launches leave them, so Replace is here (`DewSkillCopies`).
       for copy in connect.editedCopies {
         rows.append(Settings.Row(title: connect.title(for: copy), subtitle: connect.subtitle(for: copy),
@@ -134,5 +135,38 @@ enum AgentsSettings {
                                control: .link(value: nil, id: "advanced.agentAccess") { navigate(.agentAccess) }))
     }
     return Settings.Group(title: title, footer: footer, rows: rows, bottom: 16)
+  }
+}
+
+/// The Dew CLI row when a new Terminal won't find dew: its title and what to do, then the line to add to the shell profile
+/// in a code block with Copy (`CodeBlock`), inside the kit's row padding (14 x 10).
+@MainActor
+final class DewCLIPathLineRow: NSView, ListRow {
+  private let text: SettingsRowText
+  private let block: CodeBlock
+
+  init(app: AppState, status: String, line: String) {
+    text = SettingsRowText(title: "Dew CLI", subtitle: status)
+    block = CodeBlock(app: app, line, id: "preferences.agents.pathLine", copyID: "preferences.agents.pathLine.copy")
+    super.init(frame: .zero)
+    addSubview(text)
+    addSubview(block)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    10 + text.height(width: width - 28) + 8 + block.height(width: width - 28) + 10
+  }
+
+  override func layout() {
+    super.layout()
+    let w = max(0, bounds.width - 28)
+    let th = text.height(width: w)
+    text.frame = CGRect(x: 14, y: 10, width: w, height: th)
+    block.frame = CGRect(x: 14, y: 10 + th + 8, width: w, height: block.height(width: w))
   }
 }

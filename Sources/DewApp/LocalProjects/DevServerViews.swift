@@ -145,18 +145,26 @@ final class ButtonsRow: NSView {
 }
 
 /// A command shown in full (`code`): 12 pt monospaced, selectable, at most 6 lines, Background 3 see-through (on its panel), 6 pt corners,
-/// 8 pt across and 5 pt down.
+/// 8 pt across and 5 pt down. With `copyID`, a clipboard at its trailing edge copies the code, shown as a checkmark for 1.5 s
+/// (as Dew Agent's code blocks do).
 @MainActor
-final class CodeBlock: NSView {
+final class CodeBlock: NSView, ListRow {
   private let app: AppState
+  private let text: String
   private let label = WrapLabel(wrappingLabelWithString: "")
   /// Long code scrolls (`DevServerLook.codeScrolls`), never cut: it's what the person agrees to run.
   private let scrolls: Bool
   private let scroll = NSScrollView()
   private let document = FlippedView()
-  init(app: AppState, _ text: String, id: String? = nil) {
+  private let copy: BasicButton?
+  private var copyTip: ToolTip?
+  /// The clipboard's square: its hit box, the code's line tall with the block's 5 pt above and below.
+  private static let copySide: CGFloat = 24
+  init(app: AppState, _ text: String, id: String? = nil, copyID: String? = nil) {
     self.app = app
+    self.text = text
     scrolls = DevServerLook.codeScrolls(text)
+    copy = copyID == nil ? nil : BasicButton(symbol: "clipboard", pointSize: 12, color: .textSecondary)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 6
@@ -174,18 +182,35 @@ final class CodeBlock: NSView {
     scroll.autohidesScrollers = false
     addSubview(scroll)
     if let id {
-      setAccessibilityElement(true)
+      setAccessibilityElement(copy == nil)
       setAccessibilityLabel(text)
       setAccessibilityIdentifier(id)
       ViewAnchors.tag(self, id)
+    }
+    if let copy, let copyID {
+      copy.action = { [weak self] in self?.copyCode() }
+      copy.setAccessibilityLabel("Copy")
+      copy.setAccessibilityIdentifier(copyID)
+      ViewAnchors.tag(copy, copyID)
+      copyTip = ToolTip(on: copy, app: app, text: { "Copy" })
+      addSubview(copy)
     }
   }
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
   override var isFlipped: Bool { true }
-  /// All of its words at `width` (they wrap inside 8 pt each side, 5 pt above and below).
+  /// What the words leave on the right: 8 pt, or the clipboard's square and 4 pt beside it.
+  private var trailing: CGFloat { copy == nil ? 8 : Self.copySide + 4 }
+  /// All of its words at `width` (they wrap inside 8 pt each side, or the clipboard's room, 5 pt above and below).
   private func wordsHeight(width: CGFloat) -> CGFloat {
-    ceil(label.sizeThatFits(NSSize(width: max(0, width - 16), height: .greatestFiniteMagnitude)).height) + 10
+    let words = ceil(label.sizeThatFits(NSSize(width: max(0, width - 8 - trailing), height: .greatestFiniteMagnitude)).height) + 10
+    return copy == nil ? words : max(words, Self.copySide)
+  }
+  private func copyCode() {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    copy?.setSymbol("checkmark")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.copy?.setSymbol("clipboard") }
   }
   /// Its height at `width`: all of it, or the scrolling block's.
   func height(width: CGFloat) -> CGFloat { scrolls ? DevServerLook.codeScrollHeight : wordsHeight(width: width) }
@@ -195,7 +220,9 @@ final class CodeBlock: NSView {
     scroll.frame = bounds
     let h = wordsHeight(width: bounds.width)
     document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
-    label.frame = CGRect(x: 8, y: 5, width: max(0, bounds.width - 16), height: max(0, h - 10))
+    label.frame = CGRect(x: 8, y: 5, width: max(0, bounds.width - 8 - trailing), height: max(0, h - 10))
+    // The clipboard at the top right: its square's middle is the first line's (5 pt down, half a 14 pt line).
+    copy?.frame = CGRect(x: bounds.width - Self.copySide, y: 0, width: Self.copySide, height: Self.copySide)
   }
 }
 

@@ -224,6 +224,20 @@ public enum DewConnect {
     public var reason: String?
     /// Where what was there went: a settings file's copy, or a skill folder `--replace` replaced.
     public var backup: String?
+    /// A failure's reason without a path, for a row that already names the place (Settings): "Dew can't write there".
+    /// Not in the JSON: the reason says it in full.
+    public var brief: String?
+
+    enum CodingKeys: String, CodingKey { case agents, kind, action, path, reason, backup }
+
+    public init(agents: [Agent], kind: Kind, action: Action, path: String, reason: String? = nil, backup: String? = nil) {
+      self.agents = agents
+      self.kind = kind
+      self.action = action
+      self.path = path
+      self.reason = reason
+      self.backup = backup
+    }
 
     public var changes: Bool { [.add, .update, .remove].contains(action) }
   }
@@ -298,11 +312,10 @@ public enum DewConnect {
         link = url
         add(Step(agents: [], kind: .command, action: .update, path: url.path), .install)
       case .notDews(let url):
-        add(Step(agents: [], kind: .command, action: .blocked, path: url.path,
-                 reason: "a different dew is there; move it, or replace it with dew install --force"), .none)
+        add(Step(agents: [], kind: .command, action: .blocked, path: url.path, reason: notDewsReason), .none)
       case .notWritable:
         add(Step(agents: [], kind: .command, action: .blocked, path: machine.commandFolders.map(\.path).joined(separator: " or "),
-                 reason: "Dew can't write there"), .none)
+                 reason: notWritableReason), .none)
       }
       if let link { notes += pathCheck(link: link, tool: dew.tool, machine: machine).notes }
       // A project's entries are for everyone who clones it: a bare `dew`, and nothing of this Mac's.
@@ -368,8 +381,18 @@ public enum DewConnect {
         notes.append("Another dew at \(machine.shown(other)) comes first on your PATH, so agents that run dew get that one. Remove it, or put \(machine.shown(folder)) before it.")
       }
     }
-    notes.append("\(machine.shown(folder)) isn't on your PATH, so agents can't run dew yet. Add this to your shell profile: \(DewInstaller.pathLine(for: folder, home: machine.home))")
+    notes.append("\(machine.shown(folder)) isn't on your PATH, so agents can't run dew yet. \(addToProfile) \(DewInstaller.pathLine(for: folder, home: machine.home))")
     return (.missing, notes)
+  }
+
+  /// What comes before the PATH line in the note that says the folder isn't on the PATH.
+  static let addToProfile = "Add this to your shell profile:"
+
+  /// A note's words and, for the one that ends in the PATH line, that line on its own: setup shows it as code to copy.
+  public static func noteParts(_ note: String) -> (words: String, command: String?) {
+    guard let range = note.range(of: addToProfile + " ") else { return (note, nil) }
+    let command = String(note[range.upperBound...])
+    return command.isEmpty ? (note, nil) : (String(note[..<range.upperBound]).trimmingCharacters(in: .whitespaces), command)
   }
 
   /// A skill folder that's Dew's: a link to a Dew profile's copy, or a folder with only Dew's `SKILL.md` in it (from
@@ -546,8 +569,18 @@ public enum DewConnect {
 
   public struct Failure: Error, CustomStringConvertible {
     public let message: String
+    /// The message without a path (`Step.brief`).
+    public var brief: String?
     public var description: String { message }
+
+    public init(message: String, brief: String? = nil) {
+      self.message = message
+      self.brief = brief
+    }
   }
+
+  static let notDewsReason = "a different dew is there; move it, or replace it with dew install --force"
+  static let notWritableReason = "Dew can't write there"
 
   /// Does what `plan` says, step by step; a step that fails is marked and the others still happen. Each settings file is
   /// read again and its change made again from what's there; it's written only when Dew's entry is still as planned.
@@ -575,11 +608,15 @@ public enum DewConnect {
           let link = try DewInstaller.install(dew.tool, into: machine.commandFolders)
           guard link.path == plan.steps[index].path else { throw Failure(message: "dew went to \(link.path) instead") }
         case .link(let folder):
-          try files.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
-          let kept = try replace(folder, keepingIn: keepsCopy(of: folder, dew: dew) ? backupFolder(for: folder, dew: dew, stamp: stamp) : nil) {
-            try files.createSymbolicLink(at: $0, withDestinationURL: dew.skill)
+          do {
+            try files.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let kept = try replace(folder, keepingIn: keepsCopy(of: folder, dew: dew) ? backupFolder(for: folder, dew: dew, stamp: stamp) : nil) {
+              try files.createSymbolicLink(at: $0, withDestinationURL: dew.skill)
+            }
+            result.steps[index].backup = kept?.path
+          } catch {
+            throw linkFailure(folder, machine: machine)
           }
-          result.steps[index].backup = kept?.path
         case .copy(let folder):
           if exists(folder), keepsCopy(of: folder, dew: dew) {
             let kept = backupFolder(for: folder, dew: dew, stamp: stamp)
@@ -603,10 +640,51 @@ public enum DewConnect {
       } catch {
         result.steps[index].action = .failed
         result.steps[index].reason = (error as? DewInstaller.Failure)?.description ?? (error as? Failure)?.message ?? error.localizedDescription
+        result.steps[index].brief = (error as? Failure)?.brief
       }
     }
     recordCopies(result, dew: dew)
     return result
+  }
+
+  /// Why a skill link couldn't be made, as the person can see and fix it: the first place on the way that isn't a folder,
+  /// or that Dew can't write in. Never the name of the link made beside it first (`replace`'s temporary one).
+  static func linkFailure(_ folder: URL, machine: Machine) -> Failure {
+    let files = FileManager.default
+    var place = folder.deletingLastPathComponent().standardizedFileURL
+    while !exists(place), place.path != "/" { place.deleteLastPathComponent() }
+    var isFolder: ObjCBool = false
+    if !files.fileExists(atPath: place.path, isDirectory: &isFolder) || !isFolder.boolValue {
+      return Failure(message: "\(machine.shown(place)) isn't a folder", brief: "\(place.lastPathComponent) isn't a folder")
+    }
+    if !files.isWritableFile(atPath: place.path) {
+      return Failure(message: "Dew can't write in \(machine.shown(place))", brief: "Dew can't write there")
+    }
+    return Failure(message: "Dew couldn't put the link in \(machine.shown(folder.deletingLastPathComponent()))", brief: "Dew couldn't put the link there")
+  }
+
+  /// A step's line on setup's agents page, which has no Replace and no Terminal: who it's for, then what's in the way
+  /// and the one step that clears it, without the command-line flags the CLI's reasons give.
+  public static func setupLine(_ step: Step, machine: Machine) -> String {
+    let who = step.agents.isEmpty ? "Dew CLI" : step.agents.map(\.displayName).joined(separator: ", ")
+    let place = machine.shown(URL(fileURLWithPath: step.path))
+    let why: String
+    switch (step.kind, step.action) {
+    case (.skill, .leftAlone):
+      why = "\(place) is another skill, so Dew left it. Move it, then try again."
+    case (.mcp, .leftAlone) where step.reason?.hasPrefix("a different \"dew\" server") == true:
+      why = "\(place) has another \"dew\" server, so Dew left it. Take it out, then try again."
+    case (.command, .blocked) where step.reason == notDewsReason:
+      why = "\(place) is another program, so Dew left it. Move it, then try again."
+    case (.command, .blocked) where step.reason == notWritableReason:
+      let places = step.path.components(separatedBy: " or ").map { machine.shown(URL(fileURLWithPath: $0)) }
+      why = "Dew can't write in \(places.joined(separator: " or "))"
+    default:
+      // Every reason that names a flag has its own case above; the rest are plain words, kept whole.
+      let fallback = step.action == .leftAlone ? "existing config left alone" : step.action == .blocked ? "could not update config" : "connection failed"
+      why = step.reason ?? fallback
+    }
+    return "\(who): \(why)"
   }
 
   /// A project's skill copies that are this Dew's text, recorded so each launch keeps them current (`DewSkillCopies`):

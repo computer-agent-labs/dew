@@ -277,7 +277,7 @@ public final class DewConnectModel {
       let steps = done.steps.filter { step in step.kind == .command || step.agents.contains { row.agents.contains($0) } }
       let changed = steps.filter { $0.kind == .mcp && $0.changes }.flatMap(\.agents)
       if let failed = steps.first(where: { $0.action == .failed }) {
-        notes[row.id] = "Couldn't change it: \(Self.short(failed.reason))"
+        notes[row.id] = "Couldn't change it: \(failed.brief ?? Self.short(failed.reason))"
       } else {
         notes[row.id] = changed.isEmpty ? nil : "Restart \(ListFormatter.localizedString(byJoining: changed.map(\.displayName))) to apply"
       }
