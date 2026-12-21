@@ -20,6 +20,7 @@
 #import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewExtensionPromptMatch.h"
+#include "DewGhostBehavior.h"
 #include "DewGhostFrame.h"
 #include "DewScriptsSync.h"
 #include "DewTopSampleBackoff.h"
@@ -407,6 +408,9 @@ static NSHashTable<NSWindow*>* GhostsOffWindows() {
   return t;
 }
 
+// While a ghost joins its window's new desktop (`+setGhostsOff:forWindow:`): its collection behavior is written as given.
+static BOOL gGhostJoinsDesktop = NO;
+
 static NSHashTable<DewBrowser*>* PendingForeignAdoptions() {
   static NSHashTable* t = [NSHashTable weakObjectsHashTable];
   return t;
@@ -633,20 +637,14 @@ static void InstallGhostWindowHooks(Class cls) {
       };
     });
   }
-  // A ghost goes wherever its host window is, a window in macOS full screen included, and never has a Space of its own.
-  // Chrome gives the windows it makes itself (an extension's chrome.windows.create, a page's tab) full-screen-primary
-  // behavior as it creates them (their first size limits): with that, a Chrome window shown while Dew's window was in
-  // full screen went into full screen itself, on a new Space, and macOS switched to it (alpha 0: an empty Space), away
-  // from the window showing its card. Not managed either: out of Mission Control. Chrome writes the behavior again
-  // later, and this keeps each write a ghost's: a new parent or none (managed, not transient), a window level
-  // (managed), and leaving existing full-screen Spaces (primary, not auxiliary).
+  // A ghost goes wherever its host window is, a window in macOS full screen included, and never has a Space of its own
+  // (dew::GhostCollectionBehavior). Chrome gives the windows it makes itself (an extension's chrome.windows.create, a
+  // page's tab) full-screen-primary behavior as it creates them (their first size limits), and writes the behavior
+  // again later (a new parent or none, a window level): each write is kept a ghost's.
   Hook(cls, @selector(setCollectionBehavior:), ^id(IMP orig) {
     return ^(NSWindow* self, NSWindowCollectionBehavior behavior) {
-      if (IsGhost(self)) {
-        behavior = (behavior & ~(NSWindowCollectionBehaviorManaged | NSWindowCollectionBehaviorFullScreenPrimary |
-                                 NSWindowCollectionBehaviorFullScreenNone)) |
-                   NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle |
-                   NSWindowCollectionBehaviorFullScreenAuxiliary;
+      if (IsGhost(self) && !gGhostJoinsDesktop) {
+        behavior = dew::GhostCollectionBehavior(behavior);
       }
       ((void (*)(id, SEL, NSWindowCollectionBehavior))orig)(self, @selector(setCollectionBehavior:), behavior);
     };
@@ -3435,9 +3433,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
       [window removeChildWindow:ghost];
       objc_setAssociatedObject(ghost, kGhostAppliedOrderKey, nil, OBJC_ASSOCIATION_ASSIGN);
       browser->_parentWindow = nil;
-      if (ghost.isVisible && ghost.onActiveSpace) {
-        [ghost orderOut:nil];
-      }
+      // Left shown where it is (on its window's desktop: dew::GhostCollectionBehavior), not ordered out: out, the page is
+      // hidden to Chromium meanwhile, its frames stopped, and the window came to the person's desktop blank.
     }
     return;
   }
@@ -3447,7 +3444,34 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
   [windows removeObject:window];
   for (DewBrowser* browser in LiveBrowsers().allObjects) {
     if (browser->_hostView.window == window && browser->_parentWindow != window) {
-      [browser updateGhostVisibility];
+      NSWindow* ghost = browser->_ghostNSWindow;
+      if (!(ghost.isVisible && window.isOnActiveSpace && !ghost.isOnActiveSpace)) {
+        [browser updateGhostVisibility];
+        continue;
+      }
+      // The window came to the person's desktop meanwhile, and a ghost still shown on the desktop it left stays there
+      // when ordered relative to it. It joins every desktop while it's attached, then only its own again, which leaves it
+      // on this one, never ordered out (out and in again, its page saw a hidden and a visible change).
+      const NSWindowCollectionBehavior own = ghost.collectionBehavior;
+      @try {
+        gGhostJoinsDesktop = YES;
+        ghost.collectionBehavior = own | NSWindowCollectionBehaviorCanJoinAllSpaces;
+        gGhostJoinsDesktop = NO;
+        [browser updateGhostVisibility];
+      } @finally {
+        // Its own behavior back whatever happened, never left on every desktop.
+        gGhostJoinsDesktop = NO;
+        ghost.collectionBehavior = own;
+      }
+      if (ghost.isVisible && !ghost.isOnActiveSpace) {
+        // Didn't take (another macOS): out and in again, at once.
+        Log("ghost: left off its window's new desktop after joining it; ordered out and in");
+        [window removeChildWindow:ghost];
+        objc_setAssociatedObject(ghost, kGhostAppliedOrderKey, nil, OBJC_ASSOCIATION_ASSIGN);
+        browser->_parentWindow = nil;
+        [ghost orderOut:nil];
+        [browser updateGhostVisibility];
+      }
     }
   }
 }

@@ -1391,6 +1391,7 @@ final class UISuites: E2ESuiteProvider {
           return b.view.window === w && abs(f.width - hole.width) < 1 && abs(f.height - hole.height) < 1
         }
         ctx.checkTree(d, "after html fullscreen")
+        await ctx.expectEngineWindowsOnDesktop(of: w, "after Esc")
         // Leaving the fullscreen window's Space switches Spaces; later keyboard tests need the window key again.
         ctx.log("after exit: key=\(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") active=\(NSApp.isActive) fr=\(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
         try await ctx.env.ensureForeground(w)
@@ -1463,6 +1464,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(spaceChanges, 0, "no Space change: you stay where you clicked")
         ctx.expect(w.isKeyWindow, "the browser window keeps the keyboard")
         try await ctx.waitUntil("page back in the browser window", timeout: 5) { b.view.window === w }
+        await ctx.expectEngineWindowsOnDesktop(of: w, "after the video window closed off-screen")
       }
 
       s.test("html fullscreen: closing the browser window of a page in full screen closes its video window too, even one already on its way out", timeout: 90,
@@ -2238,6 +2240,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
       addDesktopFollowTests(s)
+      addDesktopMoveTests(s)
       addDesktopNotificationTests(s)
 
       // MARK: A click on a modal's card keeps it; only a click beside it is a click out (UIModalClickInsideTests.swift)

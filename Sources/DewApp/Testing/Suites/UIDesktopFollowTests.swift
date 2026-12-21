@@ -4,19 +4,56 @@
 import AppKit
 import ApplicationServices
 import DewCore
+import DewEngine
 
 /// The person's ways back to a page in a browser window left on another desktop take them there (`DesktopFollow`,
 /// through the window's own bring-forward, `MainWindow.makeKeyAndOrderFront`): ⌥O and "Keep in" in a link's
 /// mini-window, a modal asked for there, a page of a workspace another window shows, the Window menu, the Dock's menu,
-/// a link from another app with previews off. An agent's `dew go` (with Dew in front or behind another app), a script's
-/// `select` and a page's own ask to be shown don't. The person goes to another desktop (⌃→, one added in Mission
-/// Control when there's one only), the way in is set up there, the path runs. "Open subpage?" Yes (`DesktopFollow`
-/// since it was added) runs first and last: a harness that can't see a switch fails there, and so does a modifier key
-/// left down by a desktop change. Each path logs one `DESKTOP` line. Needs "switch to a Space with open windows for the
-/// application", Accessibility and event posting: a test Mac's VM (`--macos 26`); the Mac hosts have the switch off.
-/// `--e2e-desktop-cases=a,b` runs only those.
+/// a link from another app with previews off; and, with a page shown in the main window, Dew brought forward by another
+/// app (`open -a`, its activation), whose switch the page's engine window must not keep macOS from. An agent's `dew go`
+/// (with Dew in front or behind another app), a script's `select` and a page's own ask to be shown don't. The person
+/// goes to another desktop (⌃→, one added in Mission Control when there's one only), the way in is set up there, the
+/// path runs. "Open subpage?" Yes (`DesktopFollow` since it was added) runs first and last: a harness that can't see a
+/// switch fails there, and so does a modifier key left down by a desktop change. Each path logs one `DESKTOP` line.
+/// Needs "switch to a Space with open windows for the application", Accessibility and event posting: a test Mac's VM
+/// (`--macos 26`); the Mac hosts have the switch off. `--e2e-desktop-cases=a,b` runs only those.
 extension UISuites {
   func addDesktopFollowTests(_ s: E2ESuite) {
+    // What keeps macOS from that switch, checked on any Mac (no desktop change): a window of Dew's that shows nothing but
+    // floats onto the desktop showing, as a transient, stationary or all-desktops window does, counts as Dew's window
+    // there. The page's engine window (alpha 0, the page's size, on the browser window) did. Every window of Dew's on
+    // screen that shows nothing stays on its own desktop.
+    s.test("desktop: no invisible window of Dew's floats onto the desktop showing, a page's engine window included",
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let workspace = try ctx.unwrap(app.library.currentWorkspace, "the main window's workspace")
+      let page = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/tab", ["n": "desktop-float"]), switchToTab: true),
+                                "a page in the main window")
+      ctx.onCleanup { app.actions.removeTab(page, canUndo: false) }
+      try await ctx.waitUntil("the page's engine window on the main window", timeout: 15) {
+        NSApp.windows.contains { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible && $0.parent === w }
+      }
+      await ctx.sleep(0.5)
+      let floats: NSWindow.CollectionBehavior = [.transient, .stationary, .canJoinAllSpaces, .moveToActiveSpace]
+      let invisible = NSApp.windows.filter { $0.isVisible && ($0.alphaValue == 0 || DewEngineBootstrap.isGhostWindow($0)) }
+      @MainActor func describe(_ window: NSWindow) -> String {
+        let ghost = DewEngineBootstrap.isGhostWindow(window) ? " (page's engine window)" : ""
+        return "\(type(of: window))\(ghost) \(Int(window.frame.width))×\(Int(window.frame.height)) behavior 0x"
+          + String(window.collectionBehavior.rawValue, radix: 16)
+      }
+      ctx.log("DESKTOP invisible windows on screen: \(invisible.map(describe).joined(separator: "; "))")
+      ctx.expect(invisible.contains { DewEngineBootstrap.isGhostWindow($0) }, "the page's engine window is among them")
+      let floating = invisible.filter { !$0.collectionBehavior.isDisjoint(with: floats) }
+      ctx.expect(floating.isEmpty, "none floats onto the desktop showing", floating.map(describe).joined(separator: "; "))
+      // A child takes its parent's level, and AppKit makes a window that's neither managed nor transient transient at any
+      // level but normal: a browser window's engine windows stay at the normal level (picture in picture's float with it,
+      // as they should).
+      let raised = invisible.filter { DewEngineBootstrap.isGhostWindow($0) && $0.parent === w && $0.level != .normal }
+      ctx.expect(raised.isEmpty, "the main window's engine windows are at the normal level", raised.map { "level \($0.level.rawValue)" }.joined(separator: "; "))
+    }
+
     s.test("desktop: the person's ways back to a page take them to its window's desktop; an agent's don't",
            timeout: 1200, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -170,6 +207,16 @@ extension UISuites {
         ctx.expect(verdict == "switched", "\(label): the person is taken to the main window's desktop", verdict)
       }
 
+      /// The main window's page engine windows, shown, on its desktop and not on the person's: attached while the window
+      /// was away, they stay with it.
+      @MainActor func enginesWithWindow(_ label: String) {
+        let engines = NSApp.windows.filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible && $0.parent === w }
+        let on = DesktopSpaces.desktops(of: w), at = engines.map { DesktopSpaces.desktops(of: $0) }
+        ctx.log("DESKTOP \(label): main window on \(on), its engine windows on \(at), showing \(DesktopSpaces.active())")
+        ctx.expect(!engines.isEmpty && at.allSatisfy { $0 == on } && engines.allSatisfy { !$0.isOnActiveSpace || w.isOnActiveSpace },
+                   "\(label): the page's engine window is on the main window's desktop", "window on \(on), engine windows on \(at)")
+      }
+
       // Positive control, first.
       if runs("control") { try await control("control-start") }
 
@@ -292,6 +339,33 @@ extension UISuites {
         expectSwitch("dock-menu", await outcome("dock-menu", w))
       }
 
+      // Dew brought forward from the other desktop by another app, the main window showing a page (its engine window
+      // rides on the main window, as in everyday use): `open -a` with nothing to open (Launch Services, as Spotlight,
+      // Raycast or a terminal; it also reaches `BrowserWindows.reopen`), and the app in front handing Dew the front and
+      // activating it, as a launcher's "switch to" does (no reopen: macOS's own switch alone). macOS goes to the main
+      // window's desktop, as for any app.
+      @MainActor func pageShown(_ label: String) async throws -> BrowserTab {
+        let workspace = try ctx.unwrap(app.library.currentWorkspace, "\(label): the main window's workspace")
+        let page = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/tab", ["n": "desktop-\(label)"]), switchToTab: true),
+                                  "\(label): a page in the main window")
+        try await ctx.waitUntil("\(label): the page's engine window on the main window", timeout: 15) {
+          NSApp.windows.contains { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible && $0.parent === w }
+        }
+        await ctx.sleep(0.5)
+        return page
+      }
+      for (key, trigger) in [("open-a", "open -a"), ("app-activate", "the other app")] {
+        guard runs(key) else { continue }
+        let page = try await pageShown(key)
+        defer { app.actions.removeTab(page, canUndo: false) }
+        guard try await goAway(key) else { continue }
+        let c = try await cover(key)
+        defer { c.close() }
+        if key == "open-a" { try UISuites.launchServicesOpen(["-a", dew]) } else { c.activate(pid: ProcessInfo.processInfo.processIdentifier) }
+        try await ctx.waitUntil("\(key): \(trigger) brings Dew forward", timeout: 5) { NSApp.isActive }
+        expectSwitch(key, await outcome(key, w))
+      }
+
       // An agent's `dew go` to a page of the main window's workspace, another window active on the person's desktop: the
       // main window isn't pulled there, nor the person to it. With Dew behind another app, and with Dew in front.
       if runs("agent-go"), try await goAway("agent-go-behind") {
@@ -337,7 +411,7 @@ extension UISuites {
         let label = behind ? "page-focus-behind" : "page-focus-front"
         guard runs("page-focus"), try await goAway(label) else { continue }
         let (other, w2) = try await secondWindow(label)
-        defer { w2.close() }
+        defer { if !other.isClosed { w2.close() } }
         let shown = try ctx.unwrap(app.mainPaneTab, "\(label): the main window's page")
         let workspace = try ctx.unwrap(shown.workspace, "\(label): the main window's workspace")
         let asker = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/tab", ["n": label]), switchToTab: false),
@@ -360,6 +434,21 @@ extension UISuites {
           ctx.expect(!NSApp.isActive, "\(label): Dew stays behind the other app")
         } else {
           ctx.expect(NSApp.isActive && w2.isKeyWindow, "\(label): the window in front keeps the keyboard")
+        }
+        // The page shown in the window away from the person: its engine window, attached then, stays on that desktop, so
+        // Dew brought forward from here still takes the person there once no window of Dew's is left on this desktop (the
+        // second window moved to the main window's: closed instead, with Dew behind, Dew has no key window to go to).
+        enginesWithWindow(label)
+        if let c, runs("app-activate") {
+          DesktopSpaces.move(w2, to: home)
+          let gone = await ctx.poll(timeout: 3) { !NSApp.windows.contains { $0.isVisible && $0.isOnActiveSpace } }
+          await ctx.sleep(0.5)
+          let here = NSApp.windows.filter { $0.isVisible && $0.isOnActiveSpace }
+          ctx.log("DESKTOP \(label)-activate: Dew's windows on this desktop before: \(gone ? "none" : here.map { "\(type(of: $0)) \(Int($0.frame.width))×\(Int($0.frame.height)) alpha \($0.alphaValue) behavior 0x\(String($0.collectionBehavior.rawValue, radix: 16))" }.joined(separator: "; "))")
+          c.activate(pid: ProcessInfo.processInfo.processIdentifier)
+          let active = await ctx.poll(timeout: 5) { NSApp.isActive }
+          ctx.expect(active, "\(label)-activate: the other app brings Dew forward")
+          expectSwitch("\(label)-activate", await outcome("\(label)-activate", w))
         }
         app.actions.setPrimary(shown, in: workspace)
       }

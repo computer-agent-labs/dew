@@ -345,10 +345,10 @@ NS_SWIFT_UI_ACTOR
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window;
 
 /// While `window` is brought forward from another desktop, its pages' hidden ghost windows are off it: macOS doesn't go to
-/// the desktop of a window with a child window attached, and each page's ghost is one. A ghost on the desktop showing
-/// (ordered in before it was attached) is ordered out too; one on the window's own desktop stays where it is, so Chromium
-/// keeps showing its page. Let go, each ghost is attached again as when its page is shown (`updateGhostVisibility`), if
-/// its page is still shown in `window`.
+/// the desktop of a window with a child window attached, and each page's ghost is one. Each stays shown where it is, on
+/// the window's own desktop, so Chromium keeps showing its page. Let go, each ghost is attached again as when its page is
+/// shown (`updateGhostVisibility`), if its page is still shown in `window`; one left on a desktop the window moved from
+/// is ordered over to the window's first.
 + (void)setGhostsOff:(BOOL)off forWindow:(NSWindow*)window;
 
 /// Live divider resizing (sidebar and Side Page dividers) for a browser host view: while active, `DewBrowser`

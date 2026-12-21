@@ -4,6 +4,7 @@
 import AppKit
 import ApplicationServices
 import DewCore
+import DewEngine
 
 /// A link that wants a new tab from a page popped out in the key mini-window
 /// asks "Open subpage?" inside the mini-window. Esc and a click on the dimmed page cancel
@@ -333,19 +334,59 @@ extension UISuites {
       // person's desktop instead (`DesktopFollow`). Not on the Mac hosts (their other desktop is background runs' hidden
       // one). `desktop-real` below is the switch itself.
       let switches = CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool != false
+      /// The page's engine windows on the main window, shown, on its desktop: they go where it goes, and none is left on
+      /// the desktop it left (where it would count as Dew's window there).
+      @MainActor func enginesWithWindow(_ label: String) async {
+        // Attached again once the window has moved (`DesktopFollow.move`: half a second on).
+        _ = await ctx.poll(timeout: 3) {
+          let engines = (w.childWindows ?? []).filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible }
+          return !engines.isEmpty && engines.allSatisfy { DesktopSpaces.desktops(of: $0) == DesktopSpaces.desktops(of: w) }
+        }
+        let engines = (w.childWindows ?? []).filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible }
+        let on = DesktopSpaces.desktops(of: w), at = engines.map { DesktopSpaces.desktops(of: $0) }
+        let strays = NSApp.windows.filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible && $0.parent == nil }
+        ctx.log("\(label): main window on \(on), its engine windows on \(at), \(strays.count) shown with no window")
+        ctx.expect(!engines.isEmpty && at.allSatisfy { $0 == on }, "\(label): the page's engine window is on the main window's desktop",
+                   "window on \(on), engine windows on \(at)")
+        ctx.expect(strays.isEmpty, "\(label): no page's engine window is left shown off its window",
+                   strays.map { "on \(DesktopSpaces.desktops(of: $0))" }.joined(separator: "; "))
+      }
+      /// Desktop & Dock's "switch to a Space with open windows" (the Dock reads it as it starts, so it's restarted). It
+      /// changes the Mac's own setting and restarts its Dock: called on a virtual Mac only (`onVirtualMac`), which on
+      /// someone's own virtual Mac is theirs, turned back on after.
+      @MainActor func dockSwitches(_ on: Bool) async {
+        func run(_ tool: String, _ arguments: [String]) {
+          let process = Process()
+          process.executableURL = URL(fileURLWithPath: tool)
+          process.arguments = arguments
+          try? process.run()
+          process.waitUntilExit()
+        }
+        run("/usr/bin/defaults", ["write", "com.apple.dock", "workspaces-auto-swoosh", "-bool", on ? "true" : "false"])
+        run("/bin/launchctl", ["kickstart", "-k", "gui/\(getuid())/com.apple.Dock.agent"])
+        CFPreferencesAppSynchronize("com.apple.dock" as CFString)
+        _ = await ctx.poll(timeout: 5) { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").isEmpty }
+        await ctx.sleep(2)
+        ctx.log("Desktop & Dock's switch \(on ? "on" : "off"): macOS switches \(DesktopFollow.macOSSwitches)")
+      }
       if runs("desktop-move") {
         let label = "another desktop, macOS not switching"
         if !switches {
           ctx.log("\(label): \"switch to a Space with open windows for the application\" is off here, case left out")
+        } else if !onVirtualMac() {
+          // Only macOS's own setting keeps macOS from switching (with nothing of Dew's on the person's desktop as the
+          // mini-window closes, it switches): turned off and the Dock restarted, on a throwaway virtual Mac only.
+          ctx.log("\(label): not a virtual Mac, where Desktop & Dock's switch can be turned off, case left out")
         } else {
           if let home = DesktopSpaces.desktops(of: w).first, DesktopSpaces.other(than: home) == nil, AXIsProcessTrusted() {
             MissionControlDesktops.addDesktop()
           }
           let home = try ctx.unwrap(DesktopSpaces.desktops(of: w).first, "\(label): the main window's desktop")
           let space = try ctx.unwrap(DesktopSpaces.other(than: home), "\(label): a second desktop on this display")
-          DesktopFollow.switchesOffForTests = true
+          await dockSwitches(false)
+          var restored = false
           ctx.onCleanup {
-            DesktopFollow.switchesOffForTests = false
+            if !restored { await dockSwitches(true) }
             if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
             if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
           }
@@ -357,7 +398,9 @@ extension UISuites {
           let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: w)
           ctx.expect(now == home && on == [home], "\(label): the window comes to the person's desktop",
                      "desktop \(now), was \(home); the main window on \(on)")
-          DesktopFollow.switchesOffForTests = false
+          await enginesWithWindow(label)
+          await dockSwitches(true)
+          restored = true
           // Back home for the next case.
           if on != [home] { DesktopSpaces.move(w, to: home) }
         }
@@ -393,11 +436,13 @@ extension UISuites {
           let kids = w.childWindows ?? []
           ctx.expect(!kids.isEmpty && kids.allSatisfy(\.isVisible), "\(label): the page's own window is attached to it again, shown",
                      "\(kids.count) child windows, \(kids.filter(\.isVisible).count) shown")
+          await enginesWithWindow(label)
         }
       }
 
-      // The fallback where macOS doesn't switch though it would: the person leaves the main window's desktop as above, but
-      // its children stay on it (`DesktopFollow.keepsChildrenForTests`: as before they came off), so macOS stays. After
+      // The fallback where macOS doesn't switch though it would: the person leaves the main window's desktop as above, and
+      // Dew waits for a switch that doesn't come (Desktop & Dock's switch turned off as in `desktop-move`, Dew told it's
+      // on: `DesktopFollow.switchesOnForTests`). After
       // `DesktopFollow.switchWait` the window comes to the person's desktop with Dew active, its page's own window on it,
       // shown on this desktop, and the page visible to itself.
       if runs("desktop-fallback") {
@@ -406,13 +451,18 @@ extension UISuites {
           ctx.log("\(label): \"switch to a Space with open windows for the application\" is off here, case left out")
         } else if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() {
           ctx.log("\(label): no Accessibility or event posting here, case left out")
+        } else if !onVirtualMac() {
+          ctx.log("\(label): not a virtual Mac, where Desktop & Dock's switch can be turned off, case left out")
         } else {
           let home = try ctx.unwrap(DesktopSpaces.desktops(of: w).first, "\(label): the main window's desktop")
           if DesktopSpaces.other(than: home) == nil { MissionControlDesktops.addDesktop() }
           let away = try ctx.unwrap(DesktopSpaces.other(than: home), "\(label): a second desktop (added in Mission Control)")
-          DesktopFollow.keepsChildrenForTests = true
+          await dockSwitches(false)
+          DesktopFollow.switchesOnForTests = true
+          var restored = false
           ctx.onCleanup {
-            DesktopFollow.keepsChildrenForTests = false
+            DesktopFollow.switchesOnForTests = false
+            if !restored { await dockSwitches(true) }
             if DesktopSpaces.desktops(of: w) != [home] { DesktopSpaces.move(w, to: home) }
             if DesktopSpaces.active() != home { await MissionControlDesktops.step(toward: home, from: DesktopSpaces.active(), ctx) }
           }
@@ -421,17 +471,21 @@ extension UISuites {
             try await ctx.waitUntil("\(label): the display on the other desktop", timeout: 5) { DesktopSpaces.active() == away }
             try ctx.require(!w.isOnActiveSpace, "\(label): the main window off the desktop showing")
           })
-          DesktopFollow.keepsChildrenForTests = false
+          DesktopFollow.switchesOnForTests = false
           let now = DesktopSpaces.active(), on = DesktopSpaces.desktops(of: w)
           ctx.expect(now == away && on == [away], "\(label): the window comes to the person's desktop",
                      "desktop \(now), the person's \(away), the window's first \(home); the main window on \(on)")
+          _ = await ctx.poll(timeout: 3) { !(w.childWindows ?? []).isEmpty }
           let kids = w.childWindows ?? []
           ctx.expect(!kids.isEmpty && kids.allSatisfy { $0.isVisible && $0.isOnActiveSpace },
                      "\(label): the page's own window came with it, shown on this desktop",
                      "\(kids.count) child windows, \(kids.filter(\.isVisible).count) shown, \(kids.filter(\.isOnActiveSpace).count) here")
+          await enginesWithWindow(label)
           let page = try ctx.unwrap(app.mainPaneTab.flatMap { d.e2eBrowser(tabID: $0.id.uuidString) }, "\(label): the subpage's browser")
           let seen = await ctx.poll(timeout: 2) { (try? await ctx.js(page, "document.visibilityState")) == .string("visible") }
           ctx.expect(seen, "\(label): the page is visible to itself (document.visibilityState)")
+          await dockSwitches(true)
+          restored = true
         }
       }
     }

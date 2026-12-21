@@ -5,6 +5,7 @@
 import AppKit
 import ApplicationServices
 import DewCore
+import DewEngine
 
 /// The player card at the bottom of the sidebar (`NowPlayingCard`): a page left playing gets it, one
 /// row of controls at rest that grows with the pointer on it to say what plays; it stays through a pause, goes when
@@ -1633,9 +1634,21 @@ extension UISuites {
                        "\(what): with macOS not switching desktops, the window comes to the person's",
                        "desktop \(now), the window's \(desktops.window), the person's \(desktops.person); the window on \(on)")
           }
+          @MainActor func attached() -> [NSWindow] { (p.w.childWindows ?? []).filter { DewEngineBootstrap.isGhostWindow($0) && $0.isVisible } }
+          _ = await ctx.poll(timeout: 3) {
+            !attached().isEmpty && attached().allSatisfy { DesktopSpaces.desktops(of: $0) == DesktopSpaces.desktops(of: p.w) }
+          }
           let kids = p.w.childWindows ?? []
+          let engines = NSApp.windows.filter { DewEngineBootstrap.isGhostWindow($0) }.map {
+            "visible \($0.isVisible), on \(DesktopSpaces.desktops(of: $0)), parent \($0.parent.map { "\(type(of: $0))" } ?? "none")"
+          }
+          ctx.log("\(what): the window on \(DesktopSpaces.desktops(of: p.w)); engine windows: \(engines.joined(separator: "; "))")
+          ctx.log("\(what) trace: \(DesktopFollow.traceForTests.suffix(4).map { $0.replacingOccurrences(of: #" from Dew\.debug.*"#, with: "", options: .regularExpression) }.joined(separator: " | "))")
           ctx.expect(!kids.isEmpty && kids.allSatisfy(\.isVisible), "\(what): the page's own window is attached to its window again, shown",
                      "\(kids.count) child windows, \(kids.filter(\.isVisible).count) shown")
+          let at = attached().map { DesktopSpaces.desktops(of: $0) }
+          ctx.expect(!at.isEmpty && at.allSatisfy { $0 == DesktopSpaces.desktops(of: p.w) }, "\(what): the page's own window is on its window's desktop",
+                     "window on \(DesktopSpaces.desktops(of: p.w)), engine windows on \(at)")
           // Back: the window and the display on the window's desktop.
           if DesktopSpaces.desktops(of: p.w) != [desktops.window] { DesktopSpaces.move(p.w, to: desktops.window) }
           if DesktopSpaces.active() != desktops.window { await MissionControlDesktops.step(toward: desktops.window, from: DesktopSpaces.active(), ctx) }
@@ -2251,6 +2264,12 @@ final class CoverWindow {
         const lines = ObjC.unwrap(text).split('\\n').filter(l => l.length);
         for (; seen < lines.length; seen++) {
           if (lines[seen] === 'settled') { asked = true; continue; }
+          if (lines[seen].startsWith('activate ')) {
+            const target = $.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(lines[seen].slice(9)));
+            app.yieldActivationToApplication(target);
+            target.activateWithOptions(0);
+            continue;
+          }
           const [x, y] = lines[seen].split(' ').map(Number);
           w.setFrameOrigin($.NSMakePoint(x, y));
         }
@@ -2286,6 +2305,12 @@ final class CoverWindow {
 
   /// What its text field holds (`typing`).
   func typed() -> String { (try? String(contentsOf: URL(fileURLWithPath: control.path + ".typed"), encoding: .utf8)) ?? "" }
+
+  /// Its app brings the app `pid` forward, as a launcher's "switch to" does: hands it the front and activates it (no
+  /// reopen, nothing to open).
+  func activate(pid: pid_t) {
+    write("activate \(pid)")
+  }
 
   /// Its window's bottom-left corner to `origin` (screen points), its app still in front.
   func move(to origin: NSPoint) {

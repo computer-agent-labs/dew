@@ -316,7 +316,7 @@ extension UISuites {
 }
 
 /// This Mac is a virtual machine (macOS's own `kern.hv_vmm_present`).
-private func onVirtualMac() -> Bool {
+func onVirtualMac() -> Bool {
   var present: Int32 = 0
   var size = MemoryLayout<Int32>.size
   return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1
