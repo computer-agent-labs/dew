@@ -558,6 +558,7 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertTrue(UIAnchors.isPointable("settings.close-side-page-on-navigation"))
     XCTAssertEqual(UIAnchors.describe("settings.close-side-page-on-navigation"),
                    "Close Side Page when navigating, in Settings › Pages & Links.")
+    XCTAssertEqual(try DewSettings.set("close-side-page-on-navigation", to: "off", env: env), "false")
     let entries = SettingsSearch.entries()
     let entry = try XCTUnwrap(entries.first { $0.anchor == "settings.close-side-page-on-navigation" })
     XCTAssertEqual(entry.label, "Close Side Page when navigating")
