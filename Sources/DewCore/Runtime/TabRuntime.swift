@@ -5738,8 +5738,18 @@ public final class TabRuntime {
     let url = request.url
     // A page loaded ahead opens no app, not even one always allowed: it's asked again when it's shown.
     if asksWhileLoadedAhead(browser) { request.respond(open: false, remember: false); return }
-    // No app on this Mac opens it: nothing to ask (an "Open another app?" whose Open does nothing).
-    guard hasAppToOpen(url) else { request.respond(open: false, remember: false); return }
+    // No app on this Mac opens it: nothing to ask (an "Open another app?" whose Open does nothing). The page stays; after
+    // the person's own click (not a frame, nor the page's script or a timer the page set on its own), a toast says why
+    // nothing opened. A second click takes the place of the first toast.
+    guard hasAppToOpen(url) else {
+      request.respond(open: false, remember: false)
+      if request.userGesture, request.fromMainFrame {
+        actions.fx.present(toast: ActionToast(title: "No app on your Mac opens this link", icon: "arrow.up.forward.app",
+                                              primary: !(tab(for: browser)?.displayInSideView ?? false), id: Self.noAppToastID,
+                                              showsDismissButton: true))
+      }
+      return
+    }
     if !request.userGesture { launcherPages.insert(registeredID(of: browser)) }
     // While a call through `dew mcp` runs (or just after), even an app always let open is asked about (`OtherAppLinks`).
     if let appID = Self.appID(toOpen: url), preferences.appsOpenedWithoutAsking.contains(appID), !OtherAppLinks.held() {
@@ -5758,6 +5768,9 @@ public final class TabRuntime {
     }
     host.present(externalProtocol: asked, for: askingTab(for: browser), asking: browser)
   }
+
+  /// The toast for a click on a link no app on this Mac opens.
+  public static let noAppToastID = "other-app.none"
 
   /// The bundle id of the app that opens `url`.
   static func appID(toOpen url: URL) -> String? {

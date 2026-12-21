@@ -1042,8 +1042,8 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// The page opens a link in another app (a `zoommtg:` link).
   @discardableResult
-  public func simulateExternalProtocol(_ url: URL, userGesture: Bool = false) -> MockExternalProtocolRequest {
-    let req = MockExternalProtocolRequest(url: url, origin: state.url, userGesture: userGesture)
+  public func simulateExternalProtocol(_ url: URL, userGesture: Bool = false, fromMainFrame: Bool = true) -> MockExternalProtocolRequest {
+    let req = MockExternalProtocolRequest(url: url, origin: state.url, userGesture: userGesture, fromMainFrame: fromMainFrame)
     delegate?.browser(self, requestsExternalProtocol: req)
     return req
   }
@@ -1424,8 +1424,11 @@ public final class MockExternalProtocolRequest: ExternalProtocolRequest {
   public let url: URL
   public let origin: URL?
   public let userGesture: Bool
+  public let fromMainFrame: Bool
   public private(set) var response: (open: Bool, remember: Bool)?
-  init(url: URL, origin: URL?, userGesture: Bool) { self.url = url; self.origin = origin; self.userGesture = userGesture }
+  init(url: URL, origin: URL?, userGesture: Bool, fromMainFrame: Bool) {
+    self.url = url; self.origin = origin; self.userGesture = userGesture; self.fromMainFrame = fromMainFrame
+  }
   public func respond(open: Bool, remember: Bool) { if response == nil { response = (open, remember) } }
 }
 

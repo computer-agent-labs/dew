@@ -335,7 +335,7 @@ extension UISuites {
       ctx.capture(w, "sign-in-applet-page")
     }
 
-    s.test("leftover pages: another app's link no app opens leaves the page, and the site's web fallback runs; typed, it fails as a page",
+    s.test("leftover pages: another app's link no app opens leaves the page, and the site's web fallback runs; a click says no app opens it; typed, it fails as a page",
            timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -343,7 +343,7 @@ extension UISuites {
       try ctx.require(NSWorkspace.shared.urlForApplication(toOpen: URL(string: link)!) == nil, "no app opens \(link) here")
       let page = try ctx.fixture("/popup/app-link-fallback.html", ["to": link, "launch": "load"])
       let t = try await ctx.workspace(d, "No app", tree: [("load", []), ("click", []), ("own", []), ("blank", []), ("typed", []),
-                                                             ("redirected", [])])
+                                                             ("redirected", []), ("clickedVia", [])])
       @MainActor func open(_ name: String) async throws -> any BrowserHandle {
         try await ctx.clickRow(d, w, t[name])
         let b = try await ctx.readyBrowser(d, w, t[name], fixtureReady: false)
@@ -351,6 +351,21 @@ extension UISuites {
         return b
       }
       @MainActor func errorCard() -> Bool { E2EViewFrames.frame("content.errorPage", in: w) != nil }
+      @MainActor func noAppToasts() -> [Toast] { app.toasts.visibleToasts.filter { $0.id == TabRuntime.noAppToastID } }
+      @MainActor func toastTitles() -> String { app.toasts.visibleToasts.map(\.title).joined(separator: ", ") }
+      // The person's click: a toast says no app opens it (one, however many clicks). Cleared after, for the next step.
+      @MainActor func saysNoApp(_ shot: String) async throws {
+        try await ctx.waitUntil("No app on your Mac opens this link", timeout: 5) { !noAppToasts().isEmpty }
+        let toast = noAppToasts()[0]
+        ctx.expectEqual(toast.title, "No app on your Mac opens this link", "the toast's words")
+        ctx.expect(toast.action == nil, "no button on it", toast.action?.title ?? "-")
+        ctx.expect(toast.showsDismissButton, "its ✕")
+        ctx.expect(!toast.sticky, "it goes away by itself")
+        await ctx.sleep(0.5)   // it draws
+        ctx.capture(w, shot)
+        app.toasts.dismiss(id: TabRuntime.noAppToastID)
+      }
+      @MainActor func saysNothing(_ why: String) { ctx.expect(noAppToasts().isEmpty, why, toastTitles()) }
       @MainActor func loadError(_ name: String) -> Int? {
         UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }?.liveState.loadState.error?.code
       }
@@ -375,22 +390,43 @@ extension UISuites {
         let b = try await open("load")
         b.load(try ctx.fixture("/redirect", ["to": page.absoluteString]))
         try await staysWithFallback("load", b, "no-app-link-on-load")
+        saysNothing("the page's own script: no toast")
       }
 
-      try await ctx.step("a click leads there through a redirect: the same") {
+      try await ctx.step("a click leads there through a redirect, and the page then opens the link by itself: the same, with no toast") {
         let b = try await open("click")
         let via = try ctx.fixture("/redirect", ["to": page.absoluteString]).absoluteString
         _ = try await ctx.js(b, "(function(){var a=document.createElement('a');a.href=\(ctx.jsString(via));"
                              + "document.body.appendChild(a);a.click();return true})()", userGesture: true)
         try await staysWithFallback("click", b, "no-app-link-after-click")
+        saysNothing("the page's own script after the click's redirect: no toast")
       }
 
-      try await ctx.step("a click on the page's own app link: the page stays") {
+      try await ctx.step("a click on the page's own app link: the page stays, and a toast says no app opens it") {
         let b = try await open("own")
         b.load(try ctx.fixture("/popup/app-link-fallback.html", ["to": link]))
         try await ctx.waitForJS(b, "window.__ready === true", timeout: 5)
         _ = try await ctx.js(b, "document.getElementById('open-app').click(), true", userGesture: true)
         try await staysWithFallback("own", b, "no-app-link-clicked")
+        try await saysNoApp("no-app-link-clicked-toast")
+        // A second click takes the first one's place.
+        _ = try await ctx.js(b, "document.getElementById('open-app').click(), true", userGesture: true)
+        _ = try await ctx.js(b, "document.getElementById('open-app').click(), true", userGesture: true)
+        try await ctx.waitUntil("the toast again", timeout: 5) { !noAppToasts().isEmpty }
+        await ctx.sleep(0.5)
+        ctx.expectEqual(noAppToasts().count, 1, "clicked again: one toast, not two")
+        app.toasts.dismiss(id: TabRuntime.noAppToastID)
+      }
+
+      try await ctx.step("a click on a link the server sends on to the app link: the page stays, and a toast says no app opens it") {
+        let b = try await open("clickedVia")
+        let via = try ctx.fixture("/redirect", ["to": link]).absoluteString
+        _ = try await ctx.js(b, "(function(){var a=document.createElement('a');a.href=\(ctx.jsString(via));"
+                             + "document.body.appendChild(a);a.click();return true})()", userGesture: true)
+        try await saysNoApp("no-app-link-clicked-via-redirect-toast")
+        ctx.expect(!errorCard(), "no error over the page")
+        ctx.expect(loadError("clickedVia") == nil, "no failed load", "\(loadError("clickedVia").map(String.init) ?? "-")")
+        ctx.expectEqual(b.state.url?.path, "/popup/leftover.html", "the page stays")
       }
 
       try await ctx.step("a new page opened for the link alone has nothing to keep: it fails as a page and says why") {
@@ -405,6 +441,7 @@ extension UISuites {
         }
         await ctx.sleep(1.0)   // the card draws
         ctx.capture(w, "no-app-link-new-page")
+        saysNothing("the card says it: no toast")
       }
 
       try await ctx.step("typed, the same link fails as a page and says why") {
@@ -413,12 +450,14 @@ extension UISuites {
         try await ctx.waitUntil("Dew can't open this page", timeout: 6) { errorCard() }
         ctx.expectEqual(loadError("typed"), ErrorPageContent.NetError.unknownURLScheme, "an unknown scheme")
         ctx.capture(w, "no-app-link-typed")
+        saysNothing("typed: the card says it, no toast")
         // Reload clears the card and loads the failed address again (as a reload): it fails again, card and all.
         b.reload(ignoringCache: false)
         await ctx.sleep(1.5)
         ctx.expect(errorCard(), "reloaded, the card shows again")
         ctx.expectEqual(loadError("typed"), ErrorPageContent.NetError.unknownURLScheme, "reloaded, an unknown scheme again")
         ctx.capture(w, "no-app-link-typed-reloaded")
+        saysNothing("reloaded: the card says it, no toast")
       }
 
       try await ctx.step("Dew's own load that the server sends on to the link, over a page: it fails as a page and says why") {
@@ -428,6 +467,7 @@ extension UISuites {
         ctx.expectEqual(loadError("redirected"), ErrorPageContent.NetError.unknownURLScheme, "an unknown scheme")
         await ctx.sleep(1.0)   // the card draws
         ctx.capture(w, "no-app-link-typed-redirected")
+        saysNothing("Dew's own load: the card says it, no toast")
       }
     }
   }

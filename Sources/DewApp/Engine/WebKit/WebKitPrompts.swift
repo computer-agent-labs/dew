@@ -402,12 +402,13 @@ extension WebKitBrowserHandle {
 
   /// A link WebKit can't show (mailto:, zoommtg:): asked of the app as a Chromium page's (`requestsExternalProtocol`),
   /// which opens the app itself. On the next turn, after WebKit has its answer for the navigation.
-  func openInAnotherApp(_ url: URL, from frame: WKFrameInfo?, userGesture: Bool) {
+  func openInAnotherApp(_ url: URL, from frame: WKFrameInfo?, userGesture: Bool, mainFrame: Bool = true) {
     let origin = frame.flatMap { Self.url(of: $0.securityOrigin) } ?? promptSite
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         guard let self, !self.closed, let delegate = self.delegate else { return }
-        delegate.browser(self, requestsExternalProtocol: WebKitExternalProtocolRequest(url: url, origin: origin, userGesture: userGesture))
+        let request = WebKitExternalProtocolRequest(url: url, origin: origin, userGesture: userGesture, fromMainFrame: mainFrame)
+        delegate.browser(self, requestsExternalProtocol: request)
       }
     }
   }
@@ -583,6 +584,9 @@ final class WebKitExternalProtocolRequest: ExternalProtocolRequest {
   let url: URL
   let origin: URL?
   let userGesture: Bool
-  init(url: URL, origin: URL?, userGesture: Bool) { self.url = url; self.origin = origin; self.userGesture = userGesture }
+  let fromMainFrame: Bool
+  init(url: URL, origin: URL?, userGesture: Bool, fromMainFrame: Bool) {
+    self.url = url; self.origin = origin; self.userGesture = userGesture; self.fromMainFrame = fromMainFrame
+  }
   func respond(open: Bool, remember: Bool) {}
 }

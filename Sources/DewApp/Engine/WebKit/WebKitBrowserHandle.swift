@@ -2260,7 +2260,8 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     case .allow:
       // Another app's link (mailto:, zoommtg:): WebKit can't show it; the app asks and opens it.
       if WebKitLinkSchemes.opensAnotherApp(url) {
-        openInAnotherApp(url, from: navigationAction.sourceFrame, userGesture: Self.isUserInitiated(navigationAction))
+        openInAnotherApp(url, from: navigationAction.sourceFrame, userGesture: Self.isUserInitiated(navigationAction),
+                         mainFrame: isMain)
         return .cancel
       }
       // Its origin's notification permission, in WebKit before the document exists.

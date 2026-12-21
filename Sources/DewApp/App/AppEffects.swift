@@ -592,10 +592,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     } else if let title = toast.actionTitle, let perform = toast.action {
       action = Toast.Action(title: title, perform: perform)
     }
-    let id = toast.showsUndo ? "undo.\(toast.title)" : UUID().uuidString
+    let id = toast.id ?? (toast.showsUndo ? "undo.\(toast.title)" : UUID().uuidString)
     app.toasts.dismiss(id: id)
     app.toasts.post(Toast(id: id, title: toast.title, text: toast.subtitle ?? "", icon: toast.icon, iconColorRole: role,
-                          sticky: toast.sticky, showsDismissButton: toast.sticky, action: action))
+                          sticky: toast.sticky, showsDismissButton: toast.showsDismissButton ?? toast.sticky, action: action))
   }
 
   func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,

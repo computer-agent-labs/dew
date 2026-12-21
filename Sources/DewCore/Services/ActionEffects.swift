@@ -15,12 +15,18 @@ public struct ActionToast: Sendable {
   public var sticky: Bool
   public var actionTitle: String?
   public var action: (@MainActor @Sendable () -> Void)?
+  /// Shown again under the same id, it takes the place of the one on screen rather than stacking a second.
+  public var id: String?
+  /// Its ✕ even while it goes away by itself. Nil: only a sticky one has it.
+  public var showsDismissButton: Bool?
 
   public init(title: String, subtitle: String? = nil, icon: String = "bell.circle.fill", sentiment: Sentiment = .neutral,
               primary: Bool = true, showsUndo: Bool = false, sticky: Bool = false,
-              actionTitle: String? = nil, action: (@MainActor @Sendable () -> Void)? = nil) {
+              actionTitle: String? = nil, action: (@MainActor @Sendable () -> Void)? = nil, id: String? = nil,
+              showsDismissButton: Bool? = nil) {
     self.title = title; self.subtitle = subtitle; self.icon = icon; self.sentiment = sentiment; self.primary = primary
-    self.showsUndo = showsUndo; self.sticky = sticky; self.actionTitle = actionTitle; self.action = action
+    self.showsUndo = showsUndo; self.sticky = sticky; self.actionTitle = actionTitle; self.action = action; self.id = id
+    self.showsDismissButton = showsDismissButton
   }
 }
 

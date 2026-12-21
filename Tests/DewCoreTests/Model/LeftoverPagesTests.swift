@@ -306,6 +306,26 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertTrue(opened.isEmpty)
     await settle()
     XCTAssertFalse(tab.liveState.pendingDeletion, "the page stays")
+    XCTAssertTrue(effects.toasts.isEmpty, "the page's own script: no toast")
+
+    _ = mock(tab).simulateExternalProtocol(URL(string: "zoommtg://zoom.us/join?confno=1")!, userGesture: true, fromMainFrame: false)
+    XCTAssertTrue(effects.toasts.isEmpty, "a frame's click: no toast")
+
+    let clicked = mock(tab).simulateExternalProtocol(URL(string: "zoommtg://zoom.us/join?confno=1")!, userGesture: true)
+    XCTAssertEqual(clicked.response?.open, false, "a click: the engine is told no too")
+    XCTAssertTrue(host.appQuestions.isEmpty, "still no \"Open another app?\"")
+    let toast = try XCTUnwrap(effects.toasts.last, "the person's click: a toast says no app opens it")
+    XCTAssertEqual(toast.title, "No app on your Mac opens this link")
+    XCTAssertNil(toast.actionTitle)
+    XCTAssertFalse(toast.showsUndo)
+    XCTAssertFalse(toast.sticky, "it goes away by itself")
+    XCTAssertEqual(toast.showsDismissButton, true, "with its ✕")
+    _ = mock(tab).simulateExternalProtocol(URL(string: "zoommtg://zoom.us/join?confno=1")!, userGesture: true)
+    XCTAssertEqual(effects.toasts.count, 2)
+    XCTAssertNotNil(toast.id, "a repeat takes the first one's place")
+    XCTAssertEqual(effects.toasts.last?.id, toast.id, "a repeat takes the first one's place")
+    XCTAssertTrue(opened.isEmpty)
+    XCTAssertFalse(tab.liveState.pendingDeletion, "the page stays")
   }
 
   func testLauncherPageInATabWithEarlierPagesGoesBack() async throws {

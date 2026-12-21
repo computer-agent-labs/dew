@@ -744,11 +744,15 @@ public struct FileAccessFile: Sendable, Equatable {
   /// The page's pop-up that asked, when one did rather than the page itself: its question goes with that pop-up, never
   /// over the page that opened it. Nil: the page asked.
   var askingPopup: (any BrowserHandle)? { get }
+  /// The page itself asked, not one of its frames (a frame's click on a link no app opens says nothing). Chromium pages
+  /// send only main-frame requests for a link no app opens; where an app is found, a frame's request reports true too.
+  var fromMainFrame: Bool { get }
   func respond(open: Bool, remember: Bool)
 }
 
 public extension ExternalProtocolRequest {
   var askingPopup: (any BrowserHandle)? { nil }
+  var fromMainFrame: Bool { true }
 }
 
 public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, microphone, screenVideo, screenAudio }

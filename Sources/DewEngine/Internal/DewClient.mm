@@ -751,7 +751,23 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
           main && (source == TT_EXPLICIT || source == TT_RELOAD || (transition & TT_FORWARD_BACK_FLAG) != 0);
       const std::string shown = main ? frame->GetURL().ToString() : std::string("-");
       const bool nothingShown = shown.empty() || shown == "about:blank";
-      return !(ownLoad || nothingShown);
+      if (ownLoad || nothingShown) {
+        return false;
+      }
+      // The person's own click (or the page's script run from it, or a server redirect of it): the app is told, as for
+      // a link an app opens, and finds no app either, so a toast says why nothing opened. The page's own script on its
+      // own and a frame say nothing.
+      if (main && user_gesture) {
+        DewPromptRequest* req = [DewPromptRequest externalProtocolWithURL:url
+                                                                 origin:ToURL(frame->GetURL())
+                                                            userGesture:YES
+                                                                handler:^(BOOL, BOOL) {
+                                                                }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          [b onPrompt:req];
+        });
+      }
+      return true;
     }
     NSURL* origin = ToURL(frame->GetURL());
     DewPromptRequest* req = [DewPromptRequest externalProtocolWithURL:url
