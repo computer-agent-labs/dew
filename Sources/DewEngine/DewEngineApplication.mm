@@ -126,3 +126,12 @@ void DewPrefaultFileAsync(const char* path) {
   // Run at Utility QoS so disk F_RDADVISE prefaulting warms the page cache without preempting UI/IO/Renderer P-cores.
   dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), copy, DewPrefaultFileWorker);
 }
+
+NSException* DewSendActionCatchingException(SEL action, id sender) {
+  @try {
+    [NSApp sendAction:action to:nil from:sender];
+  } @catch (NSException* exception) {
+    return exception;
+  }
+  return nil;
+}

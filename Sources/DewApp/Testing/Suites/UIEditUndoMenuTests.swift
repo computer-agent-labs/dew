@@ -3,6 +3,7 @@
 #endif
 import AppKit
 import DewCore
+import OSLog
 
 /// Edit ▸ Undo is one item: Dew's last step ("Undo Mark as Done") where no field is typed in, a field's typing ("Undo
 /// Typing") where one is, grayed out with neither. ⌘Z does the same, also under "Always the website" (Classic's
@@ -103,6 +104,84 @@ extension UISuites {
       let undone = await ctx.poll(timeout: 2) { c.e2eCommandBarText != "hello" }
       ctx.expect(undone, "⌘Z undoes the typing", "the field shows “\(c.e2eCommandBarText)”")
       ctx.expect(c.e2eIsCommandBarOpen, "the command bar stays open")
+      env.modals.dismiss()
+    }
+
+    // A typing step in one of Dew's fields can name a range its text no longer has (the text set past the field's Undo).
+    // Run, AppKit raised an out-of-range exception and Dew quit: Edit ▸ Undo catches it and clears the field's Undo, and
+    // that press does nothing more. The next ⌘Z finds the field with nothing to undo and takes back Dew's last step, here
+    // a pinned page's ✓. More presses go on walking Dew's steps.
+    s.test("edit menu: ⌘Z on a field's typing step past its text clears the field's Undo, and the next brings back a pinned page marked done",
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.pinnedSectionOn()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let commands = try ctx.unwrap(app.commandSystem, "command system")
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = commands.env
+      try await ctx.env.ensureForeground(w)
+      let page = try ctx.fixture("/tab", ["n": "62"])
+      app.undoStack.removeAll { _ in true }
+      let t = try await ctx.workspace(d, "Undo past a field", tree: [("P", []), ("a", [])], urls: [page, page])
+      try await ctx.clickRow(d, w, t["P"])
+      let b = try await ctx.readyBrowser(d, w, t["P"])
+      let pinned = try ctx.unwrap(UUID(uuidString: t["P"]).flatMap(app.findTab), "the page")
+      app.actions.togglePin(pinned, notify: false)
+      try await ctx.waitUntil("the page is pinned", timeout: 3) { pinned.pinned }
+      // The row settles in its pinned place, and the page has the keyboard.
+      await ctx.sleep(0.4)
+      let card = b.view.convert(b.view.bounds, to: nil)
+      await E2EInput.click(at: NSPoint(x: card.midX, y: card.midY), in: w)
+      await ctx.sleep(0.4)
+
+      // ✓ on its row.
+      let row = try ctx.unwrap(await ctx.rowFrame(d, t["P"]), "the page's row")
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      var check: NSRect?
+      try await ctx.waitUntil("✓ on the row", timeout: 3) { check = E2EViewFrames.frame("tabRow.done.\(t["P"])", in: w); return check != nil }
+      let done = try ctx.unwrap(check, "✓")
+      await E2EInput.click(at: NSPoint(x: done.midX, y: done.midY), in: w)
+      try await ctx.waitUntil("the page is marked done", timeout: 3) { ctx.tab(d, t["P"]) == nil }
+
+      // Lazy Search's field.
+      env.run(.lazySearch)
+      try await ctx.waitUntil("the command bar's field has the keyboard", timeout: 3) {
+        c.e2eIsCommandBarOpen && w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
+      let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field's editor")
+      let undo = try ctx.unwrap(editor.undoManager, "the field's Undo")
+
+      // Typing, then the field's text set past its Undo: the typing step now names words the field no longer has.
+      await E2EInput.type("weekend plans", in: w)
+      _ = await ctx.poll(timeout: 2) { editor.string.hasPrefix("weekend plans") }
+      editor.breakUndoCoalescing()
+      editor.string = "w"
+      ctx.expect(undo.canUndo, "the field has typing to undo")
+      let since = Date()
+
+      await E2EInput.press("z", modifiers: .command, in: w)
+      _ = await ctx.poll(timeout: 2) { undo.canUndo != true }
+      await ctx.sleep(0.5)
+      ctx.expect(undo.canUndo != true, "the field's Undo is cleared")
+      ctx.expectEqual(editor.string, "w", "the field's text is untouched")
+      ctx.expect(c.e2eIsCommandBarOpen, "the command bar stays open")
+      ctx.expect(ctx.tab(d, t["P"]) == nil, "that press does nothing more: the pinned page stays done")
+      let logged = (try? OSLogStore(scope: .currentProcessIdentifier))
+        .flatMap { try? $0.getEntries(at: $0.position(date: since)) }?
+        .compactMap { $0 as? OSLogEntryLog }
+        .contains { $0.subsystem == "com.dewbrowser.macos" && $0.category == "undo" } ?? false
+      ctx.expect(logged, "the catch left a line in Dew's log")
+
+      await E2EInput.press("z", modifiers: .command, in: w)
+      let back = await ctx.poll(timeout: 3) { ctx.tab(d, t["P"]) != nil }
+      ctx.expect(back, "the next ⌘Z brings back the pinned page")
+
+      for _ in 0..<3 {
+        await E2EInput.press("z", modifiers: .command, in: w)
+        await ctx.sleep(0.3)
+      }
+      ctx.expect(ctx.tab(d, t["P"]) != nil, "more presses leave the pinned page in place, and Dew running")
       env.modals.dismiss()
     }
 

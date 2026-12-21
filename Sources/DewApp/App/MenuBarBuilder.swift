@@ -1,5 +1,7 @@
 import AppKit
 import DewCore
+import DewEngine
+import os
 
 /// Renders the command system's `MenuBarModel` into `NSApp.mainMenu`. Command items run through
 /// `CommandEnvironment.performMenuCommand`; `system` placeholders expand to the standard AppKit items (text editing,
@@ -197,14 +199,37 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation, NSMenuDelegate {
   @objc private func editUndo(_ sender: NSMenuItem) {
     switch editUndo() {
     case .responder:
-      // The field's or page's own `undo:`, down the responder chain from the key window's first responder.
-      NSApp.sendAction(Selector(("undo:")), to: nil, from: sender)
+      undoInResponder(sender)
     case .dew:
       let event = NSApp.currentEvent
       env.performMenuCommand(.undoLastAction, keyEvent: event?.type == .keyDown ? event.map(KeyEvent.init) : nil)
     case .none:
       break
     }
+  }
+
+  private static let undoLog = Logger(subsystem: "com.dewbrowser.macos", category: "undo")
+
+  /// The field's or page's own `undo:`, down the responder chain from the key window's first responder. In one of Dew's
+  /// fields a typing step can name a range its text no longer has (the text set past its Undo, by Dew or by AppKit's own
+  /// corrections): AppKit then raises an out-of-range exception, and that would end Dew. Caught, the undo manager the step
+  /// came from is cleared, since no step left in it can be trusted: a field's own while it's being edited, or for a text
+  /// view that keeps its typing in its window's, the window's, other text views' typing there included. That press does
+  /// nothing more; the next finds the field with nothing to undo and goes to Dew's own Undo (`EditUndo.resolve`).
+  private func undoInResponder(_ sender: NSMenuItem) {
+    let undo = Selector(("undo:"))
+    let responder = NSApp.keyWindow?.firstResponder
+    guard env.focusSnapshot.responder.isNativeField, let manager = responder?.undoManager else {
+      NSApp.sendAction(undo, to: nil, from: sender)
+      return
+    }
+    guard let caught = sendActionCatchingException(undo, from: sender) else { return }
+    manager.removeAllActions()
+    let field = (responder as? NSTextView)?.delegate.map { String(describing: type(of: $0)) } ?? "?"
+    // Names only, never the field's text: in place of the crash report this would have been.
+    Self.undoLog.error("""
+      Edit ▸ Undo: a field's Undo raised \(caught.name.rawValue, privacy: .public) in \(field, privacy: .public); its Undo was cleared
+      """)
   }
 
   @objc private func runCommand(_ sender: NSMenuItem) {

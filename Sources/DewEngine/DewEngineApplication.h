@@ -18,4 +18,10 @@ FOUNDATION_EXTERN void DewPumpNoteActivity(void) NS_SWIFT_NAME(notePumpActivity(
 /// across `dlopen(CEF)`'s PartitionAlloc malloc-zone swap.
 FOUNDATION_EXTERN void DewPrefaultFileAsync(const char* path) NS_SWIFT_NAME(prefaultFileAsync(_:));
 
+/// `[NSApp sendAction:action to:nil from:sender]`, with an Objective-C exception the action raises caught and returned
+/// (nil when it raised none) instead of ending the app. Swift can't catch one, and one mustn't unwind through Swift
+/// frames, so the send itself happens here. Main thread.
+FOUNDATION_EXTERN NSException* _Nullable DewSendActionCatchingException(SEL action, id _Nullable sender)
+    NS_SWIFT_NAME(sendActionCatchingException(_:from:));
+
 NS_ASSUME_NONNULL_END
