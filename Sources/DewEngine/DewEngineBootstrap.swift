@@ -420,6 +420,8 @@ public enum DewEngineBootstrap {
   @MainActor public static var asksExtensionPrompts: Bool { DewEngineCore.asksExtensionPrompts() }
   /// Chrome makes no window for an install (patch 0032 v2): none for a download's prompt, nor after the install.
   @MainActor public static var showsNothingAfterInstalls: Bool { DewEngineCore.showsNothingAfterInstalls() }
+  /// Chrome's ask to reload a page so an extension can run there comes to Dew (patch 0032 v3).
+  @MainActor public static var asksReloadsForExtensions: Bool { DewEngineCore.asksReloadsForExtensions() }
   /// Browsers Chrome made on its own that the engine adopted so far (closed at once or delivered).
   @MainActor public static var unparentedBrowsersAdopted: Int { DewEngineCore.unparentedBrowsersAdopted() }
   /// Chrome Views windows made so far that could be a dialog.

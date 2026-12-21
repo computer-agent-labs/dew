@@ -641,11 +641,27 @@ final class ExtensionPermissionsPrompt: ExtensionIconCard {
   required init?(coder: NSCoder) { fatalError() }
 }
 
-/// `ExtensionRequestPromptView`: `chrome.permissions.request` ("<name> asks for more" — Allow / Deny) or removing itself
-/// ("Remove <name>?" — Keep it / Remove: keeping is the default, removing takes a click).
+/// `ExtensionRequestPromptView`: `chrome.permissions.request` ("<name> asks for more" — Allow / Deny), removing itself
+/// ("Remove <name>?" — Keep it / Remove: keeping is the default, removing takes a click), or Chrome's ask to reload the
+/// page so what an extension waits to run there can run ("Reload this page?" — Not now / Reload).
 @MainActor
 final class ExtensionRequestPrompt: ExtensionIconCard {
   init(app: AppState, system: ExtensionsSystem, request: any ExtensionPromptRequest) {
+    if request.kind == .reload {
+      // Chrome names the extensions that wait; more than one, and the card names none (and shows the puzzle).
+      let one = request.lines.count <= 1
+      let name = one ? request.extensionID.flatMap { system.model.info($0)?.name } ?? request.extensionName : "Extensions"
+      let buttons = [
+        PromptCard.Button(title: "Reload", role: .mainAction) { [weak system] in system?.answerExtensionPrompt(allow: true) },
+        PromptCard.Button(title: "Not now", role: .cancelAction) { [weak system] in system?.answerExtensionPrompt(allow: false) },
+      ]
+      super.init(card: { icon in
+        PromptCard(app: app, title: "Reload this page?", iconSpec: icon, text: "\(name) can run on this site once it reloads.",
+                   buttons: buttons, identifier: "modal.extensionReload")
+      }, picture: one ? request.extensionID.flatMap { system.icon($0) } : nil)
+      ViewAnchors.tag(self, "extension.requestPrompt")
+      return
+    }
     let name = request.extensionID.flatMap { system.model.info($0)?.name } ?? request.extensionName
     let permissions = request.kind == .permissions
     // Dew's own install's prompt: "Don't allow" is the no, and takes no Esc (Esc closes it with no answer).

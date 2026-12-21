@@ -1042,7 +1042,7 @@ final class ExtensionsSystem {
     env.modals.present(.extensionRequestPrompt(extensionName: request.extensionName, request: promptSerial))
   }
 
-  /// Allow / Remove (`allow`) or Deny / Keep; Esc and a click outside answer no (`modalDidChange`). The prompt comes on
+  /// Allow / Remove / Reload (`allow`) or Deny / Keep / Not now; Esc and a click outside answer no (`modalDidChange`). The prompt comes on
   /// its own, so a yes within a double-click interval of it appearing is ignored (a click or ⏎ meant for the page, as
   /// Chrome's own input protection does).
   /// What an agent's click on an extension's request hears (`AgentInput.refused`): its Allow, or Remove on its asking
@@ -1053,8 +1053,9 @@ final class ExtensionsSystem {
   func answerExtensionPrompt(allow: Bool) {
     guard let request = pendingPrompt else { return }
     // The person's alone: an agent's `dew ui click` on Allow (after its press on the extension's own page asked) is
-    // refused; turning it down is anyone's.
-    if allow, AgentInput.refuse(request.kind == .removal ? Self.removalPersonOnly : Self.promptPersonOnly) { return }
+    // refused; turning it down is anyone's. Reload only reloads the page, as anyone can: an agent's is kept.
+    if allow, request.kind != .reload,
+       AgentInput.refuse(request.kind == .removal ? Self.removalPersonOnly : Self.promptPersonOnly) { return }
     if allow, Date().timeIntervalSince(promptShownAt) < max(0.5, NSEvent.doubleClickInterval) { return }
     // Removing: Dew's own uninstall when Dew lists it, so it leaves every profile's workspaces too (Chrome's would remove
     // only this profile's copy, which the profile sync installs again). Chrome hears no.

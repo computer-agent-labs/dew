@@ -2376,6 +2376,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: An extension's popup and windows in a full-screen window (UIExtensionFullScreenTests.swift)
       addExtensionFullScreenTests(s)
 
+      // MARK: An extension's ask to reload the page on a click of its button (UIExtensionReloadAskTests.swift)
+      addExtensionReloadAskTests(s)
+
       // MARK: The stoplights' size, gap and place (UIStoplightsTests.swift)
       addStoplightsTests(s)
 

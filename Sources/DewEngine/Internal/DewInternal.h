@@ -1063,6 +1063,9 @@ BOOL DewEngineAsksExtensionPrompts(void);
 /// install (none for a download's prompt, no window, New Tab page or "added" bubble after it), so there is no
 /// post-install tab to drop.
 BOOL DewEngineShowsNothingAfterInstalls(void);
+/// YES when the engine has patch 0032's version 3 and Dew's handler is registered: Chrome's ask to reload a page after
+/// a click on an extension whose site access is withheld comes to Dew (kind "reload") instead of Chrome's dialog.
+BOOL DewEngineAsksReloadsForExtensions(void);
 /// Chrome Views windows made so far that could be a dialog (self-tests: none with patch 0032 during an install).
 NSInteger DewViewsDialogWindowsMade(void);
 /// YES once the Views window hook that counts them is installed: without it, a count of 0 means nothing.

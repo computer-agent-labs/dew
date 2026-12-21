@@ -7,7 +7,7 @@
 
 namespace dew::extprompts {
 
-// What Chromium asked: its kind ("install", "reenable", "permissions", "uninstall", ...), the extension, the CefBrowser
+// What Chromium asked: its kind ("install", "reenable", "permissions", "uninstall", "reload", ...), the extension, the CefBrowser
 // id of its page (0: none, as for a removal or an extension's service worker), its profile's standardized path, and,
 // for a removal, the extension that asked for it (empty: the person, from chrome://extensions).
 struct Prompt {
@@ -56,6 +56,7 @@ enum class Route {
   kDecline,           // from an internal page, and not one Dew expected: nobody may say yes for it
   kPermissionPrompt,  // re-enable with new permissions, or an extension's permissions.request: Dew's permissions prompt
   kRemovalPrompt,     // Dew's removal prompt
+  kReloadPrompt,      // Dew's ask to reload the page so an extension can run there
   kPageInstall,       // the page's own install flow (the Web Store's, with its workspace scope)
   kInstallRequest,    // Dew's install prompt, with no page (a dropped .crx, an extension's install)
 };
@@ -74,6 +75,10 @@ inline Route RouteOf(const std::string& kind, bool page_live, bool page_internal
   }
   if (kind == "uninstall") {
     return Route::kRemovalPrompt;
+  }
+  // About its page alone: with the page gone there is nothing to reload, and never an install.
+  if (kind == "reload") {
+    return page_live ? Route::kReloadPrompt : Route::kAbort;
   }
   return page_live ? Route::kPageInstall : Route::kInstallRequest;
 }

@@ -5,7 +5,9 @@
 // engine without the patch (marker `dew_extension_prompts_v1` missing) gets no handler: Chrome's own dialogs show
 // and the person answers them there, as in Chrome. Dew never claims, hides or presses Chrome's dialog windows. With the
 // patch's version 2 (`dew_extension_prompts_v2`) Chrome also makes no window for an install: none for the prompt of a
-// store download whose page went, and no window, New Tab page or "added" bubble after the install.
+// store download whose page went, and no window, New Tab page or "added" bubble after the install. With version 3
+// (`dew_extension_prompts_v3`) Chrome's ask to reload a page after a click on an extension whose site access is
+// withheld comes here too.
 #import "DewInternal.h"
 
 #import <objc/runtime.h>
@@ -160,6 +162,8 @@ struct ChromePromptExports {
   bool (*answer)(int promptID, int answer) = nullptr;
   // Version 2: Chrome makes no window for an install while the handler is registered.
   bool nothingAfterInstalls = false;
+  // Version 3: Chrome's ask to reload a page so an extension can run there comes too (kind "reload").
+  bool reloads = false;
 };
 
 const ChromePromptExports& ChromeExports() {
@@ -177,6 +181,7 @@ const ChromePromptExports& ChromeExports() {
       return e;
     }
     e.nothingAfterInstalls = dew::EngineExport(handle, "extension_prompts_v2") != nullptr;
+    e.reloads = dew::EngineExport(handle, "extension_prompts_v3") != nullptr;
     return e;
   }();
   return exports;
@@ -291,6 +296,10 @@ BOOL DewEngineShowsNothingAfterInstalls(void) {
   return g_chromeAsks && ChromeExports().nothingAfterInstalls;
 }
 
+BOOL DewEngineAsksReloadsForExtensions(void) {
+  return g_chromeAsks && ChromeExports().reloads;
+}
+
 void DewExpectChromeExtensionPrompt(DewBrowser* page, NSString* kind, NSString* extensionID, NSTimeInterval seconds) {
   if (!g_chromeAsks || !page || !kind.length || (extensionID && extensionID.length != 32)) {
     return;
@@ -363,13 +372,17 @@ static void RouteChromePrompt(DewChromeExtensionPrompt* prompt) {
     [prompt answer:NO];
     return;
   }
-  if (route == dew::extprompts::Route::kPermissionPrompt || route == dew::extprompts::Route::kRemovalPrompt) {
+  if (route == dew::extprompts::Route::kPermissionPrompt || route == dew::extprompts::Route::kRemovalPrompt ||
+      route == dew::extprompts::Route::kReloadPrompt) {
     const BOOL removal = route == dew::extprompts::Route::kRemovalPrompt;
     NSArray<NSString*>* lines = prompt.lines;
     if (removal && prompt.triggeringExtensionName.length) {
       lines = @[ [NSString stringWithFormat:@"Asked by %@", prompt.triggeringExtensionName] ];
     }
-    DewExtensionPrompt* p = [[DewExtensionPrompt alloc] initWithKind:removal ? DewExtensionPromptKindRemoval : DewExtensionPromptKindPermissions
+    const DewExtensionPromptKind kind = route == dew::extprompts::Route::kReloadPrompt ? DewExtensionPromptKindReload
+                                        : removal                                     ? DewExtensionPromptKindRemoval
+                                                                                      : DewExtensionPromptKindPermissions;
+    DewExtensionPrompt* p = [[DewExtensionPrompt alloc] initWithKind:kind
                                                               name:prompt.name
                                                        extensionID:prompt.extensionID.length ? prompt.extensionID : nil
                                                              lines:lines
@@ -471,7 +484,8 @@ static void DewInstallChromePromptHandler(void) {
     }
     e.setHandler(&AskChromePrompt, &ChromeWithdrewPrompt);
     g_chromeAsks = YES;
-    Log("extension prompts: Chrome asks Dew (patch 0032%s); none of its extension dialogs is made%s",
-        e.nothingAfterInstalls ? " v2" : "", e.nothingAfterInstalls ? ", nor anything after an install" : "");
+    Log("extension prompts: Chrome asks Dew (patch 0032%s); none of its extension dialogs is made%s%s",
+        e.reloads ? " v3" : e.nothingAfterInstalls ? " v2" : "", e.nothingAfterInstalls ? ", nor anything after an install" : "",
+        e.reloads ? "; its ask to reload for an extension comes too" : "");
   });
 }

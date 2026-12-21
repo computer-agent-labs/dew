@@ -20,6 +20,7 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
+- `0032-extension-prompts-in-embedder.patch` (an update of the top-level 0032, version 3, `dew_extension_prompts_v3`): Chrome's ask to reload the page after a click on an extension whose site access is withheld (On click, or only some sites), when what the extension waits to run there needs a reload (a webRequest listener, a content script at `document_start`), goes to the app as a prompt of kind "reload" with the page's browser id and the extensions' names. `ReloadPageDialogController::TriggerShow` asks instead of showing its dialog; a yes reloads the page as the dialog's Reload; the controller withdraws its prompt when it goes (each click makes a new one, and its page closing ends it). One file in Chromium beside 0032's own. Without v3 the dialog has no toolbar to show from and never shows, so the app shows nothing for such a click; the app's E2E `ui/extension reload ask: …` reports ENV there.
 - `0105-safety-tip-asks-embedder.patch` (on top of 0104, which is in the release engine now): Chrome's safety tip, the
   bubble it shows for a site that looks a little like another (two letters swapped, one letter off a site the person
   uses, a site's name at the end of another's), asks the embedder. Where `SafetyTipWebContentsObserver` would show the

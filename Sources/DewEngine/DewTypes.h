@@ -540,6 +540,9 @@ typedef NS_ENUM(NSInteger, DewExtensionPromptKind) {
   /// A removal Dew didn't decide itself: `chrome.management.uninstall` / `uninstallSelf({showConfirmDialog})`, or one
   /// from a chrome://extensions page in a Dew tab: "Remove" / "Cancel".
   DewExtensionPromptKindRemoval = 1,
+  /// Chrome's ask to reload the page after a click on an extension whose site access is withheld, when what it waits to
+  /// run there needs a reload (patch 0032 v3): "Reload" / "Not now". `lines` names the extensions.
+  DewExtensionPromptKindReload = 2,
 };
 
 /// A confirmation Chrome asks Dew for instead of making its dialog (engine patch 0032): answered with the user's choice

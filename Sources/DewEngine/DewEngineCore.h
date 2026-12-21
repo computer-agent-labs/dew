@@ -185,6 +185,9 @@ NS_SWIFT_UI_ACTOR
 /// YES when the engine has patch 0032's version 2: Chrome also makes no window for an install (none for the prompt of a
 /// store download whose page went; no window, New Tab page or "added" bubble after it).
 + (BOOL)showsNothingAfterInstalls;
+/// YES when the engine has patch 0032's version 3: Chrome's ask to reload a page so an extension can run there comes
+/// to Dew too, as a prompt of kind Reload.
++ (BOOL)asksReloadsForExtensions;
 /// Browsers Chrome made on its own that the engine adopted so far (tabs, windows; closed at once or delivered).
 + (NSInteger)unparentedBrowsersAdopted;
 /// Chrome Views windows made so far that could be a dialog (self-tests: none during an install with patch 0032).

@@ -1493,11 +1493,12 @@ public struct ThemeNotSupportedError: Error, CustomStringConvertible {
   public var description: String { "Themes aren't supported in Dew." }
 }
 
-public enum ExtensionPromptKind: Sendable { case permissions, removal }
+public enum ExtensionPromptKind: Sendable { case permissions, removal, reload }
 
 /// Something an extension asked for that Chrome confirms with a dialog of its own: `chrome.permissions.request`
-/// (Allow / Deny) or `chrome.management.uninstallSelf` with a confirmation (Remove / Cancel). The engine keeps Chrome's
-/// dialog off screen; the app asks and answers.
+/// (Allow / Deny), `chrome.management.uninstallSelf` with a confirmation (Remove / Cancel), or Chrome's ask to reload the
+/// page so what an extension waits to run there can run (Reload / Not now). The engine keeps Chrome's dialog off
+/// screen; the app asks and answers.
 @MainActor public protocol ExtensionPromptRequest: AnyObject {
   var kind: ExtensionPromptKind { get }
   /// The extension's id when it's listed under the name Chrome's dialog shows.
@@ -1511,7 +1512,7 @@ public enum ExtensionPromptKind: Sendable { case permissions, removal }
   var message: String? { get }
   /// Called if Chrome's dialog went away unanswered (the extension's page closed): the app's prompt goes too.
   var onEnd: (@MainActor () -> Void)? { get set }
-  /// Allow (permissions) / Remove (removal), or Deny / Cancel.
+  /// Allow (permissions) / Remove (removal) / Reload (reload), or Deny / Cancel / Not now.
   func respond(allow: Bool)
 }
 

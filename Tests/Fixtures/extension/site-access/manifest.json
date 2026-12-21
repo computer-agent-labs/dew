@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Site Access",
+  "version": "1.0",
+  "description": "Fixture for Dew E2E: a popup, a content script at document_start and a webRequest listener, for an extension whose site access is On click.",
+  "permissions": ["webRequest"],
+  "host_permissions": ["<all_urls>"],
+  "background": {"service_worker": "sw.js"},
+  "action": {"default_popup": "popup.html", "default_title": "Dew E2E Site Access", "default_icon": {"16": "icon16.png", "32": "icon32.png"}},
+  "icons": {"16": "icon16.png", "32": "icon32.png"},
+  "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_start"}]
+}

@@ -444,7 +444,13 @@ final class CEFExtensionInstallRequest: ExtensionInstallRequest {
 final class CEFExtensionPromptRequest: ExtensionPromptRequest {
   let core: DewExtensionPrompt
   init(core: DewExtensionPrompt) { self.core = core }
-  var kind: ExtensionPromptKind { core.kind == .removal ? .removal : .permissions }
+  var kind: ExtensionPromptKind {
+    switch core.kind {
+    case .removal: .removal
+    case .reload: .reload
+    default: .permissions
+    }
+  }
   var extensionID: String? { core.extensionID }
   var extensionName: String { core.extensionName }
   var lines: [String] { core.lines }

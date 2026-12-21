@@ -82,7 +82,7 @@ Prompt Ask(const char* kind, int browser_id, const char* extension_id = kExt) {
 
 // A prompt no expectation took: from an internal page (even one that has closed) nobody may say yes; quitting aborts.
 - (void)testUnexpectedPromptsRoute {
-  for (const char* kind : {"install", "reenable", "permissions", "uninstall"}) {
+  for (const char* kind : {"install", "reenable", "permissions", "uninstall", "reload"}) {
     XCTAssertTrue(RouteOf(kind, true, true, false) == Route::kDecline, @"%s", kind);
     XCTAssertTrue(RouteOf(kind, false, true, false) == Route::kDecline, @"%s, page closed", kind);
     XCTAssertTrue(RouteOf(kind, true, false, true) == Route::kAbort, @"%s, quitting", kind);
@@ -91,6 +91,9 @@ Prompt Ask(const char* kind, int browser_id, const char* extension_id = kExt) {
   XCTAssertTrue(RouteOf("install", false, false, false) == Route::kInstallRequest);
   XCTAssertTrue(RouteOf("reenable", false, false, false) == Route::kPermissionPrompt);
   XCTAssertTrue(RouteOf("uninstall", false, false, false) == Route::kRemovalPrompt);
+  // A reload is about its page alone: with the page gone nobody answers, and it's never taken for an install.
+  XCTAssertTrue(RouteOf("reload", true, false, false) == Route::kReloadPrompt);
+  XCTAssertTrue(RouteOf("reload", false, false, false) == Route::kAbort, @"reload, page gone");
 }
 
 // A theme, or a manifest Dew can't read that may be one, is caught; a readable non-theme isn't, even naming "theme".
