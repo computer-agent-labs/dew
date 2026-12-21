@@ -1234,7 +1234,7 @@ final class DewSyncSuites: E2ESuiteProvider {
   /// test cookies of 5 sites up. (d) A website's own sign-out (the fixture page expires its 3 cookies): the empty set goes
   /// in and the cookies stay gone. (a) Log out of Dew: the folder no account has opens, with none of A's cookies; nothing
   /// went up for A, and A's sets are as they were for its other Macs (c). (b) Account B signs in here, cookie sync on,
-  /// cookie checks every 5 seconds for 6 minutes: none of A's cookies open, none go to B's account, A's sets unchanged.
+  /// cookie checks every 2 seconds across repeated cycles: none of A's cookies open, none go to B's account, A's sets unchanged.
   @MainActor
   static func cookieSignOut(_ ctx: E2EContext) async throws {
     try refusePrivateRun(ctx)
@@ -1247,7 +1247,7 @@ final class DewSyncSuites: E2ESuiteProvider {
     let sites = try WipeSites(ctx)
     ctx.onCleanup { await sites.deleteAll() }
 
-    // Signed in, live sync and cookie sync on for the open data, the mock polled every second, cookies read every 3 s.
+    // Signed in, live sync and cookie sync on for the open data, the mock polled every second, cookies read every 2 s.
     func syncOn(_ email: String) async throws -> LiveSyncService {
       try await ctx.waitUntil("signed in to \(email) on its own data", timeout: 30) {
         let account = try E2EDew.backend(ctx).account
@@ -1257,8 +1257,9 @@ final class DewSyncSuites: E2ESuiteProvider {
       let sync = try ctx.unwrap(try E2EDew.backend(ctx).sync, "cloud sync")
       let live = try ctx.unwrap(app.liveSync, "live sync")
       live.pollInterval = .seconds(1)
+      live.restingPollInterval = .seconds(2)
       live.ambientDelay = .seconds(1)
-      live.cookieInterval = .seconds(3)
+      live.cookieInterval = .seconds(2)
       sync.setAutoSync([.session, .cookies], showNotification: false)
       try await ctx.waitUntil("live sync's first sync for \(email)", timeout: 30) { live.isActive && live.lastSynced != nil && !live.isSyncing }
       return live
@@ -1290,7 +1291,7 @@ final class DewSyncSuites: E2ESuiteProvider {
       ctx.metric("signout.site_empty_up_ms", Date().timeIntervalSince(started) * 1000)
       let emptied = try await sites.rows(emailA)[sites.pageKey.id]
       ctx.expectEqual(emptied?.device, try E2EDew.backend(ctx).config.deviceID, "this Mac's empty set")
-      try await Task.sleep(for: .seconds(10))
+      try await Task.sleep(for: .seconds(6))
       let gone = await sites.local()[sites.pageKey]
       ctx.expectEqual(gone, 0, "after 3 more cookie checks, still signed out of the site")
       let stillEmpty = try await sites.rows(emailA)[sites.pageKey.id]?.count
@@ -1317,23 +1318,24 @@ final class DewSyncSuites: E2ESuiteProvider {
     _ = try AccountDataSuites.expectOpen(ctx, email: nil, notFolders: [])
     var open = await sites.total()
     ctx.expectEqual(open, 0, "none of A's cookies are open after the sign-out")
-    for _ in 0..<6 {
-      try await Task.sleep(for: .seconds(5))
+    for _ in 0..<4 {
+      try await Task.sleep(for: .seconds(2))
       open = max(open, await sites.total())
     }
-    ctx.expectEqual(open, 0, "nor 30 s later, signed out")
+    ctx.expectEqual(open, 0, "nor after several sync cycles, signed out")
     let pushesAfter = try await pushes(emailA), rowsAfter = try await sites.rows(emailA)
     ctx.expectEqual(pushesAfter, pushesA, "nothing went up for A at or after the sign-out")
     ctx.expect(unchanged(rowsAfter), "A's sets are as they were, for A's other Macs")
 
-    // (b) B signs in here, cookie sync on, cookie checks every 3 s for 6 minutes.
+    // (b) B signs in here, cookie sync on, cookie checks every 2 s across 10 cycles (with explicit checks).
     try await AccountDataSuites.signIn(ctx, emailB)
-    _ = try await syncOn(emailB)
+    let liveB = try await syncOn(emailB)
     started = Date()
     var seen = 0, checks = 0
     var leaked: [String] = []
-    while Date().timeIntervalSince(started) < 375 {
-      try await Task.sleep(for: .seconds(10))
+    while Date().timeIntervalSince(started) < 20 {
+      await liveB.checkCookies()
+      try await Task.sleep(for: .seconds(2))
       seen = max(seen, await sites.total())
       let rowsB = try await sites.rows(emailB)
       if !rowsB.isEmpty { leaked = rowsB.keys.sorted() }

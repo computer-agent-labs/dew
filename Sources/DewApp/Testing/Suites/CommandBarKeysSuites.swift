@@ -55,8 +55,10 @@ extension CommandTrackSuites {
           try await ctx.waitUntil("the page shown", timeout: 5) { ctx.isDisplayed(d, w, pageID) }
         }
         // The page has the keyboard: Space over a page opens Lazy Search.
-        await E2EInput.click(at: pageMiddle(), in: w)
-        await ctx.sleep(0.35)
+        if system.resolver.snapshot(for: w).responder != .webContent(.primary) {
+          await E2EInput.click(at: pageMiddle(), in: w)
+          _ = await ctx.poll(timeout: 1, interval: 0.02) { system.resolver.snapshot(for: w).responder == .webContent(.primary) }
+        }
       }
       @MainActor func open(_ opener: String) async throws -> LazySearchModel {
         try await toPage()
@@ -78,23 +80,23 @@ extension CommandTrackSuites {
       var cardRects: [String: NSRect] = [:]
       for (look, lookName) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
         NSApp.appearance = NSAppearance(named: look)
-        await ctx.sleep(1.0)
+        await ctx.sleep(0.35)
         for opener in ["⌘K", "Space"] {
           for drawn in [true, false] {
             CommandBarKeys.drawn = drawn
             try await ctx.step("\(lookName), \(opener), \(arm(drawn)): pictures") {
               @MainActor func shot(_ state: String) async throws {
-                await ctx.sleep(0.6)
+                await ctx.sleep(0.2)
                 let rect = try card()
-                // The settled picture: two captures 0.1 s apart the same. On a loaded Mac the highlight's move can still
-                // be on its way 0.6 s after ↓ ↓ (dark Space down: 31.5 % apart, the highlight a row off in one arm).
+                // The settled picture: two captures 0.08 s apart the same. On a loaded Mac the highlight's move can still
+                // be on its way after ↓ ↓ (dark Space down: 31.5 % apart, the highlight a row off in one arm).
                 @MainActor func region() throws -> E2ERegion {
                   try ctx.unwrap(E2ERegion(try ctx.unwrap(E2ECapture.windowImage(w), "a window capture"), rect,
                                            windowHeight: w.frame.height, scale: w.backingScaleFactor), "the card's pixels")
                 }
                 var picture = try region()
-                for _ in 0..<20 {
-                  await ctx.sleep(0.1)
+                for _ in 0..<25 {
+                  await ctx.sleep(0.08)
                   let next = try region()
                   defer { picture = next }
                   if next.fractionDiffering(from: picture, by: 2) == 0 { break }
@@ -104,7 +106,9 @@ extension CommandTrackSuites {
                   ctx.expectEqual(NSStringFromRect(rect), NSStringFromRect(other), "\(key): the card is where it was and as big")
                 }
                 pictures["\(key) \(drawn)"] = picture
-                ctx.capture(w, "keys-\(lookName)-\(opener == "⌘K" ? "cmdk" : "space")-\(state)-\(drawn ? "drawn" : "views")")
+                if E2EShots.enabled {
+                  ctx.capture(w, "keys-\(lookName)-\(opener == "⌘K" ? "cmdk" : "space")-\(state)-\(drawn ? "drawn" : "views")")
+                }
               }
               LazySearchRow.forceHover = false
               let model = try await open(opener)
@@ -206,22 +210,23 @@ extension CommandTrackSuites {
           CommandBarKeys.drawn = drawn
           try await ctx.step("\(opener), \(arm(drawn)): VoiceOver tree and keys") {
             let model = try await open(opener)
-            await ctx.sleep(0.4)
+            await ctx.sleep(0.15)
             // Read twice: the first read makes the elements made on request, the second has them all.
             _ = try axTree()
-            await ctx.sleep(0.3)
+            await ctx.sleep(0.1)
             trees["\(opener) \(drawn)"] = try axTree()
             var seen: [String] = []
             for key in [WindowInput.Key.downArrow, .downArrow, .upArrow] {
+              let before = model.highlightedIndex
               await E2EInput.press(key, in: w)
-              await ctx.sleep(0.15)
+              _ = await ctx.poll(timeout: 1, interval: 0.02) { model.highlightedIndex != before }
               let index = model.highlightedIndex
               ctx.expectEqual(model.selectedOption?.id, model.flatOptions.indices.contains(index) ? model.flatOptions[index].id : nil,
                               "\(opener), \(arm(drawn)): the highlighted row is the selected one")
               seen.append("\(index)")
             }
             await E2EInput.press(.tab, in: w)
-            await ctx.sleep(0.3)
+            await ctx.sleep(0.15)
             seen.append("tab: \(c.e2eIsCommandBarOpen) \(String(describing: system.currentLazySearchModel?.filter)) \"\(system.currentLazySearchModel?.searchText ?? "")\"")
             keys["\(opener) \(drawn)"] = seen
             try await closeBar()
@@ -266,10 +271,10 @@ extension CommandTrackSuites {
             CommandBarKeys.drawn = drawn
             try await toPage()
             let sampler = E2EScreenSampler(window: w, rect: NSRect(x: region.minX, y: region.maxY - 100, width: region.width, height: 100))
-            await ctx.sleep(0.1)
+            await ctx.sleep(0.05)
             if opener == "⌘K" { await E2EInput.press("k", modifiers: .command, in: w) } else { await E2EInput.press(.space, in: w) }
             try await ctx.waitUntil("\(opener): the bar open", timeout: 3) { c.e2eIsCommandBarOpen }
-            await ctx.sleep(0.4)
+            await ctx.sleep(0.2)
             let frames = sampler?.stop() ?? []
             let opening = try ctx.unwrap(system.monitor.lastCommandBarOpening, "the opening")
             let key = opening.keyTimestamp

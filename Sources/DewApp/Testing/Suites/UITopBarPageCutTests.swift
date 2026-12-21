@@ -98,12 +98,12 @@ extension UISuites {
       let framesShown = made.map { extensions.iconFrames[$0.id] }
       app.setBoolPreference(.enableAutoHideTopbar, true)
       try await ctx.waitUntil("the top bar hides", timeout: 8) { !app.chrome.topBarShowing }
-      await ctx.sleep(0.8)
+      await ctx.sleep(0.25)
       ctx.expect(made.map { extensions.iconFrames[$0.id] } == framesShown,
                  "the top bar hiding keeps the pinned icons where a popup hangs from")
       app.setBoolPreference(.enableAutoHideTopbar, false)
       try await ctx.waitUntil("the top bar shows again", timeout: 4) { app.chrome.topBarShowing }
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       let pinIDs = made.map { "extension.pinned.\(ids.ws).\($0.id)" } + ["extension.overflow.\(ids.ws)"]
       let links = ["topbar.button.link", "topbar.side.button.link"]
 
@@ -233,22 +233,32 @@ extension UISuites {
       /// 50 ms in, while the cards move (the same toggle again). Icons that hold still are read every 10 ms, finer than
       /// the gap between the cards takes to pass one.
       @MainActor func film(_ name: String, pins: CutPins = .holdStill, turnBack: (() -> Void)? = nil, _ action: () -> Void) async throws {
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.25)
         let before = sample()
         var frames: [Int: CutFrame] = [:]
         var turned = false
-        let barHeight = Metrics.topBarHeight + ShellGeometry.margin + 8
-        let rect = NSRect(x: max(0, content.bounds.width - 820), y: content.bounds.height - barHeight,
-                          width: min(820, content.bounds.width), height: barHeight)
-        try await ctx.captureMotion(w, "topbar-page-cut/\(name)", appearance: "light",
-                                    frames: E2EMotionFrames.every(pins == .holdStill ? 10 : 25, through: 450), rect: rect, keep: { ms, _ in
-          frames[ms] = sample()
-          if ms == 50, !turned, let turnBack {
-            turned = true
-            turnBack()
-          }
-        }) { action() }
-        await ctx.sleep(0.8)
+        let times = E2EMotionFrames.every(pins == .holdStill ? 10 : 25, through: 450)
+        if E2EShots.enabled {
+          let barHeight = Metrics.topBarHeight + ShellGeometry.margin + 8
+          let rect = NSRect(x: max(0, content.bounds.width - 820), y: content.bounds.height - barHeight,
+                            width: min(820, content.bounds.width), height: barHeight)
+          try await ctx.captureMotion(w, "topbar-page-cut/\(name)", appearance: "light", frames: times, rect: rect, keep: { ms, _ in
+            frames[ms] = sample()
+            if ms == 50, !turned, let turnBack {
+              turned = true
+              turnBack()
+            }
+          }) { action() }
+        } else {
+          try await ctx.sampleMotion(w, frames: times, keep: { ms in
+            frames[ms] = sample()
+            if ms == 50, !turned, let turnBack {
+              turned = true
+              turnBack()
+            }
+          }) { action() }
+        }
+        await ctx.sleep(0.3)
         let after = sample()
         func range(_ r: ClosedRange<CGFloat>?) -> String { r.map { String(format: "%.1f…%.1f", $0.lowerBound, $0.upperBound) } ?? "-" }
         var lines = ["ms\tmain edge\tside edge\tmain row\tside row\textension title\t" + pinIDs.joined(separator: "\t") + "\tclusters"]
@@ -402,7 +412,7 @@ extension UISuites {
       // again. What it shows when the focus comes back is the extensions as they are then: a pin taken away while it
       // rested stays away, and after another workspace (one with a side page of its own, focused, and other pins) comes
       // to the front meanwhile, they're that workspace's.
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       @MainActor func mainRow() throws -> TitlePill {
         try ctx.unwrap(views(TitlePill.self, in: content).first { !$0.side && !$0.inSidebar }, "the main page's row")
       }
@@ -418,13 +428,13 @@ extension UISuites {
       model.setPinned(dropped.id, in: workspace.id, pinned: false)
       workspace.liveState.focusedOn = .primary
       try await ctx.waitUntil("the main row shows its extensions again", timeout: 4) { (try? mainRow()).flatMap(shownCluster) != nil }
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       ctx.expect(shownCluster(try mainRow()) === resting, "the main row's rested extensions come back, not made again")
       ctx.expect(!pinned(ids.ws, dropped), "a pin taken away while the row rested doesn't show")
       ctx.expect(made.filter { $0.id != dropped.id }.contains { pinned(ids.ws, $0) }, "the row shows the pins it has now")
       model.setPinned(dropped.id, in: workspace.id, pinned: true)
       workspace.liveState.focusedOn = .secondary
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       let away = try await ctx.workspace(d, "Page cut away", tree: [("main", [])], urls: [try ctx.fixture("/nav/b.html")])
       let awayWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == away.ws }, "away workspace")
       let awayPin = made[2]
@@ -438,10 +448,10 @@ extension UISuites {
       try await ctx.waitUntil("the away side page shows, focused", timeout: 10) {
         panel.showing && d.e2eBrowser(tabID: awaySide.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
       }
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       awayWS.liveState.focusedOn = .primary
       try await ctx.waitUntil("the away main row shows its extensions", timeout: 4) { (try? mainRow()).flatMap(shownCluster) != nil }
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       ctx.expect(pinned(away.ws, awayPin), "after another workspace came to the front, the row shows its pin")
       ctx.expect(!made.contains { pinned(ids.ws, $0) }, "and none of the first workspace's")
       await d.e2eSelectWorkspace(id: ids.ws)
@@ -451,7 +461,7 @@ extension UISuites {
       // Another page for the main pane while it has the focus: no focus move, so its row changes at once, nothing in it
       // gliding from the last page's layout.
       workspace.liveState.focusedOn = .primary
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       let mainPill = try ctx.unwrap(views(TitlePill.self, in: content).first { !$0.side && !$0.inSidebar }, "the main page's row")
       @MainActor func gliding(_ layer: CALayer) -> Bool {
         (layer.animationKeys() ?? []).contains { $0.hasPrefix("dew.position") || $0.hasPrefix("dew.bounds") }
@@ -479,11 +489,20 @@ extension UISuites {
       // A side page narrow enough that its row fits fewer: the pinned icons wipe from one arrangement to the other, and
       // still each row draws only in its card.
       @MainActor func pinsShown() -> Int { pinIDs.dropLast().filter { (sample()?.pins[$0]?.opacity ?? 0) > 0.95 }.count }
+      @MainActor func flushNarrowLayout() {
+        for _ in 0..<3 {
+          RunLoop.main.run(until: Date())
+          w.contentView?.layoutSubtreeIfNeeded()
+          w.layoutIfNeeded()
+          CATransaction.flush()
+          if w.contentView?.needsLayout != true { break }
+        }
+      }
       var narrow: CGFloat?
       for width in stride(from: RightPanelState.minWidth + 20, through: 520, by: 20) {
         panel.dragDivider(to: width)
         panel.endDividerDrag()
-        await ctx.sleep(0.4)
+        flushNarrowLayout()
         if pinsShown() < 3, sample()?.pins[pinIDs.last!] != nil {
           narrow = width
           break
@@ -660,10 +679,19 @@ extension UISuites {
         return (view as? TitlePill) ?? (view?.superview as? TitlePill)
       }
       @MainActor func bar() -> ButtonCluster? { E2EViewFrames.tagged("topbar.buttons", in: w)?.view.superview as? ButtonCluster }
+      @MainActor func flushOnePageLayout() {
+        for _ in 0..<3 {
+          RunLoop.main.run(until: Date())
+          w.contentView?.layoutSubtreeIfNeeded()
+          w.layoutIfNeeded()
+          CATransaction.flush()
+          if w.contentView?.needsLayout != true { break }
+        }
+      }
       var onePageWidth = min(savedFrame.width, 900)
       while onePageWidth >= 420, bar()?.folded.isEmpty != false {
         w.setFrame(NSRect(x: savedFrame.minX, y: savedFrame.minY, width: onePageWidth, height: savedFrame.height), display: true)
-        await ctx.sleep(0.4)
+        flushOnePageLayout()
         onePageWidth -= 10
       }
       let folded = try ctx.unwrap(bar()?.folded, "the right-hand buttons")

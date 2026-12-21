@@ -72,6 +72,11 @@ enum PixelTopBar {
     if waitLoaded {
       try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
     }
+    if app.localProjects.isOn, url.host == "127.0.0.1" || url.host == "localhost" {
+      _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        app.localProjects.found(for: url) != nil && E2EViewFrames.frame("topbar.localProject", in: w) != nil
+      }
+    }
     let sc = Scene(d: d, w: w, app: app, tab: tab, browser: browser, tree: tree)
     await park(sc)
     return sc
@@ -92,15 +97,16 @@ enum PixelTopBar {
   /// test Mac: no hover all run), so it steps off and on again, up to four times.
   static func hover(_ ctx: E2EContext, _ sc: Scene, _ id: String) async throws {
     let p = try center(ctx, id, in: sc.w)
-    let before = PixelScreen.image(sc.w).flatMap { E2ECapture.pngData($0) }
+    let before = PixelScreen.image(sc.w)
     for attempt in 0..<4 {
       await E2EInput.hover(to: NSPoint(x: p.x + (attempt.isMultiple(of: 2) ? 0 : 1), y: p.y), in: sc.w)
-      let changed = await ctx.poll(timeout: 1.5, interval: 0.1) {
-        PixelScreen.image(sc.w).flatMap { E2ECapture.pngData($0) } != before
+      let changed = await ctx.poll(timeout: 1.5, interval: 0.08) {
+        guard let a = before, let b = PixelScreen.image(sc.w) else { return false }
+        return !E2ESettledCapture.same(a, b)
       }
       if changed { return }
       await park(sc)
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.2)
     }
     ctx.log("hover on \(id): the window didn't change")
   }
@@ -127,44 +133,56 @@ enum PixelTopBar {
     }
   }
 
-  /// `region` cropped from the window's own pixels, as PNG bytes.
-  static func grab(_ sc: Scene, _ region: Region) -> (Data, Int, Int)? {
+  /// `region` cropped from the window's own pixels, as a `CGImage`.
+  static func grabImage(_ sc: Scene, _ region: Region) -> CGImage? {
     guard let image = PixelScreen.image(sc.w) else { return nil }
     let r = rect(region, sc)
     let scale = CGFloat(image.width) / sc.w.frame.width
     let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
-    guard let cut = image.cropping(to: crop), let png = E2ECapture.pngData(cut) else { return nil }
+    return image.cropping(to: crop)
+  }
+
+  /// `region` cropped from the window's own pixels, as PNG bytes.
+  static func grab(_ sc: Scene, _ region: Region) -> (Data, Int, Int)? {
+    guard let cut = grabImage(sc, region), let png = E2ECapture.pngData(cut) else { return nil }
     return (png, cut.width, cut.height)
   }
 
-  /// One capture of `region` as `name`, once it has settled: two grabs 0.15 s apart the same (a hover's spring, a
-  /// fade), at most ~3 s, so of two runs' captures one never catches it mid-motion and the other at rest.
+  /// One capture of `region` as `name`, once it has settled: two grabs 0.1 s apart byte-equal (a hover's spring, a
+  /// fade), at most ~2.5 s, so of two runs' captures one never catches it mid-motion and the other at rest.
   static func shot(_ ctx: E2EContext, _ sc: Scene, _ name: String, _ region: Region = .strip, settles: Bool = true) async {
-    var last = grab(sc, region)
+    var last = grabImage(sc, region)
     var settled = false
-    for _ in 0..<(settles ? 20 : 0) {
-      await ctx.sleep(0.15)
-      let next = grab(sc, region)
-      if let a = last, let b = next, a.0 == b.0 { settled = true; break }
+    for _ in 0..<(settles ? 25 : 0) {
+      await ctx.sleep(0.1)
+      let next = grabImage(sc, region)
+      if let a = last, let b = next, E2ESettledCapture.same(a, b) {
+        last = b
+        settled = true
+        break
+      }
       last = next
     }
-    guard let (png, w, h) = last else { ctx.log("capture \(name): no image"); return }
+    guard let cut = last, let png = E2ECapture.pngData(cut) else { ctx.log("capture \(name): no image"); return }
     _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
-    ctx.log("captured \(name) \(w)x\(h)\(settled ? "" : " (still changing)")")
+    ctx.log("captured \(name) \(cut.width)x\(cut.height)\(settled ? "" : " (still changing)")")
   }
 
   /// Another of our windows (a popover's), whole, once it has settled (as `shot`).
   static func windowShot(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async {
-    @MainActor func grab() -> Data? { PixelScreen.image(window).flatMap { E2ECapture.pngData($0) } }
-    var last = grab()
+    var last = PixelScreen.image(window)
     var settled = false
-    for _ in 0..<20 {
-      await ctx.sleep(0.15)
-      let next = grab()
-      if let a = last, let b = next, a == b { settled = true; break }
+    for _ in 0..<25 {
+      await ctx.sleep(0.1)
+      let next = PixelScreen.image(window)
+      if let a = last, let b = next, E2ESettledCapture.same(a, b) {
+        last = b
+        settled = true
+        break
+      }
       last = next
     }
-    guard let png = last else { ctx.log("capture \(name): no image"); return }
+    guard let image = last, let png = E2ECapture.pngData(image) else { ctx.log("capture \(name): no image"); return }
     _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
     ctx.log("captured \(name) (window)\(settled ? "" : " (still changing)")")
   }
@@ -214,7 +232,7 @@ enum PixelTopBar {
 
   /// `surface/state` in light and dark, `settle` seconds after each change of appearance.
   static func shoot(_ ctx: E2EContext, _ sc: Scene, _ surface: String, _ state: String, _ region: Region = .strip,
-                    settle: Double = 0.8) async {
+                    settle: Double = 0.45) async {
     // The pill's and the title's frames, so a difference can be read as a layout one.
     @MainActor func f(_ id: String) -> String { E2EViewFrames.frame(id, in: sc.w).map { "\($0)" } ?? "none" }
     ctx.log("frames \(surface)/\(state): titleBar \(f("topbar.titleBar")) title \(f("topbar.title.\(sc.tab.id.uuidString)")) side \(f("topbar.side.titleBar"))")
@@ -224,7 +242,7 @@ enum PixelTopBar {
       await shot(ctx, sc, "pixel/topbar/\(surface)/\(state)/\(scheme.rawValue)", region)
     }
     sc.app.colorScheme = .light
-    await ctx.sleep(0.4)
+    await ctx.sleep(0.15)
   }
 
   static func add(_ s: E2ESuite) {

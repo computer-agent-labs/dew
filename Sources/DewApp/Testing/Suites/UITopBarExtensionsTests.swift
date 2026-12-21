@@ -285,13 +285,25 @@ extension UISuites {
       ctx.capture(w, "pins-five-split-side")
       var seen: [Int] = []
       var last = pins.count
+      @MainActor func flushLayout() {
+        for _ in 0..<3 {
+          RunLoop.main.run(until: Date())
+          w.contentView?.layoutSubtreeIfNeeded()
+          w.layoutIfNeeded()
+          CATransaction.flush()
+          if w.contentView?.needsLayout != true { break }
+        }
+      }
       for sideWidth in stride(from: panel.maxWidth, through: RightPanelState.minWidth, by: -8) {
         panel.width = sideWidth
-        await ctx.sleep(0.3)
+        flushLayout()
         let shown = shownPins()
         if shown.count != seen.last {
           seen.append(shown.count)
-          if shown.count == pins.count - 2 { ctx.capture(w, "pins-two-folded-split-side") }
+          if shown.count == pins.count - 2 {
+            await ctx.sleep(0.15)
+            ctx.capture(w, "pins-two-folded-split-side")
+          }
         }
         ctx.expect(last - shown.count <= 1, "side \(Int(sideWidth)) pt: one pin folds at a time", "\(shown.count) after \(last)")
         ctx.expect(shown == Array(pins.prefix(shown.count)), "side \(Int(sideWidth)) pt: the newest fold first", "\(shown)")
@@ -371,16 +383,29 @@ extension UISuites {
       // Each width in turn (`set`), the `narrowing` row ("side" or "main") narrowing and the other widening or kept: nothing
       // the narrowing one folded comes back, and nothing the other shows folds. A capture at each of `shots`
       // (`split-<shot>-<width>`).
+      @MainActor func flushLayout() {
+        for _ in 0..<3 {
+          RunLoop.main.run(until: Date())
+          w.contentView?.layoutSubtreeIfNeeded()
+          w.layoutIfNeeded()
+          CATransaction.flush()
+          if w.contentView?.needsLayout != true { break }
+        }
+      }
       @MainActor func sweep(_ name: String, _ widths: [CGFloat], narrowing: String, set: (CGFloat) -> Void, shot: String? = nil,
                             at shots: Set<Int> = []) async throws -> (side: [Int], main: [Int]) {
         var seen: (side: [Int], main: [Int]) = ([], [])
         var last: (side: Set<String>, main: Set<String>)?
         for width in widths {
           set(width)
-          await ctx.sleep(0.15)
+          // Observation updates fire on the run-loop turn, then AppKit lays TitlePill out synchronously.
+          flushLayout()
           let now = (side: try ctx.unwrap(shows("topbar.side.titleBar"), "the side row"),
                      main: try ctx.unwrap(shows("topbar.titleBar"), "the main row"))
-          if let shot, shots.contains(Int(width)) { ctx.capture(w, "split-\(shot)-\(Int(width))") }
+          if let shot, shots.contains(Int(width)) {
+            await ctx.sleep(0.15)
+            ctx.capture(w, "split-\(shot)-\(Int(width))")
+          }
           if seen.side.last != now.side.count { seen.side.append(now.side.count) }
           if seen.main.last != now.main.count { seen.main.append(now.main.count) }
           if let last {
@@ -405,7 +430,7 @@ extension UISuites {
         let shot = focus == .secondary ? "side-focused" : "main-focused"
         workspace.liveState.focusedOn = focus
         panel.width = widest
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.25)
         let narrowing = try await sweep("\(tag), the side row narrowing", down, narrowing: "side", set: { panel.width = $0 },
                                         shot: shot, at: focus == .secondary ? [214, 212] : [])
         ctx.expect((narrowing.side.first ?? 0) > (narrowing.side.last ?? 0), "\(tag): the side row folds as it narrows", "\(narrowing.side)")
@@ -422,7 +447,7 @@ extension UISuites {
       try await ctx.waitUntil("the side page is private, its row with the Incognito tag", timeout: 10) {
         app.runtime.isPrivate(side) && shows("topbar.side.titleBar")?.contains("incognito") == true
       }
-      await ctx.sleep(0.8)
+      await ctx.sleep(0.25)
       _ = try await sweep("a private page, the side row narrowing", down, narrowing: "side", set: { panel.width = $0 })
       let sidebarLayout = E2ESidebarLayout(app.layout)
       ctx.onCleanup { sidebarLayout.restore(app.layout) }
@@ -430,7 +455,7 @@ extension UISuites {
       panel.width = narrowest
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       w.setFrame(NSRect(x: savedFrame.minX, y: savedFrame.minY, width: Metrics.windowMinSize.width, height: savedFrame.height), display: true)
-      await ctx.sleep(0.8)
+      await ctx.sleep(0.25)
       _ = try await sweep("a private page, the main row narrowing as the sidebar widens",
                           Array(stride(from: LayoutState.minLeftPanelWidth, through: LayoutState.maxLeftPanelWidth, by: 2)),
                           narrowing: "main", set: { app.layout.leftPanelWidth = $0 })

@@ -29,14 +29,14 @@ extension UISuites {
 
       // Full width, its top at the menu bar.
       w.setFrame((w.screen ?? NSScreen.main)?.visibleFrame ?? frame, display: true)
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.25)
       var stuck: [String] = []
       // Bursts that ran from a pill at rest: one that starts hovered tests nothing, so all of them must run.
       var ran = 0, planned = 0
       for (look, on) in [("website name on", true), ("website name off", false)] {
         let what = "full width (\(Int(w.frame.width)) pt), \(look)"
         app.preferences.showURLInTitleBar = on
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.25)
         let pill = try ctx.unwrap(pillFrame(), "\(what): the title pill")
         let surfaces = PillHoverSurfaces(w)
         let toScreen = { (p: NSPoint) in w.convertPoint(toScreen: p) }
@@ -47,7 +47,7 @@ extension UISuites {
 
         // Real moves reach the hover: onto the pill at a trackpad's pace, then still.
         await TrackpadMoves.swipe(from: page, to: page, steps: 1)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 1, interval: 0.02) { !hovered() }
         await TrackpadMoves.swipe(from: page, to: center, steps: 8)
         try await ctx.waitUntil("\(what): reload shows on the pill a real move reached", timeout: 3) { hovered() }
         ctx.log("\(what): hovered: \(surfaces.describe())")
@@ -77,7 +77,7 @@ extension UISuites {
         for round in 1...3 {
           for (name, legs) in bursts {
             await TrackpadMoves.swipe(from: legs[0].0, to: legs[0].0, steps: 1)
-            await ctx.sleep(0.4)
+            _ = await ctx.poll(timeout: 0.4, interval: 0.02) { !hovered() }
             guard !hovered() else {
               ctx.log("\(what), round \(round): \(name) not run, the pill hovered at its start; \(surfaces.describe())")
               continue
@@ -89,7 +89,8 @@ extension UISuites {
               if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000)) }
               surfaces.sample()
             }
-            await ctx.sleep(0.9)
+            // Past HoverIntentTiming.reaction (0.16 s) so a stuck hover-intent timer would have fired by now.
+            await ctx.sleep(0.28)
             surfaces.sample()
             guard hovered() else { continue }
             let label = "\(what), round \(round): \(name)"
@@ -105,7 +106,7 @@ extension UISuites {
         }
         ctx.log("\(what): over the bursts \(surfaces.total())")
         await TrackpadMoves.swipe(from: page, to: page, steps: 1)
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.25)
         ctx.capture(w, "title-pill-rest-\(on ? "url" : "title")")
       }
       ctx.expect(ran == planned, "every burst ran from a pill at rest", "\(ran) of \(planned)")
@@ -161,9 +162,10 @@ extension UISuites {
     @MainActor func lit() -> Bool { pills(w.contentView?.superview ?? NSView()).contains { $0.isTitleHovered } }
     @MainActor func plateLit() -> Bool { pills(w.contentView?.superview ?? NSView()).contains { $0.isPlateLit } }
     @MainActor func shoot(_ state: String) async {
+      guard E2EShots.enabled else { return }
       for scheme in PixelTopBar.appearances {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.35)
         guard let image = PixelScreen.image(w) else { ctx.log("titlebar-\(shots)-\(state): no image"); continue }
         let scale = CGFloat(image.width) / w.frame.width
         let crop = CGRect(x: 0, y: 0, width: CGFloat(image.width), height: (region * scale).rounded())
@@ -172,9 +174,42 @@ extension UISuites {
         }
       }
       app.colorScheme = .light
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.2)
     }
     await park()
+    if !E2EShots.enabled {
+      // Wait for async local-project discovery on local pages, then for reload/link/titleArea frames to stabilize
+      // with no active `dew.*` pill animations (matching what `shoot("rest")` previously waited out).
+      if prefix == "topbar", app.localProjects.isOn,
+         let url = app.displayedPrimaryTab?.url, url.host == "127.0.0.1" || url.host == "localhost" {
+        _ = await ctx.poll(timeout: 1.5, interval: 0.05) { app.localProjects.found(for: url) != nil }
+      }
+      @MainActor func pillAnimating() -> Bool {
+        func hasDewKey(_ layer: CALayer) -> Bool {
+          if let keys = layer.animationKeys(), keys.contains(where: { $0.hasPrefix("dew.") }) { return true }
+          return (layer.sublayers ?? []).contains(where: hasDewKey)
+        }
+        return pills(w.contentView?.superview ?? NSView()).contains { $0.layer.map(hasDewKey) == true }
+      }
+      @MainActor func snapshot() -> (NSRect, NSRect, NSRect)? {
+        guard let r = frame("\(prefix).button.arrow.clockwise"),
+              let l = [frame("\(prefix).localProject"), frame("\(prefix).button.link")].compactMap({ $0 }).min(by: { $0.minX < $1.minX }),
+              let a = frame("\(prefix).titleArea") else { return nil }
+        return (r, l, a)
+      }
+      var last: (NSRect, NSRect, NSRect)?
+      var stable = 0
+      _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        guard !pillAnimating(), let now = snapshot() else { last = nil; stable = 0; return false }
+        if let prev = last, prev.0 == now.0, prev.1 == now.1, prev.2 == now.2 {
+          stable += 1
+          return stable >= 3
+        }
+        last = now
+        stable = 0
+        return false
+      }
+    }
     await shoot("rest")
     // Read once the bar has settled (the workspace's extensions and a local page's project button come in after load).
     let reload = frame("\(prefix).button.arrow.clockwise")
@@ -188,7 +223,7 @@ extension UISuites {
     if let area {
       await E2EInput.hover(to: NSPoint(x: area.midX, y: area.midY), in: w)
       _ = await ctx.poll(timeout: 2) { lit() }
-      await ctx.sleep(0.4)
+      if E2EShots.enabled { await ctx.sleep(0.3) }
       await shoot("hover")
       await park()
       _ = await ctx.poll(timeout: 2) { !lit() }
@@ -211,7 +246,7 @@ extension UISuites {
     await E2EInput.hover(to: NSPoint(x: area.minX + 6, y: area.midY), in: w)
     let near = await ctx.poll(timeout: 2) { lit() }
     ctx.expect(near, "\(shots): the title lights from just after reload", detail)
-    await ctx.sleep(0.4)
+    if E2EShots.enabled { await ctx.sleep(0.3) }
     await shoot("hover-near-reload")
     // Lit, the bar may take in more buttons on its right (the extensions'): the zone as it is now.
     let litArea = frame("\(prefix).titleArea") ?? area
@@ -228,7 +263,7 @@ extension UISuites {
       let onPlate = await ctx.poll(timeout: 2) { plateLit() }
       ctx.expect(onPlate && !lit(), "\(shots): copy link hovered keeps the plate lit, the title's zone not hovered",
                  "plate lit \(onPlate), title hovered \(lit())")
-      await ctx.sleep(0.4)
+      if E2EShots.enabled { await ctx.sleep(0.3) }
       await shoot("hover-copy-link")
       // The page's other buttons in the pill (the "…" of folded ones) come after copy link, outside the plate.
       if let more = frame(prefix == "topbar" ? "topbar.overflow.titleBar" : "\(prefix).overflow.titleBar") {

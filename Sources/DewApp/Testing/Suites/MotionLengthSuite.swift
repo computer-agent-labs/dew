@@ -92,8 +92,21 @@ enum MotionLengthChecks {
         let input = CACurrentMediaTime()
         await move.act()
         let ok = await ctx.poll(timeout: 3) { move.reached() }
-        // Long enough for slowSmooth at × 1 to be within a hair of its end.
-        await ctx.sleep(1.2)
+        // Wait at least the spring's settle window (scaled by Motion.factor) and until samples stop moving, up to 1.2 s.
+        let minWait = AnimationPolicy.app.enabled ? max(0.25, move.token * Motion.factor * 2.2) : 0.15
+        let deadline = input + 1.2
+        while CACurrentMediaTime() < deadline {
+          let elapsed = CACurrentMediaTime() - input
+          if ok && elapsed >= minWait {
+            let pts = track.points
+            if pts.count >= 6 {
+              let tail = pts.suffix(6)
+              let span = (tail.map(\.v).max() ?? 0) - (tail.map(\.v).min() ?? 0)
+              if span < 0.001 && CACurrentMediaTime() >= ShellPerfCounters.motionUntil { break }
+            }
+          }
+          await ctx.sleep(0.02)
+        }
         track.stop()
         await ShellPerf.settle(ctx, since: input)
         let points = track.points
@@ -182,7 +195,7 @@ enum MotionLengthChecks {
     w.makeFirstResponder(nil)
     app.toasts.clearAll()
     try await ctx.waitUntil("no toast up", timeout: 5) { app.toasts.visibleToasts.isEmpty }
-    await ctx.sleep(1.0)
+    await ctx.sleep(0.3)
     var result: [Double: (peak: Double, settle: Double, ends: [Double])] = [:]
     for factor in [1.0, 0.75] {
       Motion.factor = factor
@@ -193,12 +206,17 @@ enum MotionLengthChecks {
         let posted = CACurrentMediaTime()
         let id = "motion-length.check"
         app.toasts.post(Toast(id: id, title: "Motion check", text: "", icon: "checkmark.circle.fill", iconColorRole: .success))
-        await ctx.sleep(1.2)
+        let toastDeadline = posted + 1.2
+        while CACurrentMediaTime() < toastDeadline {
+          let s = MotionMeasure.toastSlide.samples
+          if CACurrentMediaTime() - posted >= 0.4 * factor && s.count >= 6 && s.suffix(6).allSatisfy({ abs($0.value - 1) < 0.001 }) { break }
+          await ctx.sleep(0.02)
+        }
         MotionMeasure.toastSlide.armed = false
         let samples = MotionMeasure.toastSlide.samples
         app.toasts.dismiss(id: id)
         try await ctx.waitUntil("the toast went", timeout: 5) { app.toasts.visibleToasts.isEmpty }
-        await ctx.sleep(1.0)
+        await ctx.sleep(0.3)
         guard samples.count >= 3 else { ctx.log("factor \(factor): \(samples.count) toast frames"); continue }
         peaks.append(samples.map(\.value).max() ?? 0)
         ends.append(samples.last?.value ?? 0)

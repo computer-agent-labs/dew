@@ -30,7 +30,7 @@ enum PixelExtra {
   /// Captures `window` light and dark as `pixel/extra/<surface>/<state>/<look>` (the main window unless given), the
   /// pointer parked on `window`'s page (or at `hover`).
   static func snap(_ r: Rig, _ surface: String, _ state: String, window: NSWindow? = nil, hover: NSPoint? = nil,
-                   looks: [PixelShell.Look] = [.light, .dark], settle: TimeInterval = 0.9, key: Bool = true) async {
+                   looks: [PixelShell.Look] = [.light, .dark], settle: TimeInterval = 0.25, key: Bool = true) async {
     let w = window ?? r.w
     for look in looks {
       if key { try? await r.ctx.env.ensureForeground(w) }
@@ -72,7 +72,7 @@ enum PixelExtra {
     }
     mini.makeKeyAndOrderFront(nil)
     try await r.ctx.waitUntil("its page loaded", timeout: 10) { r.d.e2eBrowser(tabID: id)?.state.isLoading == false }
-    await r.ctx.sleep(0.8)
+    await r.ctx.sleep(0.3)
     return mini
   }
 
@@ -81,18 +81,18 @@ enum PixelExtra {
     target.isFinding = false
     target.findQuery = ""
     target.findResult = nil
-    await r.ctx.sleep(0.3)
+    await r.ctx.sleep(0.12)
     target.isFinding = true
-    await r.ctx.sleep(0.8)
+    await r.ctx.sleep(0.25)
     await snap(r, surface, "open-empty", window: window)
     target.isFinding = false
-    await r.ctx.sleep(0.4)
+    await r.ctx.sleep(0.15)
     target.findQuery = "lantern"
     target.isFinding = true
     try await r.ctx.waitUntil("3 matches", timeout: 5) { target.findResult?.isFinal == true && target.findResult?.matchCount == 3 }
     await snap(r, surface, "matches", window: window)
     target.isFinding = false
-    await r.ctx.sleep(0.4)
+    await r.ctx.sleep(0.15)
     // No count kept from the last search (the shell suite's find bar: a closed bar's count isn't the next query's).
     target.findResult = nil
     target.findQuery = "qzxjv"
@@ -101,7 +101,7 @@ enum PixelExtra {
     await snap(r, surface, "no-matches", window: window)
     target.isFinding = false
     target.findQuery = ""
-    await r.ctx.sleep(0.4)
+    await r.ctx.sleep(0.15)
   }
 
   /// The Peek's page as still text with three "lantern"s (the fixture's own page logs times).

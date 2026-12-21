@@ -1164,31 +1164,43 @@ extension UISuites {
     ctx.onCleanup { _ = try? await ctx.js(b, "(window.__jank = false, true)") }
     await ctx.sleep(0.5)
     let container = try ctx.unwrap(page.superview, "page container")
+    let main = w as? MainWindow
     let focus = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
-    let grows: [(String, () async -> Void, () async -> Void)] = [
-      ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
-       { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
-      ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) }),
-    ]
     var events = 0, sampled = 0, frames = 0
     var light: [String: Int] = [:]
     var seen: [String] = []
+    // One window stream across all rounds instead of starting and stopping ScreenCaptureKit 50 times.
+    let stream = try await E2EWindowStream.start(w, maxFrames: 360)
+    // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+    ctx.onCleanup { _ = await stream.stop() }
+    try await ctx.waitUntil("the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+    let grows: [(String, () async -> Void, () async -> Void, @MainActor () -> Bool, @MainActor () -> Bool)] = [
+      ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
+       { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
+       { !app.layout.showLeftPanel }, { app.layout.showLeftPanel }),
+      ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) },
+       { app.focus.focusMode }, { !app.focus.focusMode }),
+    ]
     for round in 1...rounds {
-      for (label, grow, back) in grows {
+      for (label, grow, back, grown, restored) in grows {
         let card = container.convert(container.bounds, to: nil)
         // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
         let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
-        let stream = try await E2EWindowStream.start(w, maxFrames: 180)
-        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
-        ctx.onCleanup { _ = await stream.stop() }
-        try await ctx.waitUntil("round \(round) \(label): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
-        await ctx.sleep(0.05)
+        _ = stream.drain()
         let t0 = ProcessInfo.processInfo.systemUptime
         await grow()
-        await ctx.sleep(0.7)
+        _ = await ctx.poll(timeout: 2, interval: 0.02) { grown() }
+        // Let the shell slide finish plus a repaint tail on the busy page, and ensure unscaled frames arrived.
+        let growStart = CACurrentMediaTime()
+        let deadline = growStart + 0.7
+        while CACurrentMediaTime() < deadline {
+          let elapsed = CACurrentMediaTime() - growStart
+          if elapsed >= 0.25 && main?.isShellMoving != true && stream.validFrameCount(since: t0) >= 5 { break }
+          await ctx.sleep(0.02)
+        }
         // The strip in each frame shown from the growth on (frames ScreenCaptureKit scaled down to fit are left out).
         let shotRect = NSRect(origin: .zero, size: w.frame.size)
-        let samples = await stream.stop().filter { $0.contentScale == 1 && $0.time >= t0 }
+        let samples = stream.drain().filter { $0.contentScale == 1 && $0.time >= t0 }
           .compactMap { E2EScreenSampler.mean(of: $0.image, part: strip, of: shotRect, at: $0.time) }
         events += 1
         // Sampled: a few frames from the growth on (the busy page repaints all the time, so the stream has them).
@@ -1201,9 +1213,16 @@ extension UISuites {
           if seen.count < 6 { seen.append("round \(round) \(label): \(bright.count) of \(samples.count) frames, \(bright.prefix(2).map(\.description).joined(separator: " "))") }
         }
         await back()
-        await ctx.sleep(0.7)
+        _ = await ctx.poll(timeout: 2, interval: 0.02) { restored() }
+        let backStart = CACurrentMediaTime()
+        let backDeadline = backStart + 0.6
+        while CACurrentMediaTime() < backDeadline {
+          if CACurrentMediaTime() - backStart >= 0.2 && main?.isShellMoving != true { break }
+          await ctx.sleep(0.02)
+        }
       }
     }
+    _ = await stream.stop()
     let total = light.values.reduce(0, +)
     ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
             + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))

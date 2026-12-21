@@ -38,7 +38,8 @@ enum E2EWindowHelpers {
     defer { app.colorScheme = saved }
     for scheme in [ColorSchemeSetting.light, .dark] {
       app.colorScheme = scheme
-      await ctx.sleep(1.2)
+      await ctx.sleep(0.8)
+      E2ESettledCapture.recomposite(window)
       try await prepare?()
       captureWithPopovers(ctx, window, "\(name)-\(scheme.rawValue)", extendsCanvas: includingToolTips, includingToolTips: includingToolTips)
     }

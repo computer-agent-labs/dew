@@ -471,7 +471,7 @@ final class PixelSidebar {
   }
 
   /// Settled: animations done, favicons in.
-  func rest(_ seconds: TimeInterval = 0.8) async {
+  func rest(_ seconds: TimeInterval = 0.25) async {
     await away()
     await ctx.sleep(seconds)
   }
@@ -485,16 +485,16 @@ final class PixelSidebar {
 
   func hover(_ p: NSPoint) async {
     await E2EInput.hover(to: p, in: w)
-    await ctx.sleep(0.6)
+    await ctx.sleep(0.25)
   }
 
   /// A state set, its body, and the state put back.
   func with(_ set: () -> Void, undo: () -> Void, _ body: () async -> Void) async {
     set()
-    await ctx.sleep(0.6)
+    await ctx.sleep(0.2)
     await body()
     undo()
-    await ctx.sleep(0.4)
+    await ctx.sleep(0.15)
   }
 
   func loading(_ tab: BrowserTab, _ progress: Double, _ body: () async -> Void) async throws {
@@ -502,12 +502,12 @@ final class PixelSidebar {
     tab.liveState.loadState = .loading(progress)
     tab.liveState.mainContentLoadedAt = nil
     tab.liveState.navigationPendingSince = nil
-    await ctx.sleep(0.8)   // the fill's spring
+    await ctx.sleep(0.3)   // the fill's spring (E2ESettledCapture finishes settling)
     await body()
     tab.liveState.loadState = state
     tab.liveState.mainContentLoadedAt = content
     tab.liveState.navigationPendingSince = pending
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.2)
   }
 
   /// The sidebar captured light, then dark (back to light after).
@@ -515,12 +515,12 @@ final class PixelSidebar {
     for (name, setting) in [("light", ColorSchemeSetting.light), ("dark", .dark)] {
       if app.colorScheme != setting {
         app.colorScheme = setting
-        await ctx.sleep(0.7)
+        await ctx.sleep(0.25)
       }
       save(surface, state, name)
     }
     app.colorScheme = .light
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.15)
   }
 
   func save(_ surface: String, _ state: String, _ appearance: String) {

@@ -30,28 +30,28 @@ enum PixelDragTargets {
     let (_, tabs) = try await PixelShell.workspace(r, "Weekend", urls)
     // Each page loaded once, so the rows carry their titles and icons; then the first in the main card.
     for id in tabs.reversed() { try await PixelShell.show(r, id) }
-    await ctx.sleep(1.5)
+    await ctx.sleep(0.4)
     // The shrink as it plays, at 10 times its length (light only).
     r.app.colorScheme = .light
-    await ctx.sleep(0.9)
+    await ctx.sleep(0.25)
     try await shrinkFrames(r, tabs)
     try await folderFlipFrames(r, tabs)
     // One whole drag per look: the carried row takes the window's look as it's picked up.
     for look in [PixelShell.Look.light, .dark] {
       r.app.colorScheme = look == .light ? .light : .dark
-      await ctx.sleep(0.9)
+      await ctx.sleep(0.25)
       try await drag(r, tabs, look: look)
     }
     // Two pages selected: the stack shrinks, Side Page takes them, no Attach to, a folder on a row.
     let pages = try [tabs[1], tabs[4]].map { try PixelShell.tab(r, $0) }
     for look in [PixelShell.Look.light, .dark] {
       r.app.colorScheme = look == .light ? .light : .dark
-      await ctx.sleep(0.9)
+      await ctx.sleep(0.25)
       pages.first?.workspace?.liveState.selection = pages
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.15)
       if look == .light { try await shrinkFrames(r, tabs, name: "shrink-several") }
       pages.first?.workspace?.liveState.selection = pages
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.15)
       try await dragSeveral(r, tabs, look: look)
     }
     pages.first?.workspace?.liveState.selection = []
@@ -70,25 +70,25 @@ enum PixelDragTargets {
     try await ctx.waitUntil("Side Page shown", timeout: 3) { r.app.sidebar.dropFrames.splitScreen != nil }
     let carried = r.app.sidebar.tabDrag?.selectedTabs.count ?? 0
     ctx.log("several: \(carried) pages carried; Attach to \(r.app.sidebar.dropFrames.pairCard == nil ? "not shown" : "SHOWN")")
-    await g.hover(0.6)
+    await g.hover(0.25)
     await shot(r, g, "several-picked-up", look)
     let sideFrame = try ctx.unwrap(r.app.sidebar.dropFrames.splitScreen, "side frame")
-    await g.move(to: NSPoint(x: sideFrame.midX, y: content.bounds.height - sideFrame.midY), duration: 0.35)
+    await g.move(to: NSPoint(x: sideFrame.midX, y: content.bounds.height - sideFrame.midY), duration: 0.25)
     try await ctx.waitUntil("over the side target", timeout: 3) { r.app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true) }
     await shot(r, g, "several-over-side", look)
     let onto = try ctx.unwrap(r.d.e2eSidebarRowFrame(tabID: tabs[3]), "target row")
-    await g.move(to: NSPoint(x: onto.minX + onto.width * 0.45, y: onto.midY), duration: 0.4)
-    await g.hover(0.5)
+    await g.move(to: NSPoint(x: onto.minX + onto.width * 0.45, y: onto.midY), duration: 0.25)
+    await g.hover(0.25)
     let held = await ctx.poll(timeout: 2, interval: 0.05) { r.app.sidebar.tabDrag?.attachTarget != nil }
     ctx.log("several held on a row: \(held ? "lit" : "not lit")")
     await shot(r, g, "several-over-page", look)
     // Nothing dropped: Esc, then let go.
     await E2EInput.press(.escape, in: r.w)
-    await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.3)
-    await g.hover(0.4)
+    await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.2)
+    await g.hover(0.2)
     await g.release()
     try await ctx.waitUntil("drag ended", timeout: 3) { r.d.e2eDragProjection() == nil }
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.2)
   }
 
   static func drag(_ r: PixelShell.Rig, _ tabs: [String], look: PixelShell.Look) async throws {
@@ -104,7 +104,7 @@ enum PixelDragTargets {
     try await ctx.waitUntil("both targets shown", timeout: 3) {
       r.app.sidebar.dropFrames.pairCard != nil && r.app.sidebar.dropFrames.splitScreen != nil
     }
-    await g.hover(0.6)
+    await g.hover(0.25)
     await shot(r, g, "picked-up", look)
 
     /// A registered drop frame's middle (top-left window coordinates) as a window point.
@@ -115,29 +115,29 @@ enum PixelDragTargets {
     let sideFrame = try ctx.unwrap(r.app.sidebar.dropFrames.splitScreen, "side frame")
     var pair = pairFrame
     pair.size.width = max(1, sideFrame.minX - pairFrame.minX)
-    await g.move(to: middle(pair), duration: 0.35)
+    await g.move(to: middle(pair), duration: 0.25)
     try await ctx.waitUntil("over the pair target", timeout: 3) { r.app.sidebar.tabDrag?.hoveredTarget == .pairWithMain }
     await shot(r, g, "over-pair", look)
 
-    await g.move(to: middle(sideFrame), duration: 0.35)
+    await g.move(to: middle(sideFrame), duration: 0.25)
     try await ctx.waitUntil("over the side target", timeout: 3) { r.app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true) }
     await shot(r, g, "over-side", look)
 
     // Back in the list, held on another page's row: the folder the two would make.
     let onto = try ctx.unwrap(r.d.e2eSidebarRowFrame(tabID: tabs[3]), "target row")
-    await g.move(to: NSPoint(x: onto.minX + onto.width * 0.45, y: onto.midY), duration: 0.4)
-    await g.hover(0.5)
+    await g.move(to: NSPoint(x: onto.minX + onto.width * 0.45, y: onto.midY), duration: 0.25)
+    await g.hover(0.25)
     let held = await ctx.poll(timeout: 2, interval: 0.05) { r.app.sidebar.tabDrag?.attachTarget != nil }
     ctx.log("held on a row: \(held ? "lit" : "not lit")")
     await shot(r, g, "over-page", look)
 
     // Nothing dropped: let go in its own place.
-    await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.3)
-    await g.hover(0.4)
+    await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.2)
+    await g.hover(0.2)
     await g.release()
     try await ctx.waitUntil("drag ended", timeout: 3) { r.d.e2eDragProjection() == nil }
     try await ctx.waitUntil("the page back in its row", timeout: 3) { r.d.e2eSidebarRowFrame(tabID: tabs[1]) != nil }
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.2)
   }
 
   /// A drag picked up with motion at 10 times its length: the window with the carried row drawn in, every ~0.2 s for
@@ -163,12 +163,12 @@ enum PixelDragTargets {
       }
     }
     Motion.factor = factor
-    await g.move(to: start, duration: 0.2)
-    await g.hover(0.4)
+    await g.move(to: start, duration: 0.15)
+    await g.hover(0.2)
     await g.release()
     try await ctx.waitUntil("drag ended", timeout: 3) { r.d.e2eDragProjection() == nil }
     try await ctx.waitUntil("the page back in its row", timeout: 3) { r.d.e2eSidebarRowFrame(tabID: tabs[1]) != nil }
-    await ctx.sleep(0.8)
+    await ctx.sleep(0.25)
   }
 
   /// Held on a page's row with motion at 10 times its length: its icon turning into a folder's, every ~0.15 s for 2.7 s
@@ -181,7 +181,7 @@ enum PixelDragTargets {
     ctx.onCleanup { await g.release() }
     await g.move(to: NSPoint(x: start.x + 14, y: start.y - 10), duration: 0.08)
     try await ctx.waitUntil("drag started", timeout: 3) { r.d.e2eDragProjection() != nil }
-    await g.hover(0.8)
+    await g.hover(0.35)
     let onto = try ctx.unwrap(r.d.e2eSidebarRowFrame(tabID: tabs[3]), "target row")
     let factor = Motion.factor
     Motion.factor = factor * 10
@@ -203,19 +203,19 @@ enum PixelDragTargets {
       }
     }
     Motion.factor = factor
-    await g.move(to: start, duration: 0.3)
-    await g.hover(0.4)
+    await g.move(to: start, duration: 0.15)
+    await g.hover(0.2)
     await g.release()
     try await ctx.waitUntil("drag ended", timeout: 3) { r.d.e2eDragProjection() == nil }
     try await ctx.waitUntil("the page back in its row", timeout: 3) { r.d.e2eSidebarRowFrame(tabID: tabs[1]) != nil }
-    await ctx.sleep(0.8)
+    await ctx.sleep(0.25)
   }
 
   /// The window with the drag held, as `pixel/drag/<state>/<look>`, and the same with our panels over it (the carried
   /// row) drawn in, as `…-composed`.
   static func shot(_ r: PixelShell.Rig, _ g: E2EDragGesture, _ state: String, _ look: PixelShell.Look) async {
     // Held still, the drag's pointer posted again so hover logic stays where it is.
-    await g.hover(0.9)
+    await g.hover(0.35)
     let name = "pixel/drag/\(state)/\(look.rawValue)"
     guard let window = r.ctx.capture(r.w, name) else { return }
     let panels = NSApp.windows.filter { $0 !== r.w && $0.isVisible && $0.frame.intersects(r.w.frame) && $0.level >= r.w.level }

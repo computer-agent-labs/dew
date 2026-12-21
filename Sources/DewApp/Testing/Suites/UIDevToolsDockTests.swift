@@ -844,7 +844,7 @@ extension UISuites {
       @MainActor func title() async -> String { (try? await ctx.js(b, "document.title").string) ?? "" }
       @MainActor func press(_ c: Character, _ m: NSEvent.ModifierFlags = .command, in window: NSWindow) async {
         await E2EInput.press(c, modifiers: m, in: window)
-        await ctx.sleep(0.15)
+        await ctx.sleep(0.08)
       }
       @MainActor func counters() -> String {
         "menu \(system.monitor.menuKeyEquivalents) redispatch \(system.monitor.droppedRedispatches) missed \(system.monitor.missedByMonitors) "
@@ -866,7 +866,7 @@ extension UISuites {
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
           guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
           nonisolated(unsafe) let tracked = menu
-          RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in
+          RunLoop.main.add(Timer(timeInterval: 0.15, repeats: false) { _ in
             MainActor.assumeIsolated {
               seen.titles = tracked.items.map { $0.isSeparatorItem ? "—" : $0.title }
               seen.open?()
@@ -874,11 +874,18 @@ extension UISuites {
             }
           }, forMode: .common)
         }
-        defer { NotificationCenter.default.removeObserver(observer) }
+        let endObserver = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { note in
+          guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+          MainActor.assumeIsolated { seen.ended = true }
+        }
+        defer {
+          NotificationCenter.default.removeObserver(observer)
+          NotificationCenter.default.removeObserver(endObserver)
+        }
         SyntheticInput.mouse(.rightMouseDown, at: point, in: window, post: true)
         SyntheticInput.mouse(.rightMouseUp, at: point, in: window, post: true)
-        _ = await ctx.poll(timeout: 2) { seen.titles != nil }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 2) { seen.titles != nil && seen.ended }
+        await ctx.sleep(0.08)
         return seen.titles
       }
       /// ⌘K clears the Console, so its prompt is the line at `prompt`; text typed there and selected with ⌘A, then
@@ -886,7 +893,7 @@ extension UISuites {
       /// Go to…, which open Chrome's own tabs).
       @MainActor func selectionMenus(_ label: String, prompt: NSPoint, in window: NSWindow, capture: String? = nil) async {
         await press("k", in: window)
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.15)
         for text in ["devtools selection words", "https://example.com/"] {
           await ctx.typeKeys(text, in: window)
           await press("a", in: window)
@@ -898,7 +905,7 @@ extension UISuites {
                      "\(label): DevTools' menu on '\(text)' has no Search for… or Go to…", selected.joined(separator: " | "))
           await press("a", in: window)
           await E2EInput.press(.delete, in: window)
-          await ctx.sleep(0.2)
+          await ctx.sleep(0.08)
         }
       }
       /// `capture`: the window as ⌘V leaves the prompt, under that name.
@@ -923,13 +930,13 @@ extension UISuites {
         await press("a", in: window)
         await ctx.typeKeys("allow pasting", in: window)
         await E2EInput.press(.returnKey, in: window)
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.15)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("document.title='v\(tag)'", forType: .string)
         await press("a", in: window)
         await press("v", in: window)
         if let capture {
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.15)
           ctx.capture(window, capture)
         }
         try await runs("\(label): ⌘V pastes into the prompt", "v\(tag)", in: window)
@@ -947,13 +954,13 @@ extension UISuites {
         await ctx.typeKeys("document.title='z\(tag)'", in: window)
         await press("a", in: window)
         await E2EInput.press(.delete, in: window)
-        await ctx.sleep(0.15)
+        await ctx.sleep(0.06)
         await press("z", in: window)
         try await runs("\(label): ⌘Z undoes the prompt's delete", "z\(tag)", in: window)
         await ctx.typeKeys("document.title='r\(tag)'", in: window)
         await press("a", in: window)
         await E2EInput.press(.delete, in: window)
-        await ctx.sleep(0.15)
+        await ctx.sleep(0.06)
         await press("z", in: window)
         await press("z", [.command, .shift], in: window)
         await ctx.typeKeys("document.title='s\(tag)'", in: window)
@@ -962,10 +969,10 @@ extension UISuites {
                    env.lastExecutedCommandID?.rawValue ?? "nil")
         // ⌘F is DevTools' own search, not the page's find bar.
         await press("f", in: window)
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.15)
         ctx.expect(!tab.liveState.isFinding, "\(label): ⌘F doesn't open the page's find bar", counters())
         await E2EInput.press(.escape, in: window)
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.1)
       }
 
       try await ctx.env.ensureForeground(w)
@@ -985,7 +992,7 @@ extension UISuites {
             let took = await ctx.poll(timeout: 3, interval: 0.05) { system.resolver.snapshot(for: w).responder == .devTools }
             ctx.expect(took, "\(mode.title): \(key) gives docked DevTools the keyboard", counters())
             if key == "⌥⌘J" {
-              await ctx.sleep(1.5)   // the Console's prompt is up
+              await ctx.sleep(0.6)   // the Console's prompt is up
               let tag = "j" + String(mode.title.prefix(1))
               await ctx.typeKeys("document.title='\(tag)'", in: w)
               try await runs("\(mode.title): after ⌥⌘J, typing runs in the Console's prompt", tag, in: w)
@@ -1019,7 +1026,11 @@ extension UISuites {
                 ctx.log("\(mode.title) docked right-click: \(titles.map { $0.joined(separator: " | ") } ?? "no menu")")
                 ctx.expect(titles?.isEmpty == false, "\(mode.title): a right-click in docked DevTools shows its menu")
                 await E2EInput.click(at: inPanel, in: w)   // the keyboard back in the Console
-                await ctx.sleep(0.3)
+                if !(await ctx.poll(timeout: 0.5, interval: 0.05) { system.resolver.snapshot(for: w).responder == .devTools }) {
+                  await E2EInput.click(at: inPanel, in: w)
+                  _ = await ctx.poll(timeout: 1, interval: 0.05) { system.resolver.snapshot(for: w).responder == .devTools }
+                }
+                await ctx.sleep(0.1)
                 try await editKeys("docked", in: w, capture: "docked-paste-\(mode.title)")
                 await E2EInput.click(at: inPanel, in: w)
                 let promptLine = b.view.convert(NSPoint(x: f.page.maxX + 60, y: b.view.isFlipped ? tools.minY + 69 : tools.maxY - 69), to: nil)
@@ -1028,7 +1039,7 @@ extension UISuites {
             }
             DewEngineBootstrap.closeDevTools(b)
             _ = await ctx.poll(timeout: 5) { DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false }
-            await ctx.sleep(1)
+            await ctx.sleep(0.25)
           }
         }
         try await ctx.step("\(mode.title): in a window") {
@@ -1043,11 +1054,11 @@ extension UISuites {
           let tools = try ctx.unwrap(window, "DevTools' window")
           ctx.onCleanup { if tools.isVisible { tools.close() } }
           try await ctx.env.ensureForeground(tools)
-          await ctx.sleep(2)
+          await ctx.sleep(0.8)
           let content = try ctx.unwrap(tools.contentView, "its view")
           await E2EInput.click(at: content.convert(NSPoint(x: content.bounds.midX, y: content.isFlipped ? content.bounds.maxY - 40 : 40), to: nil),
                                in: tools)
-          await ctx.sleep(0.5)
+          await ctx.sleep(0.2)
           ctx.capture(tools, "window-console-\(mode.title)")
           let inWindow = content.convert(NSPoint(x: content.bounds.midX, y: content.isFlipped ? content.bounds.maxY - 60 : 60), to: nil)
           let titles = await rightClickMenu(at: inWindow, in: tools)
@@ -1056,11 +1067,11 @@ extension UISuites {
           await E2EInput.click(at: inWindow, in: tools)
           await selectionMenus("\(mode.title), window", prompt: NSPoint(x: 60, y: tools.frame.height - 98), in: tools)
           await E2EInput.click(at: inWindow, in: tools)
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.15)
           try await editKeys("window", in: tools)
           tools.performClose(nil)
           _ = await ctx.poll(timeout: 5) { DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false }
-          await ctx.sleep(1)
+          await ctx.sleep(0.25)
           try await ctx.env.ensureForeground(w)
         }
       }
@@ -1340,5 +1351,6 @@ extension UISuites {
 
 @MainActor private final class DevToolsMenuSeen {
   var titles: [String]?
+  var ended = false
   var open: (@MainActor () -> Void)?
 }

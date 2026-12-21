@@ -756,7 +756,7 @@ enum IntroLaunch {
         var ended = 0
         for _ in 0..<3 where securityBoxes(since: securityBefore).contains(where: { mine.contains($0.pid) }) {
           for pid in mine where Raised.endBox(pid, naming: keychainService) { ended += 1 }
-          await ctx.sleep(1.5)
+          _ = await ctx.poll(timeout: 1.5, interval: 0.1) { !securityBoxes(since: securityBefore).contains(where: { mine.contains($0.pid) }) }
         }
         let removed = tool("/usr/bin/security", ["delete-generic-password", "-s", keychainService])
         let left = securityBoxes(since: securityBefore)
@@ -967,9 +967,9 @@ enum IntroLaunch {
         swipe(right: false)
         ctx.log(String(format: "%.2f s: swiped back", clock))
       }
-      // Until the card has been at rest for a while (`rest.json`, 3 s after the end), and a second more.
+      // Until the card has been at rest for a while (`rest.json`, 3 s after the end), and a couple more samples.
       if let rest = json(watch.appendingPathComponent("rest.json")), let at = rest["at"] as? Double,
-         Date().timeIntervalSince1970 >= at + 0.8 { break }
+         Date().timeIntervalSince1970 >= at + 0.2 { break }
       await ctx.sleep(0.1)
     }
     ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "windows.txt")

@@ -783,13 +783,13 @@ final class PixelSettings {
   func setScheme(_ scheme: ColorSchemeSetting) async {
     env.modals.dismiss()
     app.colorScheme = scheme
-    await ctx.sleep(0.8)
+    await ctx.sleep(0.25)
   }
 
   /// Settings at `category`, opened afresh; false (logged) when `id` doesn't show.
   func open(_ category: PreferencesCategory, waitFor id: String) async -> Bool {
     env.modals.dismiss()
-    await ctx.sleep(0.3)
+    await ctx.sleep(0.1)
     env.modals.present(.accountPreferences(category))
     return await waitFor(id)
   }
@@ -814,10 +814,10 @@ final class PixelSettings {
   /// Parks the pointer, lets motion end, captures as `pixel/settings/<name>`.
   func shot(_ name: String, park: Bool = true) async {
     if park, let content = w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: w) }
-    await ctx.sleep(0.9)
+    await ctx.sleep(0.25)
     w.displayIfNeeded()
     CATransaction.flush()
-    await ctx.sleep(0.15)
+    await ctx.sleep(0.05)
     ctx.capture(w, "pixel/settings/\(name)")
     // Where each tagged control is, to the hundredth of a point, so a difference can be told apart as layout (the
     // frames differ) or drawing (the frames agree).
@@ -881,7 +881,7 @@ final class PixelSettings {
         let y = document.isFlipped ? offset : maxOffset - offset
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scroll.reflectScrolledClipView(clip)
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.1)
         offsets.append(offset)
         await shot("\(base)/p\(offsets.count - 1)/\(look)")
       }
@@ -932,13 +932,13 @@ final class PixelSettings {
   func hover(_ id: String) async {
     guard let f = UIAnchors.visibleFrame(id, in: w) ?? UIAnchors.frame(id, in: w) else { ctx.log("pixel: can't hover \(id)"); return }
     await E2EInput.hover(to: NSPoint(x: f.midX, y: f.midY), in: w)
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.2)
   }
 
   func click(_ id: String) async {
     guard let f = UIAnchors.visibleFrame(id, in: w) else { ctx.log("pixel: can't click \(id)"); return }
     await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
-    await ctx.sleep(0.4)
+    await ctx.sleep(0.15)
   }
 
   /// Brings `id` into its list's sight (the list's own scroll, as a person would), false when it never shows.
@@ -971,7 +971,7 @@ final class PixelSettings {
     clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
     scroll.reflectScrolledClipView(clip)
     ctx.log("pixel: \(list) at \(fromTop) of \(maxOffset) (\(type(of: scroll)))")
-    await ctx.sleep(0.3)
+    await ctx.sleep(0.1)
     return true
   }
 

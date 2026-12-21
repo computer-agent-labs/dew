@@ -101,15 +101,51 @@ extension UISuites {
         return ReduceMotionSample(places: places, opacities: opacities, card: (c.presentation() ?? c).frame, segments: drawn,
                                   width: drawnWidth)
       }
-      @MainActor func settle() async { await ctx.sleep(0.6) }
+      /// Waits until every tracked layer's animations have finished and geometry/opacities are stable across three
+      /// consecutive 15 ms ticks (at most 0.6 s), instead of sleeping blindly.
+      @MainActor func settle() async {
+        func animating() -> Bool {
+          for view in chrome {
+            if let keys = view.layer?.animationKeys(), !keys.isEmpty { return true }
+          }
+          for seg in segments {
+            if let keys = seg.layer?.animationKeys(), !keys.isEmpty { return true }
+            if let keys = (seg as? TopBarSegment)?.content.layer?.animationKeys(), !keys.isEmpty { return true }
+          }
+          return false
+        }
+        func sameSample(_ a: ReduceMotionSample, _ b: ReduceMotionSample) -> Bool {
+          a.places.count == b.places.count && a.opacities == b.opacities && a.segments == b.segments
+            && near(a.card, b.card) && abs(a.width - b.width) < 0.5
+            && zip(a.places, b.places).allSatisfy { near($0, $1) }
+        }
+        let deadline = CACurrentMediaTime() + 0.6
+        var last: ReduceMotionSample?
+        var quiet = 0
+        while CACurrentMediaTime() < deadline {
+          let now = sample()
+          if animating() || now == nil {
+            quiet = 0
+            last = now
+          } else if let prev = last, let now, sameSample(prev, now) {
+            quiet += 1
+            if quiet >= 3 { break }
+          } else {
+            quiet = 0
+            last = now
+          }
+          await ctx.sleep(0.015)
+        }
+      }
       func near(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
       }
       func near(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 0.5 && abs(a.y - b.y) < 0.5 }
       func between(_ v: CGFloat, _ a: CGFloat, _ b: CGFloat) -> Bool { v > min(a, b) + 0.5 && v < max(a, b) - 0.5 }
 
-      /// Samples from `change` until it has settled.
-      @MainActor func follow(_ change: @MainActor () async -> Void) async -> (samples: [ReduceMotionSample], fades: [CFTimeInterval]) {
+      /// Samples from `change` until the 0.15 s crossfade has finished (up to 0.6 s on a loaded host).
+      @MainActor func follow(until reached: (@MainActor () -> Bool)? = nil,
+                             _ change: @MainActor () async -> Void) async -> (samples: [ReduceMotionSample], fades: [CFTimeInterval]) {
         var samples: [ReduceMotionSample] = []
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
           MainActor.assumeIsolated { if let s = sample() { samples.append(s) } }
@@ -118,12 +154,22 @@ extension UISuites {
         await change()
         var fades: [CFTimeInterval] = []
         let t0 = CACurrentMediaTime()
+        var quiet = 0
         while CACurrentMediaTime() - t0 < 0.6 {
           if let s = sample() { samples.append(s) }
+          var active = false
           for layer in chrome.compactMap(\.layer) {
             for key in layer.animationKeys() ?? [] {
+              active = true
               if let a = layer.animation(forKey: key) as? CABasicAnimation, a.keyPath == "opacity" { fades.append(a.duration) }
             }
+          }
+          let elapsed = CACurrentMediaTime() - t0
+          if elapsed >= 0.22 && !active && (reached?() ?? true) {
+            quiet += 1
+            if quiet >= 4 { break }
+          } else {
+            quiet = 0
           }
           await ctx.sleep(0.004)
         }
@@ -135,16 +181,20 @@ extension UISuites {
       /// crossfade's 0.15 s; when the card grows (a hide), that it grew only once what left (and the top bar's segments
       /// that went with it) was clear.
       @MainActor func check(_ name: String, fades: Bool, _ change: @MainActor () -> Void,
-                            until reached: @MainActor () -> Bool) async throws {
+                            until reached: @escaping @MainActor () -> Bool) async throws {
         await settle()
         let before = try ctx.unwrap(sample(), "\(name): a sample before")
-        let (samples, fadeLengths) = await follow { change() }
+        let (samples, fadeLengths) = await follow(until: reached) { change() }
         try await ctx.waitUntil("\(name): the change happened", timeout: 3) { reached() }
         await settle()
         let after = try ctx.unwrap(sample(), "\(name): a sample after")
+        // Ignore samples where the chrome view is completely hidden (`opacity == 0`, e.g. `SideCardHost.place`
+        // updating its offscreen park offset when switching between panel widths during step 1 of an open).
         let slid = samples.filter { s in
-          s.places.indices.contains { between(s.places[$0].x, before.places[$0].x, after.places[$0].x)
-            || between(s.places[$0].y, before.places[$0].y, after.places[$0].y) }
+          s.places.indices.contains {
+            s.opacities[$0] > 0 && (between(s.places[$0].x, before.places[$0].x, after.places[$0].x)
+              || between(s.places[$0].y, before.places[$0].y, after.places[$0].y))
+          }
         }
         let resized = samples.filter { between($0.card.width, before.card.width, after.card.width) || between($0.card.minX, before.card.minX, after.card.minX)
           || between($0.card.height, before.card.height, after.card.height) || between($0.card.minY, before.card.minY, after.card.minY) }

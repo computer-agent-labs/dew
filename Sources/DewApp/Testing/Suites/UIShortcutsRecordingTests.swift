@@ -63,11 +63,17 @@ extension UISuites {
         watchdog.step = label
         watchdog.resetLongest()
         try await body()
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.1)
         let longest = watchdog.longest
         ctx.log("\(label): longest main-thread gap \(Int(longest * 1000)) ms")
         watchdog.note("\(label): longest main-thread gap \(Int(longest * 1000)) ms")
         ctx.expect(longest < 2, "\(label): the app keeps answering", "main thread blocked \(String(format: "%.1f", longest)) s")
+      }
+
+      /// Dispatches a real mouse-move event and lets the run loop drain without E2EInput.move's full 16 ms sleep.
+      @MainActor func fastMove(to point: NSPoint) async {
+        if let e = E2EInput.mouseEvent(.mouseMoved, at: point, in: w, clickCount: 0, pressure: 0) { E2EInput.dispatch(e) }
+        await E2EInput.settle(0.002)
       }
 
       /// The pointer over the row, its keys and where the popover hangs below them, back and forth in small steps.
@@ -76,27 +82,27 @@ extension UISuites {
         let ys = stride(from: row.maxY + 30, through: max(list.minY + 2, row.minY - 110), by: -14).map { $0 }
         for (i, y) in ys.enumerated() {
           for x in (i.isMultiple(of: 2) ? xs : xs.reversed()) {
-            await E2EInput.move(to: NSPoint(x: x, y: y), in: w)
+            await fastMove(to: NSPoint(x: x, y: y))
           }
         }
         // And the row's edges, where the remove buttons and Revert to Default come and go.
         for x in stride(from: box.maxX + 6, through: box.minX - 140, by: -6) {
-          await E2EInput.move(to: NSPoint(x: x, y: row.midY), in: w)
-          await E2EInput.move(to: NSPoint(x: x, y: row.minY - 1), in: w)
-          await E2EInput.move(to: NSPoint(x: x, y: row.maxY + 1), in: w)
+          await fastMove(to: NSPoint(x: x, y: row.midY))
+          await fastMove(to: NSPoint(x: x, y: row.minY - 1))
+          await fastMove(to: NSPoint(x: x, y: row.maxY + 1))
         }
       }
 
       /// The list scrolls under a still pointer: rows are built and taken down, the recording row among them.
       @MainActor func scrollList(at point: NSPoint) async {
-        await E2EInput.smoothScroll(dy: -500, at: point, in: w, duration: 0.6)
-        await E2EInput.smoothScroll(dy: 800, at: point, in: w, duration: 0.6)
-        await E2EInput.smoothScroll(dy: -300, at: point, in: w, duration: 0.4)
+        await E2EInput.smoothScroll(dy: -500, at: point, in: w, duration: 0.25)
+        await E2EInput.smoothScroll(dy: 800, at: point, in: w, duration: 0.25)
+        await E2EInput.smoothScroll(dy: -300, at: point, in: w, duration: 0.18)
       }
       /// Back to the commands' first rows (the Options group scrolled out of sight).
       @MainActor func toFirstRows() async throws {
-        await E2EInput.smoothScroll(dy: 4000, at: center, in: w, duration: 0.3)
-        await E2EInput.smoothScroll(dy: -(list.height * 0.9), at: center, in: w, duration: 0.3)
+        await E2EInput.smoothScroll(dy: 4000, at: center, in: w, duration: 0.15)
+        await E2EInput.smoothScroll(dy: -(list.height * 0.9), at: center, in: w, duration: 0.15)
         try await ctx.waitUntil("rows in sight", timeout: 5) { rows().count >= 3 }
       }
 
@@ -105,8 +111,8 @@ extension UISuites {
         if rows().contains(where: { $0.id == id }) { return }
         try await toFirstRows()
         for _ in 0..<40 where !rows().contains(where: { $0.id == id }) {
-          await E2EInput.smoothScroll(dy: -(list.height / 3), at: center, in: w, duration: 0.15)
-          await ctx.sleep(0.1)
+          await E2EInput.smoothScroll(dy: -(list.height / 3), at: center, in: w, duration: 0.08)
+          await ctx.sleep(0.05)
         }
         try await ctx.waitUntil("\(id.rawValue)'s row in sight", timeout: 2) { rows().contains { $0.id == id } }
       }
@@ -244,9 +250,10 @@ extension UISuites {
           for i in 0..<150 {
             E2EInput.scroll(dy: 4 * direction, at: center, in: w)
             if i.isMultiple(of: 5) {
-              await E2EInput.move(to: NSPoint(x: list.minX + 60 + CGFloat(i % 40) * 4, y: center.y + CGFloat(i % 7) * 6 - 18), in: w)
+              await fastMove(to: NSPoint(x: list.minX + 60 + CGFloat(i % 40) * 4, y: center.y + CGFloat(i % 7) * 6 - 18))
+            } else {
+              await E2EInput.settle(0.004)
             }
-            await E2EInput.settle(0.016)
           }
         }
         await escape()
@@ -259,7 +266,7 @@ extension UISuites {
         for (_, frame) in rows() {
           for x in [frame.minX + 30, frame.midX, frame.maxX - 90, frame.maxX - 30] {
             for y in [frame.maxY + 1, frame.maxY, frame.maxY - 1, frame.minY + 1, frame.minY, frame.minY - 1] {
-              await E2EInput.move(to: NSPoint(x: x, y: y), in: w)
+              await fastMove(to: NSPoint(x: x, y: y))
             }
           }
         }

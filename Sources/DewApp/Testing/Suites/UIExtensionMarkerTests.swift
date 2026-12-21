@@ -48,14 +48,14 @@ extension UISuites {
       try await ctx.waitUntil("the page's sidebar row shows the extension's icon", timeout: 5) {
         E2EViewFrames.frame("tabRow.extension.\(pageID).\(extensionID)", in: w) != nil
       }
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       let saved = app.colorScheme
       ctx.onCleanup { app.colorScheme = saved }
       app.colorScheme = .light
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(w, "extension-marker.png")
       app.colorScheme = .dark
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(w, "extension-marker-dark.png")
       app.colorScheme = .light
       let edge = try ctx.unwrap(E2EViewFrames.frame(edgeID, in: w), "the edge marker")
@@ -74,7 +74,7 @@ extension UISuites {
       try await ctx.waitUntil("the marker in a narrow window", timeout: 5) {
         E2EViewFrames.frame(edgeID, in: w) != nil || E2EViewFrames.frame(pageMarkerID, in: w) != nil
       }
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(w, "extension-marker-narrow.png")
       ctx.log("narrow: edge \(String(describing: E2EViewFrames.frame(edgeID, in: w))) page \(String(describing: E2EViewFrames.frame(pageMarkerID, in: w)))")
       w.setFrame(wide, display: true)
@@ -86,10 +86,10 @@ extension UISuites {
       try await ctx.waitUntil("the marker in the mini-window", timeout: 5) { E2EViewFrames.frame(edgeID, in: mini) != nil }
       expectOnPageEdge(ctx, try ctx.unwrap(E2EViewFrames.frame(edgeID, in: mini), "the mini-window's marker"),
                        pageTop: try pageTop(ctx, d.e2eBrowser(tabID: pageID)?.view, in: mini), in: mini, "in the mini-window")
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(mini, "extension-marker-mini.png")
       app.colorScheme = .dark
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(mini, "extension-marker-mini-dark.png")
       app.colorScheme = .light
 
@@ -107,10 +107,10 @@ extension UISuites {
       }
       let stoppedLabel = ExtensionMarkerLookup.label(edgeID, in: mini)
       ctx.expectEqual(stoppedLabel?.accessibilityLabel(), "Dew E2E Controller extension is stopped on this page", "VoiceOver says it's stopped")
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(mini, "extension-marker-stopped-mini.png")
       app.colorScheme = .dark
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(mini, "extension-marker-stopped-mini-dark.png")
       app.colorScheme = .light
       let again = ExtensionDebuggerSession(id: 900_002, extensionID: extensionID, name: "Dew E2E Controller", browser: browser,
@@ -159,7 +159,7 @@ extension UISuites {
       try await ctx.waitUntil("the page's sidebar row shows its icon", timeout: 5) {
         E2EViewFrames.frame("tabRow.extension.\(pageID).\(id)", in: w) != nil
       }
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(w, "extension-marker-real.png")
 
       // Its Extensions tile: "Controls a page", and Stop in its menu.
@@ -173,12 +173,12 @@ extension UISuites {
         E2EViewFrames.frame("extension.tile.controlling.\(id)", in: w) != nil
       }
       ctx.expectEqual(ExtensionManagerTile.controllingText(try ctx.unwrap(model.info(id), "its info")), "Controls a page", "its status line")
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       app.colorScheme = .light
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(w, "extension-tile-controls.png")
       app.colorScheme = .dark
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(w, "extension-tile-controls-dark.png")
       app.colorScheme = .light
 
@@ -201,11 +201,11 @@ extension UISuites {
       }
       ctx.expect(hash.contains("detached=canceled_by_user"), "it heard the person's cancel", hash)
       ctx.expect(!hash.contains("retry=ok"), "its retry was refused", hash)
-      try await Task.sleep(for: .milliseconds(500))
+      await ctx.sleep(0.35)
       ctx.expectEqual(debuggers.marks(on: tabID).map(\.stopped), [true], "only the stopped marker while it's held")
       _ = ctx.capture(w, "extension-marker-stopped.png")
       app.colorScheme = .dark
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(w, "extension-marker-stopped-dark.png")
       app.colorScheme = .light
 
@@ -214,10 +214,10 @@ extension UISuites {
       ctx.expect(stoppedMenu.items.contains { $0.title == "Resume controlling pages" }, "its menu resumes it", "\(stoppedMenu.items.map(\.title))")
       ctx.expect(!stoppedMenu.items.contains { $0.title == "Stop controlling pages" }, "no Stop while it's stopped")
       ctx.expectEqual(ExtensionManagerTile.controllingText(try ctx.unwrap(model.info(id), "its info")), "Stopped", "its status line")
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(w, "extension-tile-stopped.png")
       app.colorScheme = .dark
-      try await Task.sleep(for: .milliseconds(300))
+      await ctx.sleep(0.15)
       _ = ctx.capture(w, "extension-tile-stopped-dark.png")
       app.colorScheme = .light
 
@@ -293,7 +293,7 @@ extension UISuites {
       }
       ctx.expect(hash.contains("created=ok"), "it attached to the page it opened", hash)
       try await ctx.waitUntil("Dew holds the page", timeout: 5) { !runtime.heldChromeMadeTabs.isEmpty }
-      try await Task.sleep(for: .milliseconds(500))
+      await ctx.sleep(0.35)
       let early = debuggers.sessions.values.filter { $0.extensionID == id }
       ctx.expect(early.count == 1 && early.first?.tabID == nil, "while held: one session, with no page yet",
                  "\(early.map { "\($0.id) browser \(String(describing: $0.browser)) tab \($0.tabID != nil)" })")
@@ -434,7 +434,7 @@ extension UISuites {
         ctx.expect(handle.state.url?.fragment?.contains("retry=ok") != true, "\(what): the retry didn't attach", handle.state.url?.fragment ?? "")
         ctx.expectEqual(debuggers.marks(onBrowser: handle.id).map(\.stopped), [true], "\(what): still one stopped marker")
         ctx.expectEqual(ExtensionManagerTile.controllingText(info), "Stopped", "\(what): its tile says Stopped")
-        try await Task.sleep(for: .milliseconds(400))
+        await ctx.sleep(0.2)
         _ = ctx.capture(window, capture)
         let resume = try ctx.unwrap(E2EViewFrames.frame(resumeID, in: window), "\(what): Resume")
         await E2EInput.click(at: NSPoint(x: resume.midX, y: resume.midY), in: window)
@@ -475,7 +475,7 @@ extension UISuites {
         ctx.expect(resizers.allSatisfy { !($0.delegate is TitleBarDoubleClickFilter) }, "the Peek: the window's resize gestures are untouched",
                    "\(resizers.map { String(describing: $0.delegate.map { type(of: $0) }) })")
       }
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(w, "extension-marker-peek.png")
       try await stopAndResume(peek, in: w, "the Peek", capture: "extension-marker-peek-stopped.png")
       closeCards()
@@ -495,7 +495,7 @@ extension UISuites {
       let bar = try ctx.unwrap(E2EViewFrames.frame("popup.done", in: w), "the pop-up's action bar")
       ctx.expect(marker.minX >= card.minX && marker.maxX < bar.minX, "the pop-up: within the card's width, left of its action bar",
                  "marker \(marker) card \(card) bar \(bar)")
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(w, "extension-marker-popup.png")
       try await stopAndResume(popup, in: w, "the pop-up", capture: "extension-marker-popup-stopped.png")
       closeCards()
@@ -514,7 +514,7 @@ extension UISuites {
       try await ctx.waitUntil("the mini-window's marker", timeout: 5) { E2EViewFrames.frame(miniMarkerID, in: mini) != nil }
       expectOnPageEdge(ctx, try ctx.unwrap(E2EViewFrames.frame(miniMarkerID, in: mini), "the mini-window's marker"),
                        pageTop: try pageTop(ctx, miniHandle.view, in: mini), in: mini, "the mini-window")
-      try await Task.sleep(for: .milliseconds(400))
+      await ctx.sleep(0.2)
       _ = ctx.capture(mini, "extension-marker-mini-edge.png")
     }
   }

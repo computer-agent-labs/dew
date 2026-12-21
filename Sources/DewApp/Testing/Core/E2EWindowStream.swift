@@ -124,6 +124,19 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     self.maxFrames = maxFrames
   }
 
+  /// Hands over the frames recorded so far and clears the buffer while keeping the stream running.
+  func drain() -> [Frame] {
+    lock.withLock {
+      defer { frames = [] }
+      return frames
+    }
+  }
+
+  /// Unscaled frames recorded at or after `since`.
+  func validFrameCount(since: TimeInterval) -> Int {
+    lock.withLock { frames.filter { $0.contentScale == 1 && $0.time >= since }.count }
+  }
+
   /// Stops recording; the frames shown, oldest first, handed over: the stream keeps none, so a later stop (a test's
   /// cleanup) returns none and a test's many streams don't hold their full-window images until it ends. A stop that
   /// hangs (ScreenCaptureKit's, on a host) is left after `limit` seconds: the frames come back all the same, and none after.

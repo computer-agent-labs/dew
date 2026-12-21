@@ -128,17 +128,17 @@ enum PixelSidebarRow {
     // port in it).
     for (i, page) in pages.enumerated() { page.overriddenTitle = names[i % names.count] }
     if let first = pages.first { _ = try? await ctx.readyBrowser(d, w, first.id.uuidString, fixtureReady: false) }
-    await ctx.sleep(1.0)
+    await ctx.sleep(0.35)
     let content = try ctx.unwrap(w.contentView, "content view")
     let away = NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY)
     await E2EInput.hover(to: away, in: w)
-    await ctx.sleep(0.6)
+    await ctx.sleep(0.2)
     return Rig(ctx: ctx, d: d, w: w, app: app, row: row, home: home, others: Array(made.dropFirst()), pages: pages, away: away)
   }
 
   static func setScheme(_ rig: Rig, _ scheme: ColorSchemeSetting) async {
     rig.app.colorScheme = scheme
-    await rig.ctx.sleep(0.9)
+    await rig.ctx.sleep(0.25)
   }
 
   // MARK: Capture
@@ -200,13 +200,13 @@ enum PixelSidebarRow {
     if !rig.row.isVisible { rig.row.iconClicked() }
     try await rig.ctx.waitUntil("the row is out and still", timeout: 4) { rig.row.isInteractive }
     await E2EInput.hover(to: rig.away, in: rig.w)
-    await rig.ctx.sleep(0.7)
+    await rig.ctx.sleep(0.25)
   }
 
   static func closeRow(_ rig: Rig) async throws {
     if rig.row.isVisible { rig.row.dismiss() }
     try await rig.ctx.waitUntil("the row is in", timeout: 4) { !rig.row.isVisible }
-    await rig.ctx.sleep(0.3)
+    await rig.ctx.sleep(0.15)
   }
 
   static func tileFrame(_ rig: Rig, _ ws: Workspace) -> NSRect? {
@@ -301,16 +301,16 @@ enum PixelSidebarRow {
         await E2EInput.hover(to: rig.away, in: rig.w)
         return
       }
-      await rig.ctx.sleep(0.5)
+      await rig.ctx.sleep(0.2)
       shoot(rig, "spacing", "\(state)-hover", look)
       if name, let n = frame(rig, "workspaceRow.titleText") {
         await E2EInput.hover(to: NSPoint(x: n.midX, y: n.midY), in: rig.w)
-        await rig.ctx.sleep(1.0)
+        await rig.ctx.sleep(0.35)
         shoot(rig, "spacing", "\(state)-hovername", look)
       }
       await E2EInput.hover(to: rig.away, in: rig.w)
       try? await closeRow(rig)
-      await rig.ctx.sleep(0.5)
+      await rig.ctx.sleep(0.2)
     }
   }
 
@@ -333,24 +333,24 @@ enum PixelSidebarRow {
       // Its end: the fill and the ⋯, the row not dropped (off the workspaces button).
       await E2EInput.hover(to: NSPoint(x: t.maxX - 30, y: t.midY), in: rig.w)
       try await ctx.waitUntil("\(look): the ⋯ shows", timeout: 2) { frame(rig, "workspaceRow.settings") != nil }
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.2)
       if rig.row.isVisible { ctx.log("\(look): the row dropped on the title's end") }
       shoot(rig, "title", "hover", look, rect: titleRect())
       await E2EInput.hover(to: rig.away, in: rig.w)
       try await closeRow(rig)
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.15)
 
       rig.others[1].showBadge = true
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.2)
       shoot(rig, "title", "unread", look, rect: titleRect())
       rig.others[1].showBadge = false
 
       let oldTitle = rig.home.title
       rig.app.actions.editWorkspace(rig.home, title: "Pixel Home with a much longer name than fits", icon: rig.home.icon ?? "")
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.25)
       shoot(rig, "title", "longname", look, rect: titleRect())
       rig.app.actions.editWorkspace(rig.home, title: oldTitle ?? "Pixel Home", icon: rig.home.icon ?? "")
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.15)
     }
     try await ink(rig) {
       shoot(rig, "title", "rest", "ink", rect: titleRect())

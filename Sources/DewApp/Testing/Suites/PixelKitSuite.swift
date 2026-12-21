@@ -51,7 +51,7 @@ final class PixelKitSuites: E2ESuiteProvider {
         @MainActor func settings(_ section: AutofillSection, _ path: String) async {
           for look in PixelKit.looks {
             env.autofillSection = section
-            await k.modal(.accountPreferences(.passwordManager), path, look, settle: 1.2)
+            await k.modal(.accountPreferences(.passwordManager), path, look, settle: 0.35)
           }
         }
         await settings(.passwords, "passwords/list/empty")
@@ -582,7 +582,7 @@ final class PixelKit {
       w.setFrame(frameBefore, display: true)
       NSApp.appearance = nil
     }
-    await ctx.sleep(0.8)
+    await ctx.sleep(0.3)
   }
 
   func finish() { ctx.log("pixel/kit: \(shots) captures") }
@@ -644,7 +644,7 @@ final class PixelKit {
   /// The main window just before a state at `pixel-aux/kit/<name>` (outside `pixel/`, so the diff leaves it out): the
   /// sweep crops each capture to what its state changed in either run, beside the whole window's count.
   func before(_ name: String) async {
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.15)
     save(w, "pixel-aux/kit/" + name)
   }
 
@@ -688,17 +688,17 @@ final class PixelKit {
       return
     }
     await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
-    await ctx.sleep(0.6)
+    await ctx.sleep(0.25)
     save(w, "pixel/kit/" + state)
     await E2EInput.hover(to: NSPoint(x: w.frame.width - 24, y: 24), in: w)
-    await ctx.sleep(0.3)
+    await ctx.sleep(0.15)
   }
 
   /// The main window in light and in dark, as it is now.
   func both(_ state: String) async {
     for look in Self.looks {
       app.colorScheme = look.scheme
-      await ctx.sleep(0.7)
+      await ctx.sleep(0.25)
       await shoot("\(state)/\(look.name)")
     }
   }
@@ -706,7 +706,7 @@ final class PixelKit {
   /// Runs the dev scenario `name` in `look` (set before and again after it, as some scenarios pick their own scheme; nil
   /// leaves the scenario's own), captures it at `<state>/<file or look[-theme]>`, then undoes it.
   func scenario(_ name: String, _ state: String, _ look: PixelKitLook?, theme: String? = nil, file: String? = nil,
-                reset: Bool = true, settle: Double = 0.9) async {
+                reset: Bool = true, settle: Double = 0.25) async {
     guard let scenario = UIScenarios.Named(name) else {
       ctx.log("\(state): no scenario \(name)")
       return
@@ -733,7 +733,7 @@ final class PixelKit {
     await shoot("\(state)/\(leaf)")
     if reset {
       await scenario.reset(app: app)
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.15)
     }
     NSApp.appearance = nil
   }
@@ -745,7 +745,7 @@ final class PixelKit {
   }
 
   /// Presents `modal` in `look`, captures it at `<state>/<look>`, then closes it.
-  func modal(_ modal: Modal, _ state: String, _ look: PixelKitLook, settle: Double = 0.9, scrolledToEnd: Bool = false) async {
+  func modal(_ modal: Modal, _ state: String, _ look: PixelKitLook, settle: Double = 0.25, scrolledToEnd: Bool = false) async {
     guard let env = app.commandSystem?.env else { return }
     app.toasts.clearAll()
     app.colorScheme = look.scheme
@@ -754,11 +754,11 @@ final class PixelKit {
     await ctx.sleep(settle)
     if scrolledToEnd {
       scrollLargestToEnd()
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.2)
     }
     await shoot("\(state)/\(look.name)")
     while env.modals.modal != nil { env.modals.dismiss() }
-    await ctx.sleep(0.4)
+    await ctx.sleep(0.15)
   }
 }
 

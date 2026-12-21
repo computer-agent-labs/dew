@@ -238,6 +238,31 @@ extension E2EContext {
 }
 
 extension E2EContext {
+  /// Like `captureMotion`, advancing the held animation clock through `frames` with the same 50 ms per-frame yield so
+  /// wall-clock timers and observers fire as in `captureMotion`, but skipping window image capture and PNG encoding
+  /// when only layer geometry/presentation state is sampled (e.g. routine runs when `E2EShots.enabled` is false).
+  func sampleMotion(_ window: NSWindow, frames: [Int], also: [(Double) -> Void] = [], before: (() -> Void)? = nil,
+                    keep: (_ ms: Int) async -> Void, action: () async throws -> Void) async throws {
+    let clock = try unwrap(E2EMotionClock(window), "the window's animation clock held")
+    clock.also = also
+    defer { clock.release() }
+    for c in also { c(0) }
+    try await action()
+    clock.pickUp()
+    await clock.settle(self)
+    for ms in frames.sorted() {
+      clock.advance(to: Double(ms) / 1000)
+      before?()
+      window.contentView?.superview?.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      before?()
+      CATransaction.flush()
+      // Match captureMotion's per-frame real-time yield so wall-clock timers and observers run between frames.
+      await sleep(0.05)
+      await keep(ms)
+    }
+  }
+
   /// A motion captured frame by frame at fixed animation times (`E2EMotionClock`): the window's clocks held, `action`
   /// run, then at each of `frames` (ms of animation from the action) the clock moved on and the window (or `rect` of it,
   /// window points, origin bottom left) written to `artifacts/<name>/f<NN>-<appearance>.png`, where `name` is

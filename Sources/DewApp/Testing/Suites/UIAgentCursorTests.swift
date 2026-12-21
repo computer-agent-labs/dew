@@ -500,15 +500,63 @@ extension UISuites {
     return try ctx.unwrap(found, description)
   }
 
-  /// A view's frame once it has stopped moving (banners slide in): the same twice, 150 ms apart, and then the time its
-  /// appearing takes (a transition moves and fades what's drawn, not the frame, which is final at once).
+  /// Whether `layer` has an active finite Core Animation (skipping infinite spinners and `isRemovedOnCompletion == false`
+  /// finished layers).
+  @MainActor private static func hasFiniteAnimation(_ layer: CALayer) -> Bool {
+    guard let keys = layer.animationKeys() else { return false }
+    for key in keys {
+      if let anim = layer.animation(forKey: key),
+         anim.isRemovedOnCompletion, anim.duration > 0, anim.repeatCount < 1000, anim.repeatDuration < 1000 {
+        return true
+      }
+    }
+    return false
+  }
+
+  /// Whether `view`, any ancestor up to its window, or any visible descendant has an active finite Core Animation.
+  @MainActor static func hasActiveViewAnimation(_ view: NSView) -> Bool {
+    var current: NSView? = view
+    while let v = current {
+      if let layer = v.layer, hasFiniteAnimation(layer) { return true }
+      current = v.superview
+    }
+    func descendantAnimating(_ parent: NSView) -> Bool {
+      for sub in parent.subviews where !sub.isHidden {
+        if let layer = sub.layer, hasFiniteAnimation(layer) { return true }
+        if descendantAnimating(sub) { return true }
+      }
+      return false
+    }
+    return descendantAnimating(view)
+  }
+
+  /// A view's frame once it has stopped moving (banners slide in, popovers fade in): two consecutive samples 50 ms
+  /// apart with the same view and frame, its window opaque, no pending primary/side tab-switch debounce, and no active
+  /// finite layer animations on the view, its ancestors, or its visible descendants.
   @MainActor func settledFrame(_ ctx: E2EContext, _ description: String, _ id: String, in window: NSWindow) async throws -> NSRect {
+    @MainActor func panesSettled() -> Bool {
+      guard let app = (window.windowController as? MainWindowController)?.app,
+            !app.isClosed, !app.deferMainPaneUntilExternalLink, app.presentationHold == nil else { return true }
+      return app.displayedPrimaryTab === app.mainPaneTab
+        && (!app.splitScreenShowsSideTab || app.displayedSecondaryTab === app.currentWorkspace?.secondaryTab)
+    }
     var last = try await waitForFrame(ctx, description, id, in: window)
-    try await Task.sleep(for: .milliseconds(600))
-    try await ctx.waitUntil("\(description) settled", timeout: 5, poll: 0.15) {
-      let now = E2EViewFrames.frame(id, in: window)
-      defer { if let now { last = now } }
-      return now == last
+    var lastView = E2EViewFrames.tagged(id, in: window).map { ObjectIdentifier($0.view) }
+    var settled = panesSettled()
+    await ctx.sleep(0.05)
+    try await ctx.waitUntil("\(description) settled", timeout: 5, poll: 0.05) {
+      guard panesSettled(), let hit = E2EViewFrames.tagged(id, in: window) else {
+        settled = false
+        lastView = nil
+        return false
+      }
+      let viewID = ObjectIdentifier(hit.view)
+      let ok = settled && viewID == lastView && hit.frame == last
+        && window.alphaValue >= 0.99 && !Self.hasActiveViewAnimation(hit.view)
+      last = hit.frame
+      lastView = viewID
+      settled = true
+      return ok
     }
     return last
   }

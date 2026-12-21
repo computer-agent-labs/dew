@@ -173,7 +173,7 @@ final class PixelModals {
     mainWorkspace = UUID(uuidString: main)
     otherWorkspace = UUID(uuidString: other)
     if let c = E2EDrivers.commands { await c.e2eSeedHistory(count: 40) }
-    await ctx.sleep(0.8)
+    await ctx.sleep(0.3)
   }
 
   // MARK: Looks and captures
@@ -189,8 +189,9 @@ final class PixelModals {
       // third row, and a list redrawn under it took that row's hover, or not, run to run: the stills then differed by
       // the band.
       if let content = window.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: window) }
-      // The window and the modals redraw in the new look (lsclimb: 0.4 s caught some light shots still dark).
-      await ctx.sleep(1.5)
+      // The window and the modals redraw in the new look (0.4 s caught some light shots still dark; E2ESettledCapture
+      // waits out any remaining frame change).
+      await ctx.sleep(1.0)
       await shot("backdrop", ctx.test.replacingOccurrences(of: "modals-", with: ""), settle: 0)
       try await ctx.step("modals, \(name)") { try await body() }
     }
@@ -198,8 +199,8 @@ final class PixelModals {
   }
 
   /// Captures the window as `pixel/modals/<surface>/<state>/<look>`.
-  func shot(_ surface: String, _ state: String, settle: TimeInterval = 0.9) async {
-    await ctx.sleep(settle)
+  func shot(_ surface: String, _ state: String, settle: TimeInterval = 0.25) async {
+    if settle > 0 { await ctx.sleep(settle) }
     logKey("shot \(surface)/\(state)")
     // The window settles a moment after a run's first test begins (its height 2 pt short then): put it back before the
     // capture, so every capture is taken at one size.
@@ -208,13 +209,12 @@ final class PixelModals {
       if window.frame != targetFrame {
         ctx.log("window frame \(window.frame) put back to \(targetFrame) for \(surface)/\(state)")
         window.setFrame(targetFrame, display: true)
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.25)
       }
     }
     hideCaret()
     window.contentView?.superview?.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
-    await ctx.sleep(0.05)
     let name = "pixel/modals/\(surface)/\(state)/\(look)"
     if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
     ctx.attach(Data(PixelAX.dump().utf8), name: E2EContext.slug(name) + ".ax.txt", allowedWhenPrivate: true)
@@ -272,7 +272,7 @@ final class PixelModals {
 
   func close() async {
     env.modals.dismiss()
-    await ctx.sleep(0.4)
+    await ctx.sleep(0.15)
   }
 
   func present(_ modal: Modal) async {

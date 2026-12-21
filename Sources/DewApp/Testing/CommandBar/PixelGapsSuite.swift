@@ -133,7 +133,7 @@ final class PixelGaps {
       w.setFrame(frameBefore, display: true)
       NSApp.appearance = nil
     }
-    await ctx.sleep(0.8)
+    await ctx.sleep(0.3)
   }
 
   func finish() { ctx.log("pixel/gaps: \(shots) captures") }
@@ -146,7 +146,7 @@ final class PixelGaps {
 
   func shoot(_ name: String) async {
     await E2EInput.hover(to: NSPoint(x: w.frame.width - 24, y: 24), in: w)
-    await ctx.sleep(0.3)
+    await ctx.sleep(0.12)
     let path = "pixel/gaps/" + name
     if ctx.capture(w, path) != nil { shots += 1 }
     ctx.attach(Data(PixelAX.dump().utf8), name: E2EContext.slug(path) + ".ax.txt", allowedWhenPrivate: true)
@@ -165,12 +165,12 @@ final class PixelGaps {
     app.toasts.clearAll()
     app.colorScheme = look.scheme
     NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
-    await ctx.sleep(0.3)
+    await ctx.sleep(0.1)
     await scenario.perform(app: app, window: w)
     UIScenarios.nameIncognitoWorkspaces(app)
     app.colorScheme = look.scheme
     NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
-    await ctx.sleep(1.0)
+    await ctx.sleep(0.25)
     // The toasts in the stack's order (oldest first; the front card is the last): two posted at once can land either way.
     ctx.log("toasts: \(app.toasts.visibleToasts.map(\.title))")
     // A typed scenario's capture is of its text in Lazy Search and the rows it finds: a scenario whose text never reached
@@ -186,7 +186,7 @@ final class PixelGaps {
     while let env = app.commandSystem?.env, env.modals.modal != nil { env.modals.dismiss() }
     app.toasts.clearAll()
     NSApp.appearance = nil
-    await ctx.sleep(0.5)
+    await ctx.sleep(0.15)
   }
 
   /// Presents `modal` in `look`, captures it at `<name>/<look>`, then closes it.
@@ -196,13 +196,13 @@ final class PixelGaps {
     app.colorScheme = look.scheme
     NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
     env.modals.present(modal)
-    await ctx.sleep(1.0)
+    await ctx.sleep(0.25)
     // The toasts in the stack's order (oldest first; the front card is the last): two posted at once can land either way.
     ctx.log("toasts: \(app.toasts.visibleToasts.map(\.title))")
     await shoot("\(name)/\(look.name)")
     while env.modals.modal != nil { env.modals.dismiss() }
     NSApp.appearance = nil
-    await ctx.sleep(0.4)
+    await ctx.sleep(0.15)
   }
 }
 

@@ -266,7 +266,7 @@ enum PixelShell {
   static func dismissCommandBar(_ r: Rig) async {
     for _ in 0..<3 where E2EDrivers.commands?.e2eIsCommandBarOpen == true {
       await E2EInput.press(.escape, in: r.w)
-      await r.ctx.sleep(0.4)
+      await r.ctx.sleep(0.15)
     }
   }
 
@@ -757,7 +757,7 @@ enum PixelShell {
   /// each change of look. Other windows of ours that are up over it (a drag's preview panel) are captured beside it as
   /// `.../<look>-panel<N>`.
   static func snap(_ r: Rig, _ surface: String, _ state: String, looks: [Look] = [.light, .dark], window: NSWindow? = nil,
-                   hover: NSPoint? = nil, settle: TimeInterval = 0.9, panels: Bool = false, key: Bool = true) async {
+                   hover: NSPoint? = nil, settle: TimeInterval = 0.25, panels: Bool = false, key: Bool = true) async {
     let w = window ?? r.w
     for look in looks {
       // Key and in front, unless the state is the window not being key (a stray system window can take the focus on a
