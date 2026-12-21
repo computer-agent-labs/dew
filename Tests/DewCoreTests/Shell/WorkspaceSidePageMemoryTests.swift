@@ -630,4 +630,23 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertTrue(ws.secondaryTab === attached, "the attached Side Page follows its main page")
     XCTAssertTrue(effects.isSplitScreenOpen, "attached pairs remain visible during navigation")
   }
+
+  func testCloseSidePageOnNavigationSettingClosesWhenLeavingAnOpenFavorite() {
+    let ws = Fixture.workspace("W", in: library)
+    let favorite = page("favorite-navigation", in: ws)
+    let underlying = page("underlying-navigation", in: ws)
+    let side = page("side-favorite-navigation", in: ws, side: true)
+    actions.setPrimary(favorite, in: ws)
+    actions.setSecondary(side, in: ws)
+    library.currentWorkspace = ws
+    effects.setSplitScreen(open: true)
+    preferences.closeSidePageOnNavigation = true
+    XCTAssertTrue(actions.makeFavorite(favorite))
+    XCTAssertTrue(library.activeFavorite === favorite)
+    effects.setSplitScreen(open: true)
+
+    actions.goToTab(underlying)
+
+    XCTAssertFalse(effects.isSplitScreenOpen, "returning from an open favorite closes the loose Side Page")
+  }
 }

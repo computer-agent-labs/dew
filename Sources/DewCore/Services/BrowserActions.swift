@@ -418,7 +418,8 @@ public final class BrowserActions {
     guard let workspace = tab.workspace else { return }
     let elsewhere = inItsWindow && library.isShownInOtherWindow(workspace)
     let navigatesToAnotherMainPage = !tab.displayInSideView
-      && (library.currentWorkspace !== workspace || library.currentWorkspace?.primaryTab !== tab)
+      && (library.currentWorkspace !== workspace || library.currentWorkspace?.primaryTab !== tab
+        || (library.activeFavorite != nil && workspace === library.currentWorkspace))
     let shownInOtherWindow = library.isShownInOtherWindow(workspace)
     if navigatesToAnotherMainPage && !elsewhere && !shownInOtherWindow {
       closeSidePageForNavigation(in: library.currentWorkspace)
@@ -506,8 +507,9 @@ public final class BrowserActions {
     }
     let destination = tabList[newIndex]
     if primary && userInitiated { endFavoriteForMainPage(in: workspace) }
-    if primary && userInitiated { closeSidePageForNavigation(in: workspace) }
+    let navigatesToAnotherMainPage = primary && destination !== workspace.primaryTab
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
+    if navigatesToAnotherMainPage && userInitiated { closeSidePageForNavigation(in: workspace) }
   }
 
   /// ↑ / k.
@@ -528,8 +530,9 @@ public final class BrowserActions {
     }
     let destination = tabList[newIndex]
     if primary && userInitiated { endFavoriteForMainPage(in: workspace) }
-    if primary && userInitiated { closeSidePageForNavigation(in: workspace) }
+    let navigatesToAnotherMainPage = primary && destination !== workspace.primaryTab
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
+    if navigatesToAnotherMainPage && userInitiated { closeSidePageForNavigation(in: workspace) }
   }
 
   public func goToLastAccessedTab(from sourceTab: BrowserTab) {

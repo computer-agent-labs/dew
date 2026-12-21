@@ -136,8 +136,11 @@ extension BrowserActions {
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
     if url == nil { rememberShownBefore(tab, in: workspace, inSide: false) }
+    let navigatesToAnotherMainPage = workspace.primaryTab !== tab
+    if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
     endFavoriteForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
+    if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
     workspace.liveState.focusedOn = .primary
     if openCommandBar && url == nil { fx.openCommandBarForNewPage(inSide: false) }
     return tab
