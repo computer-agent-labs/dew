@@ -109,6 +109,94 @@ extension UISuites {
       ctx.expect(app.layout.showLeftPanel, "unloading the shown main page opens the hidden sidebar")
     }
 
+    // In front: the edge follows the pointer only in the key window.
+    s.test("unload by hand: the hidden sidebar the shown page's unload brings out stays until the pointer has been on it or a page shows, then hides when it leaves",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      let t = try await ctx.workspace(d, "Unload by hand, floating sidebar", tree: [("a", [])])
+      let a = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      await d.e2eSelectTab(id: t["a"])
+      _ = try await ctx.readyBrowser(d, w, t["a"])
+      try ctx.require(w.isKeyWindow, "the window is key")
+      let (placement, floating, shown) = (app.sidebarPlacement, layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      ctx.onCleanup {
+        if app.sidebarPlacement != placement { app.sidebarPlacement = placement }
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      if app.sidebarPlacement != .left { app.sidebarPlacement = .left }
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+      let size = try ctx.unwrap(w.contentView, "content view").bounds.size
+      let panelEnd = ShellGeometry.floatingSidebarInset + layout.savedLeftPanelWidth
+      let onPage = NSPoint(x: panelEnd + 200, y: size.height / 2)
+      await E2EInput.hover(to: onPage, in: w)
+      await ctx.sleep(0.3)
+
+      // Unloaded with the pointer on the page: out as the edge brings it out, and the pointer on the page doesn't hide it.
+      app.actions.unloadByHand([a])
+      try await ctx.waitUntil("a unloaded, the sidebar out", timeout: 3) {
+        app.runtime.browser(for: a) == nil && app.displayedPrimaryTab == nil && layout.showLeftPanel
+      }
+      ctx.expect(app.edgeReveal.isPeeking, "out for now, as the edge's")
+      for dy in [-40.0, 40.0, 0.0] {
+        await E2EInput.hover(to: NSPoint(x: onPage.x + 30, y: onPage.y + dy), in: w)
+        await ctx.sleep(0.15)
+      }
+      await ctx.sleep(0.3)
+      ctx.expect(layout.showLeftPanel, "the pointer moving on the page before it's been on the sidebar leaves it out")
+
+      // Onto it and off again: it goes, as the edge's does.
+      await E2EInput.hover(to: NSPoint(x: panelEnd / 2, y: size.height / 2), in: w)
+      await ctx.sleep(0.3)
+      ctx.expect(layout.showLeftPanel, "the pointer on it keeps it out")
+      await E2EInput.hover(to: onPage, in: w)
+      try await ctx.waitUntil("the pointer off it hides it", timeout: 2) { !layout.showLeftPanel }
+      ctx.expect(layout.leftPanelFloatingEnabled, "still the floating sidebar")
+
+      // And the edge brings it out again as before.
+      for _ in 0..<3 where !layout.showLeftPanel {
+        await E2EInput.hover(to: NSPoint(x: 0.5, y: size.height / 2), in: w)
+        _ = await ctx.poll(timeout: 0.6) { layout.showLeftPanel }
+      }
+      ctx.expect(layout.showLeftPanel, "the left edge reveals it")
+      await E2EInput.hover(to: onPage, in: w)
+      try await ctx.waitUntil("and leaving hides it", timeout: 2) { !layout.showLeftPanel }
+
+      // A page shown again before the pointer has been on it: the next move on the page hides it, rather than it
+      // staying over that page.
+      @MainActor func unloadOut(_ what: String) async throws {
+        await d.e2eSelectTab(id: t["a"])
+        _ = try await ctx.readyBrowser(d, w, t["a"])
+        await E2EInput.hover(to: onPage, in: w)
+        await ctx.sleep(0.3)
+        app.actions.unloadByHand([a])
+        try await ctx.waitUntil("a unloaded, the sidebar out (\(what))", timeout: 3) {
+          app.runtime.browser(for: a) == nil && app.displayedPrimaryTab == nil && layout.showLeftPanel
+        }
+      }
+      try await unloadOut("then a page shows")
+      await d.e2eSelectTab(id: t["a"])
+      try await ctx.waitUntil("a shows again", timeout: 3) { app.displayedPrimaryTab === a }
+      ctx.expect(layout.showLeftPanel, "still out until the pointer moves")
+      await E2EInput.hover(to: NSPoint(x: onPage.x + 30, y: onPage.y), in: w)
+      try await ctx.waitUntil("a move on the shown page hides it", timeout: 2) { !layout.showLeftPanel }
+
+      // Hidden another way while it waits (the CLI's sidebar hide, as focus mode's): the edge's next reveal is the edge's,
+      // and leaving it hides it.
+      try await unloadOut("then hidden another way")
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.waitUntil("hidden", timeout: 3) { !layout.showLeftPanel }
+      for _ in 0..<3 where !layout.showLeftPanel {
+        await E2EInput.hover(to: NSPoint(x: 0.5, y: size.height / 2), in: w)
+        _ = await ctx.poll(timeout: 0.6) { layout.showLeftPanel }
+      }
+      ctx.expect(layout.showLeftPanel, "the left edge reveals it")
+      await E2EInput.hover(to: onPage, in: w)
+      try await ctx.waitUntil("leaving the edge's reveal hides it, with no wait left from the unload", timeout: 2) { !layout.showLeftPanel }
+    }
+
     s.test("unload by hand: the favorite open in a window that isn't the active one closes onto no page there and stays unloaded",
            timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -252,6 +340,60 @@ final class UIUnloadByHandCaptures: E2ESuiteProvider {
           try await ctx.waitUntil("no page shown", timeout: 3) { runtime.browser(for: second) == nil && app.displayedPrimaryTab == nil }
           await ctx.sleep(0.8)
           _ = ctx.capture(w, "unload-after-\(scheme.rawValue)")
+        }
+      }
+      // In front: the edge follows the pointer only in the key window.
+      s.test("unload by hand: the sidebar it brings out, after the pointer went onto it and off, before and after, light and dark",
+             timeout: 120, requires: [.shellDriver, .fixtures, .captures, .foreground]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+        let layout = app.layout
+        let previousScheme = app.preferences.colorScheme
+        let (placement, floating, shown) = (app.sidebarPlacement, layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+        ctx.onCleanup {
+          app.preferences.colorScheme = previousScheme; app.updatePalette()
+          if app.sidebarPlacement != placement { app.sidebarPlacement = placement }
+          app.setLeftPanel(showing: shown, floating: floating)
+        }
+        if app.sidebarPlacement != .left { app.sidebarPlacement = .left }
+        let size = try ctx.unwrap(w.contentView, "content view").bounds.size
+        let panelEnd = ShellGeometry.floatingSidebarInset + layout.savedLeftPanelWidth
+        let onPage = NSPoint(x: panelEnd + 200, y: size.height / 2)
+        @MainActor func inAndOut() async {
+          await E2EInput.hover(to: NSPoint(x: panelEnd / 2, y: size.height / 2), in: w)
+          await ctx.sleep(0.3)
+          await E2EInput.hover(to: onPage, in: w)
+          await ctx.sleep(0.8)
+        }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          for after in [false, true] {
+            let name = "unload-sidebar-\(after ? "after" : "before")-\(scheme.rawValue)"
+            let t = try await ctx.workspace(d, "Unload sidebar \(scheme.rawValue) \(after ? "after" : "before")",
+                                            tree: [("first", []), ("second", [])])
+            let second = try ctx.unwrap(UUID(uuidString: t["second"]).flatMap(app.findTab), "the second page")
+            await d.e2eSelectTab(id: t["second"])
+            _ = try await ctx.readyBrowser(d, w, t["second"])
+            app.setLeftPanel(showing: false, floating: true)
+            try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+            await E2EInput.hover(to: onPage, in: w)
+            await ctx.sleep(0.3)
+            app.actions.unloadByHand([second])
+            try await ctx.waitUntil("no page shown", timeout: 3) { app.displayedPrimaryTab == nil }
+            if !after {
+              // Before: the sidebar set out straight on the layout, as the unload did until now; the edge doesn't own it.
+              app.edgeReveal.keepOut()
+              if !layout.showLeftPanel { withAppAnimation(.fastSnap) { layout.showLeftPanel = true } }
+            }
+            try await ctx.waitUntil("the sidebar out", timeout: 3) { layout.showLeftPanel }
+            await ctx.sleep(0.8)
+            _ = ctx.capture(w, "\(name)-1-out")
+            await inAndOut()
+            _ = ctx.capture(w, "\(name)-2-pointer-on-and-off")
+            ctx.log("\(name): out after the pointer went on and off: \(layout.showLeftPanel)")
+          }
         }
       }
       s.test("free page: its keys in Settings › Shortcuts and the cheat sheet, and ⌃U before and after, light and dark", timeout: 120,
