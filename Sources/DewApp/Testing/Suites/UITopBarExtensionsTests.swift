@@ -784,7 +784,9 @@ extension UISuites {
       /// the Extensions button, and the title's end.
       @MainActor func rowPlaces(_ pill: TitlePill, from rowX: CGFloat) -> [String: (minX: CGFloat, maxX: CGFloat)] {
         var places: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
-        if let group = pillField(pill, "titleGroup"), !group.isHidden, let at = group.layer.flatMap(shownX) {
+        if let group = pillField(pill, "titleGroup"), !group.isHidden, let layer = group.layer, var at = shownX(layer) {
+          // A narrowing title is held at its width through the move, its end its mask's edge.
+          if let m = shownMask(layer) { at.maxX = min(at.maxX, at.minX + m.frame.maxX) }
           places["title end"] = (at.maxX - rowX, at.maxX - rowX)
         }
         if let chip = pillField(pill, "project"), !chip.isHiddenOrHasHiddenAncestor, let at = chip.layer.flatMap(shownX) {
@@ -809,7 +811,9 @@ extension UISuites {
       /// past what it draws (its room before the words, or no words).
       @MainActor func titleDrawnEnd(_ pill: TitlePill) -> CGFloat? {
         func field(_ name: String) -> NSView? { Mirror(reflecting: pill).children.first { $0.label == name }?.value as? NSView }
-        guard let group = field("titleGroup"), !group.isHidden, let groupAt = group.layer.flatMap(shownX) else { return nil }
+        guard let group = field("titleGroup"), !group.isHidden, let layer = group.layer, var groupAt = shownX(layer) else { return nil }
+        // A narrowing title is held at its width through the move, its end its mask's edge.
+        if let m = shownMask(layer) { groupAt.maxX = min(groupAt.maxX, groupAt.minX + m.frame.maxX) }
         var end: CGFloat = groupAt.minX
         if let favicon = field("favicon"), !favicon.isHidden, let at = favicon.layer.flatMap(shownX) { end = max(end, min(at.maxX, groupAt.maxX)) }
         // Hidden when there are no words; at rest they can be drawn by their own layer in the label's place.
@@ -1346,8 +1350,8 @@ extension UISuites {
       }
       /// `span` narrowed to what `layer`'s mask lets show (`at`: where `layer` is drawn).
       @MainActor func masked(_ span: (minX: CGFloat, maxX: CGFloat), by layer: CALayer, at: (minX: CGFloat, maxX: CGFloat)) -> (minX: CGFloat, maxX: CGFloat) {
-        guard let m = layer.mask else { return span }
-        let f = (m.presentation() ?? m).frame
+        guard let m = shownMask(layer) else { return span }
+        let f = m.frame
         return (max(span.minX, at.minX + f.minX), min(span.maxX, at.minX + f.maxX))
       }
 
@@ -1362,7 +1366,11 @@ extension UISuites {
           MainActor.assumeIsolated {
             guard let pillLayer = pill.layer, let row = shownX(pillLayer) else { return }
             var sample = PageRowSample(time: ProcessInfo.processInfo.systemUptime - start, rowX: row.minX)
-            if let group = field("titleGroup", of: pill) as? NSView, !group.isHidden, let layer = group.layer, let at = shownX(layer) {
+            if let group = field("titleGroup", of: pill) as? NSView, !group.isHidden, let layer = group.layer, var at = shownX(layer) {
+              // A narrowing title is held at its width through the move, its end its mask's edge.
+              at.maxX = masked(at, by: layer, at: at).maxX
+              // AppKit draws the words only inside the group's frame as laid out, not as drawn: as much of it as shows.
+              sample.titleLaid = (shown: at.maxX - at.minX, laid: group.frame.width)
               // Where its drawing ends: its words as far as the group lets them show, else its favicon.
               var end = at.minX
               if let favicon = field("favicon", of: pill) as? NSView, !favicon.isHidden, let f = favicon.layer.flatMap(shownX) {
@@ -1406,7 +1414,8 @@ extension UISuites {
             if let marker = field("focusIndicator", of: pill) as? CALayer { add("marker", marker) }
             // The row's items as drawn, against its start: its buttons, the project button, each pin in the Extensions
             // button that isn't being covered or uncovered, and the title's end.
-            if let group = field("titleGroup", of: pill) as? NSView, !group.isHidden, let at = group.layer.flatMap(shownX) {
+            if let group = field("titleGroup", of: pill) as? NSView, !group.isHidden, let layer = group.layer, var at = shownX(layer) {
+              at.maxX = masked(at, by: layer, at: at).maxX
               sample.row["title end"] = (at.maxX - row.minX, at.maxX - row.minX)
             }
             if let chip = field("project", of: pill) as? NSView, !chip.isHiddenOrHasHiddenAncestor, let at = chip.layer.flatMap(shownX) {
@@ -1460,8 +1469,12 @@ extension UISuites {
         var markerX: Set<Int> = []
         var heldX: [String: (minX: CGFloat, maxX: CGFloat)] = [:]
         var underIcon: [String] = []
+        var wordsCut: [String] = []
         for s in samples {
           let at = String(format: "%.3f", s.time)
+          if let title = s.titleLaid, title.shown > title.laid + 0.5 {
+            wordsCut.append("at \(at) s: the title shows \(title.shown) pt, laid out \(title.laid) pt wide")
+          }
           if let dot = s.items["dot"], dot.shownMaxX - dot.shownMinX > 0.5 { dotSeen = true }
           for (key, item) in s.items where key != "\u{2026}" {
             let width = item.shownMaxX - item.shownMinX
@@ -1513,6 +1526,8 @@ extension UISuites {
         }
         ctx.expect(fades.isEmpty, "\(name): nothing fades; an edge covers or uncovers it", fades.prefix(4).joined(separator: "; "))
         ctx.expect(overTitle.isEmpty, "\(name): nothing after the title is drawn over it", overTitle.prefix(4).joined(separator: "; "))
+        ctx.expect(wordsCut.isEmpty, "\(name): the title's words are drawn as far as the title shows (laid out no narrower than it "
+                   + "shows, which cuts them short of its end)", wordsCut.prefix(4).joined(separator: "; "))
         ctx.expect(underCount.isEmpty, "\(name): the words and dot never show under the errors count", underCount.prefix(4).joined(separator: "; "))
         ctx.expect(underIcon.isEmpty, "\(name): the words and dot never show under the project button's icon", underIcon.prefix(4).joined(separator: "; "))
         ctx.expect(atIcon.isEmpty, "\(name): the words and dot are covered by the time the button is at its icon's width", atIcon.prefix(4).joined(separator: "; "))
@@ -1789,6 +1804,61 @@ extension UISuites {
       // The edge crosses its icon in about a frame's time: seen part way on one move of the two is enough.
       ctx.expect((covered["project"] ?? 0) >= 1, "the project button shows part way covered going into the \u{2026} or coming out", "\(covered)")
       ctx.expect(dotsBesideStayer >= 1, "the \u{2026} comes or goes on the panel's home while copy link stays beside it", "\(dotsBesideStayer) moves")
+
+      // Another narrowing before the move is over: the open panel grown, and grown further part way through; and one going
+      // less far: grown, and given part of it back part way through. The title is long enough to fill its room at every
+      // width here, so it starts where it did and only its end moves: from where it shows to the new end, with no step,
+      // and nothing after it drawn over it.
+      let longTitle = "Notes from a long walk along the coast, with the tide out and the light going, written down before they "
+        + "went, one by one, as the path climbed and the town came into view below"
+      try "<!doctype html><title>\(longTitle)</title><h1 style='font:600 32px -apple-system;margin:48px'>Notes</h1>"
+        .write(to: folder.appendingPathComponent("long.html"), atomically: true, encoding: .utf8)
+      let long = try ctx.unwrap(URL(string: "http://localhost:\(port)/long.html"), "url")
+      ctx.onCleanup { panel.setTemporaryWidth(nil) }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1400, height: frame.height), display: true)
+      app.runtime.navigate(mainTab, to: long)
+      try await ctx.waitUntil("the long title shows", timeout: 10) { mainTab.title == longTitle }
+      app.toggleSidePage()
+      try await ctx.waitUntil("the panel opens", timeout: 5) { panel.showing }
+      await ctx.sleep(0.8)
+      let openWidth = panel.width
+      /// The open panel grown to `width` (nil: given back), and to `partWay` 0.1 s later when given.
+      @MainActor func grow(_ name: String, to width: CGFloat?, partWay: CGFloat? = nil) async throws -> [PageRowSample] {
+        let samples = try await sampled(name) {
+          panel.setTemporaryWidth(width)
+          if let partWay {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { MainActor.assumeIsolated { panel.setTemporaryWidth(partWay) } }
+          }
+        }
+        await ctx.sleep(0.4)
+        settled(name)
+        let ends = partWay ?? width ?? openWidth
+        ctx.expect(abs(panel.width - ends) < 1, "\(name): the panel ends at the width it was given", "\(Int(panel.width)) pt, not \(Int(ends))")
+        return samples
+      }
+      @MainActor func rows(_ samples: [PageRowSample]) -> [(time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])] {
+        samples.map { (time: $0.time, places: $0.row) }
+      }
+      let (some, more) = (openWidth + 80, openWidth + 160)
+      try ctx.require(more <= panel.maxWidth, "room to grow the panel 160 pt", "\(Int(openWidth)) pt, at most \(Int(panel.maxWidth))")
+      let growSome = try await grow("long title, panel grown 80 pt", to: some)
+      let backSome = try await grow("long title, panel given back from 80 pt", to: nil)
+      let growMore = try await grow("long title, panel grown 160 pt", to: more)
+      let backMore = try await grow("long title, panel given back from 160 pt", to: nil)
+      let peaks = peakSpeeds(rows(growSome + backSome + growMore + backMore))
+      ctx.log("long title: the panel \(Int(openWidth)) pt; the title's end \(backMore.last?.row["title end"]?.maxX ?? -1), "
+              + "\(growSome.last?.row["title end"]?.maxX ?? -1) grown 80 pt, \(growMore.last?.row["title end"]?.maxX ?? -1) grown 160 pt")
+      for (name, first, then, toward) in [
+        ("long title, panel grown 80 pt, then 160 pt part way", some, more, growSome),
+        ("long title, panel grown 160 pt, then back to 80 pt part way", more, some, growMore),
+      ] {
+        let samples = try await grow(name, to: first, partWay: then)
+        checkMove(samples, name, holds: false)
+        let breaks = turnedBackBreaks(rows(samples), toward: toward.last?.row ?? [:], peaks: peaks)
+        ctx.expect(breaks.isEmpty, "\(name): the title's end and what stays after it never close under their gaps, nor jump",
+                   breaks.prefix(4).joined(separator: "; "))
+        _ = try await grow("\(name), given back", to: nil)
+      }
     }
   }
 
@@ -1939,6 +2009,13 @@ private func stepTime(_ dt: TimeInterval) -> TimeInterval { max(dt, 1.0 / 60) }
   return found
 }
 
+/// `layer`'s mask as the screen draws it: the presentation tree's, so a mask put on since the last commit (not drawn yet) is
+/// none, and one taken off is still there; the model's only for a layer not drawn yet.
+@MainActor private func shownMask(_ layer: CALayer) -> CALayer? {
+  guard let shown = layer.presentation() else { return layer.mask }
+  return shown.mask
+}
+
 /// The page row's fold spec's samples, as they're taken.
 private final class PageRowSamples {
   var list: [PageRowSample] = []
@@ -1949,6 +2026,8 @@ private struct PageRowSample {
   var time: TimeInterval
   var rowX: CGFloat
   var titleMaxX: CGFloat?
+  /// How wide the title shows, and how wide it's laid out (AppKit draws its words only inside that).
+  var titleLaid: (shown: CGFloat, laid: CGFloat)?
   var items: [String: PageRowItem] = [:]
   /// What's in the row as drawn, against its start (`togetherBreaks`).
   var row: [String: (minX: CGFloat, maxX: CGFloat)] = [:]

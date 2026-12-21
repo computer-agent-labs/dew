@@ -151,6 +151,23 @@ final class RowPush {
     }
   }
 
+  /// `mask`, on a layer at `frame` (pill points) whose leading edge runs `lead`, ending at `trail` (pill points) on each
+  /// sample, `margin` before the layer's start and above and below it: the edge a held title is cut by. It stays where
+  /// the way ends: its owner takes it off.
+  func edge(_ mask: CALayer, frame: CGRect, riding lead: [CGFloat], to trail: [CGFloat], margin: CGFloat) {
+    let widths = left.indices.map { k in max(0, trail[k] - (frame.minX + lead[k])) + margin }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    mask.anchorPoint = .zero
+    mask.position = CGPoint(x: -margin, y: -margin)
+    mask.bounds = CGRect(x: 0, y: 0, width: widths[widths.count - 1], height: frame.height + 2 * margin)
+    CATransaction.commit()
+    LayerMotion.stop(mask, "bounds.size")
+    add(keyframes("bounds.size", widths.map { CGPoint(x: $0, y: frame.height + 2 * margin) }, additive: false) {
+      NSValue(size: CGSize(width: $0.x, height: $0.y))
+    }, to: mask, "bounds.size")
+  }
+
   /// `done` once the move is over, on the layer's clock (a slowed clock slows it too).
   func after(on layer: CALayer, _ done: @escaping @MainActor () -> Void) {
     LayerMotion.after(motion, on: layer, done)

@@ -1709,6 +1709,57 @@ final class TitlePill: NSView {
   static var ellipsisWidth: CGFloat { ceil(("…" as NSString).size(withAttributes: [.font: DewType.font(13, weight: .medium)]).width) }
   /// Until when (system uptime) a narrowing title keeps its wider label (`layout`).
   private var titleHeldUntil: TimeInterval = 0
+  /// The title group's width held through a narrowing move, the width it's going to, and which hold it is (`layout`).
+  /// Its end is on the layer's clock, the move's own: developer mode's slow motion slows that clock, not the system's.
+  private var groupHeld: (width: CGFloat, to: CGFloat, serial: Int)?
+  private var groupHolds = 0
+  /// The mask on the title group while it's held wider than its place (`groupHeld`): its trailing edge is the title's end.
+  private let titleCut = CALayer()
+
+  /// Where the title group shows now: its layer as drawn, ending at the mask's edge while it's held (`groupHeld`). A cut
+  /// put on since the screen last drew (no presentation yet) isn't drawn yet: the group shows whole.
+  private var titleShown: CGRect {
+    var shown = titleGroup.layer?.presentation()?.frame ?? titleGroup.frame
+    if titleGroup.layer?.mask === titleCut, let cut = titleGroup.layer?.presentation()?.mask {
+      shown.size.width = min(shown.width, max(0, cut.frame.maxX))
+    }
+    return shown
+  }
+
+  /// The held title group's mask, ending `width` points from the group's start (it covers nothing before or above it).
+  private func titleCutFrame(width: CGFloat) -> CGRect {
+    CGRect(x: -40, y: -40, width: max(0, width) + 40, height: (titleGroup.layer?.bounds.height ?? 0) + 80)
+  }
+
+  /// The held title's cut stopped where it shows, for a motion on a curve that isn't sampled to start from: a sampled
+  /// edge's keyframes (`RowPush.edge`, not additive) still running would run on under the new additive motion, which
+  /// would then start off by the edge's end less the new one.
+  private func stopCutWhereShown() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let shown = titleGroup.layer?.presentation()?.mask { titleCut.bounds = shown.bounds }
+    CATransaction.commit()
+    LayerMotion.stop(titleCut, "bounds.size")
+  }
+
+  /// The held title group's mask on, its edge where the title shows its end now (`end`, pill points), or gone at once.
+  private func cutTitle(from end: CGFloat?) {
+    guard let layer = titleGroup.layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let end {
+      if layer.mask !== titleCut {
+        titleCut.backgroundColor = NSColor.black.cgColor  // color: a mask's coverage
+        titleCut.anchorPoint = .zero
+        titleCut.frame = titleCutFrame(width: end - (layer.presentation()?.frame ?? layer.frame).minX)
+        layer.mask = titleCut
+      }
+    } else if layer.mask === titleCut {
+      titleCut.removeAllAnimations()
+      layer.mask = nil
+    }
+    CATransaction.commit()
+  }
 
   /// Moved without a new size, its glyphs and favicon snap to the pixels again (`PixelSnap`).
   override func setFrameOrigin(_ newOrigin: NSPoint) {
@@ -2501,18 +2552,67 @@ final class TitlePill: NSView {
     let x = min(maxX, s.showsURL ? left : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
+    // Narrower on the bar's move: the title group keeps the width it had until the move is over, so its words stay drawn
+    // (AppKit draws a view only inside its superview's frame: at the narrow frame they were cut at their end place on the
+    // move's first frame, and the buttons slid across the gap), and a mask's edge closes in on its end's way, the edge the
+    // buttons after it are cut by (design rule M14's cut). Once the move is over the group takes its place, and the
+    // words their shortened text, in one layout. Wider, or turned back, it takes its width at once and its own end moves
+    // away. Not with Reduce Motion or animations off (`FoldMotion.slides`): at once.
+    let now = ProcessInfo.processInfo.systemUptime
+    // A layout off the move that changes where it's going: there at once, as any.
+    if let held = groupHeld, hideAddress || groupWidth <= 0 || (layoutMotion == nil && abs(held.to - snappedGroup.width) > 0.5) {
+      groupHeld = nil
+    }
+    let shown = titleShown
+    let layerDrawn = titleGroup.layer?.presentation()?.frame ?? titleGroup.frame
+    let heldBefore = groupHeld
+    if let motion = layoutMotion {
+      let holds = FoldMotion.slides(motion) != nil && !titleGroup.isHidden && !titleGroup.frame.isEmpty && !s.titleInThreadHeader
+        && (titleGroup.layer?.mask == nil || titleGroup.layer?.mask === titleCut)
+      let width = groupHeld?.width ?? titleGroup.frame.width
+      if holds, let held = groupHeld, abs(held.to - snappedGroup.width) <= 0.5 {
+        // Laid out again on the same move, going to the same width: held as it is, to the same end.
+      } else if holds, snappedGroup.width < width - 0.5 {
+        groupHolds &+= 1
+        let serial = groupHolds
+        groupHeld = (width, snappedGroup.width, serial)
+        if let layer = titleGroup.layer {
+          LayerMotion.after(motion, on: layer) { [weak self] in
+            guard let self, self.groupHeld?.serial == serial else { return }
+            self.groupHeld = nil
+            self.needsLayout = true
+          }
+        }
+      } else {
+        groupHeld = nil
+      }
+    }
+    var groupFrame = snappedGroup
+    if let held = groupHeld { groupFrame.size.width = max(snappedGroup.width, held.width) }
+    // Laid out again on the same move with its place and its cut unchanged: its way goes on as it is. Held, the same
+    // only while it's going to the same end: held at the same width toward a new end (another narrowing before the move
+    // is over), it goes on from where it shows its end, its edge toward the new one.
+    let sameEnd = groupHeld.map { held in heldBefore.map { abs($0.to - held.to) <= 0.5 } ?? false } ?? true
+    let laidAgain = titleGroup.frame == groupFrame && (groupHeld == nil) == (titleGroup.layer?.mask !== titleCut) && sameEnd
     // The title's end where it shows now, a gap after it: the edge that cuts what stands after it on the move.
-    let titleDrawn = titleGroup.isHidden || titleGroup.frame.isEmpty || titleGroup.frame == snappedGroup ? nil
-      : titleGroup.layer?.presentation()?.frame ?? titleGroup.frame
-    let titleEndShown = titleGroup.isHidden || titleGroup.frame.isEmpty ? nil
-      : (titleGroup.layer?.presentation()?.frame ?? titleGroup.frame).maxX + Self.titleCutGap
-    put(titleGroup, snappedGroup)
+    let titleDrawn = titleGroup.isHidden || titleGroup.frame.isEmpty || laidAgain ? nil : shown
+    let titleEndShown = titleGroup.isHidden || titleGroup.frame.isEmpty ? nil : shown.maxX + Self.titleCutGap
+    put(titleGroup, groupFrame)
     // Moving together, the title is pushed by the last button that stays, as they are by each other.
     if let push, let drawn = titleDrawn, !titleGroup.isHidden, let layer = titleGroup.layer {
       let trailDistance = drawn.maxX - snappedGroup.maxX, leadDistance = drawn.minX - snappedGroup.minX
       let trail = pusher.map { push.pushed(trailDistance, by: $0.way, over: $0.distance) } ?? push.own(trailDistance)
       let way = RowPush.Way(lead: push.pushed(leadDistance, by: trail, over: trailDistance), trail: trail)
-      push.move(layer, from: drawn, to: snappedGroup, way)
+      if groupHeld != nil {
+        // Held: its start on the title's way, its width kept (the mask's edge rides its end, below).
+        let resize = layerDrawn.width - groupFrame.width
+        push.move(layer, from: layerDrawn, to: groupFrame,
+                  RowPush.Way(lead: way.lead, trail: push.left.indices.map { way.lead[$0] + resize * push.left[$0] }))
+      } else {
+        // From where it shows its end (a held one's mask edge, turned back): its own end takes over from the mask.
+        push.move(layer, from: drawn, to: snappedGroup, way)
+        cutTitle(from: nil)
+      }
       push.record(titleGroup, way)
     }
     // Moving together, what stays before the title (the Not secure, profile and Incognito tags, the summary button) is
@@ -2565,6 +2665,29 @@ final class TitlePill: NSView {
       return push.left.indices.map { k in snappedGroup.maxX + trail[k] - (gapEnd + (gapNow - gapEnd) * push.left[k]) }
     }()
     titleEndWay = titleEndPath
+    // The held title's cut: its edge on the title end's way (the buttons after it cut by the same edge), else on the
+    // move's curve; gone once the move is over, or at once when the group is no longer held.
+    if groupHeld != nil, titleDrawn != nil, !titleGroup.isHidden, let motion = FoldMotion.slides(layoutMotion) {
+      cutTitle(from: shown.maxX)
+      if let push, let path = titleEndPath, let lead = push.way(of: titleGroup)?.lead {
+        push.edge(titleCut, frame: groupFrame, riding: lead, to: path, margin: 40)
+      } else {
+        stopCutWhereShown()
+        LayerMotion.set(titleCut, frame: titleCutFrame(width: snappedGroup.width), animation: motion)
+      }
+    } else if groupHeld == nil, titleGroup.layer?.mask === titleCut {
+      if push == nil, let motion = FoldMotion.slides(layoutMotion), !titleGroup.isHidden {
+        // Turned back on a curve that isn't sampled: the edge runs out to the group's end on it.
+        stopCutWhereShown()
+        LayerMotion.set(titleCut, frame: titleCutFrame(width: groupFrame.width), animation: motion)
+        LayerMotion.after(motion, on: titleCut) { [weak self] in
+          guard let self, self.groupHeld == nil else { return }
+          self.cutTitle(from: nil)
+        }
+      } else {
+        cutTitle(from: nil)
+      }
+    }
     if let push {
       /// An edge that isn't pushed on this layout (laid out again with its place unchanged): from where it shows now to
       /// where it goes, on the move's curve.
@@ -2682,7 +2805,6 @@ final class TitlePill: NSView {
     // Narrower on the shell's curve (a right sidebar hidden, its buttons coming onto this band): the words keep the width
     // they had until the move is over, cut by the group's edge as it closes in, then truncate to the new one. Truncated
     // at once, the title went to its favicon on the move's first frame.
-    let now = ProcessInfo.processInfo.systemUptime
     if let motion = layoutMotion, title.frame.width > label.width {
       titleHeldUntil = now + motion.duration
       let token = titleHeldUntil
@@ -2693,11 +2815,13 @@ final class TitlePill: NSView {
     } else if layoutMotion != nil {
       titleHeldUntil = 0
     }
-    if now < titleHeldUntil { label.size.width = max(label.width, title.frame.width) }
+    // Held while its group is held too (`groupHeld`): the words shorten in the layout that narrows the group.
+    let wordsHeld = now < titleHeldUntil || groupHeld != nil
+    if wordsHeld { label.size.width = max(label.width, title.frame.width) }
     put(title, label)
     // No room for even an ellipsis: no words, the title hidden (the label drew a sliver of its truncation, a stroke
     // after the favicon).
-    let squeezedOut = now >= titleHeldUntil && wordsRoom < Self.ellipsisWidth
+    let squeezedOut = !wordsHeld && wordsRoom < Self.ellipsisWidth
     if title.isHidden != (s.titleInThreadHeader || squeezedOut) { title.isHidden = s.titleInThreadHeader || squeezedOut }
     if UIAnchors.underE2E {
       let words = CGRect(x: shownCrumb + Self.wordsStart, y: label.minY, width: min(textWidth, wordsRoom), height: label.height)
