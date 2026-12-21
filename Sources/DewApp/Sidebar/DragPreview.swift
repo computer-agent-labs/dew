@@ -103,7 +103,11 @@ final class TabDragPreview: NSView {
   private let stackRow = StillLayer()
   /// The row's count badge, in the row's group, so it's masked and faded with the card.
   private let rowBadge = DragCountBadge()
-  private let mini = NSView()
+  /// The mock's window: flipped like the panel, so its lights sit at its top left, where a window's are.
+  private let mini = RowGroup()
+  /// The mock's page area: the favicon and the title, as wide as the plain mock and held to its right edge, so a sidebar
+  /// growing out of the left (⌥) moves none of it.
+  private let miniContent = RowGroup()
   private let stackMini = StillLayer()
   /// The mini-window's count badge, in the mini-window's group, so it's scaled and faded with the mock.
   private let miniBadge = DragCountBadge()
@@ -114,12 +118,45 @@ final class TabDragPreview: NSView {
   private let miniFavicon: Favicon
   private let title = Label(labelWithString: "")
   private let miniTitle = WrapLabel(wrappingLabelWithString: "")
+  /// The mock as a whole window (`Shown.newWindow`): its sidebar, with a few page rows drawn as shapes, the second one
+  /// selected. Clipped to the sidebar, so they come and go with it as it grows.
+  private let miniSidebar = StillLayer()
+  private let miniSidebarRows: [StillLayer] = (0..<5).map { _ in StillLayer() }
   private var observation: StateObservation?
   private var outside: Bool?
   /// The card has been given its carried size (its shrink starts at the first layout).
   private var shrunk = false
   /// `Shown.holding` at the last layout (nil before the first).
   private var holding: Bool?
+  /// The bars' lengths in the mock sidebar's rows: a picture of page rows, never the person's pages.
+  private static let sidebarRowBars: [CGFloat] = [16, 20, 12, 18, 14]
+
+  /// The mock sidebar's rows, under the lights, at the sidebar's full width (it clips them while it grows): each a
+  /// favicon's squircle and a title's bar in the quiet text levels, the second one on the selected page row's fill.
+  /// Flat: at 11 pt they're a picture of rows, too small for the raised key (design rule G6).
+  private func layoutSidebarRows(appearance: NSAppearance) {
+    let selection = app.palette.neutralSelection?.page ?? app.palette.accent.tint(.medium)
+    for (index, row) in miniSidebarRows.enumerated() {
+      let selected = index == 1
+      row.frame = CGRect(x: 4, y: 24 + CGFloat(index) * 13, width: TabDragPreviewLayout.newWindowSidebarWidth - 8, height: 11)
+      row.cornerRadius = 3
+      row.cornerCurve = .continuous
+      row.backgroundColor = selected ? selection.cgColor(in: appearance) : nil
+      guard let parts = row.sublayers, parts.count == 2 else { continue }
+      let (icon, bar) = (parts[0], parts[1])
+      icon.frame = CGRect(x: 4, y: 3, width: 5, height: 5)
+      icon.cornerRadius = 1.5
+      icon.cornerCurve = .continuous
+      icon.backgroundColor = (selected ? NSColor.textSecondary : .textTertiary).cgColor(in: appearance)
+      bar.frame = CGRect(x: 12, y: 4, width: Self.sidebarRowBars[index], height: 3)
+      bar.cornerRadius = 1.5
+      bar.cornerCurve = .continuous
+      bar.backgroundColor = (selected ? NSColor.textSecondary : .textDisabled).cgColor(in: appearance)
+    }
+  }
+
+  /// `Shown.newWindow` at the last layout (nil before the first).
+  private var lookedLikeWindow: Bool?
   /// The shrink's spring and the step aside's (no bounce: a quick settle).
   private static let shrink = Animation.spring(response: 0.3, dampingFraction: 0.9)
   /// Where the card steps to while it's held on a page's row.
@@ -128,6 +165,8 @@ final class TabDragPreview: NSView {
   /// What it shows of the drag and the palette: its observation stores it, `layout()` reads only this.
   private struct Shown: Equatable {
     var isOutside: Bool
+    /// Outside with ⌥ held: the mock is a whole window (with its sidebar), the window a release opens.
+    var newWindow: Bool
     /// Held on a page's or a folder's row (`TabDragSession.holdsRow`): the card steps aside.
     var holding: Bool
     var count: Int
@@ -138,11 +177,13 @@ final class TabDragPreview: NSView {
   private var shown: Shown
 
   private static func read(app: AppState, session: TabDragSession) -> Shown {
-    // Out of the window it shows as the mini-windows it becomes. An agent thread's chat stays in the hub
-    // (`TabDropResolver.dropOutsideWindow`): it isn't counted there, and chats alone stay a row.
-    let outside = session.isOutsideWindow && session.roots.contains { DewPage.canPopOut($0.url) }
+    // Out of the window it shows as the mini-windows it becomes, or with ⌥ the window. An agent thread's chat stays in the
+    // hub (`TabDropResolver.dropOutsideWindow`): it isn't counted there, and chats alone stay a row. Over another browser
+    // window it stays a row: it goes into that window's list.
+    let outside = session.isOutsideWindow && !session.isOverOtherWindow && session.roots.contains { DewPage.canPopOut($0.url) }
     let count = outside ? session.selectedTabs.filter { DewPage.canPopOut($0.url) }.count : session.selectedTabs.count
-    return Shown(isOutside: outside, holding: session.holdsRow, count: count, background: app.palette.background,
+    return Shown(isOutside: outside, newWindow: outside && session.opensNewWindow, holding: session.holdsRow, count: count,
+                 background: app.palette.background,
                  accent: app.palette.accent, accentIcon: app.palette.accentIcon)
   }
 
@@ -179,16 +220,26 @@ final class TabDragPreview: NSView {
     rowMask.backgroundColor = NSColor.black.cgColor
     row.wantsLayer = true
     mini.wantsLayer = true
+    mini.layer?.insertSublayer(miniSidebar, at: 0)
+    miniSidebar.masksToBounds = true
+    for row in miniSidebarRows {
+      row.addSublayer(StillLayer())
+      row.addSublayer(StillLayer())
+      miniSidebar.addSublayer(row)
+    }
+    miniContent.wantsLayer = true
+    miniContent.autoresizingMask = [.minXMargin]
+    mini.addSubview(miniContent)
     row.addSubview(favicon)
     if folderIcon != nil {
       favicon.isHidden = true
       miniFavicon.isHidden = true
       row.addSubview(rowFolderIcon)
-      mini.addSubview(miniFolderIcon)
+      miniContent.addSubview(miniFolderIcon)
     }
     row.addSubview(self.title)
-    mini.addSubview(miniFavicon)
-    mini.addSubview(miniTitle)
+    miniContent.addSubview(miniFavicon)
+    miniContent.addSubview(miniTitle)
     rowGroup.addSubview(row)
     rowGroup.addSubview(rowBadge)
     addSubview(rowGroup)
@@ -265,9 +316,23 @@ final class TabDragPreview: NSView {
     stackRow.cornerRadius = TabDragPreviewLayout.rowCornerRadius
     stackRow.cornerCurve = .continuous
     shadow(stackRow, appearance: appearance, opacity: 0.2)
-    // The mini-window mock.
-    let miniFrame = TabDragPreviewLayout.miniWindowFrame(rowWidth: rowWidth)
-    mini.frame = miniFrame
+    // The mini-window mock. As a whole window (⌥) it grows a sidebar out of its left edge, the lights riding that edge
+    // as a window's sit over its sidebar, while the page area (the plain mock: the favicon and title centered in it, the
+    // count at its top right) stays where it is. The sidebar comes and goes on the layout spring while the mock is
+    // already out; going out with ⌥ held, it's there at once (design rule S4: nothing moves aside).
+    let windowLook = shown.newWindow
+    let page = TabDragPreviewLayout.miniWindowFrame(rowWidth: rowWidth)
+    let sidebarWidth = windowLook ? TabDragPreviewLayout.newWindowSidebarWidth : 0
+    let miniFrame = CGRect(x: page.minX - sidebarWidth, y: page.minY, width: page.width + sidebarWidth, height: page.height)
+    let grows = windowLook != (lookedLikeWindow ?? windowLook) && outside == isOutside && !Motion.reduceMotion
+    lookedLikeWindow = windowLook
+    let growth = grows ? AnimationPolicy.app(.fastSnap) : nil
+    if miniContent.frame.size != page.size {
+      mini.frame = miniFrame
+      miniContent.frame = CGRect(x: sidebarWidth, y: 0, width: page.width, height: page.height)
+    } else {
+      LayerMotion.set(mini, frame: miniFrame, animation: growth)
+    }
     mini.layer?.backgroundColor = app.palette.levels.background1.cgColor(in: appearance)
     mini.layer?.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(mini.layer!, appearance: appearance, opacity: 0.2)
@@ -281,17 +346,23 @@ final class TabDragPreview: NSView {
         mini.layer?.addSublayer(light)
       }
     }
-    miniTitle.preferredMaxLayoutWidth = miniFrame.width - 20
+    miniSidebar.backgroundColor = app.palette.levels.background2.cgColor(in: appearance)
+    miniSidebar.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
+    miniSidebar.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+    LayerMotion.set(miniSidebar, frame: CGRect(x: 0, y: 0, width: sidebarWidth, height: page.height), animation: growth)
+    layoutSidebarRows(appearance: appearance)
+    miniTitle.preferredMaxLayoutWidth = page.width - 20
     let ms = miniTitle.intrinsicContentSize
     let block = 30 + 10 + ms.height
-    let top = 7 + 16 + (miniFrame.height - 23 - block) / 2
-    miniFavicon.frame = CGRect(x: (miniFrame.width - 30) / 2, y: top, width: 30, height: 30)
+    let top = 7 + 16 + (page.height - 23 - block) / 2
+    miniFavicon.frame = CGRect(x: (page.width - 30) / 2, y: top, width: 30, height: 30)
     if let folderIcon {
       miniFolderIcon.frame = miniFavicon.frame
       miniFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)
     }
-    miniTitle.frame = CGRect(x: 10 - 2, y: top + 40, width: miniFrame.width - 16, height: ms.height)
-    stackMini.frame = miniFrame
+    miniTitle.frame = CGRect(x: 10 - 2, y: top + 40, width: page.width - 16, height: ms.height)
+    // (A stack that's out follows the window's growth below, on its spring.)
+    if !multi || outside == nil { stackMini.frame = miniFrame }
     stackMini.backgroundColor = background.cgColor(in: appearance)
     stackMini.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(stackMini, appearance: appearance, opacity: 0.3)
@@ -378,7 +449,8 @@ final class TabDragPreview: NSView {
       miniBadge.layer?.opacity = 0
     } else if multi {
       stackRow.frame = card.offsetBy(dx: TabDragPreviewLayout.rowStackOffset, dy: TabDragPreviewLayout.rowStackOffset)
-      stackMini.frame = miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset, dy: TabDragPreviewLayout.miniWindowStackOffset)
+      LayerMotion.set(stackMini, frame: miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset,
+                                                           dy: TabDragPreviewLayout.miniWindowStackOffset), animation: growth)
     }
   }
 }

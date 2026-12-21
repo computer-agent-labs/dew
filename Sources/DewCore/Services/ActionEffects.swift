@@ -177,6 +177,12 @@ public protocol ActionEffects: AnyObject {
   func openMiniWindows(for tabs: [BrowserTab])
   /// A browser window on `workspace`: the one showing it brought forward, else a new one at `frame` (Undo of ⌘W's close).
   func showWindow(on workspace: Workspace, frame: CGRect?)
+  /// A new browser window on `workspace`, made for pages torn off into it (`BrowserActions.openInNewWindow`): at `frame`
+  /// (screen coordinates), else cascaded from the active window. Its pages in a mini-window come into it.
+  func openNewWindow(on workspace: Workspace, frame: CGRect?)
+  /// Undo of `openNewWindow(on:frame:)`: closes the window it opened for `workspace`, whatever that window shows by now
+  /// (the Undo's pages going back can switch it to their workspace), unless it's the last one.
+  func closeNewWindow(openedFor workspace: Workspace)
   /// Open the command bar ("Lazy Search") for a fresh New Page (main or side).
   func openCommandBarForNewPage(inSide: Bool)
   /// Pages just moved to another workspace, or back by an Undo (`BrowserActions.moveTab`): the ones whose browser is in
@@ -229,6 +235,8 @@ public extension ActionEffects {
   func hubEnteredAfterAway(_ hub: Workspace) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
   func showWindow(on workspace: Workspace, frame: CGRect?) {}
+  func openNewWindow(on workspace: Workspace, frame: CGRect?) {}
+  func closeNewWindow(openedFor workspace: Workspace) {}
   func openCommandBarForNewPage(inSide: Bool) {}
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
   var undoChangeCount: Int? { nil }
@@ -271,6 +279,8 @@ final class UndoMutedEffects: ActionEffects {
   func hubEnteredAfterAway(_ hub: Workspace) { base.hubEnteredAfterAway(hub) }
   func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
   func showWindow(on workspace: Workspace, frame: CGRect?) { base.showWindow(on: workspace, frame: frame) }
+  func openNewWindow(on workspace: Workspace, frame: CGRect?) { base.openNewWindow(on: workspace, frame: frame) }
+  func closeNewWindow(openedFor workspace: Workspace) { base.closeNewWindow(openedFor: workspace) }
   func openCommandBarForNewPage(inSide: Bool) { base.openCommandBarForNewPage(inSide: inSide) }
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { base.reopenInWorkspaceProfile(tabs) }
   func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
@@ -310,6 +320,11 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var splitScreenOpen: Bool?
   public private(set) var activated: [BrowserTab] = []
   public private(set) var miniWindowRequests: [[BrowserTab]] = []
+  /// Each `openNewWindow(on:frame:)`, and each `closeNewWindow(openedFor:)`.
+  public private(set) var newWindowRequests: [(workspace: Workspace, frame: CGRect?)] = []
+  public private(set) var closedWindows: [Workspace] = []
+  public func openNewWindow(on workspace: Workspace, frame: CGRect?) { newWindowRequests.append((workspace, frame)) }
+  public func closeNewWindow(openedFor workspace: Workspace) { closedWindows.append(workspace) }
   public private(set) var newPageCommandBarRequests: [Bool] = []
   public private(set) var linkRuleMoveOffers: [Workspace] = []
   public private(set) var reopenRequests: [[BrowserTab]] = []

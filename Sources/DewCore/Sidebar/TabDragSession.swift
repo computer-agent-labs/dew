@@ -81,6 +81,16 @@ public final class TabDragSession {
   /// The folder it came out of (`keepsOutside`).
   @ObservationIgnored private var folderLeft: PageFolder?
   public var isOutsideWindow = false
+  /// Outside its window, over another browser window: the workspace that window shows, which a release moves the pages
+  /// into (`TabDropResolver.dropOutsideWindow`). `isOverOtherWindow` is what the drag's card follows.
+  @ObservationIgnored public weak var otherWindowWorkspace: Workspace? {
+    didSet { if isOverOtherWindow != (otherWindowWorkspace != nil) { isOverOtherWindow = otherWindowWorkspace != nil } }
+  }
+  public private(set) var isOverOtherWindow = false
+  /// ⌥ held: a release outside the window opens the pages in a new window instead of mini-windows.
+  public var opensNewWindow = false
+  /// Where that new window goes (screen coordinates), set at the release; nil: cascaded from the active window.
+  @ObservationIgnored public var newWindowFrame: CGRect?
   public var hoveredTarget: SidebarDropTarget?
   /// A section the page stays out of while it looks empty: the pointer is on the empty Side section's label, which
   /// stands for Main's end (`DragController`), and the page back in its place there would move the label from under the

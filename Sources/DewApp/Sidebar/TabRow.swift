@@ -3312,7 +3312,7 @@ final class TabRow: NSView {
 
   // MARK: Click
 
-  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out, page-drag-out-new-window, page-drag-other-window
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
     guard let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
@@ -3329,7 +3329,7 @@ final class TabRow: NSView {
   /// (`allowsWindowActivationEvents`). That press drags too: the page row drags from it with another of Dew's windows
   /// key and with Dew behind another app (`ui-sidebar-activation`), as its folder row does (`FolderRows`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out
+  // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-pin, page-drag-split, page-drag-favorites, page-drag-new-workspace, page-drag-out, page-drag-out-new-window, page-drag-other-window
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     if mainHovered, !hoverSettled, !shown.renaming, !shown.dragged, !shown.selectMode, !shown.attachTarget {

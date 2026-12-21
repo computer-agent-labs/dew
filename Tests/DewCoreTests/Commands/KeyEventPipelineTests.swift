@@ -587,6 +587,24 @@ final class KeyEventPipelineTests: XCTestCase {
                    ["setPoppedOut(\(side),true)", "setPoppedOut(\(side),false)", "setPoppedOut(\(main),false)"])
   }
 
+  /// "Open page in new window" is on only for a workspace's page: off for a favorite (in no workspace), an agent thread's
+  /// chat and a tour's practice page, where it would do nothing.
+  func testOpenPageInNewWindowRowIsOffWhereItDoesNothing() {
+    let main = context.tabs[0].id
+    context.primaryTabID = main
+    let cases: [(String, UUID?, URL?, Bool)] = [
+      ("a workspace's page", UUID(), URL(string: "https://example.com"), false),
+      ("a favorite", nil, URL(string: "https://example.com"), true),
+      ("an agent thread", UUID(), DewPage.agentThreadURL(UUID()), true),
+      ("a practice page", UUID(), PlaygroundPages.url(for: PlaygroundPages.pageOne), true)
+    ]
+    for (name, workspace, url, off) in cases {
+      context.tabs[0].workspaceID = workspace
+      context.tabs[0].url = url
+      XCTAssertEqual(env.row(.openMainPageInNewWindow)?.disabled, off, name)
+    }
+  }
+
   /// An agent thread's chat stays in the hub: ⌥O and ⇧⌥O on it do nothing, their rows are off; a page beside it still
   /// pops out, and one in a mini-window anyway still comes back.
   func testPopOutKeysLeaveAnAgentThreadInTheHub() {

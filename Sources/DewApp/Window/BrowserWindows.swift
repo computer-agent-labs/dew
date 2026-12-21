@@ -23,6 +23,9 @@ final class BrowserWindows {
   private struct Entry {
     let app: AppState
     var controller: MainWindowController?
+    /// The workspace `openNewWindow(on:frame:)` opened this window for, for its Undo (`closeNewWindow(openedFor:)`): it
+    /// goes with the window.
+    var tornOffFor: UUID?
   }
 
   /// In opening order.
@@ -798,6 +801,53 @@ extension BrowserWindows: ActionEffects {
   /// Undo of a browser window's close (`BrowserActions.registerWindowClosed`).
   func showWindow(on workspace: Workspace, frame: CGRect?) {
     if let shown = window(showing: workspace) { bringForward(shown) } else { openWindow(showing: workspace, frame: frame) }
+  }
+
+  /// Pages torn off into a window of their own (`BrowserActions.openInNewWindow`): a new window on their new workspace,
+  /// at `frame` or cascaded. A page of theirs in a mini-window comes back into it, live.
+  func openNewWindow(on workspace: Workspace, frame: CGRect?) {
+    let app = openWindow(showing: workspace, frame: frame ?? cascadedFrame())
+    if let index = entries.firstIndex(where: { $0.app === app }) { entries[index].tornOffFor = workspace.id }
+    for tab in workspace.tabs where services.miniWindows.isOpen(tab) { app.effects.returnFromMiniWindow(tab) }
+  }
+
+  /// Undo of `openNewWindow(on:frame:)`: the window it opened for `workspace`, found by itself rather than by what it
+  /// shows (the Undo's pages going back to a workspace no window showed switch it there), goes as Dew's own close does
+  /// (no question, no Undo step), unless it's the last one. That window closed since (by hand, its own Undo bringing the
+  /// workspace back in another): the one showing the workspace.
+  func closeNewWindow(openedFor workspace: Workspace) {
+    let opened = entries.first { $0.tornOffFor == workspace.id && !$0.app.isClosed }?.app
+    guard let app = opened ?? window(showing: workspace), !app.isClosed,
+          entries.filter({ !$0.app.isClosed }).count > 1 else { return }
+    controller(of: app)?.window?.close()
+  }
+
+  /// Where a window torn off at `point` (screen) goes: the size of the window the page came from, its title bar under the
+  /// pointer, kept on the pointer's screen.
+  func tearOffFrame(at point: CGPoint, from source: AppState) -> NSRect? {
+    guard let size = controller(of: source).map(\.windowedFrame.size), size.width > 0,
+          let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) ?? NSScreen.main else { return nil }
+    let visible = screen.visibleFrame
+    let width = min(size.width, visible.width), height = min(size.height, visible.height)
+    // The pointer 120 pt in from the window's left and 14 pt down from its top: on its title bar, clear of the lights.
+    let x = min(max(point.x - 120, visible.minX), visible.maxX - width)
+    let y = min(max(point.y + 14 - height, visible.minY), visible.maxY - height)
+    return NSRect(x: x, y: y, width: width, height: height)
+  }
+
+  /// The browser window other than `source` that's in front at `point` (screen), passing over the drag's own `panel`.
+  /// Nil over `source`, another app's window, a mini-window, or the desktop.
+  func otherBrowserWindow(at point: CGPoint, from source: AppState, passing panel: NSWindow?) -> AppState? {
+    guard entries.contains(where: { $0.app !== source && !$0.app.isClosed }) else { return nil }
+    var below = 0
+    for _ in 0..<3 {
+      let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: below)
+      guard number > 0 else { return nil }
+      if let panel, number == panel.windowNumber { below = number; continue }
+      guard let app = entries.first(where: { $0.controller?.window?.windowNumber == number })?.app else { return nil }
+      return app === source || app.isClosed ? nil : app
+    }
+    return nil
   }
 }
 

@@ -27,6 +27,9 @@ public enum TabDragPreviewLayout {
   public static let miniWindowBadgeInset: CGFloat = 2
   /// The mini window sits 10 pt below the row's top.
   public static let miniWindowTop: CGFloat = rowTopInset + 10
+  /// The mock as the window a release with ⌥ opens: it grows a sidebar this wide out of its left edge, the page area
+  /// staying where it is.
+  public static let newWindowSidebarWidth: CGFloat = 44
   /// Room past the cards for their `radius: 3` shadows (they fade out within ~5.5 pt).
   public static let shadowMargin: CGFloat = 8
 
@@ -46,7 +49,8 @@ public enum TabDragPreviewLayout {
 
   /// Panel size for a row card `rowWidth` wide (the mini window and its stacked copy fit as well).
   public static func panelSize(rowWidth: CGFloat) -> CGSize {
-    let miniWidth = miniWindowSize.width + 2 * (miniWindowStackOffset + shadowMargin)
+    // Centered, with room on its left for the ⌥ sidebar and on its right for the stacked mock, each with its shadow.
+    let miniWidth = miniWindowSize.width + 2 * (max(miniWindowStackOffset, newWindowSidebarWidth) + shadowMargin)
     return CGSize(width: max(rowWidth + 2 * rowSideInset, miniWidth),
                   height: miniWindowTop + miniWindowSize.height + miniWindowStackOffset + shadowMargin)
   }

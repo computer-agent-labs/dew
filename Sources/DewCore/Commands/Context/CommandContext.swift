@@ -233,6 +233,9 @@ public protocol CommandContext: AnyObject {
   var isPrivateWindowOnItsWorkspace: Bool { get }
   /// Pop a tab out into / back from a mini-window.
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool)
+  /// "Open page in new window": the page (its subpages with it) in a new workspace a new window shows
+  /// (`BrowserActions.openInNewWindow`).
+  func openInNewWindow(_ tabID: UUID)
   /// A mini-window closes as its close light closes it: the page stays where it is, unseen, and the keyboard goes where
   /// that light sends it (the app a link came from, else the Dew window behind).
   func closeMiniWindow(_ tabID: UUID)

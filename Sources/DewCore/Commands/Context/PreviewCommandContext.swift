@@ -447,6 +447,7 @@ public final class PreviewCommandContext: CommandContext {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = poppedOut }
     record("setPoppedOut(\(tabID),\(poppedOut))")
   }
+  public func openInNewWindow(_ tabID: UUID) { record("openInNewWindow(\(tabID))") }
   public func closeMiniWindow(_ tabID: UUID) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].isPoppedOut = false }
     record("closeMiniWindow(\(tabID))")

@@ -1581,7 +1581,7 @@ extension UISuites {
     // All Pages native URL reception.
     // In front: the main window's title takes no first click, so in a window that isn't key a press on it only makes the
     // window key and carries nothing (as the page address specs, which drag the title too).
-    s.test("sidebar at the top: Round 2 handoff — Side split retention, mouse-up transfers, second-window cancel, frozen session/age, and drawer/All Pages margins",
+    s.test("sidebar at the top: Round 2 handoff — Side split retention, mouse-up transfers, second-window drop and cancel, frozen session/age, and drawer/All Pages margins",
            timeout: 180, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let t = try await self.topStrip(ctx, tree: [("a", []), ("b", []), ("c", []), ("d", []), ("e", []), ("f", [])], folder: ["f"])
       let (app, w, ws, folder) = (t.app, t.w, t.workspace, t.folder)
@@ -1948,8 +1948,9 @@ extension UISuites {
       ws.liveState.selection = []
       try await setRowMode(true)
 
-      // 7. M1 + T13: releasing a handed-off strip drag in a second Dew window cancels cleanly with NO mini-window,
-      // and app deactivation mid-handoff cleans up both controllers.
+      // 7. M1 + T13: releasing a handed-off strip drag in a second browser window moves the page into the workspace it
+      // shows, as from the sidebar, with no mini-window; in another Dew window that isn't one (a mini-window), it cancels
+      // cleanly. App deactivation mid-handoff cleans up both controllers.
       let second = app.services.windows.openWindow(showing: otherWS,
                                                    frame: NSRect(x: w.frame.maxX + 40, y: w.frame.minY, width: 600, height: 500),
                                                    makeKey: false)
@@ -1966,16 +1967,39 @@ extension UISuites {
       try await ctx.waitUntil("M1: d handed off to shared controller", timeout: 3) {
         stripDrag.handedOff && app.sidebar.isDragging
       }
-      // Release inside the second Dew window (outside w's frame): must cancel, NOT tear out.
+      // Release inside the second Dew window (outside w's frame): into the workspace it shows, not a tear-out.
       post(.leftMouseUp, at: NSPoint(x: 120, y: 120), in: w2)
-      try await ctx.waitUntil("M1: second-window release cancels drag cleanly", timeout: 3) {
-        !app.sidebar.isDragging && !stripDrag.showsDropAreas
+      try await ctx.waitUntil("M1: second-window release moves d into the workspace it shows", timeout: 3) {
+        !app.sidebar.isDragging && !stripDrag.showsDropAreas && d.workspace === otherWS
       }
       try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(d.liveState.miniWindowID == nil, "M1: releasing in another Dew window opens no mini-window")
+      app.actions.moveTab(d, to: ws, canUndo: false)
       w2.close()
       secondWindowApp = nil
       try await ctx.waitUntil("M1: second window closed", timeout: 3) { !w2.isVisible }
+      w.makeKeyAndOrderFront(nil)
+
+      // Released in a Dew mini-window (not a browser window), without ⌥: cancels cleanly, nothing moves.
+      let (drv, _) = try await ctx.shell()
+      app.effects.openMiniWindows(for: [c])
+      try await ctx.waitUntil("M1: c in a mini-window", timeout: 4) { drv.e2eMiniWindow(tabID: c.id.uuidString) != nil }
+      let miniC = try ctx.unwrap(drv.e2eMiniWindow(tabID: c.id.uuidString), "c's mini-window")
+      ctx.env.registerOwnWindow(miniC)
+      w.makeKeyAndOrderFront(nil)
+      let dPillMini = try await ctx.waitUntilSteady("d pill for the mini-window release", timeout: 3) { pill(d.id) }
+      let dMiniStart = NSPoint(x: dPillMini.midX, y: dPillMini.midY)
+      post(.leftMouseDown, at: dMiniStart)
+      await ctx.sleep(0.12)
+      post(.leftMouseDragged, at: NSPoint(x: dMiniStart.x, y: sTop.minY - 120))
+      try await ctx.waitUntil("M1: d handed off again", timeout: 3) { stripDrag.handedOff && app.sidebar.isDragging }
+      post(.leftMouseUp, at: NSPoint(x: 40, y: 40), in: miniC)
+      try await ctx.waitUntil("M1: a mini-window release cancels the drag cleanly", timeout: 3) {
+        !app.sidebar.isDragging && !stripDrag.showsDropAreas
+      }
+      ctx.expect(d.workspace === ws && d.liveState.miniWindowID == nil, "M1: d stays, no mini-window")
+      app.effects.returnFromMiniWindow(c)
+      try await ctx.waitUntil("M1: c back from its mini-window", timeout: 4) { c.liveState.miniWindowID == nil }
       try await ctx.waitUntilSteady("e pill", timeout: 3) { pill(e.id) }
 
       // T13: app deactivation while handed off ends both shared and strip drags cleanly.

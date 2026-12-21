@@ -33,11 +33,16 @@ extension StripDrag {
     // (The All Pages source row as it shows now: a release may be the first event since the list moved it.)
     refreshAllPagesHome()
     var result = HandoffAssessment()
-    if let space, let content = space.window?.contentView {
+    if let space, let window = space.window, let content = window.contentView {
       let p = space.convert(point, to: nil)
       let wp = CGPoint(x: p.x, y: content.bounds.height - p.y)
       result.windowPoint = wp
+      // Another browser window in front of this one there counts as outside too, as it does for the page drag
+      // (`DragController.trackOtherWindow`): the strip it hides takes nothing, and a release there moves the page into
+      // that window's workspace.
       result.outsideWindow = wp.x < 0 || wp.y < 0 || wp.x > content.bounds.width || wp.y > content.bounds.height
+        || app.services.windows?.otherBrowserWindow(at: window.convertPoint(toScreen: p), from: app,
+                                                    passing: app.dragController.panel) != nil
     }
     // The open choices sit outside the strip's band. Their approach and buttons take the drag over the page (2026-12-07).
     if !result.outsideWindow, pageOffer(at: point) != nil { return result }
@@ -160,7 +165,8 @@ extension StripDrag {
           let space, let content = space.window?.contentView else { return nil }
     let local = space.convert(NSPoint(x: point.x, y: content.bounds.height - point.y), from: nil)
     let assessment = assessHandoff(at: local, lifted: lifted, app: app)
-    guard backOnStrip(local, outsideWindow: outside, overWorkspaceDrop: assessment.overWorkspaceDrop,
+    guard backOnStrip(local, outsideWindow: outside || assessment.outsideWindow,
+                      overWorkspaceDrop: assessment.overWorkspaceDrop,
                       overRail: assessment.overRail, overExternalPage: assessment.overExternalPage,
                       overAllPagesHome: assessment.overAllPagesHome) else { return nil }
     return local

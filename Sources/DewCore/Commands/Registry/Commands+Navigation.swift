@@ -615,6 +615,18 @@ extension Commands {
         inv.context.setPoppedOut(tabID, !tab.isPoppedOut)
       },
 
+      // The main page (a mini-window's, over one) in a window of its own: a new workspace with it and its subpages. No keys
+      // of its own; the drag's way is ⌥ held as the page is let go outside the window.
+      CommandDefinition(.openMainPageInNewWindow, row: { env in
+        let target = env.context.miniWindowOrPrimaryTabID.flatMap(env.context.tab)
+        return CommandRow(title: "Open page in new window", subtitle: "the page in a window of its own, with its own sidebar",
+                          icon: .symbol("macwindow.badge.plus"), disabled: target?.canOpenInNewWindow != true,
+                          category: .navigation, keywords: "move tear off separate second window", priority: .medium)
+      }) { inv in
+        guard let tabID = inv.tabID(.miniWindowAndPrimaryTab), let tab = inv.context.tab(tabID), tab.canOpenInNewWindow else { return }
+        inv.context.openInNewWindow(tabID)
+      },
+
       CommandDefinition(.toggleSidePagePopOut, row: { env in
         let target = (env.context.miniWindowTabID ?? env.context.secondaryTabID).flatMap(env.context.tab)
         return CommandRow(title: "Toggle side page in mini-window", icon: .symbol("pip"), disabled: target?.canToggleMiniWindow != true,

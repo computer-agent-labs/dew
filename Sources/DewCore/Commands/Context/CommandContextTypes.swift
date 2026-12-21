@@ -125,6 +125,10 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   /// It may go into a mini-window (`DewPage.canPopOut`), or it's in one and may come back.
   public var canToggleMiniWindow: Bool { isPoppedOut || DewPage.canPopOut(url) }
 
+  /// It may go to a new window ("Open page in new window", `BrowserActions.openInNewWindow`): a workspace's page, not a
+  /// favorite, an agent thread's chat or a tour's practice page.
+  public var canOpenInNewWindow: Bool { workspaceID != nil && DewPage.canPopOut(url) && !PlaygroundPages.isPractice(url) }
+
   /// `dew://newpage…`.
   public var isNewPage: Bool { url.map { BrowserTab.isNewPageAddress($0.absoluteString) } ?? false }
 

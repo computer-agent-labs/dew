@@ -862,6 +862,11 @@ extension AppState: CommandContext {
     if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.returnFromMiniWindow(tab) }
   }
 
+  func openInNewWindow(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    actions.openInNewWindow([tab])
+  }
+
   func closeMiniWindow(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     effects.closeMiniWindow(tab)

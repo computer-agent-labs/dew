@@ -860,6 +860,109 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(effects.miniWindowRequests.last?.map(\.title), ["b"], "the page beside it goes, the chat stays")
   }
 
+  /// ⌥ held as the page is let go outside: a new workspace with it and its subpages, named for its site, in a new window
+  /// where it was let go; one Undo puts them back and closes that window, and the emptied workspace goes. Not a
+  /// mini-window.
+  func testDropOutsideWindowWithOptionOpensANewWindowAndOneUndoClosesIt() {
+    let a = tab("a"); tab("a1", parent: a); tab("b")
+    let s = TabDragSession(draggingTab: a)
+    s.opensNewWindow = true
+    s.newWindowFrame = CGRect(x: 100, y: 200, width: 900, height: 700)
+    XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s, actions: actions, effects: effects), .openedWindow)
+    let request = effects.newWindowRequests.last
+    let made = request?.workspace
+    XCTAssertEqual(request?.frame, s.newWindowFrame)
+    XCTAssertEqual(made?.title, "a.com")
+    XCTAssertEqual(made?.tabs.map(\.title), ["a", "a1"], "its subpages go with it")
+    XCTAssertEqual(order, ["b"])
+    XCTAssertTrue(effects.miniWindowRequests.isEmpty)
+    effects.performUndo()
+    XCTAssertEqual(order, ["a", "a1", "b"], "one Undo puts them back")
+    XCTAssertTrue(effects.closedWindows.last === made, "and closes the window")
+    XCTAssertFalse(made.map(library.workspaces.contains) ?? true, "the emptied workspace goes with it")
+
+    // A tour's practice page among them stays in the Playground: no window, so the card's plain look and a mini-window.
+    let practice = Fixture.tab(PlaygroundPages.url(for: PlaygroundPages.pageOne).absoluteString, title: "practice", in: ws)
+    let b = ws.tabs.first { $0.title == "b" }!
+    XCTAssertFalse(TabDropResolver.opensInNewWindow([practice, b]))
+    XCTAssertTrue(TabDropResolver.opensInNewWindow([b]))
+    ws.liveState.selection = [practice, b]
+    let s2 = TabDragSession(draggingTab: b)
+    XCTAssertEqual(s2.roots.count, 2)
+    s2.opensNewWindow = true
+    let windows = effects.newWindowRequests.count
+    XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s2, actions: actions, effects: effects), .miniWindows(count: 2),
+                   "with ⌥ set all the same, the drop opens mini-windows, as without it")
+    XCTAssertEqual(effects.newWindowRequests.count, windows)
+  }
+
+  /// A private page with ⌥: a new private workspace (closes once emptied), as a drop on "+" makes.
+  func testDropOutsideWindowWithOptionPutsAPrivatePageInAPrivateWorkspace() {
+    let secret = Fixture.workspace("Secret", in: library)
+    secret.isPrivate = true
+    let page = Fixture.tab("https://secret.example", title: "secret", in: secret)
+    let s = TabDragSession(draggingTab: page)
+    s.opensNewWindow = true
+    XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s, actions: actions, effects: effects), .openedWindow)
+    let made = effects.newWindowRequests.last?.workspace
+    XCTAssertTrue(made?.isPrivate == true && made?.closesWhenEmpty == true)
+    XCTAssertTrue(page.workspace === made)
+    XCTAssertNil(effects.newWindowRequests.last?.frame, "no frame: cascaded")
+  }
+
+  /// The only page of a workspace torn off with ⌥, incognito or not: the workspace it left stays (Undo's way back), and
+  /// one Undo puts the page back, closes the new window and leaves nothing more to undo, even once the page has been
+  /// used in its new window (an emptied incognito workspace that held a real page closes with an Undo step of its own).
+  func testTearingOffAWorkspacesOnlyPageTakesOneUndo() {
+    for isPrivate in [true, false] {
+      let source = Fixture.workspace(isPrivate ? "Secret" : "Solo", in: library)
+      source.isPrivate = isPrivate
+      source.closesWhenEmpty = isPrivate
+      library.currentWorkspace = source
+      let page = Fixture.tab("https://only.example", title: "only", in: source)
+      actions.noteNavigation(in: source)
+      let s = TabDragSession(draggingTab: page)
+      s.opensNewWindow = true
+      XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s, actions: actions, effects: effects), .openedWindow)
+      let made = effects.newWindowRequests.last?.workspace
+      XCTAssertTrue(page.workspace === made && made !== source, "private \(isPrivate)")
+      XCTAssertTrue(library.workspaces.contains(source), "the emptied workspace stays, where Undo puts it back (private \(isPrivate))")
+      if let made { actions.noteNavigation(in: made) }
+      effects.performUndo()
+      XCTAssertTrue(page.workspace === source, "one Undo puts it back (private \(isPrivate))")
+      XCTAssertTrue(effects.closedWindows.last === made, "and closes the new window (private \(isPrivate))")
+      XCTAssertFalse(made.map(library.workspaces.contains) ?? true, "whose workspace goes (private \(isPrivate))")
+      XCTAssertTrue(effects.undoStack.isEmpty, "nothing left to undo (private \(isPrivate))")
+    }
+  }
+
+  /// Let go over another browser window: into the workspace it shows (its toast), not a mini-window, ⌥ or not; where
+  /// that workspace can't take it (across the private browsing boundary), a mini-window as before.
+  func testDropOutsideWindowOverAnotherWindowMovesThePageThere() {
+    let a = tab("a"); tab("a1", parent: a); tab("b")
+    let reading = Fixture.workspace("Reading", in: library)
+    let s = TabDragSession(draggingTab: a)
+    s.otherWindowWorkspace = reading
+    s.opensNewWindow = true
+    XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s, actions: actions, effects: effects), .movedToWorkspace)
+    XCTAssertEqual(reading.tabs.map(\.title), ["a", "a1"])
+    XCTAssertEqual(effects.toasts.last?.title, "Page moved to \(reading.titleWithIcon())")
+    XCTAssertTrue(effects.miniWindowRequests.isEmpty && effects.newWindowRequests.isEmpty)
+    XCTAssertTrue(effects.windowRequests.last?.workspace === reading, "that window comes forward, its toast in it")
+
+    let secret = Fixture.workspace("Secret", in: library)
+    secret.isPrivate = true
+    let b = ws.tabs.first { $0.title == "b" }!
+    let s2 = TabDragSession(draggingTab: b)
+    s2.otherWindowWorkspace = secret
+    XCTAssertFalse(TabDropResolver.otherWindowTakes(secret, roots: [b], actions: actions), "so the drag shows no move there")
+    XCTAssertTrue(TabDropResolver.otherWindowTakes(reading, roots: [b], actions: actions))
+    XCTAssertFalse(TabDropResolver.otherWindowTakes(ws, roots: [b], actions: actions), "nor into its own workspace")
+    XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s2, actions: actions, effects: effects), .miniWindows(count: 1))
+    XCTAssertTrue(b.workspace === ws, "a normal page stays out of a private workspace")
+    XCTAssertEqual(effects.miniWindowRequests.last?.map(\.title), ["b"])
+  }
+
   func testWorkspaceDragReorders() {
     let w2 = Fixture.workspace("W2", in: library)
     let w3 = Fixture.workspace("W3", in: library)

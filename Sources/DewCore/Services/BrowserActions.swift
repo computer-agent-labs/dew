@@ -103,6 +103,9 @@ public final class BrowserActions {
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
   /// Incognito workspaces that held a real page (so emptying one that never did closes it silently, without undo).
   @ObservationIgnored private var everNavigated: Set<UUID> = []
+  /// Incognito workspaces an Open in New Window keeps while it moves pages out of them, or its Undo moves them back:
+  /// emptied there, they don't close (`checkToClosePrivateWorkspace`), so neither makes an Undo step of its own inside it.
+  @ObservationIgnored private var keptOpenWhileEmpty: Set<UUID> = []
   /// Dew Agent magic rename hooks (set by the app): a page was pinned; a workspace was
   /// edited (an emoji is picked for a titled workspace without an icon).
   @ObservationIgnored public var onTabPinned: (@MainActor (BrowserTab) -> Void)?
@@ -334,7 +337,8 @@ public final class BrowserActions {
   /// Closes an emptied incognito workspace that closes when empty (closing its last page ends it),
   /// silently if it never held a real page.
   func checkToClosePrivateWorkspace(_ workspace: Workspace) {
-    guard workspace.closesWhenEmpty, workspace.isPrivate, workspace.tabs.isEmpty, library.workspaces.contains(workspace) else { return }
+    guard workspace.closesWhenEmpty, workspace.isPrivate, workspace.tabs.isEmpty, library.workspaces.contains(workspace),
+          !keptOpenWhileEmpty.contains(workspace.id) else { return }
     deleteWorkspace(workspace, undoable: everNavigated.contains(workspace.id), userInitiated: false)
   }
 
@@ -2076,14 +2080,17 @@ public final class BrowserActions {
 
   /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
   /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
+  /// `beforeMoving`: run with the workspace before its pages move in (an Undo step of its own, which the moves then stack
+  /// on: `openInNewWindow`'s window).
   @discardableResult
-  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
+  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true, beforeMoving: ((Workspace) -> Void)? = nil) -> Workspace {
     // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
     let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
     // Named for the pages that can go in: an off-the-record page's site never names a normal workspace.
     let named = pages.filter { !$0.isPrivatePage && !library.agentThreadSourceIsPrivate($0) }
     let ws = createWorkspace(title: Self.provisionalTitle(for: named), icon: "", profileID: profile, goTo: false)
-    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
+    beforeMoving?(ws)
+    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: beforeMoving != nil || i != 0) }
     if goTo {
       goToWorkspace(ws, opensNewPage: false)
       if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
@@ -2091,6 +2098,60 @@ public final class BrowserActions {
       ws.liveState.editingAttribute = .title
     }
     onWorkspaceMadeForPages?(ws)
+    return ws
+  }
+
+  /// A page let go outside its window with ⌥ held, "Open page in new window": these pages (their families with them) in a
+  /// new workspace, made as a drop on "+" makes one (named for them; a private page's in a new private workspace, which
+  /// closes once emptied), shown by a new window at `frame` (screen coordinates; nil: cascaded). The workspace stays
+  /// after its window closes, as any window's does. One Undo puts the pages back and closes the window. An agent thread's
+  /// chat stays in the hub, and the tour's practice pages in the Playground (with one in them, nothing goes: the caller
+  /// opens mini-windows instead). Returns the workspace, nil when nothing went.
+  ///
+  /// The workspace they leave stays, emptied or not, incognito too: it's where Undo puts them back, in the window that
+  /// shows it. An emptied incognito one closes as any does, once its window shows another (`windowDidLeave`). Closing it
+  /// here would put a step of its own in the middle of this one, so one Undo would leave the window open.
+  @discardableResult
+  public func openInNewWindow(_ pages: [BrowserTab], frame: CGRect? = nil) -> Workspace? {
+    let pages = pages.filter { $0.workspace != nil && DewPage.canPopOut($0.url) }
+    guard let first = pages.first, !pages.contains(where: \.isPlaygroundPractice) else { return nil }
+    let source = first.workspace
+    if let source { keptOpenWhileEmpty.insert(source.id) }
+    defer { if let source { keptOpenWhileEmpty.remove(source.id) } }
+    // Under the moves, so the same Undo takes them back first, then this: the window goes, and the workspace with it,
+    // once it's empty (a page asking before it goes back keeps them). The window is the one opened for it, whatever it
+    // shows by now: going back, a page whose workspace no window shows switches the window Undo is pressed in to it. The
+    // workspace is kept until here (`keepsOpenForUndo`): an incognito one emptied as its pages go back, or as its window
+    // closes, would close on its own, with an Undo step of its own.
+    let closesOnUndo = { [weak self] (ws: Workspace) in
+      guard let self else { return }
+      self.fx.registerUndo(title: "Page moved", menuName: "Open in New Window", stack: false, scope: .pages(pages, in: [ws]), undo: { [weak self, weak ws] in
+        guard let self, let ws else { return }
+        defer { self.keptOpenWhileEmpty.remove(ws.id) }
+        guard ws.tabs.isEmpty, self.library.workspaces.contains(ws) else { return }
+        self.fx.closeNewWindow(openedFor: ws)
+        self.deleteWorkspace(ws, undoable: false, userInitiated: false)
+      }, cleanup: nil)
+    }
+    // Over the moves, the first the Undo runs: the new workspace kept until the window's step above.
+    let keepsOpenForUndo = { [weak self] (ws: Workspace) in
+      self?.fx.registerUndo(title: "Page moved", menuName: "Open in New Window", stack: true, scope: .pages(pages, in: [ws]), undo: { [weak self, weak ws] in
+        guard let self, let ws else { return }
+        self.keptOpenWhileEmpty.insert(ws.id)
+      }, cleanup: nil)
+    }
+    let ws: Workspace
+    if first.isPrivatePage || library.agentThreadSourceIsPrivate(first) {
+      ws = createPrivateWorkspace(goTo: false)
+      closesOnUndo(ws)
+      for page in pages { moveTab(page, to: ws, stackUndo: true) }
+    } else {
+      ws = createWorkspace(movingIn: pages, goTo: false, beforeMoving: closesOnUndo)
+    }
+    keepsOpenForUndo(ws)
+    source?.liveState.selection = []
+    fx.openNewWindow(on: ws, frame: frame)
+    if first.workspace === ws { goToTab(first, userInitiated: false) }
     return ws
   }
 

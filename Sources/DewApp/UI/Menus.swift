@@ -52,6 +52,13 @@ enum Menus {
           // Destructive menu words use the role's readable ink, never the fill color.
           entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.failureInk])
         }
+        // ⌥'s alternate: the same (empty) key as the item before, with ⌥ where that one has none, so AppKit shows it in its
+        // place while ⌥ is held.
+        if item.isOptionAlternate, let before = menu.items.last, !before.isSeparatorItem {
+          before.keyEquivalentModifierMask = []
+          entry.keyEquivalentModifierMask = [.option]
+          entry.isAlternate = true
+        }
         menu.addItem(entry)
       }
     }
@@ -293,6 +300,12 @@ enum TabRowMenu {
     } else {
       // Not an agent thread's chat: it stays in the hub (`DewPage.canPopOut`).
       items.append(.button("Open in mini-window", systemImage: "pip", enabled: DewPage.canPopOut(tab.url)) { app.effects.openMiniWindows(for: [tab]) })
+      // In its place while ⌥ is held: the page (the selection's pages) in a window of its own. Not with a tour's practice
+      // page among them, which stays in the Playground (`TabDropResolver.opensInNewWindow`).
+      items.append(.button("Open in new window", systemImage: "macwindow.badge.plus",
+                           enabled: DewPage.canPopOut(tab.url) && TabDropResolver.opensInNewWindow(roots)) {
+        app.actions.openInNewWindow(roots)
+      }.optionAlternate())
     }
     if !isSelectMode, app.actions.editsFavorites(in: workspace) {
       items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canMakeFavorite(tab)) { app.actions.makeFavorite(tab) })

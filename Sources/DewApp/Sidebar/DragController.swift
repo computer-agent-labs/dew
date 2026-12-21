@@ -227,9 +227,11 @@ final class DragController {
       if recordTimings { eventDurations.append((CACurrentMediaTime() - start) * 1000) }
     }
     guard let window, let point = topLeftPoint(event) else { return false }
-    panel?.follow(screenPoint(event))
+    let screen = screenPoint(event)
+    panel?.follow(screen)
     let size = window.contentView?.bounds.size ?? .zero
-    let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
+    var outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
+    if let session = app.sidebar.tabDrag { outside = trackOtherWindow(session, at: screen, event: event) || outside }
     lastDragPoint = (point, outside)
     let reclaimed = event.type == .leftMouseDragged && isStripOriginDrag
       && strip?.row.drag.reclaimAndTrack(atWindowTopLeft: point, outside: outside, app: app) == true
@@ -237,6 +239,28 @@ final class DragController {
     onDragEventTracked?(point)
     onDragEventProcessed?(event.timestamp, point, app.sidebar.tabDrag)
     return reclaimed
+  }
+
+  /// Where the pointer last was (screen), for the window a release with ⌥ opens (`commitTabDrag`).
+  private var lastScreenPoint: CGPoint?
+  /// Whether the pointer was last over another browser window (whether or not its workspace takes the drag).
+  private var overOtherWindow = false
+
+  /// A page dragged over another browser window (in front of this one, or out past its edges) is outside this one: a
+  /// release there moves it into the workspace that window shows (`TabDropResolver.dropOutsideWindow`). ⌥ held: a
+  /// release outside opens it in a new window. Returns whether it's over another window.
+  private func trackOtherWindow(_ session: TabDragSession, at screen: CGPoint, event: NSEvent) -> Bool {
+    lastScreenPoint = screen
+    // What a release here does, so the card shows it: ⌥ a new window, unless a page in the drag can't go to one; over
+    // another window, a move into its workspace, unless that workspace can't take them (it's outside all the same).
+    let roots = TabDropResolver.outsideRoots(session)
+    let option = event.modifierFlags.contains(.option) && TabDropResolver.opensInNewWindow(roots)
+    if session.opensNewWindow != option { session.opensNewWindow = option }
+    let other = app.services.windows?.otherBrowserWindow(at: screen, from: app, passing: panel)
+    let target = other?.currentWorkspace.flatMap { TabDropResolver.otherWindowTakes($0, roots: roots, actions: app.actions) ? $0 : nil }
+    if session.otherWindowWorkspace !== target { session.otherWindowWorkspace = target }
+    overOtherWindow = other != nil
+    return other != nil
   }
 
   /// E2E: told as each drag event has been tracked, with its point (window, top-left), so a test reads what that event
@@ -953,9 +977,23 @@ final class DragController {
   func handleMouseUp(_ event: NSEvent) {
     FolderDropIn.mark("mouse up")
     releaseTime = CACurrentMediaTime()
-    // Strip-origin drag released in another Dew window (not the drag's own window or its preview panel): cancel cleanly
-    // instead of converting that window's coordinates into an exterior tear-out; column drags keep their own behavior (2026-12-06).
+    // Strip-origin drag released in another Dew window (not the drag's own window or its preview panel): over another
+    // browser window, or with ⌥ held, a page goes as from the sidebar (into that window's workspace, else a new window or
+    // a mini-window: `TabDropResolver.dropOutsideWindow`), and the strip's own drag ends with it. Anywhere else there, it
+    // cancels cleanly (2026-12-06).
     if isStripOriginDrag, let eventWindow = event.window, eventWindow !== window, eventWindow !== panel {
+      if let session = app.sidebar.tabDrag, !session.movesGroup {
+        handleDragged(event)
+        if session.isOutsideWindow, overOtherWindow || session.opensNewWindow {
+          isCommitting = true
+          commitTabDrag(session)
+          isCommitting = false
+          finish()
+          strip?.row.drag.ended(app: app)
+          FolderDropIn.mark("drop done")
+          return
+        }
+      }
       finish()
       strip?.row.drag.cancel()
       return
@@ -1036,7 +1074,11 @@ final class DragController {
       }
     }
     if session.isOutsideWindow {
-      // A folder or divider doesn't become mini-windows.
+      // A folder or divider doesn't become mini-windows, nor go to another window. With ⌥, the new window opens where
+      // the page was let go.
+      if session.opensNewWindow, let point = lastScreenPoint {
+        session.newWindowFrame = app.services.windows?.tearOffFrame(at: point, from: app)
+      }
       if !session.movesGroup { TabDropResolver.dropOutsideWindow(session: session, actions: actions, effects: app.effects) }
       return
     }
@@ -1125,6 +1167,8 @@ final class DragController {
     edgeScroll = DragEdgeScroll.Tracker()
     edgeScrollVelocity = nil
     lastDragPoint = nil
+    lastScreenPoint = nil
+    overOtherWindow = false
     if cursorPushed {
       NSCursor.pop()
       cursorPushed = false

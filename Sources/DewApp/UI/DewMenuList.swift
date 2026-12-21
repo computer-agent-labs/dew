@@ -44,7 +44,7 @@ enum DewMenuListRows {
 
   /// `items` as rows: a section's and a submenu's items follow its title, inline; a submenu that's off turns its items off.
   static func rows(_ items: [DewMenuItem], enabled: Bool = true) -> [Row] {
-    items.flatMap { item -> [Row] in
+    items.filter { !$0.isOptionAlternate }.flatMap { item -> [Row] in
       switch item.kind {
       case .action: [.action(item, enabled: enabled && item.enabled)]
       case .divider: [.divider]

@@ -178,6 +178,7 @@ public extension CommandID {
   static let sendToSideView: CommandID = "sendToSideView"
   static let sendToMainView: CommandID = "sendToMainView"
   static let toggleMainPagePopOut: CommandID = "toggleMainPagePopOut"
+  static let openMainPageInNewWindow: CommandID = "openMainPageInNewWindow"
   static let toggleSidePagePopOut: CommandID = "toggleSidePagePopOut"
   static let markMiniWindowAsDone: CommandID = "miniWindow.markAsDone"
   static let addPageToFavorites: CommandID = "addPageToFavorites"

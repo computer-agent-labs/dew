@@ -30,6 +30,16 @@ public struct DewMenuItem {
   /// A section drawn as one row of color dots (`swatches`), Finder's tags row; lists that don't draw dots show its items
   /// by name.
   public var isSwatchRow = false
+  /// Shown in place of the item before it while ⌥ is held (AppKit's alternate item, `Menus`). A menu Dew draws itself
+  /// (`DewMenuList`) has no held keys and leaves it out; `dew ui` lists it.
+  public var isOptionAlternate = false
+
+  /// This item as the ⌥ alternate of the one before it.
+  public func optionAlternate() -> DewMenuItem {
+    var item = self
+    item.isOptionAlternate = true
+    return item
+  }
 
   public static func button(_ title: String, systemImage: String? = nil, image: NSImage? = nil, checked: Bool = false,
                             enabled: Bool = true, role: DewMenuRole? = nil, action: @escaping @MainActor () -> Void) -> DewMenuItem {

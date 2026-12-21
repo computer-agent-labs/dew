@@ -20,6 +20,8 @@ public enum TabDropResolver {
     /// Held on a page's row: a folder of them was made there (its rename starts), or they went into its folder.
     case madeFolder(UUID)
     case miniWindows(count: Int)
+    /// ⌥ held: the pages went into a new workspace a new window shows (`BrowserActions.openInNewWindow`).
+    case openedWindow
     case miniWindowConfirmationRequested
     case cancelled
   }
@@ -444,6 +446,26 @@ public enum TabDropResolver {
     return .movedToWorkspace
   }
 
+  /// Let go over another browser window: that window comes forward, so the move's toast shows in it, and `roots` go into
+  /// the workspace it shows, as a drop on its tile moves them (`dropOnWorkspace`), the first gone to there. Nil when that
+  /// workspace can't take them (another side of the private browsing boundary, Agents, the Playground, an archived one).
+  static func dropOnOtherWindow(_ target: Workspace, roots: [BrowserTab], session: TabDragSession, actions: BrowserActions,
+                                effects: (any ActionEffects)?) -> Outcome? {
+    guard otherWindowTakes(target, roots: roots, actions: actions), let source = roots.first?.workspace else { return nil }
+    effects?.showWindow(on: target, frame: nil)
+    actions.askBeforeMoving(roots, to: target) { [weak actions] in
+      guard let actions else { return }
+      leavePair(session)
+      for (i, tab) in roots.enumerated() {
+        tab.collapseChildren = false
+        actions.moveTab(tab, to: target, stackUndo: i != 0)
+      }
+      source.liveState.selection = []
+      if let first = roots.first, first.workspace === target { actions.goToTab(first, userInitiated: false) }
+    }
+    return .movedToWorkspace
+  }
+
   /// Drop on the favorites: pins the dragged page (its subpages stay in the workspace).
   @discardableResult
   public static func dropOnFavorites(session: TabDragSession, actions: BrowserActions) -> Outcome {
@@ -555,13 +577,41 @@ public enum TabDropResolver {
     }
   }
 
-  /// Released outside the main window → mini-windows (alert when more than 3 roots). An agent thread's chat stays in the
-  /// hub (`DewPage.canPopOut`): only the other pages go; with none, nothing happens.
+  /// The pages a drop outside the window takes out (an agent thread's chat stays in the hub).
+  public static func outsideRoots(_ session: TabDragSession) -> [BrowserTab] {
+    session.roots.filter { DewPage.canPopOut($0.url) }
+  }
+
+  /// Whether another window's workspace takes these pages let go over it (`dropOnOtherWindow`): one that takes drops,
+  /// that they aren't already in, and that each can move to (never across the private browsing boundary, into Agents or
+  /// out of the Playground). The drag shows it as the target only then (`TabDragSession.otherWindowWorkspace`).
+  public static func otherWindowTakes(_ target: Workspace, roots: [BrowserTab], actions: BrowserActions) -> Bool {
+    guard tileTakesDrops(target), let source = roots.first?.workspace, source !== target else { return false }
+    return roots.allSatisfy { actions.canMove($0, to: target) && !$0.isPlaygroundPractice }
+  }
+
+  /// Whether ⌥ opens these pages in a new window (`BrowserActions.openInNewWindow`): not with a tour's practice page among
+  /// them, which stays in the Playground; they open in mini-windows then, as without ⌥. The drag shows the new window's
+  /// look only then (`TabDragSession.opensNewWindow`).
+  public static func opensInNewWindow(_ roots: [BrowserTab]) -> Bool {
+    !roots.isEmpty && !roots.contains(where: \.isPlaygroundPractice)
+  }
+
+  /// Released outside the main window: over another browser window, into the workspace it shows (as on its tile, then
+  /// gone to there, that window forward); else with ⌥ held, into a new window (`BrowserActions.openInNewWindow`); else
+  /// mini-windows (alert when more than 3 roots), as also where the other window's workspace can't take them. An agent
+  /// thread's chat stays in the hub (`DewPage.canPopOut`): only the other pages go; with none, nothing happens.
   @discardableResult
   public static func dropOutsideWindow(session: TabDragSession, actions: BrowserActions, effects: (any ActionEffects)?) -> Outcome {
-    let roots = session.roots.filter { DewPage.canPopOut($0.url) }
+    let roots = outsideRoots(session)
     guard !roots.isEmpty else { return .cancelled }
     let workspace = session.workspace
+    if let target = session.otherWindowWorkspace, let moved = dropOnOtherWindow(target, roots: roots, session: session, actions: actions, effects: effects) {
+      return moved
+    }
+    if session.opensNewWindow, actions.openInNewWindow(roots, frame: session.newWindowFrame) != nil {
+      return .openedWindow
+    }
     guard roots.count > 3 else {
       effects?.openMiniWindows(for: roots)
       workspace?.liveState.selection = []

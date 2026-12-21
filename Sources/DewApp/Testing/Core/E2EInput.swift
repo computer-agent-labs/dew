@@ -241,6 +241,8 @@ final class E2EDragGesture {
   private(set) var position: NSPoint
   private(set) var events = 0
   private(set) var released = false
+  /// Held on the drag's moves and its release from now on (⌥ as the page is let go), as each mouse event reports them.
+  var modifiers: NSEvent.ModifierFlags = []
 
   private init(window: NSWindow, position: NSPoint) { self.window = window; self.position = position }
 
@@ -282,7 +284,7 @@ final class E2EDragGesture {
   }
 
   private func releaseNow() {
-    if let e = E2EInput.mouseEvent(.leftMouseUp, at: position, in: window, pressure: 0) { E2EInput.dispatch(e) }
+    if let e = E2EInput.mouseEvent(.leftMouseUp, at: position, in: window, modifiers: modifiers, pressure: 0) { E2EInput.dispatch(e) }
     released = true
     Self.down.removeAll { $0 === self }
   }
@@ -299,7 +301,7 @@ final class E2EDragGesture {
       var t = Double(f) / Double(frames)
       t = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
       let p = NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
-      if let e = E2EInput.mouseEvent(.leftMouseDragged, at: p, in: window) { E2EInput.dispatch(e); events += 1 }
+      if let e = E2EInput.mouseEvent(.leftMouseDragged, at: p, in: window, modifiers: modifiers) { E2EInput.dispatch(e); events += 1 }
       position = p
       if let onStep { await onStep(p) }
       let wait = t0 + Double(f) / hz - E2EInput.now
@@ -310,7 +312,7 @@ final class E2EDragGesture {
   /// Holds still (re-posting the current position so hover logic settles).
   func hover(_ seconds: TimeInterval) async {
     guard !released else { return }
-    if let e = E2EInput.mouseEvent(.leftMouseDragged, at: position, in: window) { E2EInput.dispatch(e); events += 1 }
+    if let e = E2EInput.mouseEvent(.leftMouseDragged, at: position, in: window, modifiers: modifiers) { E2EInput.dispatch(e); events += 1 }
     await E2EInput.settle(seconds)
   }
 

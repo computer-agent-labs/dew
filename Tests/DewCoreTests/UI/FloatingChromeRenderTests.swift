@@ -40,9 +40,14 @@ final class FloatingChromeRenderTests: XCTestCase {
       let stacked = card.offsetBy(dx: L.rowStackOffset, dy: L.rowStackOffset).insetBy(dx: -3, dy: -3)
       let mini = L.miniWindowFrame(rowWidth: rowWidth)
       let miniStacked = mini.offsetBy(dx: L.miniWindowStackOffset, dy: L.miniWindowStackOffset).insetBy(dx: -3, dy: -3)
+      // With ⌥ the mock grows its sidebar out of its left edge, its stack behind it.
+      let window = CGRect(x: mini.minX - L.newWindowSidebarWidth, y: mini.minY, width: mini.width + L.newWindowSidebarWidth,
+                          height: mini.height)
+      let windowStacked = window.offsetBy(dx: L.miniWindowStackOffset, dy: L.miniWindowStackOffset).insetBy(dx: -3, dy: -3)
       for (name, rect) in [("badge", badge), ("card shadow", shadowRoom), ("picked-up card shadow", full.insetBy(dx: -3, dy: -3)),
                            ("stacked card", stacked), ("mini window", mini.insetBy(dx: -3, dy: -3)),
-                           ("stacked mini window", miniStacked)] {
+                           ("stacked mini window", miniStacked), ("⌥ window", window.insetBy(dx: -3, dy: -3)),
+                           ("stacked ⌥ window", windowStacked)] {
         XCTAssertTrue(panel.contains(rect), "\(name) \(rect) outside panel \(panel) (sidebar \(sidebarWidth))")
       }
       // Badge: centered on the card's right edge, top-aligned with the card.

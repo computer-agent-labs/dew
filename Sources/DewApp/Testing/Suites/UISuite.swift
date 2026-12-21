@@ -2112,6 +2112,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
       addDragRegionTests(s)
 
+      // MARK: A page dragged out with ⌥ opens in a new window; over another window it moves there (UIDragNewWindowTests.swift)
+      addDragNewWindowTests(s)
+
       // MARK: A local page's project: the title pill's button, its card, the refused page (UILocalProjectTests.swift)
       addLocalProjectTests(s)
       addDevServerTests(s)
