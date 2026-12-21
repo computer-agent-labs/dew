@@ -866,6 +866,12 @@
       "place" : "in Settings"
     },
     {
+      "description" : "Checks for a new version of Dew and shows the update card under the pages. On a report fixed in a build the person has, it says they have the fix instead.",
+      "id" : "menu.checkForUpdates",
+      "name" : "Update Dew",
+      "place" : "Dew › Check for updates"
+    },
+    {
       "description" : "The row of the page in front, in the sidebar.",
       "id" : "tabRow.row.{front}",
       "name" : "The page's row",
@@ -998,5 +1004,6 @@
     ],
     "otherAdvance" : 20,
     "room" : 111
-  }
+  },
+  "update" : "menu.checkForUpdates"
 }

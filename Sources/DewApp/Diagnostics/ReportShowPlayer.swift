@@ -3,7 +3,8 @@ import DewCore
 
 /// A Dew team reply's Show me (`ReportShow`): opens what holds the control (Settings at its section, Lazy Search, a
 /// workspace's settings; a hidden sidebar or top bar shows by itself) and plays Help's guide box on it as one step,
-/// headed "Dew team"; or plays one of Help's bundled guides. It only points and opens: the person does the rest.
+/// headed "Dew team"; or plays one of Help's bundled guides. It only points and opens: the person does the rest. Update
+/// Dew runs Check for updates instead, answered in the update card.
 @MainActor
 enum ReportShowPlayer {
   /// Plays `show` in `app`'s window. Nil once it plays; else why it can't, for a line under the button.
@@ -21,6 +22,13 @@ enum ReportShowPlayer {
       return nil
     case .anchor(let id):
       guard let target = ReportShow.target(id) else { return updateLine }
+      // Update Dew: Your reports closes so the update card shows (Checking…, then Update ready, You're up to date or
+      // Couldn't check; a copy that doesn't update itself says so in a toast).
+      if target.opener == .checkForUpdates {
+        env.modals.dismiss()
+        app.checkForUpdates()
+        return nil
+      }
       let name = UIAnchors.name(id.replacingOccurrences(of: "{front}", with: "x")) ?? "Show me"
       let isSetting = id.hasPrefix("settings.")
       let until = isSetting ? "setting.changed(\(id.dropFirst("settings.".count)))" : "next"
@@ -36,6 +44,8 @@ enum ReportShowPlayer {
       case .settings(let category):
         env.modals.present(.accountPreferences(category))
         scrollIntoSight(id, in: app)
+      case .checkForUpdates:
+        break  // Run above.
       }
       GuidePlayer.shared.play(guide, app: app, env: env,
                               look: .init(byline: ReportShow.byline, missingNote: ReportShow.missingNote(id), doneOnClick: !isSetting))

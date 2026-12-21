@@ -40,13 +40,16 @@ final class ReportShowTests: XCTestCase {
       let anchors: [Anchor]
       let guides: [GuideRow]
       let titleFit: TitleFit
+      /// Update Dew's id: its title is its name alone too, and it takes no note (no card shows one).
+      let update: String
     }
     let file = File(
       about: "What a Dew team reply's Show me may name. Written from the app's UIAnchors and Settings' rows by "
         + "Tests/DewCoreTests/Backend/ReportShowTests.swift: run it with UPDATE_SHOW_TARGETS=1 to rewrite it. Don't edit by hand.",
       anchors: ReportShow.targets.map { Anchor(id: $0.id, name: $0.name, description: $0.description, place: $0.place) },
       guides: try guides().map { GuideRow(id: $0.id, title: $0.title) },
-      titleFit: TitleFit(room: ReportShow.titleRoom, advances: ReportShow.advances, otherAdvance: ReportShow.otherAdvance))
+      titleFit: TitleFit(room: ReportShow.titleRoom, advances: ReportShow.advances, otherAdvance: ReportShow.otherAdvance),
+      update: ReportShow.updateID)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     var data = try encoder.encode(file)
@@ -124,7 +127,7 @@ final class ReportShowTests: XCTestCase {
   func testEveryTargetIsAnAnchorAndOpensOnlyByShowing() {
     let targets = ReportShow.targets
     XCTAssertGreaterThan(targets.count, 60)
-    for target in targets {
+    for target in targets where target.opener != .checkForUpdates {
       XCTAssertNotNil(UIAnchors.describe(target.id.replacingOccurrences(of: "{front}", with: "x")), target.id)
       if case .command(let command) = target.opener {
         XCTAssertTrue(Guide.showingCommands.contains(command) || command == "lazySearch", "\(target.id) opens with \(command)")
@@ -142,6 +145,19 @@ final class ReportShowTests: XCTestCase {
     XCTAssertNil(ReportShow.target("preferences.category.Plan & usage"))
     XCTAssertEqual(ReportShow.target("settings.preview-links")?.opener, .settings(.pagesAndLinks))
     XCTAssertEqual(ReportShow.target("sidebar.tidy")?.opener, ReportShow.Opener.onScreen)
+    // Update Dew is the one target that isn't a control: it runs Check for updates.
+    XCTAssertEqual(targets.filter { $0.opener == .checkForUpdates }.map(\.id), [ReportShow.updateID])
+  }
+
+  /// Update Dew says so alone and among several (Show me's "Show me" would say nothing about it), unless the team
+  /// labeled it.
+  func testUpdateDewSaysSoAloneAndAmongSeveral() {
+    let update = DewReportShow(.anchor(ReportShow.updateID))
+    XCTAssertTrue(update.isKnown)
+    XCTAssertEqual(ReportShow.buttonTitle(update, among: 1), "Update Dew")
+    XCTAssertEqual(ReportShow.buttonTitle(update, among: 2), "Update Dew")
+    XCTAssertEqual(ReportShow.buttonTitle(DewReportShow(.anchor(ReportShow.updateID), label: "Get the fix"), among: 1), "Get the fix")
+    XCTAssertEqual(ReportShow.buttonTitle(DewReportShow(.anchor("settings.preview-links")), among: 1), "Show me")
   }
 
   /// A thread from a newer server: a button of a kind this version doesn't know, or one that's malformed, drops only

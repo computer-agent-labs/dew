@@ -54,9 +54,12 @@ function checkShow(items, unchecked) {
     const label = words(item.label, 'label'), note = words(item.note, 'note', SHOW_LIMITS.note);
     const refused = label.error || note.error;
     if (refused) return {error: refused};
+    // Update Dew (the file's `update`) shows no card, and says its name alone too.
+    const update = anchor !== undefined && anchor === SHOW_TARGETS.update;
+    if (update && note.value !== undefined) return {error: 'Update Dew shows no card, so it takes no `note`: say it in the reply.'};
     // Its title fits at three buttons side by side, as the server checks (`unchecked`: as a newer server sends it).
     const name = anchor !== undefined ? SHOW_ANCHORS.get(anchor) : SHOW_GUIDES.get(guide);
-    const title = label.value ?? (items.length > 1 ? name : 'Show me');
+    const title = label.value ?? (items.length > 1 || update ? name : 'Show me');
     const room = SHOW_TARGETS.titleFit.room;
     if (!unchecked && title !== undefined && titleWidth(title) > room) {
       return {error: label.value !== undefined

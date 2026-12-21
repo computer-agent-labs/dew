@@ -213,6 +213,7 @@ final class ReportsTests: XCTestCase {
     XCTAssertEqual(try report("fixing").statusTitle(currentBuild: 41), "Being fixed")
     let later = try report("fixed", fixedIn: 44)
     XCTAssertTrue(later.fixArrivesLater(currentBuild: 41))
+    XCTAssertFalse(try report("investigating", fixedIn: 44).hasFix(currentBuild: 44), "only a fixed report has the fix")
     XCTAssertEqual(later.statusDetail(currentBuild: 41), "It arrives with your next update.")
     XCTAssertEqual(later.statusDetail(currentBuild: 44), "You have the fix.")
     XCTAssertEqual(try report("closed", reason: "duplicate").statusTitle(currentBuild: 41), "Reported already")
@@ -381,6 +382,11 @@ final class ReportsTests: XCTestCase {
     XCTAssertEqual(fixed.statusDetail(currentBuild: 44), "You have the fix.")
     XCTAssertEqual(fixed.statusDetail(currentBuild: nil), "The Dew team fixed it.", "a development build doesn't know")
     XCTAssertFalse(fixed.fixArrivesLater(currentBuild: nil))
+    // A reply's Update Dew gives way to "this version has the fix" from the fix's build on (by build, not version).
+    XCTAssertFalse(fixed.hasFix(currentBuild: 43))
+    XCTAssertTrue(fixed.hasFix(currentBuild: 44))
+    XCTAssertTrue(fixed.hasFix(currentBuild: 45))
+    XCTAssertFalse(fixed.hasFix(currentBuild: nil), "a development build doesn't know: Update Dew stays")
     XCTAssertEqual(fixed.fixedLine, "Pages stay fast after waking from sleep (DEW-0012)")
     let idea = try report(13, kind: "idea", build: 44, version: "0.0.41")
     XCTAssertEqual(idea.statusTitle(currentBuild: 44), "Added in 0.0.41")
@@ -392,6 +398,7 @@ final class ReportsTests: XCTestCase {
     XCTAssertEqual(plain.statusTitle(currentBuild: 41), "Fixed")
     let noBuild = try report(14, build: nil)
     XCTAssertEqual(noBuild.statusDetail(currentBuild: 41), "The Dew team fixed it.", "no build: whether this app has it isn't known")
+    XCTAssertFalse(noBuild.hasFix(currentBuild: 41), "no fix build: Update Dew stays")
   }
 
   func testWhatsNewListsWhatWasFixedSinceTheBuildThePersonCameFrom() throws {

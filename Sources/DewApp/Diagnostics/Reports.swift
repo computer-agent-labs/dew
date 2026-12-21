@@ -2005,18 +2005,23 @@ final class ReportThread: NSView {
         for (index, message) in messages.enumerated() {
           rows.append(Bubble(app: app, author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person,
                              files: message.files))
-          // A Dew team reply's Show me (`ReportShow`): the buttons this version can do, a line for any it can't.
+          // A Dew team reply's Show me (`ReportShow`): the buttons this version can do, a line for any it can't. Update
+          // Dew on a report fixed in a build this app has: a line saying so in its place, as updating isn't what they need.
           if message.author == .dew, !message.show.isEmpty {
-            let known = message.knownShow
+            let doable = message.knownShow
+            let hasFix = report.hasFix(currentBuild: build)
+            let known = hasFix ? doable.filter { !$0.checksForUpdates } : doable
             let buttons = known.enumerated().map { i, show in
               PromptCard.ActionButton(app: app, raised: true, spec: .init(
                 title: ReportShow.buttonTitle(show, among: known.count, guideTitle: { id in Guide.bundled().first { $0.id == id }?.title }),
-                role: .cancelAction, testID: "report.thread.show.\(index).\(i)", shortcutEnabled: false, symbol: "scope") { [weak owner] in
+                role: .cancelAction, testID: "report.thread.show.\(index).\(i)", shortcutEnabled: false,
+                symbol: show.checksForUpdates ? "arrow.down.circle" : "scope") { [weak owner] in
                 owner?.showMe(show, message: index)
               })
             }
             var lines: [String] = []
-            if known.count < message.show.count { lines.append(ReportShowPlayer.updateLine) }
+            if doable.count < message.show.count { lines.append(ReportShowPlayer.updateLine) }
+            if known.count < doable.count { lines.append(ReportShow.hasFixLine) }
             if let refused = owner.showRefusal, refused.message == index { lines.append(refused.line) }
             rows.append(ShowRow(buttons: buttons, lines: lines, identifier: "report.thread.show.\(index)"))
           }

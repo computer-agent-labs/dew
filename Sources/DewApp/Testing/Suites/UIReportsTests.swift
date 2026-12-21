@@ -129,6 +129,78 @@ extension UISuites {
       ctx.expectEqual(state["unread"].bool, false, "the server knows it was seen")
     }
 
+    s.test("reports: a Dew team reply's Update Dew sits beside Show me and runs Check for updates (a copy that doesn't update itself says so); on a report fixed in a build this app has, a line says no update is needed in its place, by build",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "update@example.com", name: "Update")
+      let scheme = app.colorScheme
+      ctx.onCleanup { env.modals.dismiss(); app.colorScheme = scheme }
+      app.colorScheme = .light
+      // The thread compares builds, as its "arrives with your next update" does (a local build is 0).
+      let build = try ctx.unwrap(AppVersion.build(), "this app's build")
+      let details = ReportDetails.current()
+
+      @MainActor func report(_ text: String, fixedIn: Int?, show: [[String: String]]) async throws -> String {
+        let sent = try await backend.reports.send(DewReportSubmission(kind: .problem, text: text, app: details.app, mac: details.mac))
+        if let fixedIn {
+          try await E2EDew.mock(ctx, "POST", "/__mock/report-status", body: ["code": sent.code, "status": "fixed", "fixedInBuild": fixedIn, "fixedInVersion": "0.0.41"])
+        }
+        try await E2EDew.mock(ctx, "POST", "/__mock/report-reply", body: [
+          "code": sent.code, "text": "Update with Dew › Check for updates, then turn on Show a link's address on hover in Settings › Pages & Links.",
+          "show": show,
+        ])
+        return sent.code
+      }
+      let both = [["anchor": ReportShow.updateID], ["anchor": "settings.preview-links", "label": "Link address"]]
+      let open = try await report("Links don't show their address when I hover them.", fixedIn: nil, show: both)
+      let behind = try await report("Pages go blank after my Mac wakes from sleep.", fixedIn: build + 1, show: [["anchor": ReportShow.updateID]])
+      let current = try await report("The sidebar jumps when I close a page.", fixedIn: build, show: both)
+      await backend.reports.refresh()
+
+      @MainActor func thread(_ code: String, ready id: String) async throws {
+        env.modals.present(.reports(code: code))
+        try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.taggedView(id, in: w) != nil }
+        await ctx.sleep(0.6)
+      }
+      @MainActor func button(_ id: String) throws -> PromptCard.ActionButton {
+        try ctx.unwrap(E2EViewFrames.taggedView(id, in: w)?.superview as? PromptCard.ActionButton, id)
+      }
+
+      // Not fixed: Update Dew (its own words, not "Show me" or the control's name) beside the Show me, side by side.
+      try await thread(open, ready: "report.thread.show.0.1")
+      ctx.expectEqual(try button("report.thread.show.0.0").accessibilityLabel(), "Update Dew", "Update Dew says so")
+      ctx.expectEqual(try button("report.thread.show.0.1").accessibilityLabel(), "Link address", "the Show me beside it")
+      ctx.expect(E2EViewFrames.taggedView("report.thread.show.0.line", in: w) == nil, "no line")
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-update-dew-not-fixed")
+
+      // Fixed in a build after this one: Update Dew, as the header says it arrives with the next update.
+      try await thread(behind, ready: "report.thread.show.0.0")
+      ctx.expectEqual(try button("report.thread.show.0.0").accessibilityLabel(), "Update Dew", "behind the fix: Update Dew")
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-update-dew-behind-fix")
+
+      // Fixed in this build: no Update Dew; the line says why, above the Show me that stays.
+      try await thread(current, ready: "report.thread.show.0.0")
+      ctx.expectEqual(try button("report.thread.show.0.0").accessibilityLabel(), "Link address", "only the Show me")
+      ctx.expect(E2EViewFrames.taggedView("report.thread.show.0.1", in: w) == nil, "no Update Dew")
+      let line = try ctx.unwrap(E2EViewFrames.taggedView("report.thread.show.0.line", in: w)?.superview, "the line in its place")
+      ctx.expectEqual((line as? NSTextField)?.stringValue, "No update needed: this version has the fix", "what the line says")
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-update-dew-has-fix")
+
+      // Pressing Update Dew closes Your reports and runs Check for updates: a test run has no updater, so the toast a
+      // copy that doesn't update itself shows.
+      try await thread(open, ready: "report.thread.show.0.1")
+      let update = try ctx.unwrap(E2EViewFrames.frame("report.thread.show.0.0", in: w), "Update Dew")
+      await E2EInput.click(at: NSPoint(x: update.midX, y: update.midY), in: w)
+      try await ctx.waitUntil("Your reports closes", timeout: 3) { env.modals.modal == nil }
+      try await ctx.waitUntil("Updates are off", timeout: 3) { app.toasts.visibleToasts.contains { $0.title == "Updates are off" } }
+      await ctx.sleep(0.6)
+      _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-update-dew-pressed-no-updater")
+    }
+
     s.test("reports: a Dew team reply's Show me opens Settings at the switch and points at it as the Dew team, with its ✓ once it's flipped; a sidebar control shows in a hidden sidebar; a button this version doesn't know is a line above the others; a reply's buttons sit side by side at one width, trailing, their titles whole",
            requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()

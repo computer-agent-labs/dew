@@ -129,11 +129,18 @@ public struct DewReport: Codable, Equatable, Sendable, Identifiable {
   public var created: Date { Date(timeIntervalSince1970: createdAt / 1000) }
   public var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 
-  /// Fixed in a build this app doesn't have yet. Unknown for a development build (no build number) and for a fix with
-  /// no build.
+  /// Fixed in a build this app doesn't have yet. Unknown for a fix with no build, or an app with no build number. A
+  /// local build is build 0, so a fix in any published build is still ahead of it.
   public func fixArrivesLater(currentBuild: Int?) -> Bool {
     guard status == .fixed, let fixedInBuild, let currentBuild else { return false }
     return currentBuild < fixedInBuild
+  }
+
+  /// Fixed in a build this app is on or past, both builds known (a local build is build 0, so it never is): a reply's
+  /// Update Dew says so in its place (`ReportShow.hasFixLine`).
+  public func hasFix(currentBuild: Int?) -> Bool {
+    guard status == .fixed, let fixedInBuild, let currentBuild else { return false }
+    return currentBuild >= fixedInBuild
   }
 
   /// The status in the person's words ("Looking into it").

@@ -3,7 +3,8 @@ import Foundation
 // Show me: a Dew team reply can carry up to 3 buttons that show the person where something is in Dew. A button names
 // one of Dew's own controls (an anchor, `UIAnchors`) or one of Help's bundled guides; the app owns what each does: it
 // opens what holds the control and plays Help's guide box on it, or plays the guide. It only points and opens: nothing
-// is changed for the person, and there's no command, address or script in it.
+// is changed for the person, and there's no command, address or script in it. One more id, `ReportShow.updateID`, is
+// Update Dew: it runs Dew › Check for updates, answered in the update card (nothing installs until a restart).
 
 /// A button on a Dew team reply (`GET /v1/tickets/<code>` › `messages[].show`).
 public struct DewReportShow: Codable, Equatable, Sendable {
@@ -114,7 +115,18 @@ public enum ReportShow {
     case settings(PreferencesCategory)
     /// A Dew command that only shows something: Lazy Search, a workspace's settings, All workspaces.
     case command(String)
+    /// Not a control: Update Dew runs Dew › Check for updates, answered in the update card.
+    case checkForUpdates
   }
+
+  /// Update Dew's id (`Opener.checkForUpdates`): in the `anchor` field, so an app from before it shows `updateLine`'s
+  /// "Update Dew to see the full reply" in its place (a kind it doesn't know would be dropped with no line).
+  public static let updateID = "menu.checkForUpdates"
+  /// What Update Dew says, its label or not.
+  public static let updateTitle = "Update Dew"
+  /// What shows in Update Dew's place when this app has the report's fix (`DewReport.hasFix`): updating isn't what
+  /// they need.
+  public static let hasFixLine = "No update needed: this version has the fix"
 
   /// A control the team may point at: its id, what it is, where it is, and what holds it.
   public struct Target: Equatable, Sendable {
@@ -176,6 +188,10 @@ public enum ReportShow {
       add(Target(id: entry.id, name: UIAnchors.name(entry.id) ?? entry.id, description: entry.description, place: shellPlace(entry.id),
                  opener: opener ?? .onScreen))
     }
+    // Update Dew: not a control, but named and listed as one, so the dashboard finds it and an older app says to update.
+    add(Target(id: updateID, name: updateTitle, description: "Checks for a new version of Dew and shows the update card under the pages. "
+                 + "On a report fixed in a build the person has, it says they have the fix instead.",
+               place: "Dew › Check for updates", opener: .checkForUpdates))
     add(Target(id: "tabRow.row.{front}", name: "The page's row", description: "The row of the page in front, in the sidebar.",
                place: "in the sidebar", opener: .onScreen))
     return out
@@ -186,12 +202,13 @@ public enum ReportShow {
   public static func target(_ id: String) -> Target? { targets.first { $0.id == id } }
 
   /// The words on a button: the team's label, else "Show me" when it's the message's only one, or the control's (or
-  /// guide's) name when it has several. The server takes only those that fit (`titleRoom`).
+  /// guide's) name when it has several; Update Dew says so alone too. The server takes only those that fit (`titleRoom`).
   // Design exception W5: among several buttons each says what it shows (a control's name or the team's label), not a
   // verb: "Show me" on each would not tell them apart.
   @MainActor
   public static func buttonTitle(_ show: DewReportShow, among count: Int, guideTitle: (String) -> String? = { _ in nil }) -> String {
     if let label = show.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty { return label }
+    if show.checksForUpdates { return updateTitle }
     guard count > 1 else { return "Show me" }
     switch show.target {
     case .anchor(let id): return target(id)?.name ?? "Show me"
@@ -232,6 +249,9 @@ extension DewReportMessage {
 }
 
 extension DewReportShow {
+  /// Update Dew (`ReportShow.updateID`).
+  public var checksForUpdates: Bool { target == .anchor(ReportShow.updateID) }
+
   /// This version can do it: an anchor in `ReportShow.targets`, or a guide bundled with it.
   @MainActor
   public var isKnown: Bool {
