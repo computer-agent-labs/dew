@@ -29,8 +29,8 @@ final class ApplePasswordsClientTests: XCTestCase {
 
   /// A wrong code: the helper's code is used up, so the next try starts with a new one.
   func testAWrongCodeNeedsANewCode() async throws {
-    let helper = FakeAppleHelper(code: "482913")
-    let client = ApplePasswordsClient(transport: helper)
+    let helper = FakeAppleHelper(code: "482913", group: FakeAppleHelper.fastGroup)
+    let client = ApplePasswordsClient(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     try await client.requestCode()
     await assertThrows(.wrongCode) { try await client.verify(code: "111111") }
     await assertThrows(.notPaired) { try await client.verify(code: "482913") }
@@ -41,16 +41,16 @@ final class ApplePasswordsClientTests: XCTestCase {
   /// Dew never trusts a reply it can't check: a HAMK that isn't the helper's proof, another session's reply, or one that
   /// doesn't decrypt.
   func testRepliesDewCantCheckAreRefused() async throws {
-    let forged = FakeAppleHelper(code: "000001")
+    let forged = FakeAppleHelper(code: "000001", group: FakeAppleHelper.fastGroup)
     forged.forgeHAMK = true
-    let client = ApplePasswordsClient(transport: forged)
+    let client = ApplePasswordsClient(transport: forged, srpGroup: FakeAppleHelper.fastGroup)
     try await client.requestCode()
     await assertThrows(.unreadable("the helper's proof")) { try await client.verify(code: "000001") }
     let noSession = await client.session
     XCTAssertNil(noSession)
 
-    let helper = FakeAppleHelper(code: "000001", logins: ["a.com": [["USR": "u", "PWD": "p"]]])
-    let paired = ApplePasswordsClient(transport: helper)
+    let helper = FakeAppleHelper(code: "000001", logins: ["a.com": [["USR": "u", "PWD": "p"]]], group: FakeAppleHelper.fastGroup)
+    let paired = ApplePasswordsClient(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     try await paired.requestCode()
     try await paired.verify(code: "000001")
     helper.replyTID = "someone else"
@@ -68,8 +68,8 @@ final class ApplePasswordsClientTests: XCTestCase {
   /// The store over the client: a site's logins as they come, a password readied for one fill only, "not answering"
   /// until the helper answers again, and a pairing the helper no longer knows dropped.
   func testTheStoreLoadsBySiteAndTracksTheHelper() async throws {
-    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]])
-    let store = ApplePasswordsStore(transport: helper)
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]], group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     XCTAssertEqual(store.state, .notConnected)
     let notConnected = await store.loadLogins(forHost: "github.com")
     XCTAssertFalse(notConnected, "nothing is asked before pairing")
@@ -117,8 +117,8 @@ final class ApplePasswordsClientTests: XCTestCase {
   /// saves to Dew Keychain alone, a sign-in's login goes through Apple's panel, a login deleted there is kept and marked,
   /// and Dew Agent uses Dew's own copies alone, never through the helper.
   func testAppleAndDewKeychainAsOneStore() async throws {
-    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"], ["USR": "amy", "PWD": "amy-1"]]])
-    let apple = ApplePasswordsStore(transport: helper)
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"], ["USR": "amy", "PWD": "amy-1"]]], group: FakeAppleHelper.fastGroup)
+    let apple = ApplePasswordsStore(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     let keychain = InMemoryPasswordStore([(SavedCredential(host: "github.com", username: "octo"), "old"),
                                           (SavedCredential(host: "github.com", username: "mona"), "lisa")])
     let connected = LockedBox(false)
@@ -248,8 +248,8 @@ final class ApplePasswordsClientTests: XCTestCase {
   /// newer password there), the login fills from it again.
   func testADewOnlySaveIsntReplacedByTheNextFill() async throws {
     let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "old-in-apple",
-                                                                            "ModDate": "2026-12-17 09:00:00"]]])
-    let apple = ApplePasswordsStore(transport: helper)
+                                                                            "ModDate": "2026-12-17 09:00:00"]]], group: FakeAppleHelper.fastGroup)
+    let apple = ApplePasswordsStore(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     let keychain = InMemoryPasswordStore([(SavedCredential(host: "github.com", username: "octo"), "old-in-apple")])
     let kept = LockedBox(ApplePasswordsLinks.Kept())
     let links = ApplePasswordsLinks()
@@ -298,8 +298,8 @@ final class ApplePasswordsClientTests: XCTestCase {
   /// Apple's helper keeps a pairing only while it runs: once another run answers (the helper quit and started again),
   /// or Dew quits it (another password manager chosen), the pairing is gone and Dew asks nothing of the new run.
   func testAPairingEndsWithTheHelpersRun() async throws {
-    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]])
-    let store = ApplePasswordsStore(transport: helper)
+    let helper = FakeAppleHelper(code: "123456", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]], group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     try await store.client.requestCode()
     await store.connected(try await store.client.verify(code: "123456"))
     let loaded = await store.loadLogins(forHost: "github.com")
@@ -323,8 +323,8 @@ final class ApplePasswordsClientTests: XCTestCase {
   /// a helper that doesn't answer can be tried again.
   @MainActor
   func testConnectingStepByStep() async throws {
-    let helper = FakeAppleHelper(code: "246810")
-    let store = ApplePasswordsStore(transport: helper)
+    let helper = FakeAppleHelper(code: "246810", group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, srpGroup: FakeAppleHelper.fastGroup)
     let connect = ApplePasswordsConnect(store: store)
     connect.start()
     await connect.settle()
@@ -340,7 +340,7 @@ final class ApplePasswordsClientTests: XCTestCase {
     XCTAssertEqual(connect.step, .connected)
     XCTAssertEqual(store.state, .connected)
 
-    let other = ApplePasswordsStore(transport: FakeAppleHelper(code: "246810"))
+    let other = ApplePasswordsStore(transport: FakeAppleHelper(code: "246810", group: FakeAppleHelper.fastGroup), srpGroup: FakeAppleHelper.fastGroup)
     let cancelled = ApplePasswordsConnect(store: other)
     cancelled.start()
     cancelled.cancel()
@@ -450,6 +450,13 @@ final class ApplePasswordsClientTests: XCTestCase {
 
 /// Apple's Passwords helper, as far as Dew's client sees it, written from the helper's side.
 final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
+  /// A 256-bit safe prime (2^256 - 36113, primitive root g = 5) for protocol, store and keeper tests: full SRP-6a
+  /// framing and key exchange without Debug BigInt's ~5 s 3072-bit modexp on every test. 3072-bit RFC 5054 math stays
+  /// covered by `ApplePasswordsSRPTests` and `ApplePasswordsClientTests.testPairsWithTheShownCodeAndReadsLogins`.
+  static let fastGroup = ApplePasswordsSRP.Group(
+    N: BigUInt("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF72EF", radix: 16)!,
+    g: 5
+  )
   private let lock = NSLock()
   private let code: String
   private(set) var logins: [String: [[String: Any]]]
@@ -476,17 +483,9 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
   var run: Int? = 0
   private(set) var requests = 0
   private var tid = "", salt = Data(), b = BigUInt(), B = BigUInt(), v = BigUInt(), A = BigUInt()
-
-  private let N = BigUInt("""
-    FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B\
-    302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7EDEE386BFB5A899FA5AE9F24117C4B1FE6\
-    49286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB9ED529077096966D\
-    670C354E4ABC9804F1746C08CA18217C32905E462E36CE3BE39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF695581718\
-    3995497CEA956AE515D2261898FA051015728E5A8AAAC42DAD33170D04507A33A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7D\
-    B3970F85A6E1E4C7ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6BF12FFA06D98A0864D87602733EC86A64521F2B18177B200C\
-    BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF
-    """, radix: 16)!
-  private let g = BigUInt(5)
+  private let group: ApplePasswordsSRP.Group
+  private var N: BigUInt { group.N }
+  private var g: BigUInt { group.g }
 
   /// The person deleted the login in the Passwords app.
   func deleteLogin(host: String, username: String) {
@@ -498,13 +497,14 @@ final class FakeAppleHelper: ApplePasswordsTransport, @unchecked Sendable {
     lock.withLock { logins[host, default: []].append(["USR": username, "sites": [host], "PWD": password]) }
   }
 
-  init(code: String, logins: [String: [[String: Any]]] = [:]) {
+  init(code: String, logins: [String: [[String: Any]]] = [:], group: ApplePasswordsSRP.Group = .rfc5054_3072) {
     self.code = code
     self.logins = logins
+    self.group = group
   }
 
   private func H(_ data: Data) -> Data { Data(SHA256.hash(data: data)) }
-  private func pad(_ n: BigUInt) -> Data { let d = n.serialize(); return Data(count: 384 - d.count) + d }
+  private func pad(_ n: BigUInt) -> Data { let d = n.serialize(); return Data(count: max(0, group.length - d.count)) + d }
 
   func send(_ message: Data, replies: Set<Int>) async throws -> Data {
     try lock.withLock { try answer(JSONSerialization.jsonObject(with: message) as! [String: Any]) }

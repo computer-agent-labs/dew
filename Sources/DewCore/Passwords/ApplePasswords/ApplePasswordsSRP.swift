@@ -62,6 +62,8 @@ public struct ApplePasswordsSRP: Sendable {
   public let username: String
   /// a, the secret exponent: fresh for each pairing.
   let secret: BigUInt
+  /// A = g^a mod N, computed once for MSG 0 (`publicKey`) and reused in `steps(...)`.
+  private let publicKeyValue: BigUInt
 
   /// A fresh pairing: a new TID and secret. The defaults are the helper's.
   public static func start(group: Group = .rfc5054_3072, hash: Hash = .sha256) -> Self {
@@ -73,6 +75,7 @@ public struct ApplePasswordsSRP: Sendable {
     self.hash = hash
     self.username = username
     self.secret = secret
+    self.publicKeyValue = group.g.power(secret, modulus: group.N)
   }
 
   /// A given secret: the tests' fixed vectors.
@@ -81,7 +84,7 @@ public struct ApplePasswordsSRP: Sendable {
   }
 
   /// A = g^a mod N, for the first message (MSG 0).
-  public var publicKey: Data { group.g.power(secret, modulus: group.N).serialize() }
+  public var publicKey: Data { publicKeyValue.serialize() }
 
   public enum Failure: Error, Equatable {
     /// B ≡ 0 mod N (or u = 0): the helper's answer is no good, and pairing stops.
@@ -108,9 +111,9 @@ public struct ApplePasswordsSRP: Sendable {
 
   func steps(code: String, salt: Data, serverPublicKey: Data) throws -> Steps {
     let N = group.N
-    let A = group.g.power(secret, modulus: N)
     let B = BigUInt(serverPublicKey)
     guard B % N != 0 else { throw Failure.badServerKey }
+    let A = publicKeyValue
     let u = BigUInt(hash(pad(A) + pad(B)))
     guard u != 0 else { throw Failure.badServerKey }
     let s = BigUInt(salt).serialize()

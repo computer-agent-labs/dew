@@ -104,8 +104,8 @@ final class ApplePasswordsKeeperTests: XCTestCase {
   func testARealCallerIsCheckedBySignature() async throws {
     let own = try XCTUnwrap(ApplePasswordsKeeperSigning.own(), "the test runner is signed")
     keeping.accepts = { ApplePasswordsKeeperSigning.peer(of: $0, isSignedAs: own) }
-    let helper = FakeAppleHelper(code: "135790")
-    let store = ApplePasswordsStore(transport: helper, keeping: keeping)
+    let helper = FakeAppleHelper(code: "135790", group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(store, helper: helper, code: "135790")
 
     let nc = Process()
@@ -212,8 +212,8 @@ final class ApplePasswordsKeeperTests: XCTestCase {
   /// A keeper whose socket another keeper took ends, and the helper with it: a Dew that couldn't take it for its own
   /// paired anew and put its keeper there, so this one can't be reached again.
   func testAKeeperWhoseSocketIsTakenEnds() async throws {
-    let helper = FakeAppleHelper(code: "918273")
-    let store = ApplePasswordsStore(transport: helper, keeping: keeping)
+    let helper = FakeAppleHelper(code: "918273", group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(store, helper: helper, code: "918273")
     let ended = keeping.expectEnd(self)
     XCTAssertEqual(unlink(keeping.socketPath), 0)
@@ -278,8 +278,8 @@ final class ApplePasswordsKeeperTests: XCTestCase {
   /// Paired with "Stay connected" on, the helper and the pairing go to a keeper and Dew asks through it. Dew quits; the
   /// Dew opened next finds the keeper and fills with the same pairing: no code, and the same helper answering.
   func testARelaunchedDewUsesTheKeptPairing() async throws {
-    let helper = FakeAppleHelper(code: "246813", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]])
-    let first = ApplePasswordsStore(transport: helper, keeping: keeping)
+    let helper = FakeAppleHelper(code: "246813", logins: ["github.com": [["USR": "octo", "PWD": "hunter2"]]], group: FakeAppleHelper.fastGroup)
+    let first = ApplePasswordsStore(transport: helper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(first, helper: helper, code: "246813")
     XCTAssertEqual(keeping.keepers, 1, "the pairing went to a keeper")
     let loaded = await first.loadLogins(forHost: "github.com")
@@ -304,8 +304,8 @@ final class ApplePasswordsKeeperTests: XCTestCase {
   /// "Stay connected" off: the keeper holding the pairing ends when Dew quits, and the next Dew finds none. Off at
   /// pairing, Dew keeps the helper itself.
   func testTheSwitchOffEndsTheKeeperWhenDewQuits() async throws {
-    let helper = FakeAppleHelper(code: "112233")
-    let store = ApplePasswordsStore(transport: helper, keeping: keeping)
+    let helper = FakeAppleHelper(code: "112233", group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(store, helper: helper, code: "112233")
     store.stayConnected = false
     XCTAssertEqual(store.state, .connected, "the pairing in use works until Dew quits")
@@ -313,11 +313,11 @@ final class ApplePasswordsKeeperTests: XCTestCase {
     keeping.quitDew()
     await fulfillment(of: [ended], timeout: 10)
     XCTAssertFalse(FileManager.default.fileExists(atPath: keeping.socketPath), "its socket went with it")
-    let next = await ApplePasswordsStore(transport: FakeAppleHelper(code: "1"), keeping: keeping).attachToKeeper()
+    let next = await ApplePasswordsStore(transport: FakeAppleHelper(code: "1", group: FakeAppleHelper.fastGroup), keeping: keeping, srpGroup: FakeAppleHelper.fastGroup).attachToKeeper()
     XCTAssertFalse(next, "nothing kept")
 
-    let offHelper = FakeAppleHelper(code: "445566")
-    let off = ApplePasswordsStore(transport: offHelper, keeping: keeping)
+    let offHelper = FakeAppleHelper(code: "445566", group: FakeAppleHelper.fastGroup)
+    let off = ApplePasswordsStore(transport: offHelper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     off.stayConnected = false
     try await pair(off, helper: offHelper, code: "445566")
     XCTAssertEqual(keeping.keepers, 1, "no keeper for a pairing made with the switch off")
@@ -326,8 +326,8 @@ final class ApplePasswordsKeeperTests: XCTestCase {
 
   /// Another password manager chosen (or Disconnect): the keeper ends, and the helper with it.
   func testChoosingAnotherPasswordManagerEndsTheKeeper() async throws {
-    let helper = FakeAppleHelper(code: "778899")
-    let store = ApplePasswordsStore(transport: helper, keeping: keeping)
+    let helper = FakeAppleHelper(code: "778899", group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(store, helper: helper, code: "778899")
     let ended = keeping.expectEnd(self)
     store.quitHelper()
@@ -339,9 +339,9 @@ final class ApplePasswordsKeeperTests: XCTestCase {
 
   /// A helper that stops answering ends the keeper rather than leaving it to guess: Dew pairs again.
   func testAKeeperWhoseHelperStopsAnsweringEnds() async throws {
-    let helper = FakeAppleHelper(code: "102938", logins: ["a.com": [["USR": "u", "PWD": "p"]]])
+    let helper = FakeAppleHelper(code: "102938", logins: ["a.com": [["USR": "u", "PWD": "p"]]], group: FakeAppleHelper.fastGroup)
     let breakable = BreakableHelper(helper)
-    let store = ApplePasswordsStore(transport: breakable, keeping: keeping)
+    let store = ApplePasswordsStore(transport: breakable, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(store, helper: helper, code: "102938")
     let ended = keeping.expectEnd(self)
     breakable.broken = true
@@ -352,8 +352,8 @@ final class ApplePasswordsKeeperTests: XCTestCase {
 
   /// A Dew that speaks another version of the exchange (an update changed it) ends the keeper and pairs anew.
   func testAnotherVersionEndsTheKeeper() async throws {
-    let helper = FakeAppleHelper(code: "564738")
-    let store = ApplePasswordsStore(transport: helper, keeping: keeping)
+    let helper = FakeAppleHelper(code: "564738", group: FakeAppleHelper.fastGroup)
+    let store = ApplePasswordsStore(transport: helper, keeping: keeping, srpGroup: FakeAppleHelper.fastGroup)
     try await pair(store, helper: helper, code: "564738")
     let ended = keeping.expectEnd(self)
     let line = try XCTUnwrap(ApplePasswordsKeeperWire.connect(keeping.socketPath))

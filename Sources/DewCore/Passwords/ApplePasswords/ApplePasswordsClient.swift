@@ -66,6 +66,7 @@ public actor ApplePasswordsClient {
   static let protocolVersion = "1.0"
 
   private let transport: any ApplePasswordsTransport
+  private let srpGroup: ApplePasswordsSRP.Group
   public private(set) var session: ApplePasswordsSession?
   /// The helper run `session` was made with: the only one that knows it.
   private var pairedRun: Int?
@@ -73,7 +74,14 @@ public actor ApplePasswordsClient {
   private var pending: (srp: ApplePasswordsSRP, salt: Data, serverKey: Data)?
 
   public init(transport: any ApplePasswordsTransport, session: ApplePasswordsSession? = nil) {
+    self.init(transport: transport, session: session, srpGroup: .rfc5054_3072)
+  }
+
+  /// Tests swap in a smaller SRP group where the test checks the protocol or store rather than 3072-bit math.
+  init(transport: any ApplePasswordsTransport, session: ApplePasswordsSession? = nil,
+       srpGroup: ApplePasswordsSRP.Group) {
     self.transport = transport
+    self.srpGroup = srpGroup
     self.session = session
     pairedRun = session == nil ? nil : transport.run
   }
@@ -88,7 +96,7 @@ public actor ApplePasswordsClient {
 
   /// Starts pairing: macOS shows its panel with a 6-digit code ("Enable Password AutoFill for "Dew"").
   public func requestCode() async throws {
-    let srp = ApplePasswordsSRP.start()
+    let srp = ApplePasswordsSRP.start(group: srpGroup)
     let pake = try OrderedJSON.object([("TID", .string(srp.username)), ("MSG", .int(0)),
                                        ("A", .string(srp.publicKey.base64EncodedString())),
                                        ("VER", .string(Self.protocolVersion)), ("PROTO", .ints([1]))])

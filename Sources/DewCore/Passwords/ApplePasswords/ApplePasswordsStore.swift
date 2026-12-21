@@ -28,6 +28,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
   /// The helper Dew starts itself, for pairing; a keeper's line replaces it while one holds the pairing.
   private var ownTransport: any ApplePasswordsTransport
   private let keeping: (any ApplePasswordsKeeping)?
+  private let srpGroup: ApplePasswordsSRP.Group
   private var stays = true
   /// The pairing in use, for a hand-over at quit.
   private var session: ApplePasswordsSession?
@@ -49,9 +50,16 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
   private var asksToFillValue = false
 
   /// `keeping`: how a pairing outlives Dew's quit (nil: it doesn't, as in a test run).
-  public init(transport: any ApplePasswordsTransport = ApplePasswordsProcessTransport(),
-              keeping: (any ApplePasswordsKeeping)? = nil) {
-    self.clientValue = ApplePasswordsClient(transport: transport)
+  public convenience init(transport: any ApplePasswordsTransport = ApplePasswordsProcessTransport(),
+                          keeping: (any ApplePasswordsKeeping)? = nil) {
+    self.init(transport: transport, keeping: keeping, srpGroup: .rfc5054_3072)
+  }
+
+  /// Tests swap in a smaller SRP group where the test checks the store or keeper rather than 3072-bit math.
+  init(transport: any ApplePasswordsTransport = ApplePasswordsProcessTransport(),
+       keeping: (any ApplePasswordsKeeping)? = nil, srpGroup: ApplePasswordsSRP.Group) {
+    self.srpGroup = srpGroup
+    self.clientValue = ApplePasswordsClient(transport: transport, srpGroup: srpGroup)
     self.transport = transport
     self.ownTransport = transport
     self.keeping = keeping
@@ -101,7 +109,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
     endKeeper()
     (lock.withLock { transport } as? ApplePasswordsProcessTransport)?.stop()
     lock.withLock {
-      clientValue = ApplePasswordsClient(transport: transport)
+      clientValue = ApplePasswordsClient(transport: transport, srpGroup: srpGroup)
       session = nil
       sites = [:]
       readied = [:]
@@ -115,7 +123,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
     lock.withLock {
       self.transport = transport
       ownTransport = transport
-      clientValue = ApplePasswordsClient(transport: transport, session: session)
+      clientValue = ApplePasswordsClient(transport: transport, session: session, srpGroup: srpGroup)
       self.session = session
       sites = [:]
       readied = [:]
@@ -133,7 +141,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
     }
     // The client asks with this pairing from now on, wherever it was made (the client's own pairing, E2E's stand-in).
     lock.withLock {
-      clientValue = ApplePasswordsClient(transport: transport, session: session)
+      clientValue = ApplePasswordsClient(transport: transport, session: session, srpGroup: srpGroup)
       self.session = session
     }
     set(.connected)
@@ -156,7 +164,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
     let link = lock.withLock { () -> ApplePasswordsKeeperLink? in
       guard let link = transport as? ApplePasswordsKeeperLink else { return nil }
       transport = ownTransport
-      clientValue = ApplePasswordsClient(transport: ownTransport)
+      clientValue = ApplePasswordsClient(transport: ownTransport, srpGroup: srpGroup)
       session = nil
       return link
     }
@@ -166,7 +174,7 @@ public final class ApplePasswordsStore: PasswordStore, @unchecked Sendable {
   private func use(_ link: ApplePasswordsKeeperLink, session: ApplePasswordsSession) {
     lock.withLock {
       transport = link
-      clientValue = ApplePasswordsClient(transport: link, session: session)
+      clientValue = ApplePasswordsClient(transport: link, session: session, srpGroup: srpGroup)
       self.session = session
       sites = [:]
       readied = [:]
