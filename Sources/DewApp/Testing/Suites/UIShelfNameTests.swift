@@ -8,7 +8,8 @@ import DewCore
 /// shelf's card header and on the New shelf card, as Return does, and Esc still drops it. Empty space takes no focus,
 /// so before the mouse-down monitor (`savesOnClickAway`) the field stayed open with the typing unsaved. The fields open
 /// as ⋯ › Rename and a click on New shelf open them, from `ShelvesModalView.scenarioRows` (a run in the background
-/// can't type into a window that isn't key); the click away is a real click posted to the window.
+/// can't type into a window that isn't key); the click away is a real click posted to the window. ⋯ › Rename again while
+/// a name is typed puts the shelf's name back with nothing of the replaced typing left to undo.
 extension UISuites {
   func addShelfNameTests(_ s: E2ESuite) {
     s.test("shelves: a click on empty space keeps a shelf's name, in its header and on New shelf; Esc drops it",
@@ -69,6 +70,27 @@ extension UISuites {
       try await ctx.waitUntil("the header's name kept", timeout: 3) { title() == "Recipes to try" }
       await ctx.sleep(0.3)
       _ = ctx.capture(w, "2-header-kept")
+
+      // ⋯ › Rename while a name is being typed puts the shelf's name back, and the typing it replaces leaves the field's
+      // Undo: left there, its steps named ranges of the longer words, and ⌘Z ran one on the shorter ones (an
+      // out-of-range exception, and Dew quit).
+      try await open(.init(draft: "Recipes to try", renamingShelf: recipes.id))
+      let typed = try ctx.unwrap(w.firstResponder as? NSTextView, "the name field has the keyboard")
+      typed.moveToEndOfDocument(nil)
+      typed.insertText(" this weekend", replacementRange: typed.selectedRange())
+      typed.breakUndoCoalescing()
+      ctx.expect(typed.undoManager?.canUndo == true, "the typing can be undone")
+      @MainActor func card(_ view: NSView?) -> ShelfCard? {
+        guard let view else { return nil }
+        if let card = view as? ShelfCard, card.shelfID == recipes.id { return card }
+        return view.subviews.lazy.compactMap(card).first
+      }
+      try ctx.unwrap(card(w.contentView), "Recipes' card").beginRename()
+      ctx.expectEqual(typed.string, "Recipes to try", "Rename again puts the shelf's name back in the field")
+      ctx.expect(typed.undoManager?.canUndo != true, "the typing it replaced is gone from the field's Undo")
+      typed.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+      await ctx.sleep(0.3)
+      ctx.expectEqual(title(), "Recipes to try", "Esc kept the name as it was")
 
       // Esc drops it: a click after that changes nothing.
       try await open(.init(draft: "Dropped", renamingShelf: recipes.id))

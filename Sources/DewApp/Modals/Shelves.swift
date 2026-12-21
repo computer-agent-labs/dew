@@ -926,14 +926,16 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   // MARK: Rename
 
-  /// Rename: the title becomes a plain field (title 2 medium, "Shelf name"), focused; Return or a click away renames, Esc
-  /// leaves it as it was.
-  private func beginRename(draft: String? = nil) {
+  /// Rename (⋯ › Rename): the title becomes a plain field (title 2 medium, "Shelf name"), focused; Return or a click away
+  /// renames, Esc leaves it as it was.
+  func beginRename(draft: String? = nil) {
     guard !isUnsorted else { return }
-    // Already renaming: the draft back to the title (`draft = title`), the field kept.
+    // Already renaming: the draft back to the title (`draft = title`), the field kept. Through the field, never its
+    // editor's text: the field takes the typing it replaces out of its Undo too (`NSTextField.stringValue` while it's
+    // edited). Written into the editor, those steps stayed and named ranges of the longer words, and ⌘Z ran one on the
+    // shorter ones: an out-of-range exception, and Dew quit.
     if renaming, let field = renameField {
-      let text = draft ?? shownTitle
-      if let editor = field.currentEditor() { editor.string = text } else { field.stringValue = text }
+      field.stringValue = draft ?? shownTitle
       return
     }
     renaming = true
@@ -1244,7 +1246,8 @@ final class ShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     /// The title becomes a field holding `draft`, focused (`.task { focusedRow = page.id }`).
     func beginEditing(draft: String) {
       if let field {
-        if let editor = field.currentEditor() { editor.string = draft } else { field.stringValue = draft }
+        // Through the field, so the typing it replaces leaves its Undo too (`ShelfCard.beginRename`).
+        field.stringValue = draft
         return
       }
       let field = NSTextField()
