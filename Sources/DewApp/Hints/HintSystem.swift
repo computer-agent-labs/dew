@@ -3020,7 +3020,8 @@ final class HintSystem {
     sweepPracticePages(clearHome: true)
     // A fresh account can finish its walkthrough with no genuine pages. Leave its regular workspace on a usable New
     // Page, using the same command path as ⌘T so the page's own search is open and ready for typing (design rule M12).
-    if let app = run?.app, app.isActiveWindow, let workspace = app.currentWorkspace,
+    let targetApp = run?.app.flatMap { $0.isClosed ? nil : $0 } ?? keyApp
+    if let app = targetApp, app.isActiveWindow, let workspace = app.currentWorkspace,
        !workspace.isPrivate, !workspace.isBuiltIn, workspace.tabs.isEmpty,
        let env = services?.commandSystem?.env {
       env.newPageCommand(inSide: false)
