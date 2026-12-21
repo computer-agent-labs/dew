@@ -1495,6 +1495,76 @@ extension UISuites {
       app.actions.discardNewPage(sideTop)
     }
 
+    // Settings › Pages & Links › Pages › "Allow multiple empty pages": off, New page goes back to the empty page there;
+    // switched on in Settings, each New page is another row, all stay when they're left, and Esc keeps the page.
+    s.test("settings: Allow multiple empty pages opens another New Page each time and keeps the empty ones",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let saved = (multiple: app.preferences.multipleEmptyPages, scheme: app.colorScheme)
+      let tree = try await ctx.workspace(d, "Empty Pages", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.preferences.multipleEmptyPages = saved.multiple
+        app.colorScheme = saved.scheme
+        await d.e2eDeleteWorkspace(id: tree.ws)
+      }
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "workspace")
+      let a = try ctx.unwrap(ws.tabs.first, "a")
+      @MainActor func emptyRows() -> Int { list.rows.filter { $0.tab?.isFreshNewPage == true }.count }
+
+      app.preferences.multipleEmptyPages = false
+      app.colorScheme = .light
+      app.actions.goToTab(a)
+      for _ in 0..<2 { env.run(.newPage, keyboardShortcut: true) }
+      try await ctx.waitUntil("off: one empty page", timeout: 3) { emptyRows() == 1 && env.isEmbeddedNewPageSearch(env.modals.modal) }
+      app.actions.goToTab(a)
+      try await ctx.waitUntil("off: it goes when it's left", timeout: 3) { emptyRows() == 0 && env.modals.modal == nil }
+
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      let toggle = try await ctx.visibleControl("preferences.toggle.Allow multiple empty pages", in: w, "the switch",
+                                                scrollingIn: "preferences.pagesAndLinks.list")
+      await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
+      try await ctx.waitUntil("the switch turns it on", timeout: 3) { app.preferences.multipleEmptyPages }
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-multiple-empty-pages-light")
+      app.colorScheme = .dark
+      await ctx.sleep(0.5)
+      ctx.capture(w, "settings-multiple-empty-pages-dark")
+      app.colorScheme = .light
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
+
+      for count in 1...3 {
+        env.run(.newPage, keyboardShortcut: true)
+        try await ctx.waitUntil("New page \(count): another row, its search ready", timeout: 3) {
+          emptyRows() == count && app.displayedPrimaryTab === ws.primaryTab && env.isEmbeddedNewPageSearch(env.modals.modal)
+        }
+      }
+      let last = try ctx.unwrap(ws.primaryTab, "the last one")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "multiple-empty-pages-three")
+      env.modals.clickOut(keyboardShortcut: true)
+      await ctx.sleep(0.2)
+      ctx.expect(ws.primaryTab === last && emptyRows() == 3, "Esc keeps the page")
+
+      app.actions.goToTab(a)
+      try await ctx.waitUntil("left: all three stay", timeout: 3) { app.displayedPrimaryTab === a && env.modals.modal == nil }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(emptyRows(), 3, "empty pages after leaving them")
+      app.actions.goToTab(last)
+      try await ctx.waitUntil("back on one", timeout: 3) { app.displayedPrimaryTab === last }
+      // An address opened there goes in that page, the others untouched.
+      ctx.expect(env.modals.modal != nil || env.openEmbeddedNewPageSearch(inSide: false), "its search opens")
+      app.navigate(tabID: last.id, to: try ctx.fixture("/nav/b.html"))
+      try await ctx.waitUntil("used: two empty ones left", timeout: 5) { emptyRows() == 2 && ws.primaryTab === last }
+      app.actions.removeTab(last)
+      try await ctx.waitUntil("closed", timeout: 3) { !ws.tabs.contains(last) }
+      ctx.capture(w, "multiple-empty-pages-after")
+    }
+
     // Settings › Pages & Links › Pages › "When switching workspaces": picks Last visited page or New page, captures
     // Light & Dark stills of the row in Settings, then verifies switching workspaces opens a New Page ready to search
     // and Esc stays in that workspace and returns to its last visited page.

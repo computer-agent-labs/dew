@@ -191,7 +191,7 @@ public final class PreviewCommandContext: CommandContext {
   }
 
   @discardableResult public func newPage(inSide: Bool) -> UUID? {
-    if let fresh = tabs.first(where: { $0.workspaceID == currentWorkspaceID && $0.isFreshNewPage && $0.isInSideView == inSide }) {
+    if !boolPreference(.multipleEmptyPages), let fresh = tabs.first(where: { $0.workspaceID == currentWorkspaceID && $0.isFreshNewPage && $0.isInSideView == inSide }) {
       let activeID = inSide ? secondaryTabID : primaryTabID
       if activeID != fresh.id || (inSide && !sidePageShown) { goToTab(fresh.id) }
       return fresh.id
@@ -245,6 +245,8 @@ public final class PreviewCommandContext: CommandContext {
   public func discardNewPage(_ tabID: UUID) {
     closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
   }
+
+  public func keepsEmptyPage(_ tabID: UUID) -> Bool { boolPreference(.multipleEmptyPages) && tab(tabID)?.isFreshNewPage == true }
 
   public func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?) { record("dropNewPageAfterSidePick(\(tabID))") }
 

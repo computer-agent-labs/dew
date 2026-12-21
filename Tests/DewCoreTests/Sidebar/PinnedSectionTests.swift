@@ -647,6 +647,15 @@ final class PinnedSectionTests: XCTestCase {
     used.url = URL(string: "https://a.com")!
     used.title = "a"
     XCTAssertEqual(shown(), ["──", "+", "a"], "used: the button back above it")
+
+    // "Allow multiple empty pages": the button stays beside the empty page, to open another.
+    actions.removeTab(used, userInitiated: false, canUndo: false)
+    actions.preferences.multipleEmptyPages = true
+    let kept = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertEqual(shown(), ["──", "+", ""])
+    XCTAssertFalse(ws.holdsFreshNewPage(inSide: false), "Classic sidebar's button stays too")
+    XCTAssertFalse(actions.newPage(openCommandBar: false) === kept)
+    XCTAssertEqual(shown(), ["──", "+", "", ""])
   }
 
   /// Anything else in the workspace keeps the button with the New Page under it.

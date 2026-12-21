@@ -141,6 +141,7 @@ public final class BrowserActions {
     library.onAgentPagesRefiled = { [weak self] pages in _ = self?.fx.reopenInWorkspaceProfile(pages) }
     // "Favorite rows" is a preference; how many favorites a set takes is the library's (`favoriteLimit`).
     library.favoriteRowsSetting = { [weak preferences] in preferences?.favoriteRows ?? BrowserLibrary.defaultFavoriteRows }
+    library.multipleEmptyPagesSetting = { [weak preferences] in preferences?.multipleEmptyPages ?? false }
     // Go to favorite past the rows binds no key (`ShortcutStore.favoritePlaces`).
     preferences.onFavoriteRowsChange = { [weak self] in
       guard let self else { return }
@@ -205,7 +206,7 @@ public final class BrowserActions {
     // A blank New Page isn't a page used yet: showing it leaves a ⌥[ walk as it is (Esc, and ⌥] goes forward again).
     // Its first address settles the walk (`TabRuntime.navigate`).
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
-    if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
+    if let previous, previous.isFreshNewPage, !previous.staysEmpty, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
@@ -219,7 +220,7 @@ public final class BrowserActions {
     if let tab, tab.displayInSideView, workspace.attachedMain(of: tab) == nil { workspace.liveState.lastLooseSide = tab }
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
     if tab == nil, workspace === library.currentWorkspace { fx.showSideHome() }
-    if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
+    if let previous, previous.isFreshNewPage, !previous.staysEmpty, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
@@ -259,9 +260,9 @@ public final class BrowserActions {
   /// (`sideBefore` is what the split screen showed as the bar opened, nil while it was closed): a ⇧ command row with
   /// Side already in front changes nothing.
   /// With no other Main page of that workspace to show (as Esc's successor), the New Page stays: an empty pane is no
-  /// better.
+  /// better. So does one that Esc wouldn't take (`BrowserTab.staysEmpty`).
   public func dropNewPageAfterSidePick(_ tab: BrowserTab, sideBefore: UUID?) {
-    guard tab.isFreshNewPage, !tab.displayInSideView, let workspace = tab.workspace, workspace.primaryTab === tab,
+    guard tab.isFreshNewPage, !tab.staysEmpty, !tab.displayInSideView, let workspace = tab.workspace, workspace.primaryTab === tab,
           workspace.liveState.focusedOn == .secondary, let side = workspace.secondaryTab, side.id != sideBefore,
           !side.isFreshNewPage else { return }
     let mainLeft = navigationList(workspace, primary: true)
@@ -341,11 +342,13 @@ public final class BrowserActions {
     }
   }
 
-  /// A window stopped showing `workspace` (switched away, or closed): its fresh New Pages go, and an emptied incognito
-  /// workspace closes.
+  /// A window stopped showing `workspace` (switched away, or closed): its fresh New Pages go, but the ones that stay
+  /// (`BrowserTab.staysEmpty`), and an emptied incognito workspace closes. One that closes when empty and holds nothing
+  /// but empty pages closes too: none is kept in it.
   public func windowDidLeave(_ workspace: Workspace) {
     if workspace.isAgents { workspace.liveState.hubLeftAt = clock() }
-    let freshPages = workspace.tabs.filter(\.isFreshNewPage)
+    let closes = workspace.closesWhenEmpty && workspace.tabs.allSatisfy(\.isFreshNewPage)
+    let freshPages = workspace.tabs.filter { $0.isFreshNewPage && (closes || !$0.staysEmpty) }
     for page in freshPages { pruneFreshNewPage(page) }
     checkToClosePrivateWorkspace(workspace)
   }
@@ -783,7 +786,7 @@ public final class BrowserActions {
     let inSide = newPage.displayInSideView
     func isThere(_ page: BrowserTab) -> Bool {
       page !== newPage && page.workspace === workspace && page.displayInSideView == inSide && !page.liveState.pendingDeletion
-        && !page.isFreshNewPage
+        && (!page.isFreshNewPage || page.staysEmpty)
     }
     if let before = newPage.liveState.shownBeforeNewPage, isThere(before) { return before }
     return workspace.tabsArray.filter { isThere($0) && $0.lastAccessed != nil }
@@ -897,13 +900,24 @@ public final class BrowserActions {
   }
 
   /// ⌘T: a fresh New Page (main or side) + the command bar (`openCommandBar: false` when the caller presents it).
+  /// `byItself`: Dew opens it on the way somewhere (Q, a workspace switch), the person didn't ask for another page
+  /// (`TabLiveState.goesWhenLeft`).
   @discardableResult
-  public func newPage(inSide: Bool = false, in workspace: Workspace? = nil, openCommandBar: Bool = true) -> BrowserTab? {
+  public func newPage(inSide: Bool = false, in workspace: Workspace? = nil, openCommandBar: Bool = true, byItself: Bool = false) -> BrowserTab? {
     guard let workspace = workspace ?? library.currentWorkspace else { return nil }
     if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
     // The fresh New Page already there is reused: a loose one moves to the configured edge; one inside a folder stays
     // where it was made (`newPage(in:)`). (With Classic sidebar on: any fresh New Page of the list, where it is.)
-    let sectionTabs = inSide ? workspace.secondaryTabs : workspace.primaryTabs
+    // With "Allow multiple empty pages" on, only one that opened by itself is taken again, and only by itself: the
+    // person's always makes another, and the one they were on is theirs from then on.
+    var sectionTabs = inSide ? workspace.secondaryTabs : workspace.primaryTabs
+    if preferences.multipleEmptyPages {
+      if !byItself, let shown = inSide ? workspace.secondaryTab : workspace.primaryTab, shown.isFreshNewPage {
+        shown.liveState.goesWhenLeft = false
+        shown.liveState.quickSource = nil
+      }
+      sectionTabs = byItself ? sectionTabs.filter(\.liveState.goesWhenLeft) : []
+    }
     let existing = PinnedSection.isEnabled
       ? sectionTabs.first { $0.isFreshNewPage && $0.parent == nil && !$0.pinned && (inSide || FolderLayout.folder(of: $0) == nil) }
         ?? sectionTabs.first(where: \.isFreshNewPage)
@@ -915,6 +929,7 @@ public final class BrowserActions {
     let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, placement: .sectionEdge)
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
     existing?.liveState.quickSource = nil
+    tab?.liveState.goesWhenLeft = byItself
     if let tab {
       rememberShownBefore(tab, in: workspace, inSide: inSide)
       if inSide {
@@ -2004,7 +2019,10 @@ public final class BrowserActions {
       && !workspace.isBuiltIn
     // A workspace with no page selected (its pages unloaded by hand, or none yet) keeps none: its New Page's Esc goes back
     // to no page, and nothing loads by itself.
-    if landsOnNewPage { _ = newPage(inSide: false, in: workspace, openCommandBar: false) }
+    // Already on an empty page that stays (`BrowserTab.staysEmpty`): it's the one landed on.
+    if landsOnNewPage, workspace.primaryTab?.staysEmpty != true {
+      _ = newPage(inSide: false, in: workspace, openCommandBar: false, byItself: true)
+    }
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
@@ -2097,7 +2115,7 @@ public final class BrowserActions {
     let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
     let waitingSource = waiting?.liveState.quickSource
     if source !== quick { goToWorkspace(quick, opensNewPage: false) }
-    guard let page = newPage(inSide: false, in: quick, openCommandBar: false) else { return nil }
+    guard let page = newPage(inSide: false, in: quick, openCommandBar: false, byItself: true) else { return nil }
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
       : source.map { TabLiveState.QuickSource(workspace: $0, favorite: favorite) }
     return page

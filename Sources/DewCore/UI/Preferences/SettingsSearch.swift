@@ -69,6 +69,8 @@ public enum SettingsSearch {
   public static let rememberSidePagePerWorkspaceLine = "Reopens a workspace's Side Page when you return. When off, switching workspaces closes it."
   /// Pages & Links' Close Side Page when navigating row's line.
   public static let closeSidePageOnNavigationLine = "Closes the Side Page when you select another page."
+  /// Pages & Links' Allow multiple empty pages row's line.
+  public static let multipleEmptyPagesLine = "New page always opens another one. Empty pages stay until you close them."
   /// AI › Dew Agent's Auto-collapse Ask Dew row's line.
   public static let autoCollapseAskDewLine = "Closes the panel when you switch pages, open a new one or change workspace."
   public static let appsWithoutAskingGroup = "Opening other apps"
@@ -122,6 +124,8 @@ public enum SettingsSearch {
                                               keywords: "side page split screen workspace switch collapse close hide reopen"),
     "close-side-page-on-navigation": Extra(group: "Pages", subtitle: closeSidePageOnNavigationLine,
                                             keywords: "side page split screen close hide switch navigate page tab"),
+    "multiple-empty-pages": Extra(group: "Pages", subtitle: multipleEmptyPagesLine,
+                                  keywords: "new tab page blank several many unlimited more than one keep stay reuse limit"),
     "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams.",
                                  keywords: "privacy tracking"),
     "default-engine": Extra(group: "Default settings", subtitle: "Where pages open. Each site can have its own.",

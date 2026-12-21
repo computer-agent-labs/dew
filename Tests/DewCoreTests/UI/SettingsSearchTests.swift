@@ -81,7 +81,7 @@ final class SettingsSearchTests: XCTestCase {
                                  "Show a link's address on hover", "Peek links from favorites", "Peek links from pinned pages",
                                  "Keep Peek open when switching pages",
                                  "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
-                                 "Fit pages that are slightly too wide", "Automatic Picture in Picture", "Remember Side Page per workspace", "Close Side Page when navigating", "Page previews", "Suggestions", "Ask before quitting",
+                                 "Fit pages that are slightly too wide", "Automatic Picture in Picture", "Remember Side Page per workspace", "Close Side Page when navigating", "Allow multiple empty pages", "Page previews", "Suggestions", "Ask before quitting",
                                  "Blur behind Lazy Search", "One shortcut enters and leaves Focus mode", "Fewer hints",
                                  "Label windows in Mission Control", "Stoplight island"]
     let menus: Set<String> = ["Shortcut style", "When shortcuts clash"]

@@ -429,6 +429,9 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Settings › Pages & Links "Close Side Page when navigating" (off by default): hides the open loose Side Page when
   /// navigating to another main page.
   case closeSidePageOnNavigation
+  /// Settings › Pages & Links "Allow multiple empty pages" (off by default): New page opens another one each time, and
+  /// empty ones stay until they're closed (`BrowserTab.staysEmpty`).
+  case multipleEmptyPages
   /// Websites › "Sign-in prompts" (FedCM's own prompts, One Tap).
   case allowSignInPrompts
   /// Experimental "Classic sidebar": on, the sidebar stays as it was; off, the changes being tried out come in

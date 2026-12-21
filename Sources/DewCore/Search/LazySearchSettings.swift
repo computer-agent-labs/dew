@@ -58,6 +58,7 @@ public enum LazySearchSettings {
     "auto-picture-in-picture": "automatic picture in picture pip float video",
     "remember-side-page-per-workspace": "remember side page split screen workspace switch collapse close hide reopen",
     "close-side-page-on-navigation": "close side page split screen switch navigate page tab",
+    "multiple-empty-pages": "allow multiple empty pages new page tab blank several many keep",
     "auto-collapse-ask-dew": "auto collapse ask dew agent sidebar panel close hide switch page new page workspace",
   ]
 

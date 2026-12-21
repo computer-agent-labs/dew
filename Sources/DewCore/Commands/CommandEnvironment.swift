@@ -563,6 +563,7 @@ public final class CommandEnvironment {
   /// pane's page (`keyboardIn`), whose Esc and keys are that page's. True when it went.
   @discardableResult
   public func dropEmbeddedNewPageSearchIfNotItsPages(keyboardIn area: FocusArea? = nil) -> Bool {
+    leaveSearchOfKeptPagesNotShown()
     guard case .lazySearch(let request)? = modals.modal, let page = request.newPageID else { return false }
     let inSide = request.modifiers?.contains(.side) == true
     let otherPane: FocusArea = inSide ? .primary : .secondary
@@ -571,12 +572,25 @@ public final class CommandEnvironment {
     return true
   }
 
+  /// Modern: an empty page that stays (`CommandContext.keepsEmptyPage`) and isn't shown any more has left its own
+  /// search, so stepping back onto it with Dew's single keys doesn't put the caret in its field, which would take the
+  /// next one. Classic has the caret there again, as other browsers do.
+  private func leaveSearchOfKeptPagesNotShown() {
+    let window = ownSearch
+    guard shortcuts.mappingMode == .modern, !window.pages.isEmpty else { return }
+    for page in window.pages where page != context.primaryTabID && page != context.secondaryTabID
+      && !window.left.contains(page) && context.keepsEmptyPage(page) {
+      window.left.insert(page)
+    }
+  }
+
   /// The New Page in this pane can be given up for something to go back to: Quick's way back, a workspace that
   /// closes when empty, another page of the pane, or, for the Side Page's, the main pane's page (its Esc closes
-  /// the split and the keyboard goes back there). A sole ordinary New Page has nowhere to go.
+  /// the split and the keyboard goes back there). A sole ordinary New Page has nowhere to go, and one that stays
+  /// (`CommandContext.keepsEmptyPage`) is only closed, never given up.
   public func embeddedNewPageCanGoBack(inSide: Bool) -> Bool {
     guard let page = (inSide ? context.secondaryTabID : context.primaryTabID).flatMap({ context.tab($0) }), page.isFreshNewPage,
-          let workspace = context.currentWorkspace else { return false }
+          !context.keepsEmptyPage(page.id), let workspace = context.currentWorkspace else { return false }
     if workspace.isQuick || workspace.closesWhenEmpty { return true }
     if inSide, context.primaryTabID != nil { return true }
     return context.tabs(inWorkspace: workspace.id).contains { $0.id != page.id && $0.isInSideView == inSide && !$0.isPendingDeletion }
@@ -865,7 +879,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     if isEmbeddedNewPageSearch(modals.modal), case .lazySearch(let request)? = modals.modal {
       panes = [request.modifiers?.contains(.side) == true ? context.secondaryTabID : context.primaryTabID]
     }
-    let going = panes.compactMap { $0 }.filter { context.tab($0)?.isFreshNewPage == true }
+    let going = panes.compactMap { $0 }.filter { context.tab($0)?.isFreshNewPage == true && !context.keepsEmptyPage($0) }
     // A private window's own workspace this would empty (Esc on the New Page New Private Window opened it with, nothing
     // else in it): the window closes, its workspace going with it as a window leaving it takes it, rather than the
     // workspace closing under the window and the window showing another. Not the last window, whose close quits.

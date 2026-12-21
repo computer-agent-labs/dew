@@ -672,6 +672,40 @@ final class QuickWorkspaceTests: XCTestCase {
                    "Work's page was never activated while passing through")
   }
 
+  /// With "Allow multiple empty pages" on, a New Page Dew opens on the way (a workspace switch landing on one, Q's) still
+  /// goes when it's left unused and Esc still goes back; one the person asked for stays, and is landed on again.
+  func testPagesThatOpenByThemselvesStillGoWithMultipleEmptyPagesOn() throws {
+    let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
+    let homePage = Fixture.tab("https://home.example", in: home)
+    let workPage = Fixture.tab("https://work.example", in: work)
+    actions.goToTab(workPage)
+    actions.goToTab(homePage)
+    actions.preferences.multipleEmptyPages = true
+    actions.preferences.workspaceSwitchLanding = .newPage
+
+    actions.goToWorkspace(work)
+    XCTAssertTrue(work.primaryTab?.isFreshNewPage == true)
+    actions.goToWorkspace(home, opensNewPage: false)
+    XCTAssertEqual(work.tabs, [workPage], "passing through leaves none behind")
+
+    // ⌘T on the page landed on: both are the person's now.
+    actions.goToWorkspace(work)
+    let asked = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    actions.goToWorkspace(home, opensNewPage: false)
+    XCTAssertEqual(work.tabs.filter(\.isFreshNewPage).count, 2)
+    actions.goToWorkspace(work)
+    XCTAssertTrue(work.primaryTab === asked, "an empty page shown there already is the one landed on")
+    XCTAssertEqual(work.tabs.filter(\.isFreshNewPage).count, 2)
+    actions.goToWorkspace(home, opensNewPage: false)
+
+    let quick = actions.ensureQuick()
+    let page = try XCTUnwrap(actions.openQuick())
+    XCTAssertTrue(actions.openQuick() === page, "Q again: the one waiting")
+    actions.discardNewPage(page)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(library.currentWorkspace === home, "Esc goes back where Q was pressed")
+  }
+
   /// Empty workspace, attached side page, and excluded transitions (`goToTab`, Agents, Playground, other window,
   /// `openQuick`, `createWorkspace`, same workspace) all behave cleanly under `.newPage`.
   func testWorkspaceSwitchLandingEdgeCases() throws {

@@ -1414,6 +1414,11 @@ enum GeneralPreferences {
                                       selected: { positions.firstIndex(of: ctx.newPagePosition) ?? 0 },
                                       pick: { ctx.newPagePosition = positions[$0] }),
                      unavailable: classic),
+        // Off, a list has one empty New Page, which goes when it's left (`BrowserTab.staysEmpty`).
+        Settings.Row(title: "Allow multiple empty pages", subtitle: SettingsSearch.multipleEmptyPagesLine,
+                         control: .toggle(id: "Allow multiple empty pages", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.multipleEmptyPages) },
+                                          set: { ctx.setBoolPreference(.multipleEmptyPages, $0) })),
         Settings.Row(title: "When switching workspaces",
                      subtitle: SettingsSearch.workspaceSwitchLandingLine,
                      control: .picker(id: "When switching workspaces", titles: switchLandings.map(\.title),

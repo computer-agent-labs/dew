@@ -676,33 +676,39 @@ public extension CommandEnvironment {
   /// ⌘T never takes a New Page away: on a New Page already (its own search up, or a New Page's floating bar) it stays
   /// there, the caret back in its field; Esc is what gives it up. Over any other Lazy Search the bar closes, except from
   /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
+  /// With "Allow multiple empty pages" on, ⌘T on a New Page opens another.
   func newPageCommand(inSide: Bool) {
     // Still the presentation that opened by itself, a moment ago (not another bar opened since).
     let rightAfterNaming = openedAfterNaming.map {
       $0.modalID == modals.modalID && ProcessInfo.processInfo.systemUptime - $0.at < timing.newPageAfterNamingKeepsOpen
     } ?? false
     openedAfterNaming = nil
+    let opensAnother = context.boolPreference(.multipleEmptyPages)
     if !inSide, isEmbeddedNewPageSearch(modals.modal) {
       // ⌘T on the New Page's own search, main's or the Side Page's: the page stays, whatever is in the field (it never
       // toggles back to the page before, nor empties an incognito workspace, which would leave it), and the caret goes
       // back to the field with its text selected, as the search presses down and springs back: "you're already here".
       // Not right after a workspace was named.
       if rightAfterNaming { return }
-      currentLazySearchModel()?.showAlreadyHere()
-      return
-    }
-    if !inSide, case .lazySearch(let request)? = modals.modal {
+      if !opensAnother {
+        currentLazySearchModel()?.showAlreadyHere()
+        return
+      }
+    } else if !inSide, case .lazySearch(let request)? = modals.modal {
       // Opened by itself as the new workspace was named: the ⌘T pressed out of habit right behind it doesn't close it.
       if rightAfterNaming { return }
       // A New Page's floating bar (its own search can't show there): the page stays, as above.
       if request.createLastTab, !request.opensInMiniWindow, !modals.showingInMiniWindow,
          context.primaryTabID.flatMap({ context.tab($0) })?.isFreshNewPage == true {
-        currentLazySearchModel()?.requestFieldFocus()
+        if !opensAnother {
+          currentLazySearchModel()?.requestFieldFocus()
+          return
+        }
+      } else {
+        if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
+        modals.dismiss()
         return
       }
-      if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
-      modals.dismiss()
-      return
     }
     context.newPage(inSide: inSide)
     presentLazySearch(inSide: inSide, createLastTab: true)
@@ -715,7 +721,8 @@ public extension CommandEnvironment {
     // A ⌘T pressed before this ran already opened it: left open (toggling would close it). Anything else opened meanwhile
     // (the click that kept the name, on Add favorites): left in front.
     guard modals.modal == nil else { return }
-    newPageCommand(inSide: false)
+    // On its New Page already: its search opens there, never a second page the person didn't ask for.
+    if !openEmbeddedNewPageSearch(inSide: false) { newPageCommand(inSide: false) }
     if case .lazySearch? = modals.modal { openedAfterNaming = (ProcessInfo.processInfo.systemUptime, modals.modalID) }
   }
 

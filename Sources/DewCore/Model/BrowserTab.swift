@@ -252,6 +252,11 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// A New Page with nothing on it: a Look it up report an earlier build
   /// saved, and its sources (children), make it a page to keep.
   public var isFreshNewPage: Bool { isNewPage && liveState.pageReport == nil && liveState.keptReportJSON == nil && !children.contains { !$0.liveState.pendingDeletion } }
+  /// An empty New Page that stays until it's closed, as other browsers' tabs do: with "Allow multiple empty pages" on, one
+  /// the person opened. Leaving it, Esc and New page don't take it. Off, or one that opened by itself: false.
+  public var staysEmpty: Bool {
+    isFreshNewPage && !liveState.goesWhenLeft && workspace?.library?.multipleEmptyPagesSetting() == true
+  }
   /// The page is its workspace's main-pane page. Read through `primaryOf` first: a view that asks of a page that isn't
   /// (every sidebar row but one) then depends on that page's own count, not on the workspace's `primaryTab`, so showing
   /// another page (⌘T's bar closing, a switch) redraws only the two rows whose answer changes, not every row the list

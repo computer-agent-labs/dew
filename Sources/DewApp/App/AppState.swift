@@ -1526,7 +1526,7 @@ final class AppState {
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .addressBarInSidebar, .stoplightIsland, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
          .peekPinnedPageLinks, .keepPeekOpen, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
-         .agentsFullAccess, .askBeforeKeepingLoaded, .closeSidePageOnNavigation:
+         .agentsFullAccess, .askBeforeKeepingLoaded, .closeSidePageOnNavigation, .multipleEmptyPages:
       break
     case .automaticPictureInPicture:
       // Its once-a-second read while Dew is in the back starts or ends with the switch.

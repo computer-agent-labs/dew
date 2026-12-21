@@ -690,6 +690,37 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(env.restoreEmbeddedNewPageSearch(), "asked for again: it comes back by itself as before")
   }
 
+  /// "Allow multiple empty pages" on: ⌘T on a New Page opens another, its search ready, and Esc leaves the page there in
+  /// both styles. Back on one left behind: Classic has the caret in its search again; Modern keeps Dew's single keys, so
+  /// stepping through the list doesn't stop in a field.
+  func testWithMultipleEmptyPagesOnNewPageOpensAnotherAndEscKeepsThem() {
+    context.setBoolPreference(.multipleEmptyPages, true)
+    for mode in [ShortcutMappingMode.classic, .modern] {
+      env.setMappingMode(mode)
+      let site = context.tabs.first { !$0.isFreshNewPage && !$0.isInSideView && $0.workspaceID == context.currentWorkspaceID }!.id
+      context.primaryTabID = site
+      context.clearLog()
+      let first = openPageSearch().page
+      let second = openPageSearch().page
+      XCTAssertNotEqual(first, second, "\(mode): ⌘T on a New Page opens another")
+      XCTAssertEqual(env.modals.modal, newPageBar(), "\(mode): on the new one's own search")
+
+      env.modals.clickOut(keyboardShortcut: true)
+      XCTAssertEqual(context.primaryTabID, second, "\(mode): Esc keeps the page")
+      XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab(") }, "\(mode): and closes none")
+      XCTAssertEqual(env.modals.modal, mode == .classic ? newPageBar() : nil, "\(mode): Modern leaves the field")
+
+      context.primaryTabID = site
+      env.dropEmbeddedNewPageSearchIfNotItsPages()
+      XCTAssertNil(env.modals.modal)
+      context.primaryTabID = first
+      XCTAssertEqual(env.restoreEmbeddedNewPageSearch(), mode == .classic, "\(mode): stepping back onto one left behind")
+      env.modals.dismiss()
+      XCTAssertTrue(env.openEmbeddedNewPageSearch(inSide: false), "\(mode): a click on its field opens it")
+      env.modals.dismiss()
+    }
+  }
+
   /// ⌘L on a New Page whose search never opened (one restored at launch, shown with its field at rest): its own search,
   /// the page's address field, in both styles, never a Lazy Search over the New Page. Another page's ⌘L keeps its bar.
   func testEditingANewPagesAddressOpensItsOwnSearch() throws {

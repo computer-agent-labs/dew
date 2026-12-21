@@ -203,6 +203,8 @@ public enum DewSettings {
           keywords: "side page split screen workspace switch remember collapse close hide reopen"),
     .bool("close-side-page-on-navigation", section: "Pages & Links", title: "Close Side Page when navigating", .closeSidePageOnNavigation,
           keywords: "side page split screen close hide switch navigate page tab"),
+    .bool("multiple-empty-pages", section: "Pages & Links", title: "Allow multiple empty pages", .multipleEmptyPages,
+          keywords: "new page tab empty blank several many unlimited more than one keep stay reuse browser limit number of open tabs at once"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
@@ -664,7 +666,7 @@ public enum DewSettings {
   public static let helpCardKeys: Set<String> = Set<String>([
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "stoplight-island", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
-    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace", "close-side-page-on-navigation",
+    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace", "close-side-page-on-navigation", "multiple-empty-pages",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",

@@ -78,6 +78,11 @@ public final class Preferences {
   public var closeSidePageOnNavigation: Bool {
     didSet { defaults.set(closeSidePageOnNavigation, forKey: Keys.closeSidePageOnNavigation) }
   }
+  /// Settings › Pages & Links › "Allow multiple empty pages" (default off): New page opens another empty page each time,
+  /// and an empty one stays until it's closed (`BrowserTab.staysEmpty`). Off, a list has one, and it goes when it's left.
+  public var multipleEmptyPages: Bool {
+    didSet { defaults.set(multipleEmptyPages, forKey: Keys.multipleEmptyPages) }
+  }
   /// Settings › Pages & Links › "Open new pages at" (`NewPagePosition`; default `.top`): where newly opened pages
   /// appear in their list (top under the hairline or bottom of the list). Synced across Macs.
   public var newPagePosition: NewPagePosition {
@@ -490,6 +495,7 @@ public final class Preferences {
     automaticPictureInPicture = defaults.object(forKey: Keys.automaticPictureInPicture) as? Bool ?? true
     rememberSidePagePerWorkspace = defaults.object(forKey: Keys.rememberSidePagePerWorkspace) as? Bool ?? true
     closeSidePageOnNavigation = defaults.object(forKey: Keys.closeSidePageOnNavigation) as? Bool ?? false
+    multipleEmptyPages = defaults.object(forKey: Keys.multipleEmptyPages) as? Bool ?? false
     newPagePosition = defaults.string(forKey: Keys.newPagePosition).flatMap(NewPagePosition.init(rawValue:)) ?? .top
     favoriteRows = (defaults.object(forKey: Keys.favoriteRows) as? Int).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
     workspaceSwitchLanding = defaults.string(forKey: Keys.workspaceSwitchLanding)
@@ -555,6 +561,7 @@ public final class Preferences {
     case .automaticPictureInPicture: return automaticPictureInPicture
     case .rememberSidePagePerWorkspace: return rememberSidePagePerWorkspace
     case .closeSidePageOnNavigation: return closeSidePageOnNavigation
+    case .multipleEmptyPages: return multipleEmptyPages
     case .classicSidebar: return classicSidebar
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
@@ -599,6 +606,7 @@ public final class Preferences {
     case .automaticPictureInPicture: automaticPictureInPicture = value
     case .rememberSidePagePerWorkspace: rememberSidePagePerWorkspace = value
     case .closeSidePageOnNavigation: closeSidePageOnNavigation = value
+    case .multipleEmptyPages: multipleEmptyPages = value
     case .classicSidebar: classicSidebar = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
@@ -682,6 +690,7 @@ public final class Preferences {
     public static let automaticPictureInPicture = "automaticPictureInPicture"
     public static let rememberSidePagePerWorkspace = "rememberSidePagePerWorkspace"
     public static let closeSidePageOnNavigation = "closeSidePageOnNavigation"
+    public static let multipleEmptyPages = "multipleEmptyPages"
     public static let newPagePosition = "newPagePosition"
     public static let favoriteRows = "favoriteRows"
     public static let workspaceSwitchLanding = "workspaceSwitchLanding"

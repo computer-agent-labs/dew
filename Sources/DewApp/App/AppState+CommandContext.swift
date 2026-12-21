@@ -369,6 +369,8 @@ extension AppState: CommandContext {
     actions.discardNewPage(tab)
   }
 
+  func keepsEmptyPage(_ tabID: UUID) -> Bool { findTab(tabID)?.staysEmpty == true }
+
   func dropNewPageAfterSidePick(_ tabID: UUID, sideBefore: UUID?) {
     guard let tab = findTab(tabID) else { return }
     actions.dropNewPageAfterSidePick(tab, sideBefore: sideBefore)

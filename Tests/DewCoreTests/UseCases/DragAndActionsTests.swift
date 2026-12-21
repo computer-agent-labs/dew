@@ -1396,6 +1396,81 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a"], "a fresh New Page disappears when you switch away")
   }
 
+  // MARK: Allow multiple empty pages
+
+  /// On: every New Page asked for is another one, each stays when left (for a page, for another workspace), and closing
+  /// one goes back to the one before it.
+  func testWithMultipleEmptyPagesOnEachNewPageIsAnotherAndStays() throws {
+    let a = tab("a")
+    let other = Fixture.workspace("Other", in: library)
+    actions.goToTab(a)
+    actions.preferences.multipleEmptyPages = true
+    let pages = try (0..<3).map { _ in try XCTUnwrap(actions.newPage(openCommandBar: false)) }
+    XCTAssertEqual(Set(pages.map(\.id)).count, 3, "three presses, three pages")
+    XCTAssertTrue(ws.primaryTab === pages[2])
+    let sides = try (0..<2).map { _ in try XCTUnwrap(actions.newPage(inSide: true, openCommandBar: false)) }
+    XCTAssertEqual(ws.secondaryTabs.count, 2, "the Side Page's too")
+
+    actions.goToTab(a)
+    actions.goToWorkspace(other)
+    actions.goToWorkspace(ws)
+    XCTAssertEqual(ws.tabs.filter(\.isFreshNewPage).count, 5, "none goes when it's left")
+
+    actions.goToTab(pages[2])
+    pages[2].liveState.shownBeforeNewPage = pages[1]
+    actions.removeTab(pages[2])
+    XCTAssertTrue(ws.primaryTab === pages[1], "closed: the empty page before it")
+    XCTAssertFalse(ws.tabs.contains(pages[2]))
+    _ = sides
+  }
+
+  /// Turned off again: the empty pages there are taken up and go as they're left, as ever.
+  func testTurningMultipleEmptyPagesOffTidiesThemAsTheyAreLeft() throws {
+    let a = tab("a")
+    let other = Fixture.workspace("Other", in: library)
+    actions.goToTab(a)
+    actions.preferences.multipleEmptyPages = true
+    for _ in 0..<3 { actions.newPage(openCommandBar: false) }
+    actions.preferences.multipleEmptyPages = false
+    actions.newPage(openCommandBar: false)
+    XCTAssertLessThanOrEqual(ws.tabs.filter(\.isFreshNewPage).count, 3, "no new one while one is there")
+    actions.goToWorkspace(other)
+    XCTAssertEqual(ws.tabs, [a], "leaving the workspace takes them all")
+  }
+
+  /// An incognito workspace that closes when empty isn't kept open by empty pages alone; with a page in it, both stay.
+  func testAnIncognitoWorkspaceOfOnlyEmptyPagesStillCloses() throws {
+    actions.preferences.multipleEmptyPages = true
+    let empty = actions.createPrivateWorkspace()
+    for _ in 0..<2 { actions.newPage(openCommandBar: false) }
+    XCTAssertEqual(empty.tabs.count, 2)
+    actions.goToWorkspace(ws)
+    XCTAssertFalse(library.workspaces.contains(empty))
+
+    let used = actions.createPrivateWorkspace()
+    actions.createTab(in: used, url: URL(string: "https://a.example")!, switchToTab: true)
+    actions.newPage(openCommandBar: false)
+    actions.goToWorkspace(ws)
+    XCTAssertTrue(library.workspaces.contains(used))
+    XCTAssertEqual(used.tabs.count, 2)
+  }
+
+  /// The setting, everywhere it's found and changed: `dew settings`, Dew Agent's card, sync, Settings' and Lazy Search's.
+  func testMultipleEmptyPagesIsASettingDewAgentCanChange() throws {
+    let key = "multiple-empty-pages"
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    XCTAssertEqual(try DewSettings.set(key, to: "on", env: env), "true")
+    XCTAssertTrue(context.boolPreference(.multipleEmptyPages))
+    XCTAssertEqual(DewSettings.helpAccess(key), .card)
+    XCTAssertTrue(DewSettings.syncs(key))
+    XCTAssertTrue(LiveSyncRecords.syncedSwitches.contains(.multipleEmptyPages))
+    XCTAssertTrue(UIAnchors.isPointable("settings.\(key)"))
+    XCTAssertTrue(SettingsSearch.entries().contains { $0.anchor == "settings.\(key)" })
+    XCTAssertEqual(try DewSettings.set(key, to: "off", env: env), "false")
+    XCTAssertEqual(LazySearchSettings.rows(for: "multiple empty pages on", env: env).first?.key, key)
+  }
+
   /// ⌘T then Esc (the command bar's click-out removes the unused New Page this way): back to the page left, not the
   /// one after the New Page, which is first under the New Page button.
   func testAnUnusedNewPageGoesBackToThePageShownBeforeIt() {

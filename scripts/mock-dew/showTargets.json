@@ -494,6 +494,12 @@
       "place" : "Settings › Pages & Links › Pages"
     },
     {
+      "description" : "Allow multiple empty pages, in Settings › Pages & Links.",
+      "id" : "settings.multiple-empty-pages",
+      "name" : "Allow multiple empty pages",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Peek links from favorites, in Settings › Pages & Links.",
       "id" : "settings.peek-favorite-links",
       "name" : "Peek links from favorites",

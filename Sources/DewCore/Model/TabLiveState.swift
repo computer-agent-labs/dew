@@ -274,6 +274,10 @@ public final class TabLiveState {
     public init(workspace: Workspace?, favorite: BrowserTab?) { self.workspace = workspace; self.favorite = favorite }
   }
   @ObservationIgnored public var quickSource: QuickSource?
+  /// This New Page opened by itself (Q's, a workspace switch landing on one), not because the person asked for another:
+  /// left unused it goes, with "Allow multiple empty pages" on too (`BrowserTab.staysEmpty`), so passing through
+  /// workspaces leaves none behind.
+  public var goesWhenLeft = false
   public weak var favoriteBeforeNewPage: BrowserTab?
   public var focusBeforeNewPage: FocusedPane?
   /// A Side New Page: what the window's right panel showed when it took it (Dew Agent, Downloads, hidden…).
