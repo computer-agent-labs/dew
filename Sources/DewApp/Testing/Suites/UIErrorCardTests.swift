@@ -45,7 +45,6 @@ extension UISuites {
       try await ctx.waitUntil("the load failed (no such host)", timeout: 15) { live.loadState.error != nil }
       ctx.expectEqual(live.loadState.error?.code, ErrorPageContent.NetError.nameNotResolved, "the host doesn't resolve")
       try await ctx.waitUntil("Dew's card in the mini-window", timeout: 3) { cardShows() }
-      await ctx.sleep(0.8)  // its appearance
       ctx.capture(mini, "mini-window-error-card-105")
 
       // A server refusing its handshakes (-113): Dew's card retries at Chrome's 1 s and 5 s, as in a pane.
@@ -59,7 +58,6 @@ extension UISuites {
         let browser = try ctx.unwrap(app.runtime.browser(for: tab), "the page's browser")
         let failuresBefore = browser.state.loadFailureCount
         let refusedBefore = await f.startingRefused()
-        await ctx.sleep(0.8)  // its appearance
         ctx.capture(mini, "mini-window-error-card-113")
         try await ctx.waitUntil("Dew's 1 s and 5 s tries went out and were refused", timeout: 10) {
           retry.triesStarted == triesBefore + 2 && live.navigationPendingSince == nil && retry.isScheduled(tab.id)
@@ -82,7 +80,6 @@ extension UISuites {
       app.runtime.navigate(tab, to: origin.appending(path: "nav/b.html"))
       try await ctx.waitUntil("the load failed (server down)", timeout: 15) { live.loadState.error?.code == -102 }
       try await ctx.waitUntil("Dew's card in the mini-window", timeout: 3) { cardShows() }
-      await ctx.sleep(0.8)  // its appearance
       ctx.capture(mini, "mini-window-error-card-102")
       let triesBefore = retry.triesStarted
       let up = await f.setComeback(up: true)
@@ -159,6 +156,67 @@ extension UISuites {
       }
       ctx.expectEqual(app.mainPaneTab?.id, tab.id, "its opener is the page in front again")
     }
+
+    s.test("error card: a link Dew can't open shows its card at once on each load and reload, fully drawn: no grow, slide or fade in",
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ids = try await ctx.workspace(d, "Error card appears", tree: [("page", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let id = try ctx.unwrap(ids["page"], "page")
+      try await ctx.clickRow(d, w, id)
+      _ = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      ctx.onCleanup { tab.liveState.loadState = .loaded(nil) }
+      @MainActor func card() -> ErrorPage? {
+        var view = ConnectionSpec.view("content.errorPage.action", in: w)
+        while let v = view, !(v is ErrorPage) { view = v.superview }
+        return view as? ErrorPage
+      }
+      // Recorded only when asked for (`DEW_E2E_RECORD_VIDEO=1` in `DEW_E2E_APP_ENV`, for a before/after pair).
+      let frames = ctx.artifactDirectory.appendingPathComponent("error-card-reload")
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: w.contentView?.bounds ?? .zero, fps: 60, seconds: 10) : nil
+      if E2EVideoRecorder.isRequested && recorder == nil { ctx.log("no video: window capture unavailable") }
+      ctx.onCleanup { _ = try? await recorder?.finish(to: frames) }
+      /// Watches each new card for 0.6 s from when it shows, every 8 ms (a grow-in crosses the card in about 0.1 s),
+      /// returning the samples where something between its button and the card was scaled, moved, faded or animating,
+      /// as the screen draws it (the presentation layers).
+      @MainActor func watchNewCard(after old: ErrorPage?, _ what: String) async throws -> [String] {
+        try await ctx.waitUntil("\(what): a new card", timeout: 10) { card().map { $0 !== old } ?? false }
+        let start = E2EInput.now
+        var off: [String] = []
+        while E2EInput.now - start < 0.6 {
+          if let page = card(), var view = ConnectionSpec.view("content.errorPage.action", in: w) {
+            while true {
+              if let layer = view.layer {
+                let shown = layer.presentation() ?? layer
+                let moving = (layer.animationKeys() ?? []).filter { $0.contains("transform") || $0.contains("opacity") }
+                if shown.opacity < 0.99 || !CATransform3DIsIdentity(shown.transform) || !moving.isEmpty {
+                  let at = String(format: "%.3f s", E2EInput.now - start)
+                  off.append("\(at) \(type(of: view)): opacity \(shown.opacity), scale \(shown.transform.m11), \(moving)")
+                }
+              }
+              if view === page { break }
+              guard let up = view.superview else { break }
+              view = up
+            }
+          }
+          await ctx.sleep(0.008)
+        }
+        return off
+      }
+
+      app.runtime.navigate(tab, to: try ctx.unwrap(URL(string: "nosuchapp://x"), "the link"))
+      let loaded = try await watchNewCard(after: nil, "the load")
+      let code = tab.liveState.loadState.error?.code
+      ctx.expect([ErrorPageContent.NetError.unknownURLScheme, ErrorPageContent.NetError.disallowedURLScheme].contains(code ?? 0),
+                 "a scheme Dew can't open", "\(code.map(String.init) ?? "no error")")
+      ctx.expect(loaded.isEmpty, "the load's card shows at once, fully drawn", loaded.prefix(5).joined(separator: "; "))
+      let first = card()
+      app.runtime.reload(tab, byPerson: true)
+      let reloaded = try await watchNewCard(after: first, "the reload")
+      ctx.expect(reloaded.isEmpty, "the reload's card shows at once, fully drawn", reloaded.prefix(5).joined(separator: "; "))
+      ctx.capture(w, "error-card-reloaded")
+    }
     s.test("error card: with no internet it offers Catch the Raccoon: the game's raccoon, which plays its moves once (none under Reduce Motion), and the main button with no Try Again; Return opens the game on its own page over Main's whole page area; real keys and clicks play it offline, and it keeps only its best score and sound",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -216,7 +274,6 @@ extension UISuites {
       _ = try await ctx.visibleControl(play, in: w, RaccoonPlayButton.title, timeout: 5)
       let raccoon = try await RaccoonE2E.raccoon(ctx, w)
       try await ctx.waitUntil("the raccoon runs in", timeout: 3) { raccoon.isMoving }
-      await ctx.sleep(0.8)  // the card springs in
       ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: w) == nil, "no Try Again: the page loads again by itself")
       let offer = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Catch the Raccoon!")
       let shown = try ctx.unwrap(E2EViewFrames.frame(RaccoonCardView.id, in: w), "the raccoon")
@@ -654,7 +711,7 @@ extension UISuites {
         (E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 999) < 240
       }
       let narrow = try await RaccoonE2E.raccoon(ctx, w)
-      await ctx.sleep(0.8)  // the card springs in
+      await ctx.sleep(0.8)  // the pane narrows
       ctx.expect(E2EViewFrames.frame(play, in: w) == nil && E2EViewFrames.frame("content.errorPage.action", in: w) == nil,
                  "below 240 pt no button")
       ctx.expect(!narrow.isMoving, "too small for the game's button: the raccoon sits")
@@ -670,7 +727,7 @@ extension UISuites {
 
       panel.width = 300
       _ = try await ctx.visibleControl(play, in: w, "Catch the Raccoon! in the side card", timeout: 5)
-      await ctx.sleep(0.8)  // the pane widens and the card springs in
+      await ctx.sleep(0.8)  // the pane widens
       let card = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Catch the Raccoon! in the side card")
       let whole = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: w), "the side card")
       let raccoonFrame = try ctx.unwrap(E2EViewFrames.frame(RaccoonCardView.id, in: w), "the raccoon in the side card")
@@ -766,7 +823,6 @@ extension UISuites {
                                                  size: size)
         small.orderFront(nil)
         try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame(RaccoonCardView.id, in: small) != nil }
-        await ctx.sleep(0.8)  // the card springs in
         return small
       }
       let small = try await card(CGSize(width: 240, height: 200))
@@ -842,7 +898,6 @@ extension UISuites {
       // The same card as Main's: the game's raccoon, and no Try Again.
       ctx.expect(E2EViewFrames.frame(RaccoonCardView.id, in: mini).map(card.contains) ?? false, "the raccoon on the mini-window's card")
       ctx.expect(E2EViewFrames.frame("content.errorPage.action", in: mini) == nil, "no Try Again on the mini-window's card")
-      await ctx.sleep(0.8)  // the card springs in
       ctx.capture(mini, "mini-window-raccoon-card")
       // Pictures for people (a shots run): the mini-window's card, light and dark.
       try await E2EWindowHelpers.captureBothAppearances(ctx, mini, "mini-window-raccoon-card")
@@ -1085,7 +1140,7 @@ enum RaccoonE2E {
 
   /// Clicks `id` (Play, by default) and waits for the game's page to draw.
   static func open(_ ctx: E2EContext, _ w: NSWindow, clicking id: String = play) async throws -> LockedWebView {
-    // The card springs in from a dot: click once it has its size.
+    // Click once the control's frame has settled.
     var last = NSRect.zero
     try await ctx.waitUntil("\(id) settled", timeout: 5) {
       let frame = E2EViewFrames.frame(id, in: w) ?? .zero

@@ -3,7 +3,7 @@ import DewCore
 
 /// The native error page: the 50 pt bold emoji in a 55 pt frame, 25 pt above the 28 pt bold title, 10 pt above the
 /// secondary title-3 light text (at most 600 wide), the one button 25 + 10 pt under it; on the palette's background
-/// below the band; it springs in from 1 % and fades in (`.spring()`) when it appears.
+/// below the band; it shows at once, fully drawn, when it appears (no spring or fade in).
 ///
 /// With no internet (−106; not over a Peek or pop-up: `RaccoonGame.offered`) the card offers the
 /// game, Catch the Raccoon, as Chrome's offline page offers its dino: the game's raccoon (`RaccoonCardView`) in the
@@ -102,8 +102,7 @@ final class ErrorPage: NSView {
   private var observation: StateObservation?
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
-  /// `popup`: the warning of that Peek's or pop-up's page (`tab` is the page it's over). It shows at once there,
-  /// without the spring in: over a Peek its spring was seen to stop at its first frames.
+  /// `popup`: the warning of that Peek's or pop-up's page (`tab` is the page it's over).
   init(app: AppState, tab: BrowserTab, error: LoadError, popup: (any BrowserHandle)? = nil) {
     self.app = app
     self.tab = tab
@@ -199,8 +198,6 @@ final class ErrorPage: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var appeared = false
-
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil {
@@ -218,22 +215,6 @@ final class ErrorPage: NSView {
         return nil
       }
     }
-    guard window != nil, !appeared else { return }
-    appeared = true
-    guard popup == nil else { return }
-    layoutSubtreeIfNeeded()
-    guard let layer = column.layer, let motion = AnimationPolicy.app(.spring) else { return }
-    // Scaled about its middle from 1 %, faded in.
-    let mid = CGPoint(x: column.bounds.midX, y: column.bounds.midY)
-    let small = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-mid.x, -mid.y, 0), CATransform3DMakeScale(0.01, 0.01, 1)),
-                                    CATransform3DMakeTranslation(mid.x, mid.y, 0))
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    layer.transform = small
-    layer.opacity = 0
-    CATransaction.commit()
-    LayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), animation: motion)
-    LayerMotion.set(layer, "opacity", to: 1, animation: motion)
   }
 
   static let openInChromium = "Open in Chromium"
