@@ -142,7 +142,7 @@ public final class KeyboardLayoutCharacters {
   /// The digit a number-row key is under ⌘ alone (`ShortcutKeyCharacters.numberRowDigit`).
   nonisolated public static func numberRowDigit(_ keyCode: UInt16, layoutID: String?) -> Character? {
     guard let index = digitRowKeyCodes.firstIndex(of: keyCode) else { return nil }
-    if let layoutID, ["com.apple.keylayout.Dvorak-Left", "com.apple.keylayout.Dvorak-Right"].contains(layoutID) { return nil }
+    if layoutID == "com.apple.keylayout.Dvorak-Left" || layoutID == "com.apple.keylayout.Dvorak-Right" { return nil }
     return Character("\((index + 1) % 10)")
   }
 

@@ -34,27 +34,55 @@ final class KeyboardLayoutTests: XCTestCase {
     }
   }
 
-  private func layout(_ id: String) throws -> KeyboardLayoutCharacters {
+  private static var cachedLayouts: [String: KeyboardLayoutCharacters] = [:]
+
+  private func layout(_ id: String, keyboardType: UInt32? = nil) throws -> KeyboardLayoutCharacters {
+    if keyboardType == nil, let cached = Self.cachedLayouts[id] { return cached }
     guard let layout = KeyboardLayoutCharacters(sourceID: id) else { throw XCTSkip("\(id) isn't installed on this Mac") }
+    layout.keyboardType = keyboardType
+    if keyboardType == nil { Self.cachedLayouts[id] = layout }
     return layout
+  }
+
+  private func initialSettings(for mode: ShortcutMappingMode) -> CommandSettings {
+    var settings = CommandSettings()
+    if mode != settings.shortcutMappingMode {
+      settings.switchMappingMode(to: mode)
+      // Written for Dew (not in Focus) in both styles: keep it where switching style would move it.
+      settings.shortcutPreference = .preferWebsiteInFocusMode
+    }
+    return settings
   }
 
   /// `keyboardType`: the physical keyboard the layout is read for (this Mac's by default; `jisKeyboard`).
   private func rig(_ layoutID: String, mode: ShortcutMappingMode = .modern, keyboardType: UInt32? = nil) throws -> Rig {
-    let layout = try layout(layoutID)
-    layout.keyboardType = keyboardType
+    let layout = try layout(layoutID, keyboardType: keyboardType)
     let context = PreviewCommandContext.sample()
     context.focusedArea = .primary
-    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(), keyboardLayoutID: layoutID)
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(initialSettings(for: mode)),
+                                 keyboardLayoutID: layoutID)
     env.terminate = {}
-    if mode != env.shortcuts.mappingMode {
-      env.setMappingMode(mode)
-      // Written for Dew (not in Focus) in both styles: keep it where switching style would move it.
-      env.settings.settings.shortcutPreference = .preferWebsiteInFocusMode
-    }
     let translator = RecordedAppKitTranslator(layoutID: layoutID, layout: layout, answers: Self.appKitAnswers[layoutID] ?? [:])
     env.shortcuts.translator = translator
     return Rig(context: context, env: env, pipeline: KeyEventPipeline(env: env, translator: translator), layout: layout)
+  }
+
+  /// Reuses a layout's `CommandEnvironment` and `ShortcutStore` across presses with fresh context, modal and pipeline
+  /// state, falling back to a full rig if a command mutated settings.
+  private func freshPressRig(reusing base: inout Rig, layoutID: String, mode: ShortcutMappingMode) throws -> Rig {
+    if base.env.settings.settings != initialSettings(for: mode)
+      || base.env.keyboard.overrideMode || base.env.recentPages.isOpen {
+      base = try rig(layoutID, mode: mode)
+      return base
+    }
+    let context = PreviewCommandContext.sample()
+    context.focusedArea = .primary
+    base.env.retarget(to: context)
+    if base.env.modals.modal != nil { base.env.modals.dismiss() }
+    base.env.lastExecutedCommandID = nil
+    base.env.openedAfterNaming = nil
+    return Rig(context: context, env: base.env, pipeline: KeyEventPipeline(env: base.env, translator: base.pipeline.translator),
+               layout: base.layout)
   }
 
   private var page: KeyboardFocusSnapshot { KeyboardFocusSnapshot(window: .main, responder: .webContent(.primary), editableFocused: false) }
@@ -152,9 +180,10 @@ final class KeyboardLayoutTests: XCTestCase {
 
   private func checkEveryShortcutFollowsTheLabel(mode: ShortcutMappingMode) throws {
     var expected: [String: Outcome] = [:]
+    var usBase = try rig("com.apple.keylayout.US", mode: mode)
     for flags in Self.flagSets {
       for character in Self.shortcutCharacters {
-        let us = try rig("com.apple.keylayout.US", mode: mode)
+        let us = try freshPressRig(reusing: &usBase, layoutID: "com.apple.keylayout.US", mode: mode)
         expected["\(flags.glyphs)\(character)"] = press(us, character, flags)
       }
     }
@@ -162,7 +191,8 @@ final class KeyboardLayoutTests: XCTestCase {
     var movedChecks: [String] = []
     var checked = 0
     for id in Self.layouts {
-      guard KeyboardLayoutCharacters(sourceID: id) != nil else { continue }
+      guard (try? layout(id)) != nil else { continue }
+      var layoutBase = try rig(id, mode: mode)
       let table = KeyboardLayouts.table(forLayoutID: id)
       // A table moves single-key and ⌥ shortcuts onto other keys on purpose (German ⌥[ is ⌥5): checked by name below.
       let moved = Set(table?.map.flatMap { [$0.from, $0.to] } ?? [])
@@ -173,15 +203,15 @@ final class KeyboardLayoutTests: XCTestCase {
           // What the US key does (a shortcut there); keys that do nothing on US may type another shortcut's character
           // on a layout (Spanish ⌥ + ` types [): that's the typed-character rule, checked by name.
           guard let usOutcome = expected["\(flags.glyphs)\(character)"], usOutcome.command != nil || usOutcome.modal != nil else { continue }
-          let probe = try rig(id, mode: mode)
           // The key printing it. Digit keys under ⌥ / ⇧ / ⌃: `testCommandNumberRowKeysAreTheirDigits`.
-          var keyCode = key(probe, character, flags, labelOnly: true)
+          var keyCode = key(layoutBase, character, flags, labelOnly: true)
           if keyCode == nil, flags.contains(.command), let moved = Self.appKitAnswers[id]?["\(flags.glyphs)\(character)"] {
             // A ⌘ shortcut whose character no key prints: the key macOS gives it (French ⌘[ is ⌘^).
             keyCode = moved
             movedChecks.append("\(id) \(flags.glyphs)\(character)")
           }
           guard let keyCode else { continue }  // no key for it
+          let probe = try freshPressRig(reusing: &layoutBase, layoutID: id, mode: mode)
           let outcome = press(probe, keyCode: keyCode, flags)
           checked += 1
           if outcome != usOutcome {
@@ -666,17 +696,17 @@ private final class MenuTarget: NSObject {
 /// (`KeyboardLayoutTests.appKitAnswers`): AppKit itself only answers for the active layout.
 @MainActor
 private final class RecordedAppKitTranslator: KeyTranslating {
-  let base: SystemKeyTranslator
+  let layoutID: String
   let layout: KeyboardLayoutCharacters
   let answers: [String: UInt16]
   init(layoutID: String, layout: KeyboardLayoutCharacters, answers: [String: UInt16]) {
-    base = SystemKeyTranslator(layoutID: layoutID); self.layout = layout; self.answers = answers
+    self.layoutID = layoutID; self.layout = layout; self.answers = answers
   }
   func shortcutCharacters(forKeyCode keyCode: UInt16, command: Bool) -> ShortcutKeyCharacters {
-    base.shortcutCharacters(forKeyCode: keyCode, command: command)
+    layout.shortcutCharacters(forKeyCode: keyCode, command: command)
   }
-  func types(_ character: Character) -> Bool { base.types(character) }
-  var currentLayoutID: String? { base.currentLayoutID }
+  func types(_ character: Character) -> Bool { layout.types(character) }
+  var currentLayoutID: String? { layoutID }
   func commandKeyCode(for character: Character, modifiers: ShortcutModifiers) -> UInt16? {
     layout.typesUnderCommand(character) ? nil : answers["\(modifiers.intersection(.flagsThatMatter).glyphs)\(character)"]
   }

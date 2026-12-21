@@ -559,11 +559,9 @@ public enum DefaultShortcuts {
   public static let commandLineKey = Shortcut("k", .command)
   public static let commandLineKeyWebsiteFirst = Shortcut("k", [.command, .shift])
 
-  /// The style's defaults. `websiteFirst` ("When shortcuts clash: Always the website", `CommandSettings.websiteFirst`):
-  /// Command line's ⌘K moves to ⇧⌘K.
-  public static func defaults(for mode: ShortcutMappingMode, websiteFirst: Bool = false) -> ShortcutMapping {
-    var mapping = yieldingLast(mode == .modern ? modern : classicStyle)
-    if websiteFirst, let keys = mapping[.lazySearchCommands] {
+  private static func withWebsiteFirstCommandLine(_ base: ShortcutMapping) -> ShortcutMapping {
+    var mapping = base
+    if let keys = mapping[.lazySearchCommands] {
       mapping.set(keys.map { key in
         guard Shortcut(key.key, key.modifiers) == commandLineKey else { return key }
         var moved = commandLineKeyWebsiteFirst
@@ -573,6 +571,22 @@ public enum DefaultShortcuts {
       }, for: .lazySearchCommands)
     }
     return mapping
+  }
+
+  private static let modernDefaults: ShortcutMapping = yieldingLast(modern)
+  private static let modernWebsiteFirstDefaults: ShortcutMapping = withWebsiteFirstCommandLine(modernDefaults)
+  private static let classicDefaults: ShortcutMapping = yieldingLast(classicStyle)
+  private static let classicWebsiteFirstDefaults: ShortcutMapping = withWebsiteFirstCommandLine(classicDefaults)
+
+  /// The style's defaults. `websiteFirst` ("When shortcuts clash: Always the website", `CommandSettings.websiteFirst`):
+  /// Command line's ⌘K moves to ⇧⌘K.
+  public static func defaults(for mode: ShortcutMappingMode, websiteFirst: Bool = false) -> ShortcutMapping {
+    switch (mode, websiteFirst) {
+    case (.modern, false): return modernDefaults
+    case (.modern, true): return modernWebsiteFirstDefaults
+    case (.classic, false): return classicDefaults
+    case (.classic, true): return classicWebsiteFirstDefaults
+    }
   }
 
   /// Popup modal: commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,

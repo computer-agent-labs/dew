@@ -32,6 +32,11 @@ public final class ShortcutStore {
   public private(set) var standardMapping: ShortcutMapping = ShortcutMapping()
   /// Standard mapping converted through the keyboard-layout table. What the dispatcher uses.
   public private(set) var appMapping: ShortcutMapping = ShortcutMapping()
+  /// Popup-modal mapping: borrowed commands and Peek's own editable keys (`popupOnlyOrder`).
+  public private(set) var popupMapping: ShortcutMapping = ShortcutMapping()
+  /// Pop-out mini-window mapping: the mini-window commands of the app mapping (remaps applied and converted through the
+  /// keyboard layout like in the main window).
+  public private(set) var miniWindowMapping: ShortcutMapping = ShortcutMapping()
   /// Layout table in effect (`nil` → physical US/ABC positions are matched).
   public private(set) var layoutTable: KeyboardLayoutTable?
   public private(set) var layoutID: String?
@@ -52,6 +57,10 @@ public final class ShortcutStore {
 
   /// Bumped on every mapping change (menus rebuild their key equivalents).
   public private(set) var revision = 0
+  @ObservationIgnored private var cachedAppIndex: ShortcutDispatchIndex?
+  @ObservationIgnored private var cachedPopupIndex: ShortcutDispatchIndex?
+  @ObservationIgnored private var cachedMiniWindowIndex: ShortcutDispatchIndex?
+  @ObservationIgnored private var cachedPeekIndices: (overrideFlag: ShortcutModifiers, main: ShortcutDispatchIndex, miniWindow: ShortcutDispatchIndex)?
 
   public init(settings: CommandSettingsStore, remappableOrder: [CommandID], layoutID: String? = nil) {
     self.settings = settings
@@ -386,24 +395,6 @@ public final class ShortcutStore {
     a.key == b.key && a.matchingModifiers(overrideFlag: overrideFlag) == b.matchingModifiers(overrideFlag: overrideFlag)
   }
 
-  /// Popup-modal mapping: borrowed commands and Peek's own editable keys (`popupOnlyOrder`).
-  public var popupMapping: ShortcutMapping {
-    var mapping = ShortcutMapping()
-    for (popupCommand, source) in DefaultShortcuts.popupBorrowing {
-      if let shortcuts = standardMapping[source] { mapping.set(shortcuts, for: popupCommand) }
-    }
-    for id in DefaultShortcuts.popupOnlyOrder {
-      if let own = standardMapping[id], !own.isEmpty { mapping.set(own, for: id) }
-    }
-    return mapping
-  }
-
-  /// Pop-out mini-window mapping: the mini-window commands of the app mapping (remaps applied and converted through the
-  /// keyboard layout like in the main window).
-  public var miniWindowMapping: ShortcutMapping {
-    appMapping.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }
-  }
-
   public func mapping(for state: ShortcutMappingState) -> ShortcutMapping {
     switch state {
     case .app: return appMapping
@@ -411,6 +402,35 @@ public final class ShortcutStore {
     case .popout: return miniWindowMapping
     case .peek: return peekMapping(inMiniWindow: false)
     case .miniWindowPeek: return peekMapping(inMiniWindow: true)
+    }
+  }
+
+  /// Pre-indexed shortcut table for `KeyEventPipeline`, rebuilt lazily per `rebuild()` (and `overrideFlag` for Peek).
+  func dispatchIndex(for state: ShortcutMappingState, overrideFlag: ShortcutModifiers) -> ShortcutDispatchIndex {
+    switch state {
+    case .app:
+      if let cachedAppIndex { return cachedAppIndex }
+      let built = ShortcutDispatchIndex(mapping: appMapping)
+      cachedAppIndex = built
+      return built
+    case .popup:
+      if let cachedPopupIndex { return cachedPopupIndex }
+      let built = ShortcutDispatchIndex(mapping: popupMapping)
+      cachedPopupIndex = built
+      return built
+    case .popout:
+      if let cachedMiniWindowIndex { return cachedMiniWindowIndex }
+      let built = ShortcutDispatchIndex(mapping: miniWindowMapping)
+      cachedMiniWindowIndex = built
+      return built
+    case .peek, .miniWindowPeek:
+      if let cached = cachedPeekIndices, cached.overrideFlag == overrideFlag {
+        return state == .miniWindowPeek ? cached.miniWindow : cached.main
+      }
+      let main = ShortcutDispatchIndex(mapping: peekMapping(inMiniWindow: false))
+      let miniWindow = ShortcutDispatchIndex(mapping: peekMapping(inMiniWindow: true))
+      cachedPeekIndices = (overrideFlag, main, miniWindow)
+      return state == .miniWindowPeek ? miniWindow : main
     }
   }
 
@@ -643,6 +663,19 @@ public final class ShortcutStore {
       app = app.mapShortcuts { table.convert($0) }
     }
     appMapping = app
+    var popup = ShortcutMapping()
+    for (popupCommand, source) in DefaultShortcuts.popupBorrowing {
+      if let shortcuts = standardMapping[source] { popup.set(shortcuts, for: popupCommand) }
+    }
+    for id in DefaultShortcuts.popupOnlyOrder {
+      if let own = standardMapping[id], !own.isEmpty { popup.set(own, for: id) }
+    }
+    popupMapping = popup
+    miniWindowMapping = app.filter { DefaultShortcuts.miniWindowCommands.contains($0.id) }
+    cachedAppIndex = nil
+    cachedPopupIndex = nil
+    cachedMiniWindowIndex = nil
+    cachedPeekIndices = nil
     revision += 1
     prepareCommandKeys()
   }
@@ -651,5 +684,115 @@ public final class ShortcutStore {
   private func prepareCommandKeys() {
     guard let translator else { return }
     translator.prepareCommandKeys(for: appMapping.entries.flatMap(\.shortcuts) + popupMapping.entries.flatMap(\.shortcuts))
+  }
+}
+
+/// Pre-indexed shortcut table for `KeyEventPipeline`, owned by `ShortcutStore` and cleared on every `rebuild()`.
+struct ShortcutDispatchIndex: Sendable {
+  struct Item: Sendable {
+    let id: CommandID
+    let shortcut: Shortcut
+    /// Position in the mapping's flattened priority order (breaks ties when a tier checks two characters).
+    let order: Int
+    /// `shortcut.matchingModifiers(overrideFlag: .function)`.
+    let fnFlags: ShortcutModifiers
+    /// `shortcut.matchingModifiers(overrideFlag: .control)` (identical for every non-`.function` override flag).
+    let nonFnFlags: ShortcutModifiers
+    let isSingleKey: Bool
+    let isCommandZ: Bool
+    let isNumberCommandDigit: Bool
+    let isCommandLayerBehind: Bool
+
+    @inline(__always)
+    func matchingFlags(overrideFlag: ShortcutModifiers) -> ShortcutModifiers {
+      overrideFlag == .function ? fnFlags : nonFnFlags
+    }
+  }
+
+  /// Every `(command, shortcut)` pair in mapping priority order.
+  let all: [Item]
+  /// Items grouped by `shortcut.key.character`, each bucket in mapping priority order.
+  let byCharacter: [Character: [Item]]
+
+  private static let commandZ = Shortcut("z", .command)
+
+  @MainActor
+  init(mapping: ShortcutMapping, registry: CommandRegistry = .standard) {
+    var all: [Item] = []
+    var byCharacter: [Character: [Item]] = [:]
+    var order = 0
+    for entry in mapping.entries {
+      let id = entry.id
+      let commandLayerBehind = registry[id]?.layerBehind == true
+      let isNumberCommand = KeyEventPipeline.numberCommands.contains(id)
+      for shortcut in entry.shortcuts {
+        let character = shortcut.key.character
+        let item = Item(
+          id: id,
+          shortcut: shortcut,
+          order: order,
+          fnFlags: shortcut.matchingModifiers(overrideFlag: .function),
+          nonFnFlags: shortcut.matchingModifiers(overrideFlag: .control),
+          isSingleKey: shortcut.isSingleKey,
+          isCommandZ: shortcut == Self.commandZ,
+          isNumberCommandDigit: isNumberCommand && ("0"..."9").contains(character),
+          isCommandLayerBehind: commandLayerBehind
+        )
+        all.append(item)
+        byCharacter[character, default: []].append(item)
+        order += 1
+      }
+    }
+    self.all = all
+    self.byCharacter = byCharacter
+  }
+
+  /// Visits every item whose character appears in `tier`, in exact mapping priority order. Return `false` to stop.
+  @inline(__always)
+  func forEachCandidate(in tier: MatchTier, _ body: (Item) -> Bool) {
+    let c1 = tier.first.character
+    let b1 = byCharacter[c1]
+    guard let second = tier.second, second.character != c1 else {
+      if let b1 {
+        for item in b1 {
+          if !body(item) { return }
+        }
+      }
+      return
+    }
+    let b2 = byCharacter[second.character]
+    guard let b1, !b1.isEmpty else {
+      if let b2 {
+        for item in b2 {
+          if !body(item) { return }
+        }
+      }
+      return
+    }
+    guard let b2, !b2.isEmpty else {
+      for item in b1 {
+        if !body(item) { return }
+      }
+      return
+    }
+    var i = 0
+    var j = 0
+    while i < b1.count && j < b2.count {
+      if b1[i].order < b2[j].order {
+        if !body(b1[i]) { return }
+        i += 1
+      } else {
+        if !body(b2[j]) { return }
+        j += 1
+      }
+    }
+    while i < b1.count {
+      if !body(b1[i]) { return }
+      i += 1
+    }
+    while j < b2.count {
+      if !body(b2[j]) { return }
+      j += 1
+    }
   }
 }

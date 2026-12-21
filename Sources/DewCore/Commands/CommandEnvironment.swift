@@ -260,7 +260,7 @@ public final class CommandEnvironment {
   private var keptUserCommandIDs: KeptUserCommandIDs?
 
   /// Last command run through `run(_:)` (shortcut pipeline, command bar, menus) — E2E / diagnostics.
-  public private(set) var lastExecutedCommandID: CommandID?
+  public internal(set) var lastExecutedCommandID: CommandID?
   /// Extra history rows merged into Lazy Search snapshots (E2E latency stress: `e2eSeedHistory`).
   public var syntheticHistory: [HistoryEntry] = []
   /// The agents driving Dew lately, for Lazy Search (the app's `AgentPresence`); nil: none.

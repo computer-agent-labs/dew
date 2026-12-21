@@ -538,11 +538,11 @@ public final class KeyEventPipeline {
   /// A number command (Go to workspace N, Go to page N) on ⌃ + a digit (⇧ too): the key types nothing in a field and is
   /// none of its editing keys (macOS gives ⌃2 a control character), so a page's field passes it on to Dew as it does ⌘
   /// keys: Classic's workspace numbers (⌃1…⌃9). Other commands someone put on a ⌃ digit stay the field's.
-  private static func isControlDigit(_ shortcut: Shortcut, flags: ShortcutModifiers, of id: CommandID) -> Bool {
-    flags.subtracting(.shift) == .control && ("0"..."9").contains(shortcut.key.character) && numberCommands.contains(id)
+  private static func isControlDigit(_ item: ShortcutDispatchIndex.Item, flags: ShortcutModifiers) -> Bool {
+    item.isNumberCommandDigit && flags.subtracting(.shift) == .control
   }
 
-  private static let numberCommands = Set((0..<9).map(CommandID.goToWorkspace) + (0..<9).map(CommandID.goToPage))
+  static let numberCommands = Set((0..<9).map(CommandID.goToWorkspace) + (0..<9).map(CommandID.goToPage))
 
   /// A number-row key, by what it prints or the digit it is (AZERTY's & key is 1).
   private static func isDigitKey(_ keys: ShortcutKeyCharacters) -> Bool {
@@ -555,47 +555,81 @@ public final class KeyEventPipeline {
     // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
     // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
     if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return nil }
+    let settings = env.settings.settings
+    let overrideFlag = settings.overrideModifier.flag
+    let overrideMode = keyboard.overrideMode
     // Strip `.function` when fn is the override modifier (macOS sets fn on arrow / Page Up / Page Down events, and
     // `matchingModifiers(overrideFlag: .function)` leaves it off those shortcuts), or the override flag when held.
-    let flags = env.overrideFlag == .function || keyboard.overrideMode
-      ? event.relevantModifiers.subtracting(env.overrideFlag)
+    let flags = overrideFlag == .function || overrideMode
+      ? event.relevantModifiers.subtracting(overrideFlag)
       : event.relevantModifiers
+    let keys = shortcutCharacters(event)
     // Typed into a field without ⌘ (and no override key): only a ⌘ shortcut or a number on ⌃ + a digit may run after the
     // page (the field rule below), and a ⌘ shortcut matches only an event with ⌘ (`MatchKey`: its own modifiers, or none of ⌘ for
     // a key typed with ⇧), a ⌃ digit only a ⌃ key on the number row. So no shortcut does, and the walk over every
     // shortcut is skipped: it ran for each key typed into a page, before the page had it and again after.
-    if usesKeyFastPaths, snapshot.editableFocused, !keyboard.overrideMode, !flags.contains(.command),
-       !(flags.subtracting(.shift) == .control && Self.isDigitKey(shortcutCharacters(event))) { return nil }
+    if usesKeyFastPaths, snapshot.editableFocused, !overrideMode, !flags.contains(.command),
+       !(flags.subtracting(.shift) == .control && Self.isDigitKey(keys)) { return nil }
     let state = env.guaranteedMappingState(snapshot)
-    let mapping = env.shortcuts.mapping(for: state)
-    let pairs = mapping.pairs
+    let index = env.shortcuts.dispatchIndex(for: state, overrideFlag: overrideFlag)
     // "Always the website": every shortcut with ⌥ or ⌃ the page passed on too, as Chromium runs any browser shortcut the
     // page didn't consume. Not single keys (⇧ or none): Chrome has none, and Blink reports a key-down it didn't cancel
     // as unhandled even when it acts on the key later (Space scrolls on keypress), so D or Space would run in both.
     // Others: ⌘ and layer-behind ones.
-    let everyKey = env.settings.settings.shortcutPreference == .preferWebsite
-    for tier in matchTiers(event, keys: shortcutCharacters(event)) {
-      for pair in pairs {
-        let shortcut = pair.shortcut
-        // ⌘Z the page passed on is Dew's undo, also under "Always the website" (whose page had it first); not while a
-        // field is being edited (there it undoes typing, like ⌘C / ⌘V are the field's), nor in Focus mode while the
-        // website is preferred (`commandZMayUndo`).
-        guard shortcut != Shortcut("z", .command) || keyboard.overrideMode
-                || (!snapshot.editableFocused && env.commandZMayUndo(snapshot)) else { continue }
-        let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
-        // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
-        // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts and ⌃ digits
-        // (`isControlDigit`), or override mode. Dew's own rule, also under "Always the website": Chrome offers that
-        // key-down to the browser too, but has no Mac shortcut on a letter or an ⌥ letter for it to run. Checked before
-        // the layer-behind test: it is the cheap one, and for every key typed into a page's field it ends the pair.
-        guard !shortcut.isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { continue }
-        guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode
-                || Self.isControlDigit(shortcut, flags: shortcutFlags, of: pair.id) else { continue }
-        // The one rule for what runs after the page; `ShortcutStore.isOffOverPages` reads it too, so a key that never runs
-        // over a page shows as off.
-        guard shortcut.runsAfterPage(everyKey: everyKey, commandLayerBehind: env.isLayerBehind(pair.id)) else { continue }
-        guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags) else { continue }
-        return (pair.id, shortcut)
+    let everyKey = settings.shortcutPreference == .preferWebsite
+    let singleKeysEnabled = settings.enableSingleKeyShortcuts
+    let editableFocused = snapshot.editableFocused
+    var commandZAllowed: Bool?
+    let tiers = matchTiers(event, keys: keys)
+
+    @inline(__always)
+    func allows(_ item: ShortcutDispatchIndex.Item, shortcutFlags: ShortcutModifiers) -> Bool {
+      // ⌘Z the page passed on is Dew's undo, also under "Always the website" (whose page had it first); not while a
+      // field is being edited (there it undoes typing, like ⌘C / ⌘V are the field's), nor in Focus mode while the
+      // website is preferred (`commandZMayUndo`).
+      if item.isCommandZ && !overrideMode {
+        if editableFocused { return false }
+        let allowed = commandZAllowed ?? {
+          let value = env.commandZMayUndo(snapshot)
+          commandZAllowed = value
+          return value
+        }()
+        if !allowed { return false }
+      }
+      // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
+      // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts and ⌃ digits
+      // (`isControlDigit`), or override mode. Dew's own rule, also under "Always the website": Chrome offers that
+      // key-down to the browser too, but has no Mac shortcut on a letter or an ⌥ letter for it to run.
+      if item.isSingleKey && !singleKeysEnabled { return false }
+      if !shortcutFlags.contains(.command) && editableFocused && !overrideMode {
+        if !Self.isControlDigit(item, flags: shortcutFlags) { return false }
+      }
+      // The one rule for what runs after the page; `ShortcutStore.isOffOverPages` reads it too, so a key that never runs
+      // over a page shows as off.
+      return item.shortcut.runsAfterPage(everyKey: everyKey, commandLayerBehind: item.isCommandLayerBehind)
+    }
+
+    if usesKeyFastPaths {
+      for tier in tiers {
+        var hit: (id: CommandID, shortcut: Shortcut)?
+        index.forEachCandidate(in: tier) { item in
+          let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
+          guard tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags),
+                allows(item, shortcutFlags: shortcutFlags) else { return true }
+          hit = (item.id, item.shortcut)
+          return false
+        }
+        if let hit { return hit }
+      }
+      return nil
+    }
+
+    for tier in tiers {
+      for item in index.all {
+        let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
+        guard tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags),
+              allows(item, shortcutFlags: shortcutFlags) else { continue }
+        return (item.id, item.shortcut)
       }
     }
     return nil
@@ -603,11 +637,15 @@ public final class KeyEventPipeline {
 
   /// Whether the event is one of `id`'s keys in the app's mapping, matched as the dispatch matches them.
   private func isShortcut(_ event: KeyEvent, keys: ShortcutKeyCharacters, of id: CommandID) -> Bool {
-    let eventFlags = event.relevantModifiers.subtracting(env.overrideFlag)
+    let overrideFlag = env.overrideFlag
+    let eventFlags = event.relevantModifiers.subtracting(overrideFlag)
     let shortcuts = (env.shortcuts.appMapping[id] ?? []).filter { !env.shortcuts.isDisabled($0) }
-    return matchTiers(event, keys: keys).contains { tier in
-      shortcuts.contains { tier.matches($0, shortcutFlags: $0.matchingModifiers(overrideFlag: env.overrideFlag), eventFlags: eventFlags) }
+    for tier in matchTiers(event, keys: keys) {
+      if shortcuts.contains(where: { tier.matches($0, shortcutFlags: $0.matchingModifiers(overrideFlag: overrideFlag), eventFlags: eventFlags) }) {
+        return true
+      }
     }
+    return false
   }
 
   // MARK: - Main dispatch (step 14)
@@ -628,47 +666,61 @@ public final class KeyEventPipeline {
     }
     var keys = keys
     keys.label = label
-    let eventFlags = event.relevantModifiers.subtracting(env.overrideFlag)
+    let settings = env.settings.settings
+    let overrideFlag = settings.overrideModifier.flag
+    let eventFlags = event.relevantModifiers.subtracting(overrideFlag)
     let isSingleKey = eventFlags.subtracting(.shift).isEmpty
     guard let state = overrideMapping ?? env.strictMappingState(snapshot),
-          !isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { return nil }
+          !isSingleKey || settings.enableSingleKeyShortcuts else { return nil }
 
     let shortcutsBlocked = env.shortcutMode(includePanelOverride: true, snapshot: snapshot) == .preferWebsite
     // Layer-behind shortcuts run now when no page has the key (none will hand it back): native UI of the main window,
     // or a mini-window whose page doesn't hold the keyboard (the window itself, just opened or its header clicked).
     let appChromeFocused = snapshot.miniWindowTabID == nil ? context.focusedArea == .app : !snapshot.isWebContent
-    let pairs = env.shortcuts.mapping(for: state).pairs
+    let index = env.shortcuts.dispatchIndex(for: state, overrideFlag: overrideFlag)
+    let isClassic = settings.shortcutMappingMode == .classic
     for tier in matchTiers(event, keys: keys, typed: typed) {
       var waitsForPage = false
-      for pair in pairs {
-        let shortcut = pair.shortcut
-        guard tier.matches(shortcut, shortcutFlags: shortcut.matchingModifiers(overrideFlag: env.overrideFlag), eventFlags: eventFlags) else { continue }
-        let layerBehind = env.isLayerBehind(pair.id) || shortcut.layerBehind
+      var decided = false
+      var dispatch: KeyDispatch?
+      index.forEachCandidate(in: tier) { item in
+        let shortcut = item.shortcut
+        let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
+        guard tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: eventFlags) else { return true }
+        let layerBehind = item.isCommandLayerBehind || shortcut.layerBehind
         guard overrideMapping != nil || !layerBehind || appChromeFocused else {
           // The mapping's keys went through the layout table; Chrome's list didn't.
           waitsForPage = waitsForPage || DefaultShortcuts.chrome.contains { chrome in
-            chrome.priority == .pageFirst && chrome.command == pair.id && env.shortcuts.onLayout(chrome.shortcut) == shortcut
+            chrome.priority == .pageFirst && chrome.command == item.id && env.shortcuts.onLayout(chrome.shortcut) == shortcut
           }
-          continue
+          return true
         }
-        if shortcutsBlocked && !env.isGlobal(pair.id) {
+        if shortcutsBlocked && !env.isGlobal(item.id) {
           // Blocked: the key goes to the page; a quick second press shows a toast (on keyUp, `processShortcutOnKeyUp`).
           // (Never with the override key held: Dew has the keys then.)
           processShortcutOnKeyUp = (event.keyCode, event.modifiers, keptShortcut(event, snapshot: snapshot))
-          return nil
+          decided = true
+          return false
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
         // Ask Dew's too: held, its panel closes and stays closed (step 9c).
-        if event.isARepeat, pair.id == .showAllWorkspaces || pair.id == .toggleAssistant { return consumed(event) }
-        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat,
+        if event.isARepeat, item.id == .showAllWorkspaces || item.id == .toggleAssistant {
+          dispatch = consumed(event)
+          decided = true
+          return false
+        }
+        env.run(item.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat,
                 via: env.classicAliasCommand(for: shortcut) == nil ? .key : .classicKey)
         env.classicShortcutNudgeIfNeeded(for: shortcut)
-        return consumed(event)
+        dispatch = consumed(event)
+        decided = true
+        return false
       }
+      if decided { return dispatch }
       // Classic: the key's page-first Chrome shortcut waits for the page; a later tier doesn't take the key from it
       // (a custom table moving ⌘, to the key typing "d": that key waits for the page, it isn't ⌘D). Dew's own keys are
       // left as they were.
-      if waitsForPage && env.shortcuts.mappingMode == .classic { return nil }
+      if waitsForPage && isClassic { return nil }
     }
     return nil
   }
@@ -729,24 +781,44 @@ public final class KeyEventPipeline {
     guard let state = state ?? env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
     let flags = event.relevantModifiers
     let overrideFlag = env.overrideFlag
+    let flagsWithoutOverride = flags.subtracting(overrideFlag)
+    let checkWithoutOverride = flagsWithoutOverride != flags
     let tiers = matchTiers(event, keys: keys)
-    func hits(_ tier: [MatchKey], _ shortcut: Shortcut) -> Bool {
-      let shortcutFlags = shortcut.matchingModifiers(overrideFlag: overrideFlag)
-      return tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
-        || tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags.subtracting(overrideFlag))
-    }
-    let entries = env.shortcuts.mapping(for: state).entries
-    // Only a reserved shortcut runs here: when none matches the key in any tier, nothing does, and the pass below is
-    // skipped (it ran for every key typed into a page).
-    guard !usesKeyFastPaths || entries.contains(where: { entry in
-      entry.shortcuts.contains { shortcut in shortcut.reserved && tiers.contains { hits($0, shortcut) } }
-    }) else { return nil }
-    let pairs = entries.flatMap { entry in entry.shortcuts.map { (id: entry.id, shortcut: $0) } }
+    let index = env.shortcuts.dispatchIndex(for: state, overrideFlag: overrideFlag)
     // Tier by tier, as in main dispatch. A reserved shortcut runs only when the first shortcut the key matches is it.
+    if usesKeyFastPaths {
+      for tier in tiers {
+        var matchedAny = false
+        var reservedID: CommandID?
+        index.forEachCandidate(in: tier) { item in
+          let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
+          if tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
+            || (checkWithoutOverride && tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flagsWithoutOverride)) {
+            if item.shortcut.reserved {
+              reservedID = item.id
+              matchedAny = true
+              return false
+            }
+            matchedAny = true
+          }
+          return true
+        }
+        if matchedAny { return reservedID }
+      }
+      return nil
+    }
+
     for tier in tiers {
-      let matches = pairs.filter { hits(tier, $0.shortcut) }
-      if matches.isEmpty { continue }
-      return matches.first(where: { $0.shortcut.reserved })?.id
+      var matchedAny = false
+      for item in index.all {
+        let shortcutFlags = item.matchingFlags(overrideFlag: overrideFlag)
+        if tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
+          || (checkWithoutOverride && tier.matches(item.shortcut, shortcutFlags: shortcutFlags, eventFlags: flagsWithoutOverride)) {
+          if item.shortcut.reserved { return item.id }
+          matchedAny = true
+        }
+      }
+      if matchedAny { return nil }
     }
     return nil
   }
@@ -934,22 +1006,43 @@ public final class KeyEventPipeline {
   ///      ⌘Ö / ⌘Ä. One lookup per key.
   ///   4. "+" as "=" off the number row (Chrome zooms in on ⌘+ as on ⌘=: German and Nordic have a "+" key and
   ///      no "=" key).
-  private func matchTiers(_ event: KeyEvent, keys: ShortcutKeyCharacters, typed: Character?? = nil) -> [[MatchKey]] {
+  private func matchTiers(_ event: KeyEvent, keys: ShortcutKeyCharacters, typed: Character?? = nil) -> MatchTiers {
     let flags = event.relevantModifiers
-    if flags == .command, let digit = keys.numberRowDigit { return [[.character(digit)]] }
-    let first = [keys.label, keys.digit].compactMap { $0 }.map { MatchKey.character($0) }
+    var tiers = MatchTiers()
+    if flags == .command, let digit = keys.numberRowDigit {
+      tiers.t0 = MatchTier(.character(digit))
+      return tiers
+    }
+    if let label = keys.label {
+      tiers.append(MatchTier(.character(label), keys.digit.map { .character($0) }))
+    } else if let digit = keys.digit {
+      tiers.append(MatchTier(.character(digit)))
+    }
     // With ⌃ a letter types a control character (⌃I is a tab): that's not a key's character.
-    let typed = (typed ?? event.characters?.first).flatMap { character in
-      flags.contains(.control) && character.unicodeScalars.allSatisfy({ $0.value < 0x20 }) ? nil : character
+    let typedChar: Character?
+    if let candidate = typed ?? event.characters?.first {
+      if flags.contains(.control), candidate.unicodeScalars.allSatisfy({ $0.value < 0x20 }) {
+        typedChar = nil
+      } else {
+        typedChar = candidate
+      }
+    } else {
+      typedChar = nil
     }
-    let second = [typed].compactMap { $0 }.map { character in
-      flags.contains(.shift) && !flags.contains(.command) && !translator.types(character) ? MatchKey.typedWithShift(character) : .character(character)
+    if let character = typedChar {
+      let key: MatchKey = flags.contains(.shift) && !flags.contains(.command) && !translator.types(character)
+        ? .typedWithShift(character)
+        : .character(character)
+      tiers.append(MatchTier(key))
     }
-    let third = [flags.contains(.command) ? translator.commandCharacter(forKeyCode: event.keyCode, modifiers: flags) : nil]
-      .compactMap { $0 }.map { MatchKey.character($0) }
+    if flags.contains(.command), let commandChar = translator.commandCharacter(forKeyCode: event.keyCode, modifiers: flags) {
+      tiers.append(MatchTier(.character(commandChar)))
+    }
     // Off the number row (Czech's "+" key is 1).
-    let fourth: [MatchKey] = keys.numberRowDigit == nil && (keys.label == "+" || typed == "+") ? [.character("=")] : []
-    return [first, second, third, fourth].filter { !$0.isEmpty }
+    if keys.numberRowDigit == nil, keys.label == "+" || typedChar == "+" {
+      tiers.append(MatchTier(.character("=")))
+    }
+    return tiers
   }
 
   /// Swallow the event and remember it so the matching keyUp is swallowed too (e.g. Space opening Lazy Search must not
@@ -1068,19 +1161,73 @@ enum MatchKey {
   case character(Character)
   /// A character typed with the ⇧ the layout needs for it: a shortcut without ⌘ on it matches with or without its ⇧.
   case typedWithShift(Character)
+
+  @inline(__always)
+  var character: Character {
+    switch self {
+    case .character(let c), .typedWithShift(let c): return c
+    }
+  }
+
+  @inline(__always)
+  func matches(_ character: Character, shortcutFlags: ShortcutModifiers, eventFlags: ShortcutModifiers) -> Bool {
+    switch self {
+    case .character(let c):
+      return shortcutFlags == eventFlags && c == character
+    case .typedWithShift(let c):
+      return !shortcutFlags.contains(.command)
+        && shortcutFlags.subtracting(.shift) == eventFlags.subtracting(.shift)
+        && c == character
+    }
+  }
 }
 
-extension Array where Element == MatchKey {
-  /// The shortcut is one of these, with its modifiers.
+/// Zero-allocation tier (1 or 2 keys) for `KeyEventPipeline.matchTiers`.
+struct MatchTier {
+  let first: MatchKey
+  let second: MatchKey?
+
+  init(_ first: MatchKey, _ second: MatchKey? = nil) {
+    self.first = first
+    self.second = second
+  }
+
+  @inline(__always)
   func matches(_ shortcut: Shortcut, shortcutFlags: ShortcutModifiers, eventFlags: ShortcutModifiers) -> Bool {
-    contains { key in
-      switch key {
-      case .character(let character):
-        return character == shortcut.key.character && shortcutFlags == eventFlags
-      case .typedWithShift(let character):
-        return character == shortcut.key.character && !shortcutFlags.contains(.command)
-          && shortcutFlags.subtracting(.shift) == eventFlags.subtracting(.shift)
+    if first.matches(shortcut.key.character, shortcutFlags: shortcutFlags, eventFlags: eventFlags) { return true }
+    if let second, second.matches(shortcut.key.character, shortcutFlags: shortcutFlags, eventFlags: eventFlags) { return true }
+    return false
+  }
+}
+
+/// Zero-allocation sequence of up to 4 non-empty tiers (`KeyEventPipeline.matchTiers`).
+struct MatchTiers: Sequence {
+  var t0: MatchTier?
+  var t1: MatchTier?
+  var t2: MatchTier?
+  var t3: MatchTier?
+
+  mutating func append(_ tier: MatchTier) {
+    if t0 == nil { t0 = tier }
+    else if t1 == nil { t1 = tier }
+    else if t2 == nil { t2 = tier }
+    else { t3 = tier }
+  }
+
+  struct Iterator: IteratorProtocol {
+    let tiers: MatchTiers
+    var index = 0
+    mutating func next() -> MatchTier? {
+      defer { index += 1 }
+      switch index {
+      case 0: return tiers.t0
+      case 1: return tiers.t1
+      case 2: return tiers.t2
+      case 3: return tiers.t3
+      default: return nil
       }
     }
   }
+
+  func makeIterator() -> Iterator { Iterator(tiers: self) }
 }
