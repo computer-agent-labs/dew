@@ -210,8 +210,11 @@ extension BrowserActions {
 
   /// `tab` shown as the workspace's main page.
   private func show(_ tab: BrowserTab, in workspace: Workspace) {
+    let navigatesToAnotherMainPage = workspace.primaryTab !== tab
+    if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
     endFavoriteForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
+    if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
     workspace.liveState.focusedOn = .primary
   }
 
