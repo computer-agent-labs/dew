@@ -140,6 +140,7 @@ extension UIAnchors {
     "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .pagesAndLinks),
     "auto-picture-in-picture": SettingPlace("Automatic Picture in Picture", .pagesAndLinks),
     "remember-side-page-per-workspace": SettingPlace("Remember Side Page per workspace", .pagesAndLinks),
+    "close-side-page-on-navigation": SettingPlace("Close Side Page when navigating", .pagesAndLinks),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "default-engine": SettingPlace("Engine", .websiteSettings(.settings), shownWhen: "in Default settings"),

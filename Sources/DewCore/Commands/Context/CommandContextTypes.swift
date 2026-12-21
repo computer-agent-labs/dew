@@ -426,6 +426,9 @@ public enum AppPreference: String, Sendable, CaseIterable {
   /// Settings › Pages & Links "Remember Side Page per workspace" (`WorkspaceSidePageMemory`): on by default; off
   /// collapses loose Side Pages when switching workspaces.
   case rememberSidePagePerWorkspace
+  /// Settings › Pages & Links "Close Side Page when navigating" (off by default): hides the open loose Side Page when
+  /// navigating to another main page.
+  case closeSidePageOnNavigation
   /// Websites › "Sign-in prompts" (FedCM's own prompts, One Tap).
   case allowSignInPrompts
   /// Experimental "Classic sidebar": on, the sidebar stays as it was; off, the changes being tried out come in

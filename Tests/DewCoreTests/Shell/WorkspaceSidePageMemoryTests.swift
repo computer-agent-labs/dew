@@ -525,4 +525,46 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertEqual(lazy.first?.target, "true")
     XCTAssertEqual(lazy.first?.verb, "Turn on")
   }
+
+  func testCloseSidePageOnNavigationSettingClosesLooseSidePage() throws {
+    let ws = Fixture.workspace("W", in: library)
+    let first = page("first", in: ws)
+    let second = page("second", in: ws)
+    let side = page("side", in: ws, side: true)
+    actions.setPrimary(first, in: ws)
+    actions.setSecondary(side, in: ws)
+    library.currentWorkspace = ws
+    effects.setSplitScreen(open: true)
+
+    XCTAssertFalse(preferences.closeSidePageOnNavigation, "off by default")
+    actions.goToTab(second)
+    XCTAssertTrue(effects.isSplitScreenOpen, "the default keeps the Side Page open")
+
+    preferences.closeSidePageOnNavigation = true
+    actions.goToTab(first)
+    effects.setSplitScreen(open: true)
+    actions.goToTab(second)
+    XCTAssertFalse(effects.isSplitScreenOpen, "navigation closes the Side Page")
+    XCTAssertTrue(ws.secondaryTab === side, "the Side Page stays available in the sidebar")
+    XCTAssertFalse(memory.isOpen(ws), "closed navigation clears remembered open state")
+
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    XCTAssertEqual(try DewSettings.set("close-side-page-on-navigation", to: "on", env: env), "true")
+    XCTAssertTrue(context.boolPreference(.closeSidePageOnNavigation))
+    XCTAssertTrue(DewSettings.syncs("close-side-page-on-navigation"))
+    XCTAssertTrue(LiveSyncRecords.syncedSwitches.contains(.closeSidePageOnNavigation))
+    XCTAssertEqual(DewSettings.helpAccess("close-side-page-on-navigation"), .card)
+    XCTAssertTrue(UIAnchors.isPointable("settings.close-side-page-on-navigation"))
+    XCTAssertEqual(UIAnchors.describe("settings.close-side-page-on-navigation"),
+                   "Close Side Page when navigating, in Settings › Pages & Links.")
+    let entries = SettingsSearch.entries()
+    let entry = try XCTUnwrap(entries.first { $0.anchor == "settings.close-side-page-on-navigation" })
+    XCTAssertEqual(entry.label, "Close Side Page when navigating")
+    XCTAssertEqual(entry.subtitle, SettingsSearch.closeSidePageOnNavigationLine)
+    let lazy = LazySearchSettings.rows(for: "close side page on navigation on", env: env)
+    XCTAssertEqual(lazy.first?.key, "close-side-page-on-navigation")
+    XCTAssertEqual(lazy.first?.target, "true")
+    XCTAssertEqual(lazy.first?.verb, "Turn on")
+  }
 }

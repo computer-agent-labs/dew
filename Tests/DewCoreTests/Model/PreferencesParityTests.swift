@@ -67,6 +67,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.automaticPageWidthFit)
     XCTAssertTrue(prefs.automaticPictureInPicture, "Automatic Picture in Picture: on")
     XCTAssertTrue(prefs.rememberSidePagePerWorkspace, "Remember Side Page per workspace: on")
+    XCTAssertFalse(prefs.closeSidePageOnNavigation, "Close Side Page when navigating: off")
     XCTAssertEqual(prefs.newPagePosition, .top, "Open new pages at: Top by default")
     XCTAssertEqual(prefs.favoriteRows, 2, "Favorite rows: two by default, six favorites")
     XCTAssertEqual(prefs.workspaceSwitchLanding, .lastVisited, "When switching workspaces: Last visited page by default")
@@ -136,6 +137,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .automaticPageWidthFit: K.automaticPageWidthFit, .automaticPictureInPicture: K.automaticPictureInPicture,
       .rememberSidePagePerWorkspace: K.rememberSidePagePerWorkspace,
+      .closeSidePageOnNavigation: K.closeSidePageOnNavigation,
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews, .missionControlOverlay: K.missionControlOverlay,
       .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar,

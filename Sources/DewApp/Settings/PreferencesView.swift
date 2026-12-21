@@ -1433,6 +1433,10 @@ enum GeneralPreferences {
                          control: .toggle(id: "Remember Side Page per workspace", disabled: false, disabledValue: false,
                                           get: { ctx.boolPreference(.rememberSidePagePerWorkspace) },
                                           set: { ctx.setBoolPreference(.rememberSidePagePerWorkspace, $0) })),
+        Settings.Row(title: "Close Side Page when navigating", subtitle: SettingsSearch.closeSidePageOnNavigationLine,
+                         control: .toggle(id: "Close Side Page when navigating", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.closeSidePageOnNavigation) },
+                                          set: { ctx.setBoolPreference(.closeSidePageOnNavigation, $0) })),
       ]
       return [
         Settings.Group(title: "Links from other apps", footer: linksFooter, rows: links),

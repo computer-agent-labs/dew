@@ -178,6 +178,16 @@ public final class BrowserActions {
     return fx.isSplitScreenOpen
   }
 
+  /// Hides a loose Side Page when navigation moves to another main page. The tab stays in the Side section so the
+  /// person can open it again, and attached pairs remain page-specific and continue to follow their main page.
+  private func closeSidePageForNavigation(in workspace: Workspace?) {
+    guard preferences.closeSidePageOnNavigation, let workspace, workspace === library.currentWorkspace,
+          let side = workspace.secondaryTab, workspace.attachedMain(of: side) == nil,
+          isSplitScreenShowingSidePage else { return }
+    sidePageMemory.setOpen(false, for: workspace)
+    fx.setSplitScreen(open: false)
+  }
+
   public var currentWorkspace: Workspace? { library.currentWorkspace }
 
   // MARK: - Active pointers
@@ -407,6 +417,9 @@ public final class BrowserActions {
     if tab.isFavorite { goToFavorite(tab); return }
     guard let workspace = tab.workspace else { return }
     let elsewhere = inItsWindow && library.isShownInOtherWindow(workspace)
+    let navigatesToAnotherMainPage = !tab.displayInSideView
+      && (library.currentWorkspace !== workspace || library.currentWorkspace?.primaryTab !== tab)
+    if navigatesToAnotherMainPage && !elsewhere { closeSidePageForNavigation(in: library.currentWorkspace) }
     // Shown in another window: it comes forward first, so the page (and a split screen it opens) shows there.
     if library.isShownInOtherWindow(workspace), !elsewhere { goToWorkspace(workspace, userInitiated: false) }
     // A fresh New Page brought forward (⌘T finding one that isn't shown): it goes back here if it leaves unused.
@@ -432,6 +445,7 @@ public final class BrowserActions {
       if tab.parent?.collapseChildren == true { tab.parent?.collapseChildren = false }
       workspace.liveState.focusedOn = .primary
       setPrimary(tab, in: workspace)
+      if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
     } else {
       // An attached side page brings its main page (which brings it beside).
       if let main = workspace.attachedMain(of: tab), workspace.primaryTab !== main {
