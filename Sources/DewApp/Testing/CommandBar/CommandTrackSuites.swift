@@ -1465,6 +1465,67 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
+      // A form drawn from its own state (a framework's controlled fields) answers the email at once: it enables the
+      // password box only then, or draws a new one. A pick on the email after the ask fills both, and the page's state
+      // has both. Background: the field is focused by script and the row chosen through the controller.
+      s.test("passwords: a pick on the email of a form that redraws its password box as the email changes fills both", timeout: 90,
+             requires: web) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let username = "e2e-redraw@example.com", password = "e2e-redraw-pass"
+        let host = try ctx.unwrap(try ctx.fixture("/passwords/redraw-login.html").host(), "fixture host")
+        try passwords.controller.store.save(host: host, username: username, password: password, label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: username)
+          passwords.controller.storeDidChange()
+        }
+        let tabID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/redraw-login.html?mode=enable"),
+                                         workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        for mode in ["enable", "redraw"] {
+          try await ctx.step("?mode=\(mode)") {
+            if mode != "enable" {
+              let next = try ctx.fixture("/passwords/redraw-login.html?mode=\(mode)").absoluteString
+              _ = try await ctx.js(browser, "(function(){ location.href = '\(next)'; return true; })()")
+              try await ctx.waitForJS(browser, "location.search.indexOf('mode=\(mode)') >= 0", timeout: 10)
+            }
+            try await ctx.waitForJS(browser, "window.__ready === true && !!window.__dewFields && !!document.getElementById('p')", timeout: 15)
+            _ = try await ctx.js(browser, "(function(){ var e = document.getElementById('u'); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
+            if !(await ctx.poll(timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }) {
+              let page = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus()})").brief()) ?? "?"
+              ctx.log("no list: page \(page), suggestion \(String(describing: passwords.controller.suggestions[tab]))")
+            }
+            try await ctx.waitUntil("suggestions visible", timeout: 2) { passwords.controller.suggestions[tab]?.visible == true }
+            let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
+            ctx.expectEqual(suggestion.field, .username, "offered on the email")
+            ctx.expectEqual(suggestion.credentials.map(\.username), [username], "the site's saved login is offered")
+            passwords.controller.selectRow(tabID: tab, index: 0)
+            let filled = try? await ctx.waitForJS(browser, """
+              document.getElementById('u').value === '\(username)' && document.getElementById('p').value === '\(password)' &&
+                window.__state.email === '\(username)' && window.__state.password === '\(password)'
+              """, timeout: 10)
+            if filled?.truthy != true {
+              let page = (try? await ctx.js(browser, "({u: document.getElementById('u').value.length, p: document.getElementById('p').value.length, state: {email: window.__state.email.length, password: window.__state.password.length}, disabled: document.getElementById('p').disabled})").brief()) ?? "?"
+              ctx.log("after the pick: \(page)")
+            }
+            ctx.expect(filled?.truthy == true, "both boxes filled, and the page's state has both")
+            await ctx.sleep(0.3)
+            ctx.capture(w, "passwords-redraw-\(mode)-filled")
+          }
+        }
+      }
+
       // Like Chrome, Safari and Arc: the list under a login field opens on its own only for a site Dew has logins for.
       // With none, the field shows nothing; the title-bar key button still opens Settings › Passwords (every login, to
       // copy, and Import). Background: the field is focused by script, the key button's action called.

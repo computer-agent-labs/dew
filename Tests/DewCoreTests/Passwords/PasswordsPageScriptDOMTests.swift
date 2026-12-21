@@ -201,6 +201,99 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "y") }
   }
 
+  /// A pick on the username of a form that redraws itself as the username changes (a framework's controlled fields,
+  /// which answer the input event at once): the page enables the password box it showed disabled, or puts a new box in
+  /// the paired one's place. The password still goes in, and the page's own state has both values. A username-only
+  /// step whose page adds a password box only once the username is in still gets no password.
+  func testAFormThatRedrawsItsPasswordBoxAsTheUsernameChangesGetsThePassword() async throws {
+    let redraw = [
+      ("enabled once the username has text", "document.getElementById('p').disabled = !window.__state.u;", "disabled"),
+      ("a new box in its place", """
+        if (e.target.id === 'u') { var old = document.getElementById('p'), box = old.cloneNode(false); box.value = window.__state.p; old.replaceWith(box); }
+        """, ""),
+    ]
+    for (name, onInput, attributes) in redraw {
+      try await load("""
+        <form id="f" action="javascript:void(0)">
+          <input id="u" type="email" name="email" placeholder="Email" style="width:200px;height:20px">
+          <input id="p" type="password" name="password" placeholder="Password" style="width:200px;height:20px" \(attributes)>
+          <button type="submit">Log in</button>
+        </form>
+        <script>
+          window.__state = { u: '', p: '' };
+          document.getElementById('f').addEventListener('input', function (e) { window.__state[e.target.id] = e.target.value; \(onInput) });
+        </script>
+        """)
+      try await js("document.getElementById('u').focus(); 0")
+      try await until { self.recorder.last("focus")?["field"] as? String == "username" }
+      let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+      let fieldId = try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int)
+      let reply = try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                                        token: token, username: "octo@example.com", password: "hunter2",
+                                                                        expectedFieldId: fieldId, fromFocus: true))) as? [String: Any]
+      XCTAssertEqual(reply?["user"] as? Bool, true, name)
+      XCTAssertEqual(reply?["pass"] as? Bool, true, name)
+      XCTAssertNil(reply?["incomplete"], name)
+      let page = try await js("JSON.stringify([document.getElementById('u').value, document.getElementById('p').value, window.__state.u, window.__state.p])") as? String
+      XCTAssertEqual(page, #"["octo@example.com","hunter2","octo@example.com","hunter2"]"#, "\(name): both boxes and the page's state")
+    }
+
+    try await load("""
+      <form id="f" action="javascript:void(0)">
+        <input id="u" type="email" name="email" placeholder="Email" style="width:200px;height:20px">
+        <button type="submit">Next</button>
+      </form>
+      <script>
+        document.getElementById('u').addEventListener('input', function () {
+          if (document.getElementById('p')) return;
+          var box = document.createElement('input'); box.id = 'p'; box.type = 'password'; box.style.cssText = 'width:200px;height:20px';
+          document.getElementById('f').appendChild(box);
+        });
+      </script>
+      """)
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "username" }
+    let token = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    let fieldId = try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int)
+    let reply = try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                                      token: token, username: "octo@example.com", password: "hunter2",
+                                                                      expectedFieldId: fieldId, fromFocus: true))) as? [String: Any]
+    XCTAssertEqual(reply?["user"] as? Bool, true)
+    XCTAssertEqual(reply?["pass"] as? Bool, false, "a password box added after the pick gets nothing")
+    let added = try await js("document.getElementById('p').value") as? String
+    XCTAssertEqual(added, "")
+
+    // A not-yet-usable box the page adds while the list shows, with the field moved so its place is posted again: the
+    // pick made on what the list showed doesn't fill it, even when writing the username turns it on.
+    try await load("""
+      <form id="f" action="javascript:void(0)">
+        <input id="u" type="email" name="email" placeholder="Email" style="width:200px;height:20px">
+        <button type="submit">Next</button>
+      </form>
+      """)
+    try await js("document.getElementById('u').focus(); 0")
+    try await until { self.recorder.last("focus")?["field"] as? String == "username" }
+    let shownToken = try XCTUnwrap(recorder.last("focus")?["token"] as? String)
+    let shownId = try XCTUnwrap(recorder.last("focus")?["fieldId"] as? Int)
+    try await dispatch(.list(origin: "https://login.example.com", token: shownToken, showing: true, highlighted: false))
+    let focuses = recorder.all("focus").count
+    try await js("""
+      var box = document.createElement('input'); box.id = 'p'; box.type = 'password'; box.disabled = true;
+      box.style.cssText = 'width:200px;height:20px';
+      document.getElementById('u').after(box);
+      document.getElementById('u').addEventListener('input', function () { box.disabled = false; });
+      var banner = document.createElement('div'); banner.style.height = '40px'; document.body.prepend(banner); 0
+      """)
+    try await until { self.recorder.all("focus").count > focuses }
+    XCTAssertNotEqual(recorder.last("focus")?["fieldId"] as? Int, shownId, "the added box gives the field a new id")
+    let stale = try await js(PasswordsPageScript.dispatchScript(.fill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                                      token: shownToken, username: "octo@example.com", password: "hunter2",
+                                                                      expectedFieldId: shownId, fromFocus: true))) as? [String: Any]
+    XCTAssertNotEqual(stale?["pass"] as? Bool, true, "a box added after the list showed gets nothing")
+    let late = try await js("document.getElementById('p').value") as? String
+    XCTAssertEqual(late, "")
+  }
+
   /// Dew Agent's sign-in (`agentFill`, the top frame's own form): only a form that does nothing but sign in is filled, and
   /// Dew presses only a button that signs in; a sign-up, an email change or a delete is never filled or sent (each
   /// reproduced on these forms).

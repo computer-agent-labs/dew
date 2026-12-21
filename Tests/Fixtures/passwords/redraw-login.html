@@ -1,0 +1,56 @@
+<!doctype html>
+<html data-fixture="passwords.redraw-login">
+<head>
+<meta charset="utf-8">
+<title>Sign in — redrawn form</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: flex; flex-direction: column; gap: 10px; width: 320px; margin-top: 20px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  button { font: 15px system-ui; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>Sign in</h1>
+<p>A sign-in form drawn from its own state, as a framework's controlled fields are: each input event updates the state
+and the form is drawn again at once. <code>?mode=enable</code>: the password box takes typing only once the email has
+text. <code>?mode=redraw</code>: the password box is a new element each time the email changes.</p>
+<form id="login" action="javascript:void(0)"></form>
+<script>
+(function () {
+  var mode = new URLSearchParams(location.search).get('mode') || 'enable';
+  var state = window.__state = { email: '', password: '' };
+  var form = document.getElementById('login');
+  var email = document.createElement('input');
+  email.id = 'u'; email.type = 'email'; email.name = 'email'; email.placeholder = 'Email';
+  var button = document.createElement('button');
+  button.type = 'submit'; button.textContent = 'Log in';
+  var password = null, drawnFor = null;
+  function draw() {
+    if (!password || (mode === 'redraw' && drawnFor !== state.email)) {
+      var box = document.createElement('input');
+      box.id = 'p'; box.type = 'password'; box.name = 'password'; box.placeholder = 'Password';
+      if (password) password.replaceWith(box); else form.append(email, box, button);
+      password = box;
+      drawnFor = state.email;
+    }
+    // Controlled fields: the boxes show the state, whatever was written into them.
+    if (email.value !== state.email) email.value = state.email;
+    if (password.value !== state.password) password.value = state.password;
+    password.disabled = mode === 'enable' && !state.email;
+  }
+  // One listener for the form, as a framework's root listener.
+  form.addEventListener('input', function (e) {
+    if (e.target === email) state.email = e.target.value;
+    else if (e.target === password) state.password = e.target.value;
+    draw();
+    F.report('state', { email: state.email, password: state.password.length });
+  });
+  draw();
+  F.ready();
+})();
+</script>
+</body>
+</html>

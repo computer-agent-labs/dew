@@ -322,17 +322,21 @@ public enum PasswordsPageScript {
     var b = lookupBinding(el);
     return b ? b.id : 0;
   }
-  function fieldIdFor(el, form, role, pairedPass, pairedPassType) {
+  // `laterPass` is bound like the paired box: a not-yet-usable password box that appears or changes after the list
+  // showed gives the field a new id, so a pick made on what the list showed is refused rather than filling it.
+  function fieldIdFor(el, form, role, pairedPass, pairedPassType, laterPass) {
     if (!el) return 0;
     var pEl = pairedPass || null;
     var pType = pEl ? (pairedPassType || null) : null;
+    var lEl = laterPass || null;
     var prev = lookupBinding(el);
     if (prev && prev.form === form && prev.role === role &&
-        prev.pairedPass === pEl && prev.pairedPassType === pType && !prev.pairedDetached) {
+        prev.pairedPass === pEl && prev.pairedPassType === pType && !prev.pairedDetached &&
+        (prev.laterPass || null) === lEl) {
       return prev.id;
     }
     var id = nextFieldId++;
-    storeBinding(el, { id: id, form: form, role: role, pairedPass: pEl, pairedPassType: pType, pairedDetached: false });
+    storeBinding(el, { id: id, form: form, role: role, pairedPass: pEl, pairedPassType: pType, pairedDetached: false, laterPass: lEl });
     return id;
   }
   var setTimer = uncall(window.setTimeout), clearTimer = uncall(window.clearTimeout);
@@ -1054,6 +1058,21 @@ public enum PasswordsPageScript {
     }
     return boxes.length === 1 ? boxes[0] : null;
   }
+  // The form's one password box when the page shows it but won't take typing yet (disabled or read-only until the
+  // username has text, as some sign-in forms do): a fill picked on the username fills it if writing the username makes
+  // it usable (`fill`). Never a box the page adds after the list showed: it is part of the field's id (`fieldIdFor`).
+  function laterPasswordFor(userEl, form) {
+    if (!userEl) return null;
+    var rawBoxes = form ? allFormControls(form) : ((userEl.getRootNode ? userEl.getRootNode() : document).querySelectorAll('input[type=password]'));
+    var boxes = [];
+    for (var bi = 0; bi < rawBoxes.length; bi++) {
+      var b = rawBoxes[bi];
+      if (b.tagName === 'INPUT' && isPass(b) && b.isConnected && formOf(b) === form && visible(b) && !isCodeLikePass(b)) {
+        boxes[boxes.length] = b;
+      }
+    }
+    return boxes.length === 1 && (isDisabled(boxes[0]) || boxes[0].readOnly) ? boxes[0] : null;
+  }
   function publishFields(force) {
     if (!token) return;
     var anchor = watchedPass || watchedUser || watchedNew;
@@ -1062,17 +1081,18 @@ public enum PasswordsPageScript {
     var role = isPass(anchor) ? (typeOf(anchor) || 'current-password') : 'username';
     var paired = role === 'username' ? pairedPasswordFor(anchor, form) : null;
     var pairedType = paired ? typeOf(paired) : null;
-    var fid = fieldIdFor(anchor, form, role, paired, pairedType);
+    var later = role === 'username' && !paired ? laterPasswordFor(anchor, form) : null;
+    var fid = fieldIdFor(anchor, form, role, paired, pairedType, later);
     if (!force && announced && reportedMeta && reportedMeta.el === anchor &&
         reportedMeta.id === fid && reportedMeta.form === form && reportedMeta.role === role &&
         reportedMeta.pairedPass === paired && reportedMeta.pairedPassType === pairedType &&
-        !reportedMeta.pairedDetached) {
+        !reportedMeta.pairedDetached && reportedMeta.laterPass === later) {
       return;
     }
     if (!streamDocEl && document.documentElement) streamDocEl = document.documentElement;
     announced = true;
     streamPosted = true;
-    reportedMeta = { el: anchor, id: fid, form: form, role: role, pairedPass: paired, pairedPassType: pairedType, pairedDetached: false };
+    reportedMeta = { el: anchor, id: fid, form: form, role: role, pairedPass: paired, pairedPassType: pairedType, pairedDetached: false, laterPass: later };
     post({ __proto__: null, type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew), fieldId: fid });
   }
   function announce() { publishFields(false); }
@@ -1142,12 +1162,13 @@ public enum PasswordsPageScript {
     var form = formOf(el);
     var paired = exactRole === 'username' ? pairedPasswordFor(el, form) : null;
     var pairedType = paired ? typeOf(paired) : null;
-    var fid = fieldIdFor(el, form, exactRole, paired, pairedType);
+    var later = exactRole === 'username' && !paired ? laterPasswordFor(el, form) : null;
+    var fid = fieldIdFor(el, form, exactRole, paired, pairedType, later);
     var liveAtReport = deepActiveElement();
     var noFocusedEl = !liveAtReport || liveAtReport === document.body || liveAtReport === document.documentElement;
     var preserveUnfocused = !!(fromPointerDown === 'preserve' && focusedMeta && focusedMeta.el === el && focusedMeta.id === fid && focusedMeta.unfocusedPointer);
     var unfocusedPointer = !!(isTop && (fromPointerDown === true || preserveUnfocused) && liveAtReport !== el && noFocusedEl);
-    focusedMeta = { el: el, id: fid, form: form, role: exactRole, pairedPass: paired, pairedPassType: pairedType, pairedDetached: false, unfocusedPointer: unfocusedPointer };
+    focusedMeta = { el: el, id: fid, form: form, role: exactRole, pairedPass: paired, pairedPassType: pairedType, pairedDetached: false, unfocusedPointer: unfocusedPointer, laterPass: later };
     postedRect = rectOf(el);
     post({ __proto__: null, type: 'focus', token: token, field: field, fieldId: fid,
            rect: postedRect, dpr: window.devicePixelRatio || 1,
@@ -1410,7 +1431,8 @@ public enum PasswordsPageScript {
           }
           pass = meta.pairedPass;
         } else {
-          // Genuine username-only step at selection time: do not fill a password field injected during Touch ID.
+          // Genuine username-only step at selection time: do not fill a password field injected during Touch ID (a box
+          // shown but not usable yet at selection, `meta.laterPass`, is looked at again once the username is in).
           pass = null;
         }
       } else {
@@ -1526,6 +1548,9 @@ public enum PasswordsPageScript {
     // Snapshot the full ordered code-box run BEFORE the first credential write so callbacks cannot swap later boxes.
     var initialCodeBoxes = useCode ? codeBoxes(codeEl, code.length) : null;
     if (useCode && (!initialCodeBoxes || !initialCodeBoxes.length)) useCode = false;
+    // The username's paired password box as the fill goes on: the one recorded at selection, or the box that took its place
+    // when writing the username made the page enable or redraw it (below).
+    var livePaired = meta ? meta.pairedPass : null, livePairedType = meta ? meta.pairedPassType : null;
     var metaStillValid = function (afterWrite) {
       drainMutations();
       if (requireFocus) {
@@ -1538,8 +1563,8 @@ public enum PasswordsPageScript {
       if (meta.role === 'current-password') return isValidLoginPass(meta.el) && typeOf(meta.el) === 'current-password';
       if (meta.role === 'username') {
         if (!isValidLoginUser(meta.el) || typeOf(meta.el) !== 'username') return false;
-        if (meta.pairedPass && (meta.pairedDetached || !isValidLoginPass(meta.pairedPass) ||
-            formOf(meta.pairedPass) !== meta.form || typeOf(meta.pairedPass) !== meta.pairedPassType)) {
+        if (livePaired && ((livePaired === meta.pairedPass && meta.pairedDetached) || !isValidLoginPass(livePaired) ||
+            formOf(livePaired) !== meta.form || typeOf(livePaired) !== livePairedType)) {
           return false;
         }
         return true;
@@ -1569,10 +1594,38 @@ public enum PasswordsPageScript {
       };
       if (fillFocusRoot) addEvent(fillFocusRoot, 'focusout', onFillFocusOut, true);
     }
+    var passBeforeWrite = pass && pass.isConnected ? pass : null;
     try {
       if (canFillUser) {
         filledUser = setValue(user, username);
         if (!filledUser) userWriteFailed = true;
+      }
+      // A page that redraws its form as the username changes (a framework's controlled fields) answers the write before
+      // the password goes in: it can enable the password box it showed disabled, or put a new box where the paired one
+      // was. The form's one usable password box then takes the password, as the box it replaced would have. Only from
+      // the person's pick on this form, only a box there at selection or one standing in for the paired box this write
+      // took away, and every check below still applies to it.
+      if (!agent && filledUser && typeof password === 'string') {
+        drainMutations();
+        var stand = null;
+        if (passBeforeWrite && !passBeforeWrite.isConnected && (!meta || meta.pairedPass === passBeforeWrite)) {
+          stand = pairedPasswordFor(user, origPassForm);
+          if (stand && (formOf(stand) !== origPassForm || stand === passBeforeWrite ||
+              (origPassType === 'current-password' && typeOf(stand) !== 'current-password'))) stand = null;
+        } else if (!pass && meta && meta.role === 'username' && !meta.pairedPass && meta.laterPass &&
+                   meta.laterPass.isConnected && formOf(meta.laterPass) === meta.form) {
+          stand = pairedPasswordFor(user, meta.form) === meta.laterPass ? meta.laterPass : null;
+        }
+        if (stand && user.isConnected && formOf(user) === origUserForm && formOf(stand) === origUserForm) {
+          if (meta && meta.role === 'username') { livePaired = stand; livePairedType = typeOf(stand); }
+          pass = stand;
+          origPassForm = formOf(stand);
+          origPassType = typeOf(stand);
+          wantPass = true;
+          activeFillPass = stand;
+          activeFillForm = origPassForm;
+          activeFillPassType = origPassType;
+        }
       }
       // A firm leave's hold (`PageFocusScripts.leaveField`) doesn't keep Dew's own fill out of the field.
       if ((wantPass || filledUser) && !userWriteFailed) {
