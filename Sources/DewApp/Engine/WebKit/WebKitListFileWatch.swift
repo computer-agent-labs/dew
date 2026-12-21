@@ -8,10 +8,14 @@ final class WebKitListFileWatch {
   private let file: URL
   private var fileSource: DispatchSourceFileSystemObject?
   private var waiter: (token: Int, continuation: CheckedContinuation<Void, Never>)?
+  /// The running wait's timeout, canceled when a change or `cancel()` ends the wait first.
+  private var timer: Task<Void, Never>?
   private var nextToken = 0
   private var pending = false
   /// Called on each change seen.
   var onChange: (() -> Void)?
+  /// Whether the folder is watched (it was there when the watch began): without it, a file WebKit adds goes unseen.
+  var watchesFolder: Bool { !sources.isEmpty }
 
   init(folder: URL, file: URL) {
     self.file = file
@@ -40,6 +44,7 @@ final class WebKitListFileWatch {
     onChange?()
     if let waiter {
       self.waiter = nil
+      timer?.cancel()
       waiter.continuation.resume()
     } else {
       pending = true
@@ -56,7 +61,7 @@ final class WebKitListFileWatch {
     let token = nextToken
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       waiter = (token, continuation)
-      Task { @MainActor [weak self] in
+      timer = Task { @MainActor [weak self] in
         try? await Task.sleep(for: timeout)
         guard let self, let waiter = self.waiter, waiter.token == token else { return }
         self.waiter = nil
@@ -71,6 +76,7 @@ final class WebKitListFileWatch {
     fileSource?.cancel()
     fileSource = nil
     onChange = nil
+    timer?.cancel()
     if let waiter {
       self.waiter = nil
       waiter.continuation.resume()

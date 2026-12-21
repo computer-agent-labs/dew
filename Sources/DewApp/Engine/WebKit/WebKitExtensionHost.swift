@@ -1024,14 +1024,16 @@ final class WebKitExtensionHost: NSObject {
 
   /// Extension `id` just loaded, its compiled list last written at `before`: a copy of what's there now (the list from
   /// before, while WebKit compiles), then, once WebKit wrote the file again (its load compile landed; a first install has
-  /// no file until then), a copy of that and the load's compile over (`loadCompiling`). The file is looked at every 2 s,
-  /// 15 minutes at most.
+  /// no file until then), a copy of that and the load's compile over (`loadCompiling`). 15 minutes at most. Woken only by
+  /// WebKit's writes to the file once its folder is there; looked at every 2 s only until WebKit makes the folder (a first
+  /// install), so an idle app isn't woken for the rest of the 15 minutes.
   private func watchForCopy(_ id: String, changedFrom before: Date?) {
     guard let storage = storageFolder, let context = loaded[id]?.context else { loadCompiling.remove(id); return }
     let file = storage.appendingPathComponent(id, isDirectory: true).appendingPathComponent(WebKitRuleListCopies.fileName)
-    // Woken as WebKit writes the file (a held pause's list comes off its sites' pages as soon as it lands), else every 2 s.
-    let watch = WebKitListFileWatch(folder: file.deletingLastPathComponent(), file: file)
+    // Woken as WebKit writes the file (a held pause's list comes off its sites' pages as soon as it lands).
+    let firstWatch = WebKitListFileWatch(folder: file.deletingLastPathComponent(), file: file)
     Task { @MainActor [weak self] in
+      var watch = firstWatch
       let started = Date()
       defer {
         watch.cancel()
@@ -1053,9 +1055,22 @@ final class WebKitExtensionHost: NSObject {
           }
           return
         }
-        await watch.next(timeout: .seconds(2))
+        if !watch.watchesFolder, FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) {
+          // WebKit made the folder since: watched from now on, the file looked at once more first (a write before the
+          // new watch began). A folder that can't be opened (no file descriptors left) is tried again after the 2 s wait.
+          watch.cancel()
+          watch = WebKitListFileWatch(folder: file.deletingLastPathComponent(), file: file)
+          if watch.watchesFolder { continue }
+        }
+        await watch.next(timeout: Self.copyWatchWait(watchesFolder: watch.watchesFolder, elapsed: Date().timeIntervalSince(started)))
       }
     }
+  }
+
+  /// How long a load's copy watch waits for WebKit's next write before it looks at the file itself: the rest of its 15
+  /// minutes once its folder is watched (a write wakes it at once), 2 s while there's no folder to watch.
+  nonisolated static func copyWatchWait(watchesFolder: Bool, elapsed: TimeInterval) -> Duration {
+    watchesFolder ? .milliseconds(Int(max(1, 900 - elapsed) * 1000)) : .seconds(2)
   }
 
   /// On macOS 15, extension `id`'s new copy on every open page it applies to (WebKit's own add reaches only the pages open
