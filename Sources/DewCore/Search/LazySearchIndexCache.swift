@@ -110,8 +110,29 @@ public final class LazySearchIndexCache {
   /// (its tokens too); and nothing is, when history was reloaded meanwhile (`forgetIndexedHistory`): built from the
   /// list before, it may hold removed pages.
   /// `reloadsAtStart`: `reloads` when `history` was read, if that was before an await (`LazySearchSnapshot.prewarm`).
+  /// One builds at a time: a re-index waits for the one building for the same reload to publish (`building`), then
+  /// starts from the tokens that one added, or finds this history built already.
   public func prewarmIndexes(history: [HistoryEntry], pendingTabIDs: Set<UUID>, now: Date, reloadsAtStart: Int? = nil) async {
     let generation = reloadsAtStart ?? reloads
+    while let running = building, running.generation == generation { await running.task.value }
+    guard generation == reloads else { return }
+    let task = Task { @MainActor in
+      await build(history: history, now: now, generation: generation)
+      if building?.generation == generation { building = nil }
+    }
+    building = (task, generation)
+    await task.value
+  }
+
+  /// The re-index building now, and the reload it was read at (`prewarmIndexes`). Two building at once each tokenized
+  /// the pages new to both (a big pull's); the later one's copies, in no table, were then freed on the main actor when
+  /// the next re-index replaced its candidates (about 40 ms at 150k pages). One a reload overtook publishes nothing, so
+  /// the re-index after that reload doesn't wait for it.
+  private var building: (task: Task<Void, Never>, generation: Int)?
+
+  private func build(history: [HistoryEntry], now: Date, generation: Int) async {
+    // A reload may land between `prewarmIndexes` and this task's start: nothing then, not even an already indexed
+    // `history` (it may hold the removed pages).
     guard generation == reloads else { return }
     let hour = Self.domainHour(now)
     if isIndexed(history), siteIndexHistory.matches(history),

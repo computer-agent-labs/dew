@@ -202,6 +202,41 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     cache.builtForTests = nil
     XCTAssertNil(cache.indexedHistory, "the re-index the reload overtook isn't read")
     XCTAssertFalse(cache.isIndexed(before))
+
+    // Nor one the reload overtakes before it starts, when what it was asked for is indexed already.
+    let indexed = context.historyEntries()
+    await cache.prewarmIndexes(history: indexed, pendingTabIDs: [], now: Date())
+    XCTAssertTrue(cache.isIndexed(indexed))
+    let late = Task { await cache.prewarmIndexes(history: indexed, pendingTabIDs: [], now: Date()) }
+    let reload = Task { cache.forgetIndexedHistory() }
+    await late.value
+    await reload.value
+    XCTAssertNil(cache.indexedHistory, "the history before the reload isn't read again")
+  }
+
+  /// A re-index asked for while one for the same reload is building waits for it, then finds the history built: it
+  /// builds nothing, and every candidate keeps the table's tokens. Two building at once each tokenized the new pages,
+  /// and the later one's copies, in no table, were freed on the main actor when the next re-index replaced them.
+  func testAReindexAskedForWhileOneBuildsWaitsAndBuildsNothing() async {
+    makeLargeState()
+    let cache = env.lazySearchCache
+    let history = context.historyEntries()
+    var builds = 0
+    cache.builtForTests = { builds += 1 }
+    let first = Task { await cache.prewarmIndexes(history: history, pendingTabIDs: [], now: Date()) }
+    let second = Task { await cache.prewarmIndexes(history: history, pendingTabIDs: [], now: Date()) }
+    await first.value
+    await second.value
+    cache.builtForTests = nil
+    XCTAssertEqual(builds, 1, "the second found the history built")
+    XCTAssertTrue(cache.isIndexed(history))
+    let pages = cache.historyCandidates(history, pendingTabIDs: []).pages
+    XCTAssertFalse(pages.isEmpty)
+    let unshared = pages.filter { page in
+      guard let index = Int(page.key.dropFirst()), let cached = cache.table[history[index].id] else { return true }
+      return cached.tokens.text.withUnsafeBufferPointer(\.baseAddress) != page.textUTF8.withUnsafeBufferPointer(\.baseAddress)
+    }
+    XCTAssertEqual(unshared.count, 0, "every candidate's tokens are the table's")
   }
 
   /// A change Lazy Search can go on reading past waits for browsing to settle before history is re-indexed; one that
