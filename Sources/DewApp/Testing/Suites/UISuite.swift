@@ -2379,6 +2379,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The stoplights' size, gap and place (UIStoplightsTests.swift)
       addStoplightsTests(s)
 
+      // MARK: The recent pages switcher's keys with ⌃ held (UIRecentPagesSwitcherTests.swift)
+      addRecentPagesSwitcherTests(s)
+
       // MARK: Side views' toggles pressed again while the right panel opens (UISideViewToggleTests.swift)
       addSideViewToggleTests(s)
       addCheatSheetKeptTests(s)
