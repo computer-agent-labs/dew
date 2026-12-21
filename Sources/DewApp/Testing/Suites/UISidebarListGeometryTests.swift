@@ -7,9 +7,80 @@ import DewCore
 /// The page list after the launch-time paths an update relaunch can take (reported with two screenshots: the page
 /// rows 62 pt above their places under the Clear line and New Page, until a scroll): the list handed its workspace while
 /// it is still very short, and how it follows the page in front (`TabListController.followsFront`). Forced in the running
-/// app (no relaunch), each checked with `drawnMismatches`.
+/// app (no relaunch), each checked with `drawnMismatches`. And where the list's bottom edge fades out.
 extension UISuites {
   func addSidebarListGeometryTests(_ s: E2ESuite) {
+    s.test("sidebar geometry: the list's bottom edge fades out only while more pages are below it, not at its end or on a list that fits, also with Classic sidebar",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      await ctx.pinnedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
+      /// The pages' mask at the bottom edge: its coverage there, and how far above the edge it starts fading.
+      @MainActor func bottomEdge() -> (alpha: CGFloat, fade: CGFloat) {
+        let scroll = container.scroll, height = scroll.bounds.height
+        guard let mask = scroll.layer?.mask as? CAGradientLayer else { return (1, 0) }
+        // The stops run from the view's top (`TabListContainerView.fade`).
+        let colors = (mask.colors as? [CGColor]) ?? []
+        let at = (mask.locations ?? []).map { CGFloat(truncating: $0) * height }
+        guard let edge = colors.last?.alpha, let lastOpaque = colors.lastIndex(where: { $0.alpha > 0.99 }), lastOpaque < at.count
+        else { return (colors.last?.alpha ?? 1, 0) }
+        return (edge, height - at[lastOpaque])
+      }
+      @MainActor func fades() -> Bool {
+        let e = bottomEdge()
+        return e.alpha < 0.01 && abs(e.fade - TabListContainerView.moreBelowFade) < 0.5
+      }
+      @MainActor func whole() -> Bool { bottomEdge().alpha > 0.99 && bottomEdge().fade < 0.5 }
+      @MainActor func state() -> String {
+        let clip = container.scroll.contentView
+        return "offset \(clip.bounds.minY), showing \(clip.bounds.height) of \(list.table?.frame.height ?? 0), edge \(bottomEdge())"
+      }
+      @MainActor func waitFor(_ what: String, _ condition: () -> Bool) async throws {
+        do { try await ctx.waitUntil(what, timeout: 2) { condition() } } catch { ctx.log("\(what): \(state())"); throw error }
+      }
+      @MainActor func scroll(toEnd: Bool) {
+        let clip = container.scroll.contentView
+        list.stopFollowing()
+        let end = (list.table?.frame.height ?? 0) - clip.bounds.height + container.scroll.contentInsets.bottom
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: toEnd ? max(0, end) : 0))
+        container.scroll.reflectScrolledClipView(clip)
+      }
+      for classic in [false, true] {
+        let mode = classic ? "Classic sidebar" : "default"
+        if classic { await ctx.classicSidebarOn() }
+        let long = try await ctx.workspace(d, "Fade long \(mode)", tree: (1...40).map { ("\($0)", []) })
+        await d.e2eSelectTab(id: long.order[0])
+        try await ctx.waitUntil("\(mode): every page has a row", timeout: 3) {
+          long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
+        }
+        scroll(toEnd: false)
+        try await waitFor("\(mode): at its top, more pages below: the edge fades out") { fades() }
+        scroll(toEnd: true)
+        try await waitFor("\(mode): at its end: no fade, the last page whole") { whole() }
+
+        // A list that fits, then one page more than fits, then back: the edge follows its length with no scroll.
+        let short = try await ctx.workspace(d, "Fade short \(mode)", tree: [("1", [])])
+        await d.e2eSelectTab(id: short.order[0])
+        try await waitFor("\(mode): a list that fits: no fade") { whole() }
+        var added: String?
+        for n in 2...60 {
+          let id = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "\(n)"]), workspaceID: short.ws, parentID: nil, select: false)
+          await E2EInput.settle(0.05)
+          if list.mainListOverflows { added = id; break }
+          ctx.expect(whole(), "\(mode): \(n) pages that fit: no fade", state())
+        }
+        let extra = try ctx.unwrap(added, "\(mode): a page more than the list shows")
+        scroll(toEnd: false)
+        try await waitFor("\(mode): one page more than fits: the edge fades out") { fades() }
+        await d.e2eCloseTab(id: extra)
+        try await waitFor("\(mode): that page closed, the list fits again: no fade") { whole() }
+        await d.e2eDeleteWorkspace(id: short.ws)
+        await d.e2eDeleteWorkspace(id: long.ws)
+      }
+    }
     s.test("sidebar geometry: a list handed its workspace while it is 46, 20 or 0 pt tall comes up at its top once it has its height",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

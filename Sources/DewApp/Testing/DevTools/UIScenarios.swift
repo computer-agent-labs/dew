@@ -2663,7 +2663,7 @@ enum UIScenarios {
           // Held over the 4th page: its slot in Main, and the Side section on the bottom edge.
           UIScenarios.holdDrag(app: app, window: window, in: ws)
         } else if self == .longlistfade, let active = ws.activeTab.flatMap({ list.rowIndex(ofTab: $0.id) }), let pin = container.sticky {
-          // The selected page straddles the pinned row's top edge: its pill fades out over the last 5 pt above it.
+          // The selected page straddles the pinned row's top edge: its pill fades out over the last 24 pt above it.
           table.scroll(NSPoint(x: 0, y: table.rect(ofRow: active).midY - pin.top))
         } else if self == .longlistfresh {
           // The fresh New Page (the last page) hides the row's button: scrolled to the top, nothing is pinned and the
