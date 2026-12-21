@@ -241,7 +241,14 @@ final class ReportSheet: NSView {
   }
 
   private func load() {
-    editor.text = backend?.reports.drafts[request.kind] ?? ""
+    let draft = backend?.reports.drafts[request.kind] ?? ""
+    // Words it was opened with (`ReportRequest.text`) go after what's drafted, once.
+    if let text = request.text, !draft.contains(text) {
+      editor.text = draft.isEmpty ? text : draft + "\n\n" + text
+      backend?.reports.drafts[request.kind] = editor.text
+    } else {
+      editor.text = draft
+    }
     guard isProblem else { return }
     let source = env.diagnostics
     let slow = request.slow

@@ -4,7 +4,8 @@ import DewCore
 /// WebKit routing's bar (`ProtectedVideoBarOverlay`, without a view): while its page shows here, the page's
 /// `ProtectedVideoBar` is Dew's glass toast, as a slow page's is. "This video can't play in Dew" with Open in Safari,
 /// Open in <another browser that plays protected video> (when one is installed: `WebKitRouting.otherBrowser()`), and
-/// Try in WebKit or Load in Chromium as the funnel offers, on a row of its own (the toast's `moreActions`). Each bar
+/// Try in WebKit or Load in Chromium as the funnel offers, and Report once both engines failed (Dew's report form, with
+/// the site and what failed in each engine written in), on a row of its own (the toast's `moreActions`). Each bar
 /// its own toast; its buttons act only while that bar is up. The pane and the mini-window make one per page shown and
 /// `end()` it when the page stops showing there: its toast goes with it.
 @MainActor
@@ -26,6 +27,8 @@ final class ProtectedVideoBarHost {
     let other = offer.tryChromium ? "Load it in Chromium, or open" : offer.tryWebKit ? "Try it in WebKit, or open" : "Open"
     return "Its license hasn't come. \(other) it in another browser."
   }
+  static let bothFailedText = "It didn't play in Chromium or WebKit. Open it in another browser."
+  static let report = "Report"
   static let routingOffTitle = "This page is still in WebKit"
   static let routingOffText = "Loading it in Chromium would lose what you typed or sent here."
 
@@ -71,6 +74,7 @@ final class ProtectedVideoBarHost {
     case .failed: (title, text) = (Self.title, Self.text)
     case .stalled: (title, text) = (Self.stalledTitle, Self.stalledText(bar.offer))
     case .routingOff: (title, text) = (Self.routingOffTitle, Self.routingOffText)
+    case .bothFailed: (title, text) = (Self.title, Self.bothFailedText)
     }
     var toast = Toast(id: Self.toastID(tab.id, serial: serial), title: title, text: text, icon: "play.slash", iconColorRole: .failure, sticky: true,
                       showsDismissButton: true,
@@ -81,6 +85,12 @@ final class ProtectedVideoBarHost {
     if bar.offer.tryWebKit { toast.moreActions.append(Toast.Action(title: "Try in WebKit", plain: true, perform: act { routing.tryIn(tab, .webkit) })) }
     if bar.offer.tryChromium {
       toast.moreActions.append(Toast.Action(title: "Load in Chromium", plain: true, perform: act { routing.tryIn(tab, .chromium) }))
+    }
+    if bar.offer.report, let words = bar.reportText {
+      let app = self.app
+      toast.moreActions.append(Toast.Action(title: Self.report, plain: true, perform: act {
+        app.commandSystem?.env.modals.present(.report(ReportRequest(kind: .problem, text: words)))
+      }))
     }
     if let postedID { app.toasts.dismiss(id: postedID) }
     app.toasts.post(toast)

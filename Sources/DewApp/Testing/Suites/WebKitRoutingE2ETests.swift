@@ -19,6 +19,8 @@ import WebKit
 ///   its license refused, a stall on a FairPlay element, physical Macs only: Chromium by itself after
 ///   `ProtectedPlaybackClassifier.webKitKeyWaitSeconds`, nothing saved; Chromium: FairPlay refused, then the page's
 ///   stream fails, an explicit error);
+/// - Tests/Fixtures/drm/license-refused.html: Chromium, a Widevine stream whose license server answers 403; the page shows
+///   its own error and takes its video element away, the key session left open (a license request no update answered);
 /// - Tests/Fixtures/drm/fairplay.html: the DRM lab's FairPlay fixture (EZDRM's public demo stream and license server);
 ///   `?lic=deny` refuses the license. FairPlay plays only on a physical Mac (a virtual one makes no license request):
 ///   those two are for physical Macs.
@@ -807,7 +809,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(white.isEmpty, "no white frame between the dark pages", white.prefix(3).map { "\($0) at +\(String(format: "%.0f", ($0.time - t0) * 1000)) ms" }.joined(separator: ", "))
       }
 
-      s.test("the funnel: a WebKit stall loads the page in Chromium by itself (nothing saved); Chromium fails too, the bar offers Safari and another browser", timeout: 180, requires: web) { ctx in
+      s.test("the funnel: a WebKit stall loads the page in Chromium by itself (nothing saved); Chromium fails too, the page goes back to WebKit and the bar offers Safari, another browser and Report", timeout: 240, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         var openedApps: [String] = []
         app.runtime.webKitRouting.openInApp = { _, id in openedApps.append(id); return true }
@@ -817,33 +819,119 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.onCleanup { app.runtime.webKitRouting.failures.forget(site: site, profile: .shared) }
         // WebKit: the FairPlay element's license is refused, so it stalls (`ProtectedPlaybackClassifier.webKitKeyWaitSeconds`):
         // Chromium by itself, not saved (it may have been only slow).
-        let moved = await ctx.poll(timeout: 90, interval: 0.5) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
+        let moved = await ctx.poll(timeout: 90, interval: 0.1) { app.runtime.browser(for: tab).map { $0 !== b } ?? false }
         if !moved {
           let stage = (try? await Self.js(b, "({stage: window.__drm && __drm.stage, initDataType: window.__drm && __drm.initDataType})")) ?? nil
           ctx.log("eme-fails in WebKit: \(String(describing: stage))")
         }
-        ctx.expect(moved, "the WebKit stall: the page is in Chromium by itself")
+        ctx.expect(moved, "the WebKit stall: the page left WebKit by itself")
         ctx.expect(!app.runtime.webKitRouting.failures.failed(site: site, profile: b.profile), "a stall isn't saved")
-        let c = try ctx.unwrap(app.runtime.browser(for: tab), "the Chromium page")
-        try await ctx.waitUntil("Chromium failed too: the bar", timeout: 30) { tab.liveState.protectedVideoBar?.reason == .failed }
+        // Chromium fails too (it refuses FairPlay at once, so the page can be back before a poll sees Chromium): both
+        // engines failed this visit, so the page goes back to WebKit, where it started, and its document shows the bar with
+        // Report. The report's words below say Chromium failed.
+        let c = app.runtime.browser(for: tab).flatMap { $0.pageEngine == .chromium ? $0 : nil }
+        ctx.log("seen in Chromium: \(c != nil)")
+        try await ctx.waitUntil("Chromium failed too: back in WebKit with the bar", timeout: 45) {
+          app.runtime.browser(for: tab)?.pageEngine == .webkit && tab.liveState.protectedVideoBar?.reason == .bothFailed
+        }
+        let back = try ctx.unwrap(app.runtime.browser(for: tab), "the WebKit page again")
+        ctx.expect(back !== c && back !== b, "a new WebKit page")
         let bar = try ctx.unwrap(tab.liveState.protectedVideoBar, "bar")
         let toastID = ProtectedVideoBarOverlay.toastID(tab.id, serial: bar.serial)
-        ctx.expect(!bar.offer.tryWebKit, "tried in WebKit this visit: no Try in WebKit")
+        ctx.expectEqual(bar.offer, .init(report: true), "tried in both: no Try, Report")
         try await ctx.waitUntil("the bar is up (Dew's glass toast)", timeout: 5) {
-          app.toasts.visibleToasts.first { $0.id == toastID }?.title == ProtectedVideoBarOverlay.title
+          app.toasts.visibleToasts.first { $0.id == toastID }?.text == ProtectedVideoBarOverlay.bothFailedText
         }
         let toast = try ctx.unwrap(app.toasts.visibleToasts.first { $0.id == toastID }, "toast")
+        ctx.expectEqual(toast.title, ProtectedVideoBarOverlay.title, "toast.title")
         ctx.expectEqual(toast.action?.title, "Open in Safari", "toast.action?.title")
         ctx.expectEqual(toast.secondaryAction?.title, "Open in Brave", "the other browser that's installed")
+        ctx.expectEqual(toast.moreActions.map(\.title), [ProtectedVideoBarOverlay.report], "Report on its own row")
         await Self.captureBoth(ctx, app, w, "bar-after-both-failed")
-        // Open in Safari: the page's address goes to Safari (recorded), the bar goes.
-        app.toasts.performAction(id: toastID)
-        ctx.expectEqual(openedApps, [WebKitRouting.safariBundleID], "openedApps")
-        ctx.expect(tab.liveState.protectedVideoBar == nil, "the bar went")
+        // Report: Dew's report form, the site and what failed in each engine written in, nothing from the page.
+        let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+        app.toasts.performMoreAction(id: toastID, index: 0)
+        try await ctx.waitUntil("the report form opens", timeout: 5) {
+          if case .report(let request)? = env.modals.modal { return request.text != nil } else { return false }
+        }
+        if case .report(let request)? = env.modals.modal {
+          ctx.expectEqual(request.kind, .problem, "a problem report")
+          ctx.expectEqual(request.text, "Protected video on \(site) doesn't play in Dew. Chromium: protection refused. WebKit: no key came.",
+                          "the site and the kinds")
+        }
+        await Self.captureBoth(ctx, app, w, "report-from-bar")
+        env.modals.dismiss()
+        try await ctx.waitUntil("the form closes", timeout: 3) { env.modals.modal == nil }
+        // Report took the bar's toast with it, as a click does.
+        ctx.expect(!app.toasts.visibleToasts.contains { $0.id == toastID }, "the bar went with Report")
+        ctx.expect(openedApps.isEmpty, "nothing opened outside")
         // Nothing saved: the next visit is the list's WebKit again.
         let (_, again) = try await Self.open(ctx, app, d, w, "/drm/eme-fails.html", query: ["n": "again"])
         ctx.expectEqual(again.pageEngine, .webkit, "no saved WebKit failure: WebKit")
-        ctx.expect(c !== again, "another page")
+        ctx.expect(back !== again, "another page")
+      }
+
+      s.test("the switch off: a Chromium page whose EME fails still shows the bar with Try in WebKit, which works; WebKit failing too offers Load in Chromium and Report, nothing switching by itself",
+             timeout: 180, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: false)
+        ctx.expect(!app.runtime.webKitRouting.isOn && app.runtime.webKitRouting.watches, "off: not routing, still watching")
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/eme-fails.html")
+        ctx.expectEqual(b.pageEngine, .chromium, "off: a listed page opens in Chromium")
+        try await ctx.waitUntil("Chromium failed: the bar, the switch off", timeout: 30) { tab.liveState.protectedVideoBar != nil }
+        let bar = try ctx.unwrap(tab.liveState.protectedVideoBar, "bar")
+        ctx.expectEqual(bar.offer, .init(tryWebKit: true), "Try in WebKit")
+        let toastID = ProtectedVideoBarOverlay.toastID(tab.id, serial: bar.serial)
+        try await ctx.waitUntil("the toast has Try in WebKit", timeout: 5) {
+          app.toasts.visibleToasts.first { $0.id == toastID }?.moreActions.map(\.title) == ["Try in WebKit"]
+        }
+        await Self.captureBoth(ctx, app, w, "bar-switch-off")
+        app.toasts.performMoreAction(id: toastID, index: 0)
+        try await ctx.waitUntil("Try in WebKit, the switch off", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
+        let k = try ctx.unwrap(app.runtime.browser(for: tab), "WebKit page")
+        // WebKit fails too (the FairPlay element's key never comes): no switch by itself, the bar offers it.
+        try await ctx.waitUntil("WebKit failed too: the bar with Report", timeout: 60) { tab.liveState.protectedVideoBar?.reason == .bothFailed }
+        ctx.expect(app.runtime.browser(for: tab) === k, "off: it stays in WebKit")
+        let both = try ctx.unwrap(tab.liveState.protectedVideoBar, "bar")
+        ctx.expectEqual(both.offer, .init(tryChromium: true, report: true), "Load in Chromium and Report")
+        let bothID = ProtectedVideoBarOverlay.toastID(tab.id, serial: both.serial)
+        try await ctx.waitUntil("the toast has Load in Chromium and Report", timeout: 5) {
+          app.toasts.visibleToasts.first { $0.id == bothID }?.moreActions.map(\.title) == ["Load in Chromium", ProtectedVideoBarOverlay.report]
+        }
+        await Self.captureBoth(ctx, app, w, "bar-switch-off-both-failed")
+        app.toasts.performMoreAction(id: bothID, index: 0)
+        try await ctx.waitUntil("Load in Chromium", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .chromium }
+      }
+
+      s.test("a license server that answers 403: the player's own error, its video taken away, no element error; Chromium still shows the bar with Try in WebKit",
+             timeout: 330, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/license-refused.html", alt: true)
+        ctx.expectEqual(b.pageEngine, .chromium, "unlisted: Chromium")
+        // Widevine comes with the component updater (a minute or two into a fresh profile), then the license is refused.
+        // Run it with --extra "--component-updater=disable-background-downloads,fast-update".
+        let stage = { (try? await Self.js(b, "JSON.stringify(window.__drm)")) as? String ?? "" }
+        let refused = await ctx.poll(timeout: 260, interval: 2) { await stage().contains("\"player-error\"") }
+        let state = await stage()
+        ctx.log("license-refused: \(state)")
+        // The CDM comes from Google's component servers; Chromium's background downloader can stall in a test copy, so a
+        // run passes the switch the engine's DRM self-test runs with.
+        if state.contains("\"no-widevine\"") {
+          try ctx.skip("Widevine never came: run with --extra \"--component-updater=disable-background-downloads,fast-update\"")
+        }
+        ctx.expect(refused && state.contains("\"licenseStatus\":403") && state.contains("\"removed\":true"),
+                   "the license refused (403), the player's error, its element taken away", state)
+        // `ProtectedPlaybackClassifier.licenseWaitSeconds` after the request: the bar.
+        let shown = await ctx.poll(timeout: 25, interval: 0.5) { tab.liveState.protectedVideoBar != nil }
+        if !shown { await Self.captureBoth(ctx, app, w, "license-refused-no-bar") }
+        ctx.expect(shown, "the bar shows for a license request no update answered")
+        guard let bar = tab.liveState.protectedVideoBar else { return }
+        ctx.expectEqual(bar.reason, .stalled, "\"This video isn't playing\"")
+        ctx.expectEqual(bar.offer, .init(tryWebKit: true), "Try in WebKit")
+        let toastID = ProtectedVideoBarOverlay.toastID(tab.id, serial: bar.serial)
+        try await ctx.waitUntil("the toast is up", timeout: 5) {
+          app.toasts.visibleToasts.first { $0.id == toastID }?.title == ProtectedVideoBarOverlay.stalledTitle
+        }
+        await Self.captureBoth(ctx, app, w, "bar-license-refused")
       }
 
       s.test("a Chromium page whose EME fails shows the bar with Try in WebKit; the menu's engine switch is there and saved, no Safari or other browser off the list",
@@ -3507,8 +3595,16 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   }
 
   /// The window in light and dark.
+  /// Light and dark; in a 2x run (`DEW_E2E_PIXEL_2X=1`, `PixelScreen.twoX`) on the Retina screen, then put back.
   @MainActor static func captureBoth(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, _ name: String) async {
+    let frame = w.frame
+    if let screen = await PixelScreen.twoX(ctx) {
+      let content = NSRect(x: screen.frame.minX + 20, y: screen.frame.minY + 40, width: 1200, height: 680)
+      w.setFrame(w.frameRect(forContentRect: content), display: true)
+      await ctx.sleep(0.5)
+    }
     await UISuites.captureLightAndDark(ctx, app, w, "webkit-routing-" + name)
+    if PixelScreen.wantsTwoX { w.setFrame(frame, display: true) }
   }
 
   /// An agent on a page showing Dew's error card: `dew text` is the card (its title, its buttons as

@@ -262,9 +262,11 @@ public struct ReportRequest: Equatable, Sendable {
   public var fromCrashNote: Bool
   /// "Dew is slow right now": the sheet samples Dew first, and offers the samples ticked.
   public var slow: Bool
+  /// Words the sheet starts with, after anything drafted (a protected-video bar's Report: the site and what failed).
+  public var text: String?
 
-  public init(kind: DewReportKind, crashReportPath: String? = nil, fromCrashNote: Bool = false, slow: Bool = false) {
-    self.kind = kind; self.crashReportPath = crashReportPath; self.fromCrashNote = fromCrashNote; self.slow = slow
+  public init(kind: DewReportKind, crashReportPath: String? = nil, fromCrashNote: Bool = false, slow: Bool = false, text: String? = nil) {
+    self.kind = kind; self.crashReportPath = crashReportPath; self.fromCrashNote = fromCrashNote; self.slow = slow; self.text = text
   }
 }
 

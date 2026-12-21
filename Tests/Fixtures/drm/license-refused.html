@@ -1,0 +1,78 @@
+<!doctype html><html><head><meta charset="utf-8"><title>License refused</title></head>
+<body style="background:#202020;color:#eee;font:16px system-ui">
+<h1>Protected video whose license is refused (E2E)</h1>
+<div id="player"><video id="v" width="320" height="180" muted playsinline></video></div>
+<p id="s">start</p>
+<script>
+// WebKit routing's funnel, Chromium (webkit-routing E2E): a Widevine stream (Shaka Player's public demo, its init segment
+// through Media Source) whose license server answers 403 (the fixture server's /status/403) to the page's real license
+// requests, tried twice a second apart as players do. The page then shows its own error and takes its video element out
+// of the page without closing the key session, as a player that disposes of itself on an error does. The element never
+// has an error of its own and never waits for a key while playing: only the license request no update answered shows
+// that playback failed.
+// Widevine comes with Chromium's component updater, a minute or two into a fresh profile: the page waits for it first.
+const BASE = 'https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/';
+const v = document.getElementById('v'), s = document.getElementById('s');
+const T = window.__drm = { stage: 'start', licenseRequests: 0, licenseStatus: null, error: null, removed: false };
+const say = t => { T.stage = t; s.textContent = t; };
+const config = [{
+  initDataTypes: ['cenc'],
+  videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: 'SW_SECURE_CRYPTO' }],
+}];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const playerError = why => {
+  if (T.error) return;
+  T.error = why;
+  say('player-error');
+  v.remove();  // the player disposed of: its session stays open
+  T.removed = !v.isConnected;
+  document.getElementById('player').textContent = 'This video is protected. Try another browser.';
+};
+(async () => {
+  say('waiting-for-widevine');
+  let access = null;
+  const until = Date.now() + 240000;
+  while (!access) {
+    try { access = await navigator.requestMediaKeySystemAccess('com.widevine.alpha', config); } catch (e) {
+      if (Date.now() > until) { say('no-widevine'); return; }
+      await sleep(2000);
+    }
+  }
+  T.widevineReady = Math.round(performance.now());
+  say('widevine');
+  try {
+    const keys = await access.createMediaKeys();
+    await v.setMediaKeys(keys);
+    let asked = false;
+    v.addEventListener('encrypted', async e => {
+      if (asked) return;
+      asked = true;
+      const session = keys.createSession();
+      session.addEventListener('message', async m => {
+        // Two tries a second apart, then the player's own error.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          T.licenseRequests++;
+          const r = await fetch(location.origin + '/status/403', { method: 'POST', body: m.message });
+          T.licenseStatus = r.status;
+          if (r.ok) { await session.update(await r.arrayBuffer()); return; }
+          await sleep(1000);
+        }
+        playerError('license ' + T.licenseStatus);
+      });
+      await session.generateRequest(e.initDataType, e.initData);
+      say('requested');
+    });
+    const ms = new MediaSource();
+    v.src = URL.createObjectURL(ms);
+    await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
+    const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.42c01e"');
+    const init = await fetch(BASE + 'v-0144p-0100k-libx264.mp4', { headers: { Range: 'bytes=0-1093' } });
+    sb.appendBuffer(await init.arrayBuffer());
+    say('loading');
+    v.play().catch(() => {});
+  } catch (err) {
+    T.error = String(err && (err.name || err.message || err));
+    say('error');
+  }
+})();
+</script></body></html>

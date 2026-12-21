@@ -21,6 +21,8 @@ public struct ProtectedVideoBar: Equatable, Sendable {
     case stalled
     /// The switch was turned off while this WebKit page held something a reload would lose (typed, or a form post's).
     case routingOff
+    /// Both engines failed this visit ("It didn't play in Chromium or WebKit"): the bar offers Report.
+    case bothFailed
   }
   public var offer: ProtectedVideoFunnel.BarOffer
   public var reason: Reason
@@ -28,8 +30,12 @@ public struct ProtectedVideoBar: Equatable, Sendable {
   public var otherBrowser: ProtectedVideoBrowser?
   /// Bumped for each bar: one shown again after it was dismissed is a new one. Its actions act only while it's up.
   public var serial: Int
-  public init(offer: ProtectedVideoFunnel.BarOffer, reason: Reason = .failed, otherBrowser: ProtectedVideoBrowser?, serial: Int) {
-    self.offer = offer; self.reason = reason; self.otherBrowser = otherBrowser; self.serial = serial
+  /// What Report puts in Dew's report form (`offer.report`): the site and what failed in each engine, nothing else
+  /// (`WebKitRouting.reportText`).
+  public var reportText: String?
+  public init(offer: ProtectedVideoFunnel.BarOffer, reason: Reason = .failed, otherBrowser: ProtectedVideoBrowser?, serial: Int,
+              reportText: String? = nil) {
+    self.offer = offer; self.reason = reason; self.otherBrowser = otherBrowser; self.serial = serial; self.reportText = reportText
   }
 }
 
@@ -38,8 +44,9 @@ public struct ProtectedVideoBar: Equatable, Sendable {
 /// protected playback's failures (`ProtectedPlaybackClassifier`) through the visit's funnel (`ProtectedVideoFunnel`):
 /// WebKit fails → Chromium by itself; Chromium fails → the bar. The page menu's manual exits are saved per site
 /// (`PagePreference.engine`). The sign-in carry-over (`WebKitCookiePort`) runs before a service's first WebKit page in a
-/// profile, and the one-time sign-in note on its first sign-in page there. Off (the switch, or an engine without WebKit:
-/// `RoutingEngine`), nothing here runs: `isOn` is the only thing asked.
+/// profile, and the one-time sign-in note on its first sign-in page there. The switch off (`isOn` false), nothing routes
+/// or switches by itself, but failures are still watched (`watches`): a Chromium failure shows the bar with Try in WebKit.
+/// An engine without WebKit (`RoutingEngine`): nothing here runs.
 @MainActor
 public final class WebKitRouting {
   private unowned let runtime: TabRuntime
@@ -133,6 +140,10 @@ public final class WebKitRouting {
 
   /// The switch is on and the engine makes WebKit pages.
   public var isOn: Bool { defaultChoice.routes && runtime.engine.routing != nil }
+
+  /// The engine makes WebKit pages: protected playback's failures are watched and the bar offers WebKit, whatever the
+  /// switch says (it's only the automatic switch).
+  public var watches: Bool { runtime.engine.routing != nil }
 
   /// Settings › Websites › Default settings › "Engine".
   public var defaultChoice: DefaultEngineChoice {
@@ -328,8 +339,9 @@ public final class WebKitRouting {
     return d.engine
   }
 
-  /// Off, a main-frame navigation of a WebKit page kept for what a reload would lose (`settingChanged`) starts: as
-  /// `switchTarget` does on, it's counted (a deferred switch checks nothing began since) and its document's flag noted.
+  /// Off, a page's main-frame navigation starts: as `switchTarget` does on, it's counted (a deferred switch checks nothing
+  /// began since) and its document's flag noted, for a WebKit page kept for what a reload would lose (`settingChanged`)
+  /// and for the funnel's unsaved-input check.
   /// The lock sees it too: `locked`, a sign-in or payment under way, keeps the page where it is.
   func navigationStartsWhileOff(_ request: NavigationRequest, in tab: BrowserTab) -> (serial: Int, locked: Bool) {
     var page = pages[tab.id] ?? Page()
@@ -338,6 +350,13 @@ public final class WebKitRouting {
     let locked = page.lock.navigationStarts(to: request.url, method: request.method, hasBody: request.hasBody, isRedirect: request.isRedirect)
     pages[tab.id] = page
     return (page.serial, locked)
+  }
+
+  /// Off, a WebKit page the bar's Try in WebKit put there keeps WebKit for the rest of its visit: a navigation within its
+  /// site stays (`TabRuntime`'s off path sends any other WebKit page's next page to Chromium).
+  func keepsWhileOff(_ request: NavigationRequest, in tab: BrowserTab) -> Bool {
+    guard let bar = pages[tab.id]?.barChoice, bar.engine == .webkit else { return false }
+    return bar.site == site(of: request.url)
   }
 
   /// Something was typed into the tab's committed document (the funnel's unsaved-input check).
@@ -366,13 +385,12 @@ public final class WebKitRouting {
     tab.liveState.protectedVideoBar = nil
   }
 
-  /// The switch changed (or the app started with it on). Off: Chromium's pages install no EME hooks from their next
-  /// document, every WebKit page loads its address again in Chromium (one holding what a reload would lose, typed, a
+  /// The switch changed (or the app started with it on). Off: every WebKit page loads its address again in Chromium (one holding what a reload would lose, typed, a
   /// form post's document or one under way, or a sign-in or payment under way, shows the bar with Load in Chromium
   /// instead, and goes at its next navigation once the sign-in or payment ended), WebKit pop-ups and Peeks close, and
   /// the bars and deferred loads and switches go.
   public func settingChanged() {
-    runtime.engine.setProtectedPlaybackWatch(isOn)
+    runtime.engine.setProtectedPlaybackWatch(watches)
     guard !isOn else { return }
     let kept = pages
     // What a navigation left waiting (a cookie port's held load, a deferred switch) goes: every page's count moves on.
@@ -411,11 +429,13 @@ public final class WebKitRouting {
     page.edited = false
     if let bar = page.barChoice, SiteMatching.host(of: url) != nil, bar.site != site(of: url) { page.barChoice = nil }
     // A page's first, empty document (about:blank) is no visit of a site: the funnel keeps what it knows.
-    if SiteMatching.host(of: url) != nil { page.funnel.documentCommitted(url, engine: browser.pageEngine) }
+    let returned = SiteMatching.host(of: url) != nil ? page.funnel.documentCommitted(url, engine: browser.pageEngine) : nil
     pages[tab.id] = page
     tab.liveState.pageEngine = browser.pageEngine
-    // Each document its own bar (the old one's actions were for its address), an empty one's too.
+    // Each document its own bar (the old one's actions were for its address), an empty one's too; the page put back in
+    // the engine its visit started in (both failed) shows the bar with Report.
     tab.liveState.protectedVideoBar = nil
+    if let returned { showBar(returned, reason: .bothFailed, on: tab) }
     guard browser.pageEngine == .webkit, let url, SiteMatching.host(of: url) != nil else { return }
     noteSignIn(tab, url: url, profile: browser.profile)
     // A service's first document here that no port ran before (a redirect, Back, a page Dew didn't load): its port now,
@@ -448,7 +468,7 @@ public final class WebKitRouting {
 
   /// A watcher's report (`ProtectedPlaybackReport.messageName`) from `browser`'s frame at `origin`.
   func playbackReport(_ body: String, origin: URL?, isMainFrame: Bool, browser: any BrowserHandle, tab: BrowserTab) {
-    guard isOn, let report = ProtectedPlaybackReport.decode(body) else { return }
+    guard watches, let report = ProtectedPlaybackReport.decode(body) else { return }
     let engine = browser.pageEngine
     guard let failure = ProtectedPlaybackClassifier.classify(report, engine: engine, frameURL: origin, isMainFrame: isMainFrame,
                                                              pageURL: browser.state.url) else { return }
@@ -456,7 +476,14 @@ public final class WebKitRouting {
     // Loading it again by itself only when nothing is lost: nothing typed, no sign-in or payment under way, and a
     // document a bodyless GET reached (a form post's isn't loaded again as a GET).
     let held = page.edited || page.lock.isHeld || !page.replayable
-    let action = page.funnel.failed(in: engine, automaticWebKit: page.automaticWebKit, hasUnsavedInput: held)
+    let action = page.funnel.failed(in: engine, failure: failure, automaticWebKit: page.automaticWebKit, hasUnsavedInput: held,
+                                    automatic: isOn)
+    if case .returnTo(let start) = action {
+      // The visit's choice now: back in the engine it started in (Back and its next pages keep it, as the bar's).
+      page.automaticWebKit = false
+      page.byChoiceSite = nil
+      page.barChoice = page.funnel.site.map { (site: $0, engine: start) }
+    }
     pages[tab.id] = page
     log?("webkit routing: protected playback failed in \(engine.rawValue) (\(failure.rawValue)): \(action)")
     switch action {
@@ -470,10 +497,28 @@ public final class WebKitRouting {
       }
       runtime.switchEngine(tab, to: .chromium, url: url)
     case .showBar(let offer):
-      barSerial += 1
-      tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: offer, reason: failure == .stall ? .stalled : .failed,
-                                                          otherBrowser: otherBrowser(), serial: barSerial)
+      let unanswered = failure == .stall || failure == .licenseUnanswered
+      showBar(offer, reason: offer.report ? .bothFailed : unanswered ? .stalled : .failed, on: tab)
+    case .returnTo(let start):
+      guard let url = pageAddress(tab, browser: browser) else { return }
+      runtime.switchEngine(tab, to: start, url: url)
     }
+  }
+
+  private func showBar(_ offer: ProtectedVideoFunnel.BarOffer, reason: ProtectedVideoBar.Reason, on tab: BrowserTab) {
+    barSerial += 1
+    tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: offer, reason: reason, otherBrowser: otherBrowser(), serial: barSerial,
+                                                        reportText: offer.report ? reportText(for: tab) : nil)
+  }
+
+  /// What the bar's Report puts in Dew's report form: the visit's site and what failed in each engine. No address
+  /// beyond the site, nothing from the page.
+  func reportText(for tab: BrowserTab) -> String {
+    let funnel = pages[tab.id]?.funnel
+    let failed = PageEngine.allCases.compactMap { engine in
+      funnel?.failures[engine].map { "\(engine == .webkit ? "WebKit" : "Chromium"): \($0.words)" }
+    }
+    return "Protected video on \(funnel?.site ?? "this site") doesn't play in Dew. \(failed.joined(separator: ". "))."
   }
 
   // MARK: The person's exits (the page menu, the bar)
@@ -509,14 +554,14 @@ public final class WebKitRouting {
     runtime.switchEngine(tab, to: d.engine, url: url)
   }
 
-  /// The bar's "Try in WebKit" / "Load in Chromium": once, not saved. Load in Chromium works with the switch off too
-  /// (the bar `settingChanged` leaves).
+  /// The bar's "Try in WebKit" / "Load in Chromium": once, not saved. Both work with the switch off too (it's only the
+  /// automatic switch): the page stays in that engine for the rest of the visit (`keepsWhileOff`).
   public func tryIn(_ tab: BrowserTab, _ engine: PageEngine) {
-    guard isOn || engine == .chromium, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
+    guard watches || engine == .chromium, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
     // The Chrome Web Store stays in Chromium (`EngineRouter.isExtensionStore`).
     if engine == .webkit, EngineRouter.isExtensionStore(url) { return }
     tab.liveState.protectedVideoBar = nil
-    if isOn {
+    if watches {
       var page = pages[tab.id] ?? Page()
       page.funnel.switched(to: engine)
       page.automaticWebKit = false

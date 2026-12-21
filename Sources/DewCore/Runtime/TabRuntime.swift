@@ -538,9 +538,9 @@ public final class TabRuntime {
       for browser in self.browsers.values { browser.setAutomaticPageWidthFit(enabled) }
       for id in self.peeks { self.popupHandles[id]?.setAutomaticPageWidthFit(enabled) }
     }
-    // Chromium's pages watch protected playback only with WebKit routing on in this account: set both ways, since the
-    // engine an account switch reuses keeps the last account's flag.
-    engine.setProtectedPlaybackWatch(webKitRouting.isOn)
+    // Chromium's pages watch protected playback whenever the engine makes WebKit pages (the switch off too: it's only the
+    // automatic switch): set both ways, since the engine an account switch reuses keeps the last account's flag.
+    engine.setProtectedPlaybackWatch(webKitRouting.watches)
     // Nothing loads ahead before the person's first scroll, key or click (`loadPageAfterClosing`): that one asks again.
     PageComebacks.onFirstInput = { [weak self] in self?.schedulePageAfterClosing() }
   }
@@ -992,7 +992,7 @@ public final class TabRuntime {
         pendingSiteZoomTabs.insert(tab.id)
         pendingSiteZoomDocuments.insert(tab.id)
         pendingSiteZoomDocumentHosts[tab.id] = nil
-        if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
+        if webKitRouting.watches || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
         onDocumentLoadStarted?(tab.id, committedURL)
       }
       if preloadFinished, !state.isLoading, state.lastError == nil, hasCommittedDocument {
@@ -1381,7 +1381,7 @@ public final class TabRuntime {
     if let serial = engineSwitchSerials[tab.id] { engineSwitchSerials[tab.id] = serial &+ 1 }
     errorHolds[tab.id] = nil
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
-    if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.forget(tab, browser: handle) }
+    if webKitRouting.watches || handle.pageEngine == .webkit { webKitRouting.forget(tab, browser: handle) }
     let wasVisible = visibleTabIDs.contains(tab.id), wasInPictureInPicture = tab.liveState.isInPictureInPicture
     typedTabs.remove(tab.id)
     hiddenSince[tab.id] = nil
@@ -2077,7 +2077,7 @@ public final class TabRuntime {
     if wasExtensionWindow { extensionWindowPages.insert(tab.id) }
     adopt(popup, for: tab)
     // What its document holds comes with it (WebKit routing's funnel, and turning routing off, keep such a page).
-    if webKitRouting.isOn || popup.pageEngine == .webkit { webKitRouting.pageAdopted(tab, edited: typed, replayable: !posted, pendingReplayable: !(pendingPost ?? posted), lock: lock) }
+    if webKitRouting.watches || popup.pageEngine == .webkit { webKitRouting.pageAdopted(tab, edited: typed, replayable: !posted, pendingReplayable: !(pendingPost ?? posted), lock: lock) }
     if inSide { didOpenPage(tab, from: source, foreground: true) }
     return tab
   }
@@ -4771,7 +4771,7 @@ public final class TabRuntime {
       child.close(force: true)
       return
     }
-    if webKitRouting.isOn || browser.pageEngine == .webkit { webKitRouting.noteChild(child) }
+    if webKitRouting.watches || browser.pageEngine == .webkit { webKitRouting.noteChild(child) }
     lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
     let url = child.state.url ?? URL(string: "about:blank")!
@@ -5423,8 +5423,7 @@ public final class TabRuntime {
       return .handledByApp
     }
     // A popup's or Peek's document reached by a form post (no tab's page notes it): kept with it if it becomes a page.
-    // Routing off, a Chromium one is left alone (as a tab's page: off is no routing work).
-    if webKitRouting.isOn || browser.pageEngine == .webkit, tab(for: browser) == nil, popups[registeredID(of: browser)] != nil {
+    if webKitRouting.watches || browser.pageEngine == .webkit, tab(for: browser) == nil, popups[registeredID(of: browser)] != nil {
       let id = registeredID(of: browser)
       pendingPosts[id] = !EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody)
       popupLocks[id, default: EngineSwitchLock()].navigationStarts(to: request.url, method: request.method, hasBody: request.hasBody,
@@ -5444,13 +5443,15 @@ public final class TabRuntime {
       }
       // A WebKit page entering another listed service: its sign-in carry-over first, then it loads.
       if webKitRouting.portsFirst(for: request, in: page, browser: browser) { return .handledByApp }
-    } else if browser.pageEngine == .webkit, let page = tab(for: browser) {
-      // Off, a WebKit page kept for what a reload would lose (`WebKitRouting.settingChanged`): its next page is
-      // Chromium's (a link within the same page, `#fragment`, isn't a next page: what's typed stays; a reload, even of
-      // an address with a fragment, or a link to its own address without one is).
-      // A sign-in or payment under way stays where it began (`EngineSwitchLock`), as with the switch on.
+    } else if webKitRouting.watches, let page = tab(for: browser) {
+      // Off, every page's navigation is counted and its document's flags noted (the funnel's unsaved-input check). A
+      // WebKit page kept for what a reload would lose (`WebKitRouting.settingChanged`): its next page is Chromium's (a
+      // link within the same page, `#fragment`, isn't a next page: what's typed stays; a reload, even of an address
+      // with a fragment, or a link to its own address without one is). One the bar's Try in WebKit put there stays for
+      // its visit (`keepsWhileOff`). A sign-in or payment under way stays where it began (`EngineSwitchLock`), as with
+      // the switch on.
       let (serial, pinned) = webKitRouting.navigationStartsWhileOff(request, in: page)
-      if !pinned, !request.isRedirect, EngineRouter.isWeb(request.url),
+      if browser.pageEngine == .webkit, !pinned, !webKitRouting.keepsWhileOff(request, in: page), !request.isRedirect, EngineRouter.isWeb(request.url),
          EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody),
          !(request.transition != "reload" && request.url.fragment != nil && Self.samePage(request.url, browser.state.url)) {
         let url = request.url
@@ -5790,7 +5791,7 @@ public final class TabRuntime {
   /// The window `keepsWindow` let Chromium make: a sized one is a card over the page in front, as a window made with
   /// `chrome.windows.create` is, another a page.
   public func extensionPageOpened(_ child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
-    if webKitRouting.isOn { webKitRouting.noteChild(child) }
+    if webKitRouting.watches { webKitRouting.noteChild(child) }
     lastActivatedHandle = nil
     // Opened from what the person has open, by their click or by its script: never held for later.
     unparented(child, disposition: disposition, mayHold: false)
@@ -6157,7 +6158,7 @@ public final class TabRuntime {
         runtime.finishEngineSwitch(of: tab)
       }
       // The sign-in lock ends once its chain lands on an ordinary page that finished loading.
-      if changed.contains(.loading), let runtime, runtime.webKitRouting.isOn || browser.pageEngine == .webkit, !browser.state.isLoading,
+      if changed.contains(.loading), let runtime, runtime.webKitRouting.watches || browser.pageEngine == .webkit, !browser.state.isLoading,
          browser.state.lastError == nil {
         if let tab = runtime.tab(for: browser) {
           runtime.webKitRouting.loadFinished(tab, url: browser.state.url)
@@ -6219,7 +6220,7 @@ public final class TabRuntime {
       } else if !browser.state.awaitsFirstDraw {
         runtime.finishEngineSwitch(of: tab)
       }
-      if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
+      if runtime.webKitRouting.watches || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
       runtime.onDocumentLoadStarted?(tab.id, browser.state.documentURL)
     }
     func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {
@@ -6342,12 +6343,12 @@ public final class TabRuntime {
       guard let runtime else { return }
       guard let tab = runtime.tab(for: browser) else {
         let id = runtime.registeredID(of: browser)
-        if runtime.popups[id] != nil, runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.typedPopups.insert(id) }
+        if runtime.popups[id] != nil, runtime.webKitRouting.watches || browser.pageEngine == .webkit { runtime.typedPopups.insert(id) }
         return
       }
       runtime.typedTabs.insert(tab.id)
       // The funnel's unsaved-input check is the committed document's (WebKit's watcher tells each document's first edit).
-      if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.noteEdit(tab) }
+      if runtime.webKitRouting.watches || browser.pageEngine == .webkit { runtime.webKitRouting.noteEdit(tab) }
     }
     func browser(_ browser: any BrowserHandle, contextMenuActionsFor context: ContextMenuContext) -> [ContextMenuAction] {
       guard let runtime else { return [] }

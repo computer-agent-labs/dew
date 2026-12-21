@@ -19,6 +19,10 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
     case legacyKeyError = "legacy-key-error"
     /// The element waited for a key (`waitingforkey`) and checked again after `ProtectedPlaybackClassifier.stallSeconds`.
     case stall
+    /// A key session's license request (its `message`) got no `update` for `ProtectedPlaybackClassifier.licenseWaitSeconds`,
+    /// and no key in the document is usable (Chromium only): a license server that refused (an HTTP error the player
+    /// turns into its own error, often taking its element away) or never answered.
+    case licenseUnanswered = "license-unanswered"
   }
   public var kind: Kind
   /// The key system: `com.widevine.alpha`, `com.apple.fps…`, `org.w3.clearkey`; nil when the watcher can't know it (WebKit's
@@ -45,6 +49,9 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
   public var paused: Bool?
   public var hidden: Bool?
   public var updated: Bool?
+  /// licenseUnanswered: how long since the request, and whether any key in the document was ever usable.
+  public var waitedMs: Int?
+  public var everUsable: Bool?
   /// The event that led to it was the browser's own (`isTrusted`), not one the page dispatched.
   public var trusted: Bool?
 
@@ -53,10 +60,12 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
 
   public init(kind: Kind, keySystem: String? = nil, initDataType: String? = nil, media: Bool? = nil, granted: Bool? = nil,
               status: String? = nil, usable: Int? = nil, code: Int? = nil, keys: Bool? = nil, source: Bool? = nil, stalledMs: Int? = nil,
-              advanced: Bool? = nil, paused: Bool? = nil, hidden: Bool? = nil, updated: Bool? = nil, trusted: Bool? = true) {
+              advanced: Bool? = nil, paused: Bool? = nil, hidden: Bool? = nil, updated: Bool? = nil, waitedMs: Int? = nil,
+              everUsable: Bool? = nil, trusted: Bool? = true) {
     self.kind = kind; self.keySystem = keySystem; self.initDataType = initDataType; self.media = media; self.granted = granted
     self.status = status; self.usable = usable; self.code = code; self.keys = keys; self.source = source; self.stalledMs = stalledMs
-    self.advanced = advanced; self.paused = paused; self.hidden = hidden; self.updated = updated; self.trusted = trusted
+    self.advanced = advanced; self.paused = paused; self.hidden = hidden; self.updated = updated; self.waitedMs = waitedMs
+    self.everUsable = everUsable; self.trusted = trusted
   }
 
   public static func decode(_ body: String) -> ProtectedPlaybackReport? {
@@ -67,13 +76,28 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
 
 /// Why protected playback failed.
 public enum ProtectedPlaybackFailure: String, Sendable, Equatable {
-  case accessRejected, generateRejected, updateRejected, keyStatus, mediaError, legacyKeyError, stall
+  case accessRejected, generateRejected, updateRejected, keyStatus, mediaError, legacyKeyError, stall, licenseUnanswered
+
+  /// For a report (`WebKitRouting.reportText`): what failed, in a few plain words.
+  public var words: String {
+    switch self {
+    case .accessRejected: return "protection refused"
+    case .generateRejected: return "license request refused"
+    case .updateRejected: return "license refused"
+    case .keyStatus: return "keys restricted"
+    case .mediaError: return "playback error"
+    case .legacyKeyError: return "key error"
+    case .stall: return "no key came"
+    case .licenseUnanswered: return "license not answered"
+    }
+  }
 }
 
 /// "Protected playback failed", positive only: only an explicit error
 /// for a key system that isn't Clear Key, in the main frame or a frame of the same site. Never "no license seen" (it
 /// misfired on Hulu and Crunchyroll, which were playing), Clear Key, a probe without media, another site's (ad) frame,
-/// a quality cap (one key restricted while another is usable), or a slow start.
+/// a quality cap (one key restricted while another is usable), or a slow start. A license request the page sent and
+/// never answered isn't "no license seen": the page asked for one and nothing in the document ever played.
 public enum ProtectedPlaybackClassifier {
   /// Chromium: `waitingforkey` with no playback for this long is a stall. A license exchange (certificate, request,
   /// response) took 0.2-2 s on the lab's provider pages and real services; 10 s is five times the slowest of those and
@@ -92,6 +116,13 @@ public enum ProtectedPlaybackClassifier {
   /// page opened, 23 Nov), and that explicit error is saved; at 20 s the two race and the error won. A license that
   /// comes later than that can't play in WebKit anyway, so waiting longer saves no working player.
   public static let webKitKeyWaitSeconds: Double = 15
+  /// Chromium: a license request (`message`) with no `update` this long, and no key in the document ever usable, is
+  /// `licenseUnanswered`. A player whose license server refuses (an HTTP 403, say) raises its own error, not the
+  /// element's, and often takes its element out of the page at once, so neither the media error nor the stall sees it. A
+  /// player's own retries end in an `update` well inside this (Shaka's: two tries a second apart), and a license
+  /// exchange took 2 s at the slowest measured; 15 s, as WebKit's key wait. A document where any key was ever usable
+  /// (a page that played, then made a session it never used) never counts.
+  public static let licenseWaitSeconds: Double = 15
 
   public enum KeySystemClass: Sendable, Equatable { case fairPlay, widevine, playReady, clearKey, unknown }
 
@@ -145,6 +176,9 @@ public enum ProtectedPlaybackClassifier {
       guard let ms = report.stalledMs, Double(ms) >= wait * 1000, report.advanced == false, report.paused != true,
             report.hidden != true, report.updated != true else { return nil }
       return .stall
+    case .licenseUnanswered:
+      guard engine == .chromium, let ms = report.waitedMs, Double(ms) >= licenseWaitSeconds * 1000, report.everUsable == false else { return nil }
+      return .licenseUnanswered
     }
   }
 }
@@ -153,18 +187,24 @@ public enum ProtectedPlaybackClassifier {
 /// was routed to → Dew loads it again in Chromium by itself (once per visit, after the unsaved-input check); an explicit
 /// error saves the site's WebKit failure, a stall (`webKitKeyWaitSeconds`) doesn't (`WebKitRouting.playbackReport`);
 /// Chromium fails → the bar (Open in Safari, Open in <another browser> as `WebKitRouting.otherBrowser()` picks, and Try in
-/// WebKit when the page wasn't tried in WebKit this visit). Never back to WebKit by itself; one switch per direction per
-/// visit; the bar once per attempt. A visit is a page's time on one site: it starts again when the page's main document commits on
-/// another site.
+/// WebKit when the page wasn't tried in WebKit this visit). Both engines failed this visit → the page goes back to the
+/// engine it started the visit in (by itself only while the automatic switch is on and nothing would be lost; else the
+/// bar offers it), and the bar offers Report beside the other browsers. Never back to WebKit by itself before that; one
+/// switch per direction per visit; the bar once per attempt. A visit is a page's time on one site: it starts again when
+/// the page's main document commits on another site.
 public struct ProtectedVideoFunnel: Sendable, Equatable {
   /// What the bar offers besides Open in Safari (always) and Open in <another browser> (`WebKitRouting.otherBrowser()`,
   /// when one is installed).
   public struct BarOffer: Sendable, Equatable {
-    /// "Try in WebKit": a Chromium page not tried in WebKit this visit.
+    /// "Try in WebKit": a Chromium page not tried in WebKit this visit, or one whose visit started in WebKit.
     public var tryWebKit: Bool
     /// "Load in Chromium": a WebKit page that stays (opened in WebKit by the person, or with unsaved input).
     public var tryChromium: Bool
-    public init(tryWebKit: Bool = false, tryChromium: Bool = false) { self.tryWebKit = tryWebKit; self.tryChromium = tryChromium }
+    /// "Report": both engines failed this visit.
+    public var report: Bool
+    public init(tryWebKit: Bool = false, tryChromium: Bool = false, report: Bool = false) {
+      self.tryWebKit = tryWebKit; self.tryChromium = tryChromium; self.report = report
+    }
   }
 
   public enum Action: Sendable, Equatable {
@@ -172,28 +212,47 @@ public struct ProtectedVideoFunnel: Sendable, Equatable {
     /// Load the page's address again in Chromium (and save the site's WebKit failure, unless it was a stall).
     case reloadInChromium
     case showBar(BarOffer)
+    /// Both engines failed: load the page's address again in the engine its visit started in; its next document shows
+    /// the bar (`documentCommitted` hands it back).
+    case returnTo(PageEngine)
   }
 
   /// The visit's site (`SiteMatching.site`).
   public private(set) var site: String?
+  /// The engine the visit's first document committed in.
+  public private(set) var startEngine: PageEngine?
+  /// What failed in each engine this visit (`failed`).
+  public private(set) var failures: [PageEngine: ProtectedPlaybackFailure] = [:]
   public private(set) var triedWebKit = false
   public private(set) var switchedToChromium = false
   public private(set) var switchedToWebKit = false
   /// The bar was shown for the current attempt.
   public private(set) var barShown = false
+  /// The bar the page's next document in `startEngine` shows (`returnTo`).
+  public private(set) var pendingBar: BarOffer?
 
   public init() {}
 
+  /// Both engines failed this visit.
+  public var bothFailed: Bool { failures.count == PageEngine.allCases.count }
+
   /// The page's main document committed at `url` in `engine`. Another site starts a new visit; every document may show
-  /// its own bar (the switches stay counted for the visit).
-  public mutating func documentCommitted(_ url: URL?, engine: PageEngine) {
+  /// its own bar (the switches stay counted for the visit). Returns the bar to show on it after a `returnTo`.
+  @discardableResult
+  public mutating func documentCommitted(_ url: URL?, engine: PageEngine) -> BarOffer? {
     let next = SiteMatching.host(of: url).map(SiteMatching.site(of:))
     if next != site {
       self = ProtectedVideoFunnel()
       site = next
     }
+    if startEngine == nil { startEngine = engine }
     barShown = false
     if engine == .webkit { triedWebKit = true }
+    guard let pending = pendingBar else { return nil }
+    pendingBar = nil
+    guard engine == startEngine else { return nil }
+    barShown = true
+    return pending
   }
 
   /// The page is loaded again in `engine` (automatically, or by the person: the bar, the menu). A new attempt: the bar
@@ -203,23 +262,44 @@ public struct ProtectedVideoFunnel: Sendable, Equatable {
     barShown = false
   }
 
-  /// Protected playback failed in `engine`. `automaticWebKit`: the page is in WebKit because the list (or a saved
-  /// failure's absence) put it there, not the person's choice. `hasUnsavedInput`: something typed would be lost (or a
-  /// sign-in under way, or a form post's document): the bar with Load in Chromium instead of a switch by itself.
-  public mutating func failed(in engine: PageEngine, automaticWebKit: Bool, hasUnsavedInput: Bool) -> Action {
-    switch engine {
-    case .webkit:
+  /// Protected playback failed in `engine` (`failure`: what failed, for the report). `automaticWebKit`: the page is in
+  /// WebKit because the list (or a saved failure's absence) put it there, not the person's choice. `hasUnsavedInput`:
+  /// something typed would be lost (or a sign-in under way, or a form post's document): the bar with Load in Chromium
+  /// instead of a switch by itself. `automatic`: the automatic switch is on (Settings' "Engine" routes); off, nothing
+  /// switches by itself and the bar offers what would have.
+  public mutating func failed(in engine: PageEngine, failure: ProtectedPlaybackFailure = .mediaError, automaticWebKit: Bool,
+                              hasUnsavedInput: Bool, automatic: Bool = true) -> Action {
+    failures[engine] = failure
+    if engine == .webkit {
       triedWebKit = true
-      if automaticWebKit, !switchedToChromium, !hasUnsavedInput {
+      if automatic, automaticWebKit, !switchedToChromium, !hasUnsavedInput {
         switchedToChromium = true
         barShown = false
         return .reloadInChromium
       }
+    }
+    if bothFailed { return bothEnginesFailed(in: engine, automatic: automatic, hasUnsavedInput: hasUnsavedInput) }
+    switch engine {
+    case .webkit:
       // Load in Chromium unless the person chose this WebKit page after Chromium this visit (the list's, Back's too).
       return bar(BarOffer(tryWebKit: false, tryChromium: !switchedToChromium || hasUnsavedInput || automaticWebKit))
     case .chromium:
       return bar(BarOffer(tryWebKit: !triedWebKit, tryChromium: false))
     }
+  }
+
+  /// Back to the engine the visit started in, then the bar with Report; with nothing to go back to, or something a
+  /// reload would lose, or the automatic switch off, the bar offers it.
+  private mutating func bothEnginesFailed(in engine: PageEngine, automatic: Bool, hasUnsavedInput: Bool) -> Action {
+    guard !barShown else { return .none }
+    let start = startEngine ?? engine
+    if start != engine, automatic, !hasUnsavedInput {
+      switched(to: start)
+      pendingBar = BarOffer(report: true)
+      return .returnTo(start)
+    }
+    let back = start != engine
+    return bar(BarOffer(tryWebKit: back && start == .webkit, tryChromium: back && start == .chromium, report: true))
   }
 
   private mutating func bar(_ offer: BarOffer) -> Action {

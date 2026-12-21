@@ -95,8 +95,8 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(webKitMade, 0, "off: WebKit is never made")
     XCTAssertFalse(routing.webKitStoresUsed)
     report(tab, chromiumFails)
-    XCTAssertNil(tab.liveState.protectedVideoBar, "off: nothing of the funnel runs")
-    // Its popups keep no routing state either: no sign-in or payment lock matched, no post or typing noted.
+    XCTAssertEqual(webKitMade, 0, "off: a failure's bar makes no WebKit (its bar: testOffStillWatchesAndTheBarOffersWebKit)")
+    // Its popups are watched as when on (a page tried in WebKit keeps its sign-in popup with it), but nothing moves.
     let host = PopupHost()
     runtime.host = host
     page(tab).simulateWindowOpen(url: URL(string: "https://example.com/share")!, disposition: .newPopup,
@@ -108,9 +108,9 @@ final class WebKitRoutingTests: XCTestCase {
                              method: "POST", hasBody: true)
     popup.simulateUserEdit()
     await settle()
-    XCTAssertTrue(runtime.popupLocks.isEmpty, "no lock matched")
-    XCTAssertTrue(runtime.pendingPosts.isEmpty && runtime.postedPopups.isEmpty, "no post noted")
-    XCTAssertTrue(runtime.typedPopups.isEmpty, "no typing noted")
+    XCTAssertTrue(host.shown.count == 1 && host.shown.first === popup, "the popup stays where it is")
+    XCTAssertEqual(popup.pageEngine, .chromium)
+    XCTAssertEqual(webKitMade, 0, "off: WebKit is never made")
   }
 
   /// Websites › Default settings › Engine "WebKit" (`DefaultEngineChoice`): every page goes to WebKit but the exceptions,
@@ -299,6 +299,20 @@ final class WebKitRoutingTests: XCTestCase {
     (childPage as? MockBrowserHandle)?.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false)
     await settle()
     XCTAssertEqual(child.flatMap { runtime.browser(for: $0) }?.pageEngine, .chromium, "for its whole life")
+    XCTAssertEqual(webKitMade, 0)
+    // A window an extension opens with the switch off is a child too: once it's on, it still keeps its opener's engine.
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    let beforeWindow = Set(ws.tabs.map(\.id))
+    let window = chromium.makeChild(of: page(tab), url: URL(string: "https://example.org/")!)
+    runtime.extensionPageOpened(window, disposition: .newForegroundTab, features: PopupFeatures())
+    runtime.preferences.playProtectedVideoWithWebKit = true
+    runtime.webKitRouting.settingChanged()
+    window.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/3")!, userGesture: true, isRedirect: false)
+    await settle()
+    let opened = ws.tabs.first { !beforeWindow.contains($0.id) }
+    XCTAssertNotNil(opened, "the extension's window became a page")
+    XCTAssertEqual(opened.flatMap { runtime.browser(for: $0) }?.pageEngine, .chromium, "opened with the switch off: still a child")
     XCTAssertEqual(webKitMade, 0)
   }
 
@@ -783,16 +797,63 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://www.netflix.com/watch/1")!], "the same address, once")
     XCTAssertTrue(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared))
     XCTAssertNil(tab.liveState.protectedVideoBar)
+    // Chromium fails too: back in WebKit, where the visit started, and the bar offers Report with what failed where.
     report(tab, chromiumFails)
-    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: false, tryChromium: false), "tried in WebKit this visit")
-    XCTAssertEqual(tab.liveState.protectedVideoBar?.otherBrowser?.name, "Chrome", "the bar's second browser")
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "both failed: back where the visit started")
+    let bar = tab.liveState.protectedVideoBar
+    XCTAssertEqual(bar?.reason, .bothFailed)
+    XCTAssertEqual(bar?.offer, .init(report: true), "tried in both: no Try, Report")
+    XCTAssertEqual(bar?.otherBrowser?.name, "Chrome", "the bar's second browser")
+    XCTAssertEqual(bar?.reportText, "Protected video on netflix.com doesn't play in Dew. Chromium: license request refused. WebKit: playback error.",
+                   "the site and the kinds, nothing else")
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1b")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "the visit stays where it went back to")
     // The next visit to the site goes to Chromium (until Dew updates).
     let next = await openTab("https://www.netflix.com/watch/2")
     XCTAssertEqual(page(next).pageEngine, .chromium)
     XCTAssertTrue(runtime.webKitRouting.openOutside(tab, bundleID: WebKitRouting.safariBundleID))
     XCTAssertEqual(opened.map(\.1), [WebKitRouting.safariBundleID])
-    XCTAssertEqual(opened.first?.0, URL(string: "https://www.netflix.com/watch/1")!)
+    XCTAssertEqual(opened.first?.0, URL(string: "https://www.netflix.com/watch/1b")!)
     XCTAssertNil(tab.liveState.protectedVideoBar)
+  }
+
+  /// A license request no update answered (`licenseUnanswered`: a license server's refusal a player turns into its own
+  /// error) on a Chromium page: the bar, as a stall's.
+  func testAnUnansweredLicenseShowsTheBar() async {
+    let tab = await openTab("https://example.com/video/1")
+    report(tab, #"{"kind":"license-unanswered","keySystem":"com.widevine.alpha","waitedMs":15050,"everUsable":false,"trusted":true}"#)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .stalled)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: true))
+  }
+
+  /// The switch off is only the automatic switch: Chromium's pages still watch, a failure shows the bar with Try in WebKit,
+  /// which works and keeps the visit in WebKit; WebKit failing too offers Load in Chromium and Report, never a switch by
+  /// itself. The next site is Chromium's.
+  func testOffStillWatchesAndTheBarOffersWebKit() async {
+    runtime.preferences.playProtectedVideoWithWebKit = false
+    runtime.webKitRouting.settingChanged()
+    XCTAssertTrue(chromium.protectedPlaybackWatch, "off: still watched")
+    let tab = await openTab("https://www.netflix.com/watch/1")
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "off: nothing routes")
+    report(tab, chromiumFails)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryWebKit: true))
+    runtime.webKitRouting.tryIn(tab, .webkit)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "Try in WebKit, the switch off")
+    page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/2")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "the visit stays in WebKit")
+    report(tab, webKitFails)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .webkit, "off: no switch by itself")
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .bothFailed)
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryChromium: true, report: true))
+    XCTAssertFalse(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared), "off: nothing saved")
+    page(tab).simulateNavigation(to: URL(string: "https://example.com/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "another site: Chromium's, as off")
   }
 
   /// A WebKit stall (no key for 15 s, no error; a refused license on a real service looks like this) goes to Chromium by
@@ -901,7 +962,8 @@ final class WebKitRoutingTests: XCTestCase {
   }
 
   /// The visit's switches stay with its site: after Netflix fell back to Chromium, Disney+ in the same tab opens in
-  /// WebKit; the bar's Try in WebKit holds against the site's saved failure; each document has its own bar.
+  /// WebKit; the bar's Try in WebKit holds against the site's saved failure; WebKit failing too goes back to Chromium,
+  /// where the visit started; each document has its own bar.
   func testTheVisitsSwitchesStayWithItsSite() async {
     let tab = await openTab("https://www.netflix.com/watch/1")
     report(tab, webKitFails)
@@ -922,12 +984,15 @@ final class WebKitRoutingTests: XCTestCase {
     await settle()
     XCTAssertEqual(page(again).pageEngine, .webkit, "for the rest of the visit")
     report(again, webKitFails)
-    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(tryChromium: true))
+    await settle()
+    XCTAssertEqual(page(again).pageEngine, .chromium, "both failed: back where the visit started")
+    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(report: true))
     page(again).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/4")!, userGesture: true, isRedirect: false)
     await settle()
+    XCTAssertEqual(page(again).pageEngine, .chromium)
     XCTAssertNil(again.liveState.protectedVideoBar, "the old document's bar went with it")
-    report(again, webKitFails)
-    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(tryChromium: true), "a new document's failure shows its own")
+    report(again, chromiumFails)
+    XCTAssertEqual(again.liveState.protectedVideoBar?.offer, .init(report: true), "a new document's failure shows its own")
     page(again).simulateNavigation(to: URL(string: "about:blank")!, userGesture: true, isRedirect: false)
     await settle()
     XCTAssertNil(again.liveState.protectedVideoBar, "an empty document's too")
@@ -1190,8 +1255,9 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(runtime.engineSwitchSerials[plain.id], "never switched: nothing stored")
   }
 
-  /// Turned off: WebKit pages load again in Chromium, Chromium's pages stop watching, the bars and their actions go. A
-  /// page with something typed stays with the bar's Load in Chromium (it works off too), and goes at its next navigation.
+  /// Turned off: WebKit pages load again in Chromium, the bars and their actions go (Chromium's pages still watch: it's
+  /// only the automatic switch). A page with something typed stays with the bar's Load in Chromium (it works off too),
+  /// and goes at its next navigation.
   func testTurningItOffReturnsPagesToChromium() async {
     runtime.webKitRouting.settingChanged()
     XCTAssertTrue(chromium.protectedPlaybackWatch, "on: Chromium's pages watch protected playback")
@@ -1206,7 +1272,7 @@ final class WebKitRoutingTests: XCTestCase {
     runtime.preferences.playProtectedVideoWithWebKit = false
     runtime.webKitRouting.settingChanged()
     await settle()
-    XCTAssertFalse(chromium.protectedPlaybackWatch)
+    XCTAssertTrue(chromium.protectedPlaybackWatch, "off: still watched")
     XCTAssertEqual(page(plain).pageEngine, .chromium)
     XCTAssertEqual(page(plain).loadedURLs, [URL(string: "https://www.disneyplus.com/video/1")!])
     XCTAssertEqual(page(tab).pageEngine, .webkit, "something typed: not loaded again")
@@ -1217,9 +1283,6 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(tab).pageEngine, .chromium, "Load in Chromium, the switch off")
     XCTAssertEqual(page(tab).loadedURLs, [URL(string: "https://www.netflix.com/watch/1")!])
     XCTAssertNil(tab.liveState.protectedVideoBar)
-    runtime.webKitRouting.tryIn(tab, .webkit)
-    await settle()
-    XCTAssertEqual(page(tab).pageEngine, .chromium, "a stale Try in WebKit does nothing")
     page(typed).simulateNavigation(to: URL(string: "https://www.hulu.com/watch/2")!, userGesture: true, isRedirect: false)
     await settle()
     XCTAssertEqual(page(typed).pageEngine, .chromium, "the kept page's next page is Chromium's")
@@ -1286,15 +1349,18 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(tab).pageEngine, .chromium, "the chain landed: its next page is Chromium's")
   }
 
-  /// A runtime made for another account sets Chromium's watch from its own setting, off as well as on (the engine an
-  /// account switch reuses keeps the last account's flag).
-  func testANewAccountsRuntimeSetsTheWatchBothWays() throws {
-    runtime.webKitRouting.settingChanged()
-    XCTAssertTrue(chromium.protectedPlaybackWatch)
+  /// A runtime made for another account sets Chromium's watch itself, the switch off too (the engine an account switch
+  /// reuses keeps the last flag; off is only the automatic switch), and an engine without WebKit pages watches nothing.
+  func testANewAccountsRuntimeSetsTheWatch() throws {
+    chromium.setProtectedPlaybackWatch(false)
     let off = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: "webkit-routing-\(UUID())")))
     off.playProtectedVideoWithWebKit = false  // that account turned it off (on by default)
     _ = TabRuntime(engine: routing, library: library, actions: actions, preferences: off, history: nil)
-    XCTAssertFalse(chromium.protectedPlaybackWatch)
+    XCTAssertTrue(chromium.protectedPlaybackWatch)
+    let plain = MockBrowserEngine(loadDuration: .zero)
+    plain.setProtectedPlaybackWatch(true)
+    _ = TabRuntime(engine: plain, library: library, actions: actions, preferences: off, history: nil)
+    XCTAssertFalse(plain.protectedPlaybackWatch, "no WebKit pages: nothing to watch for")
   }
 
   /// During an engine switch the page it leaves only shows: under a cover that takes every click and never the keyboard,
