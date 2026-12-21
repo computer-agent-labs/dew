@@ -387,6 +387,11 @@ extension UISuites {
       ctx.expectEqual(await dew("click", "#hit", "--tab", behind.id).status, 0, "dew click in its pane")
       ctx.expectEqual(await dew("js", "window.__hits", "--tab", behind.id).json as? Int, 2, "the click got there")
       ctx.expectEqual(await dew("go", shown.id).status, 0, "dew go back")
+      // The switch shows in the window after its next commit, not by the time `dew go` answers: until then the pane still
+      // shows the other page, which keeps the keyboard, and this one reads hidden only because it isn't in the window yet.
+      try await ctx.waitUntil("back on it, in its pane", timeout: 5) {
+        shown.page.agentHost == nil && shown.page.webView.window === w && behind.page.webView.window !== w
+      }
 
       // The window covered by another, as wide as the screen: the page goes to a window of its own, above every window, and
       // its picture stays in its place.
