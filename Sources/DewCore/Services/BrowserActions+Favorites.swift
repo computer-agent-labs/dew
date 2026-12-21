@@ -226,9 +226,14 @@ extension BrowserActions {
   /// doesn't show its set (a notification click, `window.focus()`), it first goes to one that does.
   public func goToFavorite(_ tab: BrowserTab) {
     guard tab.isFavorite, let scope = tab.favoriteScope else { return }
-    if library.currentWorkspace?.favoriteScope != scope {
-      guard let target = workspace(showing: scope) else { return }
+    let switchesWorkspace = library.currentWorkspace?.favoriteScope != scope
+    let target = switchesWorkspace ? workspace(showing: scope) : nil
+    if switchesWorkspace, target == nil { return }
+    let navigatesToAnotherMainPage = library.activeFavorite !== tab || switchesWorkspace
+    if navigatesToAnotherMainPage { closeSidePageForNavigation(in: library.currentWorkspace) }
+    if let target {
       goToWorkspace(target, userInitiated: false)
+      closeSidePageForNavigation(in: library.currentWorkspace)
     }
     guard let workspace = library.currentWorkspace, workspace.favoriteScope == scope else { return }
     workspace.liveState.focusedOn = .primary

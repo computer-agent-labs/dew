@@ -180,7 +180,7 @@ public final class BrowserActions {
 
   /// Hides a loose Side Page when navigation moves to another main page. The tab stays in the Side section so the
   /// person can open it again, and attached pairs remain page-specific and continue to follow their main page.
-  private func closeSidePageForNavigation(in workspace: Workspace?) {
+  func closeSidePageForNavigation(in workspace: Workspace?) {
     guard preferences.closeSidePageOnNavigation, let workspace, workspace === library.currentWorkspace,
           let side = workspace.secondaryTab, workspace.attachedMain(of: side) == nil,
           isSplitScreenShowingSidePage else { return }
@@ -419,7 +419,10 @@ public final class BrowserActions {
     let elsewhere = inItsWindow && library.isShownInOtherWindow(workspace)
     let navigatesToAnotherMainPage = !tab.displayInSideView
       && (library.currentWorkspace !== workspace || library.currentWorkspace?.primaryTab !== tab)
-    if navigatesToAnotherMainPage && !elsewhere { closeSidePageForNavigation(in: library.currentWorkspace) }
+    let shownInOtherWindow = library.isShownInOtherWindow(workspace)
+    if navigatesToAnotherMainPage && !elsewhere && !shownInOtherWindow {
+      closeSidePageForNavigation(in: library.currentWorkspace)
+    }
     // Shown in another window: it comes forward first, so the page (and a split screen it opens) shows there.
     if library.isShownInOtherWindow(workspace), !elsewhere { goToWorkspace(workspace, userInitiated: false) }
     // A fresh New Page brought forward (⌘T finding one that isn't shown): it goes back here if it leaves unused.
@@ -463,6 +466,7 @@ public final class BrowserActions {
       sideAskedFor = tab.displayInSideView && workspace.attachedMain(of: tab) == nil ? tab : nil
       goToWorkspace(workspace, userInitiated: false)
       sideAskedFor = nil
+      if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
     } else if wasTarget {
       // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
       fx.didActivate(tab)
@@ -502,6 +506,7 @@ public final class BrowserActions {
     }
     let destination = tabList[newIndex]
     if primary && userInitiated { endFavoriteForMainPage(in: workspace) }
+    if primary && userInitiated { closeSidePageForNavigation(in: workspace) }
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
   }
 
@@ -523,6 +528,7 @@ public final class BrowserActions {
     }
     let destination = tabList[newIndex]
     if primary && userInitiated { endFavoriteForMainPage(in: workspace) }
+    if primary && userInitiated { closeSidePageForNavigation(in: workspace) }
     if primary { setPrimary(destination, in: workspace) } else { setSecondary(destination, in: workspace) }
   }
 
@@ -871,11 +877,17 @@ public final class BrowserActions {
       if displayInSideView {
         goToTab(newTab, userInitiated: false)
       } else {
-        if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
+        let navigatesToAnotherMainPage = workspace !== library.currentWorkspace || workspace.primaryTab !== newTab
+        let shownInOtherWindow = library.isShownInOtherWindow(workspace)
+        if navigatesToAnotherMainPage && !shownInOtherWindow {
+          closeSidePageForNavigation(in: library.currentWorkspace)
+        }
+        if shownInOtherWindow { goToWorkspace(workspace, userInitiated: false) }
         endFavoriteForMainPage(in: workspace)
         setPrimary(newTab, in: workspace)
         workspace.liveState.focusedOn = .primary
         if workspace !== library.currentWorkspace { goToWorkspace(workspace, userInitiated: false) }
+        if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
       }
     }
     return newTab
@@ -905,6 +917,7 @@ public final class BrowserActions {
       if inSide {
         setSecondary(tab, in: workspace); fx.setSplitScreen(open: true)
       } else {
+        if workspace.primaryTab !== tab { closeSidePageForNavigation(in: workspace) }
         endFavoriteForMainPage(in: workspace)
         setPrimary(tab, in: workspace)
       }

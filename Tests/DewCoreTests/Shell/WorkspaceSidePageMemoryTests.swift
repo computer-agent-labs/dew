@@ -568,4 +568,66 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
     XCTAssertEqual(lazy.first?.target, "true")
     XCTAssertEqual(lazy.first?.verb, "Turn on")
   }
+
+  func testCloseSidePageOnNavigationSettingClosesLooseSidePageWhenSteppingPages() {
+    let ws = Fixture.workspace("W", in: library)
+    let first = page("first-step", in: ws)
+    let second = page("second-step", in: ws)
+    let side = page("side-step", in: ws, side: true)
+    actions.setPrimary(first, in: ws)
+    actions.setSecondary(side, in: ws)
+    library.currentWorkspace = ws
+    effects.setSplitScreen(open: true)
+    preferences.closeSidePageOnNavigation = true
+
+    actions.goToNextTab()
+    XCTAssertFalse(effects.isSplitScreenOpen, "next-page navigation closes the loose Side Page")
+
+    effects.setSplitScreen(open: true)
+    actions.goToPreviousTab()
+    XCTAssertFalse(effects.isSplitScreenOpen, "previous-page navigation closes the loose Side Page")
+  }
+
+  func testCloseSidePageOnNavigationSettingClosesDestinationWorkspaceSidePage() {
+    let a = Fixture.workspace("A", in: library)
+    let b = Fixture.workspace("B", in: library)
+    let aMain = page("a-main-navigation", in: a)
+    let aSide = page("a-side-navigation", in: a, side: true)
+    let bMain = page("b-main-navigation", in: b)
+    let bSide = page("b-side-navigation", in: b, side: true)
+    actions.setPrimary(aMain, in: a)
+    actions.setSecondary(aSide, in: a)
+    actions.setPrimary(bMain, in: b)
+    actions.setSecondary(bSide, in: b)
+    memory.setOpen(true, for: b)
+    library.currentWorkspace = a
+    effects.setSplitScreen(open: true)
+    preferences.closeSidePageOnNavigation = true
+
+    actions.goToTab(bMain)
+
+    XCTAssertTrue(library.currentWorkspace === b)
+    XCTAssertFalse(effects.isSplitScreenOpen, "cross-workspace navigation closes the destination's loose Side Page")
+    XCTAssertTrue(b.secondaryTab === bSide, "the destination Side Page stays available in the sidebar")
+    XCTAssertFalse(memory.isOpen(b), "cross-workspace navigation clears destination memory")
+  }
+
+  func testCloseSidePageOnNavigationSettingKeepsAttachedPair() {
+    let ws = Fixture.workspace("W", in: library)
+    let first = page("first-pair", in: ws)
+    let second = page("second-pair", in: ws)
+    let loose = page("loose-pair", in: ws, side: true)
+    let attached = page("attached-pair", in: ws, side: true)
+    actions.setPrimary(first, in: ws)
+    actions.setSecondary(loose, in: ws)
+    XCTAssertTrue(actions.attach(attached, to: second))
+    library.currentWorkspace = ws
+    effects.setSplitScreen(open: true)
+    preferences.closeSidePageOnNavigation = true
+
+    actions.goToTab(second)
+
+    XCTAssertTrue(ws.secondaryTab === attached, "the attached Side Page follows its main page")
+    XCTAssertTrue(effects.isSplitScreenOpen, "attached pairs remain visible during navigation")
+  }
 }

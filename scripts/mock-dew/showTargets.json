@@ -488,6 +488,12 @@
       "place" : "Settings › Pages & Links › Pages"
     },
     {
+      "description" : "Close Side Page when navigating, in Settings › Pages & Links.",
+      "id" : "settings.close-side-page-on-navigation",
+      "name" : "Close Side Page when navigating",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Peek links from favorites, in Settings › Pages & Links.",
       "id" : "settings.peek-favorite-links",
       "name" : "Peek links from favorites",
