@@ -306,6 +306,100 @@ final class DewRecoveryCodeSuites: E2ESuiteProvider {
         await shoot("8-other-mac-settings")
         modals.dismiss()
       }
+
+      // A Mac without the key: the page opens by itself on its code field, and the window is out of other apps' captures
+      // (macOS's window screenshot takes what's behind it) only while that field is on screen in it: in the side pane too,
+      // back in captures while a side view hides its card with the page still in it, out again with the page sent back
+      // to the main pane and back once a web page takes its place, and with two such pages, once neither shows.
+      s.test("a Mac without the key: the window is out of other apps' captures only while the code field shows, side page included",
+             timeout: 180, requires: [.fixtures, .shellDriver]) { ctx in
+        try DewSyncSuites.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        try await E2EDew.signIn(ctx, email: "recovery-captures@example.com")
+        let savedAutoSync = sync.autoSync
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        WindowCaptureHiding.inAutomatedRuns = true
+        ctx.onCleanup {
+          for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+          WindowCaptureHiding.inAutomatedRuns = false
+          LiveKeyRequests.forgetCounts(in: app.defaults)
+          live.sealsHistory = false
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+          RecoveryCodeNudge.forget(live: live, defaults: app.defaults)
+        }
+        let panel = app.rightPanel
+        let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+        ctx.onCleanup { panel.showing = false; panel.sideViewType = wasType; if wasShowing { panel.showing = true } }
+        /// The window's sharing once the move has settled, and still so a second later: a value passed on the way to
+        /// another doesn't count.
+        @MainActor func expectHidden(_ hidden: Bool, _ what: String) async {
+          await ctx.sleep(1.2)
+          var seen: [Int] = []
+          for _ in 0..<10 { seen.append(Int(w.sharingType.rawValue)); await ctx.sleep(0.1) }
+          ctx.expect(seen.allSatisfy { ($0 == Int(NSWindow.SharingType.none.rawValue)) == hidden }, what, "sharing \(seen)")
+        }
+        /// Clicks a sidebar row and waits for the main pane to show that page.
+        @MainActor func show(_ id: String) async throws {
+          try await ctx.clickRow(d, w, id)
+          try await ctx.waitUntil("the main pane on the clicked page", timeout: 5) { app.library.currentWorkspace?.primaryTab?.id.uuidString == id }
+        }
+        let t = try await ctx.workspace(d, "Recovery captures", tree: [("web", []), ("other", [])],
+                                        urls: [try ctx.fixture("/engine/basic.html?web"), try ctx.fixture("/engine/basic.html?other")])
+        live.sealsHistory = true
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("the account's key made here", timeout: 30) { live.accountKeyID != nil && live.hasHistoryKey }
+        let accountID = try ctx.unwrap(sync.currentAccountID, "the account").uuidString
+        ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(UUID(uuidString: accountID)!)) }
+        live.keyStore?.delete(account: accountID)
+        sync.setAutoSync([], showNotification: false)
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("waiting for the key", timeout: 30) { live.needsHistoryKey }
+        if !app.library.allTabs.contains(where: \.isRecoveryCodePage) { app.openRecoveryCodePage() }
+        _ = try await ctx.visibleControl("recovery.entry", in: w, "the code field")
+        let page = try ctx.unwrap(app.library.allTabs.first(where: \.isRecoveryCodePage), "the page")
+        await expectHidden(true, "out of captures while the field shows")
+        try await show(t["web"])
+        await expectHidden(false, "back once a web page is in its place")
+
+        // The page in the side pane, then a side view in its place: the card hides with the page still in it.
+        app.actions.toggleTabInSideView(page)
+        await expectHidden(true, "out with the field in the side pane")
+        withAppAnimation(.fastSnap) { panel.sideViewType = .cheatSheet; panel.showing = true }
+        await expectHidden(false, "back with a side view in the side page's place")
+        withAppAnimation(.fastSnap) { panel.sideViewType = .sideWebView; panel.showing = true }
+        await expectHidden(true, "out again with the side page back")
+        app.actions.toggleTabInSideView(page)
+        await expectHidden(true, "out with the page sent back to the main pane")
+
+        // Two such pages (the page menu's Duplicate): the first in the side pane, the copy shown in the main pane, then
+        // the main pane on a web page, the first page sent back to it, and the main pane on another page.
+        let copy = try ctx.unwrap(app.actions.duplicateTab(page, belowTab: page), "the copy")
+        var copyRow: NSRect?
+        for _ in 0..<50 where copyRow == nil {
+          copyRow = await ctx.rowFrame(d, copy.id.uuidString)
+          if copyRow == nil { await ctx.sleep(0.1) }
+        }
+        _ = try ctx.unwrap(copyRow, "the copy's row")
+        await ctx.sleep(1)   // the rows' move for the new one ends
+        try await show(t["web"])
+        await expectHidden(false, "back with the web page in the main pane")
+        _ = ctx.capture(w, "window-web-page-after-the-recovery-page")   // what another app's window screenshot gets
+        app.actions.toggleTabInSideView(page)
+        await expectHidden(true, "out with the first page in the side pane")
+        try await show(copy.id.uuidString)
+        await expectHidden(true, "out with both pages on screen")
+        try await show(t["web"])
+        await expectHidden(true, "still out: the first page is still in the side pane")
+        app.actions.toggleTabInSideView(page)
+        await expectHidden(true, "still out: the first page is back in the main pane, its field on screen")
+        try await show(t["other"])
+        await expectHidden(false, "back once neither page is on screen")
+      }
     }]
   }
 }

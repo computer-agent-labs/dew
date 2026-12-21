@@ -205,7 +205,7 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
     if shownCode != usesCode {
       let first = shownCode == nil
       shownCode = usesCode
-      setSharing(hidden: usesCode && !AppDelegate.isAutomatedRun)
+      setSharing(hidden: usesCode && (!AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns))
       if usesCode, !first { window?.makeFirstResponder(field) }
     }
   }
@@ -258,26 +258,29 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
     return true
   }
 
-  private var previousSharing: NSWindow.SharingType?
-  private weak var sharingWindow: NSWindow?
+  /// The window is to be kept out of other apps' captures while the code's field is on screen in it
+  /// (`WindowCaptureHiding`).
+  private var hidesFromCaptures = false
 
   private func setSharing(hidden: Bool) {
-    if hidden, let window {
-      if previousSharing == nil {
-        previousSharing = window.sharingType
-        sharingWindow = window
-      }
-      window.sharingType = .none
-    } else if let previous = previousSharing {
-      sharingWindow?.sharingType = previous
-      previousSharing = nil
-      sharingWindow = nil
-    }
+    hidesFromCaptures = hidden
+    WindowCaptureHiding.update(self, wants: hidden)
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window != nil, system.joinUsesCode { setSharing(hidden: !AppDelegate.isAutomatedRun) }
+    // Out of its window with setup's card (setup ending another way than its next step) lets the window go too.
+    setSharing(hidden: window != nil && system.joinUsesCode && (!AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns))
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    WindowCaptureHiding.update(self, wants: hidesFromCaptures)
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    WindowCaptureHiding.update(self, wants: hidesFromCaptures)
   }
 
   override func removeFromSuperview() {

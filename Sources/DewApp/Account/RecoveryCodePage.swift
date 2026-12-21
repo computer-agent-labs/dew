@@ -24,9 +24,8 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   private let entryField = NSSecureTextField()
   /// The rows of the current section, top to bottom, each with the room above it.
   private var rows: [(view: NSView, gap: CGFloat, height: (CGFloat) -> CGFloat, width: CGFloat?)] = []
-  /// The window whose sharing was turned off while the code shows, and what it was.
-  private weak var sharingWindow: NSWindow?
-  private var previousSharing: NSWindow.SharingType?
+  /// The window is to be kept out of other apps' captures while this page is on screen in it (`WindowCaptureHiding`).
+  private var hidesFromCaptures = false
   private(set) var topInset: CGFloat = 0
 
   static let column: CGFloat = 520
@@ -68,13 +67,25 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   override func removeFromSuperview() {
     observation?.cancel()
-    setSharing(hidden: false)
+    hidesFromCaptures = false
+    WindowCaptureHiding.update(self, wants: false)
     super.removeFromSuperview()
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     updateSharing()
+  }
+
+  // Hidden with its card (a side page's card hides with its page in it) or shown again.
+  override func viewDidHide() {
+    super.viewDidHide()
+    WindowCaptureHiding.update(self, wants: hidesFromCaptures)
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    WindowCaptureHiding.update(self, wants: hidesFromCaptures)
   }
 
   /// What the page draws from: the model and the account's key state.
@@ -422,24 +433,12 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   // MARK: Other apps' captures
 
-  /// While the code is on screen (an automated run keeps its captures).
+  /// While the code is on screen, and while the code is typed on a Mac without the key: only while this page is on
+  /// screen in its window (`WindowCaptureHiding`).
   private func updateSharing() {
-    // And while the code is typed on a Mac without the key.
-    setSharing(hidden: (model.code != nil || model.section == .entry) && !AppDelegate.isAutomatedRun)
-  }
-
-  private func setSharing(hidden: Bool) {
-    if hidden, let window {
-      if previousSharing == nil {
-        previousSharing = window.sharingType
-        sharingWindow = window
-      }
-      window.sharingType = .none
-    } else if let previous = previousSharing {
-      sharingWindow?.sharingType = previous
-      previousSharing = nil
-      sharingWindow = nil
-    }
+    hidesFromCaptures = (model.code != nil || model.section == .entry)
+      && (!AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns)
+    WindowCaptureHiding.update(self, wants: hidesFromCaptures)
   }
 }
 
