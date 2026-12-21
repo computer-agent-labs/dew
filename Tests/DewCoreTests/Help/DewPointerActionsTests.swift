@@ -40,7 +40,7 @@ final class DewPointerActionsTests: XCTestCase {
   struct Site { var file: String; var line: Int; var ids: [String] }
 
   /// Every mark in Sources (and Private/Sources), and every handler without one.
-  static func scan() throws -> (marks: [Site], unmarked: [String]) {
+  static func scan(findUnmarked: Bool = true) throws -> (marks: [Site], unmarked: [String]) {
     var marks: [Site] = [], unmarked: [String] = []
     let files = ([sources] + [privateSources].compactMap { $0 }).flatMap { tree in
       FileManager.default.enumerator(at: tree, includingPropertiesForKeys: nil)!.compactMap { $0 as? URL }
@@ -49,9 +49,11 @@ final class DewPointerActionsTests: XCTestCase {
     for (root, url) in files {
       let path = url.path.replacingOccurrences(of: root, with: "")
       guard skipped.firstMatch(in: "/" + path, range: NSRange(location: 0, length: path.utf16.count + 1)) == nil else { continue }
-      let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
+      let text = try String(contentsOf: url, encoding: .utf8)
+      if !findUnmarked, text.range(of: mark, options: .literal) == nil { continue }
+      let lines = text.components(separatedBy: "\n")
       func marked(_ text: String) -> [String]? {
-        guard let range = text.range(of: mark) else { return nil }
+        guard let range = text.range(of: mark, options: .literal) else { return nil }
         let rest = text[range.upperBound...]
         // `none` says why: "none — the press look".
         if rest.hasPrefix("none") { return rest.dropFirst(4).trimmingCharacters(in: CharacterSet(charactersIn: " —-:")).isEmpty ? ["none without a reason"] : [] }
@@ -59,6 +61,7 @@ final class DewPointerActionsTests: XCTestCase {
       }
       for (i, line) in lines.enumerated() {
         if let ids = marked(line) { marks.append(Site(file: path, line: i + 1, ids: ids)) }
+        guard findUnmarked else { continue }
         let code = line.trimmingCharacters(in: .whitespaces)
         guard !code.hasPrefix("//"), handler.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil else { continue }
         // The mark: on the line, or in the comments right above it.
@@ -75,7 +78,7 @@ final class DewPointerActionsTests: XCTestCase {
   }
 
   func testEveryPointerHandlerSaysWhichActionItIs() throws {
-    let marks = try Self.scan().marks
+    let marks = try Self.scan(findUnmarked: false).marks
     XCTAssertGreaterThan(marks.count, 50, "Sources at \(Self.sources.path)")
     // A handler without a mark is `make lint`'s (scripts/lint.py), not this test's.
     let ids = Set(DewPointerActions.all.map(\.id))

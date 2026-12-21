@@ -1703,6 +1703,11 @@ public final class LazySearchModel {
     }
   }
 
+  /// Waits for any in-flight Hindsight search started by `requestKeptPages()`.
+  func finishKeptSearch() async {
+    await keptTask?.value
+  }
+
   private func requestOmniboxSuggestions() {
     omniboxTask?.cancel()
     guard let ext = omniboxExtension, !isPrivate else { return }

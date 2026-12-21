@@ -670,22 +670,25 @@ final class LiveSyncKeyRequestTests: XCTestCase {
   /// A join request made while the migration still has hundreds of records to send goes in a push of 500 with them.
   /// Before, the push had 501, the server refused it whole, and every sync after failed the same way.
   func testAJoinRequestMadeMidMigrationKeepsThePushWithin500() async throws {
+    let cap = 25
+    a.live.maxChangesPerPush = cap
+    server.maxChangesPerPush = cap
     let w = Fixture.workspace("Many", in: a.library)
-    for i in 0..<1200 { Fixture.tab("https://many.example/\(i)", title: "Page \(i)", in: w) }
+    for i in 0..<60 { Fixture.tab("https://many.example/\(i)", title: "Page \(i)", in: w) }
     nonisolated(unsafe) let requests = a.live.keyRequests
     let once = OSAllocatedUnfairLock(initialState: false)
     server.beforePushChanges = { _, changes in
-      guard changes.filter({ $0["collection"] as? String == LiveSyncRecords.page }).count >= 400,
+      guard changes.filter({ $0["collection"] as? String == LiveSyncRecords.page }).count >= 20,
             once.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
       await MainActor.run { _ = requests.startAsking() }
     }
     try await a.start()
     try await rounds(a, n: 6)
-    XCTAssertLessThanOrEqual(server.mostChangesPushed, 500, "no push over the server's 500")
+    XCTAssertLessThanOrEqual(server.mostChangesPushed, cap, "no push over the server's push limit")
     XCTAssertNil(a.live.lastError)
     XCTAssertNotNil(server.row(SyncJoin.collection, "mac-a")?.fields["commit"], "the request went up")
     let pages = server.rows(LiveSyncRecords.page).filter { $0.deletedAt == nil }
-    XCTAssertEqual(pages.count, 1200, "and every page")
+    XCTAssertEqual(pages.count, 60, "and every page")
   }
 
   // MARK: The switch

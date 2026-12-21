@@ -188,7 +188,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
       if !tab.pinned { tab.pinnedURL = nil }
     }
     if isQuick { Self.settleIntoQuick(tab) }
-    if let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
+    // Invariant: `tab` is in `tabs` iff `tab.workspace === self`, so newly added tabs skip the linear scan.
+    if tab.workspace === self, let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
     if let other = tab.workspace, other !== self { other.removeFromTabs(tab) }
     let i = min(max(0, index), tabs.count)
     tabs.insert(tab, at: i)

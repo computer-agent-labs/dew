@@ -22,10 +22,11 @@ final class LiveSyncReviewTests: XCTestCase {
 
   /// A join of more than one page: a page whose workspace changed after it arrives before its workspace.
   func testJoinMakesPagesWhoseWorkspaceComesOnALaterPage() async throws {
+    server.pullPageLimit = 20
     let w = Fixture.workspace("W", in: a.library)
     Fixture.tab("https://example.com/p", title: "P", in: w)
     try await a.start()
-    bulk(a)
+    bulk(a, 30)
     try await a.round()
     w.title = "W renamed"
     try await a.round()
@@ -37,6 +38,7 @@ final class LiveSyncReviewTests: XCTestCase {
 
   /// A join of more than one page: a page whose folder changed after it; B must not take it out of the folder for everyone.
   func testJoinKeepsFolderMembershipWhenTheFolderComesLater() async throws {
+    server.pullPageLimit = 20
     let w = Fixture.workspace("W", in: a.library)
     let p = Fixture.tab("https://example.com/p", title: "P", in: w)
     let folder = PageFolder(name: "F")
@@ -44,7 +46,7 @@ final class LiveSyncReviewTests: XCTestCase {
     p.setMembership(FolderMembership(folderID: folder.id))
     FolderLayout.normalize(w)
     try await a.start()
-    bulk(a)
+    bulk(a, 30)
     try await a.round()
     folder.name = "F renamed"
     try await a.round()
@@ -58,13 +60,14 @@ final class LiveSyncReviewTests: XCTestCase {
 
   /// A join of more than one page: a workspace on a profile whose row comes later; B's adopted stand-in must not rename it.
   func testJoinDoesntRenameAProfileFromItsWorkspace() async throws {
+    server.pullPageLimit = 20
     let profile = BrowserProfile(name: "Work", color: .orange)
     a.library.addProfile(profile)
     let mail = Fixture.workspace("Mail", in: a.library)
     mail.profileID = profile.id
     Fixture.tab("https://mail.example", title: "Inbox", in: mail)
     try await a.start()
-    bulk(a)
+    bulk(a, 30)
     try await a.round()
     var renamed = a.library.profile(withID: profile.id)!
     renamed.name = "Job"

@@ -22,6 +22,43 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
 
   private let lock = NSLock()
   private var rows: [String: Row] = [:]
+  private var rowsBySeq: [Int: Row] = [:]
+
+  private func storeRow(_ key: String, _ row: Row) {
+    if let old = rows[key] { rowsBySeq[old.seq] = nil }
+    rows[key] = row
+    rowsBySeq[row.seq] = row
+  }
+
+  private func removeRow(_ key: String) {
+    if let old = rows.removeValue(forKey: key) { rowsBySeq[old.seq] = nil }
+  }
+
+  private func clearRows() {
+    rows = [:]
+    rowsBySeq = [:]
+  }
+
+  /// Conservative upper bound on the JSON byte length of an untyped JSON value.
+  static func estimatedJSONSize(_ value: Any) -> Int {
+    if let s = value as? String { return s.utf8.count * 6 + 2 }
+    if value is NSNull { return 4 }
+    if value is Bool || value is NSNumber { return 24 }
+    if let array = value as? [Any] { return array.reduce(2) { $0 + estimatedJSONSize($1) + 1 } }
+    if let dict = value as? [String: Any] { return dict.reduce(2) { $0 + $1.key.utf8.count * 6 + 4 + estimatedJSONSize($1.value) } }
+    return Int.max / 4
+  }
+
+  private static func jsonValuesEqual(_ a: Any?, _ b: Any?) -> Bool {
+    let lhs = a ?? NSNull(), rhs = b ?? NSNull()
+    if lhs is NSNull || rhs is NSNull { return lhs is NSNull && rhs is NSNull }
+    if let ls = lhs as? String, let rs = rhs as? String { return ls == rs }
+    if let ln = lhs as? NSNumber, let rn = rhs as? NSNumber {
+      if CFGetTypeID(ln) != CFGetTypeID(rn) { return false }
+      return ln == rn
+    }
+    return (try? JSONSerialization.data(withJSONObject: [lhs])) == (try? JSONSerialization.data(withJSONObject: [rhs]))
+  }
   private var seq = 0
   private var _epoch = 0
   private var _pushes = 0
@@ -61,7 +98,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     lock.withLock {
       guard let row = rows["keyjoin/\(id)"], row.deletedAt == nil else { return }
       seq += 1
-      rows["keyjoin/\(id)"] = Row(collection: "keyjoin", id: id, seq: seq, device: "server", fields: [:], times: [:], deletedAt: _serverNow ?? Date().timeIntervalSince1970 * 1000)
+      storeRow("keyjoin/\(id)", Row(collection: "keyjoin", id: id, seq: seq, device: "server", fields: [:], times: [:], deletedAt: _serverNow ?? Date().timeIntervalSince1970 * 1000))
     }
   }
 
@@ -70,8 +107,8 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     lock.withLock {
       let now = _serverNow ?? Date().timeIntervalSince1970 * 1000
       seq += 1
-      rows["keyjoin/\(id)"] = Row(collection: "keyjoin", id: id, seq: seq, device: id, fields: ["name": name, "commit": commit, "made": now, "opened": now],
-                                  times: ["name": now, "commit": now, "made": now, "opened": now], deletedAt: nil)
+      storeRow("keyjoin/\(id)", Row(collection: "keyjoin", id: id, seq: seq, device: id, fields: ["name": name, "commit": commit, "made": now, "opened": now],
+                                    times: ["name": now, "commit": now, "made": now, "opened": now], deletedAt: nil))
     }
   }
 
@@ -82,7 +119,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       seq += 1
       row.fields[field] = value
       row.seq = seq
-      rows["\(collection)/\(id)"] = row
+      storeRow("\(collection)/\(id)", row)
     }
   }
 
@@ -139,7 +176,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   /// tombstones and no new sequence number, at `at` (ms).
   func clearCookies(at: Double) {
     lock.withLock {
-      rows = rows.filter { $0.value.collection != LiveSyncRecords.cookies }
+      for (key, row) in rows where row.collection == LiveSyncRecords.cookies { removeRow(key) }
       cookiesClearedAt = at
     }
   }
@@ -172,13 +209,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     lock.withLock {
       let account = rows["synckey/account"], wrap = rows["synckey/recovery"]
       _epoch += 1
-      rows = [:]
+      clearRows()
       guard sealedAccount else { return }
       let now = Date().timeIntervalSince1970 * 1000
       func put(_ id: String, _ fields: [String: Any], device: String) {
         seq += 1
-        rows["synckey/\(id)"] = Row(collection: "synckey", id: id, seq: seq, device: device, fields: fields,
-                                    times: fields.mapValues { _ in now })
+        storeRow("synckey/\(id)", Row(collection: "synckey", id: id, seq: seq, device: device, fields: fields,
+                                      times: fields.mapValues { _ in now }))
       }
       if let keep = body["keep"] as? String, let account, account.deletedAt == nil, account.fields["keyId"] as? String == keep {
         put("account", ["keyId": keep, "made": account.fields["made"] ?? now, "migrated": now], device: account.device)
@@ -189,9 +226,15 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     }
   }
 
-  /// The most changes one push carried (the server takes at most 500).
+  /// The most changes one push carried (the server takes at most `maxChangesPerPush`, 500 in production).
   var mostChangesPushed: Int { lock.withLock { _mostChangesPushed } }
   private var _mostChangesPushed = 0
+  /// Maximum changes accepted in one push (500 in production; lowered in tests exercising the cap).
+  var maxChangesPerPush: Int {
+    get { lock.withLock { _maxChangesPerPush } }
+    set { lock.withLock { _maxChangesPerPush = newValue } }
+  }
+  private var _maxChangesPerPush = 500
 
   /// Awaited before a push is taken in, with its device and changes (a test acts at a given push).
   var beforePushChanges: (@Sendable (_ device: String, _ changes: [[String: Any]]) async throws -> Void)? {
@@ -230,13 +273,13 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     var removed: [String] = []
     for (key, row) in rows where Self.restorable.contains(row.collection) && row.deletedAt == nil && version[key] == nil && row.collection != "profile" {
       seq += 1
-      rows[key] = Row(collection: row.collection, id: row.id, seq: seq, device: "dew-restore", fields: [:], times: [:], deletedAt: at)
+      storeRow(key, Row(collection: row.collection, id: row.id, seq: seq, device: "dew-restore", fields: [:], times: [:], deletedAt: at))
       if row.collection == "workspace" { removed.append(row.id) }
     }
     for (key, row) in version {
       seq += 1
-      rows[key] = Row(collection: row.collection, id: row.id, seq: seq, device: "dew-restore", fields: row.fields,
-                      times: row.fields.mapValues { _ in at })
+      storeRow(key, Row(collection: row.collection, id: row.id, seq: seq, device: "dew-restore", fields: row.fields,
+                        times: row.fields.mapValues { _ in at }))
     }
     return ["seq": seq, "at": 0, "workspaces": version.values.filter { $0.collection == "workspace" }.count,
             "pages": version.values.filter { $0.collection == "page" }.count, "addBack": [], "removed": removed]
@@ -261,7 +304,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     lock.withLock {
       for (key, row) in rows where row.deletedAt != nil {
         floor = max(floor, row.seq)
-        rows[key] = nil
+        removeRow(key)
       }
     }
   }
@@ -390,10 +433,12 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         if let e = body["epoch"] as? Int, e != _epoch {
           return json(["error": ["code": "epoch_changed", "message": "reset", "epoch": _epoch]], 409)
         }
-        // As live.ts: more than 500 changes is refused whole (400), and nothing of it goes in.
+        // As live.ts: more than 500 changes (or `maxChangesPerPush` in tests) is refused whole (400), and nothing of it goes in.
         let count = (body["changes"] as? [Any])?.count ?? 0
         _mostChangesPushed = max(_mostChangesPushed, count)
-        if count > 500 { return json(["error": ["code": "bad_request", "message": "`changes` must be a list of at most 500."]], 400) }
+        if count > _maxChangesPerPush {
+          return json(["error": ["code": "bad_request", "message": "`changes` must be a list of at most \(_maxChangesPerPush)."]], 400)
+        }
         _pushes += 1
         let device = body["deviceId"] as? String ?? ""
         pushers.insert(device)
@@ -484,9 +529,17 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   private func unsealedPage(after: Int, limit: Int, pusher: String?) -> [String: Any] {
     // As live.ts: a window of 4 × limit sequence numbers after the cursor.
     let end = after + limit * 4
-    let sorted = rows.values.filter { $0.seq > after && $0.seq <= end }.sorted { $0.seq < $1.seq }
-    let kept = sorted.prefix(limit)
-    let full = sorted.count > limit
+    let high = min(end, seq)
+    var kept: [Row] = []
+    var full = false
+    if high > after {
+      kept.reserveCapacity(min(limit, high - after))
+      for s in (after + 1)...high {
+        guard let row = rowsBySeq[s] else { continue }
+        if kept.count == limit { full = true; break }
+        kept.append(row)
+      }
+    }
     let more = full || end < seq
     let sent = kept.filter { !($0.device == pusher && $0.collection == "visit" && $0.deletedAt == nil) }
     return ["epoch": _epoch, "seq": seq, "more": more, "cursor": full ? kept.last!.seq : min(max(seq, after), end), "records": sent.map { r -> [String: Any] in
@@ -557,7 +610,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     for (key, row) in rows {
       guard let sealed = LiveSyncRecords.sealedFields[row.collection] else { continue }
       if LiveSyncRecords.opaqueIDs.contains(row.collection), Self.matches(Self.opaqueID, row.id) == nil {
-        rows[key] = nil
+        removeRow(key)
         continue
       }
       guard row.deletedAt == nil else { continue }
@@ -570,7 +623,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       }
       seq += 1
       out.seq = seq
-      rows[key] = out
+      storeRow(key, out)
     }
   }
 
@@ -601,7 +654,9 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       if id == "account", let row, row.deletedAt == nil, let known = row.fields["keyId"] as? String, let keyID, keyID != known { return "stale" }
       if id == "recovery", rows["synckey/account"]?.fields["keyId"] as? String != keyID { return "invalid" }
     }
-    if let set = change["set"], ((try? JSONSerialization.data(withJSONObject: set))?.count ?? 0) > (collection == "cookies" || collection == "tweak" ? 88 : 24) * 1024 {
+    let sizeLimit = (collection == "cookies" || collection == "tweak" ? 88 : 24) * 1024
+    if let set = change["set"], Self.estimatedJSONSize(set) > sizeLimit,
+       ((try? JSONSerialization.data(withJSONObject: set))?.count ?? 0) > sizeLimit {
       return "too_large"
     }
     if let base = (change["base"] as? NSNumber)?.doubleValue, let row, row.deletedAt == nil, (row.times["cookies"] ?? 0) > base {
@@ -609,7 +664,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     }
     func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
       seq += 1
-      rows[key] = Row(collection: collection, id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt)
+      storeRow(key, Row(collection: collection, id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt))
     }
     if let at = change["delete"] as? Double {
       guard let row else { write([:], [:], at); return nil }
@@ -641,7 +696,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     var changed = false
     for (field, pair) in set {
       let known = times[field]
-      let same = (try? JSONSerialization.data(withJSONObject: [fields[field] ?? NSNull()])) == (try? JSONSerialization.data(withJSONObject: [pair.value]))
+      let same = Self.jsonValuesEqual(fields[field], pair.value)
       // As `live.ts`: a sealed value replaces a readable one whatever the times.
       let isSealed = { (v: Any?) in (v as? String)?.hasPrefix("e1.") == true }
       let seals = isSealed(pair.value) && fields[field] != nil && !(fields[field] is NSNull) && !isSealed(fields[field])
@@ -664,7 +719,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     let now = _serverNow ?? Date().timeIntervalSince1970 * 1000
     func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
       seq += 1
-      rows[key] = Row(collection: "keyjoin", id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt)
+      storeRow(key, Row(collection: "keyjoin", id: id, seq: seq, device: device, fields: fields, times: times, deletedAt: deletedAt))
     }
     if change["delete"] != nil {
       guard let open else { return nil }
@@ -676,7 +731,7 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     let named = Set(set.keys)
     func value(_ f: String) -> Any? { set[f]?.first }
     func time(_ f: String) -> Double { (set[f]?[1] as? NSNumber)?.doubleValue ?? 0 }
-    func same(_ a: Any?, _ b: Any?) -> Bool { (try? JSONSerialization.data(withJSONObject: [a ?? NSNull()])) == (try? JSONSerialization.data(withJSONObject: [b ?? NSNull()])) }
+    func same(_ a: Any?, _ b: Any?) -> Bool { Self.jsonValuesEqual(a, b) }
     if change["create"] as? Bool == true {
       guard asker, named.isSubset(of: ["name", "commit", "made"]), value("commit") is String else { return "invalid" }
       joinTimes = joinTimes.filter { $0 > now - 3_600_000 }
@@ -839,8 +894,13 @@ final class LiveMac {
     SyncService.store([.session, .cookies], in: defaults)
     defaults.set(FakeLiveServer.accountID.uuidString, forKey: SyncService.Keys.autoSyncAccount)
     sync = SyncService(backend: backend, defaults: defaults, modals: nil)
-    live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library), session: session, history: history)
-    live = makeLive()
+    let shortcuts = ShortcutStore(settings: CommandSettingsStore(persistence: commandsFile), remappableOrder: CommandRegistry.standard.remappableOrder)
+    self.shortcuts = shortcuts
+    live = LiveSyncService(backend: backend, sources: LiveSyncSources(library: library, preferences: preferences,
+                                                                      dewAgent: backend.dewAgentSettings, shortcuts: shortcuts,
+                                                                      tips: tips),
+                           session: session, history: history)
+    configure(live)
   }
 
   private func makeLive() -> LiveSyncService {
@@ -849,6 +909,11 @@ final class LiveMac {
                                                                            dewAgent: backend.dewAgentSettings, shortcuts: olderBuild ? nil : shortcuts,
                                                                            tips: tips),
                                session: session, history: history)
+    configure(live)
+    return live
+  }
+
+  private func configure(_ live: LiveSyncService) {
     live.sync = sync
     sync.live = live
     live.cookies = LiveCookies(store: cookieStore)
@@ -863,7 +928,6 @@ final class LiveMac {
     live.now = { [weak self] in Date(timeIntervalSince1970: self?.clock ?? 0) }
     if let extensions, !extensionsOlderBuild { live.attachExtensions(extensions) }
     configureLive?(live)
-    return live
   }
 
   /// This Mac has extensions (its engine lists `installed`), and live sync carries them. Before `start`.
@@ -872,6 +936,7 @@ final class LiveMac {
     controller.installed = installed
     extensionsController = controller
     let model = ExtensionsModel(controller: controller, persistence: extensionsFile)
+    model.uninstallPollDelay = .zero
     extensions = model
     if !extensionsOlderBuild { live.attachExtensions(model) }
   }
@@ -943,7 +1008,7 @@ final class LiveMac {
   }
 
   func settle() async throws {
-    for _ in 0..<2000 where live.isSyncing { try await Task.sleep(for: .milliseconds(5)) }
+    await live.waitUntilSettled()
   }
 
   func workspace(_ title: String) -> Workspace? { library.workspaces.first { $0.title == title } }

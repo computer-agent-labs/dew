@@ -88,11 +88,11 @@ final class FaviconLoaderTests: XCTestCase {
     loaders = []
   }
 
-  /// A loader as at launch: the profile's disk cache, the stub network, retries 10 ms apart.
+  /// A loader as at launch: the profile's disk cache, the stub network, fast retries.
   private func makeLoader(retries: Int = 5) -> FaviconLoader {
     let loader = FaviconLoader(session: StubNetwork.session())
     loader.useDiskCache(at: directory)
-    loader.retryDelays = Array(repeating: .milliseconds(10), count: retries)
+    loader.retryDelays = Array(repeating: .milliseconds(2), count: retries)
     loaders.append(loader)
     return loader
   }
@@ -101,7 +101,7 @@ final class FaviconLoaderTests: XCTestCase {
     let deadline = Date().addingTimeInterval(timeout)
     while !condition() {
       if Date() > deadline { XCTFail("timed out: \(what)"); return }
-      try await Task.sleep(for: .milliseconds(10))
+      try await Task.sleep(for: .milliseconds(2))
     }
   }
 

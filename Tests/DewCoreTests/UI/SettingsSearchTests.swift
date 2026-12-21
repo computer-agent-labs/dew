@@ -204,13 +204,17 @@ final class SettingsSearchSourceTests: XCTestCase {
   /// The row titles written as literals: `Settings.Row(title: "…"` under Sources/DewApp, each with its file.
   static func titles() -> [(title: String, file: String)] {
     let rows = try! NSRegularExpression(pattern: #"Settings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
+    let needle = "Settings.Row(title: \""
     var out: [(String, String)] = []
     for (folder, regex) in [("Sources/DewApp", rows), ("Private/Sources/DewApp", rows)] {
       let dir = root.appendingPathComponent(folder)
       let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
       for file in files where file.pathExtension == "swift" {
-        guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-        for line in text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+        guard let text = try? String(contentsOf: file, encoding: .utf8),
+              text.range(of: needle, options: .literal) != nil else { continue }
+        for line in text.split(separator: "\n") where line.range(of: needle, options: .literal) != nil {
+          let trimmed = line.trimmingCharacters(in: .whitespaces)
+          guard !trimmed.hasPrefix("//") else { continue }
           let line = String(line)
           for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
             for group in 1..<match.numberOfRanges {
@@ -237,21 +241,42 @@ final class SettingsSearchSourceTests: XCTestCase {
 
   /// Each searched label and subtitle is written in the Settings sources (so the list shows what the screen does).
   func testEverySearchedWordIsOnScreen() {
-    let text = UIAnchorCatalogTests.sourceFiles.filter {
-      $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewApp/") || $0.url.path.contains("/DewAgent/AIControls.swift")
+    let relevantFiles = ["Sources", "Private/Sources"].flatMap { tree in
+      FileManager.default.enumerator(at: Self.root.appendingPathComponent(tree), includingPropertiesForKeys: nil)?
+        .compactMap { $0 as? URL } ?? []
+    }.filter { url in
+      guard url.pathExtension == "swift" else { return false }
+      let path = url.path
+      return path.contains("/UI/Preferences/") || path.contains("/DewApp/") || path.contains("/DewAgent/AIControls.swift")
         // Preview in the mini-window first: one title for its two rows (`LinkPreviewMode.settingTitle`).
-        || $0.url.path.hasSuffix("/Model/LinkRule.swift")
+        || path.hasSuffix("/Model/LinkRule.swift")
         // Classic sidebar: its title falls back to the one written there (`Preferences.classicSidebarTitle`).
-        || $0.url.path.hasSuffix("/Model/Preferences.swift")
+        || path.hasSuffix("/Model/Preferences.swift")
         // Let auto mode allow sign-ins: one subtitle for the Settings row and the sign-in card's offer
         // (`DewAgentSignInSettings.switchSubtitle`).
-        || $0.url.path.hasSuffix("/DewAgent/Agent/DewAgentSignInSettings.swift")
-    }.map(\.text).joined(separator: "\n")
+        || path.hasSuffix("/DewAgent/Agent/DewAgentSignInSettings.swift")
+    }
+    var bytes = Data()
+    for url in relevantFiles {
+      guard let data = try? Data(contentsOf: url) else { continue }
+      bytes.append(data)
+      bytes.append(0x0A)
+    }
+    var fallbackText: String?
+    func contains(_ needle: String) -> Bool {
+      if bytes.range(of: Data(needle.utf8)) != nil { return true }
+      let text = fallbackText ?? {
+        let decoded = String(decoding: bytes, as: UTF8.self)
+        fallbackText = decoded
+        return decoded
+      }()
+      return text.contains(needle)
+    }
     // A build without AI has no AI page, so none of its rows (`PreferencesView`'s `isAvailable`).
     for entry in SettingsSearch.entries(available: { DewExtras.hasPrivateFeatures || $0 != .dewAgent }) where !entry.isTab {
-      XCTAssertTrue(text.contains("\"\(entry.label)"), "\(entry.label) isn't written in the Settings sources")
+      XCTAssertTrue(contains("\"\(entry.label)"), "\(entry.label) isn't written in the Settings sources")
       if !entry.subtitle.isEmpty {
-        XCTAssertTrue(text.contains(entry.subtitle),
+        XCTAssertTrue(contains(entry.subtitle),
                       "\(entry.label)'s subtitle isn't the row's: “\(entry.subtitle)”")
       }
     }

@@ -75,6 +75,15 @@ public enum LiveSyncNames {
   /// The pin and favorite commands' ids before, by their id now (`EarlierNames.pinAndFavoriteCommandIDs`).
   static let commandIDsBefore = Dictionary(EarlierNames.pinAndFavoriteCommandIDs.map { ($0.value, $0.key) }) { first, _ in first }
 
+  /// Fast prefix filter for `heldMoves`: whether a `"collection/id"` key string can match a rule in `current(_:)` or
+  /// `earlier(_:among:)`. Keep this list in sync whenever a new collection rename or earlier-key rule is added there.
+  static func mayHaveMovedKey(_ key: String) -> Bool {
+    key.hasPrefix(LiveSyncRecords.favorite + "/")
+      || key.hasPrefix(LiveSyncRecords.remap + "/")
+      || key.hasPrefix(LiveSyncRecords.settings + "/")
+      || key.hasPrefix(EarlierNames.favoriteCollection + "/")
+  }
+
   /// The key now of a record under a name from before.
   public static func current(_ key: LiveRecordKey) -> LiveRecordKey {
     if key.collection == EarlierNames.favoriteCollection { return LiveRecordKey(LiveSyncRecords.favorite, key.id) }
@@ -147,6 +156,7 @@ public enum LiveSyncNames {
   /// waiting isn't): a row a Mac on format 1 has moved keeps the old field, older than the new one, for good. With no
   /// times known, the name now wins when given.
   public static func current(_ fields: LiveFields, in collection: String, times: [String: Double]? = nil) -> LiveFields {
+    if collection != LiveSyncRecords.settings && renamedFields(collection).isEmpty { return fields }
     let renamed = Dictionary(fields.keys.compactMap { old in fieldNow(old, in: collection).map { (old, $0) } }) { first, _ in first }
     guard !renamed.isEmpty else { return fields }
     var out = fields.filter { renamed[$0.key] == nil }
@@ -244,7 +254,16 @@ public enum LiveSyncNames {
     for key in plan.upserts.keys.sorted() {
       let now = current(key)
       guard out.upserts[now] == nil else { continue }
-      let rows = ([now] + earlier(now)).compactMap { k in live(k).map { (k, $0) } }
+      let prior = earlier(now)
+      if prior.isEmpty {
+        if let fields = plan.upserts[now] ?? plan.upserts[key] {
+          let given = plan.upserts[now] != nil ? now : key
+          if given != now, live(now) != nil { continue }
+          out.upserts[now] = current(fields, in: now.collection, times: row(given)?.times)
+        }
+        continue
+      }
+      let rows = ([now] + prior).compactMap { k in live(k).map { (k, $0) } }
       if rows.count > 1 {
         var merged: [String: (value: LiveValue, time: Double)] = [:]
         for (k, base) in rows {
@@ -255,7 +274,7 @@ public enum LiveSyncNames {
           }
         }
         // Only the fields the pull brought: one this Mac has a change of waiting isn't among them, and stays as it is here.
-        let given = Set(([now] + earlier(now)).flatMap { k in
+        let given = Set(([now] + prior).flatMap { k in
           (plan.upserts[k]?.keys).map { $0.map { fieldNow($0, in: k.collection) ?? $0 } } ?? []
         })
         out.upserts[now] = merged.filter { given.contains($0.key) }.mapValues(\.value)
@@ -268,7 +287,12 @@ public enum LiveSyncNames {
     for key in plan.deletes {
       let now = current(key)
       guard out.upserts[now] == nil else { continue }
-      let others = ([now] + earlier(now)).filter { $0 != key }
+      let prior = earlier(now)
+      if prior.isEmpty && now == key {
+        out.deletes.insert(now)
+        continue
+      }
+      let others = ([now] + prior).filter { $0 != key }
       if others.contains(where: { live($0) != nil }) { continue }
       out.deletes.insert(now)
     }

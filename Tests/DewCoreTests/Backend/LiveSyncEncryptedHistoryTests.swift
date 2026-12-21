@@ -706,26 +706,31 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
   /// migration still has hundreds of records to send goes in a push of 500 with them, and everything drains. Before, the
   /// push had 501, the server refused it whole, and every sync after failed the same way.
   func testARecoveryCodeMadeMidMigrationKeepsThePushWithin500() async throws {
+    let cap = 25
+    a.live.maxChangesPerPush = cap
+    server.maxChangesPerPush = cap
     let w = Fixture.workspace("Many", in: a.library)
-    for i in 0..<1200 { Fixture.tab("https://many.example/\(i)", title: "Page \(i)", in: w) }
+    for i in 0..<60 { Fixture.tab("https://many.example/\(i)", title: "Page \(i)", in: w) }
     let code = RecoveryCode.generate()
     nonisolated(unsafe) let live = a.live
     let once = OSAllocatedUnfairLock(initialState: false)
     server.beforePushChanges = { _, changes in
       // At the first big push of sealed pages (the key confirmed), the person makes a recovery code.
-      guard changes.filter({ $0["collection"] as? String == LiveSyncRecords.page }).count >= 400,
+      guard changes.filter({ $0["collection"] as? String == LiveSyncRecords.page }).count >= 20,
             once.withLock({ (done: inout Bool) -> Bool in defer { done = true }; return !done }) else { return }
       await MainActor.run { Task { _ = await live.keepRecoveryCode(code) } }
-      try await Task.sleep(for: .milliseconds(50))
+      for _ in 0..<200 where await MainActor.run(body: { !live.state.historyKeys.unsent.contains("recovery") }) {
+        try await Task.sleep(for: .milliseconds(1))
+      }
     }
     try await a.start()
     try await rounds(a, 6)
-    XCTAssertLessThanOrEqual(server.mostChangesPushed, 500, "no push over the server's 500")
+    XCTAssertLessThanOrEqual(server.mostChangesPushed, cap, "no push over the server's push limit")
     XCTAssertNil(a.live.lastError)
     XCTAssertFalse(a.live.state.hasPending, "everything drained")
     XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "recovery")?.fields["wrapped"], "the code's wrap went up")
     let pages = server.rows(LiveSyncRecords.page).filter { $0.deletedAt == nil }
-    XCTAssertEqual(pages.count, 1200)
+    XCTAssertEqual(pages.count, 60)
     XCTAssertTrue(pages.allSatisfy { isSealed($0.fields["url"]) }, "every page sealed")
   }
 

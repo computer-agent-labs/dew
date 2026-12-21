@@ -290,12 +290,16 @@ public enum LiveSyncEngine {
             if !isEmptyCookieSet(pending) { pending.cleared = nil }
           }
           state.pending[k] = pending.isEmpty ? nil : pending
-          state.shown[k] = fields
+          if shown != fields {
+            state.shown[k] = fields
+            changed.insert(k)
+          }
         } else if state.base[k]?.isDeleted == false {
           // Closed here meanwhile: it stays closed.
           state.pending[k] = LiveSyncState.Pending(delete: max(now, (state.base[k]?.newest ?? 0) + 1))
           state.shown[k] = nil
           state.unapplied.remove(k)
+          changed.insert(k)
         }
         if before != state.pending[k] { changed.insert(k) }
         continue
@@ -529,27 +533,57 @@ public enum LiveSyncEngine {
     return pending.fields.allSatisfy { field, mine in resealing.contains(field) && base.fields[field] == mine.value }
   }
 
+  private static let collectionOrder: [String: Int] = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
+
   /// The pending changes as a push sends them (at most `limit`, deletes and records in the order they're applied).
   /// Shelves' rows go parents first and their deletes deepest first (`bookmarkRank`): a push cut in several never shows
   /// another Mac a page before its folder, nor a deleted folder whose pages are still there.
   /// `skipping`: pending keys left out before the limit (writes this Mac may not send now). `includeCookies` false (cookie
   /// sync off here): cookie sets wait, but for a reseal's (`resealsOnly`).
   public static func changes(_ state: LiveSyncState, limit: Int = 500, includeCookies: Bool = true, skipping: Set<String> = []) -> [LiveChange] {
-    let order = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
-    let rank = bookmarkRank(state)
+    guard limit > 0, !state.pending.isEmpty else { return [] }
+    let order = collectionOrder
+    var cachedRank: [String: Int]?
     // The first `limit` in that order, without sorting them all: a first upload of 20,000 bookmarks has them all pending
-    // for each of its 40 pushes. Each key's place is worked out once.
-    typealias Place = (collection: Int, rank: Int, id: String, key: LiveRecordKey)
+    // for each of its 40 pushes. Each key's place is worked out once, using substring slices so non-selected keys don't
+    // allocate `LiveRecordKey` strings.
+    typealias Place = (collection: Int, rank: Int, id: Substring, fullKey: String)
     func before(_ a: Place, _ b: Place) -> Bool { (a.collection, a.rank, a.id) < (b.collection, b.rank, b.id) }
     var first: [Place] = []
     first.reserveCapacity(min(limit, state.pending.count))
+    let bookmarkCollection = LiveSyncRecords.bookmark
+    let cookiesCollection = LiveSyncRecords.cookies
+    let checkEarlier = state.wireFormat < 1
+    var lastCol: Substring = ""
+    var lastColIndex: Int?
     for k in state.pending.keys {
-      guard limit > 0, !skipping.contains(k), let key = LiveRecordKey(string: k),
-            includeCookies || key.collection != LiveSyncRecords.cookies || resealsOnly(k, state) else { continue }
-      // A collection under its name before: at format 0 in its place now (a favorite under `applet` is the live record);
-      // at format 1 last, so a move's create under the name now goes before its delete under the name before.
-      let earlier = state.wireFormat >= 1 ? nil : order[LiveSyncNames.current(key).collection]
-      let place: Place = (order[key.collection] ?? earlier ?? 99, key.collection == LiveSyncRecords.bookmark ? rank[key.id] ?? 0 : 0, key.id, key)
+      guard !skipping.contains(k), let slash = k.firstIndex(of: "/") else { continue }
+      let col = k[..<slash]
+      if !includeCookies, col == cookiesCollection, !resealsOnly(k, state) { continue }
+      let id = k[k.index(after: slash)...]
+      let colIndex: Int
+      if let cached = lastColIndex, col == lastCol {
+        colIndex = cached
+      } else if let direct = order[String(col)] {
+        lastCol = col
+        lastColIndex = direct
+        colIndex = direct
+      } else if checkEarlier {
+        let key = LiveRecordKey(String(col), String(id))
+        colIndex = order[LiveSyncNames.current(key).collection] ?? 99
+      } else {
+        lastCol = col
+        lastColIndex = 99
+        colIndex = 99
+      }
+      let rank: Int
+      if col == bookmarkCollection {
+        if cachedRank == nil { cachedRank = bookmarkRankByKey(state) }
+        rank = cachedRank?[k] ?? 0
+      } else {
+        rank = 0
+      }
+      let place: Place = (colIndex, rank, id, k)
       if first.count == limit {
         guard before(place, first[limit - 1]) else { continue }
         first.removeLast()
@@ -561,13 +595,17 @@ public enum LiveSyncEngine {
       }
       first.insert(place, at: low)
     }
-    return first.map(\.key).map { key in
-      let pending = state.pending[key.string]!
-      if let delete = pending.delete { return LiveChange(collection: key.collection, id: key.id, delete: delete) }
+    return first.map { place in
+      let k = place.fullKey
+      let slash = k.firstIndex(of: "/")!
+      let collection = String(k[..<slash])
+      let id = String(place.id)
+      let pending = state.pending[k]!
+      if let delete = pending.delete { return LiveChange(collection: collection, id: id, delete: delete) }
       let set = pending.fields.mapValues { [$0.value, .number($0.time)] }
-      let base = key.collection == LiveSyncRecords.cookies ? pending.base ?? cookieTime(state.base[key.string]) : nil
-      let cleared = key.collection == LiveSyncRecords.cookies && pending.cleared == true && isEmptyCookieSet(pending) ? true : nil
-      return LiveChange(collection: key.collection, id: key.id, set: set, create: pending.create ? true : nil, base: base, cleared: cleared)
+      let base = collection == cookiesCollection ? pending.base ?? cookieTime(state.base[k]) : nil
+      let cleared = collection == cookiesCollection && pending.cleared == true && isEmptyCookieSet(pending) ? true : nil
+      return LiveChange(collection: collection, id: id, set: set, create: pending.create ? true : nil, base: base, cleared: cleared)
     }
   }
 
@@ -576,17 +614,38 @@ public enum LiveSyncEngine {
   /// in a deleted folder). Depth from each row's parent as this Mac sends it (pending, else
   /// the server's), up to `ShelfItem.maxDepth`.
   static func bookmarkRank(_ state: LiveSyncState) -> [String: Int] {
+    let prefixCount = LiveSyncRecords.bookmark.count + 1
+    let byKey = bookmarkRankByKey(state)
+    var rank: [String: Int] = [:]
+    rank.reserveCapacity(byKey.count)
+    for (k, value) in byKey { rank[String(k.dropFirst(prefixCount))] = value }
+    return rank
+  }
+
+  /// Same as `bookmarkRank`, keyed by full `"bookmark/<id>"` key to avoid per-item `String` allocations in `changes()`.
+  private static func bookmarkRankByKey(_ state: LiveSyncState) -> [String: Int] {
     let prefix = LiveSyncRecords.bookmark + "/"
     func parentOf(_ k: String) -> String? {
       if let p = state.pending[k]?.fields["parent"] { return p.value.string }
       return state.base[k]?.fields["parent"]?.string
     }
-    // Depths by key, each found once: up from a row until a known depth or the top, then down that chain (a loop stops
-    // at `maxDepth`).
+    // Depths by key, each found once: fast-path when parent is nil or already cached; otherwise walk up until a known
+    // depth or the top, then down that chain (a loop stops at `maxDepth`).
     var depths: [String: Int] = [:]
+    depths.reserveCapacity(state.pending.count)
     func depth(_ k: String) -> Int {
       if let known = depths[k] { return known }
-      var chain = [k]
+      guard let p0 = parentOf(k) else {
+        depths[k] = 0
+        return 0
+      }
+      let up0 = prefix + p0
+      if let known = depths[up0] {
+        let d = known + 1
+        depths[k] = d
+        return d
+      }
+      var chain = [k, up0]
       var topDepth = 0
       while let p = parentOf(chain[chain.count - 1]) {
         let up = prefix + p
@@ -598,9 +657,10 @@ public enum LiveSyncEngine {
       return depths[k]!
     }
     var rank: [String: Int] = [:]
+    rank.reserveCapacity(state.pending.count)
     for (k, pending) in state.pending where k.hasPrefix(prefix) {
       let d = depth(k)
-      rank[String(k.dropFirst(prefix.count))] = pending.delete != nil ? 1000 + ShelfItem.maxDepth - d : d
+      rank[k] = pending.delete != nil ? 1000 + ShelfItem.maxDepth - d : d
     }
     return rank
   }
@@ -746,26 +806,36 @@ public enum LiveSyncEngine {
   }
 
   /// After the model took a plan (`unappliedPlan`'s keys, `planned`): the fields an open page kept are held at its value,
-  /// and what it took is applied; what it couldn't make stays unapplied, for the next try.
+  /// and what it took is applied; what it couldn't make stays unapplied, for the next try. Returns the keys whose state
+  /// changed.
+  @discardableResult
   public static func applied(_ result: LiveApplyResult, planned: Set<LiveRecordKey>, local: [LiveRecordKey: LiveFields],
-                             state: inout LiveSyncState) {
+                             state: inout LiveSyncState) -> Set<String> {
+    var changed = Set<String>()
+    changed.reserveCapacity(planned.count + result.declined.count)
     for (key, fields) in result.declined {
       guard let values = local[key] else { continue }
-      var held = state.held[key.string] ?? [:]
+      let k = key.string
+      var held = state.held[k] ?? [:]
       for field in fields { held[field] = values[field] ?? .null }
-      state.held[key.string] = held
+      state.held[k] = held
+      changed.insert(k)
     }
     for key in planned where !result.failed.contains(key) {
-      state.unapplied.remove(key.string)
-      state.shown[key.string] = nil
-      state.ownClosesBack?.remove(key.string)
+      let k = key.string
+      let removedUnapplied = state.unapplied.remove(k) != nil
+      let removedShown = state.shown.removeValue(forKey: k) != nil
+      state.ownClosesBack?.remove(k)
+      if removedUnapplied || removedShown { changed.insert(k) }
     }
     if let detached = result.detached { state.detached = detached }
     // Nothing left to apply (no row, or this Mac's own change wins): not waiting.
     for k in state.unapplied where state.base[k] == nil {
       state.unapplied.remove(k)
       state.shown[k] = nil
+      changed.insert(k)
     }
+    return changed
   }
 
   /// A join (the first sync for an account, or after a reset): the server's rows win; what only this Mac has goes up

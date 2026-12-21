@@ -73,10 +73,29 @@ public struct LiveStateWrites: Sendable, Equatable {
       _ = try LiveRecordRow.deleteAll(db)
       _ = try LiveMetaRecord.deleteAll(db)
     }
-    for key in deleteKeys { _ = try LiveRecordRow.deleteOne(db, key: key) }
-    for row in rows { try row.upsert(db) }
+    if !deleteKeys.isEmpty {
+      let stmt = try db.makeStatement(sql: "DELETE FROM liveRecord WHERE key = ?")
+      for key in deleteKeys { try stmt.execute(arguments: [key]) }
+    }
+    if !rows.isEmpty {
+      let stmt = try db.makeStatement(sql: Self.liveRecordUpsertSQL)
+      for row in rows {
+        try stmt.execute(arguments: [row.key, row.base, row.pending, row.held, row.unapplied, row.shown])
+      }
+    }
     for m in meta { try m.upsert(db) }
   }
+
+  /// Columns written by the prepared `liveRecord` upsert. Keep in sync with `LiveRecordRow` and the `liveRecord` schema
+  /// (guarded by `LiveSyncStateTests.testHandWrittenUpsertsAndCustomJSONCodecsMatchSchemasAndStructs`).
+  static let liveRecordUpsertColumns = ["key", "base", "pending", "held", "unapplied", "shown"]
+
+  private static let liveRecordUpsertSQL: String = {
+    let cols = liveRecordUpsertColumns.joined(separator: ", ")
+    let placeholders = Array(repeating: "?", count: liveRecordUpsertColumns.count).joined(separator: ", ")
+    let updates = liveRecordUpsertColumns.filter { $0 != "key" }.map { "\($0) = excluded.\($0)" }.joined(separator: ", ")
+    return "INSERT INTO liveRecord (\(cols)) VALUES (\(placeholders)) ON CONFLICT(key) DO UPDATE SET \(updates)"
+  }()
 }
 
 /// Live sync's state for the signed-in account (`LiveSyncState`), kept in memory on the main actor, where the model
@@ -183,17 +202,15 @@ public final class LiveSyncLedger {
     return parts[0]
   }
 
-  /// Changes the state; `body` returns the keys whose records' state it changed (the epoch and cursor are compared).
+  /// Changes the state; `body` must return every key whose `base`, `pending`, `held`, `unapplied`, or `shown` changed
+  /// (`mutate` does not diff `unapplied` or `shown` automatically; meta fields like `epoch` and `cursor` are compared).
   @discardableResult
   public func mutate<T>(_ body: (inout LiveSyncState) -> (keys: Set<String>, result: T)) -> T {
     let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
     let reset = (state.resetHere, state.afterReset), joined = (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined)
     let historyKeys = state.historyKeys, wireFormat = state.wireFormat, cookies = (state.cookiesCleared, state.cookiesLost)
-    let unapplied = state.unapplied, shown = Set(state.shown.keys)
     let (keys, result) = body(&state)
     dirty.formUnion(keys)
-    dirty.formUnion(unapplied.symmetricDifference(state.unapplied))
-    dirty.formUnion(shown.symmetricDifference(state.shown.keys))
     if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached
       || state.resetHere != reset.0 || state.afterReset != reset.1 || (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined) != joined
       || state.historyKeys != historyKeys || state.wireFormat != wireFormat || state.cookiesCleared != cookies.0 || state.cookiesLost != cookies.1 {
@@ -233,19 +250,25 @@ public final class LiveSyncLedger {
     guard hasWrites else { return nil }
     var writes = LiveStateWrites()
     writes.replaceAll = replaceAll
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = .sortedKeys
-    func json<T: Encodable>(_ value: T?) -> String? { value.flatMap { try? encoder.encode($0) }.map { String(decoding: $0, as: UTF8.self) } }
+    var jsonWriter = LiveLedgerJSON()
+    writes.rows.reserveCapacity(dirty.count)
     for key in dirty.sorted() {
       let base = state.base[key], pending = state.pending[key], held = state.held[key], unapplied = state.unapplied.contains(key)
       if base == nil && pending == nil && held == nil && !unapplied {
         if !replaceAll { writes.deleteKeys.append(key) }
       } else {
-        writes.rows.append(LiveRecordRow(key: key, base: json(base), pending: json(pending), held: json(held), unapplied: unapplied,
-                                         shown: json(state.shown[key])))
+        writes.rows.append(LiveRecordRow(key: key,
+                                         base: base.flatMap { jsonWriter.encode($0) },
+                                         pending: pending.flatMap { jsonWriter.encode($0) },
+                                         held: held.flatMap { jsonWriter.encode($0) },
+                                         unapplied: unapplied,
+                                         shown: state.shown[key].flatMap { jsonWriter.encode($0) }))
       }
     }
     if metaDirty {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .sortedKeys
+      func json<T: Encodable>(_ value: T?) -> String? { value.flatMap { try? encoder.encode($0) }.map { String(decoding: $0, as: UTF8.self) } }
       writes.meta = [LiveMetaRecord(key: LiveMetaRecord.account, value: accountID.uuidString),
                      LiveMetaRecord(key: LiveMetaRecord.epoch, value: state.epoch.map(String.init)),
                      LiveMetaRecord(key: LiveMetaRecord.cursor, value: String(state.cursor)),
@@ -269,5 +292,197 @@ public final class LiveSyncLedger {
     replaceAll = false
     metaDirty = false
     return writes
+  }
+}
+
+/// Direct sorted-key JSON encoder for `liveRecord` columns, avoiding per-row `JSONEncoder` overhead on large syncs.
+/// When adding a stored property to `LiveSyncState.Base`, `Pending`, or `PendingField`, update this encoder too
+/// (guarded by `LiveSyncStateTests.testHandWrittenUpsertsAndCustomJSONCodecsMatchSchemasAndStructs`).
+struct LiveLedgerJSON {
+  private var buf: [UInt8] = []
+
+  mutating func encode(_ base: LiveSyncState.Base) -> String? {
+    buf.removeAll(keepingCapacity: true)
+    buf.append(0x7B) // {
+    var first = true
+    if let deletedAt = base.deletedAt {
+      appendKey("deletedAt", first: &first)
+      guard appendDouble(deletedAt) else { return nil }
+    }
+    appendKey("device", first: &first)
+    appendString(base.device)
+    appendKey("fields", first: &first)
+    guard appendFields(base.fields) else { return nil }
+    appendKey("times", first: &first)
+    buf.append(0x7B)
+    var tFirst = true
+    for (k, v) in base.times.sorted(by: { $0.key < $1.key }) {
+      appendKey(k, first: &tFirst)
+      guard appendDouble(v) else { return nil }
+    }
+    buf.append(0x7D)
+    buf.append(0x7D) // }
+    return String(decoding: buf, as: UTF8.self)
+  }
+
+  mutating func encode(_ pending: LiveSyncState.Pending) -> String? {
+    buf.removeAll(keepingCapacity: true)
+    buf.append(0x7B)
+    var first = true
+    if let base = pending.base {
+      appendKey("base", first: &first)
+      guard appendDouble(base) else { return nil }
+    }
+    if let cleared = pending.cleared {
+      appendKey("cleared", first: &first)
+      appendBool(cleared)
+    }
+    appendKey("create", first: &first)
+    appendBool(pending.create)
+    if let delete = pending.delete {
+      appendKey("delete", first: &first)
+      guard appendDouble(delete) else { return nil }
+    }
+    if let deleteSent = pending.deleteSent {
+      appendKey("deleteSent", first: &first)
+      appendBool(deleteSent)
+    }
+    appendKey("fields", first: &first)
+    buf.append(0x7B)
+    var fFirst = true
+    for (k, pf) in pending.fields.sorted(by: { $0.key < $1.key }) {
+      appendKey(k, first: &fFirst)
+      buf.append(0x7B)
+      var pfFirst = true
+      if let sent = pf.sent {
+        appendKey("sent", first: &pfFirst)
+        appendBool(sent)
+      }
+      appendKey("time", first: &pfFirst)
+      guard appendDouble(pf.time) else { return nil }
+      appendKey("value", first: &pfFirst)
+      guard appendValue(pf.value) else { return nil }
+      buf.append(0x7D)
+    }
+    buf.append(0x7D)
+    if let resealing = pending.resealing {
+      appendKey("resealing", first: &first)
+      buf.append(0x5B) // [
+      var rFirst = true
+      for item in resealing.sorted() {
+        if !rFirst { buf.append(0x2C) }
+        rFirst = false
+        appendString(item)
+      }
+      buf.append(0x5D) // ]
+    }
+    if let restore = pending.restore {
+      appendKey("restore", first: &first)
+      appendBool(restore)
+    }
+    buf.append(0x7D)
+    return String(decoding: buf, as: UTF8.self)
+  }
+
+  mutating func encode(_ fields: LiveFields) -> String? {
+    buf.removeAll(keepingCapacity: true)
+    guard appendFields(fields) else { return nil }
+    return String(decoding: buf, as: UTF8.self)
+  }
+
+  private mutating func appendFields(_ fields: LiveFields) -> Bool {
+    buf.append(0x7B)
+    var first = true
+    for (k, v) in fields.sorted(by: { $0.key < $1.key }) {
+      appendKey(k, first: &first)
+      guard appendValue(v) else { return false }
+    }
+    buf.append(0x7D)
+    return true
+  }
+
+  private mutating func appendValue(_ value: LiveValue) -> Bool {
+    switch value {
+    case .null:
+      buf.append(contentsOf: [0x6E, 0x75, 0x6C, 0x6C]) // null
+      return true
+    case .bool(let b):
+      appendBool(b)
+      return true
+    case .number(let n):
+      return appendDouble(n)
+    case .string(let s):
+      appendString(s)
+      return true
+    case .array(let array):
+      buf.append(0x5B)
+      for i in array.indices {
+        if i > 0 { buf.append(0x2C) }
+        guard appendValue(array[i]) else { return false }
+      }
+      buf.append(0x5D)
+      return true
+    case .object(let dict):
+      return appendFields(dict)
+    }
+  }
+
+  private mutating func appendKey(_ key: String, first: inout Bool) {
+    if !first { buf.append(0x2C) } // ,
+    first = false
+    appendString(key)
+    buf.append(0x3A) // :
+  }
+
+  private mutating func appendBool(_ value: Bool) {
+    if value {
+      buf.append(contentsOf: [0x74, 0x72, 0x75, 0x65]) // true
+    } else {
+      buf.append(contentsOf: [0x66, 0x61, 0x6C, 0x73, 0x65]) // false
+    }
+  }
+
+  private mutating func appendDouble(_ value: Double) -> Bool {
+    guard value.isFinite else { return false }
+    if value.rounded(.towardZero) == value, value >= -9_007_199_254_740_992, value <= 9_007_199_254_740_992 {
+      let intVal = Int64(value)
+      if intVal == 0 {
+        buf.append(0x30)
+      } else {
+        buf.append(contentsOf: String(intVal).utf8)
+      }
+    } else {
+      buf.append(contentsOf: String(value).utf8)
+    }
+    return true
+  }
+
+  private static let hex: [UInt8] = Array("0123456789abcdef".utf8)
+
+  private mutating func appendString(_ s: String) {
+    buf.append(0x22) // "
+    let bytes = Array(s.utf8)
+    var chunkStart = 0
+    for i in bytes.indices {
+      let b = bytes[i]
+      if b == 0x22 || b == 0x5C || b < 0x20 {
+        if i > chunkStart { buf.append(contentsOf: bytes[chunkStart..<i]) }
+        buf.append(0x5C) // \
+        switch b {
+        case 0x22: buf.append(0x22)
+        case 0x5C: buf.append(0x5C)
+        case 0x08: buf.append(0x62) // b
+        case 0x0C: buf.append(0x66) // f
+        case 0x0A: buf.append(0x6E) // n
+        case 0x0D: buf.append(0x72) // r
+        case 0x09: buf.append(0x74) // t
+        default:
+          buf.append(contentsOf: [0x75, 0x30, 0x30, Self.hex[Int(b >> 4)], Self.hex[Int(b & 0x0F)]])
+        }
+        chunkStart = i + 1
+      }
+    }
+    if chunkStart < bytes.count { buf.append(contentsOf: bytes[chunkStart..<bytes.count]) }
+    buf.append(0x22) // "
   }
 }

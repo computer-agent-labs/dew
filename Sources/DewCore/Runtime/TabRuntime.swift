@@ -2618,6 +2618,14 @@ public final class TabRuntime {
     }
   }
 
+  /// Awaits any scheduled page-after-closing pass (used by tests with `pageAfterClosingDelay == .zero`).
+  func finishPageAfterClosing() async {
+    while let task = pageAfterClosingTask {
+      await task.value
+      if pageAfterClosingTask == task { break }
+    }
+  }
+
   /// The pages next after the window's Main and Side pages, and those of them to load now: the page on screen has
   /// loaded, and its next page has no browser or was freed.
   private func nextUp() -> (ids: Set<UUID>, wanted: [BrowserTab]) {

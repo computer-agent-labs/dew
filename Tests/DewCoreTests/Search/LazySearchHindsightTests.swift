@@ -61,8 +61,8 @@ final class LazySearchHindsightTests: XCTestCase {
     HindsightHit(id: UUID().uuidString, url: URL(string: url)!, title: title, capturedAt: Date().addingTimeInterval(-86_400), snippet: snippet)
   }
 
-  private func settle(_ model: LazySearchModel, until done: () -> Bool) async {
-    for _ in 0..<100 where !done() { try? await Task.sleep(nanoseconds: 10_000_000) }
+  private func settle(_ model: LazySearchModel) async {
+    await model.finishKeptSearch()
   }
 
   func testPagesFoundByTheirWordsComeUnderTheTitleMatchesOnce() async {
@@ -72,7 +72,7 @@ final class LazySearchHindsightTests: XCTestCase {
     context.hindsight = hindsight
     let model = model()
     model.searchText = "bread"
-    await settle(model) { model.sections.contains { $0.title == LazySearchModel.keptSectionTitle } }
+    await settle(model)
     let kept = model.sections.first { $0.title == LazySearchModel.keptSectionTitle }?.options ?? []
     XCTAssertEqual(kept.map(\.title), ["Hydration notes"], "the page History already shows by its title isn't repeated")
     XCTAssertEqual(kept.first?.subtitle, "…75% hydration dough…", "the passage under the title")
@@ -90,7 +90,7 @@ final class LazySearchHindsightTests: XCTestCase {
     let model = model()
     model.historyLeaveDelay = 0
     model.searchText = "bread"
-    await settle(model) { model.sections.contains { $0.title == LazySearchModel.keptSectionTitle } }
+    await settle(model)
     func urls() -> [String] { model.flatOptions.compactMap { $0.url?.absoluteString } }
     // A page History lists by its visit, that Hindsight kept too: once the visit leaves, it isn't listed again.
     model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Bread basics" })
@@ -110,10 +110,10 @@ final class LazySearchHindsightTests: XCTestCase {
     context.hindsight = hindsight
     let history = model()
     history.searchText = "hydration"
-    await settle(history) { history.sections.contains { $0.title == LazySearchModel.keptSectionTitle } }
+    await settle(history)
     let bar = barModel()
     bar.searchText = "hydration"
-    await settle(bar) { bar.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    await settle(bar)
     let rows = (history.flatOptions + bar.flatOptions).filter { $0.url?.host == "www.notes.example" }
     XCTAssertEqual(rows.count, 2, "History's In page text row and the bar's From pages you read row")
     XCTAssertTrue(rows.allSatisfy(\.fromHindsight), "marked where they're built: dew ui state leaves them out")
@@ -142,7 +142,7 @@ final class LazySearchHindsightTests: XCTestCase {
     context.hindsight = hindsight
     let model = barModel()
     model.searchText = "github"
-    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    await settle(model)
     let titles = model.sections.map(\.title)
     let read = model.sections.first { $0.title == LazySearchModel.readSectionTitle }?.options ?? []
     XCTAssertEqual(read.count, 3, "three at most")
@@ -171,7 +171,7 @@ final class LazySearchHindsightTests: XCTestCase {
     context.visits.append(HistoryVisitEntry(url: URL(string: "https://notes.example/hydration")!, title: "Hydration notes", visitDate: Date()))
     let model = barModel()
     model.searchText = "github"
-    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    await settle(model)
     let index = try! XCTUnwrap(model.flatOptions.firstIndex { $0.style == .passage })
     model.highlightedIndex = index
     XCTAssertTrue(model.removeHighlightedHistory())
@@ -191,7 +191,7 @@ final class LazySearchHindsightTests: XCTestCase {
     // The person moves down to the last row before what Hindsight kept arrives above it.
     model.highlightedIndex = model.flatOptions.count - 1
     let chosen = model.selectedOption?.id
-    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    await settle(model)
     XCTAssertTrue(model.sections.contains { $0.title == LazySearchModel.readSectionTitle }, "they arrived")
     XCTAssertEqual(model.selectedOption?.id, chosen, "the highlight stays on its row, so ⏎ opens what the person chose")
     // A keystroke still starts again at the top.
@@ -205,20 +205,20 @@ final class LazySearchHindsightTests: XCTestCase {
     context.hindsight = hindsight
     var model = barModel()
     model.searchText = "h"
-    await settle(model) { false }
+    await settle(model)
     XCTAssertTrue(hindsight.searches.isEmpty, "one character: not yet")
     model = barModel(LazySearchRequest(opensInMiniWindow: true))
     model.searchText = "hydration"
-    await settle(model) { false }
+    await settle(model)
     XCTAssertTrue(hindsight.searches.isEmpty, "⌥⌘N's bar")
     model = barModel(LazySearchRequest(filter: .command))
     model.searchText = "hydration"
-    await settle(model) { false }
+    await settle(model)
     XCTAssertTrue(hindsight.searches.isEmpty, "Commands")
     hindsight.preferences.settings.isOn = false
     model = barModel()
     model.searchText = "hydration"
-    await settle(model) { false }
+    await settle(model)
     XCTAssertTrue(hindsight.searches.isEmpty, "Hindsight off")
     XCTAssertFalse(model.sections.contains { $0.title == LazySearchModel.readSectionTitle })
 
@@ -241,7 +241,8 @@ final class LazySearchHindsightTests: XCTestCase {
     }
     model = barModel()
     model.searchText = "lanterns"
-    await settle(model) { hindsight.searches.contains("lanterns") }
+    await settle(model)
+    XCTAssertTrue(hindsight.searches.contains("lanterns"))
     XCTAssertFalse(hindsight.searches.contains { $0.contains("shop.example") || $0.contains("localhost") }, "no address was searched")
   }
 
@@ -253,7 +254,7 @@ final class LazySearchHindsightTests: XCTestCase {
     defer { context.workspaces[0].isPrivate = false }
     let model = barModel()
     model.searchText = "hydration"
-    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    await settle(model)
     let row = model.sections.first { $0.title == LazySearchModel.readSectionTitle }?.options.first
     XCTAssertEqual(row?.icon, .symbol(DewMark.symbol), "no icon request for a private bar")
     model.perform(row!)
@@ -266,7 +267,7 @@ final class LazySearchHindsightTests: XCTestCase {
     context.hindsight = hindsight
     let model = model()
     model.searchText = "quillfeather"
-    await settle(model) { false }
+    await settle(model)
     XCTAssertTrue(hindsight.searches.isEmpty, "off: nothing is searched")
     XCTAssertEqual(model.flatOptions.map(\.action), [.setUpHindsight])
     XCTAssertEqual(model.flatOptions.first?.title, "Search page text")
@@ -296,7 +297,7 @@ final class LazySearchHindsightTests: XCTestCase {
     context.hindsight = hindsight
     let model = barModel()
     model.searchText = "investorsexample"
-    await settle(model) { model.flatOptions.contains { $0.style == .passage } }
+    await settle(model)
     model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.style == .passage })
     let target = try! XCTUnwrap(model.tabTarget)
     XCTAssertNotEqual(model.flatOptions[target.index].style, .passage, "the key goes on a row that draws it")

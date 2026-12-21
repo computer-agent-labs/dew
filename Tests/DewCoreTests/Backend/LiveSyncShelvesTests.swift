@@ -186,11 +186,12 @@ final class LiveSyncShelvesTests: XCTestCase {
 
   /// While a pull is cut off half-way, a page whose folder may still come waits, and lands in it once it does.
   func testAPageWaitsForItsFolderWhileAPullIsCutOff() async throws {
+    server.pullPageLimit = 20
     let a = await LiveMac("mac-a", server: server)
     try await a.start()
     let t = a.clock * 1000
     injectRow("P1", parent: "F1", kind: "page", title: "Waiting", at: t, clock: a.clock)
-    for i in 0..<520 { server.inject(LiveSyncRecords.site, "filler\(i).example", device: "mac-old", create: true, fields: ["zoom": NSNull()], at: t) }
+    for i in 0..<25 { server.inject(LiveSyncRecords.site, "filler\(i).example", device: "mac-old", create: true, fields: ["zoom": NSNull()], at: t) }
     injectRow("F1", parent: nil, kind: "folder", title: "Later", at: t, clock: a.clock)
     server.pullsBeforeFailing = 1
     try await a.round()
@@ -344,19 +345,25 @@ final class LiveSyncShelvesTests: XCTestCase {
   private func pages(_ mac: LiveMac) -> Int { mac.library.shelfItems.values.filter(\.isPage).count }
   private var serverPages: Int { server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt == nil && $0.fields["kind"] as? String == "page" }.count }
 
-  /// A's upload stops after its first 500 bookmark rows, until `cutOff` is false.
-  private func cutOffAfter500() -> () -> Void {
+  /// A's upload stops after its first `count` bookmark rows, until `cutOff` is false.
+  private func cutOffAfter(_ count: Int) -> () -> Void {
     let srv = server!
-    srv.beforePush = { if srv.rows(LiveSyncRecords.bookmark).count >= 500 { throw URLError(.networkConnectionLost) } }
+    srv.beforePush = { if srv.rows(LiveSyncRecords.bookmark).count >= count { throw URLError(.networkConnectionLost) } }
     return { srv.beforePush = nil }
+  }
+
+  private func useSmallBatches(_ macs: LiveMac..., limit: Int = 25) {
+    server.maxChangesPerPush = limit
+    for mac in macs { mac.live.maxChangesPerPush = limit }
   }
 
   func testAMeetingWaitsForAnotherMacsUploadToFinish() async throws {
     let a = await LiveMac("mac-a", server: server)
     let b = await LiveMac("mac-b", server: server)
-    importTree(a)
-    importTree(b)
-    let resume = cutOffAfter500()
+    useSmallBatches(a, b)
+    importTree(a, shelves: 2, pages: 30)
+    importTree(b, shelves: 2, pages: 30)
+    let resume = cutOffAfter(25)
     try await a.start()
     try await a.round()
     try await a.round()
@@ -365,7 +372,7 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.round()
     XCTAssertFalse(b.live.state.shelvesJoined, "B waits")
     XCTAssertTrue(b.live.waitsForShelves)
-    XCTAssertEqual(pages(b), 1200, "nothing of A's half-arrived Shelves shows beside B's own")
+    XCTAssertEqual(pages(b), 60, "nothing of A's half-arrived Shelves shows beside B's own")
     XCTAssertFalse(server.rows(LiveSyncRecords.bookmark).contains { $0.device == "mac-b" }, "nothing of B's went up")
 
     try await a.round()
@@ -375,9 +382,9 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.round()
     try await a.round()
     XCTAssertTrue(b.live.state.shelvesJoined)
-    XCTAssertEqual(pages(a), 1200)
-    XCTAssertEqual(pages(b), 1200)
-    XCTAssertEqual(serverPages, 1200)
+    XCTAssertEqual(pages(a), 60)
+    XCTAssertEqual(pages(b), 60)
+    XCTAssertEqual(serverPages, 60)
     XCTAssertNotNil(server.row(LiveSyncRecords.shelvesMet, "mac-b"))
   }
 
@@ -388,10 +395,11 @@ final class LiveSyncShelvesTests: XCTestCase {
     let a = await LiveMac("mac-a", server: server)
     let b = await LiveMac("mac-b", server: server)
     let c = await LiveMac("mac-c", server: server)
-    importTree(a, shelves: 2, pages: 300)
-    importTree(b, shelves: 2, pages: 300)
-    importTree(c, shelves: 2, pages: 300)
-    _ = cutOffAfter500()
+    useSmallBatches(a, b, c)
+    importTree(a, shelves: 2, pages: 30)
+    importTree(b, shelves: 2, pages: 30)
+    importTree(c, shelves: 2, pages: 30)
+    _ = cutOffAfter(25)
     try await a.start()
     try await a.round()
     server.beforePush = nil
@@ -401,23 +409,24 @@ final class LiveSyncShelvesTests: XCTestCase {
     XCTAssertFalse(b.live.state.shelvesJoined, "still waiting after 5 minutes")
     try await b.round(after: 301)
     XCTAssertTrue(b.live.state.shelvesJoined, "met after 10")
-    XCTAssertEqual(pages(b), 600, "B's own rows filled what hadn't come")
+    XCTAssertEqual(pages(b), 60, "B's own rows filled what hadn't come")
 
     try await c.start()
     XCTAssertFalse(c.live.state.shelvesJoined, "C waits for A (B is done)")
     c.live.askWhileWaiting()
     try await c.round()
     XCTAssertTrue(c.live.state.shelvesJoined, "Sync now meets at once")
-    XCTAssertEqual(pages(c), 600)
+    XCTAssertEqual(pages(c), 60)
   }
 
-  /// A backup that fails changes nothing: the account's rows aren't applied beside this Mac's (which would show B 2,400
-  /// pages, unmet), and the meeting happens once a backup can be made.
+  /// A backup that fails changes nothing: the account's rows aren't applied beside this Mac's (which would show B double
+  /// its pages, unmet), and the meeting happens once a backup can be made.
   func testAFailedBackupBeforeTheMeetingChangesNothing() async throws {
     let a = await LiveMac("mac-a", server: server)
     let b = await LiveMac("mac-b", server: server)
-    importTree(a)
-    importTree(b)
+    useSmallBatches(a, b)
+    importTree(a, shelves: 2, pages: 30)
+    importTree(b, shelves: 2, pages: 30)
     try await a.start()
     try await a.round()
     try await a.round()
@@ -429,7 +438,7 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.start()
     try await b.round()
     XCTAssertFalse(b.live.state.shelvesJoined, "not met without its backup")
-    XCTAssertEqual(pages(b), 1200, "and nothing of the account's applied beside B's own")
+    XCTAssertEqual(pages(b), 60, "and nothing of the account's applied beside B's own")
     XCTAssertFalse(server.rows(LiveSyncRecords.bookmark).contains { $0.device == "mac-b" })
 
     let backups = FileManager.default.temporaryDirectory.appendingPathComponent("LiveSyncShelvesTests-\(UUID().uuidString)", isDirectory: true)
@@ -440,8 +449,8 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.round(after: 3600)
     try await b.round()
     XCTAssertTrue(b.live.state.shelvesJoined)
-    XCTAssertEqual(pages(b), 1200)
-    XCTAssertEqual(serverPages, 1200)
+    XCTAssertEqual(pages(b), 60)
+    XCTAssertEqual(serverPages, 60)
   }
 
   /// A Mac with no Shelves of its own has nothing to meet twice: it doesn't wait for another Mac's upload, and takes what's
@@ -449,8 +458,9 @@ final class LiveSyncShelvesTests: XCTestCase {
   func testAMacWithNoShelvesOfItsOwnDoesNotWait() async throws {
     let a = await LiveMac("mac-a", server: server)
     let b = await LiveMac("mac-b", server: server)
-    importTree(a)
-    let resume = cutOffAfter500()
+    useSmallBatches(a, b)
+    importTree(a, shelves: 2, pages: 30)
+    let resume = cutOffAfter(25)
     try await a.start()
     try await a.round()
     resume()
@@ -461,8 +471,8 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await a.round()
     try await a.round()
     try await b.round()
-    XCTAssertEqual(pages(b), 1200)
-    XCTAssertEqual(serverPages, 1200)
+    XCTAssertEqual(pages(b), 60)
+    XCTAssertEqual(serverPages, 60)
   }
 
   /// Live sync turned off during the wait, and on again after more than its 10 minutes, waits again in full for an upload
@@ -470,10 +480,11 @@ final class LiveSyncShelvesTests: XCTestCase {
   func testTheWaitStartsOverWhenLiveSyncStops() async throws {
     let a = await LiveMac("mac-a", server: server)
     let b = await LiveMac("mac-b", server: server)
-    importTree(a)
-    importTree(b)
+    useSmallBatches(a, b)
+    importTree(a, shelves: 2, pages: 30)
+    importTree(b, shelves: 2, pages: 30)
     // A's upload is cut off, and A doesn't sync again: B's own pushes (its switches' record) still go.
-    let resume = cutOffAfter500()
+    let resume = cutOffAfter(25)
     try await a.start()
     try await a.round()
     resume()
@@ -487,24 +498,25 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.round()
     XCTAssertFalse(b.live.state.shelvesJoined, "it waits again, from now")
     XCTAssertTrue(b.live.waitsForShelves)
-    XCTAssertEqual(pages(b), 1200)
+    XCTAssertEqual(pages(b), 60)
   }
 
   /// After "Reset account", Shelves meet again, and a Mac waits for the resetting Mac's new upload to finish.
   func testAfterResetAccountShelvesMeetAgainWithoutTwins() async throws {
     let a = await LiveMac("mac-a", server: server)
     let b = await LiveMac("mac-b", server: server)
-    importTree(a)
+    useSmallBatches(a, b)
+    importTree(a, shelves: 2, pages: 30)
     try await a.start()
     try await a.round()
     try await b.start()
     try await b.round()
-    XCTAssertEqual(pages(b), 1200)
+    XCTAssertEqual(pages(b), 60)
 
     // A resets the account; its upload of the new account is cut off half-way.
     a.live.resettingAccount()
     server.reset()
-    let resume = cutOffAfter500()
+    let resume = cutOffAfter(25)
     try await a.round()
     try await a.round()
     resume()
@@ -517,29 +529,40 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.round()
     try await a.round()
     XCTAssertTrue(b.live.state.shelvesJoined)
-    XCTAssertEqual(pages(a), 1200)
-    XCTAssertEqual(pages(b), 1200)
-    XCTAssertEqual(serverPages, 1200)
+    XCTAssertEqual(pages(a), 60)
+    XCTAssertEqual(pages(b), 60)
+    XCTAssertEqual(serverPages, 60)
   }
 
-  /// A sync that hits its 40 pushes with more to send schedules the next push at once, so what's behind (the
+  /// A sync that hits its per-sync push cap with more to send schedules the next push at once, so what's behind (the
   /// workspaces' changes) doesn't wait for the next poll.
   func testASyncAtItsPushCapGoesOnRightAway() async throws {
     let a = await LiveMac("mac-a", server: server)
-    a.configureLive = { $0.urgentDelay = .milliseconds(20) }
+    a.configureLive = {
+      $0.urgentDelay = .milliseconds(5)
+      $0.maxPushesPerSync = 2
+      $0.maxChangesPerPush = 5
+    }
     let big = a.library.addShelf(title: "Big", at: date(a))
-    a.library.addShelfItems((0..<20_500).map {
+    a.library.addShelfItems((0..<11).map {
       ShelfItem(parentID: big.id, sortKey: Double($0), kind: .page, title: "P\($0)", url: URL(string: "https://big.example/\($0)")!, addedAt: date(a))
     })
     try await a.start()
-    for _ in 0..<400 where a.live.state.hasPending || a.live.isSyncing { try await Task.sleep(for: .milliseconds(50)) }
-    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt == nil }.count, 20_501)
-    // Deleting it: 20,501 deletes, 42 pushes; the sync that sends 40 of them schedules the rest.
+    for _ in 0..<400 where a.live.state.hasPending || a.live.isSyncing {
+      if a.live.isSyncing { await a.live.waitUntilSettled() } else { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    XCTAssertGreaterThanOrEqual(server.pushes, 3, "exceeded the 2-push cap and continued automatically")
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt == nil }.count, 12)
+    // Deleting it: 12 deletes across 3 pushes; the sync that sends 2 of them schedules the rest.
+    let pushesBeforeDelete = server.pushes
     a.library.removeShelfItems([big.id])
     a.session.flush()
-    for _ in 0..<400 where a.live.state.hasPending || a.live.isSyncing { try await Task.sleep(for: .milliseconds(50)) }
+    for _ in 0..<400 where a.live.state.hasPending || a.live.isSyncing {
+      if a.live.isSyncing { await a.live.waitUntilSettled() } else { try await Task.sleep(for: .milliseconds(5)) }
+    }
     XCTAssertFalse(a.live.state.hasPending, "everything went without another round")
-    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt != nil }.count, 20_501)
+    XCTAssertGreaterThanOrEqual(server.pushes - pushesBeforeDelete, 3)
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt != nil }.count, 12)
   }
 
   /// After Shelves synced, importing again on the other Mac adds nothing twice: the browser ids came with the rows, so a
@@ -625,7 +648,7 @@ final class LiveSyncShelvesTests: XCTestCase {
   /// Syncs until nothing is pending or syncing (a 20,000-row sync outlasts `LiveMac.settle`'s 10 s).
   private func untilSent(_ mac: LiveMac) async throws {
     for _ in 0..<20 {
-      for _ in 0..<1200 where mac.live.isSyncing { try await Task.sleep(for: .milliseconds(50)) }
+      await mac.live.waitUntilSettled()
       guard mac.live.state.hasPending else { return }
       try await mac.round()
     }
@@ -659,7 +682,7 @@ final class LiveSyncShelvesTests: XCTestCase {
     let uploadPushes = server.pushes
     XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).count, a.library.shelfItems.count)
     let bytes = server.rows(LiveSyncRecords.bookmark).reduce(0) { sum, row in
-      sum + ((try? JSONSerialization.data(withJSONObject: ["fields": row.fields, "times": row.times]).count) ?? 0)
+      sum + FakeLiveServer.estimatedJSONSize(row.fields) + FakeLiveServer.estimatedJSONSize(row.times)
     }
 
     let b = await LiveMac("mac-b", server: server)
@@ -688,12 +711,27 @@ final class LiveSyncShelvesTests: XCTestCase {
     clock = ContinuousClock.now
     let all = LiveSyncRecords.bookmarkRecords(a.library)
     let records = ContinuousClock.now - clock
-    XCTAssertEqual(all.count, a.library.shelfItems.count)
+    let totalItems = a.library.shelfItems.count
+    XCTAssertEqual(all.count, totalItems)
+
+    // Deleting all 20,220 items on A exercises 20k deletes through `changes()` and `bookmarkRank` at production caps
+    // (40 pushes/sync × 500 changes/push = 41 pushes).
+    let pushesBeforeDelete = server.pushes
+    clock = ContinuousClock.now
+    a.library.removeShelfItems(a.library.shelves.map(\.id))
+    a.session.flush()
+    try await untilSent(a)
+    let deleteAll = ContinuousClock.now - clock
+    let deletePushes = server.pushes - pushesBeforeDelete
+    XCTAssertFalse(a.live.state.hasPending, "all 20k deletes pushed without leftovers")
+    XCTAssertGreaterThanOrEqual(deletePushes, 41, "20,220 deletes exceed the 40x500 push cap")
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt != nil }.count, totalItems)
+
     print("""
       Shelves sync 20k: first upload \(upload) in \(uploadPushes) pushes (main thread late at most \(uploadStall.late) ms, \
       +\(uploadStall.megabytes) MB), \(bytes / 1024) KB of rows on the server; new Mac's download and apply \(download) (main \
       thread late at most \(downloadStall.late) ms, +\(downloadStall.megabytes) MB); one move pushed \(movePush), applied \
-      on B \(moveApply); every bookmark record built \(records)
+      on B \(moveApply); every bookmark record built \(records); delete all \(deleteAll) in \(deletePushes) pushes
       """)
   }
 }

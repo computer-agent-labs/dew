@@ -138,12 +138,34 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var running = false
   /// The sync running now (`stop()` cancels it, and its requests).
   @ObservationIgnored private var syncTask: Task<Void, Never>?
+  /// The activation task loading the ledger and running the first sync.
+  @ObservationIgnored private var startTask: Task<Void, Never>?
+  @ObservationIgnored private var startGeneration = 0
+  /// Continuations waiting for `isSyncing` to become false (`waitUntilSettled`).
+  @ObservationIgnored private var settledWaiters: [CheckedContinuation<Void, Never>] = []
   /// The sync `stop()` canceled, until it has ended (`finished()`).
   @ObservationIgnored private var stoppedTask: Task<Void, Never>?
   /// Its data closed (`stop()`): live sync never runs again on this object.
   @ObservationIgnored private var isStopped = false
   /// A sync is running, or live sync is starting (tests wait for it).
   public var isSyncing: Bool { running || (isActive && ledger == nil) }
+  /// Maximum pushes in one sync round before scheduling an immediate follow-up (overridden in tests).
+  @ObservationIgnored var maxPushesPerSync = 40
+  /// Maximum changes in one push request (overridden in tests).
+  @ObservationIgnored var maxChangesPerPush = LiveSyncService.pushChanges
+
+  /// Waits until activation and any in-flight sync complete.
+  func waitUntilSettled() async {
+    guard isSyncing else { return }
+    await withCheckedContinuation { settledWaiters.append($0) }
+  }
+
+  private func resumeSettledWaitersIfDone() {
+    guard !isSyncing, !settledWaiters.isEmpty else { return }
+    let waiters = settledWaiters
+    settledWaiters = []
+    for waiter in waiters { waiter.resume() }
+  }
   @ObservationIgnored private var runAgain = false
   @ObservationIgnored private var pushTask: Task<Void, Never>?
   @ObservationIgnored private var pushDue: ContinuousClock.Instant?
@@ -329,15 +351,30 @@ public final class LiveSyncService: LiveSyncTap {
     keyRequests.dropAnswersFromBefore()
     // Other devices' requests pulled before it relaunched: the server sends each once.
     keyRequests.restoreOpenRequests()
-    Task { [weak self] in
+    startTask?.cancel()
+    startGeneration &+= 1
+    let gen = startGeneration
+    startTask = Task { [weak self] in
+      defer {
+        if let self, self.startGeneration == gen {
+          self.startTask = nil
+          self.resumeSettledWaitersIfDone()
+        }
+      }
       guard let self else { return }
       var loaded = (state: LiveSyncState(), fresh: true)
       if let database = self.session?.database {
-        loaded = (try? await LiveSyncLedger.load(accountID: id, from: database, learned: self.learnedRecords)) ?? loaded
+        do {
+          loaded = try await LiveSyncLedger.load(accountID: id, from: database, learned: self.learnedRecords)
+        } catch is CancellationError {
+          return
+        } catch {
+          // Unreadable ledger falls back to a fresh state.
+        }
       }
-      guard self.isActive, self.accountID == id else { return }
+      guard !Task.isCancelled, self.isActive, self.accountID == id, self.startGeneration == gen else { return }
       if loaded.fresh { try? await self.history?.markAllUnsynced() }
-      guard self.isActive, self.accountID == id else { return }
+      guard !Task.isCancelled, self.isActive, self.accountID == id, self.startGeneration == gen else { return }
       self.ledger = LiveSyncLedger(accountID: id, state: loaded.state, replaceAll: loaded.fresh, learned: self.learnedRecords)
       // Before anything is compared: what an older build kept of the server's row without applying it. Only from a state
       // that really loaded (a fresh one has no copy, and its join applies the server's rows anyway).
@@ -361,7 +398,7 @@ public final class LiveSyncService: LiveSyncTap {
       let marks = self.resetMarks, answers = self.serverAnswers
       // The server's sets first: a cookie read before them would look like this Mac's change, and win.
       await self.syncNow()
-      guard self.isActive, self.accountID == id else { return }
+      guard !Task.isCancelled, self.isActive, self.accountID == id, self.startGeneration == gen else { return }
       if self.serverAnswers > answers { self.dropStaleResetNote(from: loaded.state, marks: marks) }
       self.initialSyncDone = true
       self.startCookieChecks()
@@ -371,6 +408,9 @@ public final class LiveSyncService: LiveSyncTap {
   private func deactivate() {
     initialSyncDone = false
     movesReady = false
+    startTask?.cancel()
+    startGeneration &+= 1
+    startTask = nil
     pushTask?.cancel()
     resetShelvesWait()
     pollTask?.cancel()
@@ -409,6 +449,7 @@ public final class LiveSyncService: LiveSyncTap {
     if session?.liveTap === self { session?.liveTap = nil }
     ledger = nil
     isActive = false
+    resumeSettledWaitersIfDone()
     accountID = nil
     keyRequests.reset()
   }
@@ -1070,7 +1111,10 @@ public final class LiveSyncService: LiveSyncTap {
     guard isActive, !isStopped, !updateRequired, ledger != nil else { return }
     if running { runAgain = true; return }
     running = true
-    defer { running = false }
+    defer {
+      running = false
+      resumeSettledWaitersIfDone()
+    }
     repeat {
       runAgain = false
       let task = Task { await self.runOnce() }
@@ -1438,11 +1482,11 @@ public final class LiveSyncService: LiveSyncTap {
     var pushes = 0
     // A key record refused goes again at the next sync, not at every pass of this one.
     var refusedThisSync = Set<String>()
-    for _ in 0..<40 {
+    for _ in 0..<maxPushesPerSync {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      // The key records and join requests first, and counted: a push carries at most `pushChanges` changes in all (the
+      // The key records and join requests first, and counted: a push carries at most `maxChangesPerPush` changes in all (the
       // server refuses one with more whole, and nothing would ever go).
       let unsentKeys = keyChanges().filter { !refusedThisSync.contains($0.name) }
       let keys = Self.within(&budget, unsentKeys.map(\.change))
@@ -1454,18 +1498,24 @@ public final class LiveSyncService: LiveSyncTap {
       // format 2's (`LiveSyncNames`), so they wait for a server that knows it (the first pull says so), and stay in the
       // ledger meanwhile.
       let chosen = wire < LiveSyncFormat.sendsFrom ? [] : Self.within(&budget, LiveSyncEngine.changes(holdsSealed ? Self.withoutSealed(ledger.state) : ledger.state,
-                                                               limit: Self.pushChanges - keys.count - requests.count, includeCookies: includeCookies,
+                                                               limit: maxChangesPerPush - keys.count - requests.count, includeCookies: includeCookies,
                                                                skipping: blockedAgentWrites(ledger.state).union(heldMoves(ledger.state))))
       // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
       // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
       if chosen.contains(where: { $0.delete != nil || $0.set?["theme"] != nil }) {
         ledger.mutate { state -> Set<String> in LiveSyncEngine.markSent(chosen, state: &state) }
       }
-      // What the changes were made from (a cookie check may note more while the visits are read).
-      let sent = ledger.state.pending
+      // What the changes were made from (a cookie check may note more while the visits are read). Only copy the chosen
+      // keys so the push loop doesn't copy-on-write a large pending map on every batch.
+      var sent: [String: LiveSyncState.Pending] = [:]
+      sent.reserveCapacity(chosen.count)
+      for change in chosen {
+        let k = LiveRecordKey(change.collection, change.id).string
+        if let pending = ledger.state.pending[k] { sent[k] = pending }
+      }
       // A sealed account's visits go up only sealed: without the key here they wait (`needsHistoryKey`), as they do on
       // a Mac that seals while the account's key isn't made yet (another Mac's Reset account, whose Mac makes it).
-      let fetched = holdsSealed ? [] : try await pendingVisits(limit: Self.pushChanges - chosen.count - keys.count - requests.count)
+      let fetched = holdsSealed ? [] : try await pendingVisits(limit: maxChangesPerPush - chosen.count - keys.count - requests.count)
       guard same() else { return }
       // Agents' threads' privacy and retirements as they are now, after the wait: checked again, as a source may have
       // gone during it.
@@ -1526,7 +1576,7 @@ public final class LiveSyncService: LiveSyncTap {
     }
     // Years of history go up over several syncs, one after the other; so does a first upload of 20,000 bookmarks, or a
     // 20,000-page delete, without leaving what's behind it (the workspaces' changes) for the next poll.
-    if visitsPending || (pushes == 40 && hasSendableChanges) { schedulePush(urgent: true) }
+    if visitsPending || (pushes == maxPushesPerSync && hasSendableChanges) { schedulePush(urgent: true) }
     if ledger.state.historyKeys.repullDue, !ledger.state.joining {
       try await redownload(token: token, same: same)
       guard same() else { return }
@@ -1572,7 +1622,7 @@ public final class LiveSyncService: LiveSyncTap {
   private func heldMoves(_ state: LiveSyncState) -> Set<String> {
     guard !movesReady, state.wireFormat >= 1 else { return [] }
     return Set(state.pending.compactMap { k, pending -> String? in
-      guard let key = LiveRecordKey(string: k) else { return nil }
+      guard LiveSyncNames.mayHaveMovedKey(k), let key = LiveRecordKey(string: k) else { return nil }
       if LiveSyncNames.current(key) != key { return k }
       return pending.create && state.base[k] == nil && !LiveSyncNames.earlier(key, in: state).isEmpty ? k : nil
     })
@@ -1652,10 +1702,67 @@ public final class LiveSyncService: LiveSyncTap {
     return out
   }
 
+  /// Exact JSON-escaped UTF-8 byte length for a string (including quotes, and counting `/` as 2 bytes for `JSONEncoder`'s
+  /// `\/` escaping so this never underestimates `JSONEncoder` output while avoiding a coarse 6x multiplier).
+  private static func jsonStringBytes(_ s: String) -> Int {
+    var count = 2
+    for b in s.utf8 {
+      if b == 0x22 || b == 0x5C || b == 0x2F || b == 0x08 || b == 0x0C || b == 0x0A || b == 0x0D || b == 0x09 {
+        count += 2
+      } else if b < 0x20 {
+        count += 6
+      } else {
+        count += 1
+      }
+    }
+    return count
+  }
+
+  /// Tight upper bound on a `LiveValue`'s JSON byte length, avoiding `JSONEncoder` per change when a batch fits in
+  /// `budget` without inflating the amount subtracted from `budget`.
+  private static func estimatedBytes(_ value: LiveValue) -> Int {
+    switch value {
+    case .null: return 4
+    case .bool(let b): return b ? 4 : 5
+    case .number: return 24
+    case .string(let s): return jsonStringBytes(s)
+    case .array(let a): return a.reduce(2) { $0 + estimatedBytes($1) + 1 }
+    case .object(let o): return o.reduce(2) { $0 + jsonStringBytes($1.key) + 2 + estimatedBytes($1.value) }
+    }
+  }
+
+  private static func estimatedBytes(_ change: LiveChange) -> Int {
+    var total = 24 + jsonStringBytes(change.collection) + jsonStringBytes(change.id)
+    if let set = change.set {
+      total += 9
+      for (k, v) in set {
+        total += jsonStringBytes(k) + 4
+        for item in v { total += estimatedBytes(item) + 1 }
+      }
+    }
+    if change.create != nil { total += 15 }
+    if change.delete != nil { total += 34 }
+    if change.base != nil { total += 32 }
+    if change.cleared != nil { total += 16 }
+    return total
+  }
+
   /// The first of `changes` that fit in `budget` bytes (JSON), taken from it.
+  /// Uses tight escaped-UTF-8 byte counting on the fast path so `budget` stays accurate for subsequent `within(&budget, …)`
+  /// calls in the same push (such as history visits), falling back to `JSONEncoder` whenever the estimate approaches `budget`.
   static func within(_ budget: inout Int, _ changes: [LiveChange]) -> [LiveChange] {
+    var estimate = 0
+    for change in changes {
+      estimate += estimatedBytes(change)
+      if estimate > budget { break }
+    }
+    if estimate <= budget {
+      budget -= estimate
+      return changes
+    }
     let encoder = JSONEncoder()
     var out: [LiveChange] = []
+    out.reserveCapacity(changes.count)
     for change in changes {
       let size = (try? encoder.encode(change).count) ?? .max
       guard size <= budget else { break }
@@ -2225,8 +2332,9 @@ public final class LiveSyncService: LiveSyncTap {
         let planned = Set(cookiePlan.upserts.keys).union(cookiePlan.deletes)
         ledger.mutate { state -> Set<String> in
           state.historyKeys.resealedCookies.subtract(planned.filter { !failed.contains($0) }.map(\.string))
-          LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
-          return Set(stored.keys.map(\.string))
+          var changed = LiveSyncEngine.applied(result, planned: planned, local: stored, state: &state)
+          changed.formUnion(stored.keys.map(\.string))
+          return changed
         }
       }
     }
@@ -2305,8 +2413,9 @@ public final class LiveSyncService: LiveSyncTap {
     local = keepingUnknown(local)
     let planned = Set(plan.upserts.keys).union(plan.deletes).union(incoming.upserts.keys).union(incoming.deletes)
     ledger.mutate { state -> Set<String> in
-      LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)
-      return Set(touched.map(\.string))
+      var changed = LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)
+      changed.formUnion(touched.map(\.string))
+      return changed
     }
     // The model's changes are written now, with the state: compared with the rows just taken in, they're nothing new.
     writeState()

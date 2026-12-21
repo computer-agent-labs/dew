@@ -107,6 +107,9 @@ public struct LiveSyncApplier {
     var pageIndex: [UUID: BrowserTab] = [:]
     /// The workspaces kept unsynced, as this plan leaves them (`LiveApplyResult.detached`).
     var detached: Set<String>
+    /// Plan entries grouped by collection once (avoids scanning every record once per collection).
+    let upsertsByCollection: [String: [(key: LiveRecordKey, fields: LiveFields)]]
+    let deletesByCollection: [String: [LiveRecordKey]]
 
     init(applier: LiveSyncApplier, plan: LiveApplyPlan) {
       self.applier = applier
@@ -114,6 +117,12 @@ public struct LiveSyncApplier {
       let library = applier.library
       detached = library.liveSyncDetachedWorkspaces()
       for ws in library.workspaces + library.archivedWorkspaces { for tab in ws.tabs { pageIndex[tab.id] = tab } }
+      var upserts: [String: [(key: LiveRecordKey, fields: LiveFields)]] = [:]
+      for (key, fields) in plan.upserts { upserts[key.collection, default: []].append((key, fields)) }
+      self.upsertsByCollection = upserts
+      var deletes: [String: [LiveRecordKey]] = [:]
+      for key in plan.deletes { deletes[key.collection, default: []].append(key) }
+      self.deletesByCollection = deletes
     }
 
     var library: BrowserLibrary { applier.library }
@@ -126,11 +135,11 @@ public struct LiveSyncApplier {
     }
 
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
-      plan.upserts.filter { $0.key.collection == collection }.map { ($0.key, $0.value) }.sorted { $0.key < $1.key }
+      (upsertsByCollection[collection] ?? []).sorted { $0.key < $1.key }
     }
 
     func deletes(_ collection: String) -> [LiveRecordKey] {
-      plan.deletes.filter { $0.collection == collection }.sorted()
+      (deletesByCollection[collection] ?? []).sorted()
     }
 
     mutating func fail(_ key: LiveRecordKey) { result.failed.insert(key) }
@@ -391,8 +400,11 @@ public struct LiveSyncApplier {
       }
 
       var touched: [ObjectIdentifier: Workspace] = [:]
+      let pageUpserts = upserts(LiveSyncRecords.page)
       var placed: [(key: LiveRecordKey, tab: BrowserTab, fields: LiveFields)] = []
-      for (key, f) in upserts(LiveSyncRecords.page) {
+      placed.reserveCapacity(pageUpserts.count)
+      let favoriteIDs = Set(library.allFavorites.map(\.id))
+      for (key, f) in pageUpserts {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         var tab = page(id)
         if isKept(tab?.workspace) { fail(key); continue }
@@ -403,7 +415,7 @@ public struct LiveSyncApplier {
               !isKept(ws) else { fail(key); continue }
         if tab == nil {
           // The same id as a favorite here: that favorite's own record says where it goes.
-          guard !library.allFavorites.contains(where: { $0.id == id }) else { fail(key); continue }
+          guard !favoriteIDs.contains(id) else { fail(key); continue }
           tab = BrowserTab(id: id, url: f["url"]?.url ?? BrowserTab.newPageURL)
           summary.created += 1
         } else {
@@ -437,7 +449,11 @@ public struct LiveSyncApplier {
       for (_, page, f) in placed {
         guard let ws = page.workspace, let v = f["parent"] else { continue }
         // `updateValue`: a subscript set of nil would drop the key, and a page moved to the top level would be skipped.
-        parents.updateValue(v.uuid.flatMap { id in ws.tabs.first { $0.id == id && $0 !== page } }, forKey: ObjectIdentifier(page))
+        let target = v.uuid.flatMap { id -> BrowserTab? in
+          guard let candidate = pageIndex[id], candidate.workspace === ws, candidate !== page else { return nil }
+          return candidate
+        }
+        parents.updateValue(target, forKey: ObjectIdentifier(page))
       }
       for (_, page, f) in placed {
         guard let ws = page.workspace else { continue }
@@ -738,10 +754,11 @@ public struct LiveSyncApplier {
       }
       // First what waits for a folder that hasn't come (and what's in it, until nothing more does): it keeps what it was
       // here, or isn't made yet.
+      let sortedCheck = check.sorted()
       var waiting = true
       while waiting {
         waiting = false
-        for id in check.sorted() where touched.contains(id) {
+        for id in sortedCheck where touched.contains(id) {
           guard let item = items[id], place(item) == .waits else { continue }
           fail(LiveRecordKey(LiveSyncRecords.bookmark, id))
           items[id] = library.shelfItem(id)
@@ -750,7 +767,7 @@ public struct LiveSyncApplier {
           waiting = true
         }
       }
-      for id in check.sorted() {
+      for id in sortedCheck {
         guard var item = items[id], place(item) == .misplaced else { continue }
         if item.isPage {
           item.parentID = ShelfItem.unsortedID

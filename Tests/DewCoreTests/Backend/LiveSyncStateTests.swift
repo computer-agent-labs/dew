@@ -731,10 +731,11 @@ final class LiveSyncStateTests: XCTestCase {
   /// A new Mac's first download, cut off half-way, picks up where it stopped after a relaunch, and nothing of this Mac's
   /// goes up before it's done.
   func testAJoinCutOffHalfWayResumes() async throws {
+    server.pullPageLimit = 20
     let work = Fixture.workspace("Work", in: a.library)
-    for i in 0..<1200 { Fixture.tab("https://example.com/\(i)", title: "\(i)", in: work) }
+    for i in 0..<60 { Fixture.tab("https://example.com/\(i)", title: "\(i)", in: work) }
     try await a.start()
-    XCTAssertGreaterThan(server.rows(LiveSyncRecords.page).count, 1000)
+    XCTAssertEqual(server.rows(LiveSyncRecords.page).count, 60)
     let mine = Fixture.workspace("Only on B", in: b.library)
     server.pullsBeforeFailing = 2
     b.live.refresh()
@@ -749,24 +750,26 @@ final class LiveSyncStateTests: XCTestCase {
     server.pullsBeforeFailing = nil
     try await b.round()
     XCTAssertFalse(b.live.state.joining)
-    XCTAssertEqual(b.library.workspace(withID: work.id)?.tabs.count, 1200)
+    XCTAssertEqual(b.library.workspace(withID: work.id)?.tabs.count, 60)
     XCTAssertNotNil(server.row(LiveSyncRecords.workspace, mine.id.uuidString), "then what only B had went up")
   }
 
-  /// Years of history go up in pushes of 500, one sync after the other.
+  /// Years of history go up in pushes of 500 (or `maxChangesPerPush` in tests), one sync after the other.
   func testALongHistoryGoesUpInBatches() async throws {
+    a.live.maxChangesPerPush = 50
+    server.maxChangesPerPush = 50
     let start = a.clock - 3 * 365 * 86_400
-    for i in 0..<1_600 {
+    for i in 0..<160 {
       _ = try await a.history.recordVisit(.init(url: URL(string: "https://example.com/\(i % 50)")!, title: "\(i)",
                                                 visitTime: Date(timeIntervalSince1970: start + Double(i) * 3600)))
     }
     let pushes = server.pushes
     try await a.start()
-    XCTAssertEqual(server.rows(LiveSyncRecords.visit).count, 1_600)
-    XCTAssertGreaterThanOrEqual(server.pushes - pushes, 4, "500 a push")
+    XCTAssertEqual(server.rows(LiveSyncRecords.visit).count, 160)
+    XCTAssertGreaterThanOrEqual(server.pushes - pushes, 4, "batched by push cap")
     try await b.start()
     let visits = try await b.history.visitCount()
-    XCTAssertEqual(visits, 1_600, "all of it on the other Mac")
+    XCTAssertEqual(visits, 160, "all of it on the other Mac")
   }
 
   func testAMacWhoseCursorIsOlderThanAPrunedDeleteDownloadsEverythingAgain() async throws {
@@ -832,6 +835,169 @@ final class LiveSyncStateTests: XCTestCase {
     a.live.drainSyncedHistory(into: &both)
     XCTAssertTrue(both.historyNeedsReload)
     XCTAssertTrue(both.historyCleared)
+  }
+
+  /// `LiveLedgerJSON` round-trips every `liveRecord` column type (strings with control chars/escapes/Unicode, floats,
+  /// integers, nested arrays/objects, optional pending flags) identically through `JSONDecoder`.
+  func testLedgerJSONRoundTripsEveryRecordColumn() throws {
+    var writer = LiveLedgerJSON()
+    let decoder = JSONDecoder()
+    let fields: LiveFields = [
+      "null": .null,
+      "boolT": .bool(true),
+      "boolF": .bool(false),
+      "int": .number(42),
+      "zero": .number(0),
+      "float": .number(3.14159),
+      "str": .string("quote\"slash\\nl\ncr\rtab\tctrl\u{0007}emoji🦊"),
+      "arr": .array([.null, .number(-1), .string("a")]),
+      "obj": .object(["b": .bool(false), "a": .string("x")]),
+    ]
+    let base = LiveSyncState.Base(fields: fields, times: ["int": 1000, "float": 1000.5], deletedAt: 2000, device: "mac-\"a\"")
+    let baseJSON = try XCTUnwrap(writer.encode(base))
+    XCTAssertEqual(try decoder.decode(LiveSyncState.Base.self, from: Data(baseJSON.utf8)), base)
+
+    var pending = LiveSyncState.Pending()
+    pending.create = true
+    pending.delete = 3000
+    pending.deleteSent = true
+    pending.base = 1234.5
+    pending.cleared = true
+    pending.resealing = ["str", "obj"]
+    pending.restore = true
+    pending.fields["str"] = .init(value: .string("edited"), time: 4000, sent: true)
+    let pendingJSON = try XCTUnwrap(writer.encode(pending))
+    XCTAssertEqual(try decoder.decode(LiveSyncState.Pending.self, from: Data(pendingJSON.utf8)), pending)
+
+    let fieldsJSON = try XCTUnwrap(writer.encode(fields))
+    XCTAssertEqual(try decoder.decode(LiveFields.self, from: Data(fieldsJSON.utf8)), fields)
+  }
+
+  /// `LiveValue` decodes every JSON kind accurately under its String -> Double -> Bool order, and
+  /// `DewAPIClient.encodePushBody` matches `JSONEncoder` across every field type.
+  func testWireLiveValueDecodeAndPushEncodeMatchCodable() throws {
+    let rawValues = """
+    {
+      "null": null,
+      "boolT": true,
+      "boolF": false,
+      "zero": 0,
+      "one": 1,
+      "float": 3.5,
+      "str": "quote\\"slash\\\\nl\\nemoji🦊",
+      "arr": [null, true, false, 0, 1, "x"],
+      "obj": {"nested": false, "n": 2}
+    }
+    """
+    let decoded = try JSONDecoder().decode(LiveFields.self, from: Data(rawValues.utf8))
+    XCTAssertEqual(decoded["null"], .null)
+    XCTAssertEqual(decoded["boolT"], .bool(true))
+    XCTAssertEqual(decoded["boolF"], .bool(false))
+    XCTAssertEqual(decoded["zero"], .number(0))
+    XCTAssertEqual(decoded["one"], .number(1))
+    XCTAssertEqual(decoded["float"], .number(3.5))
+    XCTAssertEqual(decoded["str"], .string("quote\"slash\\nl\nemoji🦊"))
+    XCTAssertEqual(decoded["arr"], .array([.null, .bool(true), .bool(false), .number(0), .number(1), .string("x")]))
+    XCTAssertEqual(decoded["obj"], .object(["nested": .bool(false), "n": .number(2)]))
+
+    let changes = [
+      LiveChange(collection: "bookmark", id: "b1",
+                 set: ["title": [.string("a\"b\\c\nd"), .number(1000)], "flag": [.bool(true), .number(1001)],
+                       "meta": [.object(["k": .array([.null, .number(0), .number(2.5)])]), .number(1002)]],
+                 create: true, base: 500.5, cleared: false),
+      LiveChange(collection: "page", id: "p1", delete: 2000),
+    ]
+    let encoded = try XCTUnwrap(DewAPIClient.encodePushBody(deviceID: "dev-1", epoch: 3, after: 10, changes: changes,
+                                                            format: 2, build: 99, keyID: "k-1"))
+    let jsonObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    XCTAssertEqual(jsonObj["deviceId"] as? String, "dev-1")
+    XCTAssertEqual(jsonObj["epoch"] as? Int, 3)
+    XCTAssertEqual(jsonObj["after"] as? Int, 10)
+    XCTAssertEqual(jsonObj["format"] as? Int, 2)
+    XCTAssertEqual(jsonObj["build"] as? Int, 99)
+    XCTAssertEqual(jsonObj["keyId"] as? String, "k-1")
+    let outChanges = try XCTUnwrap(jsonObj["changes"] as? [[String: Any]])
+    XCTAssertEqual(outChanges.count, 2)
+    XCTAssertEqual(outChanges[0]["create"] as? Bool, true)
+    XCTAssertEqual(outChanges[0]["base"] as? Double, 500.5)
+    XCTAssertEqual(outChanges[0]["cleared"] as? Bool, false)
+    XCTAssertEqual(outChanges[1]["delete"] as? Double, 2000)
+
+    // Non-finite numbers return nil so pushRecords falls back to JSONEncoder's error path.
+    XCTAssertNil(DewAPIClient.encodePushBody(deviceID: "d", epoch: nil, after: 0,
+                                             changes: [LiveChange(collection: "page", id: "p", delete: .nan)],
+                                             format: 2, build: nil, keyID: nil))
+  }
+
+  /// Toggling live sync off and back on repeatedly in one main-actor turn cancels the in-flight activation's DB read;
+  /// that canceled activation must never fall back to a fresh ledger, wipe saved `liveRecord` rows, or mark synced
+  /// history unsynced.
+  func testRapidSyncToggleDoesNotWipeLedgerOrMarkHistoryUnsynced() async throws {
+    _ = try await furnish(a)
+    try await a.start()
+    try await a.round()
+    let recent = Date(timeIntervalSince1970: a.clock - 86_400)
+    let visitsBefore = try await a.history.unsyncedVisits(since: recent, limit: 100)
+    XCTAssertEqual(visitsBefore.count, 0, "history already synced before toggles")
+    await a.session.waitForWrites()
+    let rowsBefore = try await a.database.writer.read { try LiveRecordRow.fetchCount($0) }
+    XCTAssertGreaterThan(rowsBefore, 0, "ledger rows persisted before toggles")
+
+    // Toggle off -> on -> off -> on in one main-actor turn so the first activation's DB load is canceled mid-flight.
+    a.sync.setAutoSync([], showNotification: false)
+    a.sync.setAutoSync([.session, .cookies], showNotification: false)
+    a.sync.setAutoSync([], showNotification: false)
+    a.sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await a.settle()
+    await a.session.waitForWrites()
+
+    let visitsAfter = try await a.history.unsyncedVisits(since: recent, limit: 100)
+    XCTAssertEqual(visitsAfter.count, 0, "history not marked unsynced")
+    let rowsAfter = try await a.database.writer.read { try LiveRecordRow.fetchCount($0) }
+    XCTAssertGreaterThanOrEqual(rowsAfter, rowsBefore, "persisted ledger rows not wiped")
+    XCTAssertFalse(a.live.state.base.isEmpty, "in-memory ledger state loaded cleanly")
+  }
+
+  /// Guards hand-written SQL upserts (`ChangeBatch`, `LiveStateWrites`) and custom JSON codecs (`LiveLedgerJSON`,
+  /// `LivePushJSON`) against silent schema or struct field drift.
+  func testHandWrittenUpsertsAndCustomJSONCodecsMatchSchemasAndStructs() async throws {
+    func storedPropertyNames(_ value: Any) -> Set<String> {
+      Set(Mirror(reflecting: value).children.compactMap(\.label))
+    }
+
+    let db = try AppDatabase.inMemory()
+    let (tabCols, bookmarkCols, liveRecordCols) = try await db.writer.read { db in
+      (try db.columns(in: "tab").map(\.name),
+       try db.columns(in: "bookmark").map(\.name),
+       try db.columns(in: "liveRecord").map(\.name))
+    }
+    XCTAssertEqual(Set(tabCols), Set(ChangeBatch.tabUpsertColumns), "tab upsert SQL covers every schema column")
+    XCTAssertEqual(tabCols.count, ChangeBatch.tabUpsertColumns.count)
+    XCTAssertEqual(Set(bookmarkCols), Set(ChangeBatch.bookmarkUpsertColumns), "bookmark upsert SQL covers every schema column")
+    XCTAssertEqual(bookmarkCols.count, ChangeBatch.bookmarkUpsertColumns.count)
+    XCTAssertEqual(Set(liveRecordCols), Set(LiveStateWrites.liveRecordUpsertColumns), "liveRecord upsert SQL covers every schema column")
+    XCTAssertEqual(liveRecordCols.count, LiveStateWrites.liveRecordUpsertColumns.count)
+
+    let sampleTab = TabRecord(id: "t", workspaceId: "w", sortKey: 0, parentId: nil, url: nil, title: nil,
+                              overriddenTitle: nil, faviconURL: nil, displayInSideView: false, pinned: false,
+                              pinnedURL: nil, collapseChildren: false, lastAccessed: nil, createdAt: Date())
+    XCTAssertEqual(storedPropertyNames(sampleTab), Set(ChangeBatch.tabUpsertColumns), "TabRecord matches tab upsert")
+    let sampleBookmark = BookmarkRecord(id: "b", parentId: nil, sortKey: 0, kind: "page", title: "T", url: nil,
+                                        icon: nil, addedAt: Date(), source: nil)
+    XCTAssertEqual(storedPropertyNames(sampleBookmark), Set(ChangeBatch.bookmarkUpsertColumns), "BookmarkRecord matches bookmark upsert")
+    let sampleLiveRow = LiveRecordRow(key: "k", base: nil, pending: nil, held: nil, unapplied: false, shown: nil)
+    XCTAssertEqual(storedPropertyNames(sampleLiveRow), Set(LiveStateWrites.liveRecordUpsertColumns), "LiveRecordRow matches liveRecord upsert")
+
+    // Custom JSON codecs: fail loudly if a new stored property is added to any hand-encoded/decoded struct.
+    XCTAssertEqual(storedPropertyNames(LiveSyncState.Base(fields: [:], times: [:], deletedAt: nil, device: "d")),
+                   ["fields", "times", "deletedAt", "device"], "LiveLedgerJSON.encode(Base)")
+    XCTAssertEqual(storedPropertyNames(LiveSyncState.Pending()),
+                   ["fields", "create", "delete", "deleteSent", "base", "cleared", "resealing", "restore"],
+                   "LiveLedgerJSON.encode(Pending)")
+    XCTAssertEqual(storedPropertyNames(LiveSyncState.PendingField(value: .null, time: 0, sent: nil)),
+                   ["value", "time", "sent"], "LiveLedgerJSON.encode(PendingField)")
+    XCTAssertEqual(storedPropertyNames(LiveChange(collection: "page", id: "1")),
+                   ["collection", "id", "set", "create", "delete", "base", "cleared"], "LivePushJSON.encode(LiveChange)")
   }
 }
 

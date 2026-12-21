@@ -81,7 +81,7 @@ final class TabRuntimeTests: XCTestCase {
 
   func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
 
-  private func nextTurn() async { await Task.yield(); try? await Task.sleep(for: .milliseconds(10)) }
+  private func nextTurn() async { await Task.yield(); try? await Task.sleep(for: .milliseconds(2)) }
 
   /// The band's holds end when the test moves this scheduler past their deadline.
   private func holdScheduler() -> ManualScheduler {
@@ -2478,7 +2478,7 @@ final class TabRuntimeTests: XCTestCase {
     let gates = Gates()
     runtime.memoryIsShort = { gates.short }
     runtime.sinceLastInput = { gates.input }
-    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    func settle() async { await runtime.finishPageAfterClosing() }
     let pages = ["https://a.test/", "https://b.test/", "https://c.test/"].map { Fixture.tab($0, in: ws) }
     let (a, b, c) = (pages[0], pages[1], pages[2])
     // Used long ago, as after a restart: none loaded.
@@ -2535,7 +2535,7 @@ final class TabRuntimeTests: XCTestCase {
     runtime.pageAfterClosingDelay = .zero
     runtime.memoryIsShort = { false }
     runtime.sinceLastInput = { 60 }
-    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    func settle() async { await runtime.finishPageAfterClosing() }
     let pages = ["https://a.test/", "https://b.test/", "https://c.test/", "https://d.test/"].map { Fixture.tab($0, in: ws) }
     let (a, b, c, d) = (pages[0], pages[1], pages[2], pages[3])
     for page in pages { page.lastAccessed = Date(timeIntervalSince1970: 1) }
@@ -2570,7 +2570,7 @@ final class TabRuntimeTests: XCTestCase {
     runtime.pageAfterClosingDelay = .zero
     runtime.memoryIsShort = { false }
     runtime.sinceLastInput = { 60 }
-    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    func settle() async { await runtime.finishPageAfterClosing() }
     let a = Fixture.tab("https://a.test/", in: ws), b = Fixture.tab("https://b.test/", in: ws)
     actions.goToTab(a)
     runtime.ensureBrowser(for: a)
@@ -4103,7 +4103,7 @@ final class TabRuntimeTests: XCTestCase {
     runtime.sinceLastInput = { 60 }
     runtime.pressureMinimumHidden = 0
     runtime.closedWindowReleaseSpacing = .zero
-    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    func settle() async { await runtime.finishPageAfterClosing() }
     let pages = ["https://a.test/", "https://b.test/", "https://left.test/"].map { Fixture.tab($0, in: ws) }
     let (a, b, left) = (pages[0], pages[1], pages[2])
     for page in pages { page.lastAccessed = Date(timeIntervalSince1970: 1) }

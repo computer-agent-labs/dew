@@ -788,6 +788,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile
     }
     if scriptDelay > .zero { try? await Task.sleep(for: scriptDelay) }
+    if let scriptWait { await scriptWait() }
     if scriptAnswerBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptAnswerBusyMainThread)
       while Date() < busyUntil {}
@@ -957,6 +958,8 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public var scriptResult: (@MainActor (String) -> String?)?
   /// How long a script takes to answer (a busy renderer, a script held behind a navigation).
   public var scriptDelay: Duration = .zero
+  /// Optional async wait run before answering a script (tests pause and release scripts without fixed sleeps).
+  public var scriptWait: (@MainActor () async -> Void)?
   /// How long a script keeps the main thread busy as it starts (a busy app).
   public var scriptBusyMainThread: TimeInterval = 0
   /// How long a script keeps the main thread busy as it answers (after `scriptDelay`).

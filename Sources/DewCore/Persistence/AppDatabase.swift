@@ -108,9 +108,24 @@ public struct AppDatabase: Sendable {
     }
   }
 
+  private init(migrated writer: any DatabaseWriter) {
+    self.writer = writer
+  }
+
+  /// One migrated empty in-memory database, cloned by `inMemory()` via SQLite's online backup API instead of
+  /// re-running every DDL migration on each call.
+  private static let inMemoryTemplate: Result<DatabaseQueue, Error> = Result {
+    let queue = try DatabaseQueue(configuration: Configuration())
+    _ = try AppDatabase(queue)
+    return queue
+  }
+
   /// In-memory database for tests and previews.
   public static func inMemory() throws -> AppDatabase {
-    try AppDatabase(DatabaseQueue(configuration: Configuration()))
+    let template = try inMemoryTemplate.get()
+    let copy = try DatabaseQueue(configuration: Configuration())
+    try template.backup(to: copy)
+    return AppDatabase(migrated: copy)
   }
 
   /// Older Dews open this database after a newer one migrated it (GRDB skips migrations it doesn't know), so every

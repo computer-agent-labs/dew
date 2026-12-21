@@ -179,6 +179,8 @@ public final class ExtensionsModel {
   @ObservationIgnored private var syncedRemovals: Set<String> = []
   /// The uninstalls another Mac's brought, one after another (tests wait on it).
   @ObservationIgnored public private(set) var syncedUninstall: Task<Void, Never>?
+  /// Pause between uninstall refresh polls while waiting for Chrome's list to drop the extension (overridden in tests).
+  @ObservationIgnored var uninstallPollDelay: Duration = .milliseconds(300)
   /// Another Mac's uninstalls tried this run (one refused waits for the next launch).
   @ObservationIgnored private var triedUninstalls: Set<String> = []
   /// Another Mac's uninstalls under way in Chrome. Not cleared by the account taking the extension back meanwhile
@@ -806,7 +808,7 @@ public final class ExtensionsModel {
     var failure: (any Error)?
     do { try await controller.uninstall(id) } catch { failure = error }
     for _ in 0..<10 where controller.installed.contains(where: { $0.id == id }) {
-      try? await Task.sleep(nanoseconds: 300_000_000)
+      if uninstallPollDelay > .zero { try? await Task.sleep(for: uninstallPollDelay) }
       await controller.refresh()
     }
     reloadInstalled()

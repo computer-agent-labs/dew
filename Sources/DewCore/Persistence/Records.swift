@@ -524,7 +524,10 @@ public struct ChangeBatch: Sendable, Equatable {
   /// go with it, a folder's dividers with it).
   public func apply(_ db: Database) throws {
     for id in deleteWorkspaceIds { _ = try WorkspaceRecord.deleteOne(db, key: id) }
-    for id in deleteTabIds { _ = try TabRecord.deleteOne(db, key: id) }
+    if !deleteTabIds.isEmpty {
+      let stmt = try db.makeStatement(sql: "DELETE FROM tab WHERE id = ?")
+      for id in deleteTabIds { try stmt.execute(arguments: [id]) }
+    }
     for id in deleteFolderIds { _ = try FolderRecord.deleteOne(db, key: id) }
     for id in deleteDividerIds { _ = try DividerRecord.deleteOne(db, key: id) }
     for id in deleteFavoriteIds { _ = try FavoriteRecord.deleteOne(db, key: id) }
@@ -533,7 +536,10 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
     for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
     for id in deleteDrawnSymbolIds { _ = try DrawnSymbolRecord.deleteOne(db, key: id) }
-    for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
+    if !deleteBookmarkIds.isEmpty {
+      let stmt = try db.makeStatement(sql: "DELETE FROM bookmark WHERE id = ?")
+      for id in deleteBookmarkIds { try stmt.execute(arguments: [id]) }
+    }
     for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadIds {
       _ = try AgentThreadRecord.deleteOne(db, key: id)
@@ -543,7 +549,17 @@ public struct ChangeBatch: Sendable, Equatable {
       }
     }
     for ws in upsertWorkspaces { try ws.upsert(db) }
-    for tab in upsertTabs { try tab.upsert(db) }
+    if !upsertTabs.isEmpty {
+      let stmt = try db.makeStatement(sql: Self.tabUpsertSQL)
+      for tab in upsertTabs {
+        try stmt.execute(arguments: [
+          tab.id, tab.workspaceId, tab.sortKey, tab.parentId, tab.url, tab.title, tab.overriddenTitle, tab.faviconURL,
+          tab.displayInSideView, tab.pinned, tab.pinnedURL, tab.collapseChildren, tab.lastAccessed, tab.createdAt,
+          tab.dewAgentReport, tab.folderId, tab.dividerId, tab.overriddenTitleAddress, tab.overriddenTitleFromVisit,
+          tab.attachedTo, tab.profileId, tab.keepLoaded,
+        ])
+      }
+    }
     for folder in upsertFolders { try folder.upsert(db) }
     for divider in upsertDividers { try divider.upsert(db) }
     for favorite in upsertFavorites { try favorite.upsert(db) }
@@ -553,7 +569,15 @@ public struct ChangeBatch: Sendable, Equatable {
     for rule in upsertLinkRules { try rule.upsert(db) }
     for tweak in upsertTweaks { try tweak.upsert(db) }
     for symbol in upsertDrawnSymbols { try symbol.upsert(db) }
-    for bookmark in upsertBookmarks { try bookmark.upsert(db) }
+    if !upsertBookmarks.isEmpty {
+      let stmt = try db.makeStatement(sql: Self.bookmarkUpsertSQL)
+      for bookmark in upsertBookmarks {
+        try stmt.execute(arguments: [
+          bookmark.id, bookmark.parentId, bookmark.sortKey, bookmark.kind, bookmark.title, bookmark.url,
+          bookmark.icon, bookmark.addedAt, bookmark.source, bookmark.sourceId, bookmark.keepsTitle,
+        ])
+      }
+    }
     for thread in upsertAgentThreads { try thread.upsert(db) }
     // After their threads: an event's thread row is there first.
     for event in upsertAgentThreadEvents { try event.upsert(db) }
@@ -561,6 +585,27 @@ public struct ChangeBatch: Sendable, Equatable {
     for s in appState { try s.upsert(db) }
     try libraryRows?.replace(db)
     try live?.apply(db)
+  }
+
+  /// Columns written by the prepared `tab` and `bookmark` upserts. Keep in sync with `TabRecord` / `BookmarkRecord` and
+  /// their schemas (guarded by `LiveSyncStateTests.testHandWrittenUpsertsAndCustomJSONCodecsMatchSchemasAndStructs`).
+  static let tabUpsertColumns = [
+    "id", "workspaceId", "sortKey", "parentId", "url", "title", "overriddenTitle", "faviconURL",
+    "displayInSideView", "pinned", "pinnedURL", "collapseChildren", "lastAccessed", "createdAt", "dewAgentReport",
+    "folderId", "dividerId", "overriddenTitleAddress", "overriddenTitleFromVisit", "attachedTo", "profileId", "keepLoaded",
+  ]
+  static let bookmarkUpsertColumns = [
+    "id", "parentId", "sortKey", "kind", "title", "url", "icon", "addedAt", "source", "sourceId", "keepsTitle",
+  ]
+
+  private static let tabUpsertSQL = makeUpsertSQL(table: "tab", conflictKey: "id", columns: tabUpsertColumns)
+  private static let bookmarkUpsertSQL = makeUpsertSQL(table: "bookmark", conflictKey: "id", columns: bookmarkUpsertColumns)
+
+  private static func makeUpsertSQL(table: String, conflictKey: String, columns: [String]) -> String {
+    let cols = columns.joined(separator: ", ")
+    let placeholders = Array(repeating: "?", count: columns.count).joined(separator: ", ")
+    let updates = columns.filter { $0 != conflictKey }.map { "\($0) = excluded.\($0)" }.joined(separator: ", ")
+    return "INSERT INTO \(table) (\(cols)) VALUES (\(placeholders)) ON CONFLICT(\(conflictKey)) DO UPDATE SET \(updates)"
   }
 }
 

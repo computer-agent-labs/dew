@@ -73,12 +73,18 @@ extension DewAPIClient {
   /// `LiveSyncService`), so it sends `restoresHeader`: the server says so only once every Mac does.
   public func pushRecords(_ changes: [LiveChange], deviceID: String, epoch: Int?, after: Int, format: Int, keyID: String? = nil,
                           sealing: Bool = false, restores: Bool = false, token: String) async throws -> LivePage {
-    struct Body: Encodable {
-      let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int?; let keyId: String?
+    var r: URLRequest
+    if let bodyData = Self.encodePushBody(deviceID: deviceID, epoch: epoch, after: after, changes: changes,
+                                          format: format, build: LiveSyncFormat.build, keyID: keyID) {
+      r = request("POST", "/v1/sync/records", token: token, body: bodyData)
+    } else {
+      struct Body: Encodable {
+        let deviceId: String; let epoch: Int?; let after: Int; let changes: [LiveChange]; let format: Int; let build: Int?; let keyId: String?
+      }
+      r = try json("POST", "/v1/sync/records", token: token, body: Body(deviceId: deviceID, epoch: epoch, after: after, changes: changes,
+                                                                        format: format, build: LiveSyncFormat.build,
+                                                                        keyId: keyID))
     }
-    var r = try json("POST", "/v1/sync/records", token: token, body: Body(deviceId: deviceID, epoch: epoch, after: after, changes: changes,
-                                                                             format: format, build: LiveSyncFormat.build,
-                                                                             keyId: keyID))
     if sealing { r.setValue("1", forHTTPHeaderField: Self.sealingHeader) }
     if restores { r.setValue("1", forHTTPHeaderField: Self.restoresHeader) }
     r.timeoutInterval = 60
@@ -107,6 +113,15 @@ extension DewAPIClient {
     } catch DewAPIError.http(status: 426, _) {
       throw LiveUpdateRequired()
     }
+  }
+
+  /// Direct UTF-8 JSON encoder for `pushRecords`' body, avoiding `JSONEncoder` reflection overhead on large pushes.
+  /// Returns nil on any non-finite number so callers can fall back to `JSONEncoder` for identical error handling.
+  static func encodePushBody(deviceID: String, epoch: Int?, after: Int, changes: [LiveChange],
+                             format: Int, build: Int?, keyID: String?) -> Data? {
+    var writer = LivePushJSON()
+    return writer.encode(deviceID: deviceID, epoch: epoch, after: after, changes: changes,
+                         format: format, build: build, keyID: keyID)
   }
 
   /// The caller seals: the server answers a sealed account's records to a caller without it (an older Dew, the iOS app
@@ -158,4 +173,183 @@ public struct LiveUpdateRequired: LocalizedError, Sendable, Equatable {
 /// The account's live records were reset (`409 epoch_changed`): live sync joins again.
 public struct LiveEpochChanged: Error, Sendable, Equatable {
   public init() {}
+}
+
+/// Direct UTF-8 JSON encoder for `pushRecords`' request body (Foundation-only, shared with iOS).
+/// When adding a field to `LiveChange` or `pushRecords`' body, update this encoder too (guarded by
+/// `LiveSyncStateTests.testHandWrittenUpsertsAndCustomJSONCodecsMatchSchemasAndStructs`).
+private struct LivePushJSON {
+  private var buf: [UInt8] = []
+
+  mutating func encode(deviceID: String, epoch: Int?, after: Int, changes: [LiveChange],
+                       format: Int, build: Int?, keyID: String?) -> Data? {
+    buf.removeAll(keepingCapacity: true)
+    buf.reserveCapacity(128 + changes.count * 256)
+    buf.append(0x7B) // {
+    appendKey("deviceId", first: true)
+    appendString(deviceID)
+    if let epoch {
+      appendKey("epoch", first: false)
+      appendInt(epoch)
+    }
+    appendKey("after", first: false)
+    appendInt(after)
+    appendKey("changes", first: false)
+    buf.append(0x5B) // [
+    for i in changes.indices {
+      if i > 0 { buf.append(0x2C) }
+      guard appendChange(changes[i]) else { return nil }
+    }
+    buf.append(0x5D) // ]
+    appendKey("format", first: false)
+    appendInt(format)
+    if let build {
+      appendKey("build", first: false)
+      appendInt(build)
+    }
+    if let keyID {
+      appendKey("keyId", first: false)
+      appendString(keyID)
+    }
+    buf.append(0x7D) // }
+    return Data(buf)
+  }
+
+  private mutating func appendChange(_ change: LiveChange) -> Bool {
+    buf.append(0x7B)
+    appendKey("collection", first: true)
+    appendString(change.collection)
+    appendKey("id", first: false)
+    appendString(change.id)
+    if let set = change.set {
+      appendKey("set", first: false)
+      buf.append(0x7B)
+      var first = true
+      for (k, values) in set {
+        appendKey(k, first: first)
+        first = false
+        buf.append(0x5B)
+        for i in values.indices {
+          if i > 0 { buf.append(0x2C) }
+          guard appendValue(values[i]) else { return false }
+        }
+        buf.append(0x5D)
+      }
+      buf.append(0x7D)
+    }
+    if let create = change.create {
+      appendKey("create", first: false)
+      appendBool(create)
+    }
+    if let delete = change.delete {
+      appendKey("delete", first: false)
+      guard appendDouble(delete) else { return false }
+    }
+    if let base = change.base {
+      appendKey("base", first: false)
+      guard appendDouble(base) else { return false }
+    }
+    if let cleared = change.cleared {
+      appendKey("cleared", first: false)
+      appendBool(cleared)
+    }
+    buf.append(0x7D)
+    return true
+  }
+
+  private mutating func appendValue(_ value: LiveValue) -> Bool {
+    switch value {
+    case .null:
+      buf.append(contentsOf: [0x6E, 0x75, 0x6C, 0x6C])
+      return true
+    case .bool(let b):
+      appendBool(b)
+      return true
+    case .number(let n):
+      return appendDouble(n)
+    case .string(let s):
+      appendString(s)
+      return true
+    case .array(let array):
+      buf.append(0x5B)
+      for i in array.indices {
+        if i > 0 { buf.append(0x2C) }
+        guard appendValue(array[i]) else { return false }
+      }
+      buf.append(0x5D)
+      return true
+    case .object(let dict):
+      buf.append(0x7B)
+      var first = true
+      for (k, v) in dict {
+        appendKey(k, first: first)
+        first = false
+        guard appendValue(v) else { return false }
+      }
+      buf.append(0x7D)
+      return true
+    }
+  }
+
+  private mutating func appendKey(_ key: String, first: Bool) {
+    if !first { buf.append(0x2C) }
+    appendString(key)
+    buf.append(0x3A)
+  }
+
+  private mutating func appendBool(_ value: Bool) {
+    buf.append(contentsOf: value ? [0x74, 0x72, 0x75, 0x65] : [0x66, 0x61, 0x6C, 0x73, 0x65])
+  }
+
+  private mutating func appendInt(_ value: Int) {
+    if value == 0 {
+      buf.append(0x30)
+    } else {
+      buf.append(contentsOf: String(value).utf8)
+    }
+  }
+
+  private mutating func appendDouble(_ value: Double) -> Bool {
+    guard value.isFinite else { return false }
+    if value.rounded(.towardZero) == value, value >= -9_007_199_254_740_992, value <= 9_007_199_254_740_992 {
+      let intVal = Int64(value)
+      if intVal == 0 {
+        buf.append(0x30)
+      } else {
+        buf.append(contentsOf: String(intVal).utf8)
+      }
+    } else {
+      buf.append(contentsOf: String(value).utf8)
+    }
+    return true
+  }
+
+  private static let hex: [UInt8] = Array("0123456789abcdef".utf8)
+
+  private mutating func appendString(_ s: String) {
+    buf.append(0x22)
+    let bytes = Array(s.utf8)
+    var chunkStart = 0
+    for i in bytes.indices {
+      let b = bytes[i]
+      if b == 0x22 || b == 0x5C || b < 0x20 {
+        if i > chunkStart { buf.append(contentsOf: bytes[chunkStart..<i]) }
+        buf.append(0x5C)
+        switch b {
+        case 0x22: buf.append(0x22)
+        case 0x5C: buf.append(0x5C)
+        case 0x08: buf.append(0x62)
+        case 0x0C: buf.append(0x66)
+        case 0x0A: buf.append(0x6E)
+        case 0x0D: buf.append(0x72)
+        case 0x09: buf.append(0x74)
+        default:
+          buf.append(contentsOf: [0x75, 0x30, 0x30, Self.hex[Int(b >> 4)], Self.hex[Int(b & 0x0F)]])
+        }
+        chunkStart = i + 1
+      }
+    }
+    if chunkStart < bytes.count { buf.append(contentsOf: bytes[chunkStart..<bytes.count]) }
+    buf.append(0x22)
+  }
 }
