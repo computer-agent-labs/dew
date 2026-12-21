@@ -20,7 +20,8 @@ public struct LiveProcessTable: ProcessTable {
       identified.app = Self.shortcutsApp
     }
     return ProcessRecord(pid: pid, parent: Int32(info.pbi_ppid), path: identified.path, arguments: Self.arguments(of: pid),
-                         started: started, app: identified.app, kernelName: Self.kernelName(info))
+                         started: started, app: identified.app,
+                         carriedBy: identified.app == nil ? Self.app(carrying: identified.path) : nil, kernelName: Self.kernelName(info))
   }
 
   /// The kernel's name for a process (`p_name`, else the shorter `p_comm`): its executable file's name when it started.
@@ -232,5 +233,17 @@ public struct LiveProcessTable: ProcessTable {
     let name = info?["CFBundleDisplayName"] as? String ?? info?["CFBundleName"] as? String
       ?? ((appPath as NSString).lastPathComponent as NSString).deletingPathExtension
     return ProcessRecord.AppBundle(path: appPath, identifier: bundle?.bundleIdentifier, name: name)
+  }
+
+  /// The app whose bundle holds an executable that `app(containing:)` (asked first) didn't take as the app's own: the
+  /// outermost `.app` in its path (`Hermes Agent.app/Contents/Resources/agent-payload/tools/python-…/bin/python3.14`,
+  /// `Dew.app/Contents/Helpers/dew`). Only a known agent's own program there is the agent (`KnownAgent.carries`).
+  static func app(carrying path: String) -> ProcessRecord.AppBundle? {
+    let path = (path as NSString).standardizingPath
+    guard let range = path.range(of: ".app/"), !path[range.upperBound...].isEmpty else { return nil }
+    let appPath = String(path[..<range.lowerBound]) + ".app"
+    guard let bundle = Bundle(path: appPath) else { return nil }
+    return ProcessRecord.AppBundle(path: appPath, identifier: bundle.bundleIdentifier,
+                                   name: ((appPath as NSString).lastPathComponent as NSString).deletingPathExtension)
   }
 }

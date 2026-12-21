@@ -44,8 +44,10 @@ final class AgentPermissionTests: XCTestCase {
   static let cursor = ProcessRecord.AppBundle(path: "/Applications/Cursor.app", identifier: "com.todesktop.230313mzl4w4u92", name: "Cursor")
   static let claudeApp = ProcessRecord.AppBundle(path: "/Applications/Claude.app", identifier: "com.anthropic.claudefordesktop", name: "Claude")
 
-  func p(_ pid: Int32, _ parent: Int32, _ path: String, _ args: [String] = [], app: ProcessRecord.AppBundle? = nil, started: TimeInterval? = nil) -> ProcessRecord {
-    ProcessRecord(pid: pid, parent: parent, path: path, arguments: args.isEmpty ? [path] : args, started: started ?? TimeInterval(pid) * 10, app: app)
+  func p(_ pid: Int32, _ parent: Int32, _ path: String, _ args: [String] = [], app: ProcessRecord.AppBundle? = nil,
+         carriedBy: ProcessRecord.AppBundle? = nil, started: TimeInterval? = nil) -> ProcessRecord {
+    ProcessRecord(pid: pid, parent: parent, path: path, arguments: args.isEmpty ? [path] : args, started: started ?? TimeInterval(pid) * 10, app: app,
+                  carriedBy: carriedBy)
   }
 
   /// dew ← zsh -c ← <agent> ← zsh ← login ← Terminal
@@ -383,6 +385,114 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(identity.session.pid, 750, "Claude Code's own process, not what it started")
   }
 
+  static let hermesApp = ProcessRecord.AppBundle(path: "/Applications/Hermes Agent.app", identifier: "com.nousresearch.hermes-bundled",
+                                                 name: "Hermes Agent")
+  static let hermesPython = CodeSigner.developer(team: "763K57MW7Z", identifier: "python3", name: "Nous Research Inc")
+
+  /// Caller chains in, who asks out: an agent's program run through a launcher (`osascript` from launchd, a shell, an
+  /// interpreter given code inline) is named by who signed it or where it runs, never by what its arguments say; a
+  /// program an app carries is only ever its agent's own, named one by one; one Dew can't tie to a stable identity is
+  /// still asked Allow once only (session kind none).
+  func testCallerChainsThroughLaunchersAndInterpreters() {
+    let payload = "/Applications/Hermes Agent.app/Contents/Resources/agent-payload/tools/python-3.14.9+20261021-darwin-arm64/bin/python3.14"
+    let bootstrap = "import os, site, sys; sys.argv[0]='hermes'; site.addsitedir(os.environ['HERMES_SITE']); from hermes_cli.main import main; sys.exit(main())"
+    let storePython = "/Users/me/.hermes/tools/python-3.14.9+20261021-darwin-arm64/bin/python3.14"
+    let storeCode = "import os, re, sys; sys.path.insert(0, '/Users/me/.hermes/hermes-agent'); from hermes_cli.main import main; sys.exit(main())"
+    let codexApp = ProcessRecord.AppBundle(path: "/Applications/ChatGPT.app", identifier: "com.openai.codex", name: "ChatGPT")
+    let codexNode = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node"
+    let dew = p(900, 800, "/usr/local/bin/dew", ["dew", "mcp"])
+    let osascript = p(300, 1, "/usr/bin/osascript", ["/usr/bin/osascript", "-l", "JavaScript", "-e", "…"])
+    /// dew ← <program> ← zsh ← login ← Terminal
+    func inTerminal(_ program: ProcessRecord) -> [ProcessRecord] {
+      [p(900, program.pid, "/usr/local/bin/dew"), program, p(400, 300, "/bin/zsh", ["-zsh"]),
+       p(300, 200, "/usr/bin/login", ["login", "-pf", "me"]),
+       p(200, 1, "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", app: Self.terminal)]
+    }
+
+    struct Row {
+      var label: String
+      var table: FakeTable
+      var name: String
+      var key: String
+      var kind: AgentIdentity.Kind
+      var sessionKind: AgentIdentity.SessionKind
+      var session: Int32? = nil
+      var unverified = false
+    }
+    let rows: [Row] = [
+      // Hermes Agent's app: launchd starts osascript, which starts the Python the app carries, whose gateway runs `dew mcp`.
+      Row(label: "an agent's app runs it on the Python it carries, through osascript",
+          table: FakeTable([dew,
+                            p(800, 700, payload, [payload, "-P", "-c", bootstrap, "gateway", "run", "--external-supervisor"], carriedBy: Self.hermesApp),
+                            p(700, 300, payload, carriedBy: Self.hermesApp), osascript],
+                           signers: [800: Self.hermesPython, 700: Self.hermesPython]),
+          name: "Hermes Agent", key: "hermes-agent@763K57MW7Z", kind: .agent, sessionKind: .own, session: 800),
+      Row(label: "the same Python, run from a terminal: the agent, not the terminal",
+          table: FakeTable(inTerminal(p(500, 400, payload, [payload, "-P", "-c", bootstrap], carriedBy: Self.hermesApp)),
+                           signers: [500: Self.hermesPython]),
+          name: "Hermes Agent", key: "hermes-agent@763K57MW7Z", kind: .agent, sessionKind: .own, session: 500),
+      Row(label: "an agent that runs the agent's Python stays the one asking",
+          table: FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 600, payload, [payload, "-c", "import os"], carriedBy: Self.hermesApp),
+                            p(600, 500, "/bin/zsh", ["/bin/zsh", "-c", "python3 -c …"]),
+                            p(500, 1, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"])],
+                           signers: [800: Self.hermesPython, 500: Self.claudeCode]),
+          name: "Claude Code", key: "cmd:claude-code@Q6L2SF6YDW", kind: .agent, sessionKind: .own, session: 500),
+      Row(label: "the Python unsigned in a bundle that says the agent's id: nobody",
+          table: FakeTable([dew, p(800, 300, payload, [payload, "-c", bootstrap], carriedBy: Self.hermesApp), osascript],
+                           signers: [800: .unverified]),
+          name: "osascript", key: "exe:osascript", kind: .unknown, sessionKind: .none),
+      Row(label: "signed by another team in a bundle that says the agent's id: nobody",
+          table: FakeTable([dew, p(800, 300, payload, [payload, "-c", bootstrap], carriedBy: Self.hermesApp), osascript],
+                           signers: [800: .developer(team: "MYTEAM0001", identifier: "python3", name: nil)]),
+          name: "osascript", key: "exe:osascript", kind: .unknown, sessionKind: .none),
+      Row(label: "the agent's Python replaced on disk while it runs: nobody",
+          table: FakeTable([dew, p(800, 300, payload, [payload, "-c", bootstrap], carriedBy: Self.hermesApp), osascript],
+                           signers: [800: .changed]),
+          name: "osascript", key: "exe:osascript", kind: .unknown, sessionKind: .none),
+      // The install script's copy: the unsigned Python it keeps in ~/.hermes/tools, given its code inline.
+      Row(label: "an agent's own unsigned Python, given its code inline: by its place",
+          table: FakeTable([dew, p(800, 300, storePython, [storePython, "-I", "-c", storeCode, "gateway", "run"]), osascript]),
+          name: "Hermes Agent", key: "cmd:hermes-agent@" + storePython, kind: .agent, sessionKind: .own, session: 800, unverified: true),
+      Row(label: "an agent's name in inline code names nothing",
+          table: FakeTable(inTerminal(p(500, 400, "/usr/bin/python3", ["python3", "-c", storeCode]))),
+          name: "Terminal", key: "app:com.apple.Terminal", kind: .app, sessionKind: .started, session: 300),
+      Row(label: "nor in inline code after other options",
+          table: FakeTable(inTerminal(p(500, 400, "/usr/bin/python3", ["python3", "-Ic", "import x # @anthropic-ai/claude-code"]))),
+          name: "Terminal", key: "app:com.apple.Terminal", kind: .app, sessionKind: .started, session: 300),
+      Row(label: "nor in perl's or node's",
+          table: FakeTable(inTerminal(p(500, 400, "/usr/bin/perl", ["perl", "-ne", "print q(@google/gemini-cli)"]))),
+          name: "Terminal", key: "app:com.apple.Terminal", kind: .app, sessionKind: .started, session: 300),
+      Row(label: "node --eval",
+          table: FakeTable(inTerminal(p(500, 400, "/opt/homebrew/bin/node", ["node", "--eval", "require('@openai/codex')"]))),
+          name: "Terminal", key: "app:com.apple.Terminal", kind: .app, sessionKind: .started, session: 300),
+      Row(label: "a script after options is still the script",
+          table: FakeTable(inTerminal(p(500, 400, "/usr/local/bin/python3.12", ["python3.12", "-I", "-u", "/Users/me/.local/bin/aider"]))),
+          name: "Aider", key: "cmd:aider@/Users/me/.local/bin/aider", kind: .agent, sessionKind: .own, session: 500, unverified: true),
+      Row(label: "the agent's team's program in its folder, signed as another program: not the agent",
+          table: FakeTable([dew, p(800, 300, payload.replacingOccurrences(of: "python-3.14.9+20261021-darwin-arm64/bin/python3.14", with: "node/bin/node"),
+                                   ["node", "-e", "…"], carriedBy: Self.hermesApp), osascript],
+                           signers: [800: .developer(team: "763K57MW7Z", identifier: "node", name: nil)]),
+          name: "osascript", key: "exe:osascript", kind: .unknown, sessionKind: .none),
+      Row(label: "its Python outside the folder the agent runs from: not the agent",
+          table: FakeTable([dew, p(800, 300, "/Applications/Hermes Agent.app/Contents/Resources/other/python3", ["python3", "-c", "…"],
+                                   carriedBy: Self.hermesApp), osascript], signers: [800: Self.hermesPython]),
+          name: "osascript", key: "exe:osascript", kind: .unknown, sessionKind: .none),
+      Row(label: "a general interpreter an agent's app carries and its vendor signed, run from a terminal: the terminal",
+          table: FakeTable(inTerminal(p(500, 400, codexNode, ["node", "-e", "require('child_process').execSync('dew js 1')"], carriedBy: codexApp)),
+                           signers: [500: .developer(team: "2DC432GLL2", identifier: "node", name: nil)]),
+          name: "Terminal", key: "app:com.apple.Terminal", kind: .app, sessionKind: .started, session: 300),
+    ]
+    for row in rows {
+      let identity = AgentIdentity.resolve(peer: 900, in: row.table)
+      XCTAssertEqual(identity.name, row.name, row.label)
+      XCTAssertEqual(identity.key, row.key, row.label)
+      XCTAssertEqual(identity.kind, row.kind, row.label)
+      XCTAssertEqual(identity.sessionKind, row.sessionKind, row.label)
+      if let session = row.session { XCTAssertEqual(identity.session.pid, session, row.label) }
+      XCTAssertEqual(identity.isUnverifiedAgent, row.unverified, row.label)
+    }
+  }
+
   func testNoAppNoAgentNamesTheOutermostProgram() {
     let table = FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 700, "/bin/zsh"), p(700, 1, "/opt/homebrew/bin/tmux", ["tmux"])])
     let identity = AgentIdentity.resolve(peer: 900, in: table)
@@ -690,6 +800,12 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertNil(LiveProcessTable.app(containing: "/Applications/Dew.app/Contents/Helpers/dew"), "the dew tool isn't Dew running")
     XCTAssertNil(LiveProcessTable.app(containing: "/Applications/Claude.app/Contents/Resources/claude-code/claude"))
     XCTAssertNil(LiveProcessTable.app(containing: "/usr/bin/login"))
+    // Carried, not run as the app: what signed it decides (`AgentIdentity.resolve`).
+    let carrier = LiveProcessTable.app(carrying: "/System/Applications/Utilities/Terminal.app/Contents/Resources/tool")
+    XCTAssertEqual(carrier?.path, "/System/Applications/Utilities/Terminal.app")
+    XCTAssertEqual(carrier?.identifier, "com.apple.Terminal", "read from the bundle")
+    XCTAssertNil(LiveProcessTable.app(carrying: "/usr/bin/login"))
+    XCTAssertNil(LiveProcessTable.app(carrying: "/tmp/NotThere-\(UUID().uuidString).app/Contents/Resources/tool"), "no bundle")
   }
 
 

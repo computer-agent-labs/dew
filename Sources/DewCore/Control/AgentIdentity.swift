@@ -170,6 +170,10 @@ public struct ProcessRecord: Sendable, Hashable {
   /// The app it runs as (`LiveProcessTable.app(containing:)`): a helper app inside `Cursor.app/Contents/Frameworks/…` is
   /// Cursor's; a tool an app carries (`Dew.app/Contents/Helpers/dew`) has none.
   public var app: AppBundle?
+  /// The app whose bundle holds its executable elsewhere than in `Contents/MacOS` (`LiveProcessTable.app(carrying:)`): a
+  /// runtime an app ships in `Contents/Resources`, a tool in `Contents/Helpers`. Not the app running, and nil when `app`
+  /// isn't: only a known agent's own program there, by its place and signature, is that agent (`KnownAgent.carries`).
+  public var carriedBy: AppBundle?
   /// The kernel's name for it (`p_name`, else `p_comm`): the name of the file it was started from, which `argv[0]` (`exec -a`) doesn't
   /// change and which stays when that file is deleted, as `path` doesn't. Empty when it can't be read.
   public var kernelName: String
@@ -187,8 +191,9 @@ public struct ProcessRecord: Sendable, Hashable {
   }
 
   public init(pid: Int32, parent: Int32, path: String, arguments: [String] = [], started: TimeInterval, app: AppBundle? = nil,
-              kernelName: String? = nil) {
+              carriedBy: AppBundle? = nil, kernelName: String? = nil) {
     self.pid = pid; self.parent = parent; self.path = path; self.arguments = arguments; self.started = started; self.app = app
+    self.carriedBy = app == nil ? carriedBy : nil
     self.kernelName = kernelName ?? (path as NSString).lastPathComponent
   }
 }
@@ -214,8 +219,9 @@ extension ProcessTable {
 // MARK: - Known agents
 
 /// Agents Dew knows by name. A process is one when its executable (or, run by an interpreter such as node, its script)
-/// has one of `executables` as its name, when its path or script has one of `markers` in it, or when it's inside an app
-/// with one of `bundleIdentifiers` that a developer signed as that app (`accepts`). Found by its app, its key carries the
+/// has one of `executables` as its name, when its path or script has one of `markers` in it, when it's inside an app
+/// with one of `bundleIdentifiers` that a developer signed as that app (`accepts`), or when it's one of the agent's own
+/// programs that app carries (`carried`, `carries`). Found by its app, its key carries the
 /// signer's team (`key(signer:)`), as any app's does; found by its command, the command's signer's team or the place it
 /// runs from (`commandKey`).
 public struct KnownAgent: Sendable {
@@ -242,6 +248,18 @@ public struct KnownAgent: Sendable {
   /// its command signed by one of them is the agent (`isVerified(key:)`), with answers that last and may cover every
   /// site. Empty where the command is a script or unsigned: such an agent is known by its place only.
   var teams: [String] = []
+  /// The agent's own programs that its app carries outside `Contents/MacOS` and runs the agent on (`carries`), each by
+  /// its signing identifier and the folder in the bundle it's in. Named one by one, never "anything the team signed":
+  /// vendors sign every program they bundle, general ones included (the Codex app's `node`, whose app keeps it from
+  /// running others' code), and those aren't the agent.
+  var carried: [CarriedProgram] = []
+
+  struct CarriedProgram: Sendable {
+    /// Its signing identifier (`python3`), signed by one of `teams`.
+    var identifier: String
+    /// The folder in the bundle it's under (`Contents/Resources/agent-payload/tools/`).
+    var folder: String
+  }
 
   public static let all: [KnownAgent] = [
     KnownAgent(key: "claude-code", name: "Claude Code", executables: ["claude"], markers: ["@anthropic-ai/claude-code", "/claude/versions/"],
@@ -266,7 +284,12 @@ public struct KnownAgent: Sendable {
     KnownAgent(key: "cline", name: "Cline", executables: ["cline"]),
     KnownAgent(key: "droid", name: "Factory Droid", executables: ["droid"]),
     KnownAgent(key: "openclaw", name: "OpenClaw", executables: ["openclaw"], markers: ["openclaw"]),
-    KnownAgent(key: "hermes-agent", name: "Hermes Agent", executables: ["hermes"], markers: ["hermes-agent"]),
+    // Hermes Agent's app runs its agent on a Python it carries in `Contents/Resources/agent-payload/tools/`, which Nous
+    // Research signs as `python3` (1.0.4, 2026-12): known by that signature (`carries`). The install script's copy runs on
+    // the Python it keeps in `~/.hermes/tools/`, unsigned, with the code given inline (`-c`): known by that place.
+    KnownAgent(key: "hermes-agent", name: "Hermes Agent", executables: ["hermes"], markers: ["hermes-agent", "/.hermes/tools/python-"],
+               bundleIdentifiers: ["com.nousresearch.hermes-bundled"], teams: ["763K57MW7Z"],
+               carried: [CarriedProgram(identifier: "python3", folder: "Contents/Resources/agent-payload/tools/")]),
     KnownAgent(key: "claude", name: "Claude", bundleIdentifiers: ["com.anthropic.claudefordesktop"], runsOthers: true),
     // The ChatGPT app from before OpenAI's new one (the Codex app, above) is ChatGPT Classic since 2026-07-09
     // (help.openai.com, "Moving to the new ChatGPT desktop app"); both can be installed.
@@ -280,12 +303,49 @@ public struct KnownAgent: Sendable {
   /// Programs that run a script named in their arguments: the script is what to look at.
   static let interpreters: Set<String> = ["node", "bun", "deno", "python", "ruby", "perl"]
 
-  /// The script an interpreter runs: its first argument that isn't an option.
+  /// How an interpreter is given code to run in its arguments instead of a script file (`python -c`, `node -e`,
+  /// `perl -ne`): its long options for it, the short letter for it, and the short options with no value that may come
+  /// before that letter in one argument (`python -Ic`).
+  struct InlineCode {
+    var long: Set<String> = []
+    var letters: Set<Character> = []
+    var before: Set<Character> = []
+  }
+  static let inlineCode: [String: InlineCode] = [
+    "python": InlineCode(letters: ["c"], before: Set("bBdEhiIOPqRsSuvVx")),
+    "node": InlineCode(long: ["--eval", "--print"], letters: ["e", "p"]),
+    "bun": InlineCode(long: ["--eval", "--print"], letters: ["e", "p"]),
+    "ruby": InlineCode(letters: ["e"], before: Set("acdlnpsSvwW")),
+    "perl": InlineCode(letters: ["e", "E"], before: Set("acdlnpsStTuUvwW")),
+  ]
+
+  /// Whether an argument hands the interpreter code to run (`-c`, `-Ic`, `--eval=…`).
+  static func givesCode(_ argument: String, _ inline: InlineCode) -> Bool {
+    if argument.hasPrefix("--") {
+      return inline.long.contains(String(argument.prefix { $0 != "=" }))
+    }
+    guard argument.hasPrefix("-") else { return false }
+    for letter in argument.dropFirst() {
+      if inline.letters.contains(letter) { return true }
+      if !inline.before.contains(letter) { return false }
+    }
+    return false
+  }
+
+  /// The script an interpreter runs: its first argument that isn't an option. None when it's given code to run instead
+  /// (`python -c "…"`): that code is text, not a file in a place, and whatever it says (an agent's name) is anyone's to
+  /// say, so it never names the agent; the interpreter's own program can (`match`).
   static func script(of process: ProcessRecord) -> String? {
     let executable = ((process.path.isEmpty ? process.arguments.first ?? "" : process.path) as NSString).lastPathComponent.lowercased()
     // "python3.12" is python.
-    guard interpreters.contains(String(executable.prefix { !$0.isNumber && $0 != "." })) else { return nil }
-    return process.arguments.dropFirst().first { !$0.hasPrefix("-") }
+    let interpreter = String(executable.prefix { !$0.isNumber && $0 != "." })
+    guard interpreters.contains(interpreter) else { return nil }
+    let inline = inlineCode[interpreter] ?? InlineCode()
+    for argument in process.arguments.dropFirst() {
+      if givesCode(argument, inline) { return nil }
+      if !argument.hasPrefix("-") { return argument }
+    }
+    return nil
   }
 
   /// Whether the app a process is in says it's this agent's (Claude Code's own `claude.app` in the Claude app's support
@@ -301,6 +361,22 @@ public struct KnownAgent: Sendable {
   func accepts(_ signer: CodeSigner, for process: ProcessRecord) -> Bool {
     guard let id = process.app?.identifier, signer.team != nil else { return false }
     return signer.signs(bundle: id)
+  }
+
+  /// The program of `carried` a process says it is: its app (`ProcessRecord.carriedBy`) says one of `bundleIdentifiers`
+  /// and it's in that program's folder there. Only a claim (any bundle can say any id), until `carries` its signer.
+  func claimedCarried(_ process: ProcessRecord) -> CarriedProgram? {
+    guard let app = process.carriedBy, app.identifier.map(bundleIdentifiers.contains) == true,
+          process.path.hasPrefix(app.path + "/") else { return nil }
+    let inBundle = process.path.dropFirst(app.path.count + 1)
+    return carried.first { inBundle.hasPrefix($0.folder) }
+  }
+
+  /// Whether a process is one of the agent's own programs its app carries (`carried`): in its folder in an app that says
+  /// the agent's id, signed by one of the agent's `teams` with that program's identifier, which nobody else can sign as.
+  func carries(_ process: ProcessRecord, signer: CodeSigner) -> Bool {
+    guard let program = claimedCarried(process), let team = signer.team else { return false }
+    return teams.contains(team) && signer.identifier == program.identifier
   }
 
   /// The key of this agent found by its app, signed by `signer` (`accepts`): `claude@Q6L2SF6YDW`.
@@ -537,6 +613,20 @@ extension AgentIdentity {
       // `Claude` isn't Claude Code's `claude`.
       identity.runsInAgentProgram = runsOthers && byApp?.match(process) != nil
       return identity
+    }
+
+    // No agent by its app or name: one of a known agent's own programs its app carries (`KnownAgent.carried`: Hermes
+    // Agent's Python, which launchd starts through `osascript`, with no app above). After the walk, not in it, since a
+    // program that runs others' code (an interpreter) is weaker proof than an agent above it: an agent that runs it
+    // (Claude Code running Hermes Agent's Python) stays the one asking. Bound to the team as the agent's app is
+    // (`key(signer:)`), so the app and its runtime share answers and an update keeps them; "this session" is that
+    // program's process.
+    for process in chain {
+      guard let agent = KnownAgent.all.first(where: { $0.claimedCarried(process) != nil }) else { continue }
+      let signer = signerOf(process)
+      guard agent.carries(process, signer: signer) else { continue }
+      return AgentIdentity(name: agent.nameByApp, key: agent.key(signer: signer), kind: .agent, session: process.sessionValue,
+                           sessionKind: .own, bundleIdentifier: process.carriedBy?.identifier, signer: signer)
     }
 
     if let index = chain.firstIndex(where: { $0.app != nil }), let app = chain[index].app {
