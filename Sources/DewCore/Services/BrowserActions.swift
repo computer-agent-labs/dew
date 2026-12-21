@@ -923,6 +923,7 @@ public final class BrowserActions {
         if workspace.primaryTab !== tab { closeSidePageForNavigation(in: workspace) }
         endFavoriteForMainPage(in: workspace)
         setPrimary(tab, in: workspace)
+        if workspace.primaryTab === tab { closeSidePageForNavigation(in: workspace) }
       }
       workspace.liveState.focusedOn = inSide ? .secondary : .primary
     }
