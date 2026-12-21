@@ -49,6 +49,15 @@
 #   update of it: it takes that patch's place, and the old version isn't applied. One with a top-level patch's number
 #   under another name is refused, as the official engine build refuses it.
 # CEF_BUILD_JOBS=N limits the build to N parallel jobs (autoninja -j N), e.g. 10 to keep a Mac in use responsive.
+# --print-build-settings (--official only): prints, as JSON, what the build would hand GN and ninja and builds nothing:
+#   {"gnArgs": the out dir's args.gn as write_args writes it, "target": what autoninja builds}. A long-lived out dir
+#   whose args.gn holds other args, or that built another target, is one to build from scratch.
+# Two official builds at once, one per arch in the same tree (--official only):
+#   --pgo-only fetches the PGO profiles (both arches' Chrome profiles and V8's) and stops: one fetch for both builds.
+#   --no-pgo-fetch skips that fetch, and stops if this arch's Chrome profile isn't there.
+#   --link-lock FILE builds everything the framework's link takes first, then waits for FILE's lock (flock, held until
+#     the build ends) before the rest: the links, which take the most memory, never run side by side. Building the
+#     link's inputs alone is only a head start (scripts/engine-link-inputs.py): if it fails, the full build does it.
 # CEF_SOURCE_BUILD_DIR=DIR builds from another tree than the branch's.
 set -euo pipefail
 ROOT="${0:A:h:h}"
@@ -56,10 +65,23 @@ OFFICIAL=0
 BRANCH=8127
 PENDING=()
 ARCH=arm64
-usage() { echo "usage: ${0:t} [--branch 8127] [--arch arm64|x64] [--official] [--pending NAME]..." >&2; exit 2; }
+PRINT_SETTINGS=0
+PGO_ONLY=0
+PGO_FETCH=1
+LINK_LOCK=
+TARGET=cefsimple
+usage() {
+  echo "usage: ${0:t} [--branch 8127] [--arch arm64|x64] [--official [--print-build-settings | --pgo-only |" \
+       "[--no-pgo-fetch] [--link-lock FILE]]] [--pending NAME]..." >&2
+  exit 2
+}
 while (( $# )); do
   case "$1" in
     --official) OFFICIAL=1 ;;
+    --print-build-settings) PRINT_SETTINGS=1 ;;
+    --pgo-only) PGO_ONLY=1 ;;
+    --no-pgo-fetch) PGO_FETCH=0 ;;
+    --link-lock) (( $# >= 2 )) || usage; LINK_LOCK="$2"; shift ;;
     --branch) (( $# >= 2 )) || usage; BRANCH="$2"; shift ;;
     --arch) (( $# >= 2 )) || usage; ARCH="$2"; shift ;;
     --pending) (( $# >= 2 )) || usage; PENDING+=("${2%.patch}"); shift ;;
@@ -67,6 +89,9 @@ while (( $# )); do
   esac
   shift
 done
+if (( ! OFFICIAL )) && { (( PRINT_SETTINGS || PGO_ONLY || ! PGO_FETCH )) || [[ -n "$LINK_LOCK" ]]; }; then
+  echo "--print-build-settings, --pgo-only, --no-pgo-fetch and --link-lock are for --official builds" >&2; exit 2
+fi
 # Per arch: CEF's name for the platform (in its dists' names), the GN cpu (in the out dirs' names), Chrome's PGO target
 # (chrome/build/<target>.pgo.txt), the Mach-O arch every built binary must be, and the ThirdParty/cef link a dev build
 # repoints.
@@ -105,6 +130,28 @@ STOCK="$ROOT/ThirdParty/cef/cef_binary_${CEF_VERSION}_${CEF_PLATFORM}"
 DEST="${STOCK}_codecs_patched"
 OUT=out/Release_GN_$GN_CPU
 if (( OFFICIAL )); then DEST="${DEST}_official"; OUT=out/Official_GN_$GN_CPU; fi
+# The GN defines of each build: CEF's own args for a Release build of this arch (cef/tools/gn_args.py) take them. Official:
+# the dev build's codecs, built the way Chrome releases are (for official builds gn_args.py adds
+# disable_fieldtrial_testing_config, a no-op for Dew, which passes --disable-field-trial-config). symbol_level=1: function
+# names and line tables, inlined frames included, enough to symbolicate crashes.
+DEV_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
+OFFICIAL_DEFINES="is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false"
+# CEF's own args for a Release build of this arch (cef/tools/gn_args.py) with the given GN defines. CEF makes a config
+# for another arch than the Mac's only when asked (CEF_ENABLE_AMD64, CEF_ENABLE_ARM64): x64 is a cross-compile here.
+cef_args() {   # $1: GN defines
+  (cd "$SRC/cef/tools" && env GN_OUT_CONFIGS=Release_GN_$GN_CPU $CEF_ENABLE=1 GN_DEFINES="$1" \
+    python3 -c 'import gn_args, sys; print(gn_args.GetConfigFileContents(gn_args.GetAllPlatformConfigs({}, quiet=True)[sys.argv[1]]))' \
+    "Release_GN_$GN_CPU") || exit $?
+}
+if (( PRINT_SETTINGS )); then
+  [[ -e "$SRC/cef/tools/gn_args.py" ]] || { echo "--print-build-settings needs $SRC/cef/tools/gn_args.py" >&2; exit 2; }
+  export PATH="$WORK/src/depot_tools:$PATH"   # the python3 the build runs gn_args.py with
+  cef_args "$OFFICIAL_DEFINES" >| "$STATE/args"
+  [[ -s "$STATE/args" ]] || { echo "CEF's gn_args.py gave no args for Release_GN_$GN_CPU" >&2; exit 2; }
+  /usr/bin/python3 -I -c 'import json, sys; print(json.dumps({"gnArgs": open(sys.argv[1]).read().rstrip("\n"), "target": sys.argv[2]}))' \
+    "$STATE/args" "$TARGET"
+  exit 0
+fi
 if (( OFFICIAL )); then
   for need in "$SRC/cef/tools/gn_args.py" "$WORK/src/depot_tools/autoninja" "$STOCK/include/cef_app.h" \
               "$STOCK/build/libcef_dll_wrapper/libcef_dll_wrapper.a"; do
@@ -115,7 +162,6 @@ else
     echo "an x64 build needs the stock dist $STOCK with its libcef_dll_wrapper.a built for x86_64" >&2; exit 2; }
   mkdir -p "$WORK"
   [[ -f "$WORK/automate-git.py" ]] || curl -fsSL -o "$WORK/automate-git.py" https://raw.githubusercontent.com/chromiumembedded/cef/$BRANCH/tools/automate/automate-git.py
-  DEV_DEFINES="is_official_build=false is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 treat_warnings_as_errors=false chrome_pgo_phase=0 dcheck_always_on=false"
   export GN_DEFINES="$DEV_DEFINES"
   # The checkout (once): automate-git makes the tree and its arm64 out dirs. An x64 dev out dir gets its args below.
   if [[ ! -d "$SRC/out/Release_GN_arm64" ]]; then
@@ -176,13 +222,6 @@ else
     fi
   done
 fi
-# CEF's own args for a Release build of this arch (cef/tools/gn_args.py) with the given GN defines. CEF makes a config
-# for another arch than the Mac's only when asked (CEF_ENABLE_AMD64, CEF_ENABLE_ARM64): x64 is a cross-compile here.
-cef_args() {   # $1: GN defines
-  (cd "$SRC/cef/tools" && env GN_OUT_CONFIGS=Release_GN_$GN_CPU $CEF_ENABLE=1 GN_DEFINES="$1" \
-    python3 -c 'import gn_args, sys; print(gn_args.GetConfigFileContents(gn_args.GetAllPlatformConfigs({}, quiet=True)[sys.argv[1]]))' \
-    "Release_GN_$GN_CPU") || exit $?
-}
 write_args() {   # $1: the args; gn gen only when they changed, so an unchanged out dir keeps its build state
   [[ -n "$1" ]] || { echo "CEF's gn_args.py gave no args for Release_GN_$GN_CPU" >&2; exit 2; }
   if [[ "$(grep -v '^#' "$SRC/$OUT/args.gn" 2>/dev/null)" != "$1" ]]; then
@@ -192,10 +231,15 @@ write_args() {   # $1: the args; gn gen only when they changed, so an unchanged 
 source_state() {   # $1: record file
   python3 "$ROOT/scripts/engine-source-state.py" "$SRC" "${MODE[@]}" --record "$1" "${PATCH_FILES[@]}"
 }
-if (( OFFICIAL )); then
+if (( OFFICIAL && ! PGO_ONLY )); then
   source_state "$STATE/before.diff" || { echo "not building: the source tree isn't accounted for (above)" >&2; exit 3; }
 fi
-if (( OFFICIAL )); then
+if (( OFFICIAL && ! PGO_FETCH )); then
+  # Fetched already (--pgo-only, for both arches' builds at once): this arch's Chrome profile must be there.
+  profile="$(<"$SRC/chrome/build/$PGO_TARGET.pgo.txt")"
+  [[ -f "$SRC/chrome/build/pgo_profiles/$profile" ]] || {
+    echo "--no-pgo-fetch: the Chrome profile $profile isn't in chrome/build/pgo_profiles (run --pgo-only first)" >&2; exit 2; }
+elif (( OFFICIAL )); then
   # The profiles gclient's checkout_pgo_profiles hooks would fetch, for both Mac arches whichever builds (see the top). A
   # profile missing for the branch fails here (official builds need it). One already there is only marked used: its
   # mtime, which siso reads, stays. Each is marked used before any download: one arch's new profile would otherwise delete
@@ -205,18 +249,42 @@ if (( OFFICIAL )); then
     (cd "$SRC" && python3 tools/update_pgo_profiles.py --target=$target update --gs-url-base=chromium-optimization-profiles/pgo_profiles)
   done
   (cd "$SRC" && python3 v8/tools/builtins-pgo/download_profiles.py download --depot-tools third_party/depot_tools --check-v8-revision --quiet)
-  # CEF's own args for a Release build (cef/tools/gn_args.py; for official builds it adds
-  # disable_fieldtrial_testing_config, a no-op for Dew, which passes --disable-field-trial-config) with the dev
-  # build's codecs. symbol_level=1: function names and line tables, inlined frames included, enough to symbolicate crashes.
+fi
+if (( PGO_ONLY )); then
+  echo "PGO profiles ready"
+  exit 0
+fi
+if (( OFFICIAL )); then
   # (Through a file first, as STATE above says: set -e stops on its failure, never on one inside another command's
   # arguments.)
-  cef_args "is_official_build=true is_debug=false proprietary_codecs=true ffmpeg_branding=Chrome symbol_level=1 treat_warnings_as_errors=false dcheck_always_on=false" >| "$STATE/args"
+  cef_args "$OFFICIAL_DEFINES" >| "$STATE/args"
   write_args "$(<"$STATE/args")"
 elif [[ "$ARCH" != arm64 ]]; then
   cef_args "$DEV_DEFINES" >| "$STATE/args"
   write_args "$(<"$STATE/args")"   # arm64's dev args are automate-git's, as they always were
 fi
-(cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" cefsimple)
+if [[ -n "$LINK_LOCK" ]]; then
+  # The framework's link takes its inputs (every object and library, the bundle's resources) from a phony target made
+  # from its own build line. The manifest is regenerated first, so that line is the one this build links with.
+  (cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" build.ninja) || exit $?
+  if python3 "$ROOT/scripts/engine-link-inputs.py" "$SRC/$OUT" >| "$SRC/$OUT/dew-link-inputs.ninja"; then
+    (cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" -f dew-link-inputs.ninja \
+      dew_framework_link_inputs) || echo "WARNING: building the link's inputs alone failed; the full build does it"
+  else
+    echo "WARNING: couldn't read the framework's link inputs; the full build compiles them"
+  fi
+  rm -f "$SRC/$OUT/dew-link-inputs.ninja"
+  zmodload zsh/system
+  : >> "$LINK_LOCK"
+  echo "$(date -u +%T) waiting for the link lock $LINK_LOCK"
+  zsystem flock -f LINK_FD "$LINK_LOCK" || { echo "couldn't take the link lock $LINK_LOCK" >&2; exit 2; }
+  echo "$(date -u +%T) took the link lock"
+fi
+(cd "$SRC" && nice -n 15 autoninja ${CEF_BUILD_JOBS:+-j$CEF_BUILD_JOBS} -C "$OUT" $TARGET)
+if [[ -n "$LINK_LOCK" ]]; then
+  zsystem flock -u $LINK_FD
+  echo "$(date -u +%T) released the link lock"
+fi
 source_state "$STATE/after.diff" || { echo "not packaging: the source tree isn't accounted for (above)" >&2; exit 3; }
 if (( OFFICIAL )); then
   cmp -s "$STATE/before.diff" "$STATE/after.diff" || { echo "not packaging: the source tree changed during the build" >&2; exit 3; }
