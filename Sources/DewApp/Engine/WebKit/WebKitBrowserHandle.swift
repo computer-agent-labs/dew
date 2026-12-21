@@ -549,6 +549,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     if let mirror {
       let shown = NSView(frame: view.bounds)
       shown.wantsLayer = true
+      // The mirror keeps the size the page had when it was lent: clipped to its spot if that gets smaller meanwhile.
+      shown.layer?.masksToBounds = true
       shown.autoresizingMask = [.width, .height]
       CATransaction.begin()
       CATransaction.setDisableActions(true)
