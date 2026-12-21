@@ -120,6 +120,11 @@ final class WorkspaceSwipeView: NSView {
   private var recycledPreviews: [(id: UUID, preview: WorkspaceColumnPreview)] = []
   private static let maxRecycledPreviews = 4
 
+  /// Drops all parked previews (called under macOS memory pressure); a later swipe rebuilds as on first use.
+  func purgeRecycledPreviews() { recycledPreviews.removeAll() }
+  /// Test only: number of previews currently parked in the recycle pool.
+  var recycledPreviewCountForTesting: Int { recycledPreviews.count }
+
   private func parkPreview(_ id: UUID, _ preview: WorkspaceColumnPreview) {
     if blendLooked === preview { blendLooked = nil }
     if glassTurnedTo === preview { glassTurnedTo = nil }

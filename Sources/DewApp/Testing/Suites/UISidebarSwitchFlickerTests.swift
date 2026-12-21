@@ -1304,6 +1304,51 @@ extension UISuites {
       ctx.log("recycle scheme change (dark->light): preview vs real column \(String(format: "%.2f", schemeMismatch * 100)) % differ")
       ctx.expect(schemeMismatch < 0.02, "recycle: preview resumed after scheme change matches the real column (\(String(format: "%.2f", schemeMismatch * 100)) % differ)")
       app.colorScheme = savedScheme
+
+      // Memory-pressure purge: `.budget` leaves the swipe caches intact; `.warning` and `.critical` empty parked
+      // previews, workspace icon glyphs, emboss light masks, tinted light slices and whole light pictures, and a later
+      // switch rebuilds cleanly.
+      let savedAutoRelief = app.runtime.automaticPressureRelief
+      app.runtime.automaticPressureRelief = false
+      ctx.onCleanup { app.runtime.automaticPressureRelief = savedAutoRelief }
+      app.actions.goToWorkspace(blendLight)
+      try await ctx.waitUntil("purge: Home parked", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.recycledPreviewCountForTesting > 0
+      }
+      // A whole light picture, as a hint card or popover draws one (the sidebar draws only slices).
+      _ = Emboss.lightImage(size: CGSize(width: 120, height: 48), cornerRadius: 10, dark: false, scale: 2, rim: nil)
+      ctx.expect(WorkspaceIconImage.cacheCountForTesting > 0 && Emboss.lightMasksCountForTesting > 0 && Emboss.lightImagesCountForTesting > 0 &&
+                 Emboss.wholeLightImagesCountForTesting > 0,
+                 "purge: caches populated before warning",
+                 "icons=\(WorkspaceIconImage.cacheCountForTesting) masks=\(Emboss.lightMasksCountForTesting) lights=\(Emboss.lightImagesCountForTesting) whole=\(Emboss.wholeLightImagesCountForTesting)")
+      await app.services.relieveMemoryPressure(.budget)
+      ctx.expect(swipeView.recycledPreviewCountForTesting > 0 && WorkspaceIconImage.cacheCountForTesting > 0 &&
+                 Emboss.lightMasksCountForTesting > 0 && Emboss.lightImagesCountForTesting > 0 &&
+                 Emboss.wholeLightImagesCountForTesting > 0,
+                 "purge: budget pressure leaves swipe caches intact")
+      await app.services.relieveMemoryPressure(.warning)
+      ctx.expect(swipeView.recycledPreviewCountForTesting == 0 && WorkspaceIconImage.cacheCountForTesting == 0 &&
+                 Emboss.lightMasksCountForTesting == 0 && Emboss.lightImagesCountForTesting == 0 &&
+                 Emboss.wholeLightImagesCountForTesting == 0,
+                 "purge: warning empties all five swipe caches",
+                 "recycled=\(swipeView.recycledPreviewCountForTesting) icons=\(WorkspaceIconImage.cacheCountForTesting) masks=\(Emboss.lightMasksCountForTesting) lights=\(Emboss.lightImagesCountForTesting) whole=\(Emboss.wholeLightImagesCountForTesting)")
+      // Switching back after a purge rebuilds the preview as on first use.
+      app.actions.goToWorkspace(third)
+      try await ctx.waitUntil("purge: Home rebuilt after warning", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id
+      }
+      ctx.expect(swipeView.debugPreviewHasTrackingAreasForTesting(at: -2) == false,
+                 "purge: rebuilt preview owns no tracking areas")
+      app.actions.goToWorkspace(blendLight)
+      try await ctx.waitUntil("purge: Home parked before critical", timeout: 5) {
+        swipeView.previewsSettledForTesting && swipeView.recycledPreviewCountForTesting > 0
+      }
+      _ = Emboss.lightImage(size: CGSize(width: 120, height: 48), cornerRadius: 10, dark: false, scale: 2, rim: nil)
+      await app.services.relieveMemoryPressure(.critical)
+      ctx.expect(swipeView.recycledPreviewCountForTesting == 0 && WorkspaceIconImage.cacheCountForTesting == 0 &&
+                 Emboss.lightMasksCountForTesting == 0 && Emboss.lightImagesCountForTesting == 0 &&
+                 Emboss.wholeLightImagesCountForTesting == 0,
+                 "purge: critical empties all five swipe caches")
     }
 
     // A swipe between workspaces filmed as the window server shows it (the whole window: the frame around the card is

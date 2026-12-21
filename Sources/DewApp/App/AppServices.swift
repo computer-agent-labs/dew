@@ -785,10 +785,19 @@ final class AppServices {
     }
   }
 
-  private func relieveMemoryPressure(_ level: PressureRelief.Level) async {
+  func relieveMemoryPressure(_ level: PressureRelief.Level) async {
+    if level == .warning || level == .critical { purgeSwipeCaches() }
     guard runtime.automaticPressureRelief else { return }
     let census = await Task.detached(priority: .utility) { ProcessCensus.current() }.value
     await runtime.relieveMemoryPressure(level, census: census)
+  }
+
+  /// Drops cached swipe previews, icon glyphs and emboss lights when macOS signals memory pressure; a later swipe rebuilds what
+  /// it needs as on first use.
+  private func purgeSwipeCaches() {
+    for app in windows.open { app.workspaceRow?.swipe.view?.purgeRecycledPreviews() }
+    WorkspaceIconImage.clearCache()
+    Emboss.clearCaches()
   }
 
   /// One flight recorder sample (the census tick, and "Dew is slow right now"'s quicker ones): the census it took.

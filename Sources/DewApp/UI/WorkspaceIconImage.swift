@@ -119,6 +119,11 @@ enum WorkspaceIconImage {
   }
   private static var cache: [DrawKey: Drawn] = [:]
 
+  /// Drops cached glyph bitmaps (called under macOS memory pressure).
+  static func clearCache() { cache.removeAll() }
+  /// Test only: number of cached glyph entries.
+  static var cacheCountForTesting: Int { cache.count }
+
   static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, loaded: NSImage?, color: NSColor?, fontSize: CGFloat,
                    weight: NSFont.Weight, box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance,
                    scale: CGFloat) -> Drawn? {

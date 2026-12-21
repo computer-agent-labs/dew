@@ -406,6 +406,22 @@ final class Emboss {
     lightImageOrder.append(key)
   }
 
+  /// Drops the light masks and the tinted light images, sliced and whole (under macOS memory pressure): the next ask
+  /// draws them again.
+  static func clearCaches() {
+    lightImages.removeAll()
+    lightImageOrder.removeAll()
+    wholeLightImages.removeAll()
+    lightMasks.removeAll()
+    lightMaskOrder.removeAll()
+  }
+  /// Test only: cached light-mask entry count.
+  static var lightMasksCountForTesting: Int { lightMasks.count }
+  /// Test only: cached light-image entry count (slices).
+  static var lightImagesCountForTesting: Int { lightImages.count }
+  /// Test only: cached whole light-picture entry count (`lightImage`).
+  static var wholeLightImagesCountForTesting: Int { wholeLightImages.count }
+
   /// `keep` false: not kept (`lightImage`'s whole masks: it keeps only the picture).
   private static func lightMask(for key: LightMaskKey, keep: Bool = true) -> LightMask? {
     if let hit = lightMasks[key] { return hit }
