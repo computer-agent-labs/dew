@@ -649,4 +649,21 @@ final class WorkspaceSidePageMemoryTests: ShellTestCase {
 
     XCTAssertFalse(effects.isSplitScreenOpen, "returning from an open favorite closes the loose Side Page")
   }
+
+  func testCloseSidePageOnNavigationSettingKeepsSidePageWhenReusingNewPage() {
+    let ws = Fixture.workspace("W", in: library)
+    let main = page("new-page-navigation", in: ws)
+    let side = page("side-new-page-navigation", in: ws, side: true)
+    actions.setPrimary(main, in: ws)
+    actions.setSecondary(side, in: ws)
+    library.currentWorkspace = ws
+    effects.setSplitScreen(open: true)
+    preferences.closeSidePageOnNavigation = true
+
+    _ = actions.newPage()
+    effects.setSplitScreen(open: true)
+    _ = actions.newPage()
+
+    XCTAssertTrue(effects.isSplitScreenOpen, "reusing the same New Page does not close the loose Side Page")
+  }
 }

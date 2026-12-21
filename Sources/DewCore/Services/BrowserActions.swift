@@ -920,10 +920,12 @@ public final class BrowserActions {
       if inSide {
         setSecondary(tab, in: workspace); fx.setSplitScreen(open: true)
       } else {
-        if workspace.primaryTab !== tab { closeSidePageForNavigation(in: workspace) }
+        let navigatesToAnotherMainPage = workspace.primaryTab !== tab
+          || (workspace === library.currentWorkspace && library.activeFavorite != nil)
+        if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
         endFavoriteForMainPage(in: workspace)
         setPrimary(tab, in: workspace)
-        if workspace.primaryTab === tab { closeSidePageForNavigation(in: workspace) }
+        if navigatesToAnotherMainPage { closeSidePageForNavigation(in: workspace) }
       }
       workspace.liveState.focusedOn = inSide ? .secondary : .primary
     }
