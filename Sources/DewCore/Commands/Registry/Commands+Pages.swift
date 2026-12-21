@@ -17,6 +17,14 @@ extension Commands {
         inv.context.performAIAction(.toggleAssistant, tabID: inv.context.activeTabID)
       },
 
+      // Dew Explains over the page's selection, a command of its own (⌥⌘X): Ask Dew's keys only open and close the panel.
+      CommandDefinition(.explainSelection, fixedRow: {
+        CommandRow(title: "Ask Dew to explain selection", icon: .custom(DewMark.symbol), category: .pages,
+                   keywords: "dew agent explain explains selected text meaning define ai", priority: .high)
+      }) { inv in
+        inv.context.performAIAction(.explainSelection, tabID: inv.context.activeTabID)
+      },
+
       // ⌥A: first press records, the second asks the transcript.
       CommandDefinition(.toggleRecordingForAssistant, fixedRow: {
         CommandRow(title: "Ask Dew (using voice)", subtitle: "Q&A about the current page", icon: .custom(DewMark.symbol), newFeature: true,

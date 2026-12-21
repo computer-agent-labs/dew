@@ -135,14 +135,10 @@ final class ShortcutsPage: NSView {
   /// default shortcut first within each category.
   private func sections(_ commands: [PaletteCommand], conflicting: Set<Shortcut>) -> [(CommandCategory, [PaletteCommand])] {
     let remappable = store.remappableIDs
-    let terms = search.text.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     var result: [(CommandCategory, [PaletteCommand])] = []
     for command in commands where remappable.contains(command.id) && !command.immutableShortcut {
-      let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "") + " " + command.shortcutStrings.joined(separator: " "))
-        .split(separator: " ", omittingEmptySubsequences: true)
-      if let last = terms.last {
-        guard terms.dropLast().allSatisfy({ haystack.contains($0) }), haystack.contains(where: { $0.hasPrefix(last) }) else { continue }
-      }
+      // Its name, keywords and keys (`ShortcutSearch.matches`).
+      guard ShortcutSearch.matches(search.text, command) else { continue }
       // Its own keys shared with another command (`conflictingCommandIDs`) or an extension's (`keyClashes`).
       if filterConflicts, !store.conflictingCommandIDs.contains(command.id),
          !extensionClashes.contains(where: { $0.dewCommand == command.id }) { continue }

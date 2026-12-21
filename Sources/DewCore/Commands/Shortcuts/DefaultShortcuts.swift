@@ -154,6 +154,7 @@ public enum DefaultShortcuts {
       (.saveSidePage, Shortcut("s", [.command, .shift], layerBehind: true)),
       (.toggleAssistant, Shortcut("a")),
       (.toggleRecordingForAssistant, Shortcut("a", .option)),
+      (.explainSelection, Shortcut("x", [.command, .option])),
       (.printPage, Shortcut("p", .command)),
 
       (.goForward, Shortcut("]")),
@@ -298,6 +299,7 @@ public enum DefaultShortcuts {
       (.toggleAssistant, Shortcut("a", [.command, .option])),
       (.toggleAssistant, Shortcut("a")),
       (.toggleRecordingForAssistant, Shortcut("a", .option)),
+      (.explainSelection, Shortcut("x", [.command, .option])),
       (.summarizeMainPage, Shortcut("s", [.command, .option])),
       (.summarizeMainPage, Shortcut("s")),
       (.summarizeSidePage, Shortcut("s", .shift)),

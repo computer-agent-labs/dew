@@ -51,6 +51,8 @@ public extension CommandID {
   static let doneSideSubPages: CommandID = "doneSideSubPages"
   static let toggleAssistant: CommandID = "toggleAssistant"
   static let toggleRecordingForAssistant: CommandID = "toggleRecordingForAssistant"
+  /// Dew Explains over the page's selection (⌥⌘X).
+  static let explainSelection: CommandID = "explainSelection"
   static let translatePage: CommandID = "translatePage"
   static let rewordContent: CommandID = "rewordContent"
   static let summarizeMainPage: CommandID = "summarizeMainPage"

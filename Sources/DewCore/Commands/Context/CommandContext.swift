@@ -546,6 +546,8 @@ public enum ZoomAction: Sendable { case zoomIn, zoomOut, textIn, textOut, reset 
 
 public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
+  /// Dew Explains over the page's selection (its own command; Ask Dew's keys only open and close the panel).
+  case explainSelection
   /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I…").
   case askHelp
   /// Set Up with Dew: a chat that lays out the whole browser, applied once the person checks it.

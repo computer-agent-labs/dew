@@ -317,6 +317,25 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(asked(), 1)
   }
 
+  /// Explain is a command of its own: ⌥⌘X explains (in both styles, held once), and Ask Dew's ⌥⌘A only runs Ask Dew,
+  /// which opens and closes the panel whatever the page has selected.
+  func testExplainHasItsOwnKeyAndAskDewsKeyNeverExplains() {
+    let page = appChrome
+    let runs = { (action: String) in self.context.log.filter { $0 == "ai(\(action))" }.count }
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      let before = (explained: runs("explainSelection"), asked: runs("toggleAssistant"))
+      _ = press("x", [.command, .option], page)
+      _ = pipeline.handleKeyDown(down("x", [.command, .option], repeat: true), snapshot: page)
+      XCTAssertEqual(runs("explainSelection"), before.explained + 1, "⌥⌘X explains, once while held (\(mode))")
+      XCTAssertEqual(runs("toggleAssistant"), before.asked, "and isn't Ask Dew (\(mode))")
+    }
+    let explained = runs("explainSelection")
+    _ = press("a", [.command, .option], page)
+    XCTAssertEqual(runs("toggleAssistant"), 1, "Classic's ⌥⌘A is Ask Dew")
+    XCTAssertEqual(runs("explainSelection"), explained, "never Explain")
+  }
+
   func testCommandAStillSelectsAllPagesInSelectModeAndShiftCommandAIsNotIt() {
     context.selectedTabIDs = [context.primaryTabID!]
     XCTAssertEqual(press("a", .command, appChrome).down, .consume)

@@ -20,10 +20,17 @@ final class DewAgentChatCommandsTests: XCTestCase {
     XCTAssertEqual(voice?.row.icon, .custom(DewMark.symbol))
     XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleAssistant), [Shortcut("a")])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .toggleRecordingForAssistant), [Shortcut("a", .option)])
+    // Dew Explains is a command of its own on ⌥⌘X in both styles, so it can be bound apart from Ask Dew's keys (which
+    // only open and close the panel); "explain" finds it in Settings › Shortcuts.
+    XCTAssertEqual(rows.first { $0.id == .explainSelection }?.row.title, "Ask Dew to explain selection")
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .explainSelection), [Shortcut("x", [.command, .option])])
+    XCTAssertEqual(DefaultShortcuts.defaults(for: .classic)[.explainSelection], [Shortcut("x", [.command, .option])])
+    XCTAssertTrue(rows.filter { ShortcutSearch.matches("explain", $0) }.map(\.id).contains(.explainSelection))
 
     env.run(.toggleAssistant)
     env.run(.toggleRecordingForAssistant)
-    XCTAssertEqual(context.log.filter { $0.hasPrefix("ai(") }, ["ai(toggleAssistant)", "ai(toggleVoiceRecording)"])
+    env.run(.explainSelection)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("ai(") }, ["ai(toggleAssistant)", "ai(toggleVoiceRecording)", "ai(explainSelection)"])
   }
 
   func testContextMenuProvidersAreMergedInKeyOrderAndRouted() throws {

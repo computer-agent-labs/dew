@@ -1000,4 +1000,18 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(USKeyLayout.characters[49], " ")
     XCTAssertEqual(USKeyLayout.eventCharacters(forKeyCode: 126), "\u{F700}")
   }
+
+  /// Settings › Shortcuts' search: whole words for all but the last word typed, which may be a word's start; case and the
+  /// punctuation around words don't count; the keys count as words.
+  func testShortcutSearchMatchesWholeWordsAndTheLastWordsStart() {
+    let command = PaletteCommand(id: .toggleRecordingForAssistant,
+                                 row: CommandRow(title: "Ask Dew (using voice)", icon: .symbol("mic"), category: .pages, keywords: "record"),
+                                 shortcutStrings: ["⌥A"])
+    for query in ["", "ask", "ASK dew", "dew (us", "using voice", "rec", "⌥a"] {
+      XCTAssertTrue(ShortcutSearch.matches(query, command), query)
+    }
+    for query in ["as dew", "explain", "voice x"] {
+      XCTAssertFalse(ShortcutSearch.matches(query, command), query)
+    }
+  }
 }

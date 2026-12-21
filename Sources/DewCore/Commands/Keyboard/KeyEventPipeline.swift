@@ -511,7 +511,7 @@ public final class KeyEventPipeline {
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
     // Held, Ask Dew acts once here too (main dispatch's rule): a page handing its repeats back doesn't reopen the panel.
-    if event.isARepeat, match.id == .toggleAssistant { return consumed(event) }
+    if event.isARepeat, match.id == .toggleAssistant || match.id == .explainSelection { return consumed(event) }
     // The page passed on it and Dew runs it: no toast for a quick second press. A slow page answering the first press
     // after the second one's key-up: the toast just shown for it is taken back.
     if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
@@ -703,8 +703,8 @@ public final class KeyEventPipeline {
           return false
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
-        // Ask Dew's too: held, its panel closes and stays closed (step 9c).
-        if event.isARepeat, item.id == .showAllWorkspaces || item.id == .toggleAssistant {
+        // Ask Dew's too: held, its panel closes and stays closed (step 9c). Held, Explain explains once.
+        if event.isARepeat, item.id == .showAllWorkspaces || item.id == .toggleAssistant || item.id == .explainSelection {
           dispatch = consumed(event)
           decided = true
           return false
