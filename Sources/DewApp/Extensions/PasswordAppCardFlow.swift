@@ -44,7 +44,7 @@ extension ExtensionsSystem {
                                        dismissed: Set(model.settings.passwordAppCardDismissed))
     let shown = both(known, stage).map { PasswordAppCardShown(id: $0.id, name: $0.name, stage: $1) }
     if passwordAppCard != shown { passwordAppCard = shown }
-    iCloudPasswordsRemoveMayAsk()
+    iCloudPasswordsMayAsk()
   }
 
   func observeActivationForPasswordAppCard() {

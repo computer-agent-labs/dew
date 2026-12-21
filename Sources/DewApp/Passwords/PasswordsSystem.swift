@@ -248,7 +248,7 @@ final class PasswordsSystem {
     settings.save(to: settingsURL)
     choice.value = on
     controller.storeDidChange()
-    commands.extensions?.iCloudPasswordsRemoveMayAsk()
+    commands.extensions?.iCloudPasswordsMayAsk()
   }
 
   private func linksChanged(_ kept: ApplePasswordsLinks.Kept) {
@@ -364,6 +364,8 @@ final class PasswordsSystem {
 
   /// Settings' Disconnect: the pairing goes, and Dew Keychain's list is its own logins again (copies stay).
   func disconnectApplePasswords() {
+    // Before the re-check that disconnecting runs: no connect card for someone who just chose to stop.
+    if usesApplePasswords { ICloudPasswords.disconnectAnswers.forEach { commands.extensions?.model.notePasswordAppCardDismissed($0) } }
     setUsesApplePasswords(false)
     // The helper quits, and the pairing (a keeper's included) goes with it, as before Apple Passwords joined Dew Keychain.
     applePasswords.quitHelper()

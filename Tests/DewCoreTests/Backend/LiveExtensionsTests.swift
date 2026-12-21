@@ -216,15 +216,21 @@ final class LiveExtensionsSyncTests: XCTestCase {
     try await b.start()
     try await a.round()
     try await a.extensions!.uninstall(darkReader)
+    XCTAssertTrue(a.extensions!.settings.removedByAnotherMac.isEmpty, "A's own uninstall isn't another Mac's")
     await noted()
     try await a.round()
     XCTAssertNotNil(row(darkReader)?.deletedAt, "a tombstone")
     try await b.round()
     await b.finishSyncedUninstalls()
     XCTAssertTrue(b.extensionsController!.installed.isEmpty)
+    XCTAssertEqual(b.extensions!.settings.removedByAnotherMac, [darkReader], "B knows another Mac took it off")
     await noted()
     try await b.round()
     XCTAssertNotNil(row(darkReader)?.deletedAt, "B's uninstall doesn't bring it back")
+    // Installed on B again: no longer gone by another Mac's uninstall.
+    b.extensionsController!.installed = [LiveMac.storeExtension(darkReader, "Dark Reader")]
+    b.extensions!.reloadInstalled()
+    XCTAssertTrue(b.extensions!.settings.removedByAnotherMac.isEmpty)
   }
 
   /// Each Mac's change of place stays: A puts it in one workspace, B (before hearing of it) in another.

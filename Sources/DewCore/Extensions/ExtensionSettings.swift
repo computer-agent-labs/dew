@@ -50,13 +50,17 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
   /// (`ExtensionShortcutClash.announcementKey`): each is told once while it lasts (`ExtensionShortcutClashes.toAnnounce`).
   /// This Mac's own, not synced: the keys are this Mac's.
   public var announcedKeyClashes: [String] = []
+  /// The account's extensions another Mac's uninstall took off this Mac (`ExtensionsModel.takeSyncedRemoval`), until
+  /// they're installed here again: what Dew may offer in place of one (`ICloudPasswords.connectAsk`). This Mac's own,
+  /// not synced.
+  public var removedByAnotherMac: [String] = []
 
   public init() {}
 
   enum CodingKeys: String, CodingKey, CaseIterable {
     case globalActiveIDs, globalPinnedIDs, workspaceActiveIDs, workspacePinnedIDs, defaultPasswordManager, defaultAdBlocker
     case knownIDs, pendingDefaults, account, removedHere, pendingUninstalls, pinStamps, agentDebugIDs
-    case passwordDefaultAsked, passwordAppCardDismissed, announcedKeyClashes
+    case passwordDefaultAsked, passwordAppCardDismissed, announcedKeyClashes, removedByAnotherMac
   }
 
   public init(from decoder: any Decoder) throws {
@@ -77,6 +81,7 @@ public struct ExtensionSettings: Codable, Equatable, Sendable {
     passwordDefaultAsked = c.lenient([String].self, forKey: .passwordDefaultAsked, in: decoder) ?? []
     passwordAppCardDismissed = c.lenient([String].self, forKey: .passwordAppCardDismissed, in: decoder) ?? []
     announcedKeyClashes = c.lenient([String].self, forKey: .announcedKeyClashes, in: decoder) ?? []
+    removedByAnotherMac = c.lenient([String].self, forKey: .removedByAnotherMac, in: decoder) ?? []
   }
 }
 

@@ -66,7 +66,7 @@ extension UISuites {
       ctx.expectEqual(second.answers, [false], "Cancel: no, once")
     }
 
-    s.test("extensions: adding iCloud Passwords on a Mac whose helper refuses Dew shows Dew's card in place of the install prompt: Import passwords opens the import on the Passwords app, Add anyway goes on to the prompt, Cancel and Esc answer no; where it accepts Dew, the usual prompt",
+    s.test("extensions: adding iCloud Passwords on a Mac whose helper refuses Dew shows Dew's card in place of the install prompt: Import passwords opens the import on the Passwords app, Add anyway goes on to the prompt, Cancel and Esc answer no; where it accepts Dew with another password manager the default, the usual prompt",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -172,8 +172,12 @@ extension UISuites {
         ctx.expectEqual(request.answers, [false], "Cancel: no")
       }
 
-      try await ctx.step("a helper that accepts Dew: no card, the usual install prompt") {
+      try await ctx.step("a helper that accepts Dew, another password manager the default: no card, the usual install prompt") {
+        // With Dew Keychain the default, Dew Keychain's own connect is offered instead (the apple-passwords suite's).
         ExtensionsSystem.iCloudPasswordsRoute = { .accepts }
+        let savedDefault = extensions.model.settings.defaultPasswordManager
+        extensions.model.setDefaultPasswordManager(ExtensionDefaults.passwordManagers[4].id)
+        defer { extensions.model.setDefaultPasswordManager(savedDefault) }
         let request = iCloud()
         deliver(request)
         try await ctx.waitUntil("the install prompt", timeout: 3) { prompted(request) }

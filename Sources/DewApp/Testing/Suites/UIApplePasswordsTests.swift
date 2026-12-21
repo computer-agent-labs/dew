@@ -13,6 +13,13 @@ import DewEngine
 /// Apple's panel alone (no Dew offer), and Dew Keychain keeps it only after its Save; Dew asks itself only when the
 /// helper can't take it; a login deleted there is kept, marked, and Dew Agent's no longer; with the iCloud
 /// Passwords extension in, a card asks once to remove it; Disconnect leaves Dew Keychain's own list.
+/// The iCloud Passwords extension as the connect card's test sees it: in or not, and how often Dew removed it.
+@MainActor
+private final class ICloudPasswordsStandIn {
+  var installed = true
+  var removals = 0
+}
+
 final class UIApplePasswordsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("apple-passwords") { s in
@@ -334,9 +341,14 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("gone", timeout: 5) { E2EViewFrames.frame(card, in: w) == nil }
           extensions.passwordAppCardMayShow()
           ctx.expect(!extensions.iCloudPasswordsRemoveAsking, "not asked again")
+          // Still in through Disconnect: choosing to stop doesn't bring the connect card.
         }
 
-        try await ctx.step("Disconnect: Dew Keychain's own list, its copies kept; the pairing ends") {
+        try await ctx.step("Disconnect: Dew Keychain's own list, its copies kept; the pairing ends; no connect card for the extension still in") {
+          defer {
+            ExtensionsSystem.iCloudPasswordsInstalled = savedInstalled
+            extensions.passwordAppCardMayShow()
+          }
           helper.addLogin(host: host, username: "e2e-apple-only", password: "e2e-apple-only-pass")
           passwords.applePasswords.freshFor = 0
           defer { passwords.applePasswords.freshFor = 60 }
@@ -351,6 +363,9 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expect(passwords.controller.allCredentials().contains { $0.username == "e2e-apple" }, "copies kept")
           _ = try await ctx.visibleControl("preferences.button.applePasswords.connect", in: sw, "Connect again")
           try await closeSettings()
+          await ctx.sleep(0.5)
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no connect card after Disconnect, the extension still in")
+          ctx.expect(E2EViewFrames.frame("needsYou.card.\(NeedsYou.passwordConnectID(.replaceExtension))", in: w) == nil, "none drawn")
         }
 
         try await ctx.step("Connect again asks for a new code") {
@@ -401,6 +416,232 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("Connect gone", timeout: 3) { E2EViewFrames.frame("preferences.button.applePasswords.connect", in: sw) == nil }
           _ = try await ctx.visibleControl("preferences.button.applePasswords.disconnect", in: sw, "Disconnect")
           system.env.modals.dismiss()
+        }
+      }
+
+      // The iCloud Passwords extension and Dew Keychain's own connect: the card offering it once (worked out again as the
+      // default changes), Connect removing the extension, another Mac's removal, and the store's install.
+      s.test("apple passwords: the iCloud Passwords extension: a card offers Connect once, shown again as Dew Keychain becomes the default; Connect removes the extension; another Mac's removal asks too; adding it from the store offers Connect",
+             timeout: 180, requires: web) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        let extensions = try ctx.unwrap(system.extensions, "extensions system")
+        let deliver = try ctx.unwrap(extensions.controller.onInstallRequest, "the install prompt's hook")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory stores (never the Keychain)")
+        let helper = E2EAppleHelper()
+        let stand = ICloudPasswordsStandIn()
+        let id = ExtensionsSystem.iCloudPasswordsID
+        let savedDefault = extensions.model.settings.defaultPasswordManager
+        let savedOffered = PasswordsSystem.applePasswordsOffered
+        let savedInstalled = ExtensionsSystem.iCloudPasswordsInstalled
+        let savedUninstall = ExtensionsSystem.iCloudPasswordsUninstall
+        let savedRoute = ExtensionsSystem.iCloudPasswordsRoute
+        let savedScheme = app.preferences.colorScheme
+        passwords.applePasswords.e2eUse(helper, session: nil)
+        ApplePasswordsConnect.e2ePairing = helper.pairing
+        PasswordsSystem.applePasswordsOffered = { true }
+        ExtensionsSystem.iCloudPasswordsRoute = { .accepts }
+        ExtensionsSystem.iCloudPasswordsInstalled = { _ in stand.installed }
+        ExtensionsSystem.iCloudPasswordsUninstall = { _ in
+          stand.installed = false
+          stand.removals += 1
+        }
+        extensions.model.forgetPasswordAppCardDismissed(id)
+        extensions.model.setRemovedByAnotherMac(id, false)
+        ctx.onCleanup {
+          passwords.disconnectApplePasswords()
+          ApplePasswordsConnect.e2ePairing = nil
+          PasswordsSystem.applePasswordsOffered = savedOffered
+          ExtensionsSystem.iCloudPasswordsInstalled = savedInstalled
+          ExtensionsSystem.iCloudPasswordsUninstall = savedUninstall
+          ExtensionsSystem.iCloudPasswordsRoute = savedRoute
+          extensions.model.forgetPasswordAppCardDismissed(id)
+          extensions.model.setRemovedByAnotherMac(id, false)
+          extensions.model.cancelExpectedInstall(ExtensionDefaults.passwordManagers[4].id)
+          extensions.model.setDefaultPasswordManager(savedDefault)
+          passwords.applePasswords.e2eUse(ApplePasswordsProcessTransport(), session: nil)
+          app.colorScheme = savedScheme
+          system.env.modals.dismiss()
+        }
+        /// Light and dark, for review.
+        @MainActor func stills(_ name: String) async {
+          for (scheme, look) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
+            app.colorScheme = scheme
+            await ctx.sleep(1.0)
+            E2EWindowHelpers.captureWithPopovers(ctx, w, "\(name)-\(look)")
+          }
+          app.colorScheme = .light
+          await ctx.sleep(0.6)
+        }
+        @MainActor func card(_ ask: ICloudPasswords.ConnectAsk) -> String { "needsYou.card.\(NeedsYou.passwordConnectID(ask))" }
+        @MainActor func click(_ control: String, _ label: String) async throws {
+          await ctx.sleep(0.7)  // past the card's guard
+          let frame = try await ctx.visibleControl(control, in: w, label)
+          await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
+        }
+        @MainActor func toast(_ title: String, _ text: String) -> Bool {
+          app.toasts.toasts.contains { $0.title == title && $0.text == text }
+        }
+        @MainActor func alert() -> ModalContent? {
+          if case .modalAlert(let content, _) = system.env.modals.modal { return content }
+          return nil
+        }
+        @MainActor func iCloud() -> FakeExtensionInstallRequest { FakeExtensionInstallRequest(name: "iCloud Passwords", id: id) }
+        // Bitwarden as the default, its extension not in: as a pick's (Dew Keychain doesn't fill).
+        let bitwarden = ExtensionDefaults.passwordManagers[4].id
+
+        try await ctx.step("another password manager the default: no card, nor while its pick installs; Dew Keychain picked in Settings: the card") {
+          extensions.model.pickDefault(bitwarden, kind: .passwordManager)
+          await ctx.sleep(0.5)
+          ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick waits for its install")
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no card while another pick installs")
+          extensions.model.cancelExpectedInstall(bitwarden)
+          extensions.model.setDefaultPasswordManager(bitwarden)
+          await ctx.sleep(0.5)
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no card while Dew Keychain doesn't fill")
+          ctx.expect(E2EViewFrames.frame(card(.replaceExtension), in: w) == nil, "none drawn")
+          extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+          try await ctx.waitUntil("the card", timeout: 10) { E2EViewFrames.frame(card(.replaceExtension), in: w) != nil }
+          _ = try await ctx.visibleControl("needsYou.passwordConnect.quiet", in: w, "Keep extension")
+          await stills("icloud-connect-card")
+        }
+
+        try await ctx.step("Connect, then Cancel in the code dialog: the card comes back, nothing removed") {
+          try await click("needsYou.passwordConnect.connect", "Connect")
+          try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
+          ctx.expect(E2EViewFrames.frame(card(.replaceExtension), in: w) == nil, "the card goes while the code shows")
+          passwords.cancelConnectingApplePasswords()
+          try await ctx.waitUntil("the card again", timeout: 10) { E2EViewFrames.frame(card(.replaceExtension), in: w) != nil }
+          ctx.expect(stand.installed && !passwords.usesApplePasswords, "still in, not connected")
+        }
+
+        try await ctx.step("Connect with the code: connected, the extension removed, one toast, and no Remove card") {
+          try await click("needsYou.passwordConnect.connect", "Connect")
+          try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
+          var removeAsked = false
+          passwords.connecting?.submit(E2EAppleHelper.code)
+          let removed = ExtensionsSystem.ICloudPasswordsConnectText.removed
+          try await ctx.waitUntil("the toast", timeout: 10) {
+            removeAsked = removeAsked || extensions.iCloudPasswordsRemoveAsking
+            return toast("Apple Passwords connected", removed)
+          }
+          ctx.expect(passwords.usesApplePasswords, "connected")
+          ctx.expectEqual(stand.removals, 1, "removed once")
+          ctx.expect(!removeAsked, "no Remove card on the way")
+          try await ctx.waitUntil("the card gone", timeout: 5) { E2EViewFrames.frame(card(.replaceExtension), in: w) == nil }
+          await stills("icloud-connect-toast")
+          stand.installed = true
+          extensions.passwordAppCardMayShow()
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil && !extensions.iCloudPasswordsRemoveAsking, "neither asks again")
+        }
+
+        try await ctx.step("another Mac's removal while the code shows: connected, nothing removed here, the toast says connected only") {
+          passwords.disconnectApplePasswords()
+          try await ctx.waitUntil("disconnected", timeout: 5) { !passwords.usesApplePasswords }
+          extensions.model.forgetPasswordAppCardDismissed(id)
+          extensions.passwordAppCardMayShow()
+          try await ctx.waitUntil("the card", timeout: 10) { E2EViewFrames.frame(card(.replaceExtension), in: w) != nil }
+          try await click("needsYou.passwordConnect.connect", "Connect")
+          try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
+          stand.installed = false
+          passwords.connecting?.submit(E2EAppleHelper.code)
+          try await ctx.waitUntil("the toast", timeout: 10) {
+            app.toasts.toasts.contains { $0.title == "Apple Passwords connected" && !$0.text.localizedCaseInsensitiveContains("removed") }
+          }
+          ctx.expect(passwords.usesApplePasswords, "connected")
+          ctx.expectEqual(stand.removals, 1, "no second removal")
+        }
+
+        try await ctx.step("store install, connected: Dew Keychain fills already; Don't add answers no") {
+          stand.installed = false
+          let request = iCloud()
+          deliver(request)
+          try await ctx.waitUntil("the card", timeout: 3) { alert()?.title == "Apple Passwords is already connected" }
+          ctx.expectEqual(alert()?.buttons.map(\.title), ["Don't add", "Add anyway"], "its buttons")
+          ctx.expectEqual(alert()?.buttons.map(\.shortcutEnabled), [true, false], "Esc isn't Add anyway's")
+          await stills("icloud-install-connected")
+          try ctx.unwrap(alert()?.buttons.first, "Don't add").action()
+          ctx.expectEqual(request.answers, [false], "no, once")
+          ctx.expect(system.env.modals.modal == nil, "closed")
+        }
+
+        try await ctx.step("another Mac's uninstall took it off, not connected here: the card says so (not after Disconnect); Not now sticks") {
+          passwords.disconnectApplePasswords()
+          try await ctx.waitUntil("disconnected", timeout: 5) { !passwords.usesApplePasswords }
+          extensions.model.setRemovedByAnotherMac(id, true)
+          await ctx.sleep(0.5)
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "Disconnect answered it")
+          extensions.model.forgetPasswordAppCardDismissed(id)  // as on a Mac that never connected
+          try await ctx.waitUntil("the card", timeout: 10) { E2EViewFrames.frame(card(.removedElsewhere), in: w) != nil }
+          _ = try await ctx.visibleControl("needsYou.passwordConnect.quiet", in: w, "Not now")
+          await stills("icloud-connect-card-elsewhere")
+          try await click("needsYou.passwordConnect.quiet", "Not now")
+          try await ctx.waitUntil("gone", timeout: 5) { E2EViewFrames.frame(card(.removedElsewhere), in: w) == nil }
+          extensions.passwordAppCardMayShow()
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "not asked again")
+        }
+
+        try await ctx.step("store install, not connected: Connect asks for the code and connects; the store hears no") {
+          let request = iCloud()
+          deliver(request)
+          try await ctx.waitUntil("the card", timeout: 3) { alert()?.title == ExtensionsSystem.ApplePasswordsInsteadText.title(connected: false) }
+          let content = try ctx.unwrap(alert(), "the card")
+          ctx.expectEqual(content.buttons.map(\.title), ["Connect", "Add anyway", "Cancel"], "its buttons")
+          ctx.expectEqual(content.buttons.map(\.style), [.mainAction, .cancelAction, .cancelAction], "one filled main")
+          ctx.expectEqual(content.buttons.map(\.shortcutEnabled), [true, false, true], "Esc is Cancel's")
+          await stills("icloud-install-connect")
+          try ctx.unwrap(content.buttons.first, "Connect").action()
+          ctx.expectEqual(request.answers, [false], "the store: no, once")
+          try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
+          passwords.connecting?.submit(E2EAppleHelper.code)
+          try await ctx.waitUntil("connected, said so", timeout: 10) {
+            passwords.usesApplePasswords && app.toasts.toasts.contains { $0.title == "Apple Passwords connected" }
+          }
+        }
+
+        try await ctx.step("store install: Add anyway goes on to the prompt, and nothing asks about it after") {
+          passwords.disconnectApplePasswords()
+          try await ctx.waitUntil("disconnected", timeout: 5) { !passwords.usesApplePasswords }
+          extensions.model.forgetPasswordAppCardDismissed(id)
+          extensions.model.setRemovedByAnotherMac(id, false)
+          let request = iCloud()
+          deliver(request)
+          try await ctx.waitUntil("the card", timeout: 3) { alert()?.title == ExtensionsSystem.ApplePasswordsInsteadText.title(connected: false) }
+          try ctx.unwrap(alert()?.buttons.first { $0.title == "Add anyway" }, "Add anyway").action()
+          try await ctx.waitUntil("the install prompt", timeout: 3) {
+            if case .installExtensionPrompt = system.env.modals.modal { return true }
+            return false
+          }
+          extensions.answerInstall(nil)  // its Cancel
+          ctx.expectEqual(request.answers, [false], "the prompt's Cancel: no, once")
+          stand.installed = true
+          extensions.passwordAppCardMayShow()
+          ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no connect card after choosing the extension")
+        }
+
+        try await ctx.step("store install while another pick installs, then with it the default: the usual prompt") {
+          extensions.model.pickDefault(bitwarden, kind: .passwordManager)
+          ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "Dew Keychain still fills meanwhile")
+          let pending = iCloud()
+          deliver(pending)
+          try await ctx.waitUntil("the install prompt", timeout: 3) {
+            if case .installExtensionPrompt = system.env.modals.modal { return true }
+            return false
+          }
+          extensions.answerInstall(nil)
+          ctx.expectEqual(pending.answers, [false], "no, once")
+          extensions.model.cancelExpectedInstall(bitwarden)
+          extensions.model.setDefaultPasswordManager(bitwarden)
+          let request = iCloud()
+          deliver(request)
+          try await ctx.waitUntil("the install prompt", timeout: 3) {
+            if case .installExtensionPrompt = system.env.modals.modal { return true }
+            return false
+          }
+          extensions.answerInstall(nil)
+          ctx.expectEqual(request.answers, [false], "no, once")
         }
       }
 

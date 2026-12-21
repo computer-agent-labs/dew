@@ -52,8 +52,12 @@ final class NeedsYou {
     /// here, Open <name> and allow Dew when it is; Done or Not now ends it. Answered on its card only.
     case passwordApp
     /// Apple Passwords fills, and the iCloud Passwords extension is in too: Keep or Remove it, asked once on this Mac
-    /// (`ICloudPasswordsRemoveAsk`). Answered on its card only.
+    /// (`ICloudPasswordsAsks`). Answered on its card only.
     case passwordRemove
+    /// Dew Keychain fills without Apple Passwords while the iCloud Passwords extension is in, or after another Mac's
+    /// uninstall took it off this one: Keep extension (or Not now) and Connect, asked once on this Mac
+    /// (`ICloudPasswordsAsks`). Answered on its card only.
+    case passwordConnect
   }
 
   /// One card.
@@ -386,6 +390,12 @@ final class NeedsYou {
                          need: Text.line, heading: Text.title),
                    Reach(isOnScreen: { false }, goTo: {})))
     }
+    if let ask = services.extensions?.iCloudPasswordsConnectAsking {
+      typealias Text = ExtensionsSystem.ICloudPasswordsConnectText
+      let id = Self.passwordConnectID(ask)
+      asks.append((Entry(id: id, kind: .passwordConnect, created: seen(id), agent: "Dew", need: Text.line(ask), heading: Text.title),
+                   Reach(isOnScreen: { false }, goTo: {})))
+    }
     if let ask = app.keyAskShown {
       let id = Self.keyAskID(ask)
       var need = KeyAskText.line(ask)
@@ -414,6 +424,18 @@ final class NeedsYou {
 
   static func passwordDefaultID(_ extensionID: String) -> String { "passwordDefault.\(extensionID)" }
   static let passwordRemoveID = "passwordRemove.iCloudPasswords"
+  /// The card's kind is in its id: the other Mac's removal makes a new card in place of the one about the extension here.
+  static func passwordConnectID(_ ask: ICloudPasswords.ConnectAsk) -> String { "passwordConnect.\(ask.rawValue)" }
+
+  /// Keep extension or Not now (its ✕ too), or Connect, on the connect card: the person's, out of the guard, still the
+  /// card it was.
+  func answerPasswordConnect(_ entry: Entry, connect: Bool, in host: Host) {
+    guard mayAnswer(entry, in: host), let extensions = services?.extensions, let ask = extensions.iCloudPasswordsConnectAsking,
+          entry.id == Self.passwordConnectID(ask) else { return }
+    extensions.answerICloudPasswordsConnect(ask, connect: connect)
+    keysBack(from: host, now: true)
+    refreshSoon()
+  }
 
   /// Keep (its ✕ too) or Remove on the iCloud Passwords card: the person's, out of the guard, while it still asks.
   func answerPasswordRemove(_ entry: Entry, remove: Bool, in host: Host) {
@@ -902,6 +924,7 @@ final class NeedsYou {
     if let id = services?.extensions?.passwordDefaultAsking { ids.append(Self.passwordDefaultID(id)) }
     if let card = services?.extensions?.passwordAppCard { ids.append(Self.passwordAppID(card)) }
     if services?.extensions?.iCloudPasswordsRemoveAsking == true { ids.append(Self.passwordRemoveID) }
+    if let ask = services?.extensions?.iCloudPasswordsConnectAsking { ids.append(Self.passwordConnectID(ask)) }
     return ids
   }
 
@@ -1027,7 +1050,7 @@ extension NeedsYou {
   func answersInCard(_ entry: Entry) -> Bool {
     if heldModal(entry) != nil || agentAsk(entry) != nil { return true }
     if entry.kind == .t3Box || entry.kind == .keyRequest || entry.kind == .keyAsk || entry.kind == .passwordDefault
-      || entry.kind == .passwordApp || entry.kind == .passwordRemove { return true }
+      || entry.kind == .passwordApp || entry.kind == .passwordRemove || entry.kind == .passwordConnect { return true }
     if entry.kind == .askHuman { return pageAskAnswersInCard(entry) }
     return AppExtras.needsYouAgents?.answersInCard(entry, needsYou: self) ?? false
   }

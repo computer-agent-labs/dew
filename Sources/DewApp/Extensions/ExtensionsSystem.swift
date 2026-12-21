@@ -55,6 +55,8 @@ final class ExtensionsSystem {
   /// A Web Store install held while Dew's iCloud Passwords card shows (its helper refuses Dew, or may:
   /// `presentNotWorkingYet`): Add anyway goes on to the install prompt with it, anything else answers it no.
   @ObservationIgnored private(set) var pendingNotWorkingYet: (any ExtensionInstallRequest)?
+  /// The held install's card offers Dew Keychain's own connect (`presentApplePasswordsInstead`).
+  @ObservationIgnored private var pendingOffersConnect = false
   /// An extension's own request (more permissions, removing itself) shown in Dew's prompt; others wait their turn.
   private(set) var pendingPrompt: (any ExtensionPromptRequest)?
   @ObservationIgnored private var queuedPrompts: [any ExtensionPromptRequest] = []
@@ -112,8 +114,13 @@ final class ExtensionsSystem {
   /// The needs-you card for the default password manager's Mac app (`PasswordAppCard`: Enpass), until it's ended or no
   /// longer applies.
   var passwordAppCard: PasswordAppCardShown?
-  /// The needs-you card asking to remove the iCloud Passwords extension while Apple Passwords fills (`ICloudPasswordsRemoveAsk`).
+  /// The needs-you card asking to remove the iCloud Passwords extension while Apple Passwords fills (`ICloudPasswordsAsks`).
   var iCloudPasswordsRemoveAsking = false
+  /// The needs-you card offering Dew Keychain's own Apple Passwords connect in the extension's place, and which
+  /// (`ICloudPasswordsAsks`).
+  var iCloudPasswordsConnectAsking: ICloudPasswords.ConnectAsk?
+  /// The connect card's Connect is connecting, then removing the extension: neither card shows meanwhile.
+  @ObservationIgnored var iCloudPasswordsReplacing = false
   /// Where a Mac app with this bundle id is (LaunchServices), nil when it isn't on this Mac. Tests: a fake.
   @ObservationIgnored var appLocator: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
   /// Opens a Mac app (the connect card's Open). Tests: a fake.
@@ -850,8 +857,15 @@ final class ExtensionsSystem {
     }
     if request.extensionID == Self.iCloudPasswordsID {
       let route = Self.iCloudPasswordsRoute()
-      if route != .accepts {
+      let card = ICloudPasswords.installCard(route: route, dewKeychainFills: shownDefault(.passwordManager) == ExtensionDefaults.builtIn,
+                                             connected: commands.passwords?.usesApplePasswords == true)
+      switch card {
+      case .prompt: break
+      case .notWorkingYet:
         presentNotWorkingYet(request, route: route)
+        return
+      case .connect, .connected:
+        presentApplePasswordsInstead(request, connected: card == .connected)
         return
       }
     }
@@ -880,9 +894,11 @@ final class ExtensionsSystem {
   /// Apple's iCloud Passwords (Chrome Web Store, by Apple Inc.). Its Mac helper starts only for a browser its launch
   /// constraint accepts: one on Apple's list, or, in newer helpers (macOS 26 and later), one with Apple's browser passkey
   /// entitlement, which the release has (`ApplePasswordsHelperRoute`). Where this Mac's helper refuses Dew, or Dew can't
-  /// read it, adding the extension shows Dew's card first (`presentNotWorkingYet`); elsewhere the usual prompt. Already
-  /// installed copies (synced, from before) and Load unpacked aren't asked about.
-  static let iCloudPasswordsID = "pejdijmoenmkgeppbflobdenhhabjlaj"
+  /// read it, adding the extension shows Dew's card first (`presentNotWorkingYet`); where it accepts Dew and Dew Keychain
+  /// fills, Dew Keychain's own Apple Passwords connect is offered instead (`presentApplePasswordsInstead`); with another
+  /// password manager the default, the usual prompt (`ICloudPasswords.installCard`). Already installed copies (synced,
+  /// from before) and Load unpacked aren't asked about: the connect card asks about those (`ICloudPasswordsAsks`).
+  static let iCloudPasswordsID = ICloudPasswords.extensionID
   /// This Mac's helper, read as the extension is added (E2E sets another).
   static var iCloudPasswordsRoute: () -> ApplePasswordsHelperRoute = {
     .current(bundleID: Bundle.main.bundleIdentifier ?? "")
@@ -891,7 +907,16 @@ final class ExtensionsSystem {
   static func iCloudPasswordsTitle(_ route: ApplePasswordsHelperRoute) -> String {
     route == .refuses ? "iCloud Passwords needs a newer macOS" : "iCloud Passwords may not work on this Mac"
   }
-  static let iCloudPasswordsTitles: Set<String> = [iCloudPasswordsTitle(.refuses), iCloudPasswordsTitle(.unknown)]
+  /// The cards in place of its install prompt where Dew Keychain's own connect works: not connected yet, or connected.
+  enum ApplePasswordsInsteadText {
+    static func title(connected: Bool) -> String { connected ? "Apple Passwords is already connected" : "Connect Apple Passwords instead?" }
+    static func text(connected: Bool) -> String {
+      connected ? "Dew Keychain fills from it, so the extension isn't needed." : "Dew Keychain fills your passwords directly, so the extension isn't needed."
+    }
+  }
+  /// Every card held in place of its install prompt: answered no when it goes without a button (`modalDidChange`).
+  static let iCloudPasswordsTitles: Set<String> = [iCloudPasswordsTitle(.refuses), iCloudPasswordsTitle(.unknown),
+                                                   ApplePasswordsInsteadText.title(connected: false), ApplePasswordsInsteadText.title(connected: true)]
 
   /// In place of the install prompt for iCloud Passwords where its helper refuses Dew (or may): what to do, and what
   /// works meanwhile. Import passwords opens the import sheet (it opens on Safari & Passwords app) and answers the store
@@ -910,9 +935,30 @@ final class ExtensionsSystem {
                 },
                 ModalButton(title: "Cancel", style: .cancelAction) { [weak self] in self?.answerNotWorkingYet(.cancel) }]), large: false))
     pendingNotWorkingYet = request
+    pendingOffersConnect = false
   }
 
-  enum NotWorkingYetAnswer { case importPasswords, addAnyway, cancel }
+  /// In place of the install prompt where Dew Keychain's own Apple Passwords connect works (this Mac's helper accepts
+  /// Dew, and Dew Keychain is the default): Connect answers the store no and asks for the code, Add anyway goes on to the
+  /// usual prompt (and the cards that would ask about it next stay quiet: the person chose it), and Cancel (Don't add when
+  /// connected), Esc, a click outside or another modal answer no, as on the card above.
+  private func presentApplePasswordsInstead(_ request: any ExtensionInstallRequest, connected: Bool) {
+    typealias Text = ApplePasswordsInsteadText
+    // Neutral, as Cancel (one filled main, design rules C2 and K3), without Esc's key: Esc stays Cancel's.
+    let addAnyway = ModalButton(title: "Add anyway", style: .cancelAction, shortcutEnabled: false) { [weak self] in
+      self?.answerNotWorkingYet(.addAnyway)
+    }
+    let buttons = connected
+      ? [ModalButton(title: "Don't add", style: .mainAction) { [weak self] in self?.answerNotWorkingYet(.cancel) }, addAnyway]
+      : [ModalButton(title: "Connect", style: .mainAction) { [weak self] in self?.answerNotWorkingYet(.connect) }, addAnyway,
+         ModalButton(title: "Cancel", style: .cancelAction) { [weak self] in self?.answerNotWorkingYet(.cancel) }]
+    env.modals.present(.modalAlert(ModalContent(title: Text.title(connected: connected), icon: .symbol("key.fill"),
+                                                text: Text.text(connected: connected), buttons: buttons), large: false))
+    pendingNotWorkingYet = request
+    pendingOffersConnect = true
+  }
+
+  enum NotWorkingYetAnswer { case importPasswords, addAnyway, connect, cancel }
 
   /// The card's buttons (`presentNotWorkingYet`).
   func answerNotWorkingYet(_ answer: NotWorkingYetAnswer) {
@@ -920,7 +966,17 @@ final class ExtensionsSystem {
     pendingNotWorkingYet = nil
     switch answer {
     case .addAnyway:
+      // Chosen over Dew Keychain's own connect: neither connect card nor Remove asks about it next.
+      if pendingOffersConnect {
+        for key in [ICloudPasswords.key(.replaceExtension), Self.iCloudPasswordsRemoveKey] { model.notePasswordAppCardDismissed(key) }
+      }
       showInstallPrompt(request)
+    case .connect:
+      env.modals.dismiss()
+      declineInstall(request)
+      commands.passwords?.connectApplePasswords(then: { [weak self] in
+        self?.context.showToast(ToastRequest(title: ICloudPasswordsConnectText.connected, icon: "key.fill", sentiment: .positive))
+      })
     case .importPasswords:
       declineInstall(request)
       env.modals.present(.importView(.passwords))

@@ -334,6 +334,8 @@ public final class ExtensionsModel {
     // An uninstalled extension is forgotten too: installed again, it's a new install (the prompt's choice applies;
     // otherwise a reinstalled extension would keep no scope at all and reach no workspace, nor any other profile).
     settings.knownIDs.removeAll { !ids.contains($0) }
+    // Installed here again: no longer gone by another Mac's uninstall.
+    settings.removedByAnotherMac.removeAll { ids.contains($0) }
     settings.globalActiveIDs.removeAll { !ids.contains($0) }
     settings.globalPinnedIDs.removeAll { !ids.contains($0) }
     for key in settings.workspaceActiveIDs.keys { settings.workspaceActiveIDs[key]?.removeAll { !ids.contains($0) } }
@@ -484,6 +486,7 @@ public final class ExtensionsModel {
       syncedRemovals.remove(id)
       if info(id) == nil, settings.pendingUninstalls.contains(id) {
         settings.pendingUninstalls.removeAll { $0 == id }
+        if !settings.removedByAnotherMac.contains(id) { settings.removedByAnotherMac.append(id) }
         save()
       }
       // The account took it back while Chrome uninstalled it: it installs again.
@@ -1074,6 +1077,13 @@ public final class ExtensionsModel {
   public func forgetPasswordAppCardDismissed(_ id: String) {
     guard settings.passwordAppCardDismissed.contains(where: { $0.hasPrefix("\(id).") }) else { return }
     settings.passwordAppCardDismissed.removeAll { $0.hasPrefix("\(id).") }
+    save()
+  }
+
+  /// Tests: `id` gone by another Mac's uninstall, or not (`ExtensionSettings.removedByAnotherMac`).
+  public func setRemovedByAnotherMac(_ id: String, _ removed: Bool) {
+    guard settings.removedByAnotherMac.contains(id) != removed else { return }
+    if removed { settings.removedByAnotherMac.append(id) } else { settings.removedByAnotherMac.removeAll { $0 == id } }
     save()
   }
 
