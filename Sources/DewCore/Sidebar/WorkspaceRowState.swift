@@ -33,7 +33,7 @@ public struct WorkspaceRowState: Equatable, Sendable {
     case editor
     /// A page's or folder's name being edited in the sidebar.
     case rename
-    /// A modal over the window (Lazy Search, Settings, an alert).
+    /// A modal over the window (Lazy Search, Settings, an alert, the recent pages switcher).
     case modal
     /// The window isn't the active one.
     case inactive

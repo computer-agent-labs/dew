@@ -329,6 +329,7 @@ final class WorkspaceRowController {
     guard observing else { return }
     withObservationTracking {
       _ = app.isSidebarUnderModal
+      _ = recentPagesShown
       _ = app.currentWorkspace?.liveState.editingAttribute
       _ = app.sidebar.renamingTabID
       _ = app.sidebar.renamingFolderItemID
@@ -372,11 +373,19 @@ final class WorkspaceRowController {
     }
   }
 
+  /// The recent pages switcher (⌃Tab) shows over this window: it covers the row as a modal does. Its ⌃ is the workspace
+  /// keys' modifier with the Classic keys, so a ⌃ held long enough to open the row before Tab would leave the row out
+  /// under the switcher; suppressed, the row goes and that ⌃ holds nothing until it's let go (`blockCommandUntilRelease`).
+  /// Only once the switcher shows: a quick ⌃Tab that never shows it leaves a pinned row as it was. Only in the active
+  /// window, like `isCommandModalShowing`: the switcher is the command system's, shared by every window, and another
+  /// window's hold, blocked while it can't see the ⌃ go up, would ignore the next ⌃ held in it.
+  private var recentPagesShown: Bool { app.isActiveWindow && app.commandSystem?.env.recentPages.isVisible == true }
+
   private func sampleSuppressions() {
     func set(_ s: WorkspaceRowState.Suppression, _ on: Bool) { if on { state.suppress(s) } else { state.unsuppress(s) } }
     set(.editor, app.currentWorkspace?.liveState.editingAttribute != nil)
     set(.rename, app.sidebar.renamingTabID != nil || app.sidebar.renamingFolderItemID != nil)
-    set(.modal, app.isSidebarUnderModal)
+    set(.modal, app.isSidebarUnderModal || recentPagesShown)
     // Hidden with nothing holding it out (a drag keeps a hidden floating sidebar laid out).
     set(.unavailable, (!app.layout.sidebarVisible && heldLeases.isEmpty) || stripDrop?.isAvailable == false)
   }
