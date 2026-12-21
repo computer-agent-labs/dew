@@ -442,6 +442,149 @@ extension UISuites {
       try await Self.judgedClickChecks?(ctx, commands, browser, id, js, put, clicks)
     }
 
+    s.test("dew cli: folders show in dew tabs with their pages, tab move files a page into one and out with Undo, tab rename --folder renames one, and what's unclear or would change more is refused",
+           timeout: 90, requires: [.shellDriver, .fixtures]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let (dewText, _) = try await dewTool(ctx, delegate, json: false)
+      let previous = app.currentWorkspace
+      ctx.onCleanup { if let previous { app.actions.goToWorkspace(previous) } }
+      let elsewhere = try await ctx.workspace(d, "Folders elsewhere", tree: [("x", [])])
+      let other = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == elsewhere.ws }, "the other workspace")
+      let away = try ctx.unwrap(app.actions.createFolder(in: other, name: "Away"), "a folder there")
+      let t = try await ctx.workspace(d, "Folders from dew", tree: [("a", []), ("b", ["b1"]), ("c", [])])
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
+      @MainActor func page(_ name: String) throws -> BrowserTab {
+        try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)")
+      }
+      let (a, b, b1, c) = (try page("a"), try page("b"), try page("b1"), try page("c"))
+      let research = try ctx.unwrap(app.actions.createFolder(in: ws, name: "Research"), "Research")
+      let later = try ctx.unwrap(app.actions.createFolder(in: ws, name: "Later"), "Later")
+      let later2 = try ctx.unwrap(app.actions.createFolder(in: ws, name: "Later"), "another Later")
+
+      // dew tabs: every folder, empty ones too, in the order they show, numbered as --folder counts them; the folder rows
+      // take no page's number: each page's is the one `dew tab <n>` resolves.
+      @MainActor func tabs() async throws -> [[String: Any]] {
+        let listed = await dew("tabs")
+        try ctx.require(listed.status == 0, "dew tabs", listed.stderr)
+        return listed.json as? [[String: Any]] ?? []
+      }
+      func numbers(_ rows: [[String: Any]]) -> [String: Int] {
+        Dictionary(rows.filter { $0["kind"] as? String == "page" }.compactMap { row in (row["id"] as? String).map { ($0, row["number"] as? Int ?? 0) } }) { first, _ in first }
+      }
+      let before = try await tabs()
+      let folderRows = before.filter { $0["kind"] as? String == "folder" }
+      ctx.expectEqual(folderRows.compactMap { $0["id"] as? String }, [research, later, later2].map(\.id.uuidString), "every folder, in order")
+      ctx.expectEqual(folderRows.compactMap { $0["number"] as? Int }, [1, 2, 3], "numbered")
+      @MainActor func resolved() -> [String: Int] {
+        Dictionary(app.pages(inWorkspace: ws.id).enumerated().map { ($0.element.id.uuidString, $0.offset + 1) }) { first, _ in first }
+      }
+      ctx.expect(Set(numbers(before).keys).isSuperset(of: ["a", "b", "b1", "c"].map { t[$0] }), "and every page")
+      ctx.expectEqual(numbers(before), resolved(), "each page with the number dew tab resolves")
+
+      // Into a folder by title, then by short id: at its end with its subpages.
+      let moved = await dew("tab", "move", t["a"], "--folder", "research")
+      try ctx.require(moved.status == 0, "tab move --folder by title", moved.stderr)
+      ctx.expectEqual((moved.json as? [String: Any])?["folder"] as? String, research.id.uuidString, "it answers with the folder")
+      ctx.expect(FolderLayout.folder(of: a) === research, "a is in Research")
+      ctx.expectEqual(await dew("tab", "move", t["b"], "--folder", DewCommands.shortID(research.id)).status, 0, "tab move --folder by id")
+      ctx.expect(FolderLayout.folder(of: b) === research && FolderLayout.folder(of: b1) === research, "b and its subpage in Research")
+      let after = try await tabs()
+      let at = try ctx.unwrap(after.firstIndex { $0["id"] as? String == research.id.uuidString }, "Research's row")
+      ctx.expectEqual(after[at]["pages"] as? [String], [t["a"], t["b"], t["b1"]], "dew tabs: Research's pages, in order")
+      ctx.expectEqual(after[(at + 1)...].prefix(3).compactMap { $0["id"] as? String }, [t["a"], t["b"], t["b1"]], "listed under it")
+      ctx.expectEqual(numbers(after), resolved(), "each page still with the number dew tab resolves")
+      let text = await dewText(["tabs"])
+      let lines = text.stdout.split(separator: "\n").map(String.init)
+      let row = try ctx.unwrap(lines.firstIndex { $0.contains(DewCommands.shortID(research.id)) }, "Research's row in the text: \(text.stdout.prefix(600))")
+      let number = try ctx.unwrap(after[at]["number"] as? Int, "Research's number")
+      ctx.expect(lines[row].contains("folder \(number), 3 pages"), "its number and page count", lines[row])
+      ctx.expect(lines.indices.contains(row + 1) && lines[row + 1].contains(DewCommands.shortID(a.id)), "a under it", text.stdout)
+      let all = await dew("tabs", "--all").json as? [[String: Any]] ?? []
+      let awayRow = all.first { $0["id"] as? String == away.id.uuidString }
+      ctx.expect(awayRow?["kind"] as? String == "folder" && awayRow?["number"] == nil, "--all: another workspace's folder, unnumbered",
+                 "\(awayRow ?? [:])")
+
+      // Undo, as for a drop.
+      ctx.expectEqual(await dew("run", "undoLastAction").status, 0, "dew run undoLastAction")
+      try await ctx.waitUntil("b is out of Research again", timeout: 3) { FolderLayout.folder(of: b) == nil }
+      ctx.expect(FolderLayout.folder(of: a) === research, "a stays")
+
+      // Out of its folder; out again says so and changes nothing.
+      ctx.expectEqual(await dew("tab", "move", t["a"], "--out-of-folder").status, 0, "tab move --out-of-folder")
+      ctx.expect(FolderLayout.folder(of: a) == nil, "a is in no folder")
+      let again = await dew("tab", "move", t["a"], "--out-of-folder")
+      ctx.expect(again.status == 0 && (again.json as? [String: Any])?["folder"] is NSNull, "already out", again.stderr)
+
+      // Refused, saying why, and nothing moves.
+      app.actions.togglePin(c, notify: false)
+      ctx.onCleanup { if c.pinned { app.actions.togglePin(c, notify: false) } }
+      for (args, says) in [([t["a"], "--folder", "Later"], "matches 2 folders"), ([t["a"], "--folder", "Nowhere"], "no folder"),
+                           ([t["b1"], "--folder", "Research"], "subpage"), ([t["c"], "--folder", "Research"], "pinned"),
+                           ([t["a"], "--folder", away.id.uuidString], "move the page there first")] {
+        let refused = await dewArgs(["tab", "move"] + args)
+        ctx.expect(refused.status == 1 && refused.stderr.contains(says), "tab move \(args.joined(separator: " ")): \(says)", refused.stderr)
+      }
+      for args in [[t["a"], "--folder", "Research", "--out-of-folder"], [t["a"], elsewhere.ws, "--folder", "Research"]] {
+        ctx.expectEqual(await dewArgs(["tab", "move"] + args).status, 2, "tab move \(args.joined(separator: " ")) is a usage error")
+      }
+      ctx.expect(a.folderID == nil && b1.parent === b && c.pinned && c.folderID == nil && a.workspace === ws, "nothing moved")
+
+      // A favorite open as the main page: refused as a favorite, into a folder or out.
+      let favorite = try ctx.unwrap(app.actions.addFavorite(url: try ctx.fixture("/tab", ["n": "favorite"]), title: "favorite", open: true),
+                                    "a favorite")
+      ctx.onCleanup { if favorite.isFavorite { app.actions.unfavorite(favorite, otherwise: ws) } }
+      try await ctx.waitUntil("the favorite is the main page", timeout: 3) { app.primaryTabID == favorite.id }
+      for args in [["main", "--folder", "Research"], ["main", "--out-of-folder"]] {
+        let refused = await dewArgs(["tab", "move"] + args)
+        ctx.expect(refused.status == 1 && refused.stderr.contains("favorite"), "tab move \(args.joined(separator: " ")): a favorite", refused.stderr)
+      }
+      ctx.expect(favorite.isFavorite && favorite.folderID == nil, "still a favorite, in no folder")
+      app.actions.unfavorite(favorite, otherwise: ws)
+
+      // A number counts the folders plain `dew tabs` lists (this workspace's): not a page of another workspace's.
+      let x = try ctx.unwrap(UUID(uuidString: elsewhere["x"]).flatMap { app.library.tab(withID: $0) }, "page x")
+      let byNumber = await dew("tab", "move", elsewhere["x"], "--folder", "1")
+      ctx.expect(byNumber.status == 1 && byNumber.stderr.contains("folder numbers"), "a number for another workspace's folder", byNumber.stderr)
+      ctx.expect(x.folderID == nil, "x moved nowhere")
+      ctx.expectEqual(await dew("tab", "move", elsewhere["x"], "--folder", "Away").status, 0, "by title there")
+      ctx.expect(FolderLayout.folder(of: x) === away, "x is in Away")
+
+      // Renamed by id: the title that was two folders' is one's now. Then by title.
+      let renamed = await dew("tab", "rename", "--folder", later2.id.uuidString, "Archive")
+      try ctx.require(renamed.status == 0, "tab rename --folder", renamed.stderr)
+      ctx.expectEqual(later2.name, "Archive", "renamed")
+      ctx.expectEqual(await dew("tab", "rename", "--folder", "Archive").status, 2, "a rename needs a title")
+      ctx.expectEqual(await dew("tab", "move", t["a"], "--folder", "Later").status, 0, "Later is one folder now")
+      ctx.expect(FolderLayout.folder(of: a) === later, "a is in Later")
+      let retitled = await dew("tab", "rename", "--folder", "Archive", "Old", "things")
+      ctx.expect(retitled.status == 0 && later2.name == "Old things", "tab rename --folder, by title", retitled.stderr)
+      let distant = await dew("tab", "rename", "--folder", "Away", "Distant", "--workspace", elsewhere.ws)
+      ctx.expect(distant.status == 0 && away.name == "Distant", "tab rename --folder, by title in the workspace named", distant.stderr)
+
+      // A private page (its browser off the record) in a folder of a normal workspace: counted in its folder, its id
+      // nowhere, the folder's pages included.
+      let commands = try ctx.unwrap(delegate.dewCommands, "commands")
+      let hidden = try ctx.unwrap(commands.folderRows(in: ws, pages: app.pages(inWorkspace: ws.id), numbered: true) { t, i in
+        let row: (row: [String], data: [String: Any]) = t.id == a.id ? DewCommands.privateTabRow(number: i + 1) : (["\(i + 1)", DewCommands.shortID(t.id), "", "", ""], ["id": t.id.uuidString])
+        return ([row.row], row.data)
+      }, "dew tabs' rows with a private page")
+      let laterEntry = hidden.data.first { $0["id"] as? String == later.id.uuidString }
+      ctx.expectEqual(laterEntry?["pages"] as? [String], [], "Later's pages name no private page")
+      ctx.expect(hidden.rows.contains { $0.count > 3 && $0[1] == DewCommands.shortID(later.id) && $0[3].hasSuffix(", 1 page") },
+                 "it's counted", "\(hidden.rows)")
+      ctx.expect(!"\(hidden.data)".contains(a.id.uuidString), "its id is nowhere in the data")
+
+      // The MCP tools carry the new words: renaming a folder is the tab tool's.
+      let catalog = DewCommands.catalog().commands
+      let tabOptions = Set(catalog.first { $0.name == "tab" }?.options.map(\.name) ?? [])
+      ctx.expect(tabOptions.isSuperset(of: ["folder", "out-of-folder"]), "tab's tool takes folder and out_of_folder", "\(tabOptions)")
+      ctx.expect(!catalog.contains { $0.name == "folder" || $0.name == "folders" }, "no folder or folders command of its own")
+    }
+
     s.test("dew cli: batch runs many steps in one call and stops at the first that fails; long output comes in parts",
            timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

@@ -772,8 +772,8 @@ final class DewCommands {
 
       Pages are "active" (default), "main", "side", a number from `dew tabs`, or an id (its first 4 characters will do).
       A pop-up or Peek over a page is popup-<id> (`dew tabs` lists them under their page), for the page commands.
-      Workspaces are a number from `dew workspaces`, a title, or an id. Every command takes --max-chars n and --offset n
-      for part of its output.
+      Workspaces are a number from `dew workspaces`, a title, or an id; folders, a number from `dew tabs`, a title in
+      the workspace, or an id. Every command takes --max-chars n and --offset n for part of its output.
       \(AppExtras.commandLine?.helpLine.map { $0 + "\n" } ?? "")
       \(Self.table(rows))
       """
@@ -801,8 +801,9 @@ extension DewCommands {
     Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
     Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
             summary: "Lists the workspaces, or makes, opens, renames, archives, brings back or deletes one.") { dew, args in try dew.workspaces(args) },
-    Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
-    Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | move <page> <ws>", summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title); move sends it to another workspace.") { dew, args in try dew.tabInfo(args) },
+    Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all), as its sidebar shows them: each folder's row, numbered, with its pages under it.") { dew, args in try dew.tabs(args) },
+    Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | rename --folder <folder> <title> [--workspace <ws>] | move <page> <ws> | move <page> --folder <folder> | move <page> --out-of-folder",
+            summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title), or with --folder renames that folder; move sends it to another workspace, into a folder of its own workspace (at the folder's end), or out of its folder (right under it), each with Undo.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
             summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
     Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace). In a session in Agents, one of your own pages takes the person to it in your chat: only when they asked to see it.") { dew, args in try await dew.go(args) },
@@ -1191,12 +1192,14 @@ extension DewCommands {
       for (i, page) in own.enumerated() {
         guard let t = app.tab(page.id) else { continue }
         if Self.holdsPrivatePages, Self.isPrivatePage(t, app: app) {
-          let (row, entry) = Self.privateTabRow(number: i + 1)
+          var (row, entry) = Self.privateTabRow(number: i + 1)
+          entry["kind"] = "page"
           rows.append(row)
           data.append(entry)
           continue
         }
-        let (row, entry) = tabRow(t, number: i + 1, app: app)
+        var (row, entry) = tabRow(t, number: i + 1, app: app)
+        entry["kind"] = "page"
         rows.append(row)
         data.append(withPopupRows(entry, over: t, rows: &rows, app: app))
       }
@@ -1209,17 +1212,31 @@ extension DewCommands {
       let name = Self.holdsPrivatePages && w.isPrivate ? Self.privateWorkspaceName : "\(w.icon) \(w.title)"
       if workspaces.count > 1 { rows.append(["", "", name.uppercased()]) }
       let numbered = w.id == app.currentWorkspaceID
-      for (i, t) in try listedTabs(in: w.id).enumerated() {
+      // A page's rows: its own and its pop-ups'.
+      func pageRows(_ t: TabSummary, _ i: Int) -> (rows: [[String]], data: [String: Any]) {
         // A private page: counted, its number kept so the others' stay as `tab` resolves them, never named.
         if Self.holdsPrivatePages, Self.isPrivatePage(t, app: app) {
-          let (row, entry) = Self.privateTabRow(number: numbered ? i + 1 : nil)
-          rows.append(row)
-          data.append(entry)
-          continue
+          var (row, entry) = Self.privateTabRow(number: numbered ? i + 1 : nil)
+          entry["kind"] = "page"
+          return ([row], entry)
         }
-        let (row, entry) = tabRow(t, number: numbered ? i + 1 : nil, app: app)
-        rows.append(row)
-        data.append(withPopupRows(entry, over: t, rows: &rows, app: app))
+        var (row, entry) = tabRow(t, number: numbered ? i + 1 : nil, app: app)
+        entry["kind"] = "page"
+        var rows = [row]
+        return (rows, withPopupRows(entry, over: t, rows: &rows, app: app))
+      }
+      let pages = try listedTabs(in: w.id)
+      // With folders, as the sidebar shows them: each folder's row with its pages under it (`folderRows`). Not for a
+      // session's pages kept elsewhere (its thread's, in Agents): those aren't this workspace's folders' to list.
+      if pages.allSatisfy({ $0.workspaceID == w.id }), let ws = app.library.workspace(withID: w.id), let folders = folderRows(in: ws, pages: pages, numbered: numbered, row: pageRows) {
+        rows.append(contentsOf: folders.rows)
+        data.append(contentsOf: folders.data)
+        continue
+      }
+      for (i, t) in pages.enumerated() {
+        let (pageRows, entry) = pageRows(t, i)
+        rows.append(contentsOf: pageRows)
+        data.append(entry)
       }
     }
     if rows.isEmpty { return Output("no pages", data: data) }
@@ -1238,7 +1255,7 @@ extension DewCommands {
 
   func tabInfo(_ args: DewArguments) throws -> Output {
     if let verb = args.positionals.first?.lowercased(), verb == "rename" || verb == "move" {
-      return try changeTab(verb, Array(args.positionals.dropFirst()))
+      return try changeTab(verb, Array(args.positionals.dropFirst()), args)
     }
     let app = try app
     let t = try tab(args.positionals.first ?? args[option: "tab"])
@@ -1257,11 +1274,16 @@ extension DewCommands {
   }
 
   /// `tab rename <page> [<title>]` (no title: its site's title again) and `tab move <page> <ws>`: what the Rename page and
-  /// Move page pickers do, with the value given, for an agent that can't type into them.
-  func changeTab(_ verb: String, _ rest: [String]) throws -> Output {
+  /// Move page pickers do, with the value given, for an agent that can't type into them. `tab move --folder` and
+  /// `--out-of-folder`: `fileTab`.
+  func changeTab(_ verb: String, _ rest: [String], _ args: DewArguments) throws -> Output {
     try requireBrowser()
     let app = try app
     if verb == "rename" {
+      // `rename --folder <folder> <title>`: `renameFolder`.
+      if let folder = args[option: "folder"] {
+        return try renameFolder(folder, as: rest.joined(separator: " "), workspace: args[option: "workspace"])
+      }
       guard let ref = rest.first else { throw Failure("usage: dew tab rename <page> [<title>]", code: 2) }
       let t = try tab(ref)
       let title = rest.dropFirst().joined(separator: " ")
@@ -1270,7 +1292,8 @@ extension DewCommands {
       return Output(title.trimmingCharacters(in: .whitespaces).isEmpty ? "\(now): its own title again" : "renamed to \(now)",
                     data: ["id": t.id.uuidString, "title": now])
     }
-    guard rest.count >= 2 else { throw Failure("usage: dew tab move <page> <ws>", code: 2) }
+    if args[option: "folder"] != nil || args.has("out-of-folder") { return try fileTab(rest, args) }
+    guard rest.count >= 2 else { throw Failure("usage: dew tab move <page> <ws> | dew tab move <page> --folder <folder> | dew tab move <page> --out-of-folder", code: 2) }
     let t = try tab(rest[0])
     let w = try workspace(rest.dropFirst().joined(separator: " "), partialTitles: false)
     guard w.id != t.workspaceID else { return Output("it's already in \(w.title)", data: ["id": t.id.uuidString, "workspace": w.id.uuidString]) }

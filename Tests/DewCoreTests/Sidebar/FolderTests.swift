@@ -2043,6 +2043,65 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(FolderLayout.pages(under: divider), [a])
   }
 
+  // MARK: Filing one page by name (dew tab move --folder, --out-of-folder)
+
+  /// Into a folder: at its end with its subpages, as a drop on the folder's row; out: right under it. Each one Undo step;
+  /// a page already where it's asked to go makes none.
+  func testFilingAPageIntoAFolderAndOutAgainEachUndoLikeADrop() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b"); let c = tab("c")
+    let f = folder("F")
+    put(b, in: f); put(c, in: f)
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["a", "a1", "[F]", "b", "c"])
+
+    XCTAssertTrue(actions.file(a, into: f))
+    XCTAssertEqual(shown, ["[F]", "b", "c", "a", "a1"])
+    XCTAssertTrue(FolderLayout.folder(of: a1) === f, "its subpage with it")
+    XCTAssertEqual(effects.undoStack.count, 1)
+    effects.performUndo()
+    XCTAssertEqual(shown, ["a", "a1", "[F]", "b", "c"], "Undo: back where it was, out of the folder")
+    XCTAssertNil(a.folderID)
+
+    XCTAssertTrue(actions.fileOutOfFolder(b))
+    XCTAssertEqual(shown, ["a", "a1", "[F]", "c", "b"], "out: right under its folder")
+    XCTAssertNil(b.folderID)
+    effects.performUndo()
+    XCTAssertEqual(shown, ["a", "a1", "[F]", "b", "c"], "Undo: back in the folder, in its place")
+
+    XCTAssertTrue(actions.file(b, into: f), "already in it")
+    XCTAssertTrue(actions.fileOutOfFolder(a), "already in none")
+    XCTAssertTrue(effects.undoStack.isEmpty, "neither made an Undo step")
+  }
+
+  /// What a drop would change besides where the page shows is refused, and nothing moves: a folder of another workspace,
+  /// a subpage (it shows with its page), across the hairline (the drop would pin or unpin it), a favorite.
+  func testFilingRefusesWhatADropWouldChangeBesidesWhereThePageShows() throws {
+    let a = tab("a"); let a1 = tab("a1", parent: a); let p = tab("p")
+    p.pinned = true
+    let f = folder("F")
+    let pinnedFolder = PageFolder(name: "P", isPinned: true)
+    ws.insertFolder(pinnedFolder)
+    let other = Fixture.workspace("Other", in: library)
+    let g = PageFolder(name: "G")
+    other.insertFolder(g)
+    let favorite = try XCTUnwrap(actions.addFavorite(url: URL(string: "https://favorite.com")!, title: "Favorite", open: false))
+
+    XCTAssertEqual(actions.folderFilingRefusal(a, into: g), .otherWorkspace)
+    XCTAssertEqual(actions.folderFilingRefusal(a1, into: f), .subpage(parent: a.id))
+    XCTAssertEqual(actions.folderFilingRefusal(p, into: f), .acrossHairline(pagePinned: true))
+    XCTAssertEqual(actions.folderFilingRefusal(a, into: pinnedFolder), .acrossHairline(pagePinned: false))
+    XCTAssertEqual(actions.folderFilingRefusal(favorite), .favorite)
+    XCTAssertNil(actions.folderFilingRefusal(p, into: pinnedFolder), "a pinned page into a pinned folder")
+
+    for (page, folder) in [(a, g), (a1, f), (p, f), (a, pinnedFolder)] {
+      XCTAssertFalse(actions.file(page, into: folder), "\(page.title ?? "") into \(folder.name)")
+    }
+    XCTAssertFalse(actions.fileOutOfFolder(a1))
+    XCTAssertTrue(a.workspace === ws && a.folderID == nil && a1.folderID == nil, "nothing moved")
+    XCTAssertTrue(p.pinned && p.folderID == nil, "still pinned, in no folder")
+    XCTAssertTrue(effects.undoStack.isEmpty)
+  }
+
   // MARK: Moving a folder to another workspace
 
   /// One Undo, as `UndoStack` runs it: the top step, then down its chain. Its title.
