@@ -621,6 +621,41 @@ void InstallOneTimeCodeAnchorFix() {
   });
 }
 
+// Quit test (DEW_ENGINE_TEST_PASTEBOARD_AFTER_SHUTDOWN): after CefShutdown, changes a private pasteboard, as a
+// pasteboard change in that window does (AppKit's keyboard-layout check as the app hides, or another app copying).
+// Chromium's clipboard monitor replaces -[_CFPasteboardCache setChangeCount:] for good; without engine patch 0106 the
+// replacement looks up the main thread's task runner, which CefShutdown destroyed, and the CHECK ends the process.
+// It changes it on the main thread and from a queue, as both happen. It logs PASS only once both changes ran; a run
+// without the replacement in place, or whose queue change never ran, logs FAIL, and run-quit-test.sh fails any run
+// whose log lacks the PASS line.
+static void ChangePasteboardForQuitTest() {
+  Method method = class_getInstanceMethod(objc_getClass("_CFPasteboardCache"), NSSelectorFromString(@"setChangeCount:"));
+  // The replacement is a block trampoline, which dladdr can't name; the original is CoreFoundation's.
+  Dl_info where = {};
+  const bool original = method && dladdr((const void*)method_getImplementation(method), &where) && where.dli_fname &&
+                        strstr(where.dli_fname, "/CoreFoundation");
+  const bool replaced = method && !original;
+  if (!replaced) {
+    dew::Log("pasteboard quit test: FAIL: Chromium's pasteboard observer isn't installed, nothing to test");
+    return;
+  }
+  NSPasteboard* pasteboard = [NSPasteboard pasteboardWithUniqueName];
+  [pasteboard clearContents];
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+    [pasteboard clearContents];
+    dispatch_semaphore_signal(done);
+  });
+  const bool queueChanged = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0;
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+  if (!queueChanged) {
+    dew::Log("pasteboard quit test: FAIL: the change from a queue didn't finish within 5 s");
+    return;
+  }
+  [pasteboard releaseGlobally];
+  dew::Log("pasteboard quit test: PASS: a pasteboard changed after CefShutdown");
+}
+
 // Dew owns tab persistence, but Chrome keeps its own session (<profile>/Sessions) and CEF sets "continue where you
 // left off" (session.restore_on_startup = LAST) whenever persist_session_cookies is on — which Dew needs so that
 // session cookies survive restarts (Chrome restores them only with that pref or after a crash). After an unclean exit
@@ -4859,6 +4894,9 @@ class DewNetworkServiceExitWatch {
           networkService.Describe(shutdownStart).c_str());
   if (getenv("DEW_ENGINE_TEST_OCCLUSION_AFTER_SHUTDOWN")) {
     dew::ScheduleOcclusionUpdateForQuitTest(occlusionChecker);
+  }
+  if (getenv("DEW_ENGINE_TEST_PASTEBOARD_AFTER_SHUTDOWN")) {
+    dew::ChangePasteboardForQuitTest();
   }
 }
 

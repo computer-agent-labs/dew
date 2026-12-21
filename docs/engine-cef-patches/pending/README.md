@@ -30,6 +30,17 @@ copy, and builds no official engine for the whole pending set, new patches inclu
   0 opens the suggested site in the page's place, 1 dismisses it (the site is let through until the browser quits, the
   same per-profile list as the lookalike warning's Continue to site). One file in Chromium plus CEF's exports. Without
   the exports the app shows nothing for such a site, and 0104 keeps the bubble off.
+- `0106-pasteboard-observation-after-shutdown.patch`: a backport of Chromium r1729925 (crbug.com/578117959), one file
+  (`base/mac/pasteboard_changed_observation.mm`). Chromium's clipboard monitor replaces `-[_CFPasteboardCache
+  setChangeCount:]` for good, and the replacement looked up the main thread's task runner each time. At quit Dew keeps
+  AppKit's run loop turning after `CefShutdown`, which destroys that runner, until the app terminates: any pasteboard
+  change then (AppKit's keyboard-layout check as Dew hides, or another app copying) hit the lookup's CHECK and Dew
+  crashed on its way out. The patch keeps the runner from registration, so a change after shutdown posts to a runner
+  that drops it. No export and nothing for the app to fall back on: releases keep the crash at quit until an official
+  engine is built with this patch. Test: `QUIT_URLS=file://…/Tests/Fixtures/engine/clipboard-change.html
+  QUIT_ENV=DEW_ENGINE_TEST_PASTEBOARD_AFTER_SHUTDOWN=1 Tests/Fixtures/engine/run-quit-test.sh`: the page listens for
+  `clipboardchange`, which installs Chromium's replacement, and the engine changes a private pasteboard after
+  `CefShutdown`, logging "pasteboard quit test: PASS" once through (it crashes without the patch).
 
 On 2026-12-20: 0077 (one extension, Chromium's, for pages in another engine: `dew_extension_bridge_*_v1`,
 `dew_extension_storage_v1`, `dew_extension_state_v1`), 0101 (0077's stand-ins share one renderer process,

@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Clipboard change fixture</title>
+</head>
+<body>
+<p>Listens for clipboard changes, which makes Chromium watch the Mac's pasteboard for the rest of the run.</p>
+<p id="log"></p>
+<script>
+  window.events = [];
+  navigator.clipboard.addEventListener('clipboardchange', () => {
+    window.events.push('clipboardchange');
+    document.getElementById('log').textContent = 'clipboard changed ' + window.events.length + ' times';
+  });
+</script>
+</body>
+</html>
