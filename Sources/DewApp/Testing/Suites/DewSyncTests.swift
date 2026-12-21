@@ -963,7 +963,7 @@ final class DewSyncSuites: E2ESuiteProvider {
     E2ESuite("sync-webkit-cookies", explicitOnly: true) { s in
       s.summary = "WebKit pages' cookies in live sync (mock server): a WebKit page's sign-in goes up from WebKit's store; another Mac's set reaches the site's WebKit pages, and its cookies the set doesn't have go"
       let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
-      s.test("a WebKit page's cookie goes up to the account from WebKit's store, and nothing is copied into Chromium's", timeout: 180,
+      s.test("a WebKit page's cookie goes up to the account from WebKit's store, and reaches Chromium's as the site's two stores are made level before the check", timeout: 180,
              requires: web) { ctx in
         let t = try await WebKitCookieSync(ctx, email: "sync-webkit-up@example.com")
         let value = "v\(Int.random(in: 100_000...999_999))"
@@ -974,8 +974,9 @@ final class DewSyncSuites: E2ESuiteProvider {
         try await t.round()
         let sent = try await t.sentValue("t5_webkit_up")
         ctx.expectEqual(sent, value, "the WebKit page's cookie is in the account's set of the site")
+        // The site's stores are made level before sync reads them (`WebKitCookieFollow`), so Chromium's has it too.
         let chromium = await t.app.engine.allCookies(profile: .shared)
-        ctx.expect(!chromium.contains { $0.name == "t5_webkit_up" }, "Chromium's store didn't get it")
+        ctx.expectEqual(chromium.first { $0.name == "t5_webkit_up" }?.value, value, "Chromium's store has it too")
       }
       s.test("another Mac's set reaches a WebKit page of the site, and the site's cookies the set doesn't have go from WebKit's store",
              timeout: 180, requires: web) { ctx in

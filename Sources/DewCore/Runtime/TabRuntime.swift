@@ -560,6 +560,8 @@ public final class TabRuntime {
   public var tabIDsWithBrowsers: [UUID] { Array(browsers.keys) }
   /// A tab's browser by its id.
   public func browser(forTabID id: UUID) -> (any BrowserHandle)? { browsers[id] }
+  /// Every live page: the tabs', and the pop-ups' and Peeks'.
+  func liveBrowsers() -> [any BrowserHandle] { Array(browsers.values) + Array(popupHandles.values) }
 
   /// The browser whose view is `view` or holds it, of a page of an open workspace or a favorite
   /// (`BrowserLibrary.tab(withID:)`); the innermost one, should page views ever hold each other. Only the pages that have a
@@ -981,6 +983,7 @@ public final class TabRuntime {
         pendingSiteZoomDocuments.insert(tab.id)
         pendingSiteZoomDocumentHosts[tab.id] = nil
         if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
+        webKitRouting.follow.documentCommitted(committedURL, profile: handle.profile, engine: handle.pageEngine)
         onDocumentLoadStarted?(tab.id, committedURL)
       }
       if preloadFinished, !state.isLoading, state.lastError == nil, hasCommittedDocument {
@@ -997,14 +1000,20 @@ public final class TabRuntime {
     } else {
       tab.liveState.loadState = .loading(0)
       if pageEngine == .webkit {
-        // The sign-in carry-over first; the navigation takes "User agent" as it starts (`siteSettings(_:for:)`).
+        // The site's cookies first; the navigation takes "User agent" as it starts (`siteSettings(_:for:)`).
         webKitRouting.willLoad(handle, in: tab, url: url)
-      } else if let userAgent = customUA {
-        // "User agent": the first request already carries the site's user agent.
-        setAppliedUserAgent(userAgent, of: handle)
-        applyUserAgentOverride(userAgent, to: handle) { [weak handle] in handle?.load(url) }
       } else {
-        handle.load(url)
+        // A site whose cookies follow it into WebKit: what a WebKit page of it changed comes back first.
+        webKitRouting.willLoad(handle, in: tab, url: url, load: { [weak self, weak handle] in
+          guard let self, let handle else { return }
+          if let userAgent = customUA {
+            // "User agent": the first request already carries the site's user agent.
+            self.setAppliedUserAgent(userAgent, of: handle)
+            self.applyUserAgentOverride(userAgent, to: handle) { [weak handle] in handle?.load(url) }
+          } else {
+            handle.load(url)
+          }
+        })
       }
     }
     if stampsAccess { tab.lastAccessed = tab.lastAccessed ?? Date() }
@@ -3519,8 +3528,11 @@ public final class TabRuntime {
   /// The window each of those asks is for: a person's ask in a window drops the others there (`defersFocus`).
   private var retiringFocusWindows: [UUID: ObjectIdentifier] = [:]
   /// A switch undone before its Chromium page showed, to a WebKit page: that page, off screen and stopped, stays live
-  /// until the WebKit page's cookie port no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
+  /// until the WebKit page's cookie copy no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
   private var unshownBrowsers: [UUID: any BrowserHandle] = [:]
+  /// Pages whose first load waits for their site's cookies, by tab, and the address it waits to load
+  /// (`WebKitRouting.willLoad`).
+  var heldLoads: [UUID: (page: ObjectIdentifier, url: URL)] = [:]
   static let engineSwitchCoverLimit: Duration = .seconds(3)
   /// Tests may fire a cover's backstop without waiting for the clock.
   var scheduleEngineSwitchCoverDeadline: @MainActor (@escaping @MainActor () -> Void) -> Void = { expire in
@@ -3619,26 +3631,32 @@ public final class TabRuntime {
     }
     if pageEngine == .webkit {
       let tabID = tab.id
-      webKitRouting.willLoad(handle, in: tab, url: url, source: old) { [weak self, weak old] in
+      webKitRouting.willLoad(handle, in: tab, url: url, source: old, sourceDone: { [weak self, weak old] in
         guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
         self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
-      }
-    } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
-      setAppliedUserAgent(userAgent, of: handle)
-      // Only while it's still the tab's page (a switch undone meanwhile closed it).
-      applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
-        guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
-        handle.load(url)
-      }
+      })
     } else {
-      handle.load(url)
+      // Back in Chromium: what the WebKit page changed of the site's cookies comes back first (read through `old`).
+      let userAgent = userAgent(for: url, isPrivate: isPrivate(tab))
+      webKitRouting.willLoad(handle, in: tab, url: url, source: old, load: { [weak self, weak handle, weak tab] in
+        guard let self, let handle, let tab else { return }
+        guard let userAgent else { handle.load(url); return }
+        self.setAppliedUserAgent(userAgent, of: handle)
+        // Only while it's still the tab's page (a switch undone meanwhile closed it).
+        self.applyUserAgentOverride(userAgent, to: handle) { [weak self, weak handle, weak tab] in
+          guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
+          handle.load(url)
+        }
+      })
     }
   }
 
   /// Back after a switch from `old` to `url`: the page `old` showed, else (the same page in the other engine) the entry
   /// before it in `old`, else what an earlier switch left.
   private func recordCrossEngineBack(of tab: BrowserTab, leaving old: any BrowserHandle, for url: URL) {
-    if let shown = old.state.url, EngineRouter.isWeb(shown), shown != url {
+    // A page whose first load still waits for its site's cookies shows that address already (it has no other).
+    let held = heldLoads[tab.id].flatMap { $0.page == ObjectIdentifier(old) ? $0.url : nil }
+    if let shown = old.state.url ?? held, EngineRouter.isWeb(shown), shown != url {
       crossEngineBack[tab.id] = (shown, old.pageEngine)
       return
     }
@@ -3804,6 +3822,9 @@ public final class TabRuntime {
 
   func apply(_ state: BrowserState, to tab: BrowserTab, changed: BrowserState.Fields) {
     let live = tab.liveState
+    // A page whose first load waits for its site's cookies (`WebKitRouting.willLoad`): what it reports before that load
+    // is its empty start (Chromium's about:blank), not the page; the tab reads as loading meanwhile.
+    let loadHeld = heldLoads[tab.id].map { held in browsers[tab.id].map(ObjectIdentifier.init) == held.page } ?? false
     let previousURL = tab.url
     let previousTitle = tab.title
     var urlChanged = false
@@ -3833,7 +3854,7 @@ public final class TabRuntime {
                                 allowObservedZoom: false)
       }
     }
-    if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
+    if changed.contains(.title), !loadHeld, !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
     // Apply a delayed title to a pending visit BEFORE an SPA route change in the same coalesced batch replaces it
     // (e.g. CEF coalesces channel A's title callback with pushState to channel B, or a query/fragment tweak on A).
     // Accept titles arriving while a subframe is loading inside the same committed main document.
@@ -3847,6 +3868,8 @@ public final class TabRuntime {
     if changed.contains(.discard), live.isDiscarded != state.isDiscarded { live.isDiscarded = state.isDiscarded }
     if changed.contains(.loading), state.isDiscarded {
       if live.loadState != .notLoaded { live.loadState = .notLoaded }  // no document: no load ended, nothing recorded
+    } else if changed.contains(.loading), loadHeld {
+      if !live.loadState.isLoading { live.setLoadState(.loading(0)) }
     } else if changed.contains(.loading) {
       let wasLoading = live.loadState.isLoading
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
@@ -5144,8 +5167,6 @@ public final class TabRuntime {
         }
         return .handledByApp
       }
-      // A WebKit page entering another listed service: its sign-in carry-over first, then it loads.
-      if webKitRouting.portsFirst(for: request, in: page, browser: browser) { return .handledByApp }
     } else if browser.pageEngine == .webkit, let page = tab(for: browser) {
       // Off, a WebKit page kept for what a reload would lose (`WebKitRouting.settingChanged`): its next page is
       // Chromium's (a link within the same page, `#fragment`, isn't a next page: what's typed stays; a reload, even of
@@ -5880,6 +5901,8 @@ public final class TabRuntime {
         runtime.finishEngineSwitch(of: tab)
       }
       if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
+      runtime.webKitRouting.follow.documentCommitted(browser.state.documentURL ?? browser.state.url, profile: browser.profile,
+                                                     engine: browser.pageEngine)
       runtime.onDocumentLoadStarted?(tab.id, browser.state.documentURL)
     }
     func browserDidCancelMainFrameNavigation(_ browser: any BrowserHandle) {
@@ -5905,6 +5928,9 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings {
       runtime?.siteSettings(browser, for: url) ?? PageSiteSettings()
+    }
+    func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)? {
+      runtime?.webKitRouting.workBeforeRequest(of: request, in: browser)
     }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }

@@ -1300,6 +1300,11 @@ public struct ExtensionOpener: Equatable, Sendable {
   /// The site settings a main-frame navigation to `url` the engine is about to make takes (an engine that applies them
   /// per navigation, WebKit's pages): asked once the navigation is allowed, redirect hops included. Default: none.
   func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings
+  /// Work that must be done before a main-frame navigation the delegate allowed sends its request (the site's cookies
+  /// copied into a WebKit page's store); nil: none. Only an engine that can hold a navigation's answer asks (WebKit's
+  /// pages): it awaits the work, then the request goes if it answered true, else the navigation is canceled (the page
+  /// moved on meanwhile).
+  func browser(_ browser: any BrowserHandle, workBeforeRequestOf request: NavigationRequest) -> (@MainActor () async -> Bool)?
 
   func browserDidRequestClose(_ browser: any BrowserHandle)   // window.close() from the page
   func browserDidClose(_ browser: any BrowserHandle)
@@ -1902,8 +1907,20 @@ public typealias PictureInPictureCloseHandler = @MainActor (_ pause: Bool, _ clo
   /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
   /// (CHIPS) cookies without their partition key.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// The profile's cookies whose domain can be one of `sites`' (registrable domains; `WebKitCookieJars.domain(_:mayBeIn:)`),
+  /// as `allCookies` has them: a superset of those sites' cookies, for a caller that filters them exactly. An engine
+  /// that converts its cookies on read converts only these.
+  func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord]
+  /// Calls `changed` with a profile whose cookie store reported a change (an engine whose store reports them: WebKit's
+  /// `WKHTTPCookieStoreObserver`). A report can come late or not at all (macOS 26 makes none for a page's response
+  /// cookie), so it only ever says a read may be out of date, never that one isn't.
+  func observeCookieChanges(_ changed: @escaping @MainActor (ProfileKind) -> Void)
   /// Lists stored website data on demand, including sites with no open page.
   func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
+  /// Starts readying a profile's cookie store for a read or write soon (WebKit's, which can read as empty until it
+  /// listed its records once: the engine readies it before its first cookie read or write anyway, and this starts that
+  /// early). Others do nothing.
+  func startReadyingCookies(profile: ProfileKind)
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
   /// A page engine's own cookie store, for live sync, which reads and writes each engine's (`LiveCookies`): `.chromium`

@@ -10,6 +10,8 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
   private(set) var browser: (any BrowserHandle)?
   private var completion: ((Result<URL, any Error>) -> Void)?
   private var isReturn: (URL) -> Bool = { _ in false }
+  /// A main-frame load the window lets go (its page isn't a tab, so the cookie follow hears of it here).
+  var onLoad: ((URL) -> Void)?
 
   init(engine: any BrowserEngine) { self.engine = engine }
 
@@ -72,7 +74,11 @@ final class GoogleBrowserSignInWindow: NSObject, NSWindowDelegate, BrowserHandle
   func windowWillClose(_ notification: Notification) { cancel() }
 
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy {
-    guard request.isMainFrame, isReturn(request.url) else { return .allow }
+    guard request.isMainFrame else { return .allow }
+    guard isReturn(request.url) else {
+      onLoad?(request.url)
+      return .allow
+    }
     // Closing a browser during its synchronous navigation callback can re-enter Chromium. Finish on the next turn.
     Task { @MainActor [weak self] in self?.finish(.success(request.url)) }
     return .cancel

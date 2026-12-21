@@ -25,6 +25,16 @@ public final class RoutingEngine: BrowserEngine {
   /// Bumped when the open account's profiles close or another account's open: work begun for one account (the cookie
   /// port) checks it before writing, so nothing of one account lands in another's store.
   public private(set) var accountGeneration = 0
+  /// The WebKit engine was made this run (`webKitEngine()`).
+  public var onWebKitMade: (@MainActor () -> Void)?
+  /// WebKit's cookies of a profile (nil: of every profile) may have changed: its store reported a change, or Dew wrote,
+  /// cleared or deleted them.
+  public var onWebKitCookiesChanged: (@MainActor (ProfileKind?) -> Void)?
+  /// Dew wrote cookies into an engine's store of a profile from outside a page and the cookie follow (another Mac's set,
+  /// an import): a site the other engine has too may now differ there.
+  public var onCookiesWritten: (@MainActor (ProfileKind, [CookieRecord], PageEngine) -> Void)?
+  /// How many changes WebKit's stores reported this run (tests).
+  public private(set) var webKitCookieReports = 0
   nonisolated static let storesUsedKey = "webKitStoresUsed"
 
   public init(primary: any BrowserEngine, defaults: UserDefaults = .standard, makeWebKit: @escaping @MainActor () -> any BrowserEngine) {
@@ -47,8 +57,13 @@ public final class RoutingEngine: BrowserEngine {
     if let passkeyStore { (engine as? any PasskeyStoreEngine)?.installPasskeyStore(passkeyStore) }
     if let thirdPartyCookiesAllowed { engine.setThirdPartyCookiesAllowed(thirdPartyCookiesAllowed) }
     if let account { engine.openProfiles(ofAccount: account) }
+    engine.observeCookieChanges { [weak self] in
+      self?.webKitCookieReports += 1
+      self?.onWebKitCookiesChanged?($0)
+    }
     webKit = engine
     defaults.set(true, forKey: Self.storesUsedKey)
+    onWebKitMade?()
     return engine
   }
 
@@ -105,6 +120,7 @@ public final class RoutingEngine: BrowserEngine {
     let generation = accountGeneration
     let primaryResult = await primary.clearWebsiteData(profile: profile)
     guard accountGeneration == generation else { return .failed }
+    defer { onWebKitCookiesChanged?(profile) }
     return primaryResult.combining(await webKitForData?.clearWebsiteData(profile: profile))
   }
 
@@ -113,12 +129,18 @@ public final class RoutingEngine: BrowserEngine {
     let primaryCleared = await primary.clearCookies(profile: profile)
     guard accountGeneration == generation else { return false }
     let webKitCleared = await webKitForData?.clearCookies(profile: profile) ?? true
+    onWebKitCookiesChanged?(profile)
     return primaryCleared && webKitCleared
   }
 
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { await primary.setCookies(cookies, profile: profile) }
-  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int { await primary.importCookies(cookies, profile: profile) }
+  public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    await importCookies(cookies, profile: profile, in: .chromium)
+  }
   public func allCookies(profile: ProfileKind) async -> [CookieRecord] { await primary.allCookies(profile: profile) }
+  public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>) async -> [CookieRecord] {
+    await primary.cookies(profile: profile, mayBeIn: sites)
+  }
   public func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
     let generation = accountGeneration
     var inventory = await primary.websiteDataInventory(profile: profile)
@@ -145,12 +167,41 @@ public final class RoutingEngine: BrowserEngine {
       return accountGeneration == generation ? cookies : nil
     }
   }
+  /// `allCookies(profile:in:)`, of only the cookies whose domain can be one of `sites'` (`BrowserEngine.cookies(profile:mayBeIn:)`).
+  public func cookies(profile: ProfileKind, mayBeIn sites: Set<String>, in pageEngine: PageEngine) async -> [CookieRecord]? {
+    switch pageEngine {
+    case .chromium: return await primary.cookies(profile: profile, mayBeIn: sites)
+    case .webkit:
+      guard let webKit else { return webKitStoresUsed ? nil : [] }
+      let generation = accountGeneration
+      let cookies = await webKit.cookies(profile: profile, mayBeIn: sites)
+      return accountGeneration == generation ? cookies : nil
+    }
+  }
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int {
+    switch pageEngine {
+    case .chromium:
+      let stored = await primary.importCookies(cookies, profile: profile)
+      if stored > 0 { onCookiesWritten?(profile, cookies, .chromium) }
+      return stored
+    case .webkit:
+      let stored = await webKitEngine().importCookies(cookies, profile: profile)
+      onWebKitCookiesChanged?(profile)
+      if stored > 0 { onCookiesWritten?(profile, cookies, .webkit) }
+      return stored
+    }
+  }
+  /// The cookie follow's own writes (`importCookies(_:profile:in:)` without `onCookiesWritten` or
+  /// `onWebKitCookiesChanged`: the follow notes what it wrote itself).
+  func importFollowedCookies(_ cookies: [CookieRecord], profile: ProfileKind, in pageEngine: PageEngine) async -> Int {
     switch pageEngine {
     case .chromium: return await primary.importCookies(cookies, profile: profile)
     case .webkit: return await webKitEngine().importCookies(cookies, profile: profile)
     }
   }
+  /// Starts readying WebKit's store of `profile` for cookies (`startReadyingCookies`) when the WebKit engine was made this
+  /// run (never made for it): its next read or write waits only for what's left of it.
+  public func startReadyingWebKitCookies(profile: ProfileKind) { webKit?.startReadyingCookies(profile: profile) }
   public func flushCookies(profile: ProfileKind, in pageEngine: PageEngine) async {
     switch pageEngine {
     case .chromium: await primary.flushCookies(profile: profile)
@@ -163,6 +214,7 @@ public final class RoutingEngine: BrowserEngine {
     let generation = accountGeneration
     let primaryResult = await primary.deleteWebsiteData(sites: sites, profile: profile)
     guard accountGeneration == generation else { return .failed }
+    defer { onWebKitCookiesChanged?(profile) }
     return primaryResult.combining(await webKitForData?.deleteWebsiteData(sites: sites, profile: profile))
   }
 
@@ -194,6 +246,7 @@ public final class RoutingEngine: BrowserEngine {
   public func deleteProfileData(_ profile: ProfileKind) async {
     await primary.deleteProfileData(profile)
     await webKitForData?.deleteProfileData(profile)
+    onWebKitCookiesChanged?(profile)
   }
 
   public func setThirdPartyCookiesAllowed(_ allowed: Bool) {

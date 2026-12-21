@@ -18,11 +18,16 @@ import WebKit
 /// 26 a saved store reads as having no cookies, and loses writes, until a page on it has loaded, unless the engine
 /// readies it first (`WebKitBrowserEngine.readyCookies`). Later macOS doesn't do this, so only a run there (`--macos`)
 /// tells the readying apart.
-/// - webkit-cookie-write: a fixture page in WebKit on the shared profile sets a cookie, which WebKit's store then lists.
+/// - webkit-cookie-write: a fixture page in WebKit on the shared profile sets a cookie, which WebKit's store then lists;
+///   then a persistent and a session cookie put straight into Chromium (as sync does) come with the site's next WebKit
+///   page.
 /// - webkit-cookie-read: relaunched, before any WebKit page, WebKit's store lists that cookie and takes an imported one;
-///   then a WebKit page's request carries both.
+///   then a WebKit page's request carries both; and the site's later WebKit pages need no check and each carries the
+///   session cookie.
 final class WebKitStoreRelaunchE2ESuites: E2ESuiteProvider {
   static let keptName = "dewkept", importedName = "dewimported"
+  /// A persistent and a session cookie the site has in Chromium, which follow it into WebKit.
+  static let followedName = "dewfollowed", followedSessionName = "dewfollowedsession"
 
   /// The fixture server's pages open in WebKit for the rest of the test.
   @MainActor static func fixturesInWebKit(_ ctx: E2EContext) throws {
@@ -114,6 +119,30 @@ final class WebKitStoreRelaunchE2ESuites: E2ESuiteProvider {
           }
           try ctx.persistExpected(["webkit-cookie-value": value])
         }
+        s.test("a site's Chromium cookies, a session one too, follow it into its WebKit page before Dew quits", timeout: 90,
+               requires: web) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let routing = try ctx.unwrap(app.runtime.engine.routing, "the routing engine")
+          try Self.fixturesInWebKit(ctx)
+          // The cookie the WebKit page set goes to Chromium first, so only Chromium's side changes below (with both changed,
+          // the side with the site's page open would lead).
+          await app.runtime.webKitRouting.follow.checkAll()
+          let host = try ctx.unwrap(try ctx.fixture("/").host, "fixture host")
+          let stored = await routing.importCookies([
+            CookieRecord(domain: host, name: Self.followedName, path: "/", value: "p", isSecure: false, sameSite: .lax,
+                         expiresDate: Date().addingTimeInterval(3600), partitionKey: nil),
+            CookieRecord(domain: host, name: Self.followedSessionName, path: "/", value: "s", isSecure: false, sameSite: .lax,
+                         expiresDate: nil, partitionKey: nil),
+          ], profile: .shared, in: .chromium)
+          ctx.expectEqual(stored, 2, "Chromium has the site's two cookies")
+          // Put in directly, as another Mac's sign-in comes by sync: the joined site's next WebKit page checks it.
+          let b = try await Self.webKitPage(ctx, d, w, "WebKit follows", try ctx.fixture("/cookie/get"), fixtureReady: false)
+          let body = try await ctx.js(b, "document.body.innerText").string ?? ""
+          let sent = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: String] ?? [:]
+          ctx.expect(sent[Self.followedName] != nil, "the persistent one came with the WebKit page's request")
+          ctx.expect(sent[Self.followedSessionName] != nil, "the session one too")
+        }
       },
       E2ESuite("webkit-cookie-read", explicitOnly: true) { s in
         s.test("relaunched, before any WebKit page, WebKit's store lists its saved cookie and keeps an imported one; a page gets both",
@@ -139,6 +168,27 @@ final class WebKitStoreRelaunchE2ESuites: E2ESuiteProvider {
           let sent = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: String] ?? [:]
           ctx.expectEqual(sent[Self.keptName], value, "the saved cookie came with the page's request")
           ctx.expectEqual(sent[Self.importedName], imported, "the imported one too")
+        }
+        s.test("relaunched, a site's WebKit pages after its first need no check, and each gets its session cookie", timeout: 120,
+               requires: web) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let follow = app.runtime.webKitRouting.follow
+          try Self.fixturesInWebKit(ctx)
+          // The site's first WebKit load of this run (the test above) checked it and topped up its session cookie.
+          var checks = 0, sessionSent = 0
+          for i in 0..<5 {
+            let before = follow.reports.count
+            let b = try await Self.webKitPage(ctx, d, w, "WebKit settles \(i)", try ctx.fixture("/cookie/get", ["n": "settle-\(i)"]),
+                                              fixtureReady: false)
+            let body = try await ctx.js(b, "document.body.innerText").string ?? ""
+            let sent = (try? JSONSerialization.jsonObject(with: Data(body.utf8))) as? [String: String] ?? [:]
+            if sent[Self.followedSessionName] != nil { sessionSent += 1 }
+            await ctx.sleep(1)
+            checks += follow.reports.dropFirst(before).filter { $0.sites > 0 }.count
+          }
+          ctx.expectEqual(checks, 0, "no later load checked the site again")
+          ctx.expectEqual(sessionSent, 5, "the session cookie came with every load")
         }
       },
     ]

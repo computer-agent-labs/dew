@@ -814,6 +814,8 @@ final class LiveMac {
   /// The cookie marks of a Mac with a WebKit store (the account's settings, as in the app).
   var cookieMarks: [String: LiveCookieJars] { live.cookies?.marks?.marks ?? [:] }
   var cookieMarksSeeded: Bool { live.cookies?.marks?.seeded ?? false }
+  /// `LiveCookies.leads` by site (none: `opensIn`'s).
+  var leads: [String: PageEngine] = [:]
   private(set) var live: LiveSyncService
   let server: FakeLiveServer
   var clock: Double
@@ -867,6 +869,7 @@ final class LiveMac {
     if let webKitStore {
       let cookies = LiveCookies(stores: [.chromium: cookieStore, .webkit: webKitStore])
       cookies.opensIn = { [weak self] _, site in self?.opensIn[site] ?? .chromium }
+      cookies.leads = { [weak self] _, site in self?.leads[site] }
       // The marks where the app keeps them: the account's settings.
       cookies.marks = AccountCookieMarks(defaults: defaults)
       live.cookies = cookies

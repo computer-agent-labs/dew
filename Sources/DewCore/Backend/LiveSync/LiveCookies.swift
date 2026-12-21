@@ -134,6 +134,9 @@ public final class LiveCookies {
   /// The engine a site's new pages open in on this Mac (its Engine, the default, the protected-video list), by profile
   /// and site: what another Mac's set is written into, and whose set wins when both engines changed one.
   public var opensIn: @MainActor (BrowserProfile, String) -> PageEngine = { _, _ in .chromium }
+  /// Whose set wins when both engines changed a site, before `opensIn` (nil: `opensIn`'s): in the app, the engine the
+  /// two stores of a site are made level from (`WebKitCookieFollow.lead`), so the set that goes up is that one.
+  public var leads: @MainActor (BrowserProfile, String) -> PageEngine? = { _, _ in nil }
   /// The marks `read` and `apply` start from (none: no site has one, as on a Mac with no WebKit store).
   public var marks: (any LiveCookieMarks)?
   /// The hashes' key with no marks kept (nothing to compare them with in another run).
@@ -201,7 +204,7 @@ public final class LiveCookies {
         let site = String(record.id.dropFirst(profileKey.count + 1))
         guard let chosen = Self.choose(chromium: chromium[record], webKit: webKitSets?[record], webKitRead: webKitSets != nil,
                                        mark: jars[record.string], seeded: seeded, base: base(record),
-                                       opensIn: opensIn(profile, site), key: key)
+                                       opensIn: leads(profile, site) ?? opensIn(profile, site), key: key)
         else {
           held.insert(record)
           continue
