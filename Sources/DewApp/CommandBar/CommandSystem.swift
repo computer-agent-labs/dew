@@ -149,8 +149,10 @@ final class CommandSystem {
     env.currentLazySearchModel = { [weak self] in self?.currentLazySearchModel }
     // The tour's card steps aside while a search is up: while it has a card in this window (shown or stepped aside, not a
     // silenced tour's or one waiting for another launch), the New Page's own search there never comes back by itself.
+    // Nor between Restart walkthrough and its first card, which it would hold back.
     env.newPageSearchComesBackByItself = { [weak env] in
-      guard let app = env?.context as? AppState, let card = app.hints?.tourCard, let window = app.window else { return true }
+      guard let app = env?.context as? AppState, let hints = app.hints, let window = app.window else { return true }
+      guard let card = hints.tourCard else { return !hints.isReplayStarting(in: app) }
       return card.windowNumber != window.windowNumber
     }
     env.modalDismissing = { [weak self] modal, next in

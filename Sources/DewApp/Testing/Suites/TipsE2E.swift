@@ -23,10 +23,12 @@ import DewCore
     // and a field with the keyboard is typing, which holds every hint back.
     let modals = E2ECommandDriver.system?.env.modals
     modals?.dismiss()
+    let before = Set(freshNewPages(app).map(\.id))
     if let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
     ctx.onCleanup {
       modals?.dismiss()
       hints.startOverForTests()
+      leaveLanding(app, keeping: before)
       app.crashNote = note
       app.setBoolPreference(.enableNudges, tipsOn)
       app.setBoolPreference(.reduceHints, fewer)
@@ -44,6 +46,16 @@ import DewCore
     if !keepOverview { hints.send(.command(.showAllWorkspaces, via: .other)) }
     if seconds > 0 { hints.advance(by: seconds, using: true) }
     return (app, hints)
+  }
+
+  private static func freshNewPages(_ app: AppState) -> [BrowserTab] {
+    app.library.workspaces.filter { !$0.isPrivate }.flatMap(\.tabs).filter(\.isFreshNewPage)
+  }
+
+  /// Gives up the New Page the walkthrough after Set Up ends on, and its search: a modal, which holds the next card back.
+  static func leaveLanding(_ app: AppState, keeping kept: Set<UUID> = []) {
+    E2ECommandDriver.system?.env.modals.dismiss()
+    for page in freshNewPages(app) where !kept.contains(page.id) { app.actions.discardNewPage(page) }
   }
 
   /// A wait that says what Tips looked like when it gave up.

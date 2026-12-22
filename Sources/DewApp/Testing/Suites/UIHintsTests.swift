@@ -1868,6 +1868,53 @@ extension UISuites {
       _ = ctx.capture(w, "tips-empty-home-after-walkthrough")
     }
 
+    s.test("tips: the walkthrough after Set Up ends on a New Page with pages in the workspace too, finished or skipped; Help's replay leaves the page shown",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      _ = try await ctx.workspace(d, "Tips imported home", tree: [("One", []), ("Two", [])])
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      let pages = home.tabs.map(\.id)
+      ctx.expectEqual(pages.count, 2, "it has pages")
+      for ending in [HintEvent.tourFinish, .tourSkip] {
+        ctx.expect(hints.setupFinished(cohort: .imported, tour: true), "the walkthrough starts")
+        try await wait(ctx, hints, "the first card") { hints.isTourRunning && hints.tourCard != nil }
+        hints.send(ending)
+        try await ctx.waitUntil("a New Page with its search open (\(ending))", timeout: 5) {
+          !hints.isTourRunning && home.primaryTab?.isFreshNewPage == true && env.isEmbeddedNewPageSearch(env.modals.modal)
+        }
+        ctx.expect(app.currentWorkspace === home && pages.allSatisfy { id in home.tabs.contains { $0.id == id } }, "its pages stay")
+        ctx.expectEqual(home.tabs.count, pages.count + 1, "one New Page")
+        if let screen = w.screen { await ctx.sleep(1); _ = ctx.captureScreen(screen, "tips-imported-home-after-walkthrough") }
+        env.modals.dismiss()
+        if let page = home.primaryTab, page.isFreshNewPage { app.actions.discardNewPage(page) }
+        try await ctx.waitUntil("the New Page given up", timeout: 3) { home.tabs.count == pages.count }
+      }
+      // Help's Restart walkthrough picked right there, the New Page's search open: its card comes, the search gone.
+      env.newPageCommand(inSide: false)
+      try await ctx.waitUntil("a New Page's search open", timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) }
+      let landing = try ctx.unwrap(home.primaryTab, "the New Page")
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the replay's first card over the New Page", timeout: 8) {
+        hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false
+      }
+      await ctx.sleep(0.5)
+      ctx.expect(env.modals.modal == nil && hints.tourCard?.hidden == false, "the search doesn't come back over the card")
+      ctx.expect(home.primaryTab === landing, "the New Page stays")
+      hints.send(.tourSkip)
+      try await wait(ctx, hints, "that replay is over") { !hints.isTourRunning }
+      TipsE2E.leaveLanding(app)
+      await d.e2eSelectTab(id: pages[0].uuidString)
+      try await ctx.waitUntil("a page shown", timeout: 3) { home.primaryTab?.id == pages[0] }
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the replay's first card", timeout: 8) { hints.isTourRunning && hints.tourCard != nil }
+      hints.send(.tourSkip)
+      try await wait(ctx, hints, "the replay is over") { !hints.isTourRunning }
+      await ctx.sleep(0.5)
+      ctx.expect(home.primaryTab?.id == pages[0] && home.tabs.count == pages.count, "Help's replay leaves the page shown")
+    }
+
     // "Show me" keeps ✓ + Next without granting mastery credit and detaches genuine subpages; "Skip tour" ends the tour
     // at once, sweeps practice pages, leaves the sidebar out (docked), and opens the Ask Dew skip receipt in the footer.
     // In a small window the tour opens the hidden sidebar over the page, and it closes again at the end.

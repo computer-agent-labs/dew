@@ -1485,10 +1485,14 @@ extension AppState: CommandContext {
 
   // MARK: Tips
 
-  /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
+  /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`). From a New Page its
+  /// own search goes, the page staying: a search up holds the tour's card back, so nothing would seem to happen.
   func startWalkthrough() {
     let pendingCohort = (NSApp.delegate as? AppDelegate)?.onboarding?.consumePendingWalkthroughCohort()
     hints?.restartTour(cohort: pendingCohort)
+    if hints?.isTourRunning == true, let env = commandSystem?.env, env.isEmbeddedNewPageSearch(env.modals.modal) {
+      env.modals.dismiss()
+    }
   }
   func endWalkthrough() { hints?.tourSkip() }
   func hideTip() { hints?.hideTip() }

@@ -91,6 +91,11 @@ public final class ExtensionPagesAfterTour {
     return tourHolds() ?? true
   }
 
+  /// Whether a page comes in front once nothing holds any more (`release`).
+  public var hasWaitingPages: Bool {
+    isArmed && (folderPageWaits() || !carried.isEmpty || runtime?.heldChromeMadeTabs.isEmpty == false)
+  }
+
   /// The pages kept for a quit, as saved now.
   public var savedPages: [SavedPage] {
     defaults.data(forKey: Self.savedKey).flatMap { try? JSONDecoder().decode([SavedPage].self, from: $0) } ?? []

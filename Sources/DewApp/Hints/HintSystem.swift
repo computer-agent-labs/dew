@@ -216,6 +216,9 @@ final class HintSystem {
   @ObservationIgnored private var resultKeys: Any?
   /// The person asked for this tour themselves (Help › Restart walkthrough): it runs with Tips off too.
   @ObservationIgnored private var tourAskedFor = false
+  /// This tour is the one right after Set Up, started this launch (`setupFinished`), not Help's Restart walkthrough nor one
+  /// picked up again after a quit: its end starts the person on a New Page (`landOnNewPage`).
+  @ObservationIgnored private var tourFollowsSetup = false
   /// The tour waits for something only a look can tell (the app getting ready, its control coming into sight), and
   /// until when it keeps looking (uptime).
   @ObservationIgnored private var tourWaits = false
@@ -1412,6 +1415,7 @@ final class HintSystem {
     let tours = toursAfterSetup(tour)
     setupOffer = tours && !dewAgentSetup ? offer : nil
     countedOffer = false
+    tourFollowsSetup = tours
     if tours { defaults.set(dewAgentSetup, forKey: Self.dewAgentSetupKey) }
     if tours, pause > .zero {
       tourPreparesAt = ProcessInfo.processInfo.systemUptime + Double(pause.components.seconds)
@@ -1433,12 +1437,16 @@ final class HintSystem {
   func restartTour(cohort: TourCohort? = nil) {
     guard isEnabled else { return }
     tourAskedFor = true
+    tourFollowsSetup = false
     setupOffer = nil
     // A restart is never the welcome card's tour: a tick still stored (kept by a build before it went with its tour)
     // doesn't ask Set Up with Dew.
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
     send(.tourRestart(cohort: cohort ?? engine.ledger.tour.cohort ?? .fresh))
   }
+
+  /// Restart walkthrough was picked in `app`'s window and its first card isn't up yet.
+  func isReplayStarting(in app: AppState) -> Bool { tourAskedFor && tour?.app === app && tour?.step == .first && tourCard == nil }
 
   /// Settings › Reset tips (`AppState.performBackendAction(.resetNudges)`, which says so with its toast): what was
   /// learned and shown starts over; the pacing stays, so nothing pops up at once.
@@ -1550,6 +1558,7 @@ final class HintSystem {
   func tourOpenOffer() {
     guard tourCard?.offerButton != nil, tourCard?.hidden == false, let offer = setupOffer,
           let app = tour?.app, canOpenOffer(in: app) else { return }
+    tourFollowsSetup = false   // what they picked opens over the pages they have, with no New Page
     tourFinish()
     // Ending the tour drops `setupOffer`; recheck the window and the page with the offer kept above. Closing practice
     // pages can change the active page and its privacy settings.
@@ -3018,20 +3027,29 @@ final class HintSystem {
     cardDoneRow = nil
     clearTourSections()
     sweepPracticePages(clearHome: true)
-    // A fresh account can finish its walkthrough with no genuine pages. Leave its regular workspace on a usable New
-    // Page, using the same command path as ⌘T so the page's own search is open and ready for typing (design rule M12).
-    let targetApp = run?.app.flatMap { $0.isClosed ? nil : $0 } ?? keyApp
-    if let app = targetApp, app.isActiveWindow, let workspace = app.currentWorkspace,
-       !workspace.isPrivate, !workspace.isBuiltIn, workspace.tabs.isEmpty,
-       let env = services?.commandSystem?.env {
-      env.newPageCommand(inSide: false)
-    }
+    landOnNewPage(after: run)
     // The sidebar stays as it is: the tour opened it docked, the person's own from here on. Only one it opened over the
     // page (a small window, focus mode) and still out there closes again.
     if let run, run.showedSidebar, let app = run.app, !app.isClosed, app.layout.showLeftPanel,
        app.layout.leftPanelFloatingEnabled {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = false }
     }
+  }
+
+  /// The tour is over: a usable New Page, by the same command path as ⌘T, so the page's own search is open and ready for
+  /// typing (design rule M12). In a regular workspace with no pages, after any tour. After the tour that follows Set Up,
+  /// with pages too (an import's): they stay in the sidebar, none of them opened by itself. Not over something already
+  /// open for keys, nor when extensions' pages or "From folders on your Mac" waited for the tour: one of those comes in
+  /// front now.
+  private func landOnNewPage(after run: TourRun?) {
+    let followsSetup = tourFollowsSetup
+    tourFollowsSetup = false
+    let targetApp = run?.app.flatMap { $0.isClosed ? nil : $0 } ?? keyApp
+    guard let app = targetApp, app.isActiveWindow, let workspace = app.currentWorkspace,
+          !workspace.isPrivate, !workspace.isBuiltIn, let env = services?.commandSystem?.env else { return }
+    let startsThere = followsSetup && env.modals.modal == nil && services?.extensionPagesAfterTour.hasWaitingPages != true
+    guard workspace.tabs.isEmpty || startsThere else { return }
+    env.newPageCommand(inSide: false)
   }
 
   /// Clears the temporary section drop-zone display on every workspace when leaving `.sidebar` or ending the tour.
@@ -3107,6 +3125,7 @@ final class HintSystem {
     if let run = tour, run.showedSidebar, let app = run.app, !app.isClosed { app.layout.showLeftPanel = false }
     tour = nil
     tourAskedFor = false
+    tourFollowsSetup = false
     tourWaits = false
     tourCard = nil
     lazySearchLine = nil
