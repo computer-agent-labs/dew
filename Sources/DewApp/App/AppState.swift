@@ -504,6 +504,13 @@ final class AppState {
     keptCheatSheet = nil
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
+    // What's typed in its New Pages' searches stays with them for the next window that shows them: a closed window may lay
+    // its page cards out no more, so they don't keep it themselves.
+    for live in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0?.liveState }) {
+      guard let model = live.searchModel else { continue }
+      live.searchDraft = model.draft
+      live.searchModel = nil
+    }
     displayedPrimaryTab = nil
     displayedSecondaryTab = nil
     commandHold.uninstall()

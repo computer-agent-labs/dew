@@ -1854,12 +1854,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // With Classic sidebar off, a fresh New Page sits right under its button, which stays, and the page's row fades out
     // like any other. With it on, a fresh New Page left (Esc, a click out) takes its section's New Page row's place and
     // the button goes at once, so the page's row goes at once and the button fades in where it was. Not during a drag,
-    // nor for a page that stayed ("Allow multiple empty pages"): its button never left.
+    // nor with "Allow multiple empty pages" on: the button never left.
     var swapped = IndexSet()
-    let emptyPagesStay = app.preferences.multipleEmptyPages
-    if !PinnedSection.isEnabled, app.sidebar.tabDrag == nil {
+    if !PinnedSection.isEnabled, !app.preferences.multipleEmptyPages, app.sidebar.tabDrag == nil {
       for i in removals {
-        guard case .tab(let tab, let section) = old[i].kind, tab.isFreshNewPage, !emptyPagesStay || tab.liveState.goesWhenLeft, !newIDSet.contains(old[i].id),
+        guard case .tab(let tab, let section) = old[i].kind, tab.isFreshNewPage, !newIDSet.contains(old[i].id),
               i + 1 < old.count, case .createPage(let next) = old[i + 1].kind, next == section else { continue }
         swapped.insert(i)
       }

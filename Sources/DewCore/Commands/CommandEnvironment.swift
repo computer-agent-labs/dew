@@ -572,14 +572,14 @@ public final class CommandEnvironment {
     return true
   }
 
-  /// Modern: an empty page that stays (`CommandContext.keepsEmptyPage`) and isn't shown any more has left its own
+  /// Modern: an empty page that stayed ("Allow multiple empty pages") and isn't shown any more has left its own
   /// search, so stepping back onto it with Dew's single keys doesn't put the caret in its field, which would take the
-  /// next one. Classic has the caret there again, as other browsers do.
+  /// next one; what was typed in it still shows. Classic has the caret there again, as other browsers do.
   private func leaveSearchOfKeptPagesNotShown() {
     let window = ownSearch
-    guard shortcuts.mappingMode == .modern, !window.pages.isEmpty else { return }
+    guard shortcuts.mappingMode == .modern, !window.pages.isEmpty, context.boolPreference(.multipleEmptyPages) else { return }
     for page in window.pages where page != context.primaryTabID && page != context.secondaryTabID
-      && !window.left.contains(page) && context.keepsEmptyPage(page) {
+      && !window.left.contains(page) && context.tab(page)?.isFreshNewPage == true {
       window.left.insert(page)
     }
   }

@@ -704,6 +704,25 @@ final class QuickWorkspaceTests: XCTestCase {
     actions.discardNewPage(page)
     XCTAssertTrue(quick.tabs.isEmpty)
     XCTAssertTrue(library.currentWorkspace === home, "Esc goes back where Q was pressed")
+
+    // Something typed in its search: left for another workspace it stays, and Q goes back to it.
+    let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
+    let search = LazySearchModel(env: env, request: LazySearchRequest(createLastTab: true))
+    search.searchText = "later"
+    let typed = try XCTUnwrap(actions.openQuick())
+    typed.liveState.searchModel = search
+    actions.goToWorkspace(home, opensNewPage: false)
+    XCTAssertEqual(quick.tabs, [typed])
+    XCTAssertTrue(actions.openQuick() === typed)
+    actions.discardNewPage(typed)
+    XCTAssertTrue(quick.tabs.isEmpty, "Esc still gives it up")
+    actions.preferences.multipleEmptyPages = false
+    let off = try XCTUnwrap(actions.openQuick())
+    off.liveState.searchDraft = search.draft
+    XCTAssertNil(off.takeSearchDraft(), "the switch off: no text comes back")
+    off.liveState.searchModel = search
+    actions.goToWorkspace(home, opensNewPage: false)
+    XCTAssertTrue(quick.tabs.isEmpty, "and the page goes, as ever")
   }
 
   /// Empty workspace, attached side page, and excluded transitions (`goToTab`, Agents, Playground, other window,

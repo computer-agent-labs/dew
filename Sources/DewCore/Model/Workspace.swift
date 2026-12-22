@@ -162,10 +162,9 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var tabsArray: [BrowserTab] { tabs }
 
   /// The main (or side) list holds a fresh New Page: its "New Page" button is hidden then (with
-  /// Classic sidebar on, as before the Pinned section). Not one that stays (`BrowserTab.staysEmpty`): the button opens
-  /// another.
+  /// Classic sidebar on, as before the Pinned section). Not with "Allow multiple empty pages" on: the button opens another.
   public func holdsFreshNewPage(inSide: Bool) -> Bool {
-    (inSide ? secondaryTabs : primaryTabs).contains { $0.isFreshNewPage && !$0.staysEmpty }
+    library?.multipleEmptyPagesSetting() != true && (inSide ? secondaryTabs : primaryTabs).contains(where: \.isFreshNewPage)
   }
 
   public func addToTabs(_ tab: BrowserTab) {

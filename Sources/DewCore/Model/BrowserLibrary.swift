@@ -184,9 +184,9 @@ public final class BrowserLibrary {
   public nonisolated static let favoriteCeiling = favoriteRowChoices.upperBound * favoritesPerRow
   /// The rows `value` stands for, nil when it isn't one of `favoriteRowChoices`.
   public nonisolated static func favoriteRows(_ value: Int) -> Int? { favoriteRowChoices.contains(value) ? value : nil }
-  /// "Favorite rows" (`Preferences.favoriteRows`), read through `BrowserActions`; the default without one (tests, previews).
   /// "Allow multiple empty pages" (`Preferences.multipleEmptyPages`), read where pages and lists ask (`BrowserTab.staysEmpty`).
   @ObservationIgnored public var multipleEmptyPagesSetting: @MainActor () -> Bool = { false }
+  /// "Favorite rows" (`Preferences.favoriteRows`), read through `BrowserActions`; the default without one (tests, previews).
   @ObservationIgnored public var favoriteRowsSetting: @MainActor () -> Int = { BrowserLibrary.defaultFavoriteRows }
   /// How many favorites the person can have in a set: adding one (a drop, Add to favorites, the picker, setup, an import)
   /// stops here. A set can hold more (up to `favoriteCeiling`) after the rows went down, or from another Mac: those stay.

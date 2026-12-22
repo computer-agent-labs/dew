@@ -334,12 +334,12 @@ public enum SidebarRowsBuilder {
   }
 
   /// The workspace's only page, when it's a fresh New Page in Main: no folder, not in the split screen, and not pinned
-  /// (one pinned on an earlier build stays above the hairline, with the button under it), nor one that stays
-  /// (`BrowserTab.staysEmpty`: the button opens another). Read from the workspace,
+  /// (one pinned on an earlier build stays above the hairline, with the button under it). None with
+  /// "Allow multiple empty pages" on: the button stays, to open another. Read from the workspace,
   /// without its rows: the column asks on every redraw, whatever the workspace holds.
   static func loneFreshNewPage(in workspace: Workspace) -> BrowserTab? {
-    guard workspace.folders.isEmpty, workspace.tabs.count == 1, let page = workspace.tabs.first,
-          !page.displayInSideView, page.isFreshNewPage, !page.staysEmpty, !PinnedSection.contains(page) else { return nil }
+    guard workspace.library?.multipleEmptyPagesSetting() != true, workspace.folders.isEmpty, workspace.tabs.count == 1, let page = workspace.tabs.first,
+          !page.displayInSideView, page.isFreshNewPage, !PinnedSection.contains(page) else { return nil }
     return page
   }
 

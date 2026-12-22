@@ -461,6 +461,50 @@ extension UISuites {
       ctx.expect(first.rightPanel.showing && workspaceA.secondaryTab === side, "the first window's split screen is still open on A's side page")
     }
 
+    // With "Allow multiple empty pages" on: what's typed in an empty page's search stays with the page when its window
+    // closes, for the window that shows its workspace next.
+    s.test("windows: closing a window keeps what's typed in its empty page for the window that shows it next", timeout: 60,
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let system = try ctx.unwrap(first.commandSystem, "command system")
+      let multiple = first.preferences.multipleEmptyPages
+      ctx.onCleanup { system.env.modals.dismiss(); first.preferences.multipleEmptyPages = multiple }
+      let a = try await ctx.workspace(d, "Typed A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let b = try await ctx.workspace(d, "Typed B", tree: [("b", [])], urls: [try ctx.fixture("/nav/b.html")])
+      let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+      first.preferences.multipleEmptyPages = true
+
+      first.openNewWindow()
+      try await ctx.waitUntil("a second window opens", timeout: 4) { windows.open.count == 2 && windows.active !== first }
+      let second = try ctx.unwrap(windows.active, "second window's state")
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      await d.e2eSelectWorkspace(id: b.ws)
+      try await ctx.waitUntil("the second window shows B", timeout: 10) { ctx.isDisplayed(d, w2, b["b"]) }
+      system.env.modals.dismiss()
+      system.env.run(.newPage, keyboardShortcut: true)
+      try await ctx.waitUntil("a New Page there, its search open", timeout: 4) {
+        workspaceB.primaryTab?.isFreshNewPage == true && system.env.isEmbeddedNewPageSearch(system.env.modals.modal)
+      }
+      let page = try ctx.unwrap(workspaceB.primaryTab, "the New Page")
+      await ctx.sleep(0.3)
+      await E2EInput.type("half a thought", in: w2)
+      try await ctx.waitUntil("typed", timeout: 3) { system.currentLazySearchModel?.searchText == "half a thought" }
+
+      windows.close(second)
+      try await ctx.waitUntil("the second window closes", timeout: 4) { windows.open.count == 1 && second.isClosed && windows.active === first }
+      ctx.expect(workspaceB.tabs.contains(page), "the empty page stays")
+      try await ctx.env.ensureForeground(w)
+      await d.e2eSelectWorkspace(id: b.ws)
+      try await ctx.waitUntil("the first window shows it", timeout: 4) { first.displayedPrimaryTab === page }
+      try await ctx.waitUntil("with what was typed", timeout: 4) { page.liveState.searchModel?.searchText == "half a thought" }
+    }
+
     // "Current workspace only" counted the windows' workspaces only when a page loaded or a window
     // switched workspace, not when a window opened or closed.
     s.test("windows: notifications from the current workspace only: a page another window shows isn't muted, and is again once it closes",

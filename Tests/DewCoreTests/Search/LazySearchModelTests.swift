@@ -57,6 +57,56 @@ final class LazySearchModelTests: XCTestCase {
     }
   }
 
+  /// What was typed in a New Page's search, left and shown again (`Draft`): its text, mode and ⇧ chip, with rows of its own,
+  /// and still not the person's when it wasn't. Nothing is kept of an empty field, or once a row ran.
+  func testADraftPutsBackWhatWasInTheField() throws {
+    let page = context.newPage(inSide: false)
+    let request = LazySearchRequest(createLastTab: true, newPageID: page)
+    let left = makeModel(request)
+    XCTAssertNil(left.draft, "an empty field")
+    left.filter = .history
+    left.lockedModifiers = .side
+    left.searchText = "git hub"
+    let draft = try XCTUnwrap(left.draft)
+    XCTAssertEqual(draft.caret, NSRange(location: 7, length: 0), "the caret after the text")
+    left.releaseClosedState()
+
+    let back = makeModel(request)
+    back.restore(draft)
+    XCTAssertEqual(back.searchText, "git hub")
+    XCTAssertEqual(back.filter, .history)
+    XCTAssertEqual(back.lockedModifiers, .side)
+    XCTAssertEqual(back.restoredCaret, draft.caret)
+    XCTAssertFalse(back.textNotTypedByPerson)
+
+    // Its page sent to the other pane meanwhile: that pane's ⇧, not the one it opened with.
+    let side = LazySearchRequest(modifiers: .side, createLastTab: true, newPageID: page)
+    let inMain = makeModel(request), inSide = makeModel(side)
+    inMain.searchText = "git"
+    inSide.searchText = "git"
+    let (fromMain, fromSide) = (try XCTUnwrap(inMain.draft), try XCTUnwrap(inSide.draft))
+    let nowInSide = makeModel(side), nowInMain = makeModel(request)
+    nowInSide.restore(fromMain)
+    nowInMain.restore(fromSide)
+    XCTAssertEqual(nowInSide.lockedModifiers, .side)
+    XCTAssertEqual(nowInMain.lockedModifiers, [])
+
+    let plain = makeModel(request)
+    plain.searchText = "github"
+    let rows = plain.flatOptions.map(\.id)
+    let again = makeModel(request)
+    again.restore(try XCTUnwrap(plain.draft))
+    XCTAssertEqual(again.flatOptions.map(\.id), rows, "the rows for it")
+    XCTAssertFalse(rows.isEmpty)
+    again.choose(at: 0)
+    XCTAssertNil(again.draft, "a row ran: nothing left to keep")
+
+    let prefilled = makeModel(LazySearchRequest(text: "from a page", createLastTab: true, newPageID: page))
+    let other = makeModel(request)
+    other.restore(try XCTUnwrap(prefilled.draft))
+    XCTAssertTrue(other.textNotTypedByPerson, "text the person didn't type stays so")
+  }
+
   // MARK: Empty state
 
   /// The empty bar: the page you were last on first, then recent pages and the other workspaces,

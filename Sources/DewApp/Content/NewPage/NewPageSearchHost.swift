@@ -10,8 +10,8 @@ import DewCore
 /// first commit, type-ahead, the indexes, the spare browser and preloads follow it as they follow the floating bar.
 /// Another bar or a dialog over the page sets the field aside with its text and caret (`LazySearch.setAside`); once
 /// nothing is up the page's search comes back (`CommandEnvironment.restoreEmbeddedNewPageSearch`), with the same model
-/// when it's still in use (`keptModel`), else a fresh one (a finish that left the page shown). Leaving the page drops
-/// what was typed: no draft store.
+/// when it's still in use (`keptModel`), else a fresh one (a finish that left the page shown). Leaving the page keeps
+/// what was typed with the page (`TabLiveState.searchDraft`), and showing it again brings it back (`bringBackDraft`).
 ///
 /// The glass (never solid): the picture stays sharp, and the field, rows and answer lie on `EmbossedCard`s in their
 /// page-glass mode (`EmbossedCard.PageGlass`): the New Page's own blurred picture inside their shape, a tint of the
@@ -41,7 +41,7 @@ final class NewPageSearchHost: NSView {
   private let spec = NewPageSearchLook.spec
   /// The field card's and the rows' card's frames as laid out (E2E: the captures log them).
   var cardFrames: (field: CGRect?, rows: CGRect?) { (fieldCard?.frame, rowsCard?.frame) }
-  /// The page it's for: another page in this view drops the bar and what was typed.
+  /// The page it's for: another page in this view parks the bar, what was typed kept with the page.
   private weak var tab: BrowserTab?
   private var tabID: UUID?
   /// The session shown (nil: none, or set aside under another bar or a dialog).
@@ -171,12 +171,14 @@ final class NewPageSearchHost: NSView {
 
   // MARK: The session
 
-  /// Shows the search for `tab` (the page card's page): another page drops its words and parks the bar for reuse, and
-  /// the session of the page that went with it (`pageLeft`).
+  /// Shows the search for `tab` (the page card's page): another page takes its words with it (`keepDraft`) and parks the
+  /// bar for reuse, and the session of the page that went goes (`pageLeft`).
   func show(tab: BrowserTab) {
     let hadOtherTab = tabID != nil && tabID != tab.id
     if tabID != tab.id {
       parkSearch()
+      // The page comes from this window's other pane, whose card may update after this one: its words come along now.
+      for other in Self.hosts.allObjects where other !== self && other.app === app && other.tabID == tab.id { other.parkSearch() }
       self.tab = tab
       tabID = tab.id
       if hadOtherTab { pageLeft() }
@@ -243,14 +245,39 @@ final class NewPageSearchHost: NSView {
   private func parkSearch() {
     if let bar = keptSearch, bar.isShown {
       bar.setAside()
+      keepDraft(of: bar)
       bar.close()
     }
     clearSessionOverlays()
   }
 
+  /// The page goes out of view: what's in its search stays with it (nothing once it's used, or with an empty field). Not
+  /// once its window closed, which kept it already (`AppState.windowDidClose`).
+  private func keepDraft(of bar: LazySearch) {
+    guard let live = tab?.liveState, live.searchModel === bar.model else { return }
+    var draft = bar.model.draft
+    draft?.selection = bar.setAsideSelection
+    live.searchDraft = draft
+    live.searchModel = nil
+  }
+
+  /// The page shown again had something typed in its search: it's there at once, at rest, as when a click left it. Its
+  /// session, when it comes, goes on with the same model (`keptModel`). Only while commands act on this window: the model
+  /// reads its pages and whether it's incognito from there (another window's would search for an incognito page's words).
+  private func bringBackDraft() {
+    guard search == nil, let tab, tab.liveState.searchDraft != nil,
+          let system = app.commandSystem, (system.env.context as? AppState) === app, let draft = tab.takeSearchDraft() else { return }
+    // Another bar with the keyboard meanwhile (the other pane's search, a floating one) keeps its place.
+    let typedIn = CommandBarFieldRegistry.field
+    showBar(system.newPageModel(for: tab.id, inSide: inSide, draft: draft), sessionID: nil, system: system)
+    if CommandBarFieldRegistry.field == nil { CommandBarFieldRegistry.field = typedIn }
+    observation?.resync()
+  }
+
   private func dropSearch() {
     if let bar = keptSearch {
       bar.setAside()
+      if bar.isShown { keepDraft(of: bar) }
       bar.close()
       bar.dismantle()
       bar.removeFromSuperview()
@@ -288,6 +315,7 @@ final class NewPageSearchHost: NSView {
   /// nothing is up.
   func sync() {
     guard let system = app.commandSystem else { return }
+    bringBackDraft()
     if let session = wantedSession() {
       if session.id != sessionID { attach(session: session.id, request: session.request, system: system) }
     } else if sessionID != nil {
@@ -331,20 +359,7 @@ final class NewPageSearchHost: NSView {
   private func attach(session id: UUID, request: LazySearchRequest, system: CommandSystem) {
     let model = system.lazySearchModel(modalID: id, request: request)
     sessionID = id
-    if let bar = keptSearch {
-      if bar.isShown, bar.model === model { bar.resume(sessionID: id) } else { bar.reopen(model: model, sessionID: id) }
-    } else {
-      let bar = LazySearch(system: system, app: app, model: model, sessionID: id, embedded: spec)
-      bar.onEmbeddedHeightChange = { [weak self] modeChanged in
-        if modeChanged { self?.layOutAtOnce = true }
-        self?.needsLayout = true
-      }
-      bar.onAlreadyHere = { [weak self] in self?.showAlreadyHere() }
-      bar.setAccessibilityIdentifier("newPageSearch.bar")
-      ViewAnchors.tag(bar, "newPageSearch.bar")
-      addSubview(bar)
-      keptSearch = bar
-    }
+    if let bar = keptSearch, bar.isShown, bar.model === model { bar.resume(sessionID: id) } else { showBar(model, sessionID: id, system: system) }
     answer?.stop()
     answer?.removeFromSuperview()
     answer = nil
@@ -353,6 +368,28 @@ final class NewPageSearchHost: NSView {
     observation?.resync()
     laidOut = false
     needsLayout = true
+  }
+
+  /// The page's bar showing `model`: the kept one opened again, else one made.
+  private func showBar(_ model: LazySearchModel, sessionID id: UUID?, system: CommandSystem) {
+    tab?.liveState.searchModel = model
+    defer {
+      if let caret = model.restoredCaret {
+        model.restoredCaret = nil
+        keptSearch?.placeRestoredCaret(caret)
+      }
+    }
+    if let bar = keptSearch { return bar.reopen(model: model, sessionID: id) }
+    let bar = LazySearch(system: system, app: app, model: model, sessionID: id, embedded: spec)
+    bar.onEmbeddedHeightChange = { [weak self] modeChanged in
+      if modeChanged { self?.layOutAtOnce = true }
+      self?.needsLayout = true
+    }
+    bar.onAlreadyHere = { [weak self] in self?.showAlreadyHere() }
+    bar.setAccessibilityIdentifier("newPageSearch.bar")
+    ViewAnchors.tag(bar, "newPageSearch.bar")
+    addSubview(bar)
+    keptSearch = bar
   }
 
   /// ⌘T on this New Page, already shown: the search presses down and springs back about its field's card, as a key does

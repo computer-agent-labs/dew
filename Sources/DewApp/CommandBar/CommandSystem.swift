@@ -443,7 +443,20 @@ final class CommandSystem {
       return kept
     }
     let model = LazySearchModel(env: env, request: request, suggestionsClient: suggestionsClient)
+    // Its page's own search opened before the page is drawn again: what was typed there comes back with it.
+    if env.isEmbeddedNewPageSearch(.lazySearch(request)), let page = request.newPageID,
+       let draft = (env.context as? AppState)?.findTab(page)?.takeSearchDraft() {
+      model.restore(draft)
+    }
     lazySearchSession = (modalID, model)
+    return model
+  }
+
+  /// The model a New Page left with something typed shows again, at rest until its search opens (`NewPageSearchHost`).
+  func newPageModel(for page: UUID, inSide: Bool, draft: LazySearchModel.Draft) -> LazySearchModel {
+    let request = LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: true, newPageID: page)
+    let model = LazySearchModel(env: env, request: request, suggestionsClient: suggestionsClient)
+    model.restore(draft)
     return model
   }
 }

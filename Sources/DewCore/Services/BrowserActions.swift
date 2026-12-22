@@ -206,7 +206,7 @@ public final class BrowserActions {
     // A blank New Page isn't a page used yet: showing it leaves a ⌥[ walk as it is (Esc, and ⌥] goes forward again).
     // Its first address settles the walk (`TabRuntime.navigate`).
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
-    if let previous, previous.isFreshNewPage, !previous.staysEmpty, previous.workspace === workspace { pruneFreshNewPage(previous) }
+    if let previous, previous.isFreshNewPage, !previous.staysWhenLeft, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
@@ -220,7 +220,7 @@ public final class BrowserActions {
     if let tab, tab.displayInSideView, workspace.attachedMain(of: tab) == nil { workspace.liveState.lastLooseSide = tab }
     if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
     if tab == nil, workspace === library.currentWorkspace { fx.showSideHome() }
-    if let previous, previous.isFreshNewPage, !previous.staysEmpty, previous.workspace === workspace { pruneFreshNewPage(previous) }
+    if let previous, previous.isFreshNewPage, !previous.staysWhenLeft, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
 
@@ -343,12 +343,12 @@ public final class BrowserActions {
   }
 
   /// A window stopped showing `workspace` (switched away, or closed): its fresh New Pages go, but the ones that stay
-  /// (`BrowserTab.staysEmpty`), and an emptied incognito workspace closes. One that closes when empty and holds nothing
+  /// (`BrowserTab.staysWhenLeft`), and an emptied incognito workspace closes. One that closes when empty and holds nothing
   /// but empty pages closes too: none is kept in it.
   public func windowDidLeave(_ workspace: Workspace) {
     if workspace.isAgents { workspace.liveState.hubLeftAt = clock() }
     let closes = workspace.closesWhenEmpty && workspace.tabs.allSatisfy(\.isFreshNewPage)
-    let freshPages = workspace.tabs.filter { $0.isFreshNewPage && (closes || !$0.staysEmpty) }
+    let freshPages = workspace.tabs.filter { $0.isFreshNewPage && (closes || !$0.staysWhenLeft) }
     for page in freshPages { pruneFreshNewPage(page) }
     checkToClosePrivateWorkspace(workspace)
   }
@@ -2019,9 +2019,10 @@ public final class BrowserActions {
       && !workspace.isBuiltIn
     // A workspace with no page selected (its pages unloaded by hand, or none yet) keeps none: its New Page's Esc goes back
     // to no page, and nothing loads by itself.
-    // Already on an empty page that stays (`BrowserTab.staysEmpty`): it's the one landed on.
-    if landsOnNewPage, workspace.primaryTab?.staysEmpty != true {
-      _ = newPage(inSide: false, in: workspace, openCommandBar: false, byItself: true)
+    // Already on an empty page that stays (`BrowserTab.staysEmpty`): it's the one landed on, with the keyboard.
+    if landsOnNewPage {
+      if workspace.primaryTab?.staysEmpty == true { workspace.liveState.focusedOn = .primary }
+      else { _ = newPage(inSide: false, in: workspace, openCommandBar: false, byItself: true) }
     }
     switchWorkspace(to: workspace)
     voluntaryChange = userInitiated

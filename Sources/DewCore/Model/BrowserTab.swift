@@ -257,6 +257,18 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   public var staysEmpty: Bool {
     isFreshNewPage && !liveState.goesWhenLeft && workspace?.library?.multipleEmptyPagesSetting() == true
   }
+  /// Leaving this New Page for another page or workspace keeps it: one that stays, or, with the same switch on, one that
+  /// opened by itself with something typed in its search. (Esc still gives that one up.)
+  public var staysWhenLeft: Bool {
+    staysEmpty || (isFreshNewPage && liveState.hasSearchText && workspace?.library?.multipleEmptyPagesSetting() == true)
+  }
+  /// What was typed in this New Page's search when it was left, for its search now: once, and nothing with "Allow multiple
+  /// empty pages" off or for a page used since.
+  public func takeSearchDraft() -> LazySearchModel.Draft? {
+    let draft = liveState.searchDraft
+    liveState.searchDraft = nil
+    return isFreshNewPage && workspace?.library?.multipleEmptyPagesSetting() == true ? draft : nil
+  }
   /// The page is its workspace's main-pane page. Read through `primaryOf` first: a view that asks of a page that isn't
   /// (every sidebar row but one) then depends on that page's own count, not on the workspace's `primaryTab`, so showing
   /// another page (⌘T's bar closing, a switch) redraws only the two rows whose answer changes, not every row the list

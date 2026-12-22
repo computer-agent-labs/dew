@@ -1565,6 +1565,148 @@ extension UISuites {
       ctx.capture(w, "multiple-empty-pages-after")
     }
 
+    // With "Allow multiple empty pages" on, what's typed in an empty page's search is there when the page is shown again,
+    // each page its own, across pages and workspaces: with the caret back after it in Classic, at rest in Modern (Dew
+    // keeps its single keys) until its search is asked for. Junk drawer's page, opened by Q, stays too once typed in.
+    s.test("settings: Allow multiple empty pages keeps what's typed in each empty page",
+           timeout: 90, requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let env = system.env
+      let saved = (multiple: app.preferences.multipleEmptyPages, mode: env.settings.settings.shortcutMappingMode)
+      let quick = app.actions.ensureQuick()
+      let quickBefore = Set(quick.tabs.map(\.id))
+      let start = app.currentWorkspace
+      let tree = try await ctx.workspace(d, "Typed Pages", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      ctx.onCleanup {
+        env.modals.dismiss()
+        for page in quick.tabs where !quickBefore.contains(page.id) { app.actions.removingTab(page, userInitiated: false, canUndo: false) }
+        app.preferences.multipleEmptyPages = saved.multiple
+        if env.settings.settings.shortcutMappingMode != saved.mode { env.setMappingMode(saved.mode) }
+        // Not left in Junk drawer, the last one it was in: the next test's page there would take it out as it closes.
+        if let start { app.actions.goToWorkspace(start, opensNewPage: false) }
+        await d.e2eDeleteWorkspace(id: tree.ws)
+      }
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "workspace")
+      let a = try ctx.unwrap(ws.tabs.first, "a")
+      app.preferences.multipleEmptyPages = true
+      try await ctx.env.ensureForeground(w)
+
+      /// The text in the New Page's field on screen; nil when its field at rest (no text) or none shows.
+      @MainActor func shownText(_ view: NSView? = w.contentView, inHost: Bool = false) -> String? {
+        guard let view, !view.isHidden, (view as? NewPageSearchHost)?.inSide != true else { return nil }
+        if inHost, let field = view as? NavigableNSTextField { return field.stringValue }
+        for sub in view.subviews { if let text = shownText(sub, inHost: inHost || view is NewPageSearchHost) { return text } }
+        return nil
+      }
+      @MainActor func fieldHasKeyboard() -> Bool {
+        env.isEmbeddedNewPageSearch(env.modals.modal) && CommandBarFieldRegistry.field?.currentEditor() != nil
+      }
+      @MainActor func newPage(typing text: String) async throws -> BrowserTab {
+        await E2EInput.press(Character("t"), modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘T: a New Page with an empty field", timeout: 4) {
+          fieldHasKeyboard() && app.displayedPrimaryTab === ws.primaryTab && ws.primaryTab?.isFreshNewPage == true && shownText() == ""
+        }
+        await E2EInput.type(text, in: w)
+        try await ctx.waitUntil("typed “\(text)”", timeout: 3) { system.currentLazySearchModel?.searchText == text }
+        return try ctx.unwrap(ws.primaryTab, "the New Page")
+      }
+
+      for mode in [ShortcutMappingMode.classic, .modern] {
+        if env.settings.settings.shortcutMappingMode != mode { env.setMappingMode(mode) }
+        app.actions.goToTab(a)
+        try await ctx.waitUntil("\(mode): on a", timeout: 3) { app.displayedPrimaryTab === a && env.modals.modal == nil }
+        let first = try await newPage(typing: "alpha one")
+        let second = try await newPage(typing: "beta two")
+        app.actions.goToTab(first)
+        try await ctx.waitUntil("\(mode): the first page's own text is back", timeout: 4) {
+          app.displayedPrimaryTab === first && shownText() == "alpha one"
+        }
+        if mode == .modern {
+          await ctx.sleep(0.4)
+          ctx.expect(env.modals.modal == nil && !fieldHasKeyboard(), "Modern: at rest, no caret")
+          ctx.capture(w, "typed-back-modern-at-rest")
+          await E2EInput.press(.space, in: w)
+        }
+        try await ctx.waitUntil("\(mode): its field has the keyboard", timeout: 4) { fieldHasKeyboard() }
+        await ctx.sleep(0.2)
+        await E2EInput.type("!", in: w)
+        try await ctx.waitUntil("\(mode): typing goes on after it", timeout: 3) { system.currentLazySearchModel?.searchText == "alpha one!" }
+        ctx.capture(w, "typed-back-\(mode)")
+
+        app.actions.goToWorkspace(quick, opensNewPage: false)
+        try await ctx.waitUntil("\(mode): in another workspace", timeout: 3) { app.currentWorkspace === quick }
+        await ctx.sleep(0.3)
+        app.actions.goToWorkspace(ws, opensNewPage: false)
+        try await ctx.waitUntil("\(mode): still there after another workspace", timeout: 4) {
+          app.displayedPrimaryTab === first && shownText() == "alpha one!"
+        }
+        app.actions.goToTab(second)
+        try await ctx.waitUntil("\(mode): the second page has its own", timeout: 4) {
+          app.displayedPrimaryTab === second && shownText() == "beta two"
+        }
+        for page in [first, second] { app.actions.removingTab(page, userInitiated: false, canUndo: false) }
+      }
+
+      // Modern: typed in Side and left there with a click, then sent to Main with another page left in Side: the text shows.
+      let sidePage = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/c.html"), switchToTab: true, displayInSideView: true),
+                                    "a side page")
+      try await ctx.waitUntil("Side shows it", timeout: 4) { app.displayedSecondaryTab === sidePage }
+      env.run(.newPageInSide, keyboardShortcut: true)
+      try await ctx.waitUntil("a New Page in Side, its search open", timeout: 4) {
+        ws.secondaryTab?.isFreshNewPage == true && app.displayedSecondaryTab === ws.secondaryTab && fieldHasKeyboard()
+      }
+      let moved = try ctx.unwrap(ws.secondaryTab, "the Side New Page")
+      await E2EInput.type("side words", in: w)
+      try await ctx.waitUntil("typed in Side", timeout: 3) { system.currentLazySearchModel?.searchText == "side words" }
+      ctx.expect(env.leaveNewPagesOwnSearchOnClickOut(), "a click out leaves its search")
+      app.actions.toggleTabInSideView(moved)
+      try await ctx.waitUntil("in Main, its text with it", timeout: 4) { app.displayedPrimaryTab === moved && shownText() == "side words" }
+      ctx.expect(env.modals.modal == nil, "still at rest")
+      ctx.expect(app.displayedSecondaryTab === sidePage, "Side on its other page")
+      for page in [moved, sidePage] { app.actions.removingTab(page, userInitiated: false, canUndo: false) }
+
+      app.actions.goToTab(a)
+      env.run(.goToQuick, keyboardShortcut: true)
+      try await ctx.waitUntil("Q: Junk drawer's New Page", timeout: 4) { app.currentWorkspace === quick && fieldHasKeyboard() }
+      let kept = try ctx.unwrap(quick.primaryTab, "its page")
+      await E2EInput.type("later", in: w)
+      try await ctx.waitUntil("typed there", timeout: 3) { system.currentLazySearchModel?.searchText == "later" }
+      await ctx.sleep(0.2)
+      app.actions.goToTab(a)
+      try await ctx.waitUntil("back on a", timeout: 3) { app.displayedPrimaryTab === a }
+      await ctx.sleep(0.2)
+      app.actions.goToTab(kept)
+      try await ctx.waitUntil("Junk drawer's page kept it", timeout: 4) { app.displayedPrimaryTab === kept && shownText() == "later" }
+
+      // Q again from another page: that page, its caret after the text, so typing adds to it.
+      app.actions.goToTab(a)
+      try await ctx.waitUntil("on a again", timeout: 3) { app.displayedPrimaryTab === a }
+      await ctx.sleep(0.3)
+      env.run(.goToQuick, keyboardShortcut: true)
+      try await ctx.waitUntil("Q: the page kept, ready to type", timeout: 4) {
+        app.displayedPrimaryTab === kept && fieldHasKeyboard() && shownText() == "later"
+      }
+      await ctx.sleep(0.2)
+      await E2EInput.type(" on", in: w)
+      try await ctx.waitUntil("typing goes on after it", timeout: 3) { system.currentLazySearchModel?.searchText == "later on" }
+
+      // A page picked from it that's open elsewhere: its search was used, so Junk drawer keeps no blank page.
+      let model = try ctx.unwrap(system.currentLazySearchModel, "its search")
+      model.searchText = "Nav A"
+      let row = try ctx.unwrap(model.flatOptions.firstIndex {
+        switch $0.action {
+        case .tab(let id, _): id == a.id
+        case .historyItem(_, let open, _): open == a.id
+        default: false
+        }
+      }, "a's row in \(model.flatOptions.map(\.title))")
+      model.choose(at: row)
+      try await ctx.waitUntil("on a, picked from Junk drawer", timeout: 4) { app.displayedPrimaryTab === a }
+      ctx.expect(!quick.tabs.contains(kept), "the page it was picked from went")
+    }
+
     // Settings › Pages & Links › Pages › "When switching workspaces": picks Last visited page or New page, captures
     // Light & Dark stills of the row in Settings, then verifies switching workspaces opens a New Page ready to search
     // and Esc stays in that workspace and returns to its last visited page.

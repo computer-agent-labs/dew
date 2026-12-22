@@ -138,7 +138,7 @@ final class LazySearch: NSView {
   var onAlreadyHere: (() -> Void)?
   /// The field's caret or selection as the bar was set aside (another bar or a dialog over the New Page): put back as it
   /// comes back.
-  private var setAsideSelection: NSRange?
+  private(set) var setAsideSelection: NSRange?
   private var lastFocusRequests = 0
   private var lastCaretRequests = 0
   private var lastAlreadyHere = 0
@@ -535,6 +535,14 @@ final class LazySearch: NSView {
     sessionID = nil
   }
 
+  /// The New Page is back with what was typed in it, its caret at `caret`: at rest with no session, as when set aside, until
+  /// the field takes the keyboard (`resume`).
+  func placeRestoredCaret(_ caret: NSRange) {
+    guard sessionID == nil else { field.field.selectionOnFocus = caret; return }
+    setAside()
+    setAsideSelection = caret
+  }
+
   /// The New Page's search is back for `sessionID` with the same model: the field takes the command bar's place and
   /// the keyboard again, its caret or selection as it was set aside (selected all when there was none).
   func resume(sessionID: UUID) {
@@ -590,7 +598,7 @@ final class LazySearch: NSView {
       onCopyWhenNothingSelected: { [weak app] in app?.hints?.lazySearchLine == nil && model.copyAnswerAboveBar() },
       onTab: { model.handleTab(backward: $0) },
       textRevision: model.textRevision,
-      disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp)
+      disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp && (embedded == nil || sessionID != nil))
     if let embedded {
       config.fontSize = embedded.fontSize
       // The placeholder in the secondary ink (4.5:1), not AppKit's placeholder gray; while the page frosts (a mode

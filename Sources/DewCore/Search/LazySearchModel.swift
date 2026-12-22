@@ -682,6 +682,47 @@ public final class LazySearchModel {
   /// Something is in the field: text, or a mode or site-search chip (the New Page's own search shows its rows then).
   public var hasSomethingInField: Bool { !text.isEmpty || filterValue != nil || siteSearch != nil }
 
+  /// What's in the New Page's own search as its page is left: the text, its mode and where the caret was, so coming back
+  /// to that page finds it as it was (`TabLiveState.searchDraft`). In memory only. Whose the text is goes with it.
+  public struct Draft {
+    var text: String
+    var filter: LazySearchFilter?
+    var siteSearch: SiteSearch?
+    var omniboxExtension: ExtensionSummary?
+    /// The chips turned on in it, not the one it opened with (`openingModifiers`): the page may be in the other pane now.
+    var addedModifiers: LazySearchModifiers
+    var textNotTypedByPerson: Bool
+    var textByAgent: Bool
+    /// The caret or selection; nil: after the text.
+    public var selection: NSRange?
+    public var caret: NSRange { selection ?? NSRange(location: (text as NSString).length, length: 0) }
+  }
+
+  /// What's in the field now; nil when nothing is, or as an option runs: the search is used then, whatever it says.
+  public var draft: Draft? {
+    guard !disabled, !performing, hasSomethingInField else { return nil }
+    return Draft(text: text, filter: filterValue, siteSearch: siteSearch, omniboxExtension: omniboxExtension,
+                 addedModifiers: lockedModifiers.subtracting(openingModifiers),
+                 textNotTypedByPerson: textNotTypedByPerson, textByAgent: textByAgent)
+  }
+  @ObservationIgnored private var performing = false
+  /// Where the caret goes as the field shows a restored draft; taken by the bar (`NewPageSearchHost.showBar`).
+  @ObservationIgnored public var restoredCaret: NSRange?
+
+  /// Puts `draft` in a model just made for its page, with its rows as they are now.
+  public func restore(_ draft: Draft) {
+    if snapshotDeferred { materializeFullSnapshot() }
+    lockedModifiers = openingModifiers.union(draft.addedModifiers)
+    siteSearch = draft.siteSearch
+    omniboxExtension = draft.omniboxExtension
+    filter = draft.filter
+    if text == draft.text { recompute() } else { searchText = draft.text }
+    textNotTypedByPerson = draft.textNotTypedByPerson
+    textByAgent = draft.textByAgent
+    restoredCaret = draft.caret
+    textRevision += 1
+  }
+
   /// The New Page's own search frosts its page (`TypingFrost`): it has something in the field. Clearing the field
   /// ends it; the field's focus, the window going inactive or another bar over the page don't touch it.
   public var frostsItsNewPage: Bool { isNewPagesOwnSearch && hasSomethingInField }
@@ -1025,6 +1066,8 @@ public final class LazySearchModel {
 
   public func perform(_ option: LazySearchOption, sectionTitle: String = "", secondaryAction: LazySearchSecondaryAction? = nil) {
     performedAny = true
+    performing = true
+    defer { performing = false }
     if option.fromHindsight { env.hints.signal(.hindsightUsed) }
     let ctx = env.context
     let side = openInSide

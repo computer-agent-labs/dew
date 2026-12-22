@@ -278,6 +278,12 @@ public final class TabLiveState {
   /// left unused it goes, with "Allow multiple empty pages" on too (`BrowserTab.staysEmpty`), so passing through
   /// workspaces leaves none behind.
   public var goesWhenLeft = false
+  /// This New Page's own search while its page is shown (`NewPageSearchHost`), and what was in it when the page was left,
+  /// for when it's shown again (`BrowserTab.takeSearchDraft`).
+  @ObservationIgnored public weak var searchModel: LazySearchModel?
+  @ObservationIgnored public var searchDraft: LazySearchModel.Draft?
+  /// Something is typed in it: the page isn't taken as unused while empty pages may stay (`BrowserTab.staysWhenLeft`).
+  public var hasSearchText: Bool { searchDraft != nil || searchModel?.draft != nil }
   public weak var favoriteBeforeNewPage: BrowserTab?
   public var focusBeforeNewPage: FocusedPane?
   /// A Side New Page: what the window's right panel showed when it took it (Dew Agent, Downloads, hidden…).
