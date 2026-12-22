@@ -19,6 +19,43 @@ public extension NSColor {
   func tint(_ step: TintStep) -> NSColor { opacity(step.rawValue) }
 }
 
+/// A selected thing's fill in an accent (design rule G6): as quiet as a 25 % tint, in the accent's own hue. A
+/// see-through tint takes the window's color on: mandarin over a blue frame read beige in light and brown in dark. This
+/// one sets its own lightness and how much color it has, so only a little of the glass shows through.
+public enum SelectionRecipe {
+  /// How much of the fill covers what's behind it.
+  public static let opacity = 0.9
+
+  /// Lightness and the most color (OKLCH). `other`: selected too but not in front (the other page of a Side Page pair).
+  /// `side`: a Side page's, in the second accent: more color, as fig that quiet is a lilac window's own color.
+  public static func level(dark: Bool, other: Bool, side: Bool = false) -> (lightness: Double, chroma: Double) {
+    switch (dark, other) {
+    case (false, false): side ? (0.84, 0.095) : (0.875, 0.05)
+    case (false, true): side ? (0.93, 0.052) : (0.92, 0.034)
+    case (true, false): side ? (0.44, 0.1) : (0.4, 0.07)
+    case (true, true): side ? (0.34, 0.068) : (0.32, 0.045)
+    }
+  }
+
+  /// `accent`'s fill; a gray accent stays gray.
+  public static func fill(_ accent: RGBA, dark: Bool, other: Bool, side: Bool = false) -> RGBA {
+    let base = accent.oklch, level = level(dark: dark, other: other, side: side)
+    return RGBA(oklch: OKLCH(l: level.lightness, c: min(base.c, level.chroma), h: base.h), alpha: opacity)
+  }
+}
+
+public extension NSColor {
+  /// This accent as a selected thing's fill (`SelectionRecipe`). `other`: selected too, not in front.
+  /// `side`: a Side page's.
+  func selection(other: Bool = false, side: Bool = false) -> NSColor {
+    let accent = self
+    return .dynamic { appearance in
+      let c = SelectionRecipe.fill(accent.rgba(for: appearance), dark: ColorMath.isDark(appearance), other: other, side: side)
+      return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
+    }
+  }
+}
+
 /// The glass recipes' own whites and blacks (design rules G2, G13, G14 and §9's recipes) and the scrims, as tokens: the
 /// only white or black at an opacity a view draws. A shadow's black (`shadowBlack`) takes its recipe's opacity on the
 /// layer (`shadowOpacity`) or in its picture.

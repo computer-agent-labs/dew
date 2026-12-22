@@ -127,7 +127,10 @@ extension TabRow {
                             background: NSColor = .background2Glass) -> NSColor {
     guard pair.litHalf == half else { return background }
     let base = magic ? accent : (half == .side ? accentAlt : accent)
-    if TabRow.pairRowTinted { return pair.neutralTile ?? base.tint(PairTile.accentTint) }
+    if TabRow.pairRowTinted {
+      // The side half in front fills with its own accent: a tint of it over the row's reads as a third color.
+      return pair.neutralTile ?? (half == .side && !magic ? base.selection(side: true) : base.tint(PairTile.accentTint))
+    }
     return neutralPage ?? base.tint(.medium)
   }
 }

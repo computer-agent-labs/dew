@@ -13,12 +13,11 @@ final class EmbossedCard: NSView {
   private var glass: GlassView?
   private let chip = StillShapeLayer()
   private let emboss = Emboss()
-  private let keyEdge = KeyEdge()
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// Off while pressed: a raised key goes flat, the emboss with it (`EmbossedCardBackground.embossed`).
   var embossed = true { didSet { if embossed != oldValue { needsLayout = true } } }
-  /// Ask Dew's key in the sidebar's row (`EmbossedCardBackground.raisedKey`): the key's foot (`KeyEdge`, in dark too)
-  /// along the face's bottom and the page rows' light, with no side under the face and no shadow, so it sits with the
+  /// Ask Dew's key in the sidebar's row (`EmbossedCardBackground.raisedKey`): frosted glass at rest, as the favorites: a
+  /// faint light along its top and a hairline, with no key under the face and no shadow, so it sits with the
   /// flat sidebar toggle and Lazy Search beside it (design rule X13). Its face is the favorites' raised face over the
   /// panel's glass, never a glass of its own.
   var raisedKey = false { didSet { if raisedKey != oldValue { sync(shown); needsLayout = true } } }
@@ -180,11 +179,7 @@ final class EmbossedCard: NSView {
     frostClip.zPosition = -1
     layer?.addSublayer(frostClip)
     layer?.addSublayer(emboss.shadow)
-    // The key's side over the emboss's shadow and under the face; its foot over the glass, under the wash and the light.
-    layer?.addSublayer(keyEdge.side)
     layer?.addSublayer(chip)
-    keyEdge.foot.zPosition = 1
-    layer?.addSublayer(keyEdge.foot)
     layer?.addSublayer(wash)
     layer?.addSublayer(emboss.light)
     // The wash goes over the glass (the accent's circle over the frame's glass): the glass is a subview, and its layer
@@ -315,7 +310,7 @@ final class EmbossedCard: NSView {
         if host === layer { layer?.insertSublayer(l, above: chip) } else { host?.addSublayer(l) }
       }
       if host === layer {
-        // Over the chip's place: under the key's foot, the wash and the light.
+        // Over the chip's place: under the wash and the light.
         restTint.zPosition = 0
         typingTint.zPosition = 0
       }
@@ -361,7 +356,7 @@ final class EmbossedCard: NSView {
         // color: the frosted card's white recipe
         chip.fillColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
-        chip.fillColor = app.palette.levels.raised.cgColor(in: appearance)
+        chip.fillColor = (raisedKey ? app.palette.levels.resting : app.palette.levels.raised).cgColor(in: appearance)
       }
     }
     wash.isHidden = washColor == nil
@@ -369,10 +364,10 @@ final class EmbossedCard: NSView {
     wash.path = path
     wash.fillColor = washColor?.cgColor(in: appearance)
     let radius = min(cornerRadius, bounds.height / 2)
-    // Design exception G2, G14: Ask Dew's key keeps the foot and the light only, no side and no shadow (design rule
-    // X13).
-    keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2,
-                   darkFoot: true, withSide: false)
+    // Design exception G2, G14: Ask Dew's key is frosted glass at rest, as the favorites: a faint light along its top and
+    // a hairline round it, no shadow and no key under it (design rule X13).
+    chip.lineWidth = raisedKey ? 0.5 : 0
+    chip.strokeColor = raisedKey ? NSColor.line.cgColor(in: appearance) : nil
     // The theme's light on the face it lies on: a panel's raised row face (Settings' page list), the New Page search's
     // tint, the raised chip, or the theme's color at the glass's opacity. Over the frosted picture the face is white
     // glass, no theme's: the fixed light.
@@ -391,13 +386,15 @@ final class EmbossedCard: NSView {
       let raised = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
       face = seeThrough(raised.color, raised.opacity)
     } else if glass == nil {
-      face = app.palette.levels.raised.rgba(for: appearance)
+      face = (raisedKey ? app.palette.levels.resting : app.palette.levels.raised).rgba(for: appearance)
     } else {
       face = seeThrough(look.background, Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp)
                           ?? Palette.glassFillOpacity(dark: dark))
     }
+    let rim = face.map { app.palette.levels.rim(dark: dark, on: $0) }
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle,
-                  rim: face.map { app.palette.levels.rim(dark: dark, on: $0) }, withShadow: !raisedKey)
+                  peak: raisedKey ? rim.map { $0.peak * Emboss.restingPeak } : nil, rim: rim,
+                  withShadow: !raisedKey, frosted: raisedKey)
   }
 
   override func viewDidChangeEffectiveAppearance() {

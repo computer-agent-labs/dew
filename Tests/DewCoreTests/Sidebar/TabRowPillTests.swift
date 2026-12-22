@@ -32,6 +32,14 @@ final class TabRowPillTests: XCTestCase {
     XCTAssertEqual(pill(secondary: true, sideShown: true), TabRowPill(fill: .gray, isEmbossed: true))
   }
 
+  func testTheOtherPageOnScreenStaysLitWhileHovered() {
+    XCTAssertEqual(pill(primary: true, sideShown: true, hovered: true), TabRowPill(fill: .gray, isEmbossed: true))
+    XCTAssertEqual(pill(secondary: true, sideShown: true, hovered: true), TabRowPill(fill: .gray, isEmbossed: true))
+    // Not on screen: a hovered row like any other.
+    XCTAssertEqual(pill(secondary: true, sideShown: false, hovered: true).fill, .hover)
+    XCTAssertEqual(pill(primary: true, favoriteOpen: true, hovered: true).fill, .hover)
+  }
+
   func testTheAgentsHubLightsOnlyThePageWithTheKeyboard() {
     // Focus on the side page: the chat's row is plain.
     XCTAssertEqual(pill(primary: true, sideShown: true, agentsHub: true), TabRowPill(fill: .none, isEmbossed: false))

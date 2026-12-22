@@ -1048,7 +1048,7 @@ final class DownloadsSide: NSView {
       guard apply else { return height }
       // The Extensions panel's tile, brighter while a finished one is hovered; a flagged one tinted over it.
       let fill = ExtensionManagerTile.fill(on: colors.background, levels: colors.levels, hovered: shown.opens && hovering)
-      layer?.backgroundColor = fill.cgColor(in: appearance)
+      layer?.backgroundColor = (shown.opens && hovering ? fill : .clear).cgColor(in: appearance)
       tint.isHidden = !shown.isFlagged
       if shown.isFlagged {
         tint.frame = CGRect(x: 0, y: 0, width: width, height: height)

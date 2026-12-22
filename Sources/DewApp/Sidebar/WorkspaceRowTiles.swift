@@ -453,6 +453,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     /// (WorkspaceRowContent.swift's `WorkspaceRowIcon`).
     var dropTileColor = NSColor.clear
     var frameHighlight = NSColor.clear
+    /// The list's hovered row glows: a hairline round it.
+    var glows = false
     var accent = NSColor.clear
     var accentIcon = NSColor.clear
     /// A line of the list look (`WorkspaceRowLayout`; never the bottom bar's).
@@ -498,7 +500,9 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
           dropTileColor = (palette.plainGlassSelection ? nil : neutral) ?? palette.accentTileSelection
         }
       } else if hovered && !sidebarDragging {
-        frameHighlight = palette.frameHighlight
+        // The list's row glows, as a page row; the bottom row's tile keeps the frame's chip.
+        glows = list && palette.neutralSelection == nil
+        frameHighlight = glows ? palette.levels.raisedHover : palette.frameHighlight
       }
       if showBadge || agentsNeedYou || agentsWorking {
         accent = palette.accent
@@ -530,7 +534,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     if wasOn, !isOn {
       // Capture `frameHighlight` outside observation tracking so the 0.12 s fade-out matches `main` bit-for-bit
       // without subscribing idle tiles to Magic palette flips.
-      fadeOutHighlight = app.palette.frameHighlight
+      fadeOutHighlight = shown.glows ? shown.frameHighlight : app.palette.frameHighlight
     } else if isOn {
       fadeOutHighlight = nil
     }
@@ -617,6 +621,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     Shapes.fill(chip, cell, radius: WorkspaceRowSlots.cellRadius)
     if on {
       chip.backgroundColor = (isSelected ? shown.tileColor : lit ? shown.dropTileColor : shown.frameHighlight).cgColor(in: appearance)
+      StripColors.hairline(chip, shown.glows, appearance)
     } else if shownOn == true, let fadeOutHighlight {
       chip.backgroundColor = fadeOutHighlight.cgColor(in: appearance)
     }

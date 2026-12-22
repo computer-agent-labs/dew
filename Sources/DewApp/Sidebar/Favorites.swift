@@ -471,7 +471,7 @@ final class Favorites: NSView {
       let dark = ColorMath.isDark(appearance)
       let radius = Metrics.tabRowCornerRadius
       Shapes.fill(chip, bounds, radius: radius)
-      let face = app.palette.levels.raised
+      let face = look.active ? app.palette.levels.raised : app.palette.levels.resting
       chip.backgroundColor = face.cgColor(in: appearance)
       Shapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
@@ -481,13 +481,20 @@ final class Favorites: NSView {
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
       shownLit = now
       let fill: NSColor = lit == 0 ? .clear
-        : look.plain.map { plain in look.active ? plain.open ?? .clear : plain.hover } ?? look.accent.tint(look.active ? .medium : .soft)
+        : look.plain.map { plain in look.active ? plain.open ?? .clear : plain.hover } ?? (look.active ? look.accent.selection() : app.palette.levels.restingHover)
       LayerMotion.replace(tint, "backgroundColor", to: fill.cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
-      keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale, darkFoot: true)
+      // At rest, frosted glass: a faint light along its top, a hairline round it, no shadow and no key under it. The
+      // open one is raised, as the selected page's row.
+      let rests = !look.active
+      chip.borderWidth = rests ? 0.5 : 0
+      chip.borderColor = rests ? NSColor.line.cgColor(in: appearance) : nil
+      keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !rests, scale: scale, darkFoot: true)
+      let rim = app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance))
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale,
-                    rim: app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance)))
+                    peak: rests ? rim.peak * Emboss.restingPeak : nil, rim: rim,
+                    withShadow: !rests, frosted: rests)
       let icon = FaviconLoader.favoriteTileIconSize
       favicon.frame = CGRect(x: (bounds.width - icon) / 2, y: (bounds.height - icon) / 2, width: icon, height: icon)
       // On the tile's own top-right corner, across its edge, as on a page row's icon.

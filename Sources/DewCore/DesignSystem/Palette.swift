@@ -158,12 +158,12 @@ public final class Palette {
   /// light glass: at 50 % it's invisible over a near-white frame.
   public var frameHighlight: NSColor { glassFrame ? levels.background3Glass : levels.background2 }
 
-  /// Selected workspace tile fill when not incognito (`accentComplement.opacity(0.25)`), memoised per
-  /// `accentComplement` so `Equatable` tile snapshots preserve identity when the accent is unchanged.
+  /// Selected workspace tile fill when not incognito (the accent's `selection()`, as a selected page's), memoised per
+  /// accent so `Equatable` tile snapshots preserve identity when the accent is unchanged.
   public var accentTileSelection: NSColor {
-    let source = accentComplement
+    let source = accent
     if let memo = tileAccentMemo, memo.accent == source { return memo.color }
-    let color = source.opacity(0.25)
+    let color = source.selection()
     tileAccentMemo = (source, color)
     return color
   }

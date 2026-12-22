@@ -122,7 +122,7 @@ final class WorkspaceColumn: NSView {
         // A drag's place keeps the accent under Magic's plain glass, as a drop target does (the tile's `dropTile`).
         let palette = app.palette
         placeholderTileColor = palette.plainGlassSelection || palette.neutralSelection == nil
-          ? palette.accentComplement.tint(.faint) : palette.levels.background2Glass
+          ? palette.accent.tint(.faint) : palette.levels.background2Glass
       }
     }
   }

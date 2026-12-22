@@ -67,6 +67,21 @@ final class CardCarveSliceTests: XCTestCase {
     }
   }
 
+  /// A folder's soft carve and a field's full one are two pictures, the soft one lighter, for the same shape.
+  func testASoftCutIsItsOwnLighterPicture() throws {
+    let cache = CardCarveSlice(limit: 64)
+    func shadow(_ cut: CardCarveSlice.Cut, dark: Bool) throws -> Int {
+      let slice = try XCTUnwrap(cache.slice(bounds: CGSize(width: 240, height: 40), lead: 0, outerTop: 0, outerBottom: 0, top: true,
+                                            bottom: true, cornerRadius: 14, dark: dark, scale: 2, cut: cut, blurContext: Self.blurContext))
+      let data = try XCTUnwrap(slice.image.dataProvider?.data as Data?)
+      return data.enumerated().reduce(0) { $1.offset % 4 == 3 ? $0 + Int($1.element) : $0 }
+    }
+    for dark in [false, true] {
+      XCTAssertLessThan(try shadow(.soft, dark: dark), try shadow(.full, dark: dark) * 3 / 4)
+    }
+    XCTAssertEqual(cache.count, 4)
+  }
+
   func testSharedCacheReusesSliceAcrossWidths() throws {
     let cache = CardCarveSlice(limit: 64)
     var firstImage: CGImage?

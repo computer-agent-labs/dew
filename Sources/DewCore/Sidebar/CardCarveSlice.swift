@@ -32,6 +32,7 @@ public final class CardCarveSlice {
     public var dark: Bool
     public var scale: CGFloat
     public var alignedLead: Bool
+    var cut: Cut
   }
 
   /// Five Gaussian sigmas (`5 * 1.6 = 8 pt`), plus stroke half-width (`1.5 pt`) and whole-pixel offset (`<= 1 pt`),
@@ -51,6 +52,20 @@ public final class CardCarveSlice {
   public let limit: Int
   private var entries: [Key: Entry] = [:]
   private var clock: UInt64 = 0
+
+  /// How deep the carve looks: `full` for a field set into a card, `soft` for a folder's pages: a step
+  /// down inside the sidebar, but quiet.
+  public enum Cut: Hashable, Sendable {
+    case full, soft
+
+    /// The shadow's black.
+    func ink(dark: Bool) -> Double {
+      switch self {
+      case .full: dark ? 0.55 : 0.13
+      case .soft: dark ? 0.32 : 0.07
+      }
+    }
+  }
 
   public init(limit: Int = 64) {
     self.limit = max(1, limit)
@@ -74,7 +89,7 @@ public final class CardCarveSlice {
 
   /// Returns a cached (or freshly baked) 9-sliced carve for a card inside `bounds`, or `nil` when empty.
   public func slice(bounds: CGSize, lead: CGFloat, outerTop: CGFloat, outerBottom: CGFloat, top: Bool, bottom: Bool,
-                    cornerRadius: CGFloat, dark: Bool, scale: CGFloat, blurContext: CIContext) -> Slice? {
+                    cornerRadius: CGFloat, dark: Bool, scale: CGFloat, cut: Cut = .full, blurContext: CIContext) -> Slice? {
     guard bounds.width > 0, bounds.height > 0, bounds.width.isFinite, bounds.height.isFinite,
           scale > 0, scale.isFinite, lead.isFinite, outerTop.isFinite, outerBottom.isFinite,
           cornerRadius.isFinite else { return nil }
@@ -105,7 +120,7 @@ public final class CardCarveSlice {
                   leftPad: Self.normalizeZero(leftPad), outerTop: Self.normalizeZero(outerTop),
                   outerBottom: Self.normalizeZero(outerBottom), top: top, bottom: bottom,
                   cornerRadius: Self.normalizeZero(activeR), dark: dark, scale: Self.normalizeZero(scale),
-                  alignedLead: alignedLead)
+                  alignedLead: alignedLead, cut: cut)
 
     let image: CGImage
     if var cached = entries[key] {
@@ -143,7 +158,7 @@ public final class CardCarveSlice {
     let open: CGFloat = -8
     let topR = key.top ? key.cornerRadius : 0
     let bottomR = key.bottom ? key.cornerRadius : 0
-    let ink = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: key.dark ? 0.55 : 0.13)
+    let ink = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: key.cut.ink(dark: key.dark))
 
     let canvasSize: CGSize
     let bakeRect: CGRect

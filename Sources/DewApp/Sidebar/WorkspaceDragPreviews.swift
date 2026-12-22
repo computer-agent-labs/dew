@@ -61,7 +61,7 @@ final class WorkspaceDragPreview: NSView {
 
     @MainActor init(_ app: AppState, _ workspace: Workspace) {
       let palette = app.palette
-      tile = palette.neutralSelection?.tile ?? palette.accentComplement.tint(.medium)
+      tile = palette.neutralSelection?.tile ?? palette.accentTileSelection
       accent = palette.accent
       background = palette.background
       showBadge = workspace.showBadge

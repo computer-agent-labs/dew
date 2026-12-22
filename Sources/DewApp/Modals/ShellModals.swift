@@ -1188,7 +1188,7 @@ final class PeekButtons: NSView {
 
     private func takeColors() {
       fillColor = app.palette.background
-      tintColor = app.palette.neutralSelection?.page ?? app.palette.accent.tint(.medium)
+      tintColor = app.palette.neutralSelection?.page ?? .clear
       needsLayout = true
     }
 

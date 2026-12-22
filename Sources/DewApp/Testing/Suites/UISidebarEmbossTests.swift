@@ -161,9 +161,10 @@ extension UISuites {
       await ctx.sleep(0.6)
       let released = try ctx.unwrap(PillEdges(d, w, tabID: page.id.uuidString), "released")
       ctx.log("hovered \(hovered); held \(held); released \(released)")
-      // Held: flat and down on its shadow's spot, so no shadow under it; released (selected), raised on its shadow again.
-      ctx.expect(held.below - hovered.below >= 3, "held: the pill is down where its shadow was", "hovered \(hovered), held \(held)")
-      ctx.expect(held.below - released.below >= 3, "released: it's back up, its shadow under it", "held \(held), released \(released)")
+      // Hovered, a flat glow; held, still flat, its face a step stronger; released (selected), raised on its shadow.
+      ctx.expect(abs(held.face - hovered.face) >= 3, "held: the pill's face changes", "hovered \(hovered), held \(held)")
+      ctx.expect(abs(held.below - hovered.below) < 2, "hovered and held: no shadow under it", "hovered \(hovered), held \(held)")
+      ctx.expect(held.below - released.below >= 3, "released: it's up, its shadow under it", "held \(held), released \(released)")
     }
 
     s.test("sidebar: a tap on a page row (mouse up right after mouse down) shows the press too",
@@ -173,15 +174,16 @@ extension UISuites {
       if let down = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w) { E2EInput.dispatch(down) }
       await E2EInput.settle(0.01)
       if let up = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w, pressure: 0) { E2EInput.dispatch(up) }
-      var deepest = hovered.below
+      // Pressed: flat (nothing under it), its face changed; let go, it rises on its shadow.
+      var pressedFace: Double?
       let start = Date()
       while Date().timeIntervalSince(start) < 0.3 {
-        if let s = PillEdges(d, w, tabID: page.id.uuidString) { deepest = max(deepest, s.below) }
+        if let s = PillEdges(d, w, tabID: page.id.uuidString) {
+          if abs(s.below - hovered.below) < 2, abs(s.face - hovered.face) >= 3 { pressedFace = s.face }
+        }
         await E2EInput.settle(0.01)
       }
-      ctx.log(String(format: "tap: under the pill hovered %.1f, at most %.1f", hovered.below, deepest))
-      ctx.expect(deepest - hovered.below >= 3, "the tap pressed the pill in for a moment",
-                 String(format: "hovered %.1f, at most %.1f", hovered.below, deepest))
+      ctx.expect(pressedFace != nil, "the tap pressed the pill in for a moment", "hovered \(hovered), pressed \(String(describing: pressedFace))")
       try await ctx.waitUntil("the tap selects the page", timeout: 2) { app.currentWorkspace?.primaryTab === page }
     }
 
@@ -266,7 +268,7 @@ extension UISuites {
   }
 }
 
-/// A dark sidebar (the deepest shadow) with another page selected, the pointer resting on `page`'s row (hovered, lifted).
+/// A dark sidebar (the deepest shadow) with another page selected, the pointer resting on `page`'s row (hovered, a flat glow).
 @MainActor private func pressSetup(_ ctx: E2EContext, _ name: String) async throws
   -> (any E2EShellDriving, NSWindow, AppState, BrowserTab, NSPoint) {
   let (d, w) = try await ctx.shell()
@@ -287,11 +289,12 @@ extension UISuites {
   return (d, w, app, page, point)
 }
 
-/// Luminance across the middle of a page's pill: 1 pt inside its top edge (its light when raised) and 1 pt under its
+/// Luminance across the middle of a page's pill: 1 pt inside its top edge (its light when raised), its face under the
+/// words, and 1 pt under its
 /// bottom edge (its shadow when raised, the pill itself when pressed down onto it).
 private struct PillEdges: CustomStringConvertible {
-  var top, below: Double
-  var description: String { String(format: "top %.1f below %.1f", top, below) }
+  var top, face, below: Double
+  var description: String { String(format: "top %.1f face %.1f below %.1f", top, face, below) }
 
   @MainActor init?(_ d: any E2EShellDriving, _ w: NSWindow, tabID: String) {
     guard let row = d.e2eSidebarRowFrame(tabID: tabID), let image = E2ECapture.windowImage(w) else { return nil }
@@ -303,8 +306,9 @@ private struct PillEdges: CustomStringConvertible {
       guard !pixels.isEmpty else { return nil }
       return pixels.map { 0.299 * Double($0.r) + 0.587 * Double($0.g) + 0.114 * Double($0.b) }.reduce(0, +) / Double(pixels.count)
     }
-    guard let top = band(pillTop + 1), let below = band(pillTop + RowSize.pill + 1) else { return nil }
+    guard let top = band(pillTop + 1), let face = band(pillTop + RowSize.pill - 5), let below = band(pillTop + RowSize.pill + 1) else { return nil }
     self.top = top
+    self.face = face
     self.below = below
   }
 }

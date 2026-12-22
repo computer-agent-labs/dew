@@ -99,7 +99,7 @@ final class StripMoreFavoritesTile: NSView {
 /// The favorites the strip's well has no room for (`StripMoreFavoritesTile`): the folder drawer's panel (its glass,
 /// r14, 300 wide, the floating panel's shadow, design rule G9), hanging from the "+N" tile as a folder's drawer from its
 /// pill (`SidebarStrip.placeFavoritesDrawer`), a row for each with the drawer's row look (favicon and title, the hover
-/// tint raised). A click opens the favorite and closes the drawer; Esc, the tile again or a click elsewhere close it.
+/// glow, flat). A click opens the favorite and closes the drawer; Esc, the tile again or a click elsewhere close it.
 /// No drag in it: favorites reorder in the sidebar's grid and the well.
 @MainActor
 final class StripFavoritesDrawer: NSView {
@@ -232,7 +232,7 @@ final class StripFavoritesDrawer: NSView {
   }
 
   /// A favorite's row: the drawer row's look (`StripDrawerRow`): favicon in the column's icon slot, the title 13, the
-  /// hover tint raised (the emboss and a key's bottom; pressed, flat); lit while it's the open favorite.
+  /// flat glow hovered; raised (the emboss and a key's bottom) and lit while it's the open favorite.
   final class Row: NSView {
     private let app: AppState
     let tab: BrowserTab
@@ -331,9 +331,10 @@ final class StripFavoritesDrawer: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       fill.frame = bounds
-      let color: NSColor = active ? StripColors.selected(app) : hovering ? StripColors.hover(app) : .clear
+      let color: NSColor = active ? StripColors.selected(app) : hovering ? (pressed ? app.palette.levels.background4Glass : StripColors.hover(app)) : .clear
       fill.backgroundColor = color.cgColor(in: appearance)
-      let raised = (active || hovering) && !pressed
+      StripColors.hairline(fill, hovering && !active && !pressed, appearance)
+      let raised = active && !pressed
       keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
       emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
                     rim: raised ? app.palette.levels.rim(dark: dark, on: color.rgba(for: appearance)) : nil)

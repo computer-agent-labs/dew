@@ -1533,6 +1533,7 @@ final class StripPagesList: NSView {
     private var pressed = false
     private var observation: StateObservation?
     private var isShown = false
+    private var pane = StripColors.Pane()
     /// The active row of the list, as the column tells it (`BrowserTab.isActiveInTabList`): its dots' look.
     private var isActive = false
 
@@ -1629,6 +1630,7 @@ final class StripPagesList: NSView {
       sideFavicon.tab = nil
       side = nil
       isShown = false
+      pane = StripColors.Pane()
       isActive = false
       sideLit = false
       subpage = false
@@ -1664,6 +1666,7 @@ final class StripPagesList: NSView {
       let ws = tab.workspace
       side = tab.displayInSideView ? nil : ws?.attachedSide(of: tab)
       isShown = ws?.primaryTab === tab || ws?.secondaryTab === tab || (side.map { ws?.secondaryTab === $0 } ?? false)
+      pane = isShown ? StripColors.pane(of: tab, app) : StripColors.Pane()
       // The dots are the active row's only in the pane that has the keyboard, as the column's (2026-12-07).
       isActive = tab.isActiveInTabList(favoriteOpen: app.activeFavorite != nil)
       sideLit = side.map { ws?.secondaryTab === $0 && app.splitScreenShowsSideTab && ws?.liveState.focusedOn == .secondary } ?? false
@@ -1685,9 +1688,10 @@ final class StripPagesList: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       fill.frame = bounds
-      let color: NSColor = isShown ? StripColors.selected(app) : hovering ? StripColors.hover(app) : .clear
+      let color: NSColor = isShown ? StripColors.selected(app, pane) : hovering ? (pressed ? app.palette.levels.background4Glass : StripColors.hover(app)) : .clear
       fill.backgroundColor = color.cgColor(in: appearance)
-      let raised = (isShown || hovering) && !pressed
+      StripColors.hairline(fill, hovering && !isShown && !pressed, appearance)
+      let raised = isShown && !pane.offScreen && !pressed
       let dark = ColorMath.isDark(appearance)
       let scale = window?.backingScaleFactor ?? 2
       keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
@@ -1703,7 +1707,7 @@ final class StripPagesList: NSView {
         sideTile.frame = CGRect(x: mid + gap / 2, y: inset, width: max(0, bounds.width - inset - mid - gap / 2), height: bounds.height - 2 * inset)
         let faint = app.palette.levels.background2Glass
         mainTile.backgroundColor = (isShown && !sideLit ? app.palette.accent.tint(.medium) : faint).cgColor(in: appearance)
-        sideTile.backgroundColor = (isShown && sideLit ? app.palette.accentAlt.tint(.medium) : faint).cgColor(in: appearance)
+        sideTile.backgroundColor = (isShown && sideLit ? StripColors.sideTile(app) : faint).cgColor(in: appearance)
       }
       var trailing = (paired ? mid - 2 : bounds.width) - 10
       pin.isHidden = !pinned

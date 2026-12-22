@@ -26,7 +26,7 @@ enum CarveBlurContext {
 }
 
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
-/// a page's hover tint while hovered (embossed); the folder's icon (open or closed outline in the accent icon ink, or its emoji or
+/// a page's glow while hovered (flat); the folder's icon (open or closed outline in the accent icon ink, or its emoji or
 /// symbol) in the pages' icon column, turning into the caret (▸ squashed to half width, turned down while open, primary
 /// 60 % bold at 85 %) while hovered, as a page's favicon does (`PivotY`); then its name, 13 pt semibold at 85 %, and
 /// closed, "· N pages". A click opens or closes it.
@@ -50,7 +50,6 @@ final class FolderRow: NSView {
   private let app: AppState
   private(set) var folder: PageFolder
   private let fill = StillLayer()
-  private let emboss = Emboss()
   private let caret: TabActionButton
   private let icon = FolderIcon()
   /// The closed folder's drop-in: its icon's anchor, bounce and the row's glow; and its count's roll.
@@ -132,15 +131,13 @@ final class FolderRow: NSView {
     }
     wantsLayer = true
     fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(fill)
-    layer?.addSublayer(emboss.light)
     layer?.addSublayer(dropOutline.layer)
     // The caret's box shows its hover; a click on it is the row's (it opens or closes the folder), as is a drag.
     caret.passesClicks = true
     addSubview(caret)
     addSubview(icon)
-    dropIn.install(icon: icon, glowBelow: emboss.shadow, in: layer!)
+    dropIn.install(icon: icon, glowBelow: fill, in: layer!)
     countRoll.finished = { [weak self] in self?.needsLayout = true }
     for label in [title, count] {
       label.lineBreakMode = .byTruncatingTail
@@ -404,17 +401,14 @@ final class FolderRow: NSView {
     let appearance = effectiveAppearance
     let pill = CGRect(x: 0, y: RowSize.pillInset, width: bounds.width, height: RowSize.pill)
     Shapes.fill(fill, pill, radius: Metrics.tabRowCornerRadius)
-    // `SidebarTint.headerHover` (Main's color is the accent in every scheme).
-    let base = shown.accent
-    let hoverTint = shown.neutral ? shown.frameHighlight : base.tint(.faint)
+    // Hovered: a flat glow with a hairline, as a page row.
+    let hoverTint = shown.neutral ? shown.frameHighlight : app.palette.levels.raised
+    fill.borderWidth = hovered ? 0.5 : 0
+    fill.borderColor = hovered ? NSColor.line.cgColor(in: appearance) : nil
     fill.backgroundColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
-    let dark = ColorMath.isDark(appearance)
-    emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: hovered,
-                  rim: hovered ? app.palette.levels.rim(dark: dark, on: hoverTint.rgba(for: appearance)) : nil)
     // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
     let dragged = shown.dragged
     fill.isHidden = dragged
-    if dragged { emboss.shadow.isHidden = true; emboss.light.isHidden = true }
     for view in [icon, caret, title, count] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
     dropOutline.layer.isHidden = !dragged
     if dragged {
@@ -624,7 +618,7 @@ final class FolderRow: NSView {
       let outline = StillShapeLayer()
       outline.lineWidth = 1.5
       outline.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "hidden": NSNull()]
-      layer?.insertSublayer(outline, above: emboss.light)
+      layer?.insertSublayer(outline, above: fill)
       holdOutline = outline
       return outline
     }()
@@ -904,7 +898,11 @@ final class CardSlice: NSView {
     let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
     shape.frame = bounds
     shape.path = path
-    shape.fillColor = (edges.tinted ? colors.card : .clear).cgColor(in: appearance)
+    // A folder's pages lie inside the sidebar, a step down: its fill and carve at about half a field's.
+    let cut: CardCarveSlice.Cut = outerMargins ? .soft : .full
+    let depth = cut == .full ? 1 : 0.55
+    // color: the card's own fill at the carve's depth
+    shape.fillColor = (edges.tinted ? colors.card.opacity(depth) : .clear).cgColor(in: appearance)
     carve.isHidden = !edges.tinted
     light.isHidden = !(edges.tinted && edges.bottom)
     // A divider's box (`DividerBoxMark`): the accent at 5 % (4 % dark), aligned cleanly to the inner pills with equal
@@ -926,12 +924,12 @@ final class CardSlice: NSView {
     let open: CGFloat = -8
     let scale = window?.backingScaleFactor ?? 2
     let shown = CarveShown(size: bounds.size, lead: lead, top: edges.top, bottom: edges.bottom, outerTop: outerTop,
-                           outerBottom: outerBottom, cornerRadius: r, dark: dark, scale: scale)
+                           outerBottom: outerBottom, cornerRadius: r, dark: dark, scale: scale, cut: cut)
     if shown != carveShown {
       carveShown = shown
       if let slice = CardCarveSlice.shared.slice(bounds: bounds.size, lead: lead, outerTop: outerTop,
                                                  outerBottom: outerBottom, top: edges.top, bottom: edges.bottom,
-                                                 cornerRadius: r, dark: dark, scale: scale,
+                                                 cornerRadius: r, dark: dark, scale: scale, cut: cut,
                                                  blurContext: Self.carveBlurContext) {
         if carve.contents as AnyObject? !== slice.image { carve.contents = slice.image }
         if carve.contentsScale != scale { carve.contentsScale = scale }
@@ -965,6 +963,7 @@ final class CardSlice: NSView {
     var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
+    var cut: CardCarveSlice.Cut
   }
 
   /// The carve as one picture, in the slice's own top-down points (`CardCarveSlice.bake`).

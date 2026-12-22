@@ -1439,7 +1439,7 @@ final class LazySearch: NSView {
           y += Self.rowHeight
         case .standard, .command:
           placed.append(ListPlace(kind: .standard, id: option.id, option: option, index: index,
-                                  label: showsHeaders ? nil : (Self.rowLabel(section.title) ?? (option.isSearchSuggestion ? "Suggestion" : nil)),
+                                  label: showsHeaders ? nil : Self.rowLabel(section.title),
                                   frame: CGRect(x: 0, y: y, width: width, height: Self.rowHeight)))
           y += Self.rowHeight
         }

@@ -1652,8 +1652,8 @@ final class StripFavoriteTile: NSView {
     fill.backgroundColor = color.cgColor(in: effectiveAppearance)
     let dark = ColorMath.isDark(effectiveAppearance)
     emboss.update(rect: bounds, cornerRadius: cornerRadius, dark: dark,
-                  isOn: active || hovering, scale: window?.backingScaleFactor ?? 2,
-                  rim: (active || hovering) ? app.palette.levels.rim(dark: dark, on: color.rgba(for: effectiveAppearance)) : nil)
+                  isOn: active, scale: window?.backingScaleFactor ?? 2,
+                  rim: active ? app.palette.levels.rim(dark: dark, on: color.rgba(for: effectiveAppearance)) : nil)
     CATransaction.commit()
     favicon.frame = CGRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2, width: 16, height: 16)
   }
@@ -1754,12 +1754,46 @@ final class StripFavoriteTile: NSView {
 /// neutral.
 @MainActor
 enum StripColors {
-  static func selected(_ app: AppState) -> NSColor {
-    app.palette.neutralSelection?.page ?? app.palette.accent.tint(.medium)
+  /// Where a shown page is, for its fill: a Side page, on screen but not in front, or
+  /// its workspace's side page with the split screen closed.
+  struct Pane: Equatable {
+    var side = false
+    var behind = false
+    var offScreen = false
+  }
+
+  /// A pair is one row for both its pages, in front while either is.
+  static func pane(of page: BrowserTab?, _ app: AppState) -> Pane {
+    guard let page, let workspace = page.workspace, !page.displayInSideView || page.attachedToID == nil else { return Pane() }
+    let sideShown = app.splitScreenShowsSideTab
+    let sideInFront = sideShown && workspace.liveState.focusedOn == .secondary
+    guard page.displayInSideView else {
+      return Pane(behind: sideInFront && workspace.secondaryTab?.attachedToID != page.id)
+    }
+    return Pane(side: app.effectiveTheme.setting != .magic, behind: !sideInFront, offScreen: !sideShown)
+  }
+
+  static func selected(_ app: AppState, _ pane: Pane = Pane()) -> NSColor {
+    let palette = app.palette
+    if pane.offScreen || pane.behind && palette.neutralSelection != nil { return palette.frameHighlight }
+    return palette.neutralSelection?.page ?? (pane.side ? palette.accentAlt : palette.accent).selection(other: pane.behind, side: pane.side)
+  }
+
+  /// A lit pair's side half: its own accent, opaque enough not to mix with the row's under it (Magic has one accent, the
+  /// main half's).
+  static func sideTile(_ app: AppState) -> NSColor {
+    if app.effectiveTheme.setting == .magic { return app.palette.accent.tint(.medium) }
+    return app.palette.neutralSelection == nil ? app.palette.accentAlt.selection(side: true) : app.palette.accentAlt.tint(.medium)
+  }
+
+  /// A hovered row's hairline round its flat glow, so it shows on a near-white window too.
+  static func hairline(_ fill: CALayer, _ on: Bool, _ appearance: NSAppearance) {
+    fill.borderWidth = on ? 0.5 : 0
+    fill.borderColor = on ? NSColor.line.cgColor(in: appearance) : nil
   }
 
   static func hover(_ app: AppState) -> NSColor {
-    app.palette.neutralSelection == nil ? app.palette.accent.tint(.soft) : app.palette.frameHighlight
+    app.palette.neutralSelection == nil ? app.palette.levels.raised : app.palette.frameHighlight
   }
 }
 

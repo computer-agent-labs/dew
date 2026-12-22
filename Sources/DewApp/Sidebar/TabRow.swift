@@ -2,9 +2,9 @@ import AppKit
 import CoreImage
 import DewCore
 
-/// A page's row in the sidebar's list: a 36 pt pill in a 40 pt row, its fill by `TabRowPill` (the tint: the accent, at
-/// 25 % unless opaque; hovered: two thirds of that; gray: the frame's highlight), embossed while selected or hovered
-/// (`Emboss`) with a key's bottom under the emboss (`KeyEdge`; pressed, flat with it), the favicon in a
+/// A page's row in the sidebar's list: a 36 pt pill in a 40 pt row, its fill by `TabRowPill` (the tint: the accent's
+/// selection fill, `SelectionRecipe`; hovered: a flat glow with a hairline; gray: the other page on screen, the same fill
+/// a step quieter, and off screen the frame's highlight), embossed while selected (`Emboss`) with a key's bottom under the emboss (`KeyEdge`; pressed, flat with it), the favicon in a
 /// 25 pt slot, then the title. A sub-page sits 30 pt in. The list works out the hover from the pointer
 /// (`TabListController.reconcileHover`, shared); the row reads it. A click goes to `AppState.clickTabRow`.
 ///
@@ -16,7 +16,7 @@ import DewCore
 /// hide (`ButtonLayout.Place.pageRow`), and the person's own commands come with ⋯, run on this row's page
 /// (`PageRowButtons`); on a narrow row or a pair's, they're at the top of the page's menu.
 ///
-/// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, gray where it had no fill) for at least 0.09 s and springs
+/// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, gray where it had no fill, the pressed step where it glowed) for at least 0.09 s and springs
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
 ///
 /// The icon slot: select mode's box; a page with sub-pages' caret, only while hovered (its favicon turns into it, as it
@@ -1424,6 +1424,8 @@ final class TabRow: NSView {
     var accentIcon = NSColor.clear
     var accentAltIcon = NSColor.clear
     var frameHighlight = NSColor.clear
+    /// A hovered row's fill, the theme's raised face, flat.
+    var glow = NSColor.clear
     var neutralPage: NSColor?
     var neutral = false
     var magicScheme = false
@@ -1511,13 +1513,17 @@ final class TabRow: NSView {
     var pageRow = PageRowLayout()
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
-    /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays gray).
+    /// sub-page indicator keeps the accent; hovered, the flat glow (Incognito's stays gray).
     func tabColor(opaque: Bool) -> NSColor {
-      let base = magicScheme ? accent : (sideSection ? accentAlt : accent)
+      // Side's pages in the second accent, as its label (Magic has one accent, the page's).
+      let side = sideSection && !magicScheme
+      let base = side ? accentAlt : accent
       switch pill.fill {
-      case .tint: return opaque ? base : neutralPage ?? base.tint(.medium)
-      case .hover: return neutral ? frameHighlight : base.tint(.soft)
-      case .gray: return frameHighlight
+      case .tint: return opaque ? base : neutralPage ?? base.selection(side: side)
+      case .hover: return neutral ? frameHighlight : glow
+      // The other page on screen is selected too: its own accent, a step quieter.
+      // Off screen (the split screen closed) it keeps its flat gray.
+      case .gray: return neutral || !pill.isEmbossed ? frameHighlight : base.selection(other: true, side: side)
       case .none: return .clear
       }
     }
@@ -1680,7 +1686,7 @@ final class TabRow: NSView {
       // Only subscribe to palette accents / highlight when this row actually renders with them; inactive, unhovered
       // rows with `.none` pill fill draw no palette color, so Magic color flips never wake them.
       let needsAccent = pill.fill == .tint || pill.fill == .hover || activeInList || highlighted || dragged || renaming
-        || attachTarget || pair != nil
+        || attachTarget || pair != nil || pill.fill == .gray && pill.isEmbossed
       let needsHighlight = pill.fill == .hover || pill.fill == .gray || row.pressed || pair != nil
       magicScheme = common?.magicScheme ?? (app.effectiveTheme.setting == .magic)
       if needsAccent {
@@ -1705,6 +1711,7 @@ final class TabRow: NSView {
       }
       if needsHighlight {
         frameHighlight = inputs?.frameHighlight ?? app.palette.frameHighlight
+        if pill.fill == .hover { glow = app.palette.levels.raised }
       }
     }
   }
@@ -2126,10 +2133,16 @@ final class TabRow: NSView {
     let shown = self.shown
     // A lit pair row's glass is neutral under its two tiles with `DEW_PAIR_ROW_LOOK=plain` (the half in front tinted).
     let neutralFill = pressed && shown.pill.fill == .none || (pairHalves && shown.pair?.litHalf != nil && !TabRow.pairRowTinted)
-    let fillShade = neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)
+    // A hovered row lies flat already: held down, its glow turns to the theme's pressed step.
+    let pressesGlow = pressed && shown.pill.fill == .hover
+    let fillShade = neutralFill ? shown.frameHighlight : pressesGlow ? app.palette.levels.background4Glass : shown.tabColor(opaque: false)
     let fillColor = fillShade.cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
-    let embossed = shown.pill.isEmbossed && !pressed
+    // A hovered row lies flat, a hairline round its glow so it shows on a near-white window too.
+    let glows = shown.pill.fill == .hover && !pressed
+    fill.borderWidth = glows ? 0.5 : 0
+    fill.borderColor = glows ? NSColor.line.cgColor(in: appearance) : nil
+    let embossed = shown.pill.isEmbossed && !pressed && !glows
     // One scale for both (the emboss's own falls back to the layer's without a window: a row drawn for a still).
     let edgeScale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
     keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,

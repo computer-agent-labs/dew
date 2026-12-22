@@ -814,7 +814,7 @@ final class FolderPeekList: NSView, NSTextFieldDelegate {
         title = FolderPeekList.title(of: page)
         // `SidebarTint`: the accent in Magic, else Main's color (the accent); a neutral selection stays neutral.
         let base = palette.accent
-        selectedTint = palette.neutralSelection?.page ?? base.tint(.medium)
+        selectedTint = palette.neutralSelection?.page ?? palette.accentTileSelection
         hoverTint = palette.neutralSelection == nil ? base.tint(.soft) : palette.frameHighlight
         let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
         let when = page.lastAccessed.map { RelativeTime.full($0) }

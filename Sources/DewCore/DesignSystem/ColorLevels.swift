@@ -235,6 +235,12 @@ public struct ThemeLevels: Equatable, Sendable {
   public let raised: NSColor
   public let raisedHover: NSColor
   public let raisedSelected: NSColor
+  /// Glass at rest that rises when picked (a favorite, Ask Dew), and what its hover lays over it: frosted, the raised
+  /// face, which is milky on any base it can be lighter than. On a near-white one (Light, Magic) white glass shows
+  /// nothing, so it's Background 3 at half strength: the window's color comes through it milky, a layer up. Not on a
+  /// Personal base: a deeper level over its colorful glass is beige or gray, and in dark a hole in the window.
+  public let resting: NSColor
+  public let restingHover: NSColor
   /// Each role's mark (3:1) and ink (4.5:1) on this theme's own four backgrounds (design rule C17, `Role`): a Magic or
   /// Personal base deeper than Light's takes them further than the fixed themes' (`NSColor.successMark` …).
   private let marks: [Role: NSColor]
@@ -282,6 +288,9 @@ public struct ThemeLevels: Equatable, Sendable {
     raised = pair(light.raised[0], dark.raised[0])
     raisedHover = pair(light.raised[1], dark.raised[1])
     raisedSelected = pair(light.raised[2], dark.raised[2])
+    let nearWhite = light.base.oklch.l >= Self.nearWhite, deeper = l.backgrounds[2]
+    resting = pair(nearWhite ? RGBA(r: deeper.r, g: deeper.g, b: deeper.b, a: Self.frostOpacity) : light.raised[0], dark.raised[0])
+    restingHover = pair(nearWhite ? light.glass[1] : light.raised[1], dark.raised[1])
     func roles(_ minimum: Double) -> [Role: NSColor] {
       Dictionary(uniqueKeysWithValues: Role.allCases.map { role in
         (role, pair(role.fill.light.reaching(minimum, over: l.backgrounds), role.fill.dark.reaching(minimum, over: d.backgrounds)))
@@ -290,6 +299,11 @@ public struct ThemeLevels: Equatable, Sendable {
     marks = roles(Contrast.icon)
     inks = roles(Contrast.text)
   }
+
+  /// How much of frosted glass at rest covers what's behind it.
+  static let frostOpacity = 0.5
+  /// A light base from this OKLCH lightness up has no room for a lighter face to show on it.
+  static let nearWhite = 0.95
 
   /// A line's and a strong line's opacity over the primary words (`NSColor.line`, `lineStrong`).
   public static let lineOpacity = 0.09

@@ -653,7 +653,7 @@ final class StripDrawer: NSView {
 /// slot at the pill's padding: 15 in 25 at Default, growing with Text size as the column's, `RowSize`), which a page
 /// with subpages turns into the column's caret while the row is hovered (it folds them in place: `StripRowCaret`,
 /// 2026-12-08), its title 13, a pin for a pinned page; lit while it's shown,
-/// the hover tint hovered, both raised as the list's row is (the emboss and a key's bottom; pressed, flat); a subpage
+/// the flat glow hovered, the shown one raised as the list's row is (the emboss and a key's bottom); a subpage
 /// indented one column indent behind the column's dots (`subDots`). A main page with its side page is one row in two
 /// halves, as the strip's pill and the column's row show a pair: each half its own page, the side half dragged out of
 /// the pair. Hovered, the column row's ✓ at its end (Mark as done, `StripRowDone`; a pair's on the half under the
@@ -729,6 +729,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
   private struct Look: Equatable {
     var title = ""
     var shown = false
+    var pane = StripColors.Pane()
     /// Its pin is drawn: pinned, and Pin not hidden from page rows (`ButtonLayout.BuiltIn.pagePin`). Hidden, a pinned
     /// row draws none and its ✓ keeps the row's end, as the column's row draws none at rest or hovered
     /// (`TabRow.showsPin`; 2026-12-07: the pin stayed, and ✓ stood a box in from the end before it).
@@ -858,6 +859,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     let ws = tab.workspace
     l.title = tab.titleForTabRow
     l.shown = ws?.primaryTab === tab || ws?.secondaryTab === tab
+    if l.shown { l.pane = StripColors.pane(of: tab, app) }
     if case .member(_, let subs, _, _) = entry.kind { l.hasSubs = !subs.isEmpty }
     l.open = !tab.collapseChildren
     if let held = drag.heldPage, held === tab { l.foldTarget = true }
@@ -930,9 +932,10 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fill.frame = bounds
-    let color: NSColor = look.shown ? StripColors.selected(app) : hovering ? StripColors.hover(app) : .clear
+    let color: NSColor = look.shown ? StripColors.selected(app, look.pane) : hovering ? (pressed ? app.palette.levels.background4Glass : StripColors.hover(app)) : .clear
     fill.backgroundColor = color.cgColor(in: appearance)
-    let raised = (look.shown || hovering) && !pressed && !look.dropIn && !look.foldTarget
+    StripColors.hairline(fill, hovering && !look.shown && !pressed, appearance)
+    let raised = look.shown && !look.pane.offScreen && !pressed && !look.dropIn && !look.foldTarget
     let dark = ColorMath.isDark(appearance)
     keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
     emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
@@ -949,7 +952,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
       sideTile.frame = CGRect(x: mid + gap / 2, y: inset, width: max(0, bounds.width - inset - mid - gap / 2), height: bounds.height - 2 * inset)
       let faint = app.palette.levels.background2Glass
       mainTile.backgroundColor = (look.shown && !look.sideLit ? app.palette.accent.tint(.medium) : faint).cgColor(in: appearance)
-      sideTile.backgroundColor = (look.shown && look.sideLit ? app.palette.accentAlt.tint(.medium) : faint).cgColor(in: appearance)
+      sideTile.backgroundColor = (look.shown && look.sideLit ? StripColors.sideTile(app) : faint).cgColor(in: appearance)
     }
     CATransaction.commit()
     // The icon slot starts at the pill's padding on every row, as the column's row's (a row that wasn't a

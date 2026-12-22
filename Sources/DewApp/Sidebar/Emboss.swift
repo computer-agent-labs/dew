@@ -17,6 +17,10 @@ import QuartzCore
 /// nothing, so a row laid out for its title alone sends no layer change.
 @MainActor
 final class Emboss {
+  /// Glass at rest that rises when picked (a favorite, Ask Dew) is frosted: its light is spread along the top, not a
+  /// glint, at this share of the raised light's, and there's none along the bottom.
+  static let restingPeak = 0.3
+
   let shadow = StillLayer()
   let light = StillLayer()
 
@@ -32,6 +36,7 @@ final class Emboss {
     var rim: RimLight?
     var bottom: Double
     var withShadow: Bool
+    var frosted: Bool
   }
 
   private var shown: Shown?
@@ -54,10 +59,10 @@ final class Emboss {
   /// Personal (design rule G2); nil, given on purpose, the fixed themes' on Background 2. `withShadow` false: the light alone
   /// (Ask Dew's key, design rule X13). `bottom`: a light along the bottom too, this share of the top's (`lightImage`).
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil, circle: Bool = false,
-              circular: Bool = false, peak: Double? = nil, rim: RimLight?, bottom: Double = 0, withShadow: Bool = true) {
+              circular: Bool = false, peak: Double? = nil, rim: RimLight?, bottom: Double = 0, withShadow: Bool = true, frosted: Bool = false) {
     let on = isOn && rect.width > 0 && rect.height > 0
     let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale, circle: circle,
-                    circular: circular, peak: peak, rim: rim, bottom: bottom, withShadow: withShadow)
+                    circular: circular, peak: peak, rim: rim, bottom: bottom, withShadow: withShadow, frosted: frosted)
     guard now != shown else { return }
     shown = now
     let shadowOn = on && withShadow
@@ -82,7 +87,7 @@ final class Emboss {
     }
     // The light.
     if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
-                                   bottom: bottom, circle: circle, circular: circular) {
+                                   bottom: bottom, frosted: frosted, circle: circle, circular: circular) {
       if light.contents as AnyObject? !== image { light.contents = image }
       if light.contentsScale != scale { light.contentsScale = scale }
       light.frame = CGRect(x: rect.minX, y: rect.minY, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
@@ -249,6 +254,7 @@ final class Emboss {
     var peak: Double
     var color: RGBA
     var bottom: Double
+    var frosted = false
     var circle = false
     var circular = false
   }
@@ -271,16 +277,16 @@ final class Emboss {
   /// caps a circle's corners at a third of its side and drew a rounded square's flat top band over the workspace title's
   /// round bubble.
   static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
-                         rim: RimLight?, bottom: Double = 0, cached: Bool = true, circle: Bool = false,
+                         rim: RimLight?, bottom: Double = 0, frosted: Bool = false, cached: Bool = true, circle: Bool = false,
                          circular: Bool = false) -> CGImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
     let rim = rim ?? ThemeLevels.fixed.rim(dark: dark)
     let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale,
-                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom, circle: circle, circular: circular)
+                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom, frosted: frosted, circle: circle, circular: circular)
     if cached, let kept = lightImages[key] { return kept }
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
     let shape = LightShape(circle: circle, circular: circular)
-    guard pixelsW > 0, pixelsH > 0, let depths = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, shape: shape) else { return nil }
+    guard pixelsW > 0, pixelsH > 0, let depths = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, shape: shape, frosted: frosted) else { return nil }
     // A circle's corner is its whole half (the turn from the top runs across it).
     let corner = max(0.5, circle ? min(size.width, size.height) / 2 : min(cornerRadius, size.width / 2, size.height / 2))
     var rgba = [UInt8](repeating: 0, count: pixelsW * pixelsH * 4)
@@ -357,7 +363,7 @@ final class Emboss {
   }
 
   private static func lightDepths(size: CGSize, cornerRadius: CGFloat, scale: CGFloat, shape: LightShape = LightShape(),
-                                  glow: Bool = true) -> [Float]? {
+                                  glow: Bool = true, frosted: Bool = false) -> [Float]? {
     let pixelsW = Int((size.width * scale).rounded(.up))
     let rows = min(Int((size.height * scale).rounded(.up)), Int((lightDepth(cornerRadius: cornerRadius, height: size.height) * scale).rounded(.up)))
     guard pixelsW > 0, rows > 0 else { return nil }
@@ -386,7 +392,7 @@ final class Emboss {
     for ring in 0..<rings {
       let inset = CGFloat(ring) / scale
       guard let inner = coverage(inset: inset + 1 / scale) else { return nil }
-      let value = Float(lightProfile(from: inset, to: inset + 1 / scale, glow: glow))
+      let value = Float(frosted ? frostAt(Double(inset + 0.5 / scale)) : lightProfile(from: inset, to: inset + 1 / scale, glow: glow))
       for i in 0..<count where outer[i] > inner[i] { depths[i] += value * (outer[i] - inner[i]) }
       outer = inner
       if !outer.contains(where: { $0 > 0 }) { break }
@@ -402,6 +408,11 @@ final class Emboss {
     guard glow else { return band }
     let fade = depth >= 7.5 ? 0 : depth <= 4.5 ? 1 : 0.5 * (1 + cos(.pi * (depth - 4.5) / 3))
     return band + 0.384 * exp(-depth / 2.63) * fade
+  }
+
+  /// Frosted glass's light across the edge: no crisp band, the light spread evenly in from the edge and gone by 6 pt.
+  nonisolated static func frostAt(_ depth: Double) -> Double {
+    depth >= 6 ? 0 : 0.5 * (1 + cos(.pi * depth / 6))
   }
 
   /// `lightAt`'s mean from `start` to `end` points in, 1 over the first half point (the first pixel row on a Retina
@@ -450,7 +461,6 @@ final class KeyEdge {
     var isOn: Bool
     var scale: CGFloat
     var darkFoot: Bool
-    var withSide: Bool
   }
 
   private var shown: Shown?
@@ -463,26 +473,21 @@ final class KeyEdge {
 
   /// Lays it on `rect` (in the layers' superlayer coordinates, top-down), with `cornerRadius`, in `dark` or light, while
   /// `isOn` (`KeyEdge.isOn`: off, nothing is drawn). `scale`: the backing scale. `darkFoot`: the foot in dark too
-  /// (`KeyEdge.darkFoot`, the page rows). `withSide` false: the foot alone, no side under the face (Ask Dew's key,
-  /// design rule X13).
-  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat, darkFoot: Bool = false,
-              withSide: Bool = true) {
+  /// (`KeyEdge.darkFoot`, the page rows).
+  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat, darkFoot: Bool = false) {
     let on = isOn && rect.width > 0 && rect.height > 0 && scale > 0
-    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale, darkFoot: darkFoot, withSide: withSide)
+    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale, darkFoot: darkFoot)
     guard now != shown else { return }
     shown = now
     let footOn = on && (!dark || darkFoot)
-    let sideOn = on && withSide
-    if side.isHidden == sideOn { side.isHidden = !sideOn }
+    if side.isHidden == on { side.isHidden = !on }
     if foot.isHidden == footOn { foot.isHidden = !footOn }
     guard on else { return }
     // Sized from the picture (whole pixels), as the emboss's light: a fractional width isn't stretched by part of a pixel.
     func frame(of image: CGImage) -> CGRect {
       CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
     }
-    if !sideOn {
-      // Left as it was, hidden.
-    } else if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+    if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
       if side.contents as AnyObject? !== image { side.contents = image }
       if side.contentsScale != scale { side.contentsScale = scale }
       side.frame = frame(of: image)

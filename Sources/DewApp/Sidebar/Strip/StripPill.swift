@@ -4,7 +4,7 @@ import DewCore
 /// One pill: a page (its subpages' count: its drawer), a folder's (its count and drawer), a pinned page (its icon), a
 /// page inside a drawer; a main page with its side page is one pill in two halves. It shows the page you're on inside
 /// it, as a closed folder does in the list. 30 tall, r10 (a page row's): lit while it holds a shown page, the hover
-/// tint hovered, both raised as the selected page row is (the emboss and a key's bottom, design rule G14; pressed, flat);
+/// glow hovered, the shown one raised as the selected page row is (the emboss and a key's bottom, design rule G14);
 /// at rest a page's and a folder's alike, a 1 pt `line` hairline. Dragged, it's carried as the sidebar's row card
 /// is: the frame's color under it and a soft shadow (`lifted`). While it takes what's dragged (a folder its pages go
 /// into, a page held for a folder of the two) it's lit as the column's held row is: the folder card, solid, the accent
@@ -122,6 +122,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
     var renaming = false
     var pickerShown = false
     var selectedTint = NSColor.clear
+    var pane = StripColors.Pane()
     var hoverTint = NSColor.clear
     var accent = NSColor.clear
     /// Clear is hovered and would close what it stands for.
@@ -132,7 +133,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
         && a.isFolder == b.isFolder && a.folderIcon == b.folderIcon && a.pinnedPage == b.pinnedPage && a.pinnedIcon == b.pinnedIcon && a.hasCount == b.hasCount
         && a.count == b.count && a.chevron == b.chevron && a.dropIn == b.dropIn && a.side === b.side && a.sideTitle == b.sideTitle
         && a.foldTarget == b.foldTarget && a.renaming == b.renaming && a.pickerShown == b.pickerShown
-        && a.selectedTint == b.selectedTint && a.hoverTint == b.hoverTint && a.accent == b.accent
+        && a.selectedTint == b.selectedTint && a.pane == b.pane && a.hoverTint == b.hoverTint && a.accent == b.accent
         && a.sideLit == b.sideLit && a.accentAlt == b.accentAlt && a.accentIcon == b.accentIcon && a.struck == b.struck && a.landings == b.landings
         && a.slotIn == b.slotIn
     }
@@ -407,7 +408,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     // the hover (`TabRow.cleanUpStrikes`): its pages' pins and places first.
     let closes = folder != nil ? entry.pages : page.map { [$0] } ?? []
     l.struck = !closes.isEmpty && closes.allSatisfy(PinnedSection.closedByClear) && app.sidebar.hoveringCleanUp
-    l.selectedTint = StripColors.selected(app)
+    l.pane = StripColors.pane(of: shown, app)
+    l.selectedTint = StripColors.selected(app, l.pane)
     l.hoverTint = StripColors.hover(app)
     l.accent = app.palette.accent
     l.accentAlt = app.palette.accentAlt
@@ -608,9 +610,9 @@ final class StripPill: NSView, NSTextFieldDelegate {
     // A pair: two tiles, titled when there's room; shrunk to icons, its two favicons side by side, attached (`iconPair`).
     let pairedLook = l.side != nil
     // A pair at rest: the faint outer pill holding its two tiles (the column's), not the even slot's hairline.
-    let color: NSColor = selected ? l.selectedTint : hovering ? l.hoverTint : pairedLook ? app.palette.levels.background2Glass : .clear
+    let color: NSColor = selected ? l.selectedTint : hovering ? (pressed ? app.palette.levels.background4Glass : l.hoverTint) : pairedLook ? app.palette.levels.background2Glass : .clear
     fill.backgroundColor = color.cgColor(in: appearance)
-    let raised = (selected || hovering) && !pressed && !l.dropIn && !l.foldTarget && !l.slotIn
+    let raised = selected && !l.pane.offScreen && !pressed && !l.dropIn && !l.foldTarget && !l.slotIn
     let dark = ColorMath.isDark(appearance)
     keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)
     emboss.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale,
@@ -752,9 +754,9 @@ final class StripPill: NSView, NSTextFieldDelegate {
       mainTile.frame = CGRect(x: pairStart, y: y, width: side, height: side)
       sideTile.frame = CGRect(x: pairStart + side + 1, y: y, width: side, height: side)
       let faint = app.palette.levels.background2Glass
-      for (tile, lit, tint) in [(mainTile, selected && !l.sideLit, l.accent), (sideTile, selected && l.sideLit, l.accentAlt)] {
+      for (tile, lit, tint) in [(mainTile, selected && !l.sideLit, l.accent.tint(.medium)), (sideTile, selected && l.sideLit, StripColors.sideTile(app))] {
         tile.cornerRadius = 6
-        tile.backgroundColor = (lit ? tint.tint(.medium) : faint).cgColor(in: appearance)
+        tile.backgroundColor = (lit ? tint : faint).cgColor(in: appearance)
       }
       CATransaction.commit()
       sideFavicon.tab = l.side
@@ -772,9 +774,9 @@ final class StripPill: NSView, NSTextFieldDelegate {
       let faint = app.palette.levels.background2Glass
       let mainLit = selected && !l.sideLit
       let sideLit = selected && l.sideLit
-      for (tile, lit, tint) in [(mainTile, mainLit, l.accent), (sideTile, sideLit, l.accentAlt)] {
+      for (tile, lit, tint) in [(mainTile, mainLit, l.accent.tint(.medium)), (sideTile, sideLit, StripColors.sideTile(app))] {
         tile.cornerRadius = tileRadius
-        tile.backgroundColor = (lit ? tint.tint(.medium) : faint).cgColor(in: appearance)
+        tile.backgroundColor = (lit ? tint : faint).cgColor(in: appearance)
       }
       CATransaction.commit()
       let sideIcon = CGRect(x: mid + gap / 2 + 6, y: iconRect.minY, width: 15, height: 15)

@@ -3,8 +3,8 @@ import Foundation
 /// What a page row's pill shows and whether it's embossed like a favorite
 /// tile, worked out in one place.
 /// - In the current workspace: the active page (and the drag placeholder) in the section's tint, a hovered page in the
-///   hover fill (two thirds of the tint), the other page in a pane (the main page unless a favorite is shown over it, or
-///   the side page) in gray.
+///   hover fill (a flat glow), the other page in a pane (the main page unless a favorite is shown over it, or
+///   the side page) in gray, hovered too while it's on screen.
 /// - In another workspace's list: a hovered page in the tint, its active page in gray.
 /// - Embossed: the active page, and in the current workspace a hovered page (lifted under the pointer)
 ///   and the other page on screen: the main page, or the side page while the split screen shows it (with the split
@@ -36,7 +36,8 @@ extension TabRowPill {
     let favorite = isPrimary && favoriteOpen()
     let inPane = (isPrimary && !favorite) || isSecondary
     var isActive = isActive
-    if inCurrent && inPane && agentsHub() {
+    let hub = inCurrent && inPane && agentsHub()
+    if hub {
       // With the split screen closed only the chat is on screen: its row is the lit one, whichever pane last had the
       // keyboard (⌘→ leaves it on the side pane).
       if !sideShown() { isActive = isPrimary && !favorite }
@@ -47,7 +48,9 @@ extension TabRowPill {
       }
     }
     if inCurrent {
-      if isActive || isDragPlaceholder || hovered {
+      // Hovered, the other page on screen stays lit: it's selected too.
+      let staysLit = hovered && !isActive && !isDragPlaceholder && !hub && inPane && (isPrimary || sideShown())
+      if isActive || isDragPlaceholder || hovered && !staysLit {
         fill = !isActive && hovered ? .hover : .tint
       } else {
         fill = inPane ? .gray : .none
