@@ -1083,9 +1083,8 @@ final class PreviewWindow: NSView {
   }
 
   /// The workspace's title and its icon, 6 pt apart, in a 229 pt box the title's height (`SetupPreviewSpec.titleTop`,
-  /// `titleHeight`); with the workspace row, the row's title (`WorkspaceRowTitle`): the workspace's icon (21 pt, a symbol
-  /// 80 % of it, `RowSize.workspaceTitleIcon`) in a page's favicon column, 8 pt, then its name (15 pt semibold), 5 pt
-  /// in, across the column.
+  /// `titleHeight`); with the workspace row, the row's title (`WorkspaceRowTitle`): the workspace's icon, seen
+  /// `SidebarSpacing.titleIconHeight` tall, in a page's favicon column, then its name (15 pt semibold) 5 pt after it.
   private func title(_ d: PreviewDraw, _ t: PreviewTheme) {
     if row {
       let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.titleTop - 0.5 + dy, width: columnWidth,
@@ -1093,10 +1092,11 @@ final class PreviewWindow: NSView {
       let g = d.group("title", in: base.content, frame: frame)
       targets.append((part: .previewTitle, layer: g))
       var x = Metrics.tabPadding
-      if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 21, color: .textPrimary, d: d) }) {
+      if let icon = spec.titleIcon {
         // text-size: intro (plays at Default)
-        d.ink("title.icon", icon, in: g, origin: CGPoint(x: x + (Metrics.leftIconWidth - icon.size.width) / 2, y: (frame.height - icon.size.height) / 2))
-        x += Metrics.leftIconWidth + 8  // text-size: intro
+        d.icon("title.icon", icon, height: SidebarSpacing.titleIconHeight, maxWidth: 22, color: .textPrimary, in: g,
+               center: CGPoint(x: x + Metrics.leftIconWidth / 2, y: frame.height / 2))
+        x += Metrics.leftIconWidth + WorkspaceRowTitle.nameGap  // text-size: intro
       }
       if let text = d.text(spec.title, size: 15, weight: .semibold, color: t.text, maxWidth: max(0, frame.width - x)) {
         d.ink("title.text", text, in: g, origin: CGPoint(x: x, y: (frame.height - text.size.height) / 2))
@@ -1148,9 +1148,17 @@ final class PreviewWindow: NSView {
         // folder in the accent's icon ink), its name in 13 pt semibold where a page's title starts; the caret only
         // while hovered.
         let iconX = Metrics.tabContentInset + Metrics.faviconSize / 2  // text-size: intro
-        let glyph = icon.map { PreviewWorkspaceIcon.drawn($0, size: Metrics.faviconSize, color: t.icon, d: d) }
-          ?? d.symbol("folder", size: 13, color: .accentMain)
-        if let glyph { d.ink("\(k).icon", glyph, in: g, center: CGPoint(x: iconX, y: middle)) }
+        if let icon {
+          d.icon("\(k).icon", icon, weight: .medium, color: t.icon, in: g, center: CGPoint(x: iconX, y: middle))
+        } else {
+          let side = Metrics.faviconSize + 2  // text-size: intro
+          let box = CGRect(x: 0, y: 0, width: side, height: side)
+          // Open and closed keyed apart: between setup's steps one fades to the other, their lines never bend.
+          let outline = d.shape("\(k).outline.\(pages.isEmpty ? "closed" : "open")", in: g, frame: box.offsetBy(dx: iconX - side / 2, dy: middle - side / 2),
+                                path: FolderIcon.folderPath(open: !pages.isEmpty, in: box), fill: nil, stroke: .accentMain, lineWidth: 1.3)
+          outline.lineCap = .round
+          outline.lineJoin = .round
+        }
         if let label = d.text(name, size: 13, weight: .semibold, color: t.text, maxWidth: max(0, width - iconX - 27.5)) {
           d.ink("\(k).name", label, in: g, origin: CGPoint(x: iconX + 17.5, y: middle - label.size.height / 2))
         }
@@ -1177,7 +1185,7 @@ final class PreviewWindow: NSView {
         }
         let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch))
         targets.append((part: .row(index, folder: false), layer: g))
-        d.ink("\(key).new.plus", d.symbol("plus", size: 13, color: t.muted), in: g, center: CGPoint(x: 10 + 7.5, y: pitch / 2))
+        d.icon("\(key).new.plus", "plus", color: t.muted, in: g, center: CGPoint(x: 10 + 7.5, y: pitch / 2))
         if let label = d.text("New Page", size: 13, color: t.muted, maxWidth: width - 35) {
           d.ink("\(key).new.text", label, in: g, origin: CGPoint(x: 35, y: (pitch - label.size.height) / 2))
         }
@@ -1187,8 +1195,8 @@ final class PreviewWindow: NSView {
   }
 
   /// The Pinned section's line (`pinLine`, as `WorkspaceActionsRow`): the pin it starts with while pages are above it
-  /// (11 pt medium, the text at 65 %, in a favicon's width 7 pt in), the hairline (the text at 14 %, 0.5 pt), Tidy's broom
-  /// (15 pt in a 26 pt box) and Clear (12 pt medium, 7 pt either side) at its end, 4 apart, in a 22 pt row with 6 pt above
+  /// (as tall as a favicon, medium, the text at 65 %, 7 pt in), the hairline (the text at 14 %, 0.5 pt), Tidy's broom
+  /// (`RowSize.broom` in a 26 pt box) and Clear (12 pt medium, 7 pt either side) at its end, 4 apart, in a 22 pt row with 6 pt above
   /// and below (at rest with nothing pinned yet, zero gap above the hairline — "Drop here to pin" reveals on hover).
   private func pinLine(_ g: CALayer, width: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
     let room = SetupPreviewSpec.pinLineRoomAround
@@ -1199,9 +1207,7 @@ final class PreviewWindow: NSView {
     if spec.pinsAboveLine {
       x += 7
       // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
-      if let pin = d.symbol("dew.pin.fill", size: 11, weight: .medium, color: ink) {
-        d.ink("line.lock", pin, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))  // text-size: intro
-      }
+      d.icon("line.lock", "dew.pin.fill", weight: .medium, color: ink, in: g, center: CGPoint(x: x + Metrics.faviconSize / 2, y: mid))  // text-size: intro
       x += Metrics.faviconSize  // text-size: intro
     }
     let lineStart = x + (spec.pinsAboveLine ? 6 : 7)
@@ -1214,8 +1220,9 @@ final class PreviewWindow: NSView {
     }
     end -= 4 + 26
     if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-       let broom = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: d.appearance, scale: d.ink, fixed: true) {
-      let layer = d.group("line.broom", in: g, frame: CGRect(x: end + 13 - broom.size.width / 2, y: mid - 7.5, width: broom.size.width, height: 15))
+       let broom = WorkspaceRowTile.tint(image, ink, pointSize: RowSize.broom, appearance: d.appearance, scale: d.ink, fixed: true) {
+      let layer = d.group("line.broom", in: g, frame: CGRect(x: end + 13 - broom.size.width / 2, y: mid - RowSize.broomRise - RowSize.broom / 2,
+                                                             width: broom.size.width, height: RowSize.broom))
       d.layers.contents(layer, broom.image)
       layer.contentsScale = d.ink
     }
@@ -2309,6 +2316,30 @@ struct PreviewDraw {
   func ink(_ key: String, _ drawn: PreviewInk.Drawn?, in parent: CALayer, center: CGPoint, opacity: CGFloat = 1) -> CALayer? {
     guard let drawn else { return nil }
     return ink(key, drawn, in: parent, origin: CGPoint(x: center.x - drawn.size.width / 2, y: center.y - drawn.size.height / 2), opacity: opacity)
+  }
+
+  /// A sidebar row's or the workspace title's icon (a symbol or an emoji), seen `height` tall and centered by what's seen
+  /// of it, as the sidebar draws its own (`RowGlyph`).
+  func icon(_ key: String, _ name: String, height: CGFloat = Metrics.faviconSize, maxWidth: CGFloat = Metrics.faviconSize + 4,  // text-size: intro
+            weight: NSFont.Weight = .regular, color: NSColor, in parent: CALayer, center: CGPoint) {
+    let symbol: String
+    switch IconTextKind.classify(name) {
+    case .emoji(let name):
+      let size = RowGlyph.emojiFontSize(name, height: height, appearance: appearance, scale: ink)
+      guard let drawn = text(name, size: size, color: color), let seen = IconGlyph.inkPixels(drawn.image) else { return }
+      // The picture sits in the middle of its layer (`contentsGravity`), which can be a fraction of a pixel wider.
+      let picture = CGSize(width: CGFloat(drawn.image.width) / drawn.scale, height: CGFloat(drawn.image.height) / drawn.scale)
+      let middle = CGPoint(x: (drawn.size.width - picture.width) / 2 + seen.midX / drawn.scale,
+                           y: (drawn.size.height - picture.height) / 2 + seen.midY / drawn.scale)
+      self.ink(key, drawn, in: parent, origin: CGPoint(x: center.x - middle.x, y: center.y - middle.y))
+      return
+    case .custom(let own): symbol = own.rawValue
+    case .symbol(let name): symbol = name
+    }
+    guard let fit = SymbolImages.fitted(symbol, pointSize: height, weight: weight, in: CGSize(width: maxWidth, height: height), color: color,
+                                        appearance: appearance, scale: ink) else { return }
+    let drawn = PreviewInk.Drawn(image: fit.rendered.image, size: fit.rendered.size, scale: fit.rendered.scale)
+    self.ink(key, drawn, in: parent, origin: CGPoint(x: center.x - fit.ink.midX, y: center.y - fit.ink.midY))
   }
 
   /// `Text` in the system font, one line, truncated at `maxWidth`.
