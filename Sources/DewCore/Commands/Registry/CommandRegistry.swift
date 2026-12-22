@@ -87,14 +87,23 @@ public extension CommandEnvironment {
     return own + yours
   }
 
-  /// Every command row for Settings › Shortcuts: all palette rows plus the shortcut-only commands unlocked for editing.
+  /// Every command row for Settings › Shortcuts: all palette rows, a row per workspace (`WorkspaceCommands`), and the
+  /// shortcut-only commands unlocked for editing.
   func shortcutSettingsCommands() -> [PaletteCommand] {
     let extra = Commands.shortcutSettingsOnly.filter { showsCommand($0.id) }.map { entry in
       let row = CommandRow(title: entry.title, subtitle: entry.subtitle, icon: .symbol(entry.icon),
                            category: entry.category, keywords: entry.keywords, priority: .low)
       return PaletteCommand(id: entry.id, row: row, shortcutStrings: rowShortcutStrings(entry.id, row: row))
     }
-    return paletteCommands() + extra
+    let library = context.tweakLibrary
+    let workspaces = (library?.workspaces ?? []).filter(WorkspaceCommands.hasCommand).map { workspace in
+      let id = WorkspaceCommands.id(workspace.id)
+      let icon = workspace.icon.flatMap { $0.isEmpty ? nil : $0 } ?? "square.grid.2x2"
+      let row = CommandRow(title: "Go to \(workspace.displayTitle)", icon: .symbol(icon), category: .workspaces,
+                           keywords: "workspace switch jump open", priority: .low)
+      return PaletteCommand(id: id, row: row, shortcutStrings: rowShortcutStrings(id, row: row))
+    }
+    return paletteCommands() + workspaces + extra
   }
 
   /// The command bar's rows: every active one but those of AI features Settings › AI has off. Shortcuts, the cheat sheet

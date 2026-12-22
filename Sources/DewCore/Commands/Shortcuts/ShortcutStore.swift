@@ -485,9 +485,10 @@ public final class ShortcutStore {
   }
 
   /// A shortcut set for one of the person's own commands the store doesn't follow (yet: `UserCommands.follow` runs a
-  /// moment after a tweak changes; or it's off) is saved with the remaps, and matched once its command is active.
+  /// moment after a tweak changes; or it's off), or for a workspace just made (`WorkspaceCommands`), is saved with the
+  /// remaps, and matched once its command is active.
   private func knowUserCommand(_ id: CommandID, _ shortcuts: [Shortcut]) -> Bool {
-    guard !remappableIDs.contains(id), UserCommands.tweakID(of: id) != nil else { return false }
+    guard !remappableIDs.contains(id), UserCommands.tweakID(of: id) != nil || WorkspaceCommands.workspaceID(of: id) != nil else { return false }
     settings.settings.remappedCommands[id.rawValue] = shortcuts
     return true
   }

@@ -70,10 +70,12 @@ public extension AnalyticsEvent {
 
   // MARK: Commands, Lazy Search, settings
 
-  /// A command ran. `command`: Dew's own id for it (`CommandID`, public in the code); one the person made is "custom".
+  /// A command ran. `command`: Dew's own id for it (`CommandID`, public in the code); one the person made is "custom", and
+  /// a workspace's "workspace", never its id.
   /// The ones pressed over and over (`repeatedAllDay`) are sent once a day per command and source.
   static func commandUsed(_ id: CommandID, source: AnalyticsCommandSource) -> AnalyticsEvent {
-    let command = id.rawValue.hasPrefix(UserCommands.prefix) ? "custom" : id.rawValue
+    let command = id.rawValue.hasPrefix(UserCommands.prefix) ? "custom"
+      : id.rawValue.hasPrefix(WorkspaceCommands.prefix) ? "workspace" : id.rawValue
     let repeats = repeatedAllDay.contains(id)
     return AnalyticsEvent("command_used", ["command": .string(command), "source": .string(source.rawValue), "once_a_day": .bool(repeats)],
                           oncePerDay: repeats ? "\(command)/\(source.rawValue)" : nil)

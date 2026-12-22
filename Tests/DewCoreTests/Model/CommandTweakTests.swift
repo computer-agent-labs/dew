@@ -196,7 +196,7 @@ final class CommandTweakTests: XCTestCase {
     let id = UserCommands.id(t.id), key = Shortcut("s", [.option])
     UserCommands.follow(library, env: env)
     env.shortcuts.setShortcuts([key], for: id)
-    XCTAssertEqual(env.shortcuts.extraRemappableOrder, [], "in Home it's not a command")
+    XCTAssertFalse(env.shortcuts.extraRemappableOrder.contains(id), "in Home it's not a command")
     XCTAssertEqual(env.shortcuts.shortcuts(for: id), [], "so its key goes to the page")
     context.goToWorkspace(work.id)
     env.followUserCommands()
@@ -216,7 +216,8 @@ final class CommandTweakTests: XCTestCase {
       XCTAssertEqual(env.userCommandIDs(), fresh, why, file: file, line: line)
       XCTAssertEqual(env.userCommandIDs(), fresh, "\(why), asked again", file: file, line: line)
       env.followUserCommands()
-      XCTAssertEqual(env.shortcuts.extraRemappableOrder, fresh, "\(why): the shortcut store", file: file, line: line)
+      XCTAssertEqual(env.shortcuts.extraRemappableOrder, fresh + WorkspaceCommands.ids(context.tweakLibrary),
+                     "\(why): the shortcut store", file: file, line: line)
     }
     same("none yet")
     let plain = try library.addTweak(morning()).get()

@@ -202,7 +202,8 @@ public final class CommandEnvironment {
   // MARK: Running commands
 
   public func definition(_ id: CommandID) -> CommandDefinition? {
-    registry[id] ?? UserCommands.definition(for: id, in: context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+    registry[id] ?? WorkspaceCommands.definition(for: id, in: context.tweakLibrary)
+      ?? UserCommands.definition(for: id, in: context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
   }
 
   /// The person's own commands (`UserCommands`), after Dew's: the workspace in front's, and no AI one while Ask Dew is
@@ -223,8 +224,10 @@ public final class CommandEnvironment {
   /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front and Ask Dew.
   /// Those are read fresh on each call, so the result is the one a fresh build gives.
   /// `DEW_KEY_PATH_FULL=1`: builds them every time, as before.
+  ///
+  /// The workspaces' commands (`WorkspaceCommands`) with them: one archived or deleted holds no key.
   public func followUserCommands() {
-    let ids = userCommandIDs()
+    let ids = userCommandIDs() + WorkspaceCommands.ids(context.tweakLibrary)
     if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
   }
 
@@ -386,7 +389,7 @@ public final class CommandEnvironment {
 
   /// Human-readable title for any command, falling back to shortcut-only names for Settings-only commands.
   public func commandTitle(for id: CommandID) -> String? {
-    row(id)?.title ?? Commands.shortcutOnlyName(id, rowTitles: [:])
+    row(id)?.title ?? WorkspaceCommands.title(of: id, in: context.tweakLibrary) ?? Commands.shortcutOnlyName(id, rowTitles: [:])
   }
 
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
