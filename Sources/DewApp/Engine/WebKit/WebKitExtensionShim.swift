@@ -58,6 +58,15 @@ enum WebKitExtensionShim {
   // Chromium's (Dew opens it there), so this does nothing for it.
   const ownFrame = location.protocol === 'chrome-extension:';
   if (ownFrame && window === window.top) return;
+  // WebKit has no `requestIdleCallback`, which an extension written for Chromium calls without a check: a timer's, with
+  // the 50 ms an idle period has at most. In a content script's own world the page never sees it.
+  if (typeof globalThis.requestIdleCallback !== 'function') {
+    globalThis.requestIdleCallback = (callback) => setTimeout(() => {
+      const start = performance.now();
+      callback({ didTimeout: false, timeRemaining: () => Math.max(0, 50 - (performance.now() - start)) });
+    }, 1);
+    globalThis.cancelIdleCallback = (id) => clearTimeout(id);
+  }
   // An extension frame's handler: each call names itself, and its answer comes back as a `reply` (the handler has no
   // reply of its own). Kept once found: the extension's own scripts run after, whatever they do to `webkit`.
   const replies = new Map();
