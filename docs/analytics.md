@@ -67,7 +67,7 @@ the `dew` tool, or Dew Agent). Each event carries the time it happened; PostHog 
 | `signed_out` | You log out | Nothing |
 | `setup_page_shown` | A page of the first-run setup comes up | Which page (import, apps, passwords, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, joinSync, welcome) |
 | `setup_finished` | Setup's last page is passed | The full setup or the short one |
-| `default_browser_set` | Dew becomes the default browser from inside Dew | From setup or from Settings |
+| `default_browser_set` | Dew becomes the default browser from inside Dew | From setup, from Settings or from a New Page |
 | `import_finished` | An import from another browser ends | Which browser, whether a part failed, and how many workspaces, pages, bookmarks, history items, passwords and extensions came over |
 | `report_sent` | You send the team a report | Problem or idea, never its words |
 | `command_used` | A command runs | Dew's id for the command (your own commands are "custom"), and how: shortcut, Lazy Search, menu, button or agent. Scrolling, next and previous page or workspace, back, forward and zoom are sent once a day each |

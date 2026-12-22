@@ -1266,6 +1266,7 @@ extension AppState: CommandContext {
     let was = DefaultBrowser.isDew
     let made = await DefaultBrowser.makeDewDefault()
     if made, !was { Analytics.capture(.defaultBrowserSet(from: "settings")) }
+    if made { services.defaultBrowserNudge.refresh() }
     return made
   }
 

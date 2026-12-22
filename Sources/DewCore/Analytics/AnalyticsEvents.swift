@@ -51,7 +51,7 @@ public extension AnalyticsEvent {
     AnalyticsEvent("setup_finished", ["path": short ? "short" : "full"], sentInPrivate: true)
   }
 
-  /// Dew became the default browser from inside Dew (`from`: "setup" or "settings").
+  /// Dew became the default browser from inside Dew (`from`: "setup", "settings" or "new_page").
   static func defaultBrowserSet(from: String) -> AnalyticsEvent {
     AnalyticsEvent("default_browser_set", ["from": .string(from)], sentInPrivate: true)
   }
@@ -277,7 +277,7 @@ public extension AnalyticsEvent {
     .init(name: "signed_out", when: "you log out", carries: "nothing"),
     .init(name: "setup_page_shown", when: "a page of the first-run setup comes up", carries: "which page (import, apps, passwords, look, appIcon, basics, browsing, ai, agents, sync, defaultBrowser, joinSync, welcome)"),
     .init(name: "setup_finished", when: "setup's last page is passed", carries: "the full setup or the short one"),
-    .init(name: "default_browser_set", when: "Dew becomes the default browser from inside Dew", carries: "from setup or from Settings"),
+    .init(name: "default_browser_set", when: "Dew becomes the default browser from inside Dew", carries: "from setup, from Settings or from a New Page"),
     .init(name: "import_finished", when: "an import from another browser ends",
           carries: "which browser, whether a part failed, and how many workspaces, pages, bookmarks, history items, passwords and extensions came over"),
     .init(name: "report_sent", when: "you send the team a report", carries: "problem or idea, never its words"),

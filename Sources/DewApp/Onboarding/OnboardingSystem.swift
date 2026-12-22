@@ -428,6 +428,10 @@ final class OnboardingSystem {
     let broughtSpaces = currentImportBroughtSpaces ?? false
     let walks = walksOnCompletion
     tourComesAfterSetup = app?.hints?.toursAfterSetup(walks) ?? false
+    // Setup asked already: the New Page's own offer waits as after a no to it. Before its page comes up from under setup.
+    if let nudge = app?.services.defaultBrowserNudge {
+      if dewIsDefault { nudge.refresh() } else { nudge.decline() }
+    }
     onFinished()
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
     guard let app else { return }

@@ -2145,6 +2145,8 @@ final class UISuites: E2ESuiteProvider {
       addEmptyWorkspaceTests(s)
       // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
       addEmptyWorkspaceNewPageTests(s)
+      // The New Page's offer to make Dew the default browser, and when it comes back (UINewPageDefaultBarTests.swift)
+      addNewPageDefaultBarTests(s)
       // Free (unload) on the shown page leaves no page shown, and nothing loads (UIUnloadByHandTests.swift)
       addUnloadByHandTests(s)
       // Task Manager: each page's, extension's and Dew's own memory and CPU; Unload and End process (UITaskManagerTests.swift)

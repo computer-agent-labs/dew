@@ -37,6 +37,8 @@ final class AppServices {
   let downloads: DownloadsModel
   /// Pop-out mini-windows, whichever window they came from.
   @ObservationIgnored let miniWindows = MiniWindowRegistry()
+  /// The New Page's offer to make Dew the default browser.
+  @ObservationIgnored let defaultBrowserNudge: DefaultBrowserNudge
   /// What agents need from the person while they can't see where it asks: the top-right cards (`NeedsYou`).
   @ObservationIgnored let needsYou = NeedsYou()
   /// The private side's objects for the whole app (`AppExtras`; `agentPicker`, … in `Private/`), one per
@@ -245,6 +247,7 @@ final class AppServices {
     self.engine = engine
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
+    defaultBrowserNudge = DefaultBrowserNudge(defaults: self.machineDefaults)
     signInSkipped = Self.signInSkipped(in: defaults, machineDefaults: self.machineDefaults, accountData: accountData)
     self.accountData = accountData
     LaunchMarks.mark("services.initStart")

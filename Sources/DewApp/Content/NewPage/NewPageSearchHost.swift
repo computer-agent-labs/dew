@@ -59,6 +59,9 @@ final class NewPageSearchHost: NSView {
   private var answerCard: EmbossedCard?
   private var toggleCard: EmbossedCard?
   private var well: CardSlice?
+  /// The offer to make Dew the default browser, at the page's bottom while it's due (`DefaultBrowserNudge`).
+  private var defaultBar: NewPageDefaultBar?
+  private var defaultBarShown = false
   /// The toggle, and the mode last laid out; Ask's field, made at the first Ask, in a clip that opens and closes with the
   /// card.
   private let toggle: NewPageModeToggle
@@ -167,6 +170,12 @@ final class NewPageSearchHost: NSView {
       // The glass's tint follows the palette's background (Magic: the picture's color).
       r.add(self.app.palette.background)
       r.add(self.app.hints?.lazySearchLine)
+      if !self.inSide {
+        r.add(self.app.services.defaultBrowserNudge.phase)
+        r.add(self.app.services.defaultBrowserNudge.browser)
+        r.add(self.app.hints?.tourRuns)
+        r.add(self.app.palette.accent)
+      }
       if let model = self.search?.model {
         r.add(model.searchText.isEmpty)
         r.add(model.filter == nil && model.siteSearch == nil && model.omniboxExtension == nil)
@@ -203,6 +212,7 @@ final class NewPageSearchHost: NSView {
       self.tab = tab
       tabID = tab.id
       if hadOtherTab { pageLeft() }
+      if !inSide { app.services.defaultBrowserNudge.refresh() }
     }
     fieldCard?.setParked(false)
     isHidden = false
@@ -224,6 +234,7 @@ final class NewPageSearchHost: NSView {
     answerCard = nil
     toggleCard?.removeFromSuperview()
     toggleCard = nil
+    dropDefaultBar()
     tab = nil
     tabID = nil
     stopObservation()
@@ -238,6 +249,7 @@ final class NewPageSearchHost: NSView {
     setFrost(false, animation: nil)
     lastTypingTint = nil
     fieldCard?.setParked(true)
+    dropDefaultBar()
     tab = nil
     tabID = nil
     stopObservation()
@@ -500,7 +512,7 @@ final class NewPageSearchHost: NSView {
     guard on != frostShown else { return }
     frostShown = on
     typingFrost?(on, animation)
-    for card in [fieldCard, rowsCard, answerCard, toggleCard].compactMap({ $0 }) { card.setTyping(on, animation: animation) }
+    for card in [fieldCard, rowsCard, answerCard, toggleCard, defaultBar?.card].compactMap({ $0 }) { card.setTyping(on, animation: animation) }
   }
 
   /// Something is typed, or a mode is on: read fresh at each layout, since the rows coming or going (the bar's
@@ -849,6 +861,7 @@ final class NewPageSearchHost: NSView {
     sideTips.place(sideTipPlace)
     updateTypingFrost()
     frostsQuickly = false
+    placeDefaultBar(in: area, under: cards.field, covered: frostShown || listShown || (asking && ask?.hasWords == true))
     applyGlass(pending: pending, appearance: appearance, dark: dark)
     // Order: the glass, the well, then the bar, Ask's field, the toggle, the answer and the tour's line over them.
     if let search {
@@ -896,6 +909,55 @@ final class NewPageSearchHost: NSView {
     toggle.frame = rect.insetBy(dx: pad, dy: pad)
     toggle.show(modes, picked: search?.model.newPageMode ?? .search, animation: slides ? animation : nil)
     return field
+  }
+
+  /// The offer to make Dew the default browser, centered at the pane's bottom: not beside the main page, on an incognito
+  /// page or during the tour, and out of the way while something is typed or listed, or where the pane has no room.
+  private func placeDefaultBar(in area: CGRect, under field: CGRect, covered: Bool) {
+    let phase = app.services.defaultBrowserNudge.phase
+    let wanted = phase != .hidden && !covered && !inSide && !isIncognito && app.hints?.tourRuns != true
+    var frame: CGRect?
+    if wanted {
+      let bar = defaultBar ?? {
+        let made = NewPageDefaultBar(app: app)
+        made.card.cornerRadius = Self.barRadius
+        made.card.setTyping(frostShown, animation: nil)
+        made.layer?.opacity = 0
+        made.isHidden = true
+        addSubview(made, positioned: .below, relativeTo: nil)
+        defaultBar = made
+        return made
+      }()
+      bar.show(phase, browser: app.services.defaultBrowserNudge.browser)
+      let height = NewPageDefaultBar.height, top = area.maxY - NewPageDefaultBar.gap - height
+      if top >= field.maxY + 24, let width = bar.width(in: area.width - 2 * NewPageSearchLook.Spec.margin(in: area.width)) {
+        frame = CGRect(x: (area.midX - width / 2).rounded(), y: top, width: width, height: height)
+      }
+    }
+    guard let bar = defaultBar, let layer = bar.layer else { return }
+    let fade: Animation? = window == nil ? nil : .easeOut(duration: 0.15)
+    if let frame {
+      bar.isHidden = false
+      if bar.frame != frame { bar.frame = frame }
+      defaultBarShown = true
+      LayerMotion.set(layer, "opacity", to: 1, animation: fade)
+    } else {
+      bar.show(.hidden)
+      guard defaultBarShown else { return }
+      defaultBarShown = false
+      LayerMotion.set(layer, "opacity", to: 0, animation: fade)
+      LayerMotion.after(fade, on: layer) { [weak self, weak bar] in
+        if let self, !self.defaultBarShown { bar?.isHidden = true }
+      }
+    }
+    bar.markForToasts(frame != nil)
+  }
+
+  private func dropDefaultBar() {
+    defaultBar?.markForToasts(false)
+    defaultBar?.removeFromSuperview()
+    defaultBar = nil
+    defaultBarShown = false
   }
 
   /// The side tip again where it was last placed (the tip wanted changed, or its row moved).
@@ -962,8 +1024,9 @@ final class NewPageSearchHost: NSView {
     let washColor = wash.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: TypingFrost.washOpacity) }
     // Every card frosts the picture under it.
     let blur = pending ? nil : glassFrost?()
-    for card in [fieldCard, rowsCard, answerCard, toggleCard].compactMap({ $0 }) {
-      let frame = card.frame
+    for card in [fieldCard, rowsCard, answerCard, toggleCard, defaultBar?.card].compactMap({ $0 }) {
+      // The offer's card lies in its bar, the others in this view.
+      let frame = card === defaultBar?.card ? defaultBar?.frame ?? .zero : card.frame
       card.pageGlass = EmbossedCard.PageGlass(frost: blur?.image, frostFrame: blur.map { $0.box.offsetBy(dx: -frame.minX, dy: -frame.minY) } ?? .zero,
                                               tint: color(rest, alpha: rest.opacity), wash: washColor,
                                               typingTint: color(typed, alpha: typed.opacity))
