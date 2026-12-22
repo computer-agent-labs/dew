@@ -82,6 +82,21 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     return DewSettings.favoriteRowsLine(to)
   }
 
+  /// What the change deletes for good, which its card says in Dew's own words, as Settings asks first: nil for the rest.
+  public var deletes: String? {
+    switch key {
+    case "hindsight" where to == "false": return "Dew deletes the text of the pages it kept. History stays."
+    case "hindsight-keep" where DewSettings.keepsLess(to, than: from): return "Dew deletes the text of pages read before then. History stays."
+    case "hindsight-skip" where !to.isEmpty: return "Dew deletes what it kept of \(item ?? "that site"). History stays."
+    default: return nil
+    }
+  }
+
+  /// Whether putting it back would delete something: no Undo then, a new card says so instead.
+  public var undoDeletes: Bool {
+    HelpSettingChange(key: key, section: section, title: title, item: item, from: to, to: from).deletes != nil
+  }
+
   /// The setting as the person reads it, a list's item by name ("Site Search › yt"): in a toast that says what changed.
   public var shownName: String { item.map { isSite ? "\($0) › \(title)" : "\(title) › \($0)" } ?? title }
 
@@ -103,7 +118,10 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
   public static func itemSummary(_ changes: [HelpSettingChange], past: Bool = false) -> String? {
     guard let first = changes.first, let names = DewSettings.itemNames[first.key], let verb = itemVerb(changes) else { return nil }
     let said = past ? ["Add": "Added", "Remove": "Removed", "Turn off": "Turned off", "Turn on": "Turned on"][verb] ?? "Changed" : verb
-    return changes.count == 1 ? "\(said) a \(first.title) \(names.one)" : "\(said) \(changes.count) \(first.title) \(names.many)"
+    // Site Search's title goes before its keywords; the other lists' titles say what they are on their own line.
+    let of = ["site-search", DewSettings.builtInSiteSearchKey].contains(first.key) ? "\(first.title) " : ""
+    let a = of.isEmpty && names.one.first.map { "aeiou".contains($0) } == true ? "an" : "a"
+    return changes.count == 1 ? "\(said) \(a) \(of)\(names.one)" : "\(said) \(changes.count) \(of)\(names.many)"
   }
 
   /// The card's main button for one list's items alone: Add, Remove, or Change for a change or a mix; Dew's own turned
@@ -167,11 +185,11 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     if let item {
       guard let now = try? DewSettings.item(key, item, env: env) else { return false }
       if now == from { return true }
-      return now == to && (try? DewSettings.setItem(key, item, to: from, env: env)) != nil
+      return now == to && (try? DewSettings.setItem(key, item, to: from, env: env, onCard: true)) != nil
     }
     let now = DewSettings.setting(key).map { HelpCatalog.current($0, env) }
     if now == from { return true }
-    return now == to && (try? DewSettings.set(key, to: from, env: env)) != nil
+    return now == to && (try? DewSettings.set(key, to: from, env: env, onCard: true)) != nil
   }
 
   /// A value as the person reads it on a card, in the chat's Undo list and in Lazy Search: `word(_:)`, but a choice by the
@@ -266,6 +284,13 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     return false
   }
 
+  /// It changed a setting `dew` neither lists nor sets (`DewSetting.cardOnly`).
+  @MainActor public var isCardOnly: Bool {
+    if case .setting(let setting) = what { return DewSettings.setting(setting.key)?.cardOnly != nil }
+    if case .settings(let all) = what { return all.contains { DewSettings.setting($0.key)?.cardOnly != nil } }
+    return false
+  }
+
   /// A setting this version of Dew doesn't have (the research engine): kept in the list, but not a change Dew Agent can
   /// undo.
   @MainActor var settingIsGone: Bool {
@@ -283,6 +308,8 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   /// Its Undo can do something: a Dew step with no way back (Actual size, Tidy's own Undo) has none.
   public var canUndo: Bool {
     if case .dew(let step) = what { return step.undo != nil }
+    if case .setting(let change) = what { return !change.undoDeletes }
+    if case .settings(let changes) = what { return !changes.contains(where: \.undoDeletes) }
     return true
   }
 
@@ -330,9 +357,10 @@ public final class HelpChangeLedger {
   public func change(_ id: UUID) -> HelpChange? { changes.first { $0.id == id } }
 
   /// What Dew Agent reads when asked to undo: the last changes not undone yet, newest first.
-  public func recentText(limit: Int = 10) -> String {
+  /// `byAgent`: another agent typed the question, so changes to what `dew` keeps from it stay out (`DewSetting.cardOnly`).
+  @MainActor public func recentText(limit: Int = 10, byAgent: Bool = false) -> String {
     // An offer (Go to it) changed nothing: "undo that" mustn't read it as a switch Dew Agent made. Nor a setting that's gone.
-    let open = changes.filter { !$0.undone && !$0.isOfferOnly && !$0.settingIsGone }.suffix(limit).reversed()
+    let open = changes.filter { !$0.undone && !$0.isOfferOnly && !$0.settingIsGone && !(byAgent && $0.isCardOnly) }.suffix(limit).reversed()
     guard !open.isEmpty else { return "Help hasn't changed anything that could be undone." }
     let f = ISO8601DateFormatter()
     return open.map { "\(f.string(from: $0.at)): \($0.fullLine)" }.joined(separator: "\n")
@@ -376,7 +404,7 @@ public enum HelpShortcutRules {
     return (0xF704...0xF726).contains(scalar)
   }
 
-  /// Commands only the person runs (deleting, clearing, logging out: `DewAgentPolicy.isPersonOnly`) get no shortcut
-  /// from Dew Agent: a key that does one is the person's to choose in Settings.
+  /// Commands that delete, clear or sign out (`DewAgentPolicy.isPersonOnly`) get no keys from another browser's set
+  /// (`ShortcutPreset`): only when the person asks for that command's own.
   public static func commandAllowed(_ id: CommandID) -> Bool { !DewAgentPolicy.isPersonOnly(id) }
 }

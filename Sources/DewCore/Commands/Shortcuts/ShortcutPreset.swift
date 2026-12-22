@@ -288,7 +288,7 @@ public extension BrowserShortcutTable {
           : "here " + own.map(shown).joined(separator: " or ") + (own.contains(where: browsers.contains) ? " (the same)" : "")
         // A command only the person gives keys (`HelpShortcutRules.commandAllowed`: clearing, deleting) says so, as the
         // preset's card does, so Dew Agent doesn't offer a card it can't put up.
-        let yours = HelpShortcutRules.commandAllowed(command) ? "" : "; you can't give it keys or offer to: only the person can, in Settings › Shortcuts"
+        let yours = HelpShortcutRules.commandAllowed(command) ? "" : "; shortcut_change gives it keys, only when they name this command"
         dew = "\(title), \(here)\(yours)"
       case .none: dew = "not in Dew"
       case .builtIn: dew = "macOS's own, the same in Dew"

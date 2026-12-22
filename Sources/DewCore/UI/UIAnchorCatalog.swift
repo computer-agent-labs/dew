@@ -216,7 +216,7 @@ extension UIAnchors {
     "site-search-built-in": "Settings › General › Site Search, under Built in",
     // No control anywhere (`DewSettings.noControlKeys`): asked of Dew Agent.
     "favorite-rows": "Not in Settings: Dew Agent changes it when asked",
-  ].merging(DewSettings.siteFields.flatMap { field in
+  ].merging(DewSettings.everythingPlaces, uniquingKeysWith: { first, _ in first }).merging(DewSettings.siteFields.flatMap { field in
     // The site sheet's rows, in a sheet over Settings (`websites.sites`): Default's, and each site's own.
     [("default-\(field.name)", "Settings › Websites › Site settings, under Default: \(field.title)"),
      ("site-\(field.name)", "Settings › Websites › Site settings, under the site: \(field.title) (or the site's settings in the page's menu)")]
@@ -314,7 +314,7 @@ extension UIAnchors {
     if notPointable.contains(id) { return "only the person turns it on" }
     if id.hasPrefix("settings.") {
       let key = String(id.dropFirst("settings.".count))
-      return DewSettings.helpAccess(key) == .card ? nil : "only the person changes that setting"
+      return DewSettings.isEveryday(key) ? nil : "only the person changes that setting"
     }
     if id == "sidebar.cleanUp" || id.hasPrefix("tabRow.done.") { return "it closes pages" }
     if id.hasPrefix("preferences.category."), personsSections.contains(String(id.dropFirst("preferences.category.".count))) {

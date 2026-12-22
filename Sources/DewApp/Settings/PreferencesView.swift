@@ -592,6 +592,11 @@ final class PreferencesView: NSView {
       event.window?.makeFirstResponder(target)
       return nil
     }
+    if let entry = env.settingsJump {
+      env.settingsJump = nil
+      if entry.opens == nil { DispatchQueue.main.async { [weak self] in self?.jump(to: entry) } }
+      return
+    }
     // Opened plain: the field has the focus, so typing searches at once. Opened at a named tab, a
     // sub-page or a scroll target it doesn't; ⌘F focuses it.
     guard openedPlain, !focusedOnOpen, pendingSheet == nil, sheetLayer == nil, env.settingsScrollTarget == nil else { return }

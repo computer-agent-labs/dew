@@ -12,7 +12,8 @@ public enum ReportSettings {
   /// Each setting by its `dew settings` key, as a report carries it (`reported`).
   public static func values(env: CommandEnvironment, settings: [DewSetting] = DewSettings.all) -> [String: Value] {
     var out: [String: Value] = [:]
-    for setting in settings {
+    // Not what the person alone sees (`DewSetting.cardOnly`): passwords, Hindsight, what agents may do.
+    for setting in settings where setting.cardOnly == nil {
       out[setting.key] = reported(kind: setting.kind, value: { setting.get(env) }, items: { setting.list?.items(env).count ?? 0 },
                                   words: setting.reportWords)
     }

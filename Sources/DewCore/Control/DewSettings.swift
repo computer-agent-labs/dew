@@ -39,6 +39,18 @@ public struct DewSetting {
   /// A text setting's values a problem report may name, each by its own fixed word (`ReportSettings`): only an exact
   /// match, and only Dew's own values, never anything the person typed or chose a folder for. Any other text is "set".
   public var reportWords: [String: String] = [:]
+  /// Why only the person changes it, on Dew Agent's card or in Settings: `dew` neither lists, reads nor changes it.
+  public var cardOnly: String?
+  /// The value as kept for what was asked, where that takes the running app (a workspace's name), or why not.
+  var resolve: (@MainActor (CommandEnvironment, String) throws -> String)?
+  /// The values it takes now, for one whose choices are the person's own (their workspaces, their extensions).
+  public var options: (@MainActor (CommandEnvironment) -> [String])?
+  /// Why it isn't here now, nil when it is (`DewSettings.isHidden`).
+  var unavailable: (@MainActor (CommandEnvironment) -> String?)?
+  /// The person's card sets it this way where `set` refuses `dew`.
+  var cardSet: (@MainActor (CommandEnvironment, String) throws -> Void)?
+  /// A change the card waits for (its item for a list, and the value); false when `set` does it.
+  var perform: (@MainActor (CommandEnvironment, String?, String) async -> Bool)?
 
   init(_ key: String, section: String, title: String, kind: Kind, keywords: String = "",
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
@@ -89,6 +101,8 @@ public struct DewSettingList {
   /// A list of Dew's own items the person turns off (`site-search-built-in`): an item with no value is on, and reads as
   /// this word ("on"); the list's items are the ones turned off. Nil for a list of the person's own items.
   public var noValue: String? = nil
+  /// An item's value as kept, where that takes the running app (`DewSetting.resolve`).
+  var resolve: (@MainActor (CommandEnvironment, String) throws -> String)?
 }
 
 public enum DewSettingError: Error, Equatable, CustomStringConvertible {
@@ -278,7 +292,7 @@ public enum DewSettings {
     .bool("auto-collapse-ask-dew", section: "AI", title: "Auto-collapse Ask Dew", .autoCollapseAskDew,
           keywords: "close hide collapse sidebar agent panel switch page tab new page workspace"),
     tidyInstructions,
-  ] + aiSwitches
+  ] + aiSwitches + everything
 
   /// Settings › General › Basics › "Nightly updates" (`NightlyUpdates`): the beta feed instead of the stable one. Only
   /// in a copy that carries a beta feed (`CommandContext.nightlyUpdatesDefaults`; hidden elsewhere: `isHidden`). Set as
@@ -582,8 +596,10 @@ public enum DewSettings {
   }
 
   /// What a list setting's item is called, one and more ("keyword", "keywords"), for its card's title.
-  nonisolated public static let itemNames: [String: (one: String, many: String)] = ["site-search": ("keyword", "keywords"),
-                                                                                      builtInSiteSearchKey: ("keyword", "keywords")]
+  nonisolated public static let itemNames: [String: (one: String, many: String)] = [
+    "site-search": ("keyword", "keywords"), builtInSiteSearchKey: ("keyword", "keywords"), "waypoints": ("waypoint", "waypoints"),
+    "apps-without-asking": ("app", "apps"), "never-translate": ("language", "languages"), "hindsight-skip": ("site", "sites"),
+  ]
 
   /// Why Nightly updates can't change in a copy without a beta feed (a local or test build).
   static let nightlyUnavailable = "this copy of Dew doesn't update itself."
@@ -639,31 +655,22 @@ public enum DewSettings {
     return SearchEngine(rawValue: template)
   }
 
-  /// What Dew Agent's Help may do with a setting. Enforced by Dew Agent's own code, never left to the model.
+  /// What Dew Agent may do with a setting. Enforced by Dew Agent's own code, never left to the model.
   public enum HelpAccess: String, Sendable {
-    /// Dew Agent proposes the change on a card; it's made only when the person presses Change, and can be undone.
+    /// Dew Agent proposes the change on a card; it's made only when the person presses Change (auto mode never answers it),
+    /// and can be undone.
     case card
-    /// Dew Agent explains it and opens Settings there; only the person changes it. Every setting not listed in
-    /// `helpCardKeys` is this, a new one included, until someone decides otherwise.
+    /// Not a setting.
     case showOnly = "show-only"
   }
 
-  /// The settings Dew Agent may change with a card: General's look and behavior (the app icon and the personal theme's
-  /// colors included), Nightly updates (asking to change the channel to nightly works; both feeds are Dew's own signed
-  /// builds), Websites' previews, peeks and fitting wide pages, whether links from other apps preview in the
-  /// mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
-  /// conflicts and modifiers, Advanced's performance switches, and the plain switches Dew Agent could otherwise only
-  /// explain (Page previews, Suggestions, Ask before quitting, Blur behind Lazy Search, One shortcut enters and leaves
-  /// Focus mode, the cheat sheet's Expert Mode, Label windows in Mission Control, the Stoplight island). Never cookies, the
-  /// Notifications tab's switches, AI's switches, agents' access (`command-line`), sync or anything else a page's injected
-  /// text would want changed; pages' own notifications only as a site setting, below.
-  /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
-  /// only shapes how Tidy sorts, within Tidy's own rules. Site Search's keywords take cards too: a keyword only
-  /// searches when the person types it, and the card shows the address it would search. The site settings
-  /// (`default-zoom`, `site-zoom`… `DewSettings+Sites`) take cards with any value their sheet offers, Allow included
-  /// (for a site, and for every site's location and notifications): the card names the site and the value, and nothing
-  /// changes until the person presses Change. Help is told to propose Allow only when the person asked for it.
-  public static let helpCardKeys: Set<String> = Set<String>([
+  /// Every setting takes a card, one added later included: whatever the person can change in Settings, Dew Agent can
+  /// change when they ask and press Change. The card shows the value whole, and the press is only ever the person's.
+  public static func helpAccess(_ key: String) -> HelpAccess { setting(key) == nil ? .showOnly : .card }
+
+  /// Dew's look and behavior: what Lazy Search changes with a Return, and what outside agents and guides may point at. The
+  /// rest (AI, agents' access, cookies, passwords, privacy) opens in Settings from there. Nothing here limits Dew Agent.
+  public static let everydayKeys: Set<String> = Set<String>([
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "stoplight-island", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
     "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace", "close-side-page-on-navigation", "multiple-empty-pages",
@@ -675,73 +682,62 @@ public enum DewSettings {
     "favorite-rows",
   ]).union(siteSettingKeys)
 
-  public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
+  public static func isEveryday(_ key: String) -> Bool { everydayKeys.contains(key) }
 
-  /// The Settings window's rows with no setting here, so neither Dew Agent nor `dew settings` can change them, and why, by
-  /// their anchor in Settings' search (`SettingsSearch.entries`). A row added to Settings is a setting here or on this
-  /// list (a test checks it): Dew Agent must not miss a switch because nobody added it.
-  public static let notInCatalog: [String: String] = [
-    // Done another way.
-    "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
-    "preferences.find.buttons": "Dew Agent's buttons tool changes them",
-    "preferences.find.page-features": "a sheet of the six page features' switches, each its own ai- setting",
-    "preferences.find.reset-buttons": "Dew Agent's buttons tool resets them",
-    "preferences.find.reset-icons": "Dew Agent's buttons tool resets them",
-    "preferences.find.always-show-tab-bar": "the strip's show and hide is the sidebar's: the Toggle Sidebar command does it",
-    "preferences.find.followed-fixes": "a list of the fixes the person follows, each followed from its link's sheet",
-    // Lists, not a switch or a choice: each its own decision (Site Search's keywords are `site-search`, a list setting).
-    "preferences.waypoints": "a list of rules, on its own page",
-    "preferences.find.never-translate": "a list the translator's Don't show for… adds to",
-    // Privacy and security: which apps skip the mini-window, what blocks trackers, what websites keep.
-    "preferences.find.apps-without-asking": "which apps' links skip the mini-window is the person's, from the link's own prompt",
-    "preferences.find.ad-blocker": "blocking ads and trackers is the person's: a page's text would want it off",
-    "preferences.find.website-data": "it deletes websites' cookies and storage",
-    "preferences.find.site-settings": "a sheet of each site's settings: their rows are the default- and site- settings",
-    // Dew Agent's own permissions and what other agents may do: only the person grants them.
-    "preferences.find.auto-mode": "Dew Agent's own permissions",
-    "preferences.find.auto-sites": "Dew Agent's own permissions",
-    "preferences.find.auto-sign-ins": "Dew Agent's own permissions",
-    "preferences.find.coordinate-agents": "Dew Agent's own permissions",
-    "preferences.find.use-connectors": "MCPs run programs and use the person's accounts: the person's",
-    "preferences.find.ai-files": "AI's switches are the person's, as every ai- setting",
-    "preferences.find.ai-agents": "AI's switches are the person's, as every ai- setting",
-    "preferences.find.dew-command": "what other agents may do in Dew is the person's",
-    "preferences.find.mcp-server": "what other agents may do in Dew is the person's",
-    "preferences.find.full-access": "what other agents may do in Dew is the person's",
-    "preferences.find.agent-access": "what other agents may do in Dew is the person's",
-    // Hindsight keeps what the person read: privacy.
-    "preferences.find.hindsight": "Hindsight keeps what the person read: the person's",
-    "preferences.find.hindsight-keep": "Hindsight keeps what the person read, and a shorter time deletes some",
-    "preferences.find.hindsight-export": "it writes what the person read to files",
-    "preferences.find.hindsight-skips": "Hindsight keeps what the person read: the person's",
-    // Passwords and the account.
-    "preferences.find.password-manager": "passwords are the person's",
-    "preferences.find.fill-cards-addresses": "cards and addresses are the person's, as passwords are",
-    "preferences.find.sign-in": "the account is the person's",
-    "preferences.find.restore-version": "it replaces the sidebar and Shelves",
-    "preferences.find.delete-account": "the account is the person's",
-    "preferences.find.reset-account": "the account is the person's, and it deletes what's synced",
-    // Plan & usage: money, the person's.
-    "preferences.find.buy-credits": "it charges the person's card",
-    "preferences.find.auto-top-up": "it charges the person's card on its own",
-    "preferences.find.manage-billing": "the card, invoices and plan are the person's",
-  ]
-
-  /// Whether a card may set `key` to `value` (already checked: `check`). Two take only safe values from a card: the
-  /// search engine only a built-in one (a custom address template, which a page's text could plant, is the person's),
-  /// and the downloads folder only "ask", Downloads or Desktop (another folder could be one macOS runs files from,
-  /// such as LaunchAgents).
-  public static func helpCardAllows(_ key: String, _ value: String, home: String = NSHomeDirectory()) -> Bool {
-    helpCardValue(key, value, home: home) != nil
+  /// The Settings window's rows with no value to set, and how Dew Agent does each one, by their anchor in Settings' search
+  /// (`SettingsSearch.entries`). A row added to Settings is a setting here or on this list with what does it (a test
+  /// checks both): "only the person can" is never a reason.
+  public enum RowAction: Equatable, Sendable {
+    /// A command `run` runs.
+    case command(CommandID)
+    /// Another of Dew Agent's tools.
+    case tool(String)
+    /// `settings_open` puts the person on the row: its last step is theirs (a payment, a password, a pick from a list).
+    case open
   }
 
-  /// The value a card sets for `key` (`value` already checked: `check`), or nil when a card may not set it to that.
-  /// Besides the search engine and the downloads folder (above): the top bar and the address in the title bar only
-  /// turn on from a card, since turning both off keeps a page's address out of sight, as a phishing page would want.
-  /// The downloads folder is set as the canonical folder (the home folder's Downloads or Desktop), whatever spelling or
-  /// link named it.
-  public static func helpCardValue(_ key: String, _ value: String, home: String = NSHomeDirectory()) -> String? {
+  public static let rowActions: [String: RowAction] = [
+    "preferences.find.default-browser": .command(.setDefaultBrowser),
+    "preferences.find.buttons": .tool("buttons"),
+    "preferences.find.reset-buttons": .tool("buttons"),
+    "preferences.find.reset-icons": .tool("buttons"),
+    "preferences.find.dew-command": .tool("outside_agents_setup"),
+    "preferences.find.mcp-server": .tool("outside_agents_setup"),
+    // Sheets whose rows are settings of their own.
+    "preferences.find.page-features": .tool("settings_change"),
+    "preferences.find.site-settings": .tool("settings_change"),
+    "preferences.find.website-data": .open,
+    "preferences.find.hindsight-export": .command(.hindsightExport),
+    "preferences.find.sign-in": .command(.signIn),
+    "preferences.find.reset-account": .command(.resetAccount),
+    "preferences.find.followed-fixes": .open,
+    "preferences.find.agent-access": .open,
+    "preferences.find.restore-version": .open,
+    "preferences.find.delete-account": .open,
+    "preferences.find.buy-credits": .open,
+    "preferences.find.auto-top-up": .open,
+    "preferences.find.manage-billing": .open,
+  ]
+
+  /// The value a card sets for `key` (`value` already checked: `check`), nil when it isn't a setting: anything the
+  /// person can set themselves, but a folder macOS runs files from. The search engine as it's saved, so "Kagi" asked for when Kagi is the engine is no change.
+  public static func helpCardValue(_ key: String, _ value: String) -> String? {
     guard helpAccess(key) == .card else { return nil }
+    switch key {
+    case "search-engine": return (try? searchEngine(from: value))?.rawValue
+    case "downloads-folder" where value != "ask":
+      // Never where macOS runs what's put there: no one keeps downloads in it, and a page's planted text might ask.
+      let folder = URL(fileURLWithPath: (value as NSString).expandingTildeInPath).standardizedFileURL.resolvingSymlinksInPath().path
+      return ["LaunchAgents", "LaunchDaemons", "StartupItems"].contains { folder.localizedCaseInsensitiveContains("/\($0)") } ? nil : folder
+    default: return value
+    }
+  }
+
+  /// The value Lazy Search sets for an everyday setting with one Return, nil when it opens Settings instead: there's no
+  /// card to read first, so a custom search address, another downloads folder, and turning off the top bar or the address
+  /// in the title bar are left to Settings.
+  public static func everydayValue(_ key: String, _ value: String, home: String = NSHomeDirectory()) -> String? {
+    guard isEveryday(key) else { return nil }
     switch key {
     case "search-engine":
       guard let engine = try? searchEngine(from: value) else { return nil }
@@ -768,6 +764,7 @@ public enum DewSettings {
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
     // The personal theme's colors go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
+    if ["waypoints", "other-links-open-in", "never-translate"].contains(key) { return true }
     if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position",
         "workspace-switch-landing", "favorite-rows"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }
@@ -783,6 +780,7 @@ public enum DewSettings {
   /// Why `key` can't change now, nil when it can: the theme isn't changed from an incognito workspace
   /// (`CommandContext.themeLockedByIncognito`).
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
+    if let why = unavailable[key]?(env) { return why }
     if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
     if key == "nightly-updates", env.context.nightlyUpdatesDefaults == nil { return nightlyUnavailable }
     if (key == "always-show-top-bar" || key == "url-in-title-bar"), env.context.sidebarAddressSelected {
@@ -817,6 +815,7 @@ public enum DewSettings {
       || (key == "always-show-top-bar" && env.context.sidebarPlacement.topBarHidesWithSidebar)
       || (key == "stoplight-island" && !env.context.offersStoplightIsland)
       || (key == "default-engine" && env.context.defaultEngineChoice == nil)
+      || unavailable[key]?(env) != nil
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {
@@ -844,6 +843,7 @@ public enum DewSettings {
                                env.context.setBoolPreference(.askBeforeKeepingLoaded, true)
                              })
     setting.preference = .askBeforeKeepingLoaded
+    setting.cardSet = { env, value in env.context.setBoolPreference(.askBeforeKeepingLoaded, value == "true") }
     return setting
   }
   /// Why an agent can't turn it off.
@@ -861,13 +861,16 @@ public enum DewSettings {
   }
 
   /// Checks `value` against the setting's kind (yes/no/on/off/1/0 for switches) and applies it; returns the new value.
+  /// `onCard`: the person pressed it (Dew Agent's card, or its Undo), so a `cardOnly` setting changes too.
   @discardableResult
-  public static func set(_ key: String, to value: String, env: CommandEnvironment) throws -> String {
-    let (setting, normalized) = try check(key, value)
+  public static func set(_ key: String, to value: String, env: CommandEnvironment, onCard: Bool = false) throws -> String {
+    var (setting, normalized) = try check(key, value)
+    if !onCard, let why = setting.cardOnly { throw DewSettingError.unavailable(key: setting.key, reason: why) }
     if isHidden(setting.key, env: env) {
       throw DewSettingError.unavailable(key: setting.key, reason: unavailableReason(setting.key, env: env) ?? "it's only for the accounts trying it.")
     }
-    try setting.set(env, normalized)
+    if let resolve = setting.resolve { normalized = try resolve(env, normalized) }
+    try (onCard ? setting.cardSet ?? setting.set : setting.set)(env, normalized)
     return setting.get(env)
   }
 
@@ -911,12 +914,14 @@ public enum DewSettings {
   /// Adds a list setting's item or changes its value, through the path its Settings page takes; an empty value removes
   /// it. Returns its value now.
   @discardableResult
-  public static func setItem(_ key: String, _ name: String, to value: String, env: CommandEnvironment) throws -> String {
+  public static func setItem(_ key: String, _ name: String, to value: String, env: CommandEnvironment, onCard: Bool = false) throws -> String {
     let (setting, list) = try listSetting(key)
+    if !onCard, let why = setting.cardOnly { throw DewSettingError.unavailable(key: setting.key, reason: why) }
     if isHidden(setting.key, env: env) {
       throw DewSettingError.unavailable(key: setting.key, reason: unavailableReason(setting.key, env: env) ?? "it's only for the accounts trying it.")
     }
-    let (kept, keptValue) = try list.check(name, value.trimmingCharacters(in: .whitespacesAndNewlines))
+    var (kept, keptValue) = try list.check(name, value.trimmingCharacters(in: .whitespacesAndNewlines))
+    if !keptValue.isEmpty, let resolve = list.resolve { keptValue = try resolve(env, keptValue) }
     if let site = siteSetting(setting.key) {
       try setSite(site.field, host: kept, word: keptValue.isEmpty ? nil : keptValue, env: env)
     } else {

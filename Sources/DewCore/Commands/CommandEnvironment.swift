@@ -95,6 +95,8 @@ public final class CommandEnvironment {
   public var shortcutsShowConflicts = false
   /// Where Settings › General opens scrolled to, once (`SettingsScrollMark`): the theme alert's Change Theme ("settings.theme").
   public var settingsScrollTarget: String?
+  /// The row Settings opens on, once, scrolled to and marked as a pick in its search is (Dew Agent's `settings_open`).
+  public var settingsJump: SettingsSearchEntry?
   /// The flight recorder and the files a report can carry (Help's send sheet).
   public var diagnostics: (any ReportDiagnosticsSource)?
   public var timing = Timing()

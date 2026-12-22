@@ -172,14 +172,14 @@ final class UIAnchorCatalogTests: XCTestCase {
     XCTAssertFalse(UIAnchors.closest("settings.command-lin").contains("settings.command-line"), "nor suggested")
   }
 
-  /// Agents never point at what's the person's alone: a setting Help can't put on a card, what Dew Agent's guides keep off
+  /// Agents never point at what's the person's alone: a setting that isn't one of Dew's everyday ones, what Dew Agent's guides keep off
   /// (`Guide.personsOwn`), Clear and Done, and Settings' Account and Passwords rows. A new setting is the person's until
-  /// it's added to `helpCardKeys`, so it's unpointable by default.
+  /// it's added to `everydayKeys`, so it's unpointable by default.
   @MainActor
   func testPersonOnlyControlsAreNeverPointable() {
     for entry in UIAnchors.settingAnchors {
       let key = String(entry.id.dropFirst("settings.".count))
-      XCTAssertEqual(UIAnchors.isPointable(entry.id), DewSettings.helpAccess(key) == .card, "\(entry.id): pointable only if Help may change it")
+      XCTAssertEqual(UIAnchors.isPointable(entry.id), DewSettings.isEveryday(key), "\(entry.id): pointable only if it's an everyday one")
     }
     for entry in UIAnchors.catalog where Guide.personsOwn(entry.isPattern ? entry.prefix + "x" : entry.id) != nil {
       XCTAssertFalse(UIAnchors.isPointable(entry.isPattern ? entry.prefix + "x" : entry.id), "\(entry.id): kept off guides, so off agents' points")

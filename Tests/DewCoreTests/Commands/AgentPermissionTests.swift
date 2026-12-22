@@ -73,7 +73,7 @@ final class AgentPermissionTests: XCTestCase {
     }
     for key in ["command-line", "full-access", "Command-Line"] { XCTAssertNotNil(OutsideAgentAccess.settingRefusal(key), key) }
     for key in ["ai", "theme", "continue-agents"] { XCTAssertNil(OutsideAgentAccess.settingRefusal(key), key) }
-    XCTAssertNil(DewSettings.setting("full-access"), "dew settings doesn't list Full access")
+    XCTAssertNotNil(DewSettings.setting("full-access")?.cardOnly, "dew settings neither lists nor sets Full access")
     // `run` and `press` of what changes a setting wait for Full access; the rest doesn't.
     for id: CommandID in [.toggleQuitProtection, .toggleThirdPartyCookies, .setDefaultBrowser, .turnOffAllTweaks] {
       XCTAssertTrue(OutsideAgentAccess.isSettingCommand(id), id.rawValue)

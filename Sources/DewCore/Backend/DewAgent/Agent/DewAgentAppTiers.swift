@@ -1,9 +1,9 @@
 import Foundation
 
-/// Which of Dew's commands Dew Agent runs for the person, and how it asks. `DewAgentPolicy` stays the one gate: this list
-/// only narrows it, and a test holds it to that. Every registered command is either in a tier here, and then not the
-/// person's by the policy, or out of the tiers with a reason (kept with Dew Agent's own code, or the policy), so a command
-/// added later fails the test until someone sorts it.
+/// How Dew Agent runs each of Dew's commands for the person. It runs every one: those listed here at once or on a card, and
+/// any other, one added later included, once the person presses Run on its card (`.ask`). Only a command another of its
+/// tools does better, or that has nothing to run, points there instead (kept with Dew Agent's own code). `DewAgentPolicy`
+/// is outside agents' and AppleScript's line; what it calls the person's is never run here without their press.
 public enum DewAgentAppTier: String, Sendable, Equatable {
   /// Reversible in one step; removes, hides or moves none of the person's pages or workspaces; sends nothing out of Dew;
   /// changes no setting. Just runs, with Undo in the chat.
@@ -13,6 +13,8 @@ public enum DewAgentAppTier: String, Sendable, Equatable {
   /// Closes, hides, moves or archives the person's pages or workspaces. A card first (auto mode may answer it when the
   /// chat has it on), then Undo.
   case two
+  /// Any other command: a card only the person answers, never auto mode.
+  case ask
 }
 
 /// What a command acts on.
@@ -89,6 +91,27 @@ public enum DewAgentAppTiers {
     .init(.toggleDownloadsManager, .show, .window, done: "Showed downloads", coversChat: true),
     .init(.toggleExtensionsManager, .show, .window, done: "Showed extensions", coversChat: true),
     .init(.showTaskManager, .show, .window, done: "Showed Task Manager"),
+    .init(.newWindow, .show, .window, done: "Opened a new window"),
+    .init(.newPrivateWindow, .show, .window, done: "Opened a private window"),
+    .init(.createPrivateWorkspace, .show, .window, done: "Opened an incognito workspace"),
+    .init(.findText, .show, .window, done: "Opened Find in page"),
+    .init(.printPage, .show, .window, done: "Opened Print"),
+    .init(.showCertificate, .show, .window, done: "Showed the certificate"),
+    .init(.lazySearch, .show, .window, done: "Opened Lazy Search"),
+    .init(.lazySearchHistory, .show, .window, done: "Showed your history"),
+    .init(.searchShelves, .show, .window, done: "Opened bookmark search"),
+    .init(.editWorkspaceTheme, .show, .window, done: "Opened the workspace's theme"),
+    .init(.editButtons, .show, .window, done: "Opened Customize Buttons"),
+    .init(.exportShelves, .show, .window, done: "Opened Export bookmarks"),
+    .init(.checkForUpdates, .show, .window, done: "Checked for updates"),
+    .init(.openPrivacyPolicy, .show, .window, done: "Showed the privacy policy"),
+    .init(.openAcknowledgements, .show, .window, done: "Showed the acknowledgements"),
+    // Tier 1 on the window in front. A moved workspace has no Undo here: it would move whichever is in front by then.
+    .init(.windowFullscreen, .one, .window, done: "Full screen", inverse: .windowFullscreen),
+    .init(.fitPageWidth, .one, .window, done: "Fitted the page's width"),
+    .init(.copyLinkMainPage, .one, .window, done: "Copied the page's link"),
+    .init(.moveWorkspaceUp, .one, .window, done: "Moved the workspace up"),
+    .init(.moveWorkspaceDown, .one, .window, done: "Moved the workspace down"),
     // Tier 2: a card first.
     .init(.doneMainPage, .two, .page, done: "Marked as done:", verb: "Mark as done", kind: "close"),
     .init(.doneMainSubPages, .two, .page, done: "Closed the subpages of", verb: "Close them", kind: "close"),

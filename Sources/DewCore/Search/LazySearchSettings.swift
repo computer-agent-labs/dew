@@ -82,7 +82,8 @@ public enum LazySearchSettings {
     // A list (Site Search's keywords) has its own command, Site Search settings, and no value to switch to. One with no
     // control (`DewSettings.noControlKeys`) has no row here either.
     // The default site settings are the site sheet's Default rows, which Lazy Search's Website settings opens.
-    guard setting.key != "theme-colors", setting.list == nil, !DewSettings.noControlKeys.contains(setting.key),
+    // The card-only ones (agents' access, passwords, Hindsight) are Settings' own search's.
+    guard setting.key != "theme-colors", setting.list == nil, setting.cardOnly == nil, !DewSettings.noControlKeys.contains(setting.key),
           DewSettings.siteSetting(setting.key) == nil else { return nil }
     var values: [String] = []
     if case .choice(let choices) = setting.kind { values = choices }
@@ -141,7 +142,7 @@ public enum LazySearchSettings {
         break
       }
       // Changed from the bar only where Help's cards may change it, to a value a card may set; else Settings opens there.
-      if let wanted = target, DewSettings.helpCardValue(setting.key, wanted) == nil { target = nil; verb = "Open" }
+      if let wanted = target, DewSettings.everydayValue(setting.key, wanted) == nil { target = nil; verb = "Open" }
       // Nor while it can't change (the theme in an incognito workspace): Settings there says why.
       if target != nil, DewSettings.unavailableReason(setting.key, env: env) != nil { target = nil; verb = "Open" }
       // The person's text (Tidy's instructions, up to 500 characters) on one line, cut short as Help's cards show it.

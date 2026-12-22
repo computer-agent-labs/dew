@@ -14,13 +14,13 @@ final class ReportSettingsTests: XCTestCase {
     _ = try DewSettings.setItem("site-search", "janeswiki", to: "https://wiki.jane-doe.example/?q=%s", env: env)
 
     let values = ReportSettings.values(env: env)
-    XCTAssertEqual(Set(values.keys), Set(DewSettings.all.map(\.key)))
+    XCTAssertEqual(Set(values.keys), Set(DewSettings.all.filter { $0.cardOnly == nil }.map(\.key)), "all but the ones only the person sees")
     XCTAssertEqual(values["downloads-folder"], .text("set"))
     XCTAssertEqual(values["theme-colors"], .text("default"), "Dew's own colors, named by their fixed word")
     XCTAssertEqual(values["search-engine"], .text("set"))
     XCTAssertEqual(values["site-search"], .count(1))
     // Switches and choices go as they are.
-    for setting in DewSettings.all {
+    for setting in DewSettings.all where setting.cardOnly == nil {
       switch setting.kind {
       case .bool: XCTAssertEqual(values[setting.key], .bool(setting.get(env) == "true"), setting.key)
       case .choice: XCTAssertEqual(values[setting.key], .text(setting.get(env)), setting.key)

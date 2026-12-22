@@ -102,7 +102,7 @@ final class ShortcutPresetTests: XCTestCase {
     XCTAssertFalse(pin.contains("(the same)"), "Modern doesn't pin with ⌘D: \(pin)")
     XCTAssertTrue(arc.contains("- Copy current tab URL as Markdown: ⌥⇧⌘C → not in Dew"), arc)
     let clear = try XCTUnwrap(arc.split(separator: "\n").first { $0.hasPrefix("- Clear unpinned tabs: ⇧⌘K → ") }, arc)
-    XCTAssertTrue(clear.hasSuffix("; you can't give it keys or offer to: only the person can, in Settings › Shortcuts"), "no card Dew Agent can't put up: \(clear)")
+    XCTAssertTrue(clear.hasSuffix("; shortcut_change gives it keys, only when they name this command"), "clearing isn't offered keys unasked: \(clear)")
     XCTAssertTrue(arc.contains("web.archive.org"), "names its source: \(arc)")
     XCTAssertTrue(arc.split(separator: "\n").last?.contains("never name a key from memory") == true, arc)
     XCTAssertFalse(arc.contains("Chrome's"), arc)

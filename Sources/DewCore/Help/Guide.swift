@@ -243,7 +243,7 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public static func personsOwn(_ anchor: String) -> String? {
     if anchor.hasPrefix("settings.") {
       let key = String(anchor.dropFirst("settings.".count))
-      return DewSettings.helpAccess(key) == .card ? nil : "that setting is the person's to change, not a guide's to point at"
+      return DewSettings.isEveryday(key) ? nil : "that setting is the person's to change, not a guide's to point at"
     }
     if anchor == "sidebar.cleanUp" || anchor.hasPrefix("tabRow.done.") { return "it closes pages: a guide doesn't point at that" }
     // Settings' search rows of AI (Auto mode, its sign-ins, the agents' rows) and of the person's account and passwords,

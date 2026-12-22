@@ -181,7 +181,7 @@ public enum SettingsSearch {
     // Shows while the sidebar is a strip (Sidebar position at the top or the bottom); otherwise the jump lands on that.
     SettingsSearchEntry(anchor: "preferences.find.always-show-tab-bar", label: "Always show the tab bar", tab: .appearance,
                         group: appearanceWindowGroup, keywords: "strip pills hide sidebar top bottom",
-                        revealedBy: "settings.sidebar-position"),
+                        settingKey: "always-show-tab-bar", revealedBy: "settings.sidebar-position"),
     SettingsSearchEntry(anchor: "preferences.find.buttons", label: "Your buttons", tab: .appearance, group: "Buttons",
                         keywords: "toolbar customize"),
     // Under Buttons while the layout or the icons differ from Dew's own (`shownNow`).
@@ -191,54 +191,54 @@ public enum SettingsSearch {
                         keywords: "reset default icons symbols emoji"),
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Asks only when unsure. Payments always ask.",
-                        revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+                        settingKey: "auto-mode", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
     // In Auto mode's sheet: while the sheet is closed the jump lands on Auto mode's row, whose Configure opens it.
     SettingsSearchEntry(anchor: "preferences.find.auto-sites", label: AISettingsSheets.AutoMode.sitesTitle, tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue, subtitle: AISettingsSheets.AutoMode.sitesSubtitle,
-                        keywords: "site card website access", revealedBy: "preferences.find.auto-mode"),
+                        keywords: "site card website access", settingKey: "auto-mode-sites", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.auto-sign-ins", label: "Let auto mode allow sign-ins", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: DewAgentSignInSettings.switchSubtitle,
-                        keywords: "login sign in password touch id", revealedBy: "preferences.find.auto-mode"),
+                        keywords: "login sign in password touch id", settingKey: "auto-mode-sign-ins", revealedBy: "preferences.find.auto-mode"),
     // Under Use your files, while Ask Dew is on.
     SettingsSearchEntry(anchor: "preferences.find.use-connectors", label: "Use MCPs", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue, keywords: "mcp servers tools connector remote local",
-                        revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+                        settingKey: "use-mcps", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Coordinate without asking", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue, subtitle: "Dew checks each message first.",
-                        keywords: "let dew agent coordinate your agents", revealedBy: "preferences.find.ai-\(AIFeature.agents.rawValue)"),
+                        keywords: "let dew agent coordinate your agents", settingKey: "coordinate-agents", revealedBy: "preferences.find.ai-\(AIFeature.agents.rawValue)"),
     // Browsing's one row: the six page features' sheet (each feature's own entry lands here while the sheet is closed).
     SettingsSearchEntry(anchor: "preferences.find.page-features", label: "Page features", tab: .dewAgent, group: "Browsing",
                         keywords: "reading organizing previews summaries translate rename tidy", revealedBy: "settings.ai"),
     SettingsSearchEntry(anchor: "preferences.find.never-translate", label: "Never offer to translate", tab: .dewAgent,
-                        group: AIFeature.Group.reading.rawValue, keywords: "language", revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
+                        group: AIFeature.Group.reading.rawValue, keywords: "language", settingKey: "never-translate", revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
     // Its switch's line names History's keys (the person's own), so the entry has none.
     SettingsSearchEntry(anchor: "preferences.find.hindsight", label: "Hindsight", tab: .hindsightHost, group: "History",
-                        keywords: "history memory recall search page text mail chat banking health"),
+                        keywords: "history memory recall search page text mail chat banking health", settingKey: "hindsight"),
     // In Hindsight's sheet (Manage on its row): while the sheet is closed the jump lands on Hindsight's row.
     SettingsSearchEntry(anchor: "preferences.find.hindsight-keep", label: "Keep pages for", tab: .hindsightHost, group: "Hindsight",
                         subtitle: "Picking a shorter time asks before deleting older text.", keywords: "history retention",
-                        revealedBy: "preferences.find.hindsight"),
+                        settingKey: "hindsight-keep", revealedBy: "preferences.find.hindsight"),
     SettingsSearchEntry(anchor: "preferences.find.hindsight-export", label: "Export as Markdown", tab: .hindsightHost, group: "Hindsight",
                         subtitle: "One file per page.", keywords: "notes obsidian",
                         revealedBy: "preferences.find.hindsight"),
     SettingsSearchEntry(anchor: "preferences.find.hindsight-skips", label: "Sites you skip", tab: .hindsightHost, group: "Hindsight",
-                        keywords: "history private exclude", revealedBy: "preferences.find.hindsight"),
+                        keywords: "history private exclude", settingKey: "hindsight-skip", revealedBy: "preferences.find.hindsight"),
     SettingsSearchEntry(anchor: "preferences.find.dew-command", label: "Dew CLI", tab: .agentAccessHost, group: "Outside agents",
                         keywords: "command terminal install"),
     SettingsSearchEntry(anchor: "preferences.find.mcp-server", label: "MCP server for all agents", tab: .agentAccessHost, group: "Outside agents",
                         keywords: "claude codex cursor"),
     SettingsSearchEntry(anchor: "preferences.find.full-access", label: "Full access", tab: .agentAccessHost, group: "Outside agents",
                         subtitle: "Change settings, answer prompts, bypass warnings and read cookies.",
-                        keywords: "agents permission confirmations certificate cookies manage"),
+                        keywords: "agents permission confirmations certificate cookies manage", settingKey: "full-access"),
     SettingsSearchEntry(anchor: "preferences.find.agent-access", label: "Agent access", tab: .agentAccessHost, group: "Outside agents",
                         subtitle: "Choose which sites each agent can use.", revealedBy: "settings.command-line", opens: .agentAccess),
     SettingsSearchEntry(anchor: "preferences.find.apps-without-asking", label: appsWithoutAskingTitle, tab: .pagesAndLinks,
-                        group: appsWithoutAskingGroup, keywords: "zoom slack app links external protocol always open"),
+                        group: appsWithoutAskingGroup, keywords: "zoom slack app links external protocol always open", settingKey: "apps-without-asking"),
     SettingsSearchEntry(anchor: "preferences.waypoints", label: "Waypoints", tab: .pagesAndLinks, group: "Links from other apps",
-                        subtitle: "Send matching links from other apps to the workspace you pick.", keywords: "rules open links in workspace other links current workspace junk drawer"),
+                        subtitle: "Send matching links from other apps to the workspace you pick.", keywords: "rules open links in workspace other links current workspace junk drawer", settingKey: "waypoints"),
     SettingsSearchEntry(anchor: "preferences.find.ad-blocker", label: "Ad blocker", tab: .websiteSettings(.settings), group: "Across all websites",
-                        subtitle: "Turn it off for one site from its popup.", keywords: "ublock adblock trackers privacy"),
+                        subtitle: "Turn it off for one site from its popup.", keywords: "ublock adblock trackers privacy", settingKey: "ad-blocker"),
     // A sheet of the sites and each one's settings (zoom, permissions).
     SettingsSearchEntry(anchor: "preferences.find.site-settings", label: "Site settings", tab: .websiteSettings(.settings), group: "Each website",
                         subtitle: "Zoom, permissions and more.",
@@ -247,9 +247,9 @@ public enum SettingsSearch {
                         subtitle: "Cookies and storage kept on this Mac.", keywords: "cookies storage clear cache",
                         opens: .websiteSettings(.manageWebsiteData)),
     SettingsSearchEntry(anchor: "preferences.find.password-manager", label: "Password manager", tab: .passwordManager,
-                        keywords: "1password bitwarden keychain autofill"),
+                        keywords: "1password bitwarden keychain autofill", settingKey: "password-manager"),
     SettingsSearchEntry(anchor: "preferences.find.fill-cards-addresses", label: "Fill cards and addresses with Dew", tab: .passwordManager,
-                        keywords: "autofill credit card payment address shipping 1password bitwarden"),
+                        keywords: "autofill credit card payment address shipping 1password bitwarden", settingKey: "fill-cards-addresses"),
     SettingsSearchEntry(anchor: "preferences.find.sign-in", label: "Sign in to Dew", tab: .account,
                         subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                         keywords: "login account"),
@@ -337,7 +337,7 @@ public enum SettingsSearch {
     for feature in AIFeature.allCases where !feature.syncs {
       byTab[.dewAgent, default: []].append(SettingsSearchEntry(anchor: "preferences.find.ai-\(feature.rawValue)", label: feature.title, tab: .dewAgent,
                                                             group: feature.group.rawValue, subtitle: feature.subtitle,
-                                                            keywords: feature == .files ? "folders documents" : "your agents claude codex sessions",
+                                                            keywords: feature == .files ? "folders documents" : "your agents claude codex sessions", settingKey: feature.settingKey,
                                                             revealedBy: revealer(of: feature)))
     }
     for row in rows { byTab[row.tab.searchTab, default: []].append(row) }
@@ -365,7 +365,9 @@ public enum SettingsSearch {
     default:
       // Not a switch this account doesn't have, nor a row only it reveals (`DewSettings.isHidden`).
       let revealer = entry.revealedBy.flatMap { $0.hasPrefix("settings.") ? String($0.dropFirst("settings.".count)) : nil }
-      return ![entry.settingKey, revealer].contains { $0.map { DewSettings.isHidden($0, env: env) } == true }
+      // A row of its own (`preferences.find.…`) shows whether or not its setting can change now (Hindsight's, while it's off).
+      let own = entry.anchor.hasPrefix("settings.") ? entry.settingKey : nil
+      return ![own, revealer].contains { $0.map { DewSettings.isHidden($0, env: env) } == true }
     }
   }
 
@@ -466,7 +468,7 @@ public enum SettingsSearch {
 
   /// What a result shows on its right to change the setting there, read and written through `dew settings`' own
   /// functions (`DewSettings.set`), as the page's row is: a switch for an on/off setting, a menu with the page's names for
-  /// two choices. Only settings Help may put on a card (`DewSettings.helpAccess`); the person's own (AI, Allow agents,
+  /// two choices. Only settings Help may put on a card (`DewSettings.everydayKeys`); the person's own (AI, Allow agents,
   /// cookies…) keep their page row's checks, and Hindsight's rows ask or delete, so those lead to their row instead.
   static let notPlainSwitches: Set<String> = ["address-bar-in-sidebar", "hardware-video-on-youtube", "pinned-pages-first"]
 
@@ -477,7 +479,7 @@ public enum SettingsSearch {
 
   public static func liveControl(_ entry: SettingsSearchEntry) -> LiveControl? {
     // A row shown only while another is on leads there first; then only a card setting can be changed here.
-    guard entry.revealedBy == nil, let key = entry.settingKey, DewSettings.helpAccess(key) == .card,
+    guard entry.revealedBy == nil, let key = entry.settingKey, DewSettings.isEveryday(key),
           let setting = DewSettings.setting(key) else { return nil }
     switch setting.kind {
     case .bool:
