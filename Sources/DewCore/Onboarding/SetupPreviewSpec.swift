@@ -61,14 +61,18 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     public var rect: CGRect { rect(row: false) }
 
     /// Where it is with the workspace row (`SetupPreviewSpec.workspaceRow`): the sidebar's parts 52 pt to the left and
-    /// as much wider (no column), 2 pt lower (the favorites no longer center on a tile), the workspaces' ring round the
+    /// as much wider (no column), `rowDrop` lower (the favorites no longer center on a tile), the workspaces' ring round the
     /// title, where the row drops from.
     /// `lineRoom`: what the Pinned section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
     public func rect(row: Bool, lineRoom: CGFloat = 0) -> CGRect {
       guard row else { return columnRect }
-      if isWorkspaces { return CGRect(x: 4, y: 149.5, width: 307, height: 43) }
+      if isWorkspaces {
+        // 3.5 pt round the row's title.
+        return CGRect(x: 4, y: SetupPreviewSpec.titleTop + SetupPreviewSpec.rowDrop - 4, width: 307,
+                      height: SetupPreviewSpec.titleHeight + 7)
+      }
       let r = columnRect
-      return CGRect(x: r.minX - SetupPreviewSpec.workspaceColumnRoom, y: r.minY + 2 + lineRoom,
+      return CGRect(x: r.minX - SetupPreviewSpec.workspaceColumnRoom, y: r.minY + SetupPreviewSpec.rowDrop + lineRoom,
                     width: r.width + SetupPreviewSpec.workspaceColumnRoom, height: r.height)
     }
 
@@ -80,8 +84,11 @@ public struct SetupPreviewSpec: Equatable, Sendable {
         let tiles = CGFloat(max(1, count))
         return CGRect(x: 4, y: 42, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
       // 4 pt clear of the pills and the folder's card on the right, 5 pt short of the page; the folder's hugs its card.
-      case let .pinned(rows): return CGRect(x: 56, y: 198, width: 255, height: CGFloat(rows) * 40 - 2)
-      case let .folder(at, pages): return CGRect(x: 56, y: 206 + CGFloat(at) * 40, width: 255, height: 40 + CGFloat(pages) * 40 + 2)
+      case let .pinned(rows):
+        return CGRect(x: 56, y: SetupPreviewSpec.listTop - 0.5, width: 255, height: CGFloat(rows) * SetupPreviewSpec.rowPitch - 2)
+      case let .folder(at, pages):
+        let pitch = SetupPreviewSpec.rowPitch
+        return CGRect(x: 56, y: SetupPreviewSpec.listTop + 7.5 + CGFloat(at) * pitch, width: 255, height: pitch + CGFloat(pages) * pitch + 2)
       }
     }
   }
@@ -146,9 +153,23 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
   public static let workspaceColumnRoom: CGFloat = 52
   /// The Pinned section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
-  /// (`TabListRowMetrics.actionsRoomBelow`).
+  /// (`TabListRowMetrics.actionsRoomBelow`: the line takes one row's pitch).
   public static let pinLineHeight: CGFloat = 22
-  public static let pinLineRoomAround: CGFloat = 6
+  public static let pinLineRoomAround: CGFloat = (rowPitch - pinLineHeight) / 2
+
+  /// With the workspace row, how much lower the sidebar's parts are than with the column: the favorites no longer center on
+  /// the first tile (`TabColumnView`), and the column sits `rowTopExtra` lower under the top bar; measured against the app
+  /// (`pixel-preview-parity`).
+  public static let rowDrop: CGFloat = 4
+
+  /// The page list as the app lays it out at its Default spacing (`SidebarSpacing.default`): 30 pt pills, 36 pt apart.
+  public static let rowPitch: CGFloat = SidebarSpacing.default.rowPitch
+  public static let pillHeight: CGFloat = SidebarSpacing.default.pillHeight
+  /// The workspace's title (`SidebarSpacing.titleHeight`), `favoritesToTitle` under the favorites (two rows of 42 pt tiles
+  /// 8 apart from 45.5), with the workspace column; the list `titleToFirstPage` less a row's inset under it.
+  public static let titleHeight: CGFloat = SidebarSpacing.default.titleHeight
+  public static let titleTop: CGFloat = 45.5 + 2 * 42 + 8 + SidebarSpacing.default.favoritesToTitle
+  public static let listTop: CGFloat = titleTop + titleHeight + SidebarSpacing.default.titleToFirstPage - SidebarSpacing.default.pillInset
 
   /// With the workspace row: where the Pinned section's line goes in `items` (right before New Page, under the pinned
   /// pages), when there's anything else to be under it.
@@ -275,7 +296,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
         if PinnedSection.holds(entry) { pinned += items } else { rest += items }
       }
     }
-    // What fits above the window's bottom edge (the rows start at 198.5 of 860, 40 each; a folder's card adds a little).
+    // What fits above the window's bottom edge (the rows start at `listTop` of 860, `rowPitch` each; a folder's card adds a
+    // little).
     // (With Classic sidebar on, as before the Pinned section: the list's own order, New Page last.)
     let items = PinnedSection.isEnabled ? fitting(pinned + [.newPage] + rest, height: 640) : fitting(pinned + rest, height: 600) + [.newPage]
     return SetupPreviewSpec(favorites: favorites + Array(repeating: nil, count: max(0, BrowserLibrary.defaultFavoriteLimit - favorites.count)),
@@ -333,14 +355,14 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     for item in items {
       switch item {
       case .page, .newPage:
-        guard used + 40 <= height else { return out }
-        used += 40
+        guard used + rowPitch <= height else { return out }
+        used += rowPitch
         out.append(item)
       case .folder(let icon, let name, let pages):
-        guard used + 40 + 6 <= height else { return out }
-        let room = Int((height - used - 40 - 6) / 40)
+        guard used + rowPitch + 6 <= height else { return out }
+        let room = Int((height - used - rowPitch - 6) / rowPitch)
         let kept = Array(pages.prefix(room))
-        used += 40 + 6 + CGFloat(kept.count) * 40
+        used += rowPitch + 6 + CGFloat(kept.count) * rowPitch
         out.append(.folder(icon: icon, name: name, pages: kept))
       }
     }

@@ -1522,8 +1522,8 @@ private final class SetupAppsGrid: SetupBox {
 
 /// An app tile being dragged (`SetupView`'s `PickDragging`): as the tile, its card (white 55 % light, 8 % dark, a hairline,
 /// r12) with the logo on its white 28 pt plate and its name, and the sidebar drag card's soft shadow (`DragPreview`); filling
-/// a pinned page place, the preview's pinned page there at the preview's scale: the light chip (white 42 % light, 6 % dark)
-/// in the favorites' emboss, the logo 18 pt in window points, on a small white plate in dark when it's a dark mark
+/// a pinned page place, the preview's pinned page there at the preview's scale: the raised key (`PreviewKey`: the raised
+/// face, the emboss and the key's side and foot), the logo 18 pt in window points, on a small white plate in dark when it's a dark mark
 /// (`PreviewWindow.favorites`, `PreviewFavicon`). Its frame and every part move together on the change's curve
 /// (design rule M6), the tile's parts fading out as the pinned page's fade in. Never hit, not for VoiceOver.
 @MainActor
@@ -1534,7 +1534,9 @@ private final class SetupPickCopy: NSView {
   private let card = StillLayer()
   private let chip = StillLayer()
   private let chipShadow = StillLayer()
+  private let chipSide = StillLayer()
   private let chipFill = StillLayer()
+  private let chipFoot = StillLayer()
   private let chipLight = StillLayer()
   private let plate = StillLayer()
   private let iconBox = StillLayer()
@@ -1556,8 +1558,9 @@ private final class SetupPickCopy: NSView {
     card.cornerCurve = .continuous
     card.borderWidth = 0.5
     chipFill.cornerCurve = .continuous
-    for picture in [chipShadow, chipLight] { picture.contentsGravity = .resize }
-    for part in [chipShadow, chipFill, chipLight] { chip.addSublayer(part) }
+    for picture in [chipShadow, chipSide, chipFoot, chipLight] { picture.contentsGravity = .resize }
+    // As a favorite's tile (`PreviewKey`): the shadow, the key's side, the face, the key's foot, the light.
+    for part in [chipShadow, chipSide, chipFill, chipFoot, chipLight] { chip.addSublayer(part) }
     iconBox.masksToBounds = true
     iconBox.cornerCurve = .continuous
     iconPicture.contentsGravity = .resize
@@ -1621,7 +1624,7 @@ private final class SetupPickCopy: NSView {
     layer.shadowColor = NSColor.black.cgColor
     card.backgroundColor = SetupSelectableCard.plainFill.cgColor(in: appearance)
     card.borderColor = SetupSelectableCard.hairline.cgColor(in: appearance)
-    chipFill.backgroundColor = PreviewFavoriteEmboss.fill.cgColor(in: appearance)
+    chipFill.backgroundColor = PreviewKey.fill.cgColor(in: appearance)
     iconPicture.contents = NSImage(named: "signin-fav-\(choice.icon)")?
       .layerContents(forContentsScale: (window?.backingScaleFactor ?? 2) * max(1, s) * 1.5)
     CATransaction.commit()
@@ -1639,6 +1642,10 @@ private final class SetupPickCopy: NSView {
     drawEmboss(size: size, scale: s, dark: dark)
     let reach = Emboss.reach * s
     move(chipShadow, CGRect(x: -reach, y: -reach, width: size.width + 2 * reach, height: size.height + 2 * reach))
+    let margin = KeyEdge.pictureMargin * s
+    for edge in [chipSide, chipFoot] {
+      move(edge, CGRect(x: -margin, y: -margin, width: size.width + 2 * margin, height: size.height + 2 * margin))
+    }
     move(chipLight, local)
     show(chip, filled)
     // The logo: on the tile's plate above the name, or centered in the place at the preview's size.
@@ -1672,7 +1679,7 @@ private final class SetupPickCopy: NSView {
     if let label = nameLabel.layer { show(label, !filled) }
   }
 
-  /// The favorites' emboss pictures (`Emboss`, as `PreviewFavoriteEmboss` draws them) for a place of `size` at `scale`.
+  /// The favorites' key pictures (`Emboss` and `KeyEdge`, as `PreviewKey` draws them) for a place of `size` at `scale`.
   private func drawEmboss(size: CGSize, scale: CGFloat, dark: Bool) {
     let ink = (window?.backingScaleFactor ?? 2) * scale
     let points = CGSize(width: size.width / scale, height: size.height / scale)
@@ -1681,9 +1688,11 @@ private final class SetupPickCopy: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     chipShadow.contents = Emboss.shadowImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
+    chipSide.contents = KeyEdge.picture(.side, size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
+    chipFoot.contents = KeyEdge.picture(.foot, size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink)
     // Setup's neutral glass (design rule C8): Light's and Dark's light, named.
     chipLight.contents = Emboss.lightImage(size: points, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, scale: ink,
-                                           rim: ThemeLevels.fixed.rim(dark: dark))
+                                           rim: ThemeLevels.fixed.rim(dark: dark, on: PreviewKey.fill.rgba(for: effectiveAppearance)))
     CATransaction.commit()
   }
 }

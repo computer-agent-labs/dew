@@ -499,7 +499,16 @@ final class KeyEdge {
     }
   }
 
-  private enum Part: Hashable { case side, foot }
+  enum Part: Hashable { case side, foot }
+
+  /// The side's or the foot's picture for a face of `size`, drawn from `margin` past each edge: for a still drawing
+  /// that lays the key itself (the setup's app picture, `PreviewKey`).
+  static func picture(_ part: Part, size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+    image(part, size: size, cornerRadius: cornerRadius, dark: dark, scale: scale)
+  }
+
+  /// How far past the face its pictures reach (`picture`).
+  static var pictureMargin: CGFloat { margin }
 
   private struct Key: Hashable {
     var part: Part

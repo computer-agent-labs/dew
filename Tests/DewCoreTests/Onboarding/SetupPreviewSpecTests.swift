@@ -165,7 +165,7 @@ final class SetupPreviewSpecTests: XCTestCase {
     let rail = SetupPreviewSpec.Highlight.workspaces(count: 3)
     XCTAssertEqual(rail.rect.height, 3 * 38 + 2 * 6 + 10, "the three spaces only, not the rail's +")
     let folder = SetupPreviewSpec.Highlight.folder(at: 3, pages: 2)
-    XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's part hugs its card")
+    XCTAssertEqual(folder.rect.height, 3 * SetupPreviewSpec.rowPitch + 2, "the folder's part hugs its card")
     XCTAssertEqual([SetupPreviewSpec.Highlight.favorites, rail, .pinned(rows: 3), folder].map(\.place),
                    ["Favorites", "Workspaces", "Pinned pages", "Folders"], "each tag names where it lands in Dew")
   }
@@ -224,9 +224,9 @@ final class SetupPreviewSpecTests: XCTestCase {
 
   func testLongListsFitTheWindow() {
     let items: [SetupPreviewSpec.Item] = (0..<30).map { .page(icon: .dew, title: "\($0)") }
-    XCTAssertEqual(SetupPreviewSpec.fitting(items, height: 600).count, 15, "rows of 40 in 600 points")
+    XCTAssertEqual(SetupPreviewSpec.fitting(items, height: 600).count, 16, "rows of 36 (the app's Default) in 600 points")
     let folder = SetupPreviewSpec.Item.folder(icon: nil, name: "F", pages: Array(items.prefix(20)))
     guard case let .folder(_, _, pages) = SetupPreviewSpec.fitting([folder], height: 600).first else { return XCTFail("the folder") }
-    XCTAssertEqual(pages.count, 13, "a folder keeps the pages that fit under its row and card")
+    XCTAssertEqual(pages.count, 15, "a folder keeps the pages that fit under its row and card")
   }
 }

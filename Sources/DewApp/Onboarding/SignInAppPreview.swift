@@ -351,12 +351,13 @@ final class PreviewWindow: NSView {
   /// The sidebar's page column: the window's default sidebar less the workspace column and its margins.
   static let columnWidth: CGFloat = 247
   /// The workspace row (`SetupPreviewSpec.workspaceRow`): no column, so the sidebar's parts start 52 pt further left and
-  /// are as much wider, and 2 pt lower (`TabColumnView`: the favorites don't center on the first tile).
+  /// are as much wider, and `SetupPreviewSpec.rowDrop` lower (`TabColumnView`: the favorites don't center on the first
+  /// tile).
   private var row: Bool { spec.workspaceRow }
   private var dx: CGFloat { row ? -SetupPreviewSpec.workspaceColumnRoom : 0 }
   /// Sidebar artwork is laid out relative to the original 46 pt band.
   private var bandOffset: CGFloat { Metrics.topBarHeight - 46 }
-  private var dy: CGFloat { bandOffset + (row ? 2 : 0) }
+  private var dy: CGFloat { bandOffset + (row ? SetupPreviewSpec.rowDrop : 0) }
   private var barHeight: CGFloat { Metrics.topBarHeight - Metrics.appMargin }
   private var barCenter: CGFloat { Metrics.appMargin + barHeight / 2 - Metrics.topBarRowLift }
   private var columnWidth: CGFloat { Self.columnWidth - dx }
@@ -384,6 +385,9 @@ final class PreviewWindow: NSView {
   }
   /// All workspaces' box in the sidebar's foot with the workspace row (`ClutterBoxGlyph`, closed).
   private let footBox = ClutterBoxGlyph()
+  /// The foot's Junk drawer and Agent hub glyphs (`SpecialWorkspaceGlyph`, at rest).
+  private let footQuick = SpringGlyph()
+  private let footAgents = SpringGlyph()
   /// The window's stoplights (`TrafficLightsView`): raspberry, mandarin and fig in the preview's appearance.
   private static func stoplights(dark: Bool) -> [NSColor] { [BrandColor.raspberry, .mandarin, .fig].map { $0.nsColor(dark: dark) } }
   /// The page card in the window.
@@ -768,8 +772,7 @@ final class PreviewWindow: NSView {
 
   private func askButton(_ key: String, in parent: CALayer, x: CGFloat, y: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {
     let frame = CGRect(x: x, y: y - Metrics.dewAgentKeyHeight / 2, width: Self.askWidth, height: Metrics.dewAgentKeyHeight)
-    PreviewFavoriteEmboss.draw(key, in: parent, frame: frame, fill: PreviewFavoriteEmboss.fill,
-                               cornerRadius: Metrics.dewAgentKeyCornerRadius, d: d)
+    PreviewKey.draw(key, in: parent, frame: frame, fill: PreviewKey.fill, cornerRadius: Metrics.dewAgentKeyCornerRadius, raised: false, d: d)
     d.ink(key + ".words", d.text(DewAgentButton.ask, size: 13, weight: .medium, color: t.text),
           in: parent, center: CGPoint(x: frame.midX, y: frame.midY))
   }
@@ -829,7 +832,7 @@ final class PreviewWindow: NSView {
     let chipFrame = CGRect(x: x, y: centered(30), width: chipWidth, height: 30)
     let chip = d.group("strip.chip", in: g, frame: chipFrame)
     let chipLocal = CGRect(origin: .zero, size: chipFrame.size)
-    d.shape("strip.chip.fill", in: chip, frame: chipLocal, path: Shapes.continuous(chipLocal, radius: radius), fill: PreviewFavoriteEmboss.fill)
+    d.shape("strip.chip.fill", in: chip, frame: chipLocal, path: Shapes.continuous(chipLocal, radius: radius), fill: PreviewKey.fill)
     if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .textPrimary, d: d) }) {
       d.ink("strip.chip.icon", icon, in: chip, center: CGPoint(x: StripWorkspaceChip.tileInset + 11, y: 15))
     }
@@ -950,7 +953,7 @@ final class PreviewWindow: NSView {
     let local = CGRect(origin: .zero, size: frame.size)
     let radius = Metrics.tabRowCornerRadius
     if pill.shown {
-      PreviewEmbossed.draw("\(key).lit", in: g, frame: local, fill: accent(t), d: d)
+      PreviewKey.draw("\(key).lit", in: g, frame: local, fill: accent(t), d: d)
     } else {
       d.shape("\(key).edge", in: g, frame: local, path: Shapes.continuous(local.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5), fill: nil,
               stroke: .line, lineWidth: 1)
@@ -1009,7 +1012,9 @@ final class PreviewWindow: NSView {
 
   /// The workspace row's foot of the sidebar (`sidebarFoot`, as `SidebarView`'s): All workspaces' box (closed, 25 pt, the
   /// muted ink at 50 %) in the bottom-left corner, "+" (15 pt medium, muted) in the bottom-right one, each centered in its
-  /// corner cell (`SidebarCornerButton.cell`), 8 pt above the window's foot, across the page column.
+  /// corner cell (`SidebarCornerButton.cell`), 8 pt above the window's foot, across the page column; between them, as the
+  /// foot's default buttons (`ButtonLayout.standard`), the way back to the last workspace (its icon, 15 pt), then Junk
+  /// drawer's and Agent hub's glyphs at rest in the quiet ink, a cell each, 4 pt apart, centered.
   private func sidebarFoot(_ d: PreviewDraw, _ t: PreviewTheme) {
     let cell = SidebarCornerButton.cell
     let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
@@ -1019,6 +1024,24 @@ final class PreviewWindow: NSView {
     let size = 20 * SidebarCornerButton.scale
     footBox.place(CGRect(x: (cell - size) / 2, y: (cell - size) / 2, width: size, height: size), color: t.muted, appearance: d.appearance)
     d.ink("foot.plus", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: g, center: CGPoint(x: frame.width - cell / 2, y: cell / 2))
+    // `layoutBottomRow`: the group's cells `cell + 4` apart, centered between the corners.
+    let step = cell + 4, room = frame.width - 2 * cell
+    var x = cell + (room - (cell + 2 * step)) / 2
+    let recent = spec.workspaces.count > 1 ? spec.workspaces[1] : nil
+    if let recent, let icon = PreviewWorkspaceIcon.drawn(recent, size: WorkspaceRowSlots.iconSize, color: .textPrimary, d: d) {
+      d.ink("foot.recent", icon, in: g, center: CGPoint(x: x + cell / 2, y: cell / 2))
+    }
+    x += step
+    // The tiles' glyph frame: 20 pt at the row's 15 pt icon over 18 (`WorkspaceRowTile`).
+    let side = 20 * WorkspaceRowSlots.iconSize / 18
+    for (glyph, picked, name) in [(footQuick, SpecialWorkspaceGlyphChoice.shared.quick, "foot.quick"),
+                                  (footAgents, SpecialWorkspaceGlyphChoice.shared.agents, "foot.agents")] {
+      let holder = d.group(name, in: g, frame: CGRect(x: x + (cell - side) / 2, y: (cell - side) / 2, width: side, height: side))
+      if glyph.layer.superlayer !== holder { holder.addSublayer(glyph.layer) }
+      glyph.show(picked, open: false, frame: CGRect(x: 0, y: 0, width: side, height: side), color: .textSecondary,
+                 appearance: d.appearance, scale: d.ink, host: self)
+      x += step
+    }
   }
 
   /// The favorites: two rows of three tiles (`FavoriteGrid`); an empty place is a carved well, or a "+" waiting for a pick.
@@ -1039,10 +1062,9 @@ final class PreviewWindow: NSView {
       let local = CGRect(origin: .zero, size: frame.size)
       let icon = spec.favorites.indices.contains(index) ? spec.favorites[index] : nil
       if let icon {
-        // The app's own tile: the light chip over the sidebar's glass (white 6 % dark, 42 % light),
-        // in the favorites' emboss (`Emboss`'s pictures).
+        // The app's own tile: the raised face on the raised key (design rule G14), as `Favorites.Tile` draws it.
         let chip = d.group("\(key).chip", in: g, frame: local, opacity: spec.dropSlot == index && !Motion.reduceMotion ? 0 : 1)
-        PreviewFavoriteEmboss.draw("\(key).tile", in: chip, frame: local, fill: PreviewFavoriteEmboss.fill, d: d)
+        PreviewKey.draw("\(key).tile", in: chip, frame: local, fill: PreviewKey.fill, d: d)
         PreviewFavicon.draw("\(key).icon", icon, size: 18, in: chip, origin: CGPoint(x: (width - 18) / 2, y: (height - 18) / 2), d: d)
       } else {
         PreviewCarvedCard.draw("\(key).well", in: g, frame: local, fill: t.folderCard, cornerRadius: radius, d: d)
@@ -1065,16 +1087,18 @@ final class PreviewWindow: NSView {
     }
   }
 
-  /// The workspace's title and its icon, 6 pt apart, in a 229 × 35 box; with the workspace row, the row's title
-  /// (`WorkspaceRowTitle`): the workspace's icon (18 pt) in a page's favicon column, 8 pt, then its name (15 pt
-  /// semibold), 5 pt in, in a pill's height across the column.
+  /// The workspace's title and its icon, 6 pt apart, in a 229 pt box the title's height (`SetupPreviewSpec.titleTop`,
+  /// `titleHeight`); with the workspace row, the row's title (`WorkspaceRowTitle`): the workspace's icon (21 pt, a symbol
+  /// 80 % of it, `RowSize.workspaceTitleIcon`) in a page's favicon column, 8 pt, then its name (15 pt semibold), 5 pt
+  /// in, across the column.
   private func title(_ d: PreviewDraw, _ t: PreviewTheme) {
     if row {
-      let frame = CGRect(x: 60 + dx + sx, y: 151 + dy, width: columnWidth, height: Metrics.tabPillHeight)  // text-size: intro
+      let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.titleTop - 0.5 + dy, width: columnWidth,
+                         height: SetupPreviewSpec.titleHeight)  // text-size: intro
       let g = d.group("title", in: base.content, frame: frame)
       targets.append((part: .previewTitle, layer: g))
       var x = Metrics.tabPadding
-      if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 18, color: .textPrimary, d: d) }) {
+      if let icon = spec.titleIcon.flatMap({ PreviewWorkspaceIcon.drawn($0, size: 21, color: .textPrimary, d: d) }) {
         // text-size: intro (plays at Default)
         d.ink("title.icon", icon, in: g, origin: CGPoint(x: x + (Metrics.leftIconWidth - icon.size.width) / 2, y: (frame.height - icon.size.height) / 2))
         x += Metrics.leftIconWidth + 8  // text-size: intro
@@ -1084,7 +1108,8 @@ final class PreviewWindow: NSView {
       }
       return
     }
-    let frame = CGRect(x: 69 + sx, y: 151.5 + bandOffset, width: Self.columnWidth - 18, height: Metrics.workspaceTitleHeight)  // text-size: intro
+    let frame = CGRect(x: 69 + sx, y: SetupPreviewSpec.titleTop + bandOffset, width: Self.columnWidth - 18,
+                       height: SetupPreviewSpec.titleHeight)  // text-size: intro
     let g = d.group("title", in: base.content, frame: frame)
     targets.append((part: .previewTitle, layer: g))
     let icon = spec.titleIcon.flatMap { PreviewWorkspaceIcon.drawn($0, size: 15, color: .textPrimary, d: d) }
@@ -1098,16 +1123,16 @@ final class PreviewWindow: NSView {
     if let icon { d.ink("title.icon", icon, in: g, origin: CGPoint(x: x, y: (frame.height - icon.size.height) / 2)) }
   }
 
-  /// The pages, 40 pt rows from 198.5 down: pages, folders (their row, then their pages on a carved card, in line with
-  /// its icon) and New Page; with the workspace row, the Pinned section's line right before New Page (`pinLine`), and no
+  /// The pages, `SetupPreviewSpec.rowPitch` rows from `listTop` down (the app's Default spacing): pages, folders (their
+  /// row, then their pages on a carved card) and New Page; with the workspace row, the Pinned section's line right before New Page (`pinLine`), and no
   /// pin on the rows above it (the place says they're pinned: `TabRow.showsPin`).
   private func pages(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = base.content
     let width = columnWidth
-    let pitch = Metrics.tabRowPitch  // text-size: intro
+    let pitch = SetupPreviewSpec.rowPitch  // text-size: intro
     let fill = accent(t)
     let x0 = 60 + dx + sx
-    var y: CGFloat = 198.5 + dy
+    var y: CGFloat = SetupPreviewSpec.listTop + dy
     for (index, item) in spec.items.enumerated() {
       let key = "row.\(index)"
       let showsPin = spec.pinLineIndex.map { index > $0 } ?? true
@@ -1124,13 +1149,15 @@ final class PreviewWindow: NSView {
         targets.append((part: .row(index, folder: true), layer: g))
         let k = "\(key).folder"
         let middle = pitch / 2
-        if let arrow = d.symbol("arrowtriangle.down.fill", size: 9, color: t.muted) {
-          d.ink("\(k).arrow", arrow, in: g, origin: CGPoint(x: 13, y: middle - arrow.size.height / 2))
-        }
-        let glyph = icon.map { PreviewWorkspaceIcon.drawn($0, size: 15, color: t.icon, d: d) } ?? d.symbol("folder", size: 13, color: t.icon)
-        if let glyph { d.ink("\(k).icon", glyph, in: g, origin: CGPoint(x: 38, y: middle - glyph.size.height / 2)) }
-        if let label = d.text(name, size: 15, weight: .semibold, color: t.text, maxWidth: width) {
-          d.ink("\(k).name", label, in: g, origin: CGPoint(x: 65, y: middle - label.size.height / 2))
+        // As the app's folder row (`FolderRowView`): its icon in the pages' favicon column (its emoji, else the open
+        // folder in the accent's icon ink), its name in 13 pt semibold where a page's title starts; the caret only
+        // while hovered.
+        let iconX = Metrics.tabContentInset + Metrics.faviconSize / 2  // text-size: intro
+        let glyph = icon.map { PreviewWorkspaceIcon.drawn($0, size: Metrics.faviconSize, color: t.icon, d: d) }
+          ?? d.symbol("folder", size: 13, color: .accentMain)
+        if let glyph { d.ink("\(k).icon", glyph, in: g, center: CGPoint(x: iconX, y: middle)) }
+        if let label = d.text(name, size: 13, weight: .semibold, color: t.text, maxWidth: max(0, width - iconX - 27.5)) {
+          d.ink("\(k).name", label, in: g, origin: CGPoint(x: iconX + 17.5, y: middle - label.size.height / 2))
         }
         if !pages.isEmpty {
           // The same 4 pt around each pill on every side (the rows' own 2 pt above and below, plus 2), so the card's edges
@@ -1155,8 +1182,8 @@ final class PreviewWindow: NSView {
         }
         let g = d.group(key, in: root, frame: CGRect(x: x0, y: y, width: width, height: pitch))
         targets.append((part: .row(index, folder: false), layer: g))
-        d.ink("\(key).new.plus", d.symbol("plus", size: 15, color: t.muted), in: g, center: CGPoint(x: 10 + 7.5, y: pitch / 2))
-        if let label = d.text("New Page", size: 15, color: t.muted, maxWidth: width - 35) {
+        d.ink("\(key).new.plus", d.symbol("plus", size: 13, color: t.muted), in: g, center: CGPoint(x: 10 + 7.5, y: pitch / 2))
+        if let label = d.text("New Page", size: 13, color: t.muted, maxWidth: width - 35) {
           d.ink("\(key).new.text", label, in: g, origin: CGPoint(x: 35, y: (pitch - label.size.height) / 2))
         }
         y += pitch
@@ -1577,8 +1604,8 @@ private extension SetupPreviewSpec {
 
 // MARK: - The window's parts
 
-/// A page's row (SignInAppPreview.swift's `PreviewPageRow`): its 36 pt pill in a 40 pt row (embossed when selected), its
-/// favicon, its title (15 pt, one line) and a pin. `iconX`: the favicon's center from the pill's left edge (a page's
+/// A page's row (SignInAppPreview.swift's `PreviewPageRow`): its pill in its row at the app's Default spacing
+/// (`SetupPreviewSpec.pillHeight`, raised when selected), its favicon, its title (13 pt, one line) and a pin. `iconX`: the favicon's center from the pill's left edge (a page's
 /// `Metrics.tabContentInset` + half a favicon; 20 in a folder's card). A subpage: the parent's dots, then its favicon
 /// `Metrics.subTabIndent` further in.
 @MainActor
@@ -1587,20 +1614,20 @@ enum PreviewPageRow {
                    // text-size: intro (plays at Default)
                    pinned: Bool = false, selected: Bool = false, iconX: CGFloat = Metrics.tabContentInset + Metrics.faviconSize / 2,
                    child: Bool = false, selectedFill: NSColor, d: PreviewDraw) {
-    let pillHeight = Metrics.tabPillHeight  // text-size: intro
+    let pillHeight = SetupPreviewSpec.pillHeight  // text-size: intro
     let pill = d.group(key, in: parent, frame: CGRect(x: frame.minX, y: frame.minY + (frame.height - pillHeight) / 2, width: frame.width,
                                                       height: pillHeight))
     let width = frame.width
     let middle = pillHeight / 2
     let indent = child ? Metrics.subTabIndent : 0
-    if selected { PreviewEmbossed.draw("\(key).pill", in: pill, frame: CGRect(x: 0, y: 0, width: width, height: pillHeight), fill: selectedFill, d: d) }
+    if selected { PreviewKey.draw("\(key).pill", in: pill, frame: CGRect(x: 0, y: 0, width: width, height: pillHeight), fill: selectedFill, d: d) }
     if child, let dots = d.text("⁚", size: 13, weight: .bold, color: t.muted) {
       d.ink("\(key).dots", dots, in: pill, origin: CGPoint(x: iconX - 3, y: middle - dots.size.height / 2))
     }
     let size = Metrics.faviconSize  // text-size: intro
     PreviewFavicon.draw("\(key).icon", favicon, in: pill, origin: CGPoint(x: iconX + indent - size / 2, y: middle - size / 2), d: d)
     let x = iconX + indent + 17.5
-    if let label = d.text(title, size: 15, color: t.text, maxWidth: max(0, width - x - (pinned ? 34 : 10))) {
+    if let label = d.text(title, size: 13, color: t.text, maxWidth: max(0, width - x - (pinned ? 34 : 10))) {
       d.ink("\(key).title", label, in: pill, origin: CGPoint(x: x, y: middle - label.size.height / 2))
     }
     // Design exception P4 (X12): the intro's picture pins pinned rows as the app does.
@@ -1713,51 +1740,35 @@ struct PreviewIcons: Equatable {
   }
 }
 
-/// The selected page and the favorite tiles (SignInAppPreview.swift's `PreviewEmbossed`): the fill, light just inside the
-/// top edge (white 55 % fading out by the middle, 1 pt), a shadow past the bottom and right edges (black 14 %, r1.5,
-/// 0.5 right and 1 down).
+/// A raised key in the preview, as the app draws one (SignInAppPreview.swift's `PreviewKey`): a favorite's tile, the
+/// selected page's pill, Ask Dew's key. Under the face, the emboss's shadow (`Emboss`) and the key's side (`KeyEdge`);
+/// over it, the key's foot pressed in along its bottom (in dark too, as the page rows) and the emboss's light, the
+/// theme's light on that face (`ThemeLevels.rim(dark:on:)`). All baked pictures at the picture's ink scale: a layer
+/// shadow under a see-through face showed through it, grayer on screen than in the theme cards' stills (`render(in:)`
+/// blurs a shadow in device pixels, unscaled). `raised` false: Ask Dew's key, the foot and the light only (design rule
+/// X13).
 @MainActor
-enum PreviewEmbossed {
-  static func draw(_ key: String, in parent: CALayer, frame: CGRect, fill: NSColor, cornerRadius: CGFloat = Metrics.tabRowCornerRadius,
-                   d: PreviewDraw) {
-    let local = CGRect(origin: .zero, size: frame.size)
-    let path = Shapes.continuous(local, radius: cornerRadius)
-    let body = d.shape(key, in: parent, frame: frame, path: path, fill: fill)
-    body.shadowPath = path
-    body.shadowColor = NSColor.black.cgColor
-    body.shadowOpacity = 0.14
-    body.shadowRadius = 1.5
-    body.shadowOffset = CGSize(width: 0.5, height: PreviewShadow.down)
-    let light = PreviewStroke.gradient("\(key).light", in: body, frame: local, cornerRadius: cornerRadius, lineWidth: 1,
-                                           colors: [NSColor.white.withAlphaComponent(0.55), NSColor.white.withAlphaComponent(0)], d: d)   // color: the emboss rim's stops
-    light.startPoint = CGPoint(x: 0.5, y: 0)
-    light.endPoint = CGPoint(x: 0.5, y: 0.5)
-  }
-}
-
-/// A favorite tile's chip in the favorites' emboss (SignInAppPreview.swift's `.fill(…).embossed()`, Embossed.swift's
-/// `EmbossedEdges`): the shadow outside the shape only (black 11.5 % light / 45 % dark, blur 1.5, 0.75 right and 1.25
-/// down), the fill, and the light inside the edge, the shadow and the light as `Emboss`'s baked pictures at the
-/// picture's ink scale. A layer shadow under the translucent chip (42 % white) showed through it, grayer on screen than
-/// in the theme cards' stills (`render(in:)` blurs a shadow in device pixels, unscaled), so their live copy and still
-/// parted (19–20 % of Light's, Magic's and Personal's pixels).
-@MainActor
-enum PreviewFavoriteEmboss {
-  /// The chip's light fill over the sidebar's glass: a raised face.
+enum PreviewKey {
+  /// A face with no fill of its own over the sidebar's glass (a favorite, Ask Dew's key): the raised face.
   static let fill = NSColor.raisedWhite
 
   static func draw(_ key: String, in parent: CALayer, frame: CGRect, fill: NSColor, cornerRadius: CGFloat = Metrics.tabRowCornerRadius,
-                   d: PreviewDraw) {
-    let reach = Emboss.reach
-    if let image = Emboss.shadowImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
-      picture("\(key).shadow", image, in: parent,
-              origin: CGPoint(x: frame.minX - reach, y: frame.minY - reach), scale: d.ink, d: d)
+                   raised: Bool = true, d: PreviewDraw) {
+    let reach = Emboss.reach, margin = KeyEdge.pictureMargin
+    if raised, let image = Emboss.shadowImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
+      picture("\(key).shadow", image, in: parent, origin: CGPoint(x: frame.minX - reach, y: frame.minY - reach), scale: d.ink, d: d)
+    }
+    if raised, let image = KeyEdge.picture(.side, size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
+      picture("\(key).side", image, in: parent, origin: CGPoint(x: frame.minX - margin, y: frame.minY - margin), scale: d.ink, d: d)
     }
     d.shape("\(key).chip", in: parent, frame: frame, path: Shapes.continuous(CGRect(origin: .zero, size: frame.size), radius: cornerRadius),
             fill: fill)
-    // Sign-in's neutral glass (design rule C8): Light's and Dark's light, named.
+    if let image = KeyEdge.picture(.foot, size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink) {
+      picture("\(key).foot", image, in: parent, origin: CGPoint(x: frame.minX - margin, y: frame.minY - margin), scale: d.ink, d: d)
+    }
+    // Sign-in's neutral glass (design rule C8): the fixed themes' light on this face.
     if let image = Emboss.lightImage(size: frame.size, cornerRadius: cornerRadius, dark: d.dark, scale: d.ink,
-                                     rim: ThemeLevels.fixed.rim(dark: d.dark)) {
+                                     rim: ThemeLevels.fixed.rim(dark: d.dark, on: fill.rgba(for: d.appearance))) {
       picture("\(key).light", image, in: parent, origin: frame.origin, scale: d.ink, d: d)
     }
   }
