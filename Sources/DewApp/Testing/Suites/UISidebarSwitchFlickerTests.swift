@@ -1201,8 +1201,8 @@ extension UISuites {
     // the sidebar's background), to see the background blend from one workspace's colors to the next's. Each
     // frame is kept with its time (`film-<case>/frames.ffconcat` for ffmpeg), and three stills: mid-swipe, the last
     // frame before the hand-off and the first after it. Checks nothing.
-    s.test("sidebar: film of a swipe from one workspace's colors to another's (capture only)",
-           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+    s.test("sidebar: film of a swipe from one workspace's colors to another's: the top bar changes with the page, the sidebar's controls at halfway",
+           timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording: the swipe can't be filmed") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1232,7 +1232,32 @@ extension UISuites {
         }
       }
 
-      @MainActor func film(_ name: String) async throws {
+      // Where the film is read: the middle of the main page, a stretch of its band clear of its buttons and title, and
+      // Ask Dew's raised key on the sidebar (window points).
+      @MainActor func view(_ id: String, where keep: (NSRect) -> Bool = { _ in true }) -> NSRect? {
+        var stack: [NSView] = w.contentView.map { [$0] } ?? []
+        while let next = stack.popLast() {
+          let rect = next.convert(next.bounds, to: nil)
+          if next.accessibilityIdentifier() == id, !next.isHiddenOrHasHiddenAncestor, keep(rect) { return rect }
+          stack.append(contentsOf: next.subviews)
+        }
+        return nil
+      }
+      let pane = try ctx.unwrap(app.mainBrowserContainer.map { $0.convert($0.bounds, to: nil) }, "the main pane")
+      let strip = try ctx.unwrap(view("topbar.dragStrip"), "the page's band")
+      let key = try ctx.unwrap(view("topbar.dewAgent") { $0.maxX <= pane.minX }, "Ask Dew's key on the sidebar")
+      // The top bar, whose left segment holds the controls over the sidebar.
+      let bar = try ctx.unwrap((FrameBackground.byWindow.object(forKey: w)?.superview?.subviews ?? []).lazy.compactMap { $0 as? TopBar }.first,
+                               "the top bar")
+      let parts = [("page", NSRect(x: pane.midX - 20, y: pane.midY - 20, width: 40, height: 40)),
+                   ("band", NSRect(x: strip.minX + 100, y: strip.midY - 4, width: 40, height: 8)),
+                   ("key", key.insetBy(dx: 3, dy: 3))]
+
+      /// Whether the stream stopped delivering frames while the window changed: a host's ScreenCaptureKit stream can stall
+      /// for most of a second while the window server shows every change (its own reads of the page and of Ask Dew's key,
+      /// `E2EScreenSampler`: a swipe taken back changes only the key).
+      /// A film with such a gap shows nothing of the swipe there, so it's left unchecked (true).
+      @MainActor func film(_ name: String, _ kind: FilmSwipe = .plain, checked: Bool = false) async throws -> Bool {
         app.actions.goToWorkspace(home)
         let built = await ctx.poll(timeout: 5) {
           guard let view = row.swipe.view else { return false }
@@ -1248,30 +1273,83 @@ extension UISuites {
         ctx.onCleanup { _ = await stream.stop() }
         try await ctx.waitUntil("\(name): the stream's first frame", timeout: 3) { stream.frameCount > 0 }
         await ctx.sleep(0.25)
+        let servers = [parts[0].1, parts[2].1].compactMap { E2EScreenSampler(window: w, rect: $0) }
         SwitchCost.reset()
+        let holds = app.presentationHolds
         let t0 = ProcessInfo.processInfo.systemUptime
+        // The look the top bar's left segment gives the controls over the sidebar: light or dark at each change, read
+        // every 4 ms from the swipe's start, in the app.
+        ctx.log("\(name): the left segment's controls' own looks: \(bar.leftLookForTesting.own)")
+        let looks = ControlLooks()
+        let sampling = Task { @MainActor in
+          while !Task.isCancelled {
+            looks.read(dark: bar.leftLookForTesting.dark, at: ProcessInfo.processInfo.systemUptime)
+            try? await Task.sleep(for: .milliseconds(4))
+          }
+        }
+        ctx.onCleanup { sampling.cancel() }
         let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
         var mid: TimeInterval = t0
         // The fingers a little over halfway in a quarter of a second, then let go: the spring takes it the rest of the way.
-        for step in 1...16 {
-          row.debugSwipe(token, amount: -0.04 * CGFloat(step))
+        // A swipe taken back comes back from there to a fifth of the way and lets go.
+        var path: [CGFloat] = []
+        for step in 1...(kind == .back ? 14 : 16) { path.append(-0.04 * CGFloat(step)) }
+        if kind == .back { for step in 1...9 { path.append(-0.56 + 0.04 * CGFloat(step)) } }
+        for (step, amount) in path.enumerated() {
+          row.debugSwipe(token, amount: amount)
           await ctx.sleep(0.016)
-          if step == 10 { mid = ProcessInfo.processInfo.systemUptime }
+          if step == 9 { mid = ProcessInfo.processInfo.systemUptime }
         }
-        row.debugSwipe(token, amount: -0.66, ended: true)
+        row.debugSwipe(token, amount: kind == .back ? -0.18 : -0.66, ended: true)
+        if kind == .chain || kind == .heldChain {
+          // The fingers go back the other way: the moment the swipe lands on Projects, or while it's still on its way
+          // there (it lands at once, and the chain holds the panes). Home again.
+          if kind == .chain {
+            try await ctx.waitUntil("\(name): landed on Projects", timeout: 3) { app.currentWorkspace === projects }
+          } else {
+            await ctx.sleep(0.03)
+            try ctx.require(app.currentWorkspace === home, "\(name): the swipe still on its way to Projects")
+          }
+          let back = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the second swipe began")
+          for step in 1...16 {
+            row.debugSwipe(back, amount: 0.04 * CGFloat(step))
+            await ctx.sleep(0.016)
+          }
+          row.debugSwipe(back, amount: 0.66, ended: true)
+        }
         var handoff = ProcessInfo.processInfo.systemUptime
         let started = handoff
-        while row.swipe.isActive || view.isCovered, ProcessInfo.processInfo.systemUptime - started < 5 {
+        while row.swipe.isActive || view.isCovered || app.presentationHold != nil, ProcessInfo.processInfo.systemUptime - started < 5 {
           await ctx.sleep(0.004)
           handoff = ProcessInfo.processInfo.systemUptime
         }
-        try ctx.require(app.currentWorkspace === projects, "\(name): landed on Projects")
+        let lands = [.plain, .failed, .slow].contains(kind) ? projects : home
+        try ctx.require(app.currentWorkspace === lands, "\(name): landed on \(lands.title ?? "-")")
+        if kind == .heldChain { ctx.expect(app.presentationHolds > holds, "\(name): the chain held the panes") }
         await ctx.sleep(0.8)
-        let costs = ["blend.frame", "blend.appearance", "blend.underlay", "preview.colors"].compactMap { part in
+        sampling.cancel()
+        ctx.log("\(name): the left segment's look " + looks.changes.map { String(format: "%@ at %+.0f ms", $0.dark ? "dark" : "light", ($0.time - t0) * 1000) }
+          .joined(separator: ", "))
+        let costs = ["blend.frame", "blend.appearance", "blend.underlay", "preview.colors", "switch.goTo"].compactMap { part in
           SwitchCost.stats[part].map { String(format: "%@ %d × %.3f ms avg, worst %.3f", part, $0.count, $0.count > 0 ? $0.ms / Double($0.count) : 0, $0.max) }
         }
         ctx.log("\(name): cost \(costs.isEmpty ? "none timed" : costs.joined(separator: "; "))")
-        let frames = await stream.stop().filter { $0.contentScale == 1 }
+        let raw = await stream.stop()
+        let stopped = ProcessInfo.processInfo.systemUptime
+        let serverReads = servers.map { $0.stop() }
+        let frameTimes = raw.map(\.time).filter { $0 >= t0 } + [stopped]
+        let stall = zip([t0] + frameTimes, frameTimes).first { gap in
+          gap.1 - gap.0 > 0.1 && serverReads.contains { reads in
+            guard let before = reads.last(where: { $0.time <= gap.0 }) else { return false }
+            return reads.contains { $0.time > gap.0 && $0.time < gap.1 && $0.distance(to: before) > 40 }
+          }
+        }
+        if let stall {
+          ctx.log(String(format: "%@: the stream gave no frame from %+.0f to %+.0f ms while the window server showed a change: not checked",
+                         name, (stall.0 - t0) * 1000, (stall.1 - t0) * 1000))
+          return true
+        }
+        let frames = raw.filter { $0.contentScale == 1 }
         let landedDark = ColorMath.isDark(w.effectiveAppearance)
         let dir = ctx.artifactDirectory.appendingPathComponent("film-\(name)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1299,13 +1377,94 @@ extension UISuites {
         }
         ctx.log("\(name): \(frames.count) frames, swipe to hand-off \(String(format: "%.0f", (handoff - t0) * 1000)) ms; " +
                 "left \(leftDark ? "dark" : "light"), landed \(landedDark ? "dark" : "light")")
+        guard checked else { return false }
+
+        // The film read: light or dark in each frame, for the page, its band and Ask Dew's key.
+        @MainActor func check(_ ok: Bool, _ what: String, _ detail: String = "") { ctx.expect(ok, "\(name): \(what)", detail) }
+        let shot = NSRect(origin: .zero, size: w.frame.size)
+        @MainActor func luma(_ f: E2EWindowStream.Frame, _ part: NSRect) -> Double {
+          E2EScreenSampler.mean(of: f.image, part: part, of: shot, at: f.time).map { 0.299 * $0.r + 0.587 * $0.g + 0.114 * $0.b } ?? -1
+        }
+        // Ask Dew's key reads about 60 in its dark look, over 200 in its light one (about 80 at most for the dark one over
+        // a light frame, as the blend lightens it).
+        let reads = frames.map { f in
+          let means = parts.map { luma(f, $0.1) }
+          return FilmRead(time: f.time, page: means[0] > 128, band: means[1] > 128, key: means[2] > 128, means: means)
+        }
+        let table = reads.enumerated().map { i, r in
+          String(format: "%03d %+7.1f ms page %3.0f %@ band %3.0f %@ key %3.0f %@", i, (r.time - t0) * 1000, r.means[0], r.page ? "L" : "d",
+                 r.means[1], r.band ? "L" : "d", r.means[2], r.key ? "L" : "d")
+        }
+        try table.joined(separator: "\n").write(to: dir.appendingPathComponent("reads.txt"), atomically: true, encoding: .utf8)
+        @MainActor func at(_ i: Int?) -> String { i.map { String(format: "frame %d (%+.0f ms)", $0, (reads[$0].time - t0) * 1000) } ?? "never" }
+        // Every change of the page's light or dark has its band change in the same frame, and the band never changes
+        // without it: for a page whose first frame is late and a swipe taken back. A single swipe and a quick chain are
+        // the landing film's (`swipe landing*`), in each color scheme. Not through a chain's hold: the panes wait under a
+        // cover in the landed page's color (below).
+        let pageFlips = reads.indices.dropFirst().filter { reads[$0].page != reads[$0 - 1].page }
+        let bandFlips = reads.indices.dropFirst().filter { reads[$0].band != reads[$0 - 1].band }
+        if [.slow, .back].contains(kind) {
+          check(pageFlips == bandFlips, "the band changes light or dark in the frame its page does",
+                "page at \(pageFlips.map { at($0) }), band at \(bandFlips.map { at($0) })")
+        }
+        let keyLight = reads.firstIndex(where: \.key)
+        let keyFlips = reads.indices.dropFirst().filter { reads[$0].key != reads[$0 - 1].key }
+        // The controls take each look once: the arriving one at halfway, kept through the landing and the page's first
+        // its page; back again only where the swipe comes back (a swipe taken back, a chain's way home).
+        let lookChanges = looks.changes.dropFirst().map(\.dark)
+        let firstLook = looks.changes.first?.dark ?? leftDark
+        let wanted = [.plain, .failed, .slow].contains(kind) ? [!firstLook] : [!firstLook, firstLook]
+        check(lookChanges == wanted, "the left segment's look changes light or dark once each way the swipe goes, and stays",
+              looks.changes.map { String(format: "%@ %+.0f ms", $0.dark ? "dark" : "light", ($0.time - t0) * 1000) }.joined(separator: ", "))
+        switch kind {
+        case .plain:
+          check(pageFlips.count == 1 && reads.last?.page == true, "the page goes light once", "\(pageFlips.map { at($0) })")
+          // The controls over the sidebar take the light one at halfway, with the sidebar, before the page lands.
+          check(keyLight.map { $0 < (pageFlips.first ?? 0) } == true, "Ask Dew's key turns light before the page lands",
+                "key at \(at(keyLight)), page at \(at(pageFlips.first))")
+          check(keyLight.map { reads[$0...].allSatisfy(\.key) } == true, "and stays light from then on",
+                "key at \(keyFlips.map { at($0) })")
+        case .slow:
+          // Its background shows first, dark, then its light sheet: the band changes with the sheet, not the background.
+          check(pageFlips.count == 1 && reads.last?.page == true, "the page's sheet shows light once", "\(pageFlips.map { at($0) })")
+        case .chain:
+          check(pageFlips.count == 2, "the page goes light and back to dark", "\(pageFlips.map { at($0) })")
+          // Ask Dew's key turns light on the way to Projects and dark on the way home, once each.
+          check(keyFlips.count == 2 && reads.last?.key == false, "Ask Dew's key turns light once and dark once",
+                "key at \(keyFlips.map { at($0) })")
+        case .heldChain:
+          // The panes wait for the chain's end, under a cover in the landed page's color, and the top bar keeps with the
+          // pages they hold.
+          check(bandFlips.isEmpty && reads.last?.page == false, "the band stays on Home's dark page, which the chain ends on",
+                "band at \(bandFlips.map { at($0) })")
+          // The controls over the sidebar take Projects' light one past halfway, and give it back past halfway home,
+          // before the panes show Home again.
+          let reveal = pageFlips.last
+          check(keyLight != nil && reveal.map { !reads[$0].key } == true, "Ask Dew's key turns light, and dark again by the time Home shows",
+                "key light at \(at(keyLight)), Home shows at \(at(reveal))")
+        case .failed:
+          // A page whose load failed shows Dew's error card, drawn as it lands: the bar changes with it.
+          check(reads.last?.band == reads.last?.page, "the band ends as its page does")
+        case .back:
+          check(pageFlips.isEmpty, "the page stays dark", "\(pageFlips.map { at($0) })")
+          // Only the controls over the sidebar show the light one past halfway, and give it back.
+          check(keyLight != nil, "Ask Dew's key turns light past halfway")
+          check(reads.last?.key == false, "and dark again as it's taken back")
+        }
+        return false
+      }
+      /// `film`, once more when the stream stalled; twice stalled, it's named in `stalled`.
+      var stalled: [String] = []
+      @MainActor func filmed(_ name: String, _ kind: FilmSwipe = .plain, checked: Bool = false) async throws {
+        guard try await film(name, kind, checked: checked) else { return }
+        if try await film(name, kind, checked: checked) { stalled.append(name) }
       }
 
       // Magic on a dark Mac: Home's green page to Projects' red one.
       NSApp.appearance = NSAppearance(named: .darkAqua)
       try await ctx.waitUntil("the palette has the Mac's appearance (dark)", timeout: 3) { app.palette.systemIsDark }
       app.colorScheme = .magic
-      try await film("magic")
+      try await filmed("magic")
       // Magic on a light Mac, a dark page's workspace to a light page's: night's to cream's, where light or dark changes.
       NSApp.appearance = NSAppearance(named: .aqua)
       try await ctx.waitUntil("the palette has the Mac's appearance (light)", timeout: 3) { !app.palette.systemIsDark }
@@ -1314,7 +1473,37 @@ extension UISuites {
         app.actions.goToTab(try page(t, i))
         await ctx.sleep(0.6)
       }
-      try await film("magic-dark-to-light")
+      // The controls over the sidebar change at halfway, with the sidebar, and keep that look as the page lands: a single
+      // swipe, a quick chain back the moment it lands and one back before it lands (held), and a swipe
+      // taken back.
+      for (name, kind) in [("", FilmSwipe.plain), ("-chain", .chain), ("-held-chain", .heldChain), ("-back", .back)] {
+        try await filmed("magic-dark-to-light\(name)", kind, checked: true)
+      }
+      // A page whose first frame is late each time it shows: Projects' page goes to one, its background dark under a
+      // light sheet of many shapes, loaded with Projects shown (loaded hidden, its colors hadn't come 10 s on), then left
+      // behind as the film goes back to Home. The band changes with the sheet, not the background. Two sizes, the frame
+      // later with the second.
+      let slow = try page(p, 1)
+      for shapes in [4000, 16000] {
+        await d.e2eSelectWorkspace(id: p.ws)
+        try await ctx.waitUntil("on Projects", timeout: 3) { app.currentWorkspace === projects }
+        let url = try ctx.fixture("/theme/slow-show.html")
+        var parts = try ctx.unwrap(URLComponents(url: url, resolvingAgainstBaseURL: false), "the slow page's address")
+        parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "shapes", value: String(shapes))]
+        try ctx.unwrap(app.runtime.browser(for: slow), "Projects' page").load(try ctx.unwrap(parts.url, "the slow page's address"))
+        try await ctx.waitUntil("Projects' slow page loaded", timeout: 10) { slow.liveState.themeColor?.hex == "FEFCF4" }
+        await ctx.sleep(0.6)
+        try await filmed("magic-dark-to-slow-page-\(shapes)", .slow, checked: true)
+        try ctx.unwrap(app.runtime.browser(for: slow), "Projects' page").load(try ctx.fixture("/theme/cream.html"))
+        try await ctx.waitUntil("Projects' page back on cream", timeout: 10) { slow.liveState.themeColor?.hex == "FFFDF6" }
+      }
+      // A page that doesn't wait: Projects' page fails to load, and shows Dew's error card as it lands.
+      let failing = try page(p, 1)
+      let refused = ctx.fixtures?.refusedOrigin ?? URL(string: "http://127.0.0.1:1/")!
+      try ctx.unwrap(app.runtime.browser(for: failing), "Projects' page").load(refused)
+      try await ctx.waitUntil("Projects' page failed to load", timeout: 10) { failing.liveState.loadError != nil }
+      await ctx.sleep(0.6)
+      try await filmed("magic-dark-to-load-error", .failed, checked: true)
       for (t, i) in [(p, 0), (h, 0)] {
         await d.e2eSelectWorkspace(id: t.ws)
         app.actions.goToTab(try page(t, i))
@@ -1324,14 +1513,38 @@ extension UISuites {
       projects.theme = CustomTheme.default.taking(CustomTheme.colorPresets[3])
       for appTheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = appTheme
-        try await film("\(appTheme)-into-own-colors")
+        try await filmed("\(appTheme)-into-own-colors")
+      }
+      // A stream that stalled twice in a case left it unchecked: the host's capture, not the app. With nothing else failed,
+      // the run says so rather than passing.
+      if !stalled.isEmpty {
+        let reason = "the window stream stalled twice while the window changed: \(stalled.joined(separator: ", ")) not checked"
+        if ctx.assertions.allSatisfy(\.passed) { try ctx.envBlocked(reason) }
+        ctx.log(reason)
       }
     }
   }
 }
 
+/// The film's swipes from Home to Projects: `chain` swipes back to Home the moment it lands on Projects, `heldChain`
+/// while it's still on its way there (the chain's hold); `back` goes past halfway, comes back under it and lets go,
+/// staying on Home. `failed` and `slow` swipe as `plain` does: into a page whose load failed, and into a page whose
+/// first frame is late.
+private enum FilmSwipe { case plain, chain, heldChain, back, failed, slow }
+
+/// A film's frame read: light or dark for the page, its band and Ask Dew's key on the sidebar.
+private struct FilmRead { let time: TimeInterval; let page: Bool; let band: Bool; let key: Bool; let means: [Double] }
+
 /// When a swipe landed (uptime), set inside the recorded switch.
 @MainActor private final class Landed { var at: TimeInterval? }
+
+/// The sidebar's controls' light or dark through a film: the first read, then each change.
+@MainActor private final class ControlLooks {
+  private(set) var changes: [(time: TimeInterval, dark: Bool)] = []
+  func read(dark: Bool, at time: TimeInterval) {
+    if changes.last?.dark != dark { changes.append((time, dark)) }
+  }
+}
 
 /// Records the window across a workspace switch and reads the sidebar's frames.
 @MainActor private struct SwitchFilm {

@@ -48,6 +48,9 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
         timer.start(on: try ctx.unwrap(w.contentView, "content"))
         defer { timer.stop() }
 
+        /// Each completed swipe's longest gap between the swipe view's frames, from its start through the hand-off.
+        var swipeGaps: [Double] = []
+
         /// One swipe as fingers make it: ~200 ms of movement, then the lift past halfway (the spring takes it on). A
         /// chained one is left settling (the next swipe catches it on its way, which switches there); the last of a
         /// chain, or a single one, completes at once.
@@ -63,11 +66,13 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
           await ctx.sleep(0.016)
           row.debugSwipe(token, amount: direction, complete: true)
           try await ctx.waitUntil("swipe handed off", timeout: 5) { !row.swipe.isActive && row.swipe.view?.isCovered != true }
+          swipeGaps.append((row.swipe.view?.maxFrameGap ?? 0) * 1000)
         }
 
         @MainActor func runCase(_ name: String, _ body: () async throws -> Void) async throws {
           SwitchCost.reset()
           row.stalls = []
+          swipeGaps = []
           let cpu0 = E2EPhaseFrameTimer.mainThreadCPUms()
           let root0 = SidebarCellCounters.rootLayoutMs
           let started = CACurrentMediaTime()
@@ -79,6 +84,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
           let seconds = CACurrentMediaTime() - started
           let frames = timer.samples.filter { $0.phase == name }.map(\.ms)
           ctx.metric("swipeperf.\(name).frame_ms", samples: frames, keepSamples: false)
+          ctx.metric("swipeperf.\(name).swipe_gap_ms", samples: swipeGaps, keepSamples: false)
           ctx.metric("swipeperf.\(name).frames_over_25ms", Double(frames.filter { $0 > 25 }.count), unit: "count")
           ctx.metric("swipeperf.\(name).stalls_over_50ms", Double(row.stalls.count), unit: "count")
           ctx.metric("swipeperf.\(name).stall_max", (row.stalls.max() ?? 0) * 1000)

@@ -11,7 +11,7 @@ import DewCore
 extension UISuites {
   func addSwipeCrossingFilmTests(_ s: E2ESuite) {
     s.test("sidebar: film of swipes across light and dark (capture only)",
-           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording: the swipe can't be filmed") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
