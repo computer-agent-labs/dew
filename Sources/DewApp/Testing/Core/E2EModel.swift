@@ -81,6 +81,10 @@ struct E2ETestResult: Codable, Sendable {
   var reason: String?
   var startedAt: Date
   var durationMs: Double
+  /// Cumulative monotonic time spent in `ctx.sleep(...)` during this test (excludes `waitUntil`/`poll` intervals).
+  var fixedSleepMs: Double? = nil
+  /// Number of `ctx.sleep(...)` calls during this test.
+  var fixedSleepCount: Int? = nil
   var assertions: [E2EAssertion]
   var steps: [E2EStepRecord]
   var metrics: [E2EMetric]

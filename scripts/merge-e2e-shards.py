@@ -17,10 +17,14 @@ Exit codes mirror scripts/run-e2e.sh:
 import argparse
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Tuple
+
+
+TOP_SLEEP_OFFENDERS_LIMIT = 20
 
 
 SYNTHETIC_TAGS = frozenset(["external", "crash", "ghost-key", "cleanup"])
@@ -135,6 +139,52 @@ def is_synthetic_test(test: Dict[str, Any]) -> bool:
     return any(tag in SYNTHETIC_TAGS for tag in tags)
 
 
+def _finite_number(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    fval = float(value)
+    return fval if math.isfinite(fval) else None
+
+
+def _sleep_stats(tests: List[Dict[str, Any]]) -> Tuple[bool, float, int, float, List[Dict[str, Any]]]:
+    """Summarize per-test fixedSleepMs/fixedSleepCount telemetry across merged tests."""
+    has_telemetry = False
+    total_sleep_ms = 0.0
+    total_sleep_calls = 0
+    total_test_ms = 0.0
+    offenders: List[Dict[str, Any]] = []
+
+    for t in tests:
+        dur = _finite_number(t.get("durationMs"))
+        test_ms = dur if dur is not None and dur > 0 else 0.0
+        total_test_ms += test_ms
+
+        sleep_ms_raw = _finite_number(t.get("fixedSleepMs"))
+        sleep_calls_raw = _finite_number(t.get("fixedSleepCount"))
+        if sleep_ms_raw is not None:
+            has_telemetry = True
+            sleep_ms = sleep_ms_raw if sleep_ms_raw > 0 else 0.0
+            sleep_calls = int(round(sleep_calls_raw)) if sleep_calls_raw is not None and sleep_calls_raw > 0 else 0
+            total_sleep_ms += sleep_ms
+            total_sleep_calls += sleep_calls
+            if sleep_ms > 0:
+                offenders.append(
+                    {
+                        "name": "%s/%s" % (t.get("suite", ""), t.get("name", "")),
+                        "sleepMs": sleep_ms,
+                        "calls": sleep_calls,
+                        "testMs": test_ms,
+                    }
+                )
+
+    offenders.sort(key=lambda item: (-item["sleepMs"], item["name"]))
+    return has_telemetry, total_sleep_ms, total_sleep_calls, total_test_ms, offenders
+
+
+def _pct(part: float, whole: float) -> str:
+    return "%.1f%%" % ((part / whole) * 100.0) if whole > 0 else "0.0%"
+
+
 def aggregate_exit_code(
     shards: List[Dict[str, Any]],
     counts: Dict[str, int],
@@ -244,6 +294,8 @@ def merge_shards(
         for s in loaded
     ]
 
+    has_sleep_telemetry, total_sleep_ms, total_sleep_calls, total_test_ms, sleep_offenders = _sleep_stats(all_tests)
+
     merged: Dict[str, Any] = {
         "schema": 1,
         "requested": requested,
@@ -264,6 +316,9 @@ def merge_shards(
         "shards": shard_summaries,
         "duplicateTests": duplicate_tests,
     }
+    if has_sleep_telemetry:
+        merged["fixedSleepMs"] = round(total_sleep_ms, 1)
+        merged["fixedSleepCount"] = total_sleep_calls
 
     count_str = ", ".join("%d %s" % (v, k) for k, v in counts.items()) or "0 tests"
 
@@ -298,6 +353,17 @@ def merge_shards(
         "%d tests: %s | wall %.1fs, sum %.1fs, speedup %.2fx, balance %.2fx"
         % (len(all_tests), count_str, effective_wall_ms / 1000.0, sum_shard_ms / 1000.0, speedup, balance_ratio)
     )
+    if sleep_offenders:
+        out_lines.append(
+            "fixed sleeps: %dms (%s of %dms test time, %d call(s) in %d test(s))"
+            % (
+                round(total_sleep_ms),
+                _pct(total_sleep_ms, total_test_ms),
+                round(total_test_ms),
+                total_sleep_calls,
+                len(sleep_offenders),
+            )
+        )
     if duplicate_tests:
         out_lines.append("DUPLICATE TESTS ACROSS SHARDS: %s" % "; ".join(duplicate_tests))
     if all_crashes:
@@ -356,6 +422,41 @@ def merge_shards(
         ms = round(float(t.get("durationMs") or 0))
         reason = str(t.get("reason") or "").replace("|", "\\|").replace("\n", " ")[:200]
         md.append("| %s | %s | %d | %s |" % (STATUS_ICON.get(st, st), name, ms, reason))
+
+    if sleep_offenders:
+        shown = sleep_offenders[:TOP_SLEEP_OFFENDERS_LIMIT]
+        cap_note = " Showing top %d." % len(shown) if len(sleep_offenders) > len(shown) else ""
+        md.extend(
+            [
+                "",
+                "## Fixed sleeps",
+                "",
+                "Total fixed sleep: **%d ms** across %d call(s) in %d test(s) (%s of %d ms total test time).%s"
+                % (
+                    round(total_sleep_ms),
+                    total_sleep_calls,
+                    len(sleep_offenders),
+                    _pct(total_sleep_ms, total_test_ms),
+                    round(total_test_ms),
+                    cap_note,
+                ),
+                "",
+                "| Test | Sleep ms | Calls | Test ms | Share |",
+                "|---|---:|---:|---:|---:|",
+            ]
+        )
+        for item in shown:
+            escaped_name = item["name"].replace("|", "\\|")
+            md.append(
+                "| %s | %d | %d | %d | %s |"
+                % (
+                    escaped_name,
+                    round(item["sleepMs"]),
+                    item["calls"],
+                    round(item["testMs"]),
+                    _pct(item["sleepMs"], item["testMs"]),
+                )
+            )
 
     return merged, "\n".join(md) + "\n", "\n".join(out_lines) + "\n", final_rc
 

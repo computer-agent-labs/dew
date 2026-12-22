@@ -24,9 +24,28 @@ const counts = {};
 for (const run of runs) {
   for (const t of run.tests) {
     counts[t.status] = (counts[t.status] || 0) + 1;
-    rows.push({status: t.status, name: `${t.suite}/${t.name}`, ms: Math.round(t.durationMs), reason: t.reason || '', metrics: t.metrics || [], artifacts: t.artifacts || []});
+    const fixedSleepMs = typeof t.fixedSleepMs === 'number' && Number.isFinite(t.fixedSleepMs) && t.fixedSleepMs > 0 ? t.fixedSleepMs : 0;
+    const fixedSleepCount = typeof t.fixedSleepCount === 'number' && Number.isFinite(t.fixedSleepCount) && t.fixedSleepCount > 0 ? Math.round(t.fixedSleepCount) : 0;
+    rows.push({
+      status: t.status,
+      name: `${t.suite}/${t.name}`,
+      ms: Math.round(t.durationMs),
+      durationMs: typeof t.durationMs === 'number' && Number.isFinite(t.durationMs) && t.durationMs > 0 ? t.durationMs : 0,
+      fixedSleepMs,
+      fixedSleepCount,
+      reason: t.reason || '',
+      metrics: t.metrics || [],
+      artifacts: t.artifacts || [],
+    });
   }
 }
+const totalTestMs = rows.reduce((sum, r) => sum + r.durationMs, 0);
+const totalSleepMs = rows.reduce((sum, r) => sum + r.fixedSleepMs, 0);
+const totalSleepCalls = rows.reduce((sum, r) => sum + r.fixedSleepCount, 0);
+const sleepOffenders = rows
+  .filter((r) => r.fixedSleepMs > 0)
+  .sort((a, b) => (b.fixedSleepMs - a.fixedSleepMs) || a.name.localeCompare(b.name));
+const pct = (part, whole) => (whole > 0 ? `${(part / whole * 100).toFixed(1)}%` : '0.0%');
 const width = Math.min(90, Math.max(20, ...rows.map((r) => r.name.length)));
 const lines = [];
 for (const run of runs) {
@@ -39,6 +58,9 @@ for (const r of rows) {
 const total = rows.length;
 lines.push('');
 lines.push(`${total} tests: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}`);
+if (sleepOffenders.length) {
+  lines.push(`fixed sleeps: ${Math.round(totalSleepMs)}ms (${pct(totalSleepMs, totalTestMs)} of ${Math.round(totalTestMs)}ms test time, ${totalSleepCalls} call(s) in ${sleepOffenders.length} test(s))`);
+}
 const crashes = runs.flatMap((r) => r.crashReports || []);
 if (crashes.length) lines.push(`CRASH REPORTS: ${crashes.join(', ')}`);
 if (!quiet) console.log(lines.join('\n'));
@@ -52,6 +74,22 @@ for (const run of runs) {
 md.push('', `**${total} tests:** ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(', ')}`, '');
 md.push('| Status | Test | ms | Notes |', '|---|---|---:|---|');
 for (const r of rows) md.push(`| ${icon[r.status]} | ${r.name.replace(/\|/g, '\\|')} | ${r.ms} | ${r.reason.replace(/\|/g, '\\|').replace(/\n/g, ' ').slice(0, 200)} |`);
+if (sleepOffenders.length) {
+  const shown = sleepOffenders.slice(0, 20);
+  const capNote = sleepOffenders.length > shown.length ? ` Showing top ${shown.length}.` : '';
+  md.push(
+    '',
+    '## Fixed sleeps',
+    '',
+    `Total fixed sleep: **${Math.round(totalSleepMs)} ms** across ${totalSleepCalls} call(s) in ${sleepOffenders.length} test(s) (${pct(totalSleepMs, totalTestMs)} of ${Math.round(totalTestMs)} ms total test time).${capNote}`,
+    '',
+    '| Test | Sleep ms | Calls | Test ms | Share |',
+    '|---|---:|---:|---:|---:|',
+  );
+  for (const r of shown) {
+    md.push(`| ${r.name.replace(/\|/g, '\\|')} | ${Math.round(r.fixedSleepMs)} | ${r.fixedSleepCount} | ${r.ms} | ${pct(r.fixedSleepMs, r.durationMs)} |`);
+  }
+}
 const metricRows = rows.flatMap((r) => r.metrics.map((m) => ({test: r.name, ...m})));
 if (metricRows.length) {
   md.push('', '## Metrics', '', '| Test | Metric | Value | p50 | p95 | max | unit |', '|---|---|---:|---:|---:|---:|---|');

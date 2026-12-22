@@ -2,6 +2,7 @@
 @testable import Dew
 #endif
 import AppKit
+import DewCore
 import os
 
 struct E2EFailure: Error, CustomStringConvertible { var description: String }
@@ -38,6 +39,10 @@ final class E2EContext {
   private(set) var metrics: [E2EMetric] = []
   private(set) var artifacts: [String] = []
   private(set) var logLines: [String] = []
+  /// Cumulative fixed `sleep(_:)` duration and call count for this test (poll waits excluded).
+  private var fixedSleepTracker = E2EFixedSleepTracker()
+  var fixedSleepMs: Double { fixedSleepTracker.totalMs }
+  var fixedSleepCount: Int { fixedSleepTracker.count }
   /// When set, every step re-checks that the app is active and this window is key.
   var guardWindow: NSWindow?
   /// A browser window this test leaves open on purpose (a relaunch's `persist-write`: open at quit, for the next launch
@@ -285,6 +290,13 @@ final class E2EContext {
   }
 
   func sleep(_ seconds: TimeInterval) async {
+    let t0 = e2eNowNs()
+    try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1e9))
+    fixedSleepTracker.record(elapsedMs: Double(e2eNowNs() - t0) / 1e6)
+  }
+
+  /// A poll's interval: not counted as a fixed sleep.
+  private func pollSleep(_ seconds: TimeInterval) async {
     try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1e9))
   }
 
@@ -298,9 +310,74 @@ final class E2EContext {
         if try await condition() { expect(true, description); return }
       } catch let e as E2EEnvBlocked { throw e } catch { lastError = error }
       if e2eNowNs() >= deadline { break }
-      await sleep(poll)
+      await pollSleep(poll)
     }
     try fail("timed out after \(timeout)s waiting for: \(description)\(lastError.map { " (last error: \($0))" } ?? "")")
+  }
+
+  /// Waits until `view` exists and has no active finite Core Animations on itself, its ancestors, or its visible
+  /// descendants (ignoring infinite/repeating loops and finished completion-held layers).
+  func waitUntilStill(
+    _ description: String,
+    timeout: TimeInterval = 5,
+    poll: TimeInterval = 0.02,
+    _ view: () -> NSView?
+  ) async throws {
+    do {
+      try await E2EWait.untilStill(description, timeout: timeout, poll: poll, now: { e2eNowNs() },
+                                   sleep: { await self.pollSleep($0) }, view)
+      expect(true, description)
+    } catch let error as E2EWaitTimeout {
+      try fail(error.description)
+    }
+  }
+
+  /// Waits until `window`'s content view exists and has no active finite Core Animations.
+  func waitUntilStill(
+    _ description: String,
+    in window: NSWindow,
+    timeout: TimeInterval = 5,
+    poll: TimeInterval = 0.02
+  ) async throws {
+    try await waitUntilStill(description, timeout: timeout, poll: poll) { window.contentView }
+  }
+
+  /// Waits until `view` has no active finite Core Animations.
+  func waitUntilStill(
+    _ description: String,
+    view: NSView,
+    timeout: TimeInterval = 5,
+    poll: TimeInterval = 0.02
+  ) async throws {
+    try await waitUntilStill(description, timeout: timeout, poll: poll) { view }
+  }
+
+  /// Waits until `sample` returns the same non-nil `Equatable` value `consecutiveReads` times in a row, `interval`
+  /// apart (default 3 reads, 50 ms apart = 100 ms of stability), returning that stabilized value.
+  @discardableResult
+  func waitUntilSteady<T: Equatable>(
+    _ description: String,
+    timeout: TimeInterval = 5,
+    interval: TimeInterval = 0.05,
+    consecutiveReads: Int = 3,
+    _ sample: () async throws -> T?
+  ) async throws -> T {
+    do {
+      let value = try await E2EWait.untilSteady(
+        description,
+        timeout: timeout,
+        interval: interval,
+        consecutiveReads: consecutiveReads,
+        now: { e2eNowNs() },
+        sleep: { await self.pollSleep($0) },
+        rethrowIf: { $0 is E2EEnvBlocked },
+        sample
+      )
+      expect(true, description)
+      return value
+    } catch let error as E2EWaitTimeout {
+      try fail(error.description)
+    }
   }
 
   /// Like `waitUntil` but returns false instead of failing.
@@ -308,7 +385,7 @@ final class E2EContext {
     let deadline = e2eNowNs() + UInt64(timeout * 1e9)
     repeat {
       if await condition() { return true }
-      await sleep(interval)
+      await pollSleep(interval)
     } while e2eNowNs() < deadline
     return await condition()
   }

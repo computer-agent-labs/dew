@@ -500,34 +500,9 @@ extension UISuites {
     return try ctx.unwrap(found, description)
   }
 
-  /// Whether `layer` has an active finite Core Animation (skipping infinite spinners and `isRemovedOnCompletion == false`
-  /// finished layers).
-  @MainActor private static func hasFiniteAnimation(_ layer: CALayer) -> Bool {
-    guard let keys = layer.animationKeys() else { return false }
-    for key in keys {
-      if let anim = layer.animation(forKey: key),
-         anim.isRemovedOnCompletion, anim.duration > 0, anim.repeatCount < 1000, anim.repeatDuration < 1000 {
-        return true
-      }
-    }
-    return false
-  }
-
   /// Whether `view`, any ancestor up to its window, or any visible descendant has an active finite Core Animation.
   @MainActor static func hasActiveViewAnimation(_ view: NSView) -> Bool {
-    var current: NSView? = view
-    while let v = current {
-      if let layer = v.layer, hasFiniteAnimation(layer) { return true }
-      current = v.superview
-    }
-    func descendantAnimating(_ parent: NSView) -> Bool {
-      for sub in parent.subviews where !sub.isHidden {
-        if let layer = sub.layer, hasFiniteAnimation(layer) { return true }
-        if descendantAnimating(sub) { return true }
-      }
-      return false
-    }
-    return descendantAnimating(view)
+    E2EViewAnimation.hasActiveAnimation(in: view)
   }
 
   /// A view's frame once it has stopped moving (banners slide in, popovers fade in): two consecutive samples 50 ms

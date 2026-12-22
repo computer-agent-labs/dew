@@ -391,7 +391,9 @@ final class E2ERunner {
     for line in E2ELeftoverWindows.restoreSidebar(after: "\(suite.name)/\(test.name)", before: sidebarBefore) { ctx.log("⚠︎ \(line)") }
     for line in E2ELeftoverWorkspaces.report(after: "\(suite.name)/\(test.name)", before: workspacesBefore) { ctx.log("⚠︎ \(line)") }
     return E2ETestResult(suite: suite.name, name: test.name, status: status, reason: reason, startedAt: started,
-                         durationMs: Double(e2eNowNs() - t0) / 1e6, assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
+                         durationMs: Double(e2eNowNs() - t0) / 1e6,
+                         fixedSleepMs: ctx.fixedSleepMs, fixedSleepCount: ctx.fixedSleepCount,
+                         assertions: ctx.assertions, steps: ctx.steps, metrics: ctx.metrics,
                          artifacts: ctx.artifacts, log: ctx.logLines, tags: test.tags, focusEvidence: focusEvidence)
   }
 

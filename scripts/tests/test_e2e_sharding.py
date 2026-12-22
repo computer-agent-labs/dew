@@ -65,8 +65,9 @@ def write_results(phase_dir: Path, tests, *, complete=True, exit_code=0, duratio
             (crash_dir / name).write_text("crash", encoding="utf-8")
 
 
-def make_test(suite, name, status="passed", duration_ms=500.0, reason=None, tags=None):
-    return {
+def make_test(suite, name, status="passed", duration_ms=500.0, reason=None, tags=None,
+              fixed_sleep_ms=None, fixed_sleep_count=None):
+    entry = {
         "suite": suite,
         "name": name,
         "status": status,
@@ -80,6 +81,11 @@ def make_test(suite, name, status="passed", duration_ms=500.0, reason=None, tags
         "log": [],
         "tags": tags or [],
     }
+    if fixed_sleep_ms is not None:
+        entry["fixedSleepMs"] = fixed_sleep_ms
+    if fixed_sleep_count is not None:
+        entry["fixedSleepCount"] = fixed_sleep_count
+    return entry
 
 
 class MergeShardsTests(unittest.TestCase):
@@ -204,6 +210,85 @@ class MergeShardsTests(unittest.TestCase):
             self.assertEqual(rc2, 1)
             self.assertEqual(len(merged2["duplicateTests"]), 1)
             self.assertIn("DUPLICATE TESTS ACROSS SHARDS", out2)
+
+    def test_preserves_and_summarizes_fixed_sleep_telemetry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            s1, s2 = base / "s1", base / "s2"
+            write_results(
+                s1 / "ui",
+                [
+                    make_test("ui", "small-sleep", duration_ms=1000.0, fixed_sleep_ms=200.4, fixed_sleep_count=1),
+                    make_test("ui", "zero-sleep", duration_ms=800.0, fixed_sleep_ms=0.0, fixed_sleep_count=0),
+                ],
+                duration_ms=1800.0,
+                shard="1/2",
+            )
+            write_results(
+                s2 / "ui",
+                [
+                    make_test("ui", "big-sleep", duration_ms=4000.0, fixed_sleep_ms=2500.6, fixed_sleep_count=5),
+                    make_test("ui", "legacy-no-field", duration_ms=500.0),
+                ],
+                duration_ms=4500.0,
+                shard="2/2",
+            )
+
+            merged, md, out, rc = self.merger.merge_shards(
+                "ui", [("shard-1/2", 0, s1), ("shard-2/2", 0, s2)], wall_ms=4600.0
+            )
+            self.assertEqual(rc, 0)
+            by_name = {t["name"]: t for t in merged["tests"]}
+            self.assertAlmostEqual(by_name["big-sleep"]["fixedSleepMs"], 2500.6, places=1)
+            self.assertEqual(by_name["big-sleep"]["fixedSleepCount"], 5)
+            self.assertEqual(by_name["zero-sleep"]["fixedSleepMs"], 0.0)
+            self.assertNotIn("fixedSleepMs", by_name["legacy-no-field"])
+            self.assertAlmostEqual(merged["fixedSleepMs"], 2701.0, places=1)
+            self.assertEqual(merged["fixedSleepCount"], 6)
+            self.assertIn("fixed sleeps: 2701ms", out)
+            self.assertIn("## Fixed sleeps", md)
+            # Offenders must be sorted descending by fixedSleepMs and exclude zero-sleep tests.
+            big_pos = md.index("| ui/big-sleep | 2501 | 5 | 4000 | 62.5% |")
+            small_pos = md.index("| ui/small-sleep | 200 | 1 | 1000 | 20.0% |")
+            self.assertLess(big_pos, small_pos)
+            self.assertNotIn("| ui/zero-sleep | 0 |", md)
+
+            # Legacy shards without fixedSleepMs omit top-level sleep fields and the Fixed sleeps section.
+            legacy = base / "legacy"
+            write_results(legacy / "ui", [make_test("ui", "plain", duration_ms=1000.0)], shard="1/1")
+            merged_legacy, md_legacy, out_legacy, rc_legacy = self.merger.merge_shards(
+                "ui", [("shard-1/1", 0, legacy)]
+            )
+            self.assertEqual(rc_legacy, 0)
+            self.assertNotIn("fixedSleepMs", merged_legacy)
+            self.assertNotIn("## Fixed sleeps", md_legacy)
+            self.assertNotIn("fixed sleeps:", out_legacy)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_report_mjs_surfaces_fixed_sleeps(self):
+        report_script = ROOT / "Tests/E2E/tools/report.mjs"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            write_results(
+                base,
+                [
+                    make_test("ui", "fast", duration_ms=500.0, fixed_sleep_ms=0.0, fixed_sleep_count=0),
+                    make_test("ui", "sleepy", duration_ms=2000.0, fixed_sleep_ms=1200.4, fixed_sleep_count=3),
+                ],
+                duration_ms=2500.0,
+            )
+            md_path = base / "summary.md"
+            proc = subprocess.run(
+                ["node", str(report_script), str(base / "results.json"), "--md", str(md_path)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("fixed sleeps: 1200ms", proc.stdout)
+            md = md_path.read_text(encoding="utf-8")
+            self.assertIn("## Fixed sleeps", md)
+            self.assertIn("| ui/sleepy | 1200 | 3 | 2000 | 60.0% |", md)
+            self.assertNotIn("| ui/fast | 0 |", md)
 
 
 @unittest.skipUnless(shutil.which("zsh"), "zsh is not installed")
