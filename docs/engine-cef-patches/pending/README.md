@@ -42,6 +42,53 @@ copy, and builds no official engine for the whole pending set, new patches inclu
   QUIT_ENV=DEW_ENGINE_TEST_PASTEBOARD_AFTER_SHUTDOWN=1 Tests/Fixtures/engine/run-quit-test.sh`: the page listens for
   `clipboardchange`, which installs Chromium's replacement, and the engine changes a private pasteboard after
   `CefShutdown`, logging "pasteboard quit test: PASS" once through (it crashes without the patch).
+- `0110-chrome-159-critical-fixes.patch`: backports of the critical security fixes Chrome 159 lists that Chromium
+  158.0.8127.108 lacks (28 of 29; the 29th, CVE-2026-147937, undoes a WebAudio change 158 never had). CEF has no 159, so
+  they come here until the engine moves to 160. They are one patch because they leave together: **drop it when the
+  engine's Chromium has them all**, which 160.0.8195.45 does (160.0.8195.19 lacks nine). No exports, nothing for the app
+  to look up. Each is the upstream change without its tests and its Android-only files (Dew's engine builds neither).
+  Where one isn't upstream's change as it is:
+  - Network (CVE-2026-153268) is two changes. 158 guards a socket group while its connect jobs are destroyed; upstream
+    dropped that guard when HTTP/2 sessions began to drain later (392365495), and the fix builds on that. Taking the fix
+    alone would drop the guard with nothing in its place. With both, `transport_client_socket_pool.{cc,h}` are
+    159.0.8154.113's exactly.
+  - SVG leaves out a paint update beside the changed line, which 158 doesn't have. WebAppInstalls adds only the shipped
+    target's dependency. ShapeDetection adds its build dependency on a line of its own, so no build file loses a line.
+  - Dawn and ANGLE are repositories of their own under `third_party/`. Most of their fixes work around bugs in the
+    graphics drivers of other platforms; they are here because their code can be part of a Mac build. The matrix layout
+    fix (CVE-2026-153324) and the ANGLE varying limit (CVE-2026-147933) leave 158's own list entries as they are; the
+    limit renames a compile option, so `gles2_cmd_decoder.cc` takes the new name, as 159 does. The texture fix
+    (CVE-2026-147913) brings `ScopedTextureGL`, which 158 lacks.
+  - ShapeDetection adds a feature that is on by default (`BarcodeDetectorDownscaleOversizedImages`), and FileAPI changes
+    a file in `../r1-storage-paths.txt`, so the engine that takes this needs the updater run (R1).
+
+  | Fixes | Upstream (159 branch; CVE-2026-147933 is from main) |
+  |---|---|
+  | CVE-2026-147970 (Buffer overflow in ShapeDetection) | 5bae65ace, 45581f6b2 |
+  | CVE-2026-153117 (Use after free in WebAppInstalls) | a663dc33f |
+  | CVE-2026-153315 (Use after free in Paint) | 7a296207a |
+  | CVE-2026-153124 (Use after free in Layout) | 60d155d54 |
+  | CVE-2026-153260 (Use after free in Core) | d52610937 |
+  | CVE-2026-153119 (Use after free in Navigation) | 9309aa081 |
+  | CVE-2026-153100 (Use after free in BFCache); CVE-2026-153285 (Use after free in Navigation) | f8fda1260 |
+  | CVE-2026-153281 (Use after free in Navigation) | 196d0cd4e |
+  | CVE-2026-153102 (Use after free in Contextual Tasks) | 1adfd4db1 |
+  | CVE-2026-153268 (Use after free in Network) | 392365495, 1bccae4f3 |
+  | CVE-2026-153172 (Use after free in Navigation); CVE-2026-153280 (Use after free in BFCache); CVE-2026-153284 (Use after free in SiteIsolation) | 298cd3833 |
+  | CVE-2026-153270 (Use after free in SVG) | 2452f0ec7 |
+  | CVE-2026-153115 (Use after free in Views) | 687f0b363 |
+  | CVE-2026-155242 (Use after free in FileAPI) | b5abc3894 |
+  | CVE-2026-148045 (Buffer overflow in Dawn) | Dawn 454671a27 |
+  | CVE-2026-147989 (Use of uninitialized variable in Dawn) | Dawn 8630c3c62 |
+  | CVE-2026-153299 (Use after free in Tint) | Dawn 3af55eba7 |
+  | CVE-2026-153227 (Expired pointer dereference in Tint) | Dawn a5b538e6d |
+  | CVE-2026-153207 (Use after free in Tint) | Dawn 4a7467e9a |
+  | CVE-2026-153241 (Buffer overflow in Tint) | Dawn 3f639dde0 |
+  | CVE-2026-153226 (Buffer overflow in Dawn) | Dawn f06e27eee |
+  | CVE-2026-153324 (Type confusion in Tint) | Dawn f6868f7c2 |
+  | CVE-2026-153134 (Use after free in Tint) | Dawn 0628d9c29 |
+  | CVE-2026-147933 (Buffer overflow in ANGLE) | ANGLE a9dc0a6e1, cce5cf747 |
+  | CVE-2026-147913 (Use after free in ANGLE) | ANGLE 0f0b90f0b |
 
 On 2026-12-20: 0077 (one extension, Chromium's, for pages in another engine: `dew_extension_bridge_*_v1`,
 `dew_extension_storage_v1`, `dew_extension_state_v1`), 0101 (0077's stand-ins share one renderer process,
