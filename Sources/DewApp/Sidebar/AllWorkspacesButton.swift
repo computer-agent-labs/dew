@@ -20,13 +20,14 @@ final class AllWorkspacesButton: NSView {
   var opensPicker = false {
     didSet {
       guard opensPicker != oldValue else { return }
-      setAccessibilityLabel(label)
       refresh()
     }
   }
   private var label: String { opensPicker ? "Workspaces" : "All workspaces" }
   private let chip = StillLayer()
   private let glyph = ClutterBoxGlyph()
+  /// Agent hub's ✋ over the picker's box, where its tile has it (`needsYou`).
+  private let hand = StillLayer()
   /// Tips' workspaces while the picker is closed (`.workspaceRow`): a view of its own, since a view holds one tag and this
   /// one's is `.allWorkspacesButton`.
   private let pickerSpot = HintAnchorSpot()
@@ -52,6 +53,11 @@ final class AllWorkspacesButton: NSView {
     var standsForPicker = false
     var dragging = false
     var frameHighlight: NSColor = .clear
+    /// An agent waits on the person and nothing else in the bar says so: the picker's box has the ✋ of Agent hub, which is
+    /// a line in the picker. Not with the picker open or the hub in front (its line, its tile there have it).
+    var needsYou = false
+    var accentIcon: NSColor = .clear
+    var background: NSColor = .clear
   }
   private var shown = Shown()
 
@@ -67,6 +73,8 @@ final class AllWorkspacesButton: NSView {
     chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(chip)
     layer?.addSublayer(glyph.layer)
+    hand.isHidden = true
+    layer?.addSublayer(hand)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel("All workspaces")
@@ -91,6 +99,7 @@ final class AllWorkspacesButton: NSView {
 
   private func refresh() {
     shown = read()
+    setAccessibilityLabel(shown.needsYou ? "\(label), an agent needs you" : label)
     HintAnchors.tag(pickerSpot, .workspaceRow, when: shown.standsForPicker)
     needsLayout = true
   }
@@ -101,7 +110,9 @@ final class AllWorkspacesButton: NSView {
     let picker = app.workspaceRow.isVisible
     let sheet = app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview
     return Shown(isOpen: opensPicker ? picker : sheet, standsForPicker: opensPicker && !app.workspaceRow.isInteractive,
-                 dragging: app.sidebar.isDragging, frameHighlight: app.palette.frameHighlight)
+                 dragging: app.sidebar.isDragging, frameHighlight: app.palette.frameHighlight,
+                 needsYou: opensPicker && !picker && app.library.needsYouAgentThreadCount > 0 && app.currentWorkspace?.isAgents != true,
+                 accentIcon: app.palette.accentIcon, background: app.palette.background)
   }
 
   override func layout() {
@@ -122,8 +133,21 @@ final class AllWorkspacesButton: NSView {
     }
     glyph.place(place, color: .textSecondary, appearance: appearance)
     glyph.layer.opacity = lit ? 1 : 0.5
+    placeHand(appearance)
     hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
     glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen)
+  }
+
+  /// The ✋ at the top trailing corner of the row's cell in the box's middle, as on a tile (`WorkspaceRowTile`).
+  private func placeHand(_ appearance: NSAppearance) {
+    let scale = window?.backingScaleFactor ?? 2
+    let badge = shown.needsYou ? AgentsNeedYouBadge.image(accent: shown.accentIcon, ring: shown.background, appearance: appearance, scale: scale) : nil
+    hand.isHidden = badge == nil
+    hand.contents = badge?.image
+    guard let badge else { return }
+    let cell = WorkspaceRowSlots.cell
+    hand.contentsScale = scale
+    hand.frame = CGRect(x: bounds.midX + cell / 2 - (badge.size.width - 3), y: bounds.midY - cell / 2 - 3, width: badge.size.width, height: badge.size.height)
   }
 
   override func viewDidChangeEffectiveAppearance() {

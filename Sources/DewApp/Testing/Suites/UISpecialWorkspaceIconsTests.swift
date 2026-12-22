@@ -161,7 +161,17 @@ extension UISuites {
           app.library.updateAgentThread(thread.id) { $0.state = .needsYou }
           try await ctx.waitUntil("an agent needs the person", timeout: 3) { agents.agentsNeedYou }
           try await shoot("\(glyph.rawValue)-agents-needs-you-\(look)")
+          // The picker closed, its box says it.
+          @MainActor func box() -> String { E2EViewFrames.tagged("sidebar.allWorkspaces", in: w)?.view.accessibilityLabel() ?? "" }
+          ctx.expect(!box().contains("needs you"), "the open picker's line says it, not the box", box())
+          row.dismiss()
+          try await ctx.waitUntil("the box says an agent needs you", timeout: 3) { !row.isVisible && box().contains("an agent needs you") }
+          await ctx.sleep(0.8)
+          let drawn = E2EViewFrames.tagged("sidebar.allWorkspaces", in: w)?.view.superview?.layer?.sublayers ?? []
+          ctx.expect(drawn.contains { !$0.isHidden && $0.contents != nil }, "the hand is drawn on the box")
+          _ = ctx.capture(w, "\(glyph.rawValue)-agents-needs-you-box-\(look)")
           app.library.updateAgentThread(thread.id) { $0.state = .working }
+          try await ctx.waitUntil("working, the box says nothing", timeout: 3) { !box().contains("needs you") }
           // In front, it's in the bar, in the middle.
           row.dismiss()
           app.pickWorkspace(agents)
