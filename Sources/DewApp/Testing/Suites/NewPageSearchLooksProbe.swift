@@ -136,6 +136,13 @@ final class NewPageSearchLooksProbe: E2ESuiteProvider {
       ctx.expectEqual(frame(find(NewPageModeToggle.self)), toggle, "\(name): the toggle and the bar's width stay while a search is typed")
       ctx.expect(shown("newPageSearch.nextMode") == nil, "\(name): the ⇥ hint goes")
       ctx.capture(w, "modes-\(name)-7-search-typed")
+      // More than fits: the words stop short of the well's end, as far in as they start.
+      await E2EInput.type(String(repeating: "/a-long-address", count: 9), in: w)
+      await ctx.sleep(0.4)
+      let words = frame((w.firstResponder as? NSView)?.superview), well = host.convert(host.cardFrames.field ?? .null, to: nil).insetBy(dx: 4, dy: 4)
+      ctx.expect(well.maxX - words.maxX >= 8 && abs((well.maxX - words.maxX) - (words.minX - well.minX)) <= 4,
+                 "\(name): a long address ends as far in as it starts", "words \(words) in \(well)")
+      ctx.capture(w, "modes-\(name)-8-long")
       for _ in 0..<4 where c.e2eIsCommandBarOpen { await E2EInput.press(.escape, in: w); await ctx.sleep(0.15) }
       system.env.modals.dismiss()
       if inSide, let side = app.currentWorkspace?.secondaryTab?.id.uuidString { await d.e2eCloseTab(id: side) }

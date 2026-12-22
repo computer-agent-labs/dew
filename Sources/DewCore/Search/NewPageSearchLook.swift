@@ -44,6 +44,9 @@ public enum NewPageSearchLook {
     /// The glass round the well and the rows (8, from design rule S1's scale): the well 8 pt in from its card's
     /// edge, the first row 8 pt under its card's top, and the highlighted row never touching an edge.
     public static let pad: CGFloat = 8
+    /// Where the field's words start, in from the well's edge, the same in Search, Ask and Commands: switching never moves
+    /// them. No icon leads them.
+    public static let wordsInset: CGFloat = 12
     /// The gap between the field's card and the rows' card.
     public static let cardGap: CGFloat = 10
 

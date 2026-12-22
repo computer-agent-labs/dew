@@ -390,7 +390,7 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertEqual(deferred.keyboardOptionCount, 1, "Enter remains active while embedded snapshot is deferred")
     XCTAssertNil(deferred.tabTarget, "Tab is the toggle's")
     XCTAssertEqual(deferred.newPageMode, .search)
-    XCTAssertEqual(deferred.modifierChips, [.side], "Side Page chip stays offered")
+    XCTAssertEqual(deferred.modifierChips, [], "no key chips in the New Page's own field")
 
     // Typing materializes the full snapshot and produces the exact same options as a non-deferred opening.
     LazySearchSnapshot.buildsTabIndexesLater = false

@@ -86,7 +86,6 @@ final class NewPageSearchHost: NSView {
   /// placeholder, which a click turns into the search; a mode picked on the toggle brings the search in and goes there
   /// (`pick`). No model before a session: a New Page restored at launch reads no tabs or history for it.
   private let restField = Label(labelWithString: "")
-  private let restIcon = StillLayer()
   private var observation: StateObservation?
   private var restoreQueued = false
   /// The search's typing state as last laid out (rows show while typing).
@@ -136,9 +135,6 @@ final class NewPageSearchHost: NSView {
     toggle = NewPageModeToggle(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    restIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-    restIcon.zPosition = 2
-    layer?.addSublayer(restIcon)
     restField.lineBreakMode = .byTruncatingTail
     restField.isHidden = true
     addSubview(restField)
@@ -670,7 +666,7 @@ final class NewPageSearchHost: NSView {
   /// on its field or rows is a click on this page (`refocus`), which brings its session here first. Only a press: the
   /// scroll wheel over its rows still scrolls them. Left under Modern (nothing up: a click out, Esc), a press on anything
   /// of its own that takes a press (a chip, a row, its ✕, a button, a link: `LazySearch.takesItsOwnPress`) brings it
-  /// back first and then is that control's, as with the search in: a chip comes back flipped, a row opens. The field and
+  /// back first and then is that control's, as with the search in: a row opens. The field and
   /// the glass only bring it back. Parked for the other pane's New Page, or under another bar, as before.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden, let hit = super.hitTest(point) else { return nil }
@@ -746,16 +742,13 @@ final class NewPageSearchHost: NSView {
       LayerMotion.set(search, frame: barFrame, animation: motion)
       search.isHidden = false
     }
-    // The field at rest, before any session: the field with its placeholder, the magnifier and the toggle where the
-    // bar has them (`LazySearch.headerIconX`, `headerFieldX`; the field by its alignment rect, as the bar's), so the
-    // first click moves nothing.
+    // The field at rest, before any session: the field with its placeholder and the toggle where the bar has them (the
+    // field by its alignment rect, as the bar's), so the first click moves nothing.
     let atRest = search == nil
     restField.isHidden = !atRest
-    restIcon.isHidden = !atRest
-    let inset = (listWidth - wellWidth) / 2
     let modes = search?.model.newPageModes ?? app.commandSystem?.env.newPageSearchModes(isPrivate: isIncognito) ?? []
     let fieldRect = placeToggle(modes, row: row, animation: modeMotion)
-    let wordsX = barFrame.minX + LazySearch.headerFieldX(inset: inset) - LazySearch.fieldPullback
+    let wordsX = fieldRect.minX + NewPageSearchLook.Spec.wordsInset
     let placeholder = isIncognito || modes.contains(.ask) ? LazySearchModel.privatePlaceholder : LazySearchModel.defaultPlaceholder
     let placeholderWidth = (placeholder as NSString).size(withAttributes: [.font: DewType.font(spec.fontSize)]).width
     // Where ⇥ goes, at the field's end, where the placeholder keeps its room.
@@ -768,12 +761,13 @@ final class NewPageSearchHost: NSView {
     nextChip.isHidden = next == nil || fieldRect.maxX - 4 - hintSize.width - wordsX < placeholderWidth + 12
     nextChip.frame = CGRect(x: (fieldRect.maxX - 4 - hintSize.width).rounded(), y: (fieldRect.midY - hintSize.height / 2).rounded(),
                             width: hintSize.width, height: hintSize.height)
-    let taken = row.maxX - fieldRect.maxX + (nextChip.isHidden ? 0 : hintSize.width + 12)
+    // The words end as far in as they start, or 8 before the hint.
+    let taken = row.maxX - fieldRect.maxX + (nextChip.isHidden ? NewPageSearchLook.Spec.wordsInset : hintSize.width + 12)
     search?.embeddedTrailing = taken
     let isShort = placeholderWidth > fieldRect.maxX - Self.askInset - wordsX
     search?.embeddedShortPlaceholder = isShort
     if atRest {
-      let fieldEnd = min(row.maxX - taken, fieldRect.maxX - 12)
+      let fieldEnd = row.maxX - taken
       DewType.track(restField, spec.fontSize)
       restField.textColor = Self.ink(NewPageSearchContrast.secondaryInk)
       // The model's own placeholder: asking has its own mode on the toggle, and an incognito page says nothing of it
@@ -783,16 +777,9 @@ final class NewPageSearchHost: NSView {
       restField.frame = Pixel.origin(restField.frame(forAlignmentRect: CGRect(x: wordsX, y: fieldRect.midY - h / 2,
                                                                                width: max(0, fieldEnd - wordsX), height: h)),
                                      scale: scale)
-      if let drawn = IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 17, weight: .medium, size: 20, height: 20),
-                                    cache: nil, offline: false, appearance: appearance, scale: scale) {
-        drawn.apply(to: restIcon)
-        restIcon.frame = drawn.frame.offsetBy(dx: barFrame.minX + Pixel.round(LazySearch.headerIconX(inset: inset), scale: scale),
-                                              dy: Pixel.round(fieldRect.midY - 10, scale: scale))
-      }
     }
     let listShown = (search?.fittingHeight ?? fieldHeight) > fieldHeight + 1
-    // Ask's field over the search's, its words at the well's edge (the agent's button is on the row under them); the card
-    // grows down with it.
+    // Ask's field over the search's, its words where the search's start; the card grows down with it.
     var cardRect = fieldRect, wellRect = fieldRect
     if asking, let ask {
       let clipX = fieldRect.minX + Self.askInset
@@ -882,8 +869,8 @@ final class NewPageSearchHost: NSView {
 
   /// The bar's corners: Lazy Search's (design rule R2).
   static let barRadius: CGFloat = 14
-  /// Ask's words and its row under them, in from the well's edges; the glass under that row.
-  private static let askInset: CGFloat = 10
+  /// Ask's words and its row under them, in from the well's edges as the search's words are; the glass under that row.
+  private static let askInset = NewPageSearchLook.Spec.wordsInset
   private static let askFoot: CGFloat = 4
   /// The toggle's gap from the bar, and the least field left beside it: a narrower pane has none (⇥ still goes through
   /// the modes).

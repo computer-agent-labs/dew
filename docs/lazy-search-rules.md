@@ -196,6 +196,8 @@ name, as the pages call themselves, then also works as a keyword: "discogs" ⇥)
   does, key first ("⇥ Search Discogs"). Click one, or double-tap its key, to keep it on.
   Held or kept on, its key is pressed in and tinted with the modifier's color; the chip gets no glass and the row keeps
   its neutral pill. Nothing scales, so nothing moves. No footer.
+- A New Page's own field has no icon and no ⌥ or ⇧ chip, and a double-tap or hold of ⇧ locks nothing there: ⇧⏎ still
+  opens a Side Page, and the highlighted row says so.
 - The highlighted row: on an open page, "Duplicate ⌘⏎" (⌘ held presses its key in, tinted; a click duplicates), Enter's
   verb with a chevron ("Jump ›"; with ⌘ held on another row, its secondary action), and the ✕ on the far right under the
   pointer.

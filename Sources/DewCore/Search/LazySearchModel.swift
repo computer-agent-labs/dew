@@ -458,8 +458,10 @@ public final class LazySearchModel {
   }
 
   /// Double-tap / long-press gesture (from `KeyboardModeState.modifierLockGestureCount`): toggles the lock of every
-  /// pressed modifier. Not one held down since the bar opened (⌘⇧K's ⇧ kept down past the long-press).
+  /// pressed modifier. Not one held down since the bar opened (⌘⇧K's ⇧ kept down past the long-press), and none in the
+  /// New Page's own search: it has no chip to show a lock, or to turn it off.
   public func applyLockGesture(_ flags: ShortcutModifiers) {
+    guard !isNewPagesOwnSearch else { return }
     let pressed = LazySearchModifiers.pressed(env.keyboard.modifiers(flags, pressedAfter: modifierPressesAtOpen))
     for modifier in LazySearchModifiers.allCases where pressed.contains(modifier) {
       togglePin(modifier)
@@ -791,14 +793,10 @@ public final class LazySearchModel {
     return taken
   }
 
-  /// Modifier chips shown right of the field. The New Page's own search has no ⌥ Replace: there's nothing on a New Page
-  /// to replace.
+  /// Modifier chips shown right of the field. The New Page's own search has none: ⇧ still opens a pick in a Side Page,
+  /// and the highlighted row says so (`highlightedActionText`).
   public var modifierChips: [LazySearchModifiers] {
-    let chips = offeredModifierChips
-    return isNewPagesOwnSearch ? chips.filter { $0 != .here } : chips
-  }
-
-  private var offeredModifierChips: [LazySearchModifiers] {
+    if isNewPagesOwnSearch { return [] }
     // ⌥⌘N's bar: what's picked always opens in a mini-window (no page to replace, no split screen).
     if opensInMiniWindow { return [] }
     switch filterValue {
@@ -2314,7 +2312,7 @@ extension LazySearchModel {
   public var openingModifiers: LazySearchModifiers { openedAs.modifiers ?? [] }
 
   /// Modern leaving the New Page's own search (Esc, or Lazy Search's keys): everything in the field goes at once, picks,
-  /// a mode or a site's search, a ⇧ chip turned on in it and the text, so it comes back as an empty field (the Side
+  /// a mode or a site's search, a Side Page asked for in it (⇧Space) and the text, so it comes back as an empty field (the Side
   /// Page's still a Side Page's: `openingModifiers`).
   public func clearForLeaving() {
     if isPickingHistory { cancelHistoryPicks() }
@@ -2344,7 +2342,7 @@ extension LazySearchModel {
   public func requestFieldCaret() { fieldCaretRequests += 1 }
 
   /// Classic's ⌘J on the New Page's own search: back to the plain search with what's typed kept: picks let go, out of
-  /// any mode (a filter, a site's search, an extension's keyword), a ⇧ chip turned on in it off (the Side Page's own
+  /// any mode (a filter, a site's search, an extension's keyword), a Side Page asked for in it (⇧Space) off (the Side Page's own
   /// search keeps the ⇧ it opened with: `openingModifiers`).
   public func returnToPlainSearch() {
     if isPickingHistory { cancelHistoryPicks() }

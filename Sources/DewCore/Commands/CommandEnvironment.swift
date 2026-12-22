@@ -638,19 +638,19 @@ public final class CommandEnvironment {
   }
 
   /// Which of Lazy Search's keys reached a New Page's own search (`toggleNewPagesOwnSearch`): the plain one's (Space, /,
-  /// ⌘J, ⌥⌘N in the window, the sidebar's search button), the Side Page's (⇧Space, ⇧/: its ⇧ chip, opening what's
-  /// picked in a Side Page), or a mode's (⌘K's commands, ⌘Y's history, bookmarks, quick actions).
+  /// ⌘J, ⌥⌘N in the window, the sidebar's search button), the Side Page's (⇧Space, ⇧/: what's picked
+  /// opens in a Side Page), or a mode's (⌘K's commands, ⌘Y's history, bookmarks, quick actions).
   public enum NewPageSearchKey: Equatable, Sendable {
     case plain, side
     case mode(LazySearchFilter)
   }
 
   /// A New Page in front: Lazy Search's keys are its own search's, never a second bar over it, in both styles. Not up,
-  /// they bring it up with the caret, in their mode or with their ⇧ chip. Up, under Modern, the plain one leaves it as
-  /// Esc does, cleared, and Dew has the keys; a mode's or the ⇧ chip's key puts the field in it, and again (already in
+  /// they bring it up with the caret, in their mode or opening in a Side Page. Up, under Modern, the plain one leaves it as
+  /// Esc does, cleared, and Dew has the keys; a mode's or the Side Page's key puts the field in it, and again (already in
   /// it) leaves. Leaving with these keys keeps the New Page, any New Page (only Esc gives one up). Up, under Classic,
   /// they never leave the field: the plain one goes back to the plain search, what's typed kept; a mode's key puts the
-  /// field in it, and again goes back to the plain search; the ⇧ chip's turns the chip on and off; the caret stays where
+  /// field in it, and again goes back to the plain search; the Side Page's turns that on and off; the caret stays where
   /// it was. In Commands from the toggle, nothing listed yet, ⌘K lists them all. True when they did; another page, a mini-window with the keys, or anything else up: false, their bar as
   /// before.
   @discardableResult

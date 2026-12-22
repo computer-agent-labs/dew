@@ -112,12 +112,13 @@ final class LazySearch: NSView {
   /// Room the host keeps between the field and the rows (`NewPageSearchLook.Spec.listGap`: down to the rows' card).
   var embeddedListGap: CGFloat = 0 { didSet { if embeddedListGap != oldValue { needsLayout = true } } }
   /// How far in from each side the field's row sits on a New Page whose rows are wider than its field (the rows'
-  /// overhang, `NewPageSearchLook.Spec.overhang`, and the field card's thinner glass): the icon, chips and field keep to the
+  /// overhang, `NewPageSearchLook.Spec.overhang`, and the field card's thinner glass): the chips and field keep to the
   /// well, the rows take the bar's whole width. Beside the well a click falls through to the page (`hitTest`).
   var embeddedHeaderInset: CGFloat = 0 { didSet { if embeddedHeaderInset != oldValue { needsLayout = true } } }
   /// The glass under the list on a New Page (`NewPageSearchLook.Spec.list`): the 8 pt foot, less what the list takes of it.
   private var embeddedFoot: CGFloat = NewPageSearchLook.Spec.pad
-  /// In a New Page: the room its toggle beside the bar and the ⇥ hint take from the field's end; 0: none.
+  /// In a New Page: what the words leave free at the well's end: the toggle beside the bar, and the ⇥ hint or the words' own
+  /// inset (`NewPageSearchLook.Spec.wordsInset`).
   var embeddedTrailing: CGFloat = 0 { didSet { if embeddedTrailing != oldValue { needsLayout = true } } }
   /// In a New Page too narrow for its search's placeholder: the short one, never one cut.
   var embeddedShortPlaceholder = false { didSet { if embeddedShortPlaceholder != oldValue { update() } } }
@@ -474,8 +475,8 @@ final class LazySearch: NSView {
   }
 
   /// The header's leading parts, in the bar's points for a header inset (`embeddedHeaderInset`, 0 in the panel): the
-  /// icon's 20 pt box, and where the prefix chips start, the field `fieldPullback` before what follows. A New Page's field
-  /// at rest draws from these (`NewPageSearchHost.layout`), so its first click moves nothing.
+  /// icon's 20 pt box, and where the prefix chips start, the field `fieldPullback` before what follows. A New Page's
+  /// field has no icon: its words start at `NewPageSearchLook.Spec.wordsInset`.
   static func headerIconX(inset: CGFloat) -> CGFloat { 20.5 + 4 - 1 + inset }
   static func headerFieldX(inset: CGFloat) -> CGFloat { 20.5 + 29 + 12 - 1 + inset }
   static let fieldPullback: CGFloat = 5
@@ -486,12 +487,11 @@ final class LazySearch: NSView {
   }
 
   /// The header's trailing chips, for a bar `clipWidth` wide (its clip's) and a header inset: where they end, whether a
-  /// New Page's header has room for the Tab hint and the modifier chips, each chip's key, and where each lies, right to
+  /// New Page's header has room for the Tab hint, each chip's key, and where each lies, right to
   /// left from the end, 8 apart, centered on the header (in the bar's points, moved by `origin`). Returns where the field
-  /// ends, 10 before them. A New Page's field at rest draws its chips from these too (`NewPageSearchHost.layout`).
+  /// ends, 10 before them.
   static func chipsEnd(clipWidth: CGFloat, inset: CGFloat) -> CGFloat { clipWidth + 1 - 20 - inset }
   static func newPageShowsTab(headerWidth: CGFloat) -> Bool { headerWidth >= 520 }
-  static func newPageShowsModifiers(headerWidth: CGFloat) -> Bool { headerWidth >= 560 }
   static func chipToken(_ modifier: LazySearchModifiers) -> String {
     modifier == .side ? "shift" : modifier == .here ? "option" : "command"
   }
@@ -729,8 +729,7 @@ final class LazySearch: NSView {
     var pickCount = 0
     var tabHint: String?
     var modifierChips: [LazySearchModifiers] = []
-    /// The New Page's ⇥ hint has the field's end, and Ask's own field has the bar's place.
-    var showsNextMode = false
+    /// Ask's own field has the bar's place.
     var asking = false
     var locked: LazySearchModifiers = []
     var pressed: LazySearchModifiers = []
@@ -861,22 +860,21 @@ final class LazySearch: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let logoChoice = DewImage.logoChoice
-    // A mode's chip carries its icon: the field keeps the plain magnifier then.
-    // The New Page's toggle has its mode raised; the mode's icon goes where the magnifier was.
-    let modeIcon = model.newPageMode.flatMap { $0 == .search ? nil : $0.icon }
-    let headerSpec = modeIcon ?? (showsModeChip ? nil : model.headerIcon)
+    // A mode's chip carries its icon: the field keeps the plain magnifier then. A New Page's field has no icon: its
+    // toggle says the mode, and the rows have their own.
+    let headerSpec = embedded != nil || showsModeChip ? nil : model.headerIcon
     let headerURL = headerSpec?.imageURL
     let headerImageID = headerURL.flatMap { system.imageCache.image(for: $0, offline: model.isPrivate) }.map(ObjectIdentifier.init)
     let headerNothing = headerURL.map { system.imageCache.foundNothing(for: $0) } ?? false
     let headerKey = HeaderIconKey(spec: headerSpec, imageID: headerImageID, foundNothing: headerNothing, isPrivate: model.isPrivate,
                                   drawnIconsRevision: drawnIconsRevision, logoChoice: logoChoice, appearance: appearance.name,
                                   scale: scale, textScale: DewType.scale)
-    if let resolved = headerIconMemo.get(headerKey, {
+    if embedded == nil, let resolved = headerIconMemo.get(headerKey, {
       let headerDrawn = headerSpec.flatMap { icon in
         IconGlyph.draw(icon, Self.headerPageIconStyle(),
                        cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
       }
-      if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: embedded == nil ? 20 : 17, weight: .medium, size: 20, height: 20),
+      if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
                                                    cache: nil, offline: false, appearance: appearance, scale: scale) {
         return (Shown.Drawn(glyph: drawn, safari: headerSpec == .symbol("safari")),
                 headerDrawn != nil ? (headerSpec ?? .symbol("magnifyingglass")) : .symbol("magnifyingglass"))
@@ -889,12 +887,8 @@ final class LazySearch: NSView {
     s.picking = model.isPickingHistory
     s.pickCount = model.historyPicks.count
     s.tabHint = model.tabTarget.map { LazySearchModel.tabHint(for: $0.mode) }
-    s.showsNextMode = model.stepsNewPageMode
     s.asking = model.newPageMode == .ask
-    // Beside the hint only one turned on by hand, so it's never on unseen.
-    s.modifierChips = model.modifierChips.filter { modifier in
-      !s.showsNextMode || (model.lockedModifiers.contains(modifier) && !model.openingModifiers.contains(modifier))
-    }
+    s.modifierChips = model.modifierChips
     s.locked = model.lockedModifiers
     s.pressed = model.pressedModifiers
     // The ghost completion behind the field: what was typed in clear, then the rest and the hint at secondary 50 %.
@@ -1737,8 +1731,7 @@ final class LazySearch: NSView {
     let headerInset = inPanel ? 0 : embeddedHeaderInset
     let headerWidth = bounds.width - 2 * headerInset
     let iconX = Self.headerIconX(inset: headerInset)
-    // Ask has its agent's button on the row under its words.
-    headerIcon.isHidden = shown.asking
+    headerIcon.isHidden = shown.headerIcon == nil
     if let drawn = shown.headerIcon {
       drawn.glyph.apply(to: headerIcon)
       // Leading in its 25 pt frame, centered on the 60 pt header.
@@ -1753,17 +1746,17 @@ final class LazySearch: NSView {
     // (hidden where it doesn't apply), none at all where none applies (⌥⌘N's bar, Dew's own lists).
     let picking = shown.picking
     let tabHint = shown.tabHint
-    // On a New Page narrower than the panel the hints go first, so the typed text keeps its room: the modifier chips
-    // under 560 pt (⇧ Side Page alone: the New Page's own search has no Replace), the Tab hint under 520.
+    // On a New Page narrower than the panel the Tab hint goes under 520 pt, so the typed text keeps its room. Its own
+    // search has no modifier chips (`LazySearchModel.modifierChips`).
     let showsTab = !picking && tabHint != nil && (inPanel || Self.newPageShowsTab(headerWidth: headerWidth))
-    let showsModifiers = !picking && !shown.modifierChips.isEmpty && (inPanel || Self.newPageShowsModifiers(headerWidth: headerWidth))
+    let showsModifiers = !picking && !shown.modifierChips.isEmpty
     let showsChips = showsTab || showsModifiers
     tabChip.isHidden = !showsTab
     for (_, chip) in modifierChips { chip.isHidden = !showsModifiers }
     // 20 pt in from the card's edge (`clip.bounds.width + 1` in the clip's coordinates): the header's trailing 20 pt
     // counts from the card's edge, not the clip's 1 pt in (from the clip, the chips sat 1 px left).
-    var trailing = Self.chipsEnd(clipWidth: clip.bounds.width, inset: headerInset)
-    if embeddedTrailing > 0 { trailing = min(trailing, bounds.width - headerInset - embeddedTrailing) }
+    // On a New Page, where the host says the words end.
+    var trailing = inPanel ? Self.chipsEnd(clipWidth: clip.bounds.width, inset: 0) : bounds.width - headerInset - embeddedTrailing
     // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
       let end = clip.bounds.width + 1 - 16
@@ -1779,12 +1772,6 @@ final class LazySearch: NSView {
       if showsModifiers {
         for (modifier, chip) in modifierChips {
           let token = Self.chipToken(modifier)
-          // The New Page's own search keeps no room for a chip it never offers (Replace): ⇧ Side Page sits right after
-          // the Tab hint.
-          if !inPanel, !shown.modifierChips.contains(modifier) {
-            chip.isHidden = true
-            continue
-          }
           if !shown.modifierChips.contains(modifier), CommandBarKeys.drawn {
             // Its room only (`ModifierChipRoom`), with the keys drawn in one pass.
             chip.showRoom(token: token, word: modifier.shortText, appearance: appearance, scale: scale, levels: shown.colors.levels)
@@ -1804,7 +1791,8 @@ final class LazySearch: NSView {
           laidOut.append(chip)
         }
       }
-      trailing = Self.placeChips(laidOut, end: trailing, headerY: headerY, headerHeight: headerHeight, scale: scale)
+      // On a New Page the Tab hint ends where the ⇥ hint does, 4 in from the well's end (its hover fill's room).
+      trailing = Self.placeChips(laidOut, end: inPanel ? trailing : trailing + NewPageSearchLook.Spec.wordsInset - 4, headerY: headerY, headerHeight: headerHeight, scale: scale)
     }
     // History's pick bar: "3 selected", Remove (⌥⌘⌫) on the accent's tint, Cancel; 20 pt from the end (or the ×), 8 apart.
     for view in [pickCount, removePicked, cancelPicks] as [NSView] { view.isHidden = !picking }
@@ -1825,10 +1813,12 @@ final class LazySearch: NSView {
       trailing = x - 10
     }
     // The prefix chips 12 pt after the icon's 29 pt (10 apart), then the field
-    // 12 pt on, 5 pt back (`.padding(.leading, -5)`). A mode chip's hover moves them on its spring.
-    var fieldX = Self.headerFieldX(inset: headerInset)
+    // 12 pt on, 5 pt back (`.padding(.leading, -5)`). A mode chip's hover moves them on its spring. On a New Page, no
+    // icon: they start at the well's words' line, Ask's too.
+    let leading = inPanel ? Self.headerFieldX(inset: headerInset) : headerInset + NewPageSearchLook.Spec.wordsInset
+    var fieldX = inPanel ? leading - Self.fieldPullback : leading
     if !prefixChips.isEmpty {
-      var x = fieldX
+      var x = leading
       for (k, chip) in prefixChips.enumerated() {
         let s = chip.fittingSize
         LayerMotion.set(chip, frame: CGRect(x: x, y: headerY + (headerHeight - s.height) / 2, width: s.width, height: s.height),
@@ -1837,9 +1827,8 @@ final class LazySearch: NSView {
         x += s.width
         if k + 1 < prefixChips.count { x += 10 }
       }
-      fieldX = x + 12
+      fieldX = x + 12 - Self.fieldPullback
     }
-    fieldX -= Self.fieldPullback
     let fieldHeight = ceil(field.field.intrinsicContentSize.height)
     let fieldRect = CGRect(x: fieldX, y: headerY + (headerHeight - fieldHeight) / 2, width: max(0, trailing - fieldX), height: fieldHeight)
     // By its alignment rect (as the list modals' field is): its cell's own inset falls outside it. Framed directly, the

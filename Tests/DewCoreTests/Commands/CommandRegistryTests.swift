@@ -584,8 +584,19 @@ final class CommandRegistryTests: XCTestCase {
   func testEscOnTheNewPagesOwnSearchStepsOutThenClearsThenGivesThePageUp() {
     let (page, model) = openPageSearch()
     XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
-    // Nothing on a New Page to replace: ⇧ Side Page only; a bar over the window keeps ⌥ Replace.
-    XCTAssertEqual(model.modifierChips, [.side])
+    // No ⌥ Replace or ⇧ Side Page chip in a New Page's field, in Commands either; a bar over the window keeps both.
+    XCTAssertEqual(model.modifierChips, [])
+    model.filter = .command
+    XCTAssertEqual(model.modifierChips, [], "Commands")
+    model.filter = nil
+    // With no chip to show it, ⇧ held long or tapped twice locks nothing there; held, it still opens in a Side Page.
+    for (search, locks) in [(model, LazySearchModifiers()), (LazySearchModel(env: env, request: LazySearchRequest()), .side)] {
+      env.keyboard.currentModifiers = [.shift]
+      XCTAssertTrue(search.pressedModifiers.contains(.side))
+      search.applyLockGesture([.shift])
+      XCTAssertEqual(search.lockedModifiers, locks)
+      env.keyboard.currentModifiers = []
+    }
     XCTAssertEqual(LazySearchModel(env: env, request: LazySearchRequest()).modifierChips, [.here, .side])
     // Nor does its highlighted row say Replace: ⇧, with ⌥ or without, opens in a Side Page; ⌥ alone shows the
     // row's own verb. A bar over the window keeps its texts.

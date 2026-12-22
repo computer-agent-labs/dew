@@ -302,7 +302,7 @@ extension UISuites {
         ctx.expect(back?.searchText == "" && back?.filter == nil, "what the last Esc left is cleared: no text, no mode")
         ctx.expect(app.currentWorkspace?.tabs.count == 1 && app.currentWorkspace?.tabs.first === page, "the same New Page")
       }
-      try await ctx.step("Modern: a click out (the sidebar's empty space, the New Page around its field) leaves it with what's typed; a click on its field brings it back, on a chip flipped, and a row opens") {
+      try await ctx.step("Modern: a click out (the sidebar's empty space, the New Page around its field) leaves it with what's typed; a click on its field brings it back, and a row opens") {
         let page = try ctx.unwrap(app.currentWorkspace?.tabs.first, "the New Page")
         @MainActor func host() -> NewPageSearchHost? {
           func find(_ view: NSView) -> NewPageSearchHost? {
@@ -364,36 +364,17 @@ extension UISuites {
         ctx.expect(!env.floatingLazySearchShown, "its own search, no second bar", describeKeyboard())
         _ = ctx.capture(w, "modern-9-field-click-back")
 
-        // Left, a click on a control of its bar does that control's job and brings it back: Side Page's chip comes back
-        // flipped; a row opens.
+        // Left, a click on a row of its bar does the row's job: it opens.
         @MainActor func shown(_ view: NSView) -> Bool { view.window != nil && !view.isHiddenOrHasHiddenAncestor && view.bounds.width > 0 }
         @MainActor func views(in view: NSView, _ match: (NSView) -> Bool) -> [NSView] {
           (match(view) ? [view] : []) + view.subviews.flatMap { views(in: $0, match) }
         }
         @MainActor func center(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
-        let sideID = "lazySearch.modifier.\(LazySearchModifiers.side.rawValue)"
-        @MainActor func sideChip() throws -> NSView {
-          let bar = try ctx.unwrap(h.search, "the bar")
-          return try ctx.unwrap(views(in: bar) { $0.accessibilityIdentifier() == sideID && shown($0) }.first, "Side Page's chip on its bar")
-        }
-        @MainActor func locked() -> LazySearchModifiers { host()?.search?.model.lockedModifiers ?? [] }
-        await E2EInput.click(at: around, in: w)
-        try await leftKeepingText("a click out, before a chip")
-        ctx.expect(!locked().contains(.side), "Side Page's chip is off")
-        _ = ctx.capture(w, "modern-10-left-before-chip")
-        await E2EInput.click(at: center(try sideChip()), in: w)
-        try await ctx.waitUntil("left, a click on Side Page's chip: back, the chip on", timeout: 3) {
-          fieldHasKeyboard() && locked().contains(.side)
-        }
-        ctx.expectEqual(typed(), "git", "the chip: what's typed stays")
-        ctx.expect(!env.floatingLazySearchShown, "the chip: its own search, no second bar", describeKeyboard())
-        _ = ctx.capture(w, "modern-11-chip-back-flipped")
-        await E2EInput.click(at: center(try sideChip()), in: w)
-        try await ctx.waitUntil("up, the chip again turns it off", timeout: 3) { !locked().contains(.side) && fieldHasKeyboard() }
-
         await E2EInput.click(at: around, in: w)
         try await leftKeepingText("a click out, before a row")
         let bar = try ctx.unwrap(h.search, "the bar")
+        let chips = views(in: bar) { $0.accessibilityIdentifier().hasPrefix("lazySearch.modifier.") && shown($0) }
+        ctx.expect(chips.isEmpty, "no Side Page or Replace chip in a New Page's field", "\(chips.map { $0.accessibilityIdentifier() })")
         let row = try ctx.unwrap(views(in: bar) { $0 is LazySearch.Row && shown($0) }.min { center($0).y > center($1).y }, "a row on its bar")
         ctx.log("left, clicking the top row: \(host()?.search?.model.flatOptions.first.map { "\($0.title)" } ?? "?")")
         await E2EInput.click(at: center(row), in: w)
