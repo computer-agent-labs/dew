@@ -836,6 +836,9 @@ final class WebKitGapsE2ESuites: E2ESuiteProvider {
         // Counted again without the extensions' scripts, which stay in the page as they were (none twice).
         let kept = page.keptScripts
         let dewCount = withDewScripts.filter { script in !kept.contains { $0 === script } }.count
+        // Where WebKit pages run extensions, E2E's probe extension has its content scripts in the page: without them the
+        // checks of "each once" would hold however the scripts were put back.
+        ctx.expect(!page.capabilities.runsExtensions || !kept.isEmpty, "the probe extension's content scripts are in the page")
         ctx.expect(eachOnce() && kept.allSatisfy { script in withDewScripts.contains { $0 === script } },
                    "the extensions' scripts stay, each once")
         // Dew's field scripts given again meanwhile (a change to the passkey store, out and back): they wait with the rest,
