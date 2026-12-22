@@ -206,6 +206,9 @@ final class TopBarButton: NSView {
                     measured(keyTitles.alternate, inset: Metrics.dewAgentKeyGlyphInset)))
   }
 
+  /// The raised key's glass on the arriving workspace's frame color, during a swipe past halfway (`TopBar.swipeLook`).
+  func keyBackgroundAhead(_ color: NSColor?) { keyFace?.backgroundAhead = color }
+
   private func updateKeyFace() {
     guard let keyFace else { return }
     keyFace.embossed = !keyPressed

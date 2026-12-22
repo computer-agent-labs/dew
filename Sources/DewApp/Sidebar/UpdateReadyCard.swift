@@ -215,8 +215,16 @@ final class EmbossedCard: NSView {
     }
   }
 
+  /// During a workspace swipe past its halfway point, the frame color the card sits on is the arriving workspace's
+  /// (`TopBar.swipeLook`), ahead of the palette's; nil: the palette's.
+  var backgroundAhead: NSColor? {
+    didSet { if backgroundAhead !== oldValue { sync(Shown(app.palette)) } }
+  }
+
   /// The glass comes or goes with the palette here, not in layout.
   private func sync(_ new: Shown) {
+    var new = new
+    if let backgroundAhead { new.background = backgroundAhead }
     shown = new
     let frosted = frostedLook
     // Ask Dew's key has no glass of its own: a second glass over the sidebar's took the theme's color twice and lost the

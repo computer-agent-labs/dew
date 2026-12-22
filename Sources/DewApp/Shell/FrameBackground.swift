@@ -278,13 +278,23 @@ final class FrameBackground: NSView {
   /// (`frameGlassFillOpacity`), so a blend to a light frame from a dark one ends on the landed frame only over the light
   /// picture. One change, at the swipe's halfway point (`WorkspaceSwipeView.blendBackground`).
   private var glassAhead: Bool?
-  func glassLook(dark: Bool?) {
-    guard glassAhead != dark else { return }
+  /// The frame color with that look (the arriving workspace's), for what draws from it on the frame.
+  private var frameAhead: NSColor?
+  /// The controls over the sidebar's top (the stoplights, the sidebar button, Ask Dew) switch with the glass under them
+  /// (`TopBar.swipeLook`), and Ask Dew's raised key takes `frame`, the frame color it sits on with that look.
+  func glassLook(dark: Bool?, frame: NSColor? = nil) {
+    let frame = dark == nil ? nil : frame
+    guard glassAhead != dark || frameAhead !== frame else { return }
+    let lookChanged = glassAhead != dark
     glassAhead = dark
+    frameAhead = frame
     let started = CACurrentMediaTime()
     let look = dark.map { NSAppearance(named: $0 ? .darkAqua : .aqua)! }
-    glass?.appearance = look
-    for case let wallpaper as MaxGlassWallpaperView in superview?.subviews ?? [] { wallpaper.lookAhead = dark }
+    if lookChanged {
+      glass?.appearance = look
+      for case let wallpaper as MaxGlassWallpaperView in superview?.subviews ?? [] { wallpaper.lookAhead = dark }
+    }
+    for case let bar as TopBar in superview?.subviews ?? [] { bar.swipeLook(look, frame: frame) }
     SwitchCost.add("blend.underlay", ms: (CACurrentMediaTime() - started) * 1000)
   }
 

@@ -716,7 +716,7 @@ final class WorkspaceSwipeView: NSView {
       glassTurnedTo = nil
       if let from {
         blendFrame?.blend(from: nil, to: from, progress: 1)
-        blendFrame?.glassLook(dark: from.dark != windowDark ? from.dark : nil)
+        blendFrame?.glassLook(dark: from.dark != windowDark ? from.dark : nil, frame: from.color)
       } else {
         blendFrame?.endBlend()
       }
@@ -729,7 +729,7 @@ final class WorkspaceSwipeView: NSView {
     let glassTurned = glassTurnedTo === target ? progress >= Self.lookBack : progress >= Self.lookAt
     glassTurnedTo = glassTurned ? target : nil
     let glassDark = glassTurned ? to.dark : from?.dark
-    blendFrame?.glassLook(dark: glassDark.flatMap { $0 != windowDark ? $0 : nil })
+    blendFrame?.glassLook(dark: glassDark.flatMap { $0 != windowDark ? $0 : nil }, frame: glassTurned ? to.color : from?.color)
     if wantsLook, blendLooked !== target {
       let started = CACurrentMediaTime()
       let look: NSAppearance.Name = to.dark ? .darkAqua : .aqua
@@ -747,7 +747,7 @@ final class WorkspaceSwipeView: NSView {
   private func endBlend() {
     if let cover, let landed = cover.host.landedFrame {
       blendFrame?.blend(from: nil, to: landed, progress: 1)
-      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.shownAppearance) ? landed.dark : nil) }
+      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.shownAppearance) ? landed.dark : nil, frame: landed.color) }
       return
     }
     if let heldHere, app.presentationHold != nil {

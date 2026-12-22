@@ -656,6 +656,27 @@ final class TopBar: NSView, WindowMoveHolding {
     layoutMotion = was
   }
 
+  /// A swipe between a dark workspace and a light one: the left segment's controls on the sidebar (the stoplights, the
+  /// sidebar button, Ask Dew) take the arriving workspace's light or dark at the swipe's halfway point, with the
+  /// sidebar's frame under them (`FrameBackground.glassLook`), and the window's again at its end (nil). A control on a
+  /// page's band keeps the band's look (`segmentLook`): this only reaches those that take the window's.
+  func swipeLook(_ look: NSAppearance?, frame: NSColor? = nil) {
+    // Ask Dew's raised key draws its glass from the frame color under it (`EmbossedCard`): the arriving one's with the
+    // look, or it drew the leaving frame's glass in the arriving light or dark.
+    for button in [sidebarDewAgent, dewAgent] { button.keyBackgroundAhead(look == nil ? nil : frame) }
+    guard leftSegment.appearance?.name != look?.name else { return }
+    leftSegment.appearance = look
+    needsLayout = true
+  }
+
+  /// E2E: whether the left segment's controls take a dark look from it (`swipeLook`), and the look of each that has its
+  /// own (`-`: none, it takes the segment's).
+  var leftLookForTesting: (dark: Bool, own: String) {
+    func own(_ view: NSView) -> String { view.appearance.map { ColorMath.isDark($0) ? "dark" : "light" } ?? "-" }
+    return (ColorMath.isDark(leftSegment.effectiveAppearance),
+            "segment \(own(leftSegment)), lights \(own(lights)), sidebar button \(own(sidebarToggle)), Ask Dew \(own(sidebarDewAgent))")
+  }
+
   /// Reduce Motion's hide with the shell's layout held (`RootView.heldHide`, design rule M7): the segments `geometry` takes
   /// away fade out where they show, on `fade`, and nothing moves. The next `place` lays the bar out at once, hiding them
   /// whole again, or brings them back if the hide was turned back.
