@@ -1021,7 +1021,9 @@ extension UISuites {
 }
 
 /// How ⌘→ performs: 10 opens and closes with a side page, then 10
-/// with the glass side view, recorded (a screen recording without `--in-process-gpu`; window captures with it). Per toggle:
+/// with the glass side view, recorded: a screen recording (`E2EWindowStream`, every frame the window server shows, with
+/// the time it showed it) in either GPU mode. Window captures (`E2EScreenSampler`) keep a frame's image only when the
+/// window changed enough since the last one kept, so a gap between two kept ones can hold frames shown on time. Per toggle:
 /// the time from the ⌘→ to the first frame that moves (the main card's red edge), the frames over the slide that came late
 /// (more than 1.5 display frames after the last) and the longest gap, the main thread's CPU from the ⌘→ to the slide's end
 /// (its time per frame of the slide too), the root's layouts, and the pages' Chromium resizes. Logged as medians and
@@ -1057,10 +1059,7 @@ extension UISuites {
     s.test(pins ? "right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view, four pinned extensions folding"
                 : "right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view", timeout: 480,
            requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
-      let recording = !ctx.runner.options.inProcessGPU
-      if recording ? !E2EWindowStream.isAvailable : !E2ECapture.isAvailable {
-        try ctx.skip(recording ? "no Screen Recording permission (needed without --in-process-gpu)" : "window capture unavailable")
-      }
+      if !E2EWindowStream.isAvailable { try ctx.skip("no Screen Recording permission") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let scheme = app.colorScheme
@@ -1135,8 +1134,7 @@ extension UISuites {
             if let side = app.runtime.browser(for: sideTab)?.view, side.window != nil { samples.sideWidths.insert(Int(side.frame.width.rounded())) }
           }
         }
-        let stream = recording ? try await E2EWindowStream.start(w) : nil
-        let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
+        let stream = try await E2EWindowStream.start(w)
         await ctx.sleep(0.2)   // real-time capture pre-roll window
         ShellPerfCounters.reset()
         let layoutsAtKey = SidebarCellCounters.rootLayouts
@@ -1147,15 +1145,10 @@ extension UISuites {
         await ctx.sleep(1.0)   // real-time capture recording window across full slide transition
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
         let layouts = SidebarCellCounters.rootLayouts - layoutsAtKey, resizes = ShellPerfCounters.pageResizes
-        let frames: [(time: TimeInterval, image: CGImage?, contentScale: CGFloat)] = if let stream {
-          await stream.stop().map { ($0.time, $0.image, $0.contentScale) }
-        } else {
-          sampler?.stop().map { ($0.time, $0.image, 1) } ?? []
-        }
+        let frames = await stream.stop()
         // The main card's visible right edge on each frame (its band's red).
         let edges: [(time: TimeInterval, x: CGFloat)] = frames.compactMap { f in
-          guard let image = f.image, let red = RightPanelFrames.scan(image, row: bandRow, scale: w.backingScaleFactor * f.contentScale).red
-          else { return nil }
+          guard let red = RightPanelFrames.scan(f.image, row: bandRow, scale: w.backingScaleFactor * f.contentScale).red else { return nil }
           return (f.time, red.upperBound)
         }
         guard let before = edges.last(where: { $0.time < key })?.x ?? edges.first?.x,
