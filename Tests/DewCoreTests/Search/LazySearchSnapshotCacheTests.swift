@@ -388,7 +388,8 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertTrue(deferred.snapshot.commands.isEmpty, "commands aren't mapped on open")
     XCTAssertTrue(deferred.flatOptions.isEmpty, "no empty-bar rows built while embedded & empty")
     XCTAssertEqual(deferred.keyboardOptionCount, 1, "Enter remains active while embedded snapshot is deferred")
-    XCTAssertEqual(deferred.tabTarget?.mode, .filter(.command), "Tab still offers Commands chip")
+    XCTAssertNil(deferred.tabTarget, "Tab is the toggle's")
+    XCTAssertEqual(deferred.newPageMode, .search)
     XCTAssertEqual(deferred.modifierChips, [.side], "Side Page chip stays offered")
 
     // Typing materializes the full snapshot and produces the exact same options as a non-deferred opening.
@@ -418,13 +419,15 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertFalse(deferred.snapshotDeferred, "typing after releaseClosedState rebuilds the snapshot")
     XCTAssertFalse(deferred.flatOptions.isEmpty)
 
-    // Pressing Tab enters Commands and materializes the full command list.
+    // Going to Commands materializes the full command list: ⇥ shows none of it yet, ⌘K all.
     let forTab = LazySearchModel(env: env, request: request)
     XCTAssertTrue(forTab.snapshotDeferred)
-    XCTAssertTrue(forTab.handleTab())
+    XCTAssertTrue(forTab.handleTab(backward: true))
     XCTAssertFalse(forTab.snapshotDeferred)
     XCTAssertEqual(forTab.filter, .command)
     XCTAssertFalse(forTab.snapshot.commands.isEmpty)
+    XCTAssertTrue(forTab.flatOptions.isEmpty)
+    forTab.enterMode(.filter(.command))
     XCTAssertFalse(forTab.flatOptions.isEmpty)
 
     // Post-commit `makeSnapshotIndexes()` materializes full snapshot + tab indexes without blocking open.
@@ -436,7 +439,7 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertFalse(postCommit.snapshot.tabs.isEmpty)
     XCTAssertFalse(postCommit.snapshot.commands.isEmpty)
     XCTAssertEqual(postCommit.keyboardOptionCount, 1, "Enter remains active after post-commit warm while still empty")
-    XCTAssertEqual(postCommit.tabTarget?.mode, .filter(.command), "Tab still offers Commands after post-commit warm")
+    XCTAssertNil(postCommit.tabTarget, "Tab is still the toggle's after post-commit warm")
     postCommit.choose(at: 0)
     XCTAssertTrue(postCommit.performedAny, "choosing row 0 after post-commit warm materializes and runs it")
 
@@ -445,6 +448,90 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     defer { context.chrome.walkthroughOnPagesStep = false }
     let walkthrough = LazySearchModel(env: env, request: request)
     XCTAssertEqual(walkthrough.keyboardOptionCount, 0)
+  }
+
+  /// The New Page's toggle: ⇥ and ⇧⇥ go round its modes, only while nothing is typed; Esc steps out to Search; Ask is
+  /// left out where Dew Agent can't be asked, and nothing of it shows on another bar.
+  func testNewPageModesGoRoundWithTab() throws {
+    makeLargeState()
+    let newPage = TabSummary(workspaceID: context.workspaces[0].id, title: "New Page", url: URL(string: "dew://newpage"), isFreshNewPage: true)
+    context.tabs.append(newPage)
+    context.primaryTabID = newPage.id
+    func open(isPrivate: Bool = false) -> LazySearchModel {
+      LazySearchModel(env: env, request: LazySearchRequest(createLastTab: true, isPrivate: isPrivate, newPageID: newPage.id))
+    }
+    let model = open()
+    var changes = 0
+    model.onNewPageModeChange = { changes += 1 }
+    XCTAssertEqual(model.newPageModes, [.search, .ask, .commands])
+    var seen: [NewPageSearchMode?] = []
+    for _ in 0..<3 {
+      XCTAssertTrue(model.handleTab())
+      seen.append(model.newPageMode)
+    }
+    XCTAssertEqual(seen, [.ask, .commands, .search])
+    XCTAssertEqual(changes, 3, "the field follows each in the key that did it")
+    XCTAssertTrue(model.handleTab(backward: true))
+    XCTAssertEqual(model.newPageMode, .commands)
+    XCTAssertTrue(model.flatOptions.isEmpty, "Commands from the toggle lists nothing yet")
+    XCTAssertEqual(model.keyboardOptionCount, 0, "and Enter runs nothing")
+    XCTAssertFalse(model.frostsItsNewPage)
+    model.searchText = "new"
+    XCTAssertFalse(model.flatOptions.isEmpty, "its rows come with the first letter")
+    XCTAssertTrue(model.frostsItsNewPage)
+    model.searchText = ""
+    XCTAssertTrue(model.flatOptions.isEmpty)
+    // ⌘K's lists them all, from there too, until the toggle is used again.
+    model.enterMode(.filter(.command))
+    XCTAssertFalse(model.flatOptions.isEmpty, "⌘K lists every command")
+    XCTAssertFalse(model.newPageWaitsForWords)
+    XCTAssertEqual(model.nextNewPageMode(), .search)
+    XCTAssertTrue(model.stepOutOnEscape())
+    XCTAssertEqual(model.newPageMode, .search)
+
+    // Typed: ⇥ is the search's own again, and the field's end is its key chips'.
+    model.searchText = "page"
+    XCTAssertFalse(model.stepsNewPageMode)
+    _ = model.handleTab()
+    XCTAssertNotEqual(model.newPageMode, .ask)
+
+    // Words typed in another mode go along to Ask's own field, once.
+    let asking = open()
+    asking.setNewPageMode(.commands)
+    asking.searchText = "what changed"
+    asking.setNewPageMode(.ask)
+    XCTAssertFalse(asking.frostsItsNewPage, "asking keeps the page clear")
+    XCTAssertEqual(asking.takeWordsForAsk()?.words, "what changed")
+    XCTAssertNil(asking.takeWordsForAsk())
+    XCTAssertEqual(asking.searchText, "")
+
+    // A page left in Commands comes back as it was: closed from the toggle, listed from ⌘K.
+    for listed in [false, true] {
+      let left = open()
+      left.setNewPageMode(.commands)
+      if listed { left.enterMode(.filter(.command)) }
+      let back = open()
+      back.restore(try XCTUnwrap(left.draft))
+      XCTAssertEqual(back.newPageMode, .commands)
+      XCTAssertEqual(back.flatOptions.isEmpty, !listed)
+    }
+
+    // Out of a list of its own, straight to a mode.
+    let elsewhere = open()
+    elsewhere.enterMode(.filter(.history))
+    XCTAssertNil(elsewhere.newPageMode)
+    elsewhere.setNewPageMode(.ask)
+    XCTAssertEqual(elsewhere.newPageMode, .ask)
+
+    // Where Dew Agent can't be asked.
+    let incognito = open(isPrivate: true)
+    XCTAssertEqual(incognito.newPageModes, [.search, .commands])
+    incognito.setNewPageMode(.ask)
+    XCTAssertEqual(incognito.newPageMode, .search)
+    env.newPageAsksDew = { false }
+    XCTAssertEqual(open().newPageModes, [.search, .commands])
+    env.newPageAsksDew = { true }
+    XCTAssertNil(LazySearchModel(env: env, request: LazySearchRequest()).newPageMode, "only a New Page's own search")
   }
 
   // MARK: Command rows

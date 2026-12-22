@@ -21,6 +21,13 @@ import DewCore
 /// (`LazySearchRaisedRow`). While the blur is still being worked out, the tint is the one that passes over the sharp
 /// picture (`NewPageSearchContrast.tint(pending:)`).
 ///
+/// Beside the bar, on glass of its own, a toggle (`NewPageModeToggle`): Search, Ask and Commands. ⇥ goes through them
+/// while nothing is typed, and the field's end says where to. Ask is Dew Agent's own field (`NewPageAskField`) over the
+/// search's; the card grows down for the row under it (the agent, its model and mode, Attach). Commands lists nothing until
+/// something is typed. The search's session stays the page's meanwhile: its field hands the keyboard over
+/// (`NavigableNSTextField.givesKeyboard`), and Esc, ⌘T and ⌘L work as in it. A question starts a thread, on screen in
+/// Ask Dew's panel, and the New Page is back at its search.
+///
 /// The typing frost (`TypingFrost`): while this page's search has something in its field
 /// (`LazySearchModel.frostsItsNewPage`: text, or a mode or site-search chip; the field's focus, the window going inactive
 /// or another bar over the page don't touch it) the New Page lays the glass's own blur and the picture's color at 75 % over
@@ -46,11 +53,25 @@ final class NewPageSearchHost: NSView {
   private var tabID: UUID?
   /// The session shown (nil: none, or set aside under another bar or a dialog).
   private var sessionID: UUID?
-  /// The glass: the field's card, the rows' own card, the answer strip's, and the carved well.
+  /// The glass: the field's card, the rows' own card, the answer strip's, the toggle's, and the carved well.
   private var fieldCard: EmbossedCard?
   private var rowsCard: EmbossedCard?
   private var answerCard: EmbossedCard?
+  private var toggleCard: EmbossedCard?
   private var well: CardSlice?
+  /// The toggle, and the mode last laid out; Ask's field, made at the first Ask, in a clip that opens and closes with the
+  /// card.
+  private let toggle: NewPageModeToggle
+  private var shownMode: NewPageSearchMode?
+  /// "tab to Ask Dew", at the field's end while nothing is typed: a button too.
+  private let nextChip = LazySearch.FieldKeyChip(animatesHover: true, loud: true)
+  private var ask: (any NewPageAskField)?
+  private let askClip = AskClip()
+  private var asking: Bool { shownMode == .ask && ask != nil }
+  /// The frost the mode's change brings is as quick as the change.
+  private var frostsQuickly = false
+  /// The next layout moves on this: the mode changed.
+  private var modeMotion: Animation?
   private var answer: LazySearchAnswerAboveBar?
   /// The tour's line over the field (`HintSystem.lazySearchLine`: "Type “page two” and pick it"), in the answer's place,
   /// as over the floating bar (`CommandModalLayer.placeTourLine`), while this page's session is shown; and what it says.
@@ -62,13 +83,10 @@ final class NewPageSearchHost: NSView {
   private lazy var sideTips = LazySearchSideTips(app: app, holder: self) { [weak self] in self?.placeSideTip() }
   private var sideTipPlace: LazySearchSideTips.Place?
   /// The field before any session (the Side Page not focused yet, the first frame of a click): the field with its
-  /// placeholder, which a click turns into the search, and its two chips, ⇥ Every command and ⇧ Side Page, which bring
-  /// the search in and act there as the bar's own (`restChip`). No model before a session: a New Page restored at launch
-  /// reads no tabs or history for it.
+  /// placeholder, which a click turns into the search; a mode picked on the toggle brings the search in and goes there
+  /// (`pick`). No model before a session: a New Page restored at launch reads no tabs or history for it.
   private let restField = Label(labelWithString: "")
   private let restIcon = StillLayer()
-  private let restTab = LazySearch.FieldKeyChip(animatesHover: true)
-  private let restSide = LazySearch.FieldKeyChip(animatesHover: true)
   private var observation: StateObservation?
   private var restoreQueued = false
   /// The search's typing state as last laid out (rows show while typing).
@@ -115,6 +133,7 @@ final class NewPageSearchHost: NSView {
   init(app: AppState, inSide: Bool) {
     self.app = app
     self.inSide = inSide
+    toggle = NewPageModeToggle(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     restIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
@@ -123,14 +142,16 @@ final class NewPageSearchHost: NSView {
     restField.lineBreakMode = .byTruncatingTail
     restField.isHidden = true
     addSubview(restField)
-    restTab.action = restChip { _ = $0.handleTab() }
-    restSide.action = restChip { $0.togglePin(.side) }
-    restTab.setAccessibilityIdentifier("newPageSearch.rest.tabHint")
-    restSide.setAccessibilityIdentifier("newPageSearch.rest.side")
-    for chip in [restTab, restSide] {
-      chip.isHidden = true
-      addSubview(chip)
-    }
+    askClip.isHidden = true
+    addSubview(askClip)
+    toggle.pick = { [weak self] in self?.pick($0) }
+    toggle.isHidden = true
+    addSubview(toggle)
+    nextChip.action = { [weak self] in self?.nextMode.map { self?.pick($0) } }
+    nextChip.isHidden = true
+    nextChip.setAccessibilityIdentifier("newPageSearch.nextMode")
+    ViewAnchors.tag(nextChip, "newPageSearch.nextMode")
+    addSubview(nextChip)
     setAccessibilityIdentifier("newPageSearch")
     ViewAnchors.tag(self, "newPageSearch.host")
     Self.hosts.add(self)
@@ -153,6 +174,10 @@ final class NewPageSearchHost: NSView {
       if let model = self.search?.model {
         r.add(model.searchText.isEmpty)
         r.add(model.filter == nil && model.siteSearch == nil && model.omniboxExtension == nil)
+        r.add(model.newPageMode)
+        r.add(model.newPageWaitsForWords)
+        // Words that reached the search while it asks (dictated): Ask's.
+        if model.newPageMode == .ask { r.add(model.searchText) }
         r.add(model.answerAboveBar?.id)
       }
       return r
@@ -201,6 +226,8 @@ final class NewPageSearchHost: NSView {
     rowsCard = nil
     answerCard?.removeFromSuperview()
     answerCard = nil
+    toggleCard?.removeFromSuperview()
+    toggleCard = nil
     tab = nil
     tabID = nil
     stopObservation()
@@ -271,6 +298,7 @@ final class NewPageSearchHost: NSView {
     let typedIn = CommandBarFieldRegistry.field
     showBar(system.newPageModel(for: tab.id, inSide: inSide, draft: draft), sessionID: nil, system: system)
     if CommandBarFieldRegistry.field == nil { CommandBarFieldRegistry.field = typedIn }
+    followMode()
     observation?.resync()
   }
 
@@ -300,6 +328,9 @@ final class NewPageSearchHost: NSView {
     typing = false
     laidOut = false
     layOutAtOnce = false
+    shownMode = nil
+    modeMotion = nil
+    hideAsk(animation: nil)
   }
 
   /// The New Page's own session for this page, presented in this (the active) window.
@@ -321,6 +352,10 @@ final class NewPageSearchHost: NSView {
     } else if sessionID != nil {
       // Another bar or a dialog took the session (or the window stopped being the active one): the field keeps its words.
       search?.setAside()
+      if let ask {
+        if CommandBarFieldRegistry.standIn === ask.textView { CommandBarFieldRegistry.standIn = nil }
+        if let window, window.firstResponder === ask.textView { window.makeFirstResponder(nil) }
+      }
       sessionID = nil
       answer?.stop()
       answer?.removeFromSuperview()
@@ -333,33 +368,157 @@ final class NewPageSearchHost: NSView {
       pageLeft()
     }
     typing = searchIsTyping
+    followMode()
     needsLayout = true
     updateTypingFrost()
+  }
+
+  // MARK: The modes
+
+  /// A mode picked on the toggle: the search comes in when it isn't (at rest, or left), then goes to it.
+  private func pick(_ mode: NewPageSearchMode) {
+    refocus()
+    guard let system = app.commandSystem, system.env.isEmbeddedNewPageSearch(system.env.modals.modal),
+          let model = system.currentLazySearchModel else { return }
+    model.setNewPageMode(mode)
+  }
+
+  /// The mode ⇥ goes to from here, while nothing is typed; at rest, from Search.
+  private var nextMode: NewPageSearchMode? {
+    guard let model = search?.model else {
+      return app.commandSystem?.env.newPageSearchModes(isPrivate: isIncognito).dropFirst().first
+    }
+    return model.stepsNewPageMode && !(asking && ask?.hasWords == true) ? model.nextNewPageMode() : nil
+  }
+
+  private var isIncognito: Bool { tab.map { app.runtime.isPrivate($0) } ?? false }
+
+  /// The search went to another mode in this key or click: the bar, the card and the keyboard follow in the same turn, so
+  /// the next key is the new mode's.
+  private func modeChanged() {
+    guard search?.model.newPageMode != shownMode else { return }
+    search?.showNow()
+    followMode()
+    layoutSubtreeIfNeeded()
+    if sessionID != nil, !leavesKeyboard { search?.retakeKeyboard() }
+  }
+
+  /// Takes up the search's mode: Ask's field in or out, and the words that came with it.
+  private func followMode() {
+    guard let model = search?.model else { return }
+    if model.newPageMode != shownMode {
+      let first = shownMode == nil
+      shownMode = model.newPageMode
+      // Opened, a site's search left: no mode was switched here, nothing moves.
+      modeMotion = first || shownMode == nil || window == nil ? nil
+        : Motion.reduceMotion ? Animation.easeInOut(duration: 0.15) : Motion.fastSnap
+      frostsQuickly = modeMotion != nil
+      if shownMode == .ask { showAsk(animation: modeMotion) } else { hideAsk(animation: modeMotion) }
+      needsLayout = true
+    }
+    if asking, let taken = model.takeWordsForAsk() { ask?.take(taken.words, byAgent: taken.byAgent, notTyped: taken.notTyped) }
+  }
+
+  private func showAsk(animation: Animation?) {
+    guard let ask = ask ?? makeAsk() else { return }
+    askGoing += 1
+    askClip.isHidden = false
+    askClip.takesClicks = true
+    ask.showWords(true)
+    // The words are there at once, in the search's place, and the card's edge uncovers the rest as it opens. With Reduce
+    // Motion the card is open at once, and it all fades in (design rule M7).
+    if let layer = askClip.layer {
+      if !askShown, Motion.reduceMotion { LayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+      LayerMotion.set(layer, "opacity", to: 1, animation: Motion.reduceMotion ? animation : nil)
+    }
+    askShown = true
+    if sessionID != nil { CommandBarFieldRegistry.standIn = ask.textView }
+  }
+
+  /// Ask's words go at once, and what's under them as the card closes over it. It takes no click or key meanwhile.
+  private func hideAsk(animation: Animation?) {
+    guard let ask, askShown, let layer = askClip.layer else { return }
+    askShown = false
+    ask.showWords(false)
+    askGoing += 1
+    askClip.takesClicks = false
+    let going = askGoing
+    if CommandBarFieldRegistry.standIn === ask.textView { CommandBarFieldRegistry.standIn = nil }
+    if Motion.reduceMotion { LayerMotion.set(layer, "opacity", to: 0, animation: animation) }
+    LayerMotion.after(animation, on: layer) { [weak self] in
+      guard let self, self.askGoing == going else { return }
+      self.askClip.isHidden = true
+      for key in self.askSlide ?? [] { layer.removeAnimation(forKey: key) }
+      self.askSlide = nil
+    }
+  }
+
+  /// Whether Ask shows, and which change of it: one going that another change followed hides nothing.
+  private var askShown = false
+  /// The motions closing it (`LayerMotion.slide`).
+  private var askSlide: [String]?
+  private var askGoing = 0
+
+  private func makeAsk() -> (any NewPageAskField)? {
+    let look = NewPageAskLook(fontSize: spec.fontSize, rowHeight: spec.fieldHeight, placeholderInk: Self.ink(NewPageSearchContrast.secondaryInk))
+    guard let made = AppExtras.newPageAsk?.newPageAskField(in: app, look: look) else { return nil }
+    made.onHeightChange = { [weak self] in self?.needsLayout = true }
+    made.onWordsChange = { [weak self] in self?.needsLayout = true }
+    // With a question written ⇥ does nothing: it goes through the modes only from an empty field, as in the search.
+    made.onTab = { [weak self] back in self?.ask?.hasWords == true || self?.search?.model.handleTab(backward: back) == true }
+    made.onDeleteWhenEmpty = { [weak self] in self?.search?.model.setNewPageMode(.search) }
+    made.onEscape = { [weak self] in self?.app.commandSystem?.env.modals.clickOut(keyboardShortcut: true) }
+    made.onAsked = { [weak self] in self?.asked() }
+    made.onFieldChange = { [weak self] in _ = self?.giveAskKeyboard() }
+    askClip.addSubview(made)
+    ask = made
+    return made
+  }
+
+  /// A question went: its thread has the screen and the keyboard, and the New Page is a search again.
+  private func asked() {
+    leavesKeyboard = true
+    search?.model.setNewPageMode(.search)
+    leavesKeyboard = false
+  }
+
+  /// A change of mode that doesn't bring the keyboard here.
+  private var leavesKeyboard = false
+
+  /// Ask's field takes the keyboard in the search field's place, its caret where it was.
+  private func giveAskKeyboard() -> Bool {
+    guard asking, let ask, let window, sessionID != nil else { return false }
+    CommandBarFieldRegistry.standIn = ask.textView
+    return window.firstResponder === ask.textView || window.makeFirstResponder(ask.textView)
   }
 
   /// The typing frost follows what's in the field (`LazySearchModel.frostsItsNewPage`), set aside under another bar or
   /// not: on from the first key, off once the field is cleared or the page's search goes.
   private func updateTypingFrost() {
     let on = search?.model.frostsItsNewPage ?? false
-    setFrost(on, animation: window == nil ? nil : Motion.reduceMotion ? Animation.easeInOut(duration: 0.15) : Motion.slowSmooth)
+    setFrost(on, animation: window == nil ? nil : Motion.reduceMotion ? Animation.easeInOut(duration: 0.15)
+             : frostsQuickly ? Animation.easeOut(duration: 0.15) : Motion.slowSmooth)
   }
 
   private func setFrost(_ on: Bool, animation: Animation?) {
     guard on != frostShown else { return }
     frostShown = on
     typingFrost?(on, animation)
-    for card in [fieldCard, rowsCard, answerCard].compactMap({ $0 }) { card.setTyping(on, animation: animation) }
+    for card in [fieldCard, rowsCard, answerCard, toggleCard].compactMap({ $0 }) { card.setTyping(on, animation: animation) }
   }
 
   /// Something is typed, or a mode is on: read fresh at each layout, since the rows coming or going (the bar's
   /// `onEmbeddedHeightChange`) lays this view out without a `sync`.
-  private var searchIsTyping: Bool { search?.model.hasSomethingInField ?? false }
+  private var searchIsTyping: Bool { search.map { $0.model.hasSomethingInField && !$0.model.newPageWaitsForWords } ?? false }
 
   /// The session `id` is this page's: its bar shows it (the kept model's again under the same text, `keptModel`).
   private func attach(session id: UUID, request: LazySearchRequest, system: CommandSystem) {
     let model = system.lazySearchModel(modalID: id, request: request)
     sessionID = id
     if let bar = keptSearch, bar.isShown, bar.model === model { bar.resume(sessionID: id) } else { showBar(model, sessionID: id, system: system) }
+    followMode()
+    // Back in Ask (`restore`): the keyboard is its field's.
+    if asking { search?.retakeKeyboard() }
     answer?.stop()
     answer?.removeFromSuperview()
     answer = nil
@@ -373,6 +532,10 @@ final class NewPageSearchHost: NSView {
   /// The page's bar showing `model`: the kept one opened again, else one made.
   private func showBar(_ model: LazySearchModel, sessionID id: UUID?, system: CommandSystem) {
     tab?.liveState.searchModel = model
+    model.onNewPageModeChange = { [weak self, weak model] in
+      guard let self, let model, self.search?.model === model else { return }
+      self.modeChanged()
+    }
     defer {
       if let caret = model.restoredCaret {
         model.restoredCaret = nil
@@ -386,6 +549,7 @@ final class NewPageSearchHost: NSView {
       self?.needsLayout = true
     }
     bar.onAlreadyHere = { [weak self] in self?.showAlreadyHere() }
+    bar.givesKeyboard = { [weak self] in self?.giveAskKeyboard() ?? false }
     bar.setAccessibilityIdentifier("newPageSearch.bar")
     ViewAnchors.tag(bar, "newPageSearch.bar")
     addSubview(bar)
@@ -484,7 +648,7 @@ final class NewPageSearchHost: NSView {
 
   /// `point` (in this view) is on the search's glass: the field's card, the rows' card, the answer's, or the bar itself.
   private func onSearch(_ point: NSPoint) -> Bool {
-    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard, tourLine, sideTips.card]
+    let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard, tourLine, sideTips.card, toggle, toggleCard]
     return parts.contains { view in view.map { $0.superview === self && !$0.isHidden && $0.frame.contains(point) } ?? false }
   }
 
@@ -510,6 +674,8 @@ final class NewPageSearchHost: NSView {
   /// the glass only bring it back. Parked for the other pane's New Page, or under another bar, as before.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !isHidden, let hit = super.hitTest(point) else { return nil }
+    // Ask's field, left: a press on it brings the search back first, as the search's own controls do below.
+    if sessionID == nil, hit.isDescendant(of: askClip), Self.isPress(NSApp.currentEvent) { return backForItsControl() ? hit : self }
     if sessionID == nil, let search, hit !== self, hit.isDescendant(of: search), Self.isPress(NSApp.currentEvent) {
       return search.takesItsOwnPress(hit) && backForItsControl() ? hit : self
     }
@@ -524,17 +690,6 @@ final class NewPageSearchHost: NSView {
     if env.modals.modal == nil { refocus() }
     guard env.isEmbeddedNewPageSearch(env.modals.modal), case .lazySearch(let request)? = env.modals.modal else { return false }
     return request.newPageID == tabID
-  }
-
-  /// A chip at rest: the search comes in (`refocus`) and the chip acts on it, as the bar's own chip does.
-  private func restChip(_ act: @escaping (LazySearchModel) -> Void) -> () -> Void {
-    { [weak self] in
-      guard let self else { return }
-      self.refocus()
-      guard let system = self.app.commandSystem, system.env.isEmbeddedNewPageSearch(system.env.modals.modal),
-            let model = system.currentLazySearchModel else { return }
-      act(model)
-    }
   }
 
   private static func isPress(_ event: NSEvent?) -> Bool {
@@ -558,13 +713,17 @@ final class NewPageSearchHost: NSView {
     // Rows reveal and retract from the field on fastSnap; nothing moves on the first layout or under Reduce Motion
     // (design rule M7: the rows' own views come and go at once there).
     // A mode coming or going changes the rows at once, as the field (`LazySearch.bounceIntoMode`).
-    let motion: Animation? = laidOut && !Motion.reduceMotion && !layOutAtOnce ? Motion.fastSnap : nil
+    // The toggle's: the card grows or closes and the toggle slides, together.
+    let modeMotion = laidOut ? self.modeMotion : nil
+    self.modeMotion = nil
+    let motion: Animation? = modeMotion != nil ? (Motion.reduceMotion ? nil : modeMotion)
+      : laidOut && !Motion.reduceMotion && !layOutAtOnce ? Motion.fastSnap : nil
     laidOut = true
     layOutAtOnce = false
 
     let column = spec.columnWidth(in: area.width)
-    // The well in its card, and the rows' width: the column and the overhang each side, centered under the field (shrunk
-    // first in a narrow pane).
+    // The bar's row (the well and the toggle beside it), and the rows' width: the column and the overhang each side,
+    // centered under it (shrunk first in a narrow pane).
     let wellWidth = spec.wellWidth(column: column)
     let listWidth = spec.listWidth(column: column, in: area.width)
     let fieldHeight = spec.fieldHeight
@@ -582,43 +741,49 @@ final class NewPageSearchHost: NSView {
     search?.embeddedHeaderInset = (listWidth - wellWidth) / 2
     let frames = spec.frames(in: area, barHeight: search?.fittingHeight ?? fieldHeight, top: top)
     let barFrame = frames.bar
-    let fieldRect = frames.well
+    let row = frames.well
     if let search {
       LayerMotion.set(search, frame: barFrame, animation: motion)
       search.isHidden = false
     }
-    // The field at rest, before any session: the field with its placeholder, the magnifier and the two chips where the
-    // bar draws them (`LazySearch.headerIconX`, `headerFieldX`, `placeChips`; the field by its alignment rect, as the
-    // bar's), so the first click moves nothing.
+    // The field at rest, before any session: the field with its placeholder, the magnifier and the toggle where the
+    // bar has them (`LazySearch.headerIconX`, `headerFieldX`; the field by its alignment rect, as the bar's), so the
+    // first click moves nothing.
     let atRest = search == nil
     restField.isHidden = !atRest
     restIcon.isHidden = !atRest
     let inset = (listWidth - wellWidth) / 2
-    let headerWidth = barFrame.width - 2 * inset
-    let showsTab = atRest && LazySearch.newPageShowsTab(headerWidth: headerWidth)
-    let showsSide = atRest && LazySearch.newPageShowsModifiers(headerWidth: headerWidth)
-    restTab.isHidden = !showsTab
-    restSide.isHidden = !showsSide
+    let modes = search?.model.newPageModes ?? app.commandSystem?.env.newPageSearchModes(isPrivate: isIncognito) ?? []
+    let fieldRect = placeToggle(modes, row: row, animation: modeMotion)
+    let wordsX = barFrame.minX + LazySearch.headerFieldX(inset: inset) - LazySearch.fieldPullback
+    let placeholder = isIncognito || modes.contains(.ask) ? LazySearchModel.privatePlaceholder : LazySearchModel.defaultPlaceholder
+    let placeholderWidth = (placeholder as NSString).size(withAttributes: [.font: DewType.font(spec.fontSize)]).width
+    // Where ⇥ goes, at the field's end, where the placeholder keeps its room.
+    let next = nextMode
+    if let next {
+      nextChip.show(token: "tab", word: next.tabHint, down: false, tint: nil, locked: false, appearance: appearance, scale: scale,
+                    levels: app.palette.levels)
+    }
+    let hintSize = nextChip.fittingSize
+    nextChip.isHidden = next == nil || fieldRect.maxX - 4 - hintSize.width - wordsX < placeholderWidth + 12
+    nextChip.frame = CGRect(x: (fieldRect.maxX - 4 - hintSize.width).rounded(), y: (fieldRect.midY - hintSize.height / 2).rounded(),
+                            width: hintSize.width, height: hintSize.height)
+    let taken = row.maxX - fieldRect.maxX + (nextChip.isHidden ? 0 : hintSize.width + 12)
+    search?.embeddedTrailing = taken
+    let isShort = placeholderWidth > fieldRect.maxX - Self.askInset - wordsX
+    search?.embeddedShortPlaceholder = isShort
     if atRest {
-      restTab.show(token: "tab", word: LazySearchModel.tabHint(for: .filter(.command)), down: false, tint: nil, locked: false,
-                   appearance: appearance, scale: scale, levels: app.palette.levels)
-      restSide.show(token: LazySearch.chipToken(.side), word: LazySearchModifiers.side.shortText, down: false, tint: nil,
-                    locked: false, appearance: appearance, scale: scale, levels: app.palette.levels)
-      let chips = [restTab, restSide].filter { !$0.isHidden }
-      let fieldEnd = chips.isEmpty ? fieldRect.maxX - 12
-        : barFrame.minX + LazySearch.placeChips(chips, end: LazySearch.chipsEnd(clipWidth: barFrame.width, inset: inset),
-                                                headerY: 0, headerHeight: fieldHeight, origin: barFrame.origin, scale: scale)
+      let fieldEnd = min(row.maxX - taken, fieldRect.maxX - 12)
       DewType.track(restField, spec.fontSize)
       restField.textColor = Self.ink(NewPageSearchContrast.secondaryInk)
-      // The model's own placeholder: an incognito page's says nothing of asking (Ask Dew is off there).
-      let incognito = tab.map { app.runtime.isPrivate($0) } ?? false
-      restField.stringValue = incognito ? LazySearchModel.privatePlaceholder : LazySearchModel.defaultPlaceholder
+      // The model's own placeholder: asking has its own mode on the toggle, and an incognito page says nothing of it
+      // (Ask Dew is off there).
+      restField.stringValue = isShort ? LazySearchModel.shortPlaceholder : placeholder
       let h = ceil(restField.intrinsicContentSize.height)
-      let x = barFrame.minX + LazySearch.headerFieldX(inset: inset) - LazySearch.fieldPullback
-      restField.frame = Pixel.origin(restField.frame(forAlignmentRect: CGRect(x: x, y: fieldRect.midY - h / 2,
-                                                                               width: max(0, fieldEnd - x), height: h)),
+      restField.frame = Pixel.origin(restField.frame(forAlignmentRect: CGRect(x: wordsX, y: fieldRect.midY - h / 2,
+                                                                               width: max(0, fieldEnd - wordsX), height: h)),
                                      scale: scale)
-      if let drawn = IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
+      if let drawn = IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 17, weight: .medium, size: 20, height: 20),
                                     cache: nil, offline: false, appearance: appearance, scale: scale) {
         drawn.apply(to: restIcon)
         restIcon.frame = drawn.frame.offsetBy(dx: barFrame.minX + Pixel.round(LazySearch.headerIconX(inset: inset), scale: scale),
@@ -626,20 +791,58 @@ final class NewPageSearchHost: NSView {
       }
     }
     let listShown = (search?.fittingHeight ?? fieldHeight) > fieldHeight + 1
+    // Ask's field over the search's, its words at the well's edge (the agent's button is on the row under them); the card
+    // grows down with it.
+    var cardRect = fieldRect, wellRect = fieldRect
+    if asking, let ask {
+      let clipX = fieldRect.minX + Self.askInset
+      let width = max(0, fieldRect.width - 2 * Self.askInset)
+      let height = ask.height(width: width)
+      wellRect.size.height = height - ask.underHeight(width: width)
+      // As far under that row as it is under the well.
+      cardRect.size.height = min(height + Self.askFoot, max(fieldHeight, area.maxY - 24 - fieldRect.minY))
+      // Its own frame is its whole size from the start: the clip opens over it, so its parts are uncovered in place.
+      ask.frame = CGRect(x: 0, y: 0, width: width, height: height)
+      let clip = CGRect(x: clipX, y: fieldRect.minY, width: width + Self.askInset, height: cardRect.height)
+      if let slide = askSlide {
+        // Back while it was closing: it opens from where it is.
+        askSlide = nil
+        var closed = askClip.frame
+        closed.size.height = fieldHeight
+        LayerMotion.handBack(askClip, slide: slide, to: closed)
+      } else if modeMotion != nil {
+        // From the closed card's height, wherever it was last.
+        LayerMotion.set(askClip, frame: CGRect(x: clip.minX, y: clip.minY, width: clip.width, height: fieldHeight), animation: nil)
+      }
+      LayerMotion.set(askClip, frame: clip, animation: motion)
+      ask.layoutSubtreeIfNeeded()
+    } else if !askClip.isHidden, askSlide == nil, modeMotion != nil {
+      // Its frame stays until it's gone: closed at once, AppKit stopped drawing the words the card hadn't covered yet.
+      var closed = askClip.frame
+      closed.size.height = fieldHeight
+      askSlide = LayerMotion.slide(askClip, toward: closed, animation: motion)
+    }
     // The glass: the field card round the well and the rows' card under it, 8 round the rows, the overhang past it each side.
-    let cards = spec.cards(field: fieldRect, bar: barFrame, rowsShown: listShown)
-    fieldCard = place(card: fieldCard, at: cards.field, radius: 18, motion: motion)
-    rowsCard = place(card: rowsCard, at: cards.rows, radius: 18, motion: motion)
-    // The carved well: the concave recipe in the field's card.
+    let cards = spec.cards(field: cardRect, bar: barFrame, rowsShown: listShown)
+    fieldCard = place(card: fieldCard, at: cards.field, radius: Self.barRadius, motion: motion)
+    // The carved well: the concave recipe in the field's card, concentric with it.
     let slice = well ?? {
       let slice = CardSlice()
+      slice.cornerRadius = Self.barRadius - spec.fieldPad
       well = slice
       return slice
     }()
     addSubview(slice, positioned: .above, relativeTo: fieldCard)
-    slice.frame = fieldRect
+    slice.frame = wellRect
     slice.show(SidebarRow.CardEdges(top: true, bottom: true, tinted: true, shift: -(FolderMetrics.indent - FolderMetrics.cardInset)),
                palette: app.palette)
+    let listComes = rowsCard == nil && cards.rows != nil
+    rowsCard = place(card: rowsCard, at: cards.rows, radius: 18, motion: motion)
+    // Commands' list fades in as the card over it closes, never whole under a card still open.
+    if listComes, let rowsCard, let modeMotion {
+      LayerMotion.fadeIn(rowsCard, animation: modeMotion)
+      search?.fadeListIn(modeMotion)
+    }
     // The answer strip over the field's card, on glass of its own.
     if let answer, answerHeight > 0 {
       let frame = CGRect(x: fieldRect.minX, y: fieldRect.minY - spec.fieldPad - 8 - answerHeight, width: wellWidth, height: answerHeight)
@@ -658,12 +861,54 @@ final class NewPageSearchHost: NSView {
               overTaken: answerHeight > 0)
     sideTips.place(sideTipPlace)
     updateTypingFrost()
+    frostsQuickly = false
     applyGlass(pending: pending, appearance: appearance, dark: dark)
-    // Order: the glass, the well, then the bar, the answer and the tour's line over them.
-    if let search { addSubview(search, positioned: .above, relativeTo: nil) }
+    // Order: the glass, the well, then the bar, Ask's field, the toggle, the answer and the tour's line over them.
+    if let search {
+      // Ask's field keeps its place while it asks (moved in the order, it would lose the keyboard): the bar goes under it.
+      if asking {
+        addSubview(search, positioned: .below, relativeTo: askClip)
+      } else {
+        addSubview(search, positioned: .above, relativeTo: nil)
+        addSubview(askClip, positioned: .above, relativeTo: search)
+      }
+    }
+    addSubview(toggle, positioned: .above, relativeTo: nil)
+    addSubview(nextChip, positioned: .above, relativeTo: nil)
     if let answer { addSubview(answer, positioned: .above, relativeTo: search) }
     if let tourLine { addSubview(tourLine, positioned: .above, relativeTo: nil) }
     sideTips.bringToFront()
+  }
+
+  /// The bar's corners: Lazy Search's (design rule R2).
+  static let barRadius: CGFloat = 14
+  /// Ask's words and its row under them, in from the well's edges; the glass under that row.
+  private static let askInset: CGFloat = 10
+  private static let askFoot: CGFloat = 4
+  /// The toggle's gap from the bar, and the least field left beside it: a narrower pane has none (⇥ still goes through
+  /// the modes).
+  private static let toggleGap: CGFloat = 8
+  private static let leastField: CGFloat = 220
+
+  /// The toggle on its glass at the end of the bar's `row`, as tall as the bar; what's left of the row for the field. It
+  /// stays while something is typed, so the bar keeps its width.
+  private func placeToggle(_ modes: [NewPageSearchMode], row: CGRect, animation: Animation?) -> CGRect {
+    let pad = spec.fieldPad
+    let glass = CGSize(width: NewPageModeToggle.width(modes.count) + 2 * pad, height: row.height + 2 * pad)
+    var field = row
+    field.size.width -= glass.width + Self.toggleGap
+    guard modes.count > 1, field.width >= Self.leastField else {
+      toggle.isHidden = true
+      toggleCard = place(card: toggleCard, at: nil, radius: Self.barRadius, motion: nil)
+      return row
+    }
+    let slides = !toggle.isHidden && !Motion.reduceMotion
+    let rect = CGRect(origin: CGPoint(x: row.maxX + pad - glass.width, y: row.minY - pad), size: glass)
+    toggleCard = place(card: toggleCard, at: rect, radius: Self.barRadius, motion: nil)
+    toggle.isHidden = false
+    toggle.frame = rect.insetBy(dx: pad, dy: pad)
+    toggle.show(modes, picked: search?.model.newPageMode ?? .search, animation: slides ? animation : nil)
+    return field
   }
 
   /// The side tip again where it was last placed (the tip wanted changed, or its row moved).
@@ -714,7 +959,7 @@ final class NewPageSearchHost: NSView {
     let wash = picture.map { NewPageSearchContrast.pictureWash(on: $0, dark: dark) }
     let typed: NewPageSearchContrast.Tint
     if frostShown, let look = picture, let wash {
-      let cards = [fieldCard, rowsCard, answerCard].compactMap { $0?.frame }.reduce(CGRect.null) { $0.union($1) }
+      let cards = [fieldCard, rowsCard, answerCard, toggleCard].compactMap { $0?.frame }.reduce(CGRect.null) { $0.union($1) }
       let solved = NewPageSearchContrast.typingTint(on: look, wash: wash, dark: dark, pending: pending, size: bounds.size,
                                                     cards: cards.isNull ? nil : cards)
       lastTypingTint = (look, dark, pending, solved)
@@ -730,7 +975,7 @@ final class NewPageSearchHost: NSView {
     let washColor = wash.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: TypingFrost.washOpacity) }
     // Every card frosts the picture under it.
     let blur = pending ? nil : glassFrost?()
-    for card in [fieldCard, rowsCard, answerCard].compactMap({ $0 }) {
+    for card in [fieldCard, rowsCard, answerCard, toggleCard].compactMap({ $0 }) {
       let frame = card.frame
       card.pageGlass = EmbossedCard.PageGlass(frost: blur?.image, frostFrame: blur.map { $0.box.offsetBy(dx: -frame.minX, dy: -frame.minY) } ?? .zero,
                                               tint: color(rest, alpha: rest.opacity), wash: washColor,
@@ -754,7 +999,7 @@ final class NewPageSearchHost: NSView {
     }()
     shown.cornerRadius = radius
     if shown.superview == nil { addSubview(shown, positioned: .below, relativeTo: nil) }
-    if card == nil { shown.frame = frame } else { LayerMotion.set(shown, frame: frame, animation: motion) }
+    if card == nil { shown.frame = frame } else { shown.resize(to: frame, animation: motion) }
     return shown
   }
 
@@ -776,6 +1021,23 @@ final class NewPageSearchHost: NSView {
     strip.isHidden = height <= 0
     return max(0, height)
   }
+}
+
+/// Ask's field's clip: it opens and closes with the search's card, the field inside it whole and still.
+private final class AskClip: NSView {
+  var takesClicks = false
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.masksToBounds = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }
 }
 
 extension NewPageSearchHost: CommandBarCommitHost {

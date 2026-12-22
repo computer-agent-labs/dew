@@ -10,28 +10,28 @@ import Foundation
 /// while something is typed. The tour's New Page has its own search too, its line over the field (`NewPageSearchHost`).
 /// The floating bar (Space, ⇧⌘T, ⌘K, ⌘L, ⌥⌘N) keeps today's modal.
 public enum NewPageSearchLook {
-  /// Where the field and rows sit: the field card 58 pt tall (a 46 pt well, 6 round it) and 696 wide at 28 % of the pane;
-  /// the rows' card 2.5 % of the column past it each side (714 pt of rows at full width).
+  /// Where the field and rows sit: the field card 46 pt tall (the field's 38 pt carve, 4 round it) and 776 wide at 28 % of
+  /// the pane; the rows' card 2.5 % of the column past it each side (798 pt of rows at full width).
   public static let spec = Spec()
 
   public struct Spec: Equatable, Sendable {
     /// The column's width (the field card's less `pad` each side, and the rows' before the overhang), shrunk to fit a
     /// narrow pane (margins first, then the field).
-    public var width: CGFloat = 680
-    /// The well's height.
-    public var fieldHeight: CGFloat = 46
+    public var width: CGFloat = 760
+    /// The field's row's height.
+    public var fieldHeight: CGFloat = 38
     /// The field card's top (less `pad`), as a share of the pane's height.
     public var top: Double = 0.28
     public var maxRows = 6
-    public var fontSize: CGFloat = 18
+    public var fontSize: CGFloat = 16
     /// The field card's glass round its well. The card keeps its width (the column and `pad` each side) and its top; the
     /// well takes the rest.
-    public var fieldPad: CGFloat = 6
+    public var fieldPad: CGFloat = 4
     /// How far the rows' card reaches past the field card on each side, as a share of the column.
     public var resultsOverhang: Double = 0.025
 
-    public init(width: CGFloat = 680, fieldHeight: CGFloat = 46, top: Double = 0.28, maxRows: Int = 6, fontSize: CGFloat = 18,
-                fieldPad: CGFloat = 6, resultsOverhang: Double = 0.025) {
+    public init(width: CGFloat = 760, fieldHeight: CGFloat = 38, top: Double = 0.28, maxRows: Int = 6, fontSize: CGFloat = 16,
+                fieldPad: CGFloat = 4, resultsOverhang: Double = 0.025) {
       self.width = width
       self.fieldHeight = fieldHeight
       self.top = top

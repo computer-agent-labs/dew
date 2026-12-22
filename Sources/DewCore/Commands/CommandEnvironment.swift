@@ -554,6 +554,17 @@ public final class CommandEnvironment {
   /// Page's own search shows only when the person (or Show me) opens it, never by itself after a bar or dialog closes.
   public var newPageSearchComesBackByItself: () -> Bool = { true }
 
+  /// The app's say: it has Dew Agent's field to show in a New Page's own search (a build without Dew Agent doesn't).
+  public var newPageAsksDew: () -> Bool = { true }
+
+  /// The modes a New Page's own search offers, for its toggle and ⇥: no Ask in private browsing, with Ask Dew off or in
+  /// a build without it. None while the walkthrough teaches the search: its toggle would be one more thing to read.
+  public func newPageSearchModes(isPrivate: Bool) -> [NewPageSearchMode] {
+    guard !context.chrome.walkthroughOnPagesStep else { return [] }
+    let asks = !isPrivate && newPageAsksDew() && backend?.ai.isOn(.chat) != false
+    return NewPageSearchMode.allCases.filter { $0 != .ask || asks }
+  }
+
   /// A Lazy Search over the page is up (Space's, ⌘J's, ⌘K's, ⌘L's): not the New Page's own
   /// search, which stays under such a bar. The keys that open a bar close only this one.
   public var floatingLazySearchShown: Bool { modals.modal?.isLazySearch == true && !isNewPageSearchSession(modals.modal) }
@@ -640,7 +651,7 @@ public final class CommandEnvironment {
   /// it) leaves. Leaving with these keys keeps the New Page, any New Page (only Esc gives one up). Up, under Classic,
   /// they never leave the field: the plain one goes back to the plain search, what's typed kept; a mode's key puts the
   /// field in it, and again goes back to the plain search; the ⇧ chip's turns the chip on and off; the caret stays where
-  /// it was. True when they did; another page, a mini-window with the keys, or anything else up: false, their bar as
+  /// it was. In Commands from the toggle, nothing listed yet, ⌘K lists them all. True when they did; another page, a mini-window with the keys, or anything else up: false, their bar as
   /// before.
   @discardableResult
   public func toggleNewPagesOwnSearch(_ key: NewPageSearchKey = .plain, keyboardShortcut: Bool = false) -> Bool {
@@ -664,7 +675,7 @@ public final class CommandEnvironment {
           model.lockedModifiers.remove(.side)
         case .side:
           model.lockedModifiers = .side
-        case .mode(let filter) where Self.sameMode(model.filter, filter):
+        case .mode(let filter) where Self.sameMode(model.filter, filter) && !model.newPageWaitsForWords:
           model.filter = nil
         case .mode(let filter):
           model.enterMode(.filter(filter))
@@ -680,7 +691,7 @@ public final class CommandEnvironment {
       case .side:
         model.lockedModifiers = .side
         model.requestFieldFocus()
-      case .mode(let filter) where Self.sameMode(model.filter, filter):
+      case .mode(let filter) where Self.sameMode(model.filter, filter) && !model.newPageWaitsForWords:
         leaveNewPagesOwnSearch(page)
       case .mode(let filter):
         model.enterMode(.filter(filter))

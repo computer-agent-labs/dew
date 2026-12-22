@@ -96,6 +96,46 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
   }
 }
 
+/// What the New Page's own search does with what's typed, as its toggle shows it, in the order ⇥ goes through them: the
+/// search, a question for Dew Agent, or a command. Ask and Commands are the search's own modes (`filter`), so Esc and ⌫
+/// step out of them as out of any other.
+public enum NewPageSearchMode: String, CaseIterable, Sendable {
+  case search, ask, commands
+
+  public var title: String {
+    switch self {
+    case .search: return "Search"
+    case .ask: return "Ask"
+    case .commands: return "Commands"
+    }
+  }
+
+  /// What ⇥ does, after its key, from the mode before it.
+  public var tabHint: String {
+    switch self {
+    case .search: return "to Search"
+    case .ask: return "to Ask Dew"
+    case .commands: return "for Commands"
+    }
+  }
+
+  public var icon: IconSpec {
+    switch self {
+    case .search: return .symbol("magnifyingglass")
+    case .ask: return .custom(DewMark.symbol)
+    case .commands: return LazySearchFilter.command.icon ?? .symbol("command")
+    }
+  }
+
+  var filter: LazySearchFilter? {
+    switch self {
+    case .search: return nil
+    case .ask: return .askDew
+    case .commands: return .command
+    }
+  }
+}
+
 /// ⌥ Replace / ⇧ Split Screen (⌘ is a row's secondary action, `LazySearchSecondaryAction`).
 public struct LazySearchModifiers: OptionSet, Hashable, Sendable {
   public let rawValue: Int

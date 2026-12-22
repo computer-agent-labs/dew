@@ -17,8 +17,145 @@ import DewCore
 /// Every "github" capture logs both cards' frames in points (`cards …`). Captures are named
 /// `final-<state>-<appearance>-<picture>[-<where>]` (`final-typed-dark-D10`, `final-typed-light-D10-side`).
 final class NewPageSearchLooksProbe: E2ESuiteProvider {
+  /// The toggle's three modes (`NewPageModeToggle`), real keys through each: ⇥ to Ask, words written, ⇥ to Commands, ⇥
+  /// back, in light and dark; each at rest and, for Ask, on its way in and out. The words' line, the toggle and the card's
+  /// top stay where they are; the key typed right after ⇥ lands in the new mode's field.
+  @MainActor
+  private static func modes(_ ctx: E2EContext, inSide: Bool = false, width: CGFloat? = nil) async throws {
+    let (d, w, _) = try await ctx.commandTrackShell()
+    let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+    let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let saved = (scene: NewPageLook.pinnedScene, scheme: app.colorScheme)
+    ctx.onCleanup {
+      NewPageLook.pinnedScene = saved.scene
+      app.colorScheme = saved.scheme
+      system.env.modals.dismiss()
+    }
+    _ = try await ctx.workspace(d, "New Page modes", tree: [])
+    let pageID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+    try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+    @MainActor func find<T: NSView>(_ type: T.Type, in view: NSView? = nil) -> T? {
+      guard let view = view ?? w.contentView else { return nil }
+      if let hit = view as? T, !hit.isHiddenOrHasHiddenAncestor { return hit }
+      for sub in view.subviews { if let hit = find(type, in: sub) { return hit } }
+      return nil
+    }
+    @MainActor func frame(_ view: NSView?) -> CGRect { view.map { $0.convert($0.bounds, to: nil) } ?? .null }
+    @MainActor func shown(_ id: String) -> CGRect? { E2EViewFrames.frame(id, in: w) }
+    NewPageLook.pinnedScene = "calm-clouds"
+    let before = w.frame
+    if let width {
+      w.setFrame(NSRect(x: before.minX, y: before.minY, width: width, height: before.height), display: true)
+      await ctx.sleep(0.5)
+    }
+    ctx.onCleanup { w.setFrame(before, display: true) }
+    let place = (inSide ? "-side" : "") + (width.map { "-\(Int($0))" } ?? "")
+    for scheme in [ColorSchemeSetting.light, .dark] {
+      let name = (scheme == .dark ? "dark" : "light") + place
+      app.colorScheme = scheme
+      await ctx.sleep(0.3)
+      if inSide { system.env.newPageCommand(inSide: true) } else { await E2EInput.press("t", modifiers: .command, in: w) }
+      let opened = await ctx.poll(timeout: 3) {
+        system.env.isEmbeddedNewPageSearch(system.env.modals.modal) && find(NewPageSearchHost.self).map { $0.search != nil && $0.inSide == inSide } == true
+      }
+      guard opened, let host = find(NewPageSearchHost.self), let model = host.search?.model else {
+        ctx.expect(false, "\(name): ⌘T opens the New Page's own search")
+        continue
+      }
+      await ctx.sleep(0.8)
+      ctx.expectEqual(model.newPageMode, .search, "\(name): it opens on Search")
+      ctx.capture(w, "modes-\(name)-1-search")
+      let toggle = frame(find(NewPageModeToggle.self)), card = host.cardFrames.field ?? .null
+      ctx.log("\(name) search: pane \(host.bounds.width) card \(card) toggle \(toggle) hint \(String(describing: shown("newPageSearch.nextMode")))")
+      // The bar and its toggle stay in the pane, clear of each other.
+      @MainActor func expectFits(_ what: String) {
+        guard let field = host.cardFrames.field else {
+          ctx.expect(false, "\(name) \(what): the field's card")
+          return
+        }
+        let bar = host.convert(field, to: nil), pane = frame(host), beside = frame(find(NewPageModeToggle.self))
+        ctx.expect(pane.minX <= bar.minX && bar.maxX <= pane.maxX, "\(name) \(what): the bar is in its pane", "\(bar) in \(pane)")
+        if !beside.isNull {
+          ctx.expect(bar.maxX < beside.minX && beside.maxX <= pane.maxX, "\(name) \(what): the toggle beside it, in the pane", "\(beside) by \(bar)")
+        }
+      }
+      expectFits("search")
+      ctx.expectEqual(shown("newPageSearch.nextMode") != nil, !inSide, "\(name): the ⇥ hint where the field has room for it")
+
+      guard model.newPageModes.contains(.ask) else {
+        ctx.expect(false, "\(name): Ask is on the toggle (\(model.newPageModes))")
+        continue
+      }
+      // ⇥, and a key right after it.
+      await E2EInput.press(.tab, in: w)
+      await E2EInput.type("w", in: w)
+      ctx.capture(w, "modes-\(name)-2-ask-on-its-way")
+      let askField = w.firstResponder as? DewAgentFieldTextView
+      ctx.expect(askField != nil, "\(name): ⇥ gives Ask's field the keyboard", "\(String(describing: w.firstResponder))")
+      ctx.expectEqual(askField?.string, "w", "\(name): the key after ⇥ is Ask's")
+      await ctx.sleep(0.8)
+      ctx.expect(host.cardFrames.field?.minY == card.minY && (host.cardFrames.field?.height ?? 0) > card.height,
+                 "\(name): the card grows down from where it was", "\(String(describing: host.cardFrames.field)) from \(card)")
+      ctx.expectEqual(frame(find(NewPageModeToggle.self)), toggle, "\(name): the toggle stays where it was")
+      ctx.expect(host.cardFrames.rows == nil, "\(name): nothing is listed under Ask")
+      expectFits("ask")
+      await E2EInput.type("hat can you do?", in: w)
+      await ctx.sleep(0.4)
+      ctx.capture(w, "modes-\(name)-3-ask-typed")
+      await E2EInput.press("a", modifiers: .command, in: w)
+      await E2EInput.press(.delete, in: w)
+      await ctx.sleep(0.3)
+      ctx.capture(w, "modes-\(name)-4-ask")
+
+      await E2EInput.press(.tab, in: w)
+      ctx.capture(w, "modes-\(name)-5-ask-on-its-way-out")
+      ctx.expectEqual(model.newPageMode, .commands, "\(name): ⇥ again goes to Commands")
+      await ctx.sleep(0.8)
+      ctx.capture(w, "modes-\(name)-6-commands")
+      ctx.expect(host.cardFrames.rows == nil && host.cardFrames.field?.height == card.height, "\(name): Commands is the bar alone until something is typed")
+      await E2EInput.type("link", in: w)
+      _ = await ctx.poll(timeout: 2) { model.searchText == "link" && host.cardFrames.rows != nil }
+      ctx.expectEqual(model.searchText, "link", "\(name): the search's field has the keyboard back")
+      ctx.expect(host.cardFrames.rows != nil, "\(name): its rows come with the words")
+      expectFits("commands")
+      await E2EInput.press("a", modifiers: .command, in: w)
+      await E2EInput.press(.delete, in: w)
+      await ctx.sleep(0.3)
+      ctx.expect(host.cardFrames.rows == nil, "\(name): and go with them")
+      // ⌘K lists every command, from there too.
+      await E2EInput.press("k", modifiers: .command, in: w)
+      _ = await ctx.poll(timeout: 2) { host.cardFrames.rows != nil }
+      ctx.expect(model.newPageMode == .commands && host.cardFrames.rows != nil, "\(name): ⌘K opens the list")
+      await ctx.sleep(0.5)
+      ctx.capture(w, "modes-\(name)-6b-command-k")
+      await E2EInput.press(.tab, in: w)
+      ctx.expectEqual(model.newPageMode, .search, "\(name): and round to Search")
+      await E2EInput.type("github", in: w)
+      await ctx.sleep(0.8)
+      ctx.expectEqual(frame(find(NewPageModeToggle.self)), toggle, "\(name): the toggle and the bar's width stay while a search is typed")
+      ctx.expect(shown("newPageSearch.nextMode") == nil, "\(name): the ⇥ hint goes")
+      ctx.capture(w, "modes-\(name)-7-search-typed")
+      for _ in 0..<4 where c.e2eIsCommandBarOpen { await E2EInput.press(.escape, in: w); await ctx.sleep(0.15) }
+      system.env.modals.dismiss()
+      if inSide, let side = app.currentWorkspace?.secondaryTab?.id.uuidString { await d.e2eCloseTab(id: side) }
+      await d.e2eSelectTab(id: pageID)
+      await ctx.sleep(0.3)
+    }
+  }
+
   override func suites() -> [E2ESuite] {
     [E2ESuite("new-page-looks", explicitOnly: true) { s in
+      s.test("modes", timeout: 240, requires: [.shellDriver, .commandDriver, .captures, .foreground]) { ctx in
+        try await Self.modes(ctx)
+      }
+      // In split screen: a pane half the window wide, then in a small window.
+      s.test("modes in split screen", timeout: 240, requires: [.shellDriver, .commandDriver, .captures, .foreground]) { ctx in
+        try await Self.modes(ctx, inSide: true)
+      }
+      s.test("modes in a narrow split screen", timeout: 240, requires: [.shellDriver, .commandDriver, .captures, .foreground]) { ctx in
+        try await Self.modes(ctx, inSide: true, width: 900)
+      }
       s.test("captures", timeout: 1500, requires: [.shellDriver, .commandDriver, .captures, .foreground]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let c = try ctx.unwrap(E2EDrivers.commands, "command driver")

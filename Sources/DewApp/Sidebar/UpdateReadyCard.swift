@@ -404,6 +404,33 @@ final class EmbossedCard: NSView {
     needsLayout = true
   }
 
+  /// Goes to `frame` with everything it draws growing or shrinking on the same `animation`. Its layers are laid out at
+  /// their new size at once, so a card that only moved its own frame showed its end from the first frame.
+  func resize(to frame: CGRect, animation: Animation?) {
+    guard let layer, let animation, window != nil, self.frame.size != frame.size else {
+      return LayerMotion.set(self, frame: frame, animation: animation)
+    }
+    var before: [(layer: CALayer, frame: CGRect)] = []
+    func note(_ parent: CALayer) {
+      for part in parent.sublayers ?? [] {
+        before.append((part, part.frame))
+        note(part)
+      }
+    }
+    note(layer)
+    LayerMotion.set(self, frame: frame, animation: animation)
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    for (part, old) in before where part.frame != old {
+      let new = part.frame
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      part.frame = old
+      CATransaction.commit()
+      LayerMotion.set(part, frame: new, animation: animation)
+    }
+  }
+
   /// The halo for the page glass (`TypingFrost.halo`): the card's outline casting a soft shadow `drop` down, shown only
   /// outside the outline. The path is moved rather than the shadow offset, so it lies down in this flipped view.
   private func layOutHalo(dark: Bool) {

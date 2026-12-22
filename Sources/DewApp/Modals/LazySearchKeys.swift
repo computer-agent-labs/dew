@@ -27,6 +27,8 @@ final class BarKeycap {
     var textSize: CGFloat
     var gap: CGFloat
     static let standard = Metrics(minWidth: 20, minHeight: 18, pad: 5, radius: 5, symbolSize: 10, textSize: 11, gap: 4)
+    /// The New Page's ⇥ hint, a step up from the bar's keys.
+    static let hint = Metrics(minWidth: 26, minHeight: 22, pad: 8, radius: 6, symbolSize: 13, textSize: 13, gap: 5)
     static let large = Metrics(minWidth: 30, minHeight: 27, pad: 8, radius: 8, symbolSize: 15, textSize: 16, gap: 6)
   }
 
@@ -364,9 +366,12 @@ extension LazySearch {
     private var shownLocked: Bool?
     private var shaking = false
     private var levels: ThemeLevels = .fixed
+    /// A bigger key and bold words in the primary ink (the New Page's ⇥ hint).
+    private let loud: Bool
 
-    init(animatesHover: Bool) {
+    init(animatesHover: Bool, loud: Bool = false) {
       self.animatesHover = animatesHover
+      self.loud = loud
       super.init(frame: .zero)
       wantsLayer = true
       hoverFill.cornerRadius = 7
@@ -403,14 +408,15 @@ extension LazySearch {
     private func setWord(_ text: String, down: Bool) {
       shownWord = (text, down)
       word.attributedStringValue = NSAttributedString(string: text, attributes: [
-        .font: DewType.font(13, weight: .medium), .kern: 0.3,
-        .foregroundColor: down ? NSColor.textPrimary : NSColor.textSecondary,
+        .font: loud ? DewType.font(15, weight: .semibold) : DewType.font(13, weight: .medium), .kern: loud ? 0 : 0.3,
+        .foregroundColor: down || loud ? NSColor.textPrimary : NSColor.textSecondary,
       ])
     }
 
     func show(token: String, word text: String, down: Bool, tint: NSColor?, locked: Bool, appearance: NSAppearance, scale: CGFloat, levels: ThemeLevels = .fixed) {
       self.levels = levels
-      keys.update([token], emphasized: down, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale, levels: levels)
+      keys.update([token], emphasized: down || loud, pressed: down ? [token] : [], tint: tint, appearance: appearance, scale: scale, levels: levels,
+                  metrics: loud ? .hint : .standard)
       setWord(text, down: down)
       setAccessibilityLabel(text)
       hoverFill.backgroundColor = (hovered ? levels.background3Glass : .clear).cgColor(in: appearance)

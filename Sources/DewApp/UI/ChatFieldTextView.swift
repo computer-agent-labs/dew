@@ -60,6 +60,10 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   var onEdit: ((Bool) -> Void)?
   /// ↑ with nothing written: true when the owner took it (the chat's Edit on its last question).
   var onUpWhenEmpty: (() -> Bool)?
+  /// ⇥ or ⇧⇥ (`back`): true when the owner took it (a New Page's modes); else a tab is typed.
+  var onTab: ((_ back: Bool) -> Bool)?
+  /// ⌫ with nothing written: true when the owner took it (a New Page steps back to its search).
+  var onDeleteWhenEmpty: (() -> Bool)?
   /// Esc: true when the owner handled it (Edit's cancel); else the field gives up the keyboard.
   var onEscape: (() -> Bool)?
   /// A paste or a drop that may hold pictures: true when the owner took it as pictures;
@@ -179,6 +183,21 @@ class DewAgentFieldTextView: NSTextView, NSTextViewDelegate {
   override func insertNewline(_ sender: Any?) {
     if hasMarkedText() { return super.insertNewline(sender) }
     onSubmit?()
+  }
+
+  override func insertTab(_ sender: Any?) {
+    if !hasMarkedText(), onTab?(false) == true { return }
+    super.insertTab(sender)
+  }
+
+  override func insertBacktab(_ sender: Any?) {
+    if !hasMarkedText(), onTab?(true) == true { return }
+    super.insertBacktab(sender)
+  }
+
+  override func deleteBackward(_ sender: Any?) {
+    if string.isEmpty, !hasMarkedText(), onDeleteWhenEmpty?() == true { return }
+    super.deleteBackward(sender)
   }
 
   override func cancelOperation(_ sender: Any?) {

@@ -117,6 +117,15 @@ final class LazySearch: NSView {
   var embeddedHeaderInset: CGFloat = 0 { didSet { if embeddedHeaderInset != oldValue { needsLayout = true } } }
   /// The glass under the list on a New Page (`NewPageSearchLook.Spec.list`): the 8 pt foot, less what the list takes of it.
   private var embeddedFoot: CGFloat = NewPageSearchLook.Spec.pad
+  /// In a New Page: the room its toggle beside the bar and the ⇥ hint take from the field's end; 0: none.
+  var embeddedTrailing: CGFloat = 0 { didSet { if embeddedTrailing != oldValue { needsLayout = true } } }
+  /// In a New Page too narrow for its search's placeholder: the short one, never one cut.
+  var embeddedShortPlaceholder = false { didSet { if embeddedShortPlaceholder != oldValue { update() } } }
+  /// In a New Page: Ask's own field takes the keyboard in this one's place (`NavigableNSTextField.givesKeyboard`).
+  var givesKeyboard: (() -> Bool)? {
+    get { field.field.givesKeyboard }
+    set { field.field.givesKeyboard = newValue }
+  }
   /// The glass's tint (`NewPageSearchContrast.tint`, opaque): the highlighted row's face takes it for the palette's
   /// background on a New Page (`LazySearchRaisedRow.face`), so it holds design rule C10 where the background alone
   /// wouldn't.
@@ -427,7 +436,7 @@ final class LazySearch: NSView {
     isShown = true
     isHidden = false
     field.startOver(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp,
-                                       embedded: embedded))
+                                       embedded: embedded, shortPlaceholder: embeddedShortPlaceholder))
     observation = StateObservation(value: { [weak self] in self?.readState() ?? Reads() }, changed: { [weak self] _ in self?.update() })
     followMoves(window != nil)
     update()
@@ -550,7 +559,7 @@ final class LazySearch: NSView {
     field.field.selectionOnFocus = setAsideSelection
     setAsideSelection = nil
     field.update(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption),
-                                  count: model.flatOptions.count, isWarmUp: isWarmUp, embedded: embedded))
+                                  count: model.flatOptions.count, isWarmUp: isWarmUp, embedded: embedded, shortPlaceholder: embeddedShortPlaceholder))
     field.field.commandBarSession = sessionID
     CommandBarFieldRegistry.field = field.field
     field.field.startOver(autoFocus: true)
@@ -574,11 +583,20 @@ final class LazySearch: NSView {
   @discardableResult
   func retakeKeyboard() -> Bool { field.field.retakeKeyboard() }
 
+  /// The list just shown comes in on `animation` (the New Page's toggle to Commands).
+  func fadeListIn(_ animation: Animation?) { LayerMotion.fadeIn(scroll, animation: animation) }
+
+  /// Shows the model as it is now, not on the next turn (the New Page's toggle: its card and field change together).
+  func showNow() {
+    update()
+    observation?.resync()
+  }
+
   /// The field's frame in this view (the host's E2E anchor and its click-to-focus area).
   var fieldFrame: CGRect { convert(field.field.frame, from: field.field.superview) }
 
   private static func fieldConfig(_ model: LazySearchModel, app: AppState, sessionID: UUID?, insertion: NSColor?, count: Int, isWarmUp: Bool,
-                                  embedded: NewPageSearchLook.Spec? = nil) -> NavigableField.Config {
+                                  embedded: NewPageSearchLook.Spec? = nil, shortPlaceholder: Bool = false) -> NavigableField.Config {
     let ghost = model.ghostText
     var config = NavigableField.Config(
       isCommandBar: !isWarmUp, commandBarSession: sessionID, placeholder: model.placeholder,
@@ -601,6 +619,7 @@ final class LazySearch: NSView {
       disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp && (embedded == nil || sessionID != nil))
     if let embedded {
       config.fontSize = embedded.fontSize
+      if shortPlaceholder, model.newPageMode == .search { config.placeholder = LazySearchModel.shortPlaceholder }
       // The placeholder in the secondary ink (4.5:1), not AppKit's placeholder gray; while the page frosts (a mode
       // chip, no text) the typing one (brighter in dark).
       config.placeholderColor = model.frostsItsNewPage ? NewPageSearchHost.typingSecondaryInk : NewPageSearchHost.ink(NewPageSearchContrast.secondaryInk)
@@ -642,6 +661,9 @@ final class LazySearch: NSView {
     r.add(model.lockedModifiers)
     r.add(model.pressedModifiers)
     r.add(model.modifierChips)
+    r.add(model.newPageMode)
+    r.add(model.stepsNewPageMode)
+    r.add(model.newPageWaitsForWords)
     let ghost = model.ghostText
     r.add(ghost.typed)
     r.add(ghost.completion)
@@ -707,6 +729,9 @@ final class LazySearch: NSView {
     var pickCount = 0
     var tabHint: String?
     var modifierChips: [LazySearchModifiers] = []
+    /// The New Page's ⇥ hint has the field's end, and Ask's own field has the bar's place.
+    var showsNextMode = false
+    var asking = false
     var locked: LazySearchModifiers = []
     var pressed: LazySearchModifiers = []
     var ghost = NSAttributedString()
@@ -837,7 +862,9 @@ final class LazySearch: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let logoChoice = DewImage.logoChoice
     // A mode's chip carries its icon: the field keeps the plain magnifier then.
-    let headerSpec = showsModeChip ? nil : model.headerIcon
+    // The New Page's toggle has its mode raised; the mode's icon goes where the magnifier was.
+    let modeIcon = model.newPageMode.flatMap { $0 == .search ? nil : $0.icon }
+    let headerSpec = modeIcon ?? (showsModeChip ? nil : model.headerIcon)
     let headerURL = headerSpec?.imageURL
     let headerImageID = headerURL.flatMap { system.imageCache.image(for: $0, offline: model.isPrivate) }.map(ObjectIdentifier.init)
     let headerNothing = headerURL.map { system.imageCache.foundNothing(for: $0) } ?? false
@@ -849,7 +876,7 @@ final class LazySearch: NSView {
         IconGlyph.draw(icon, Self.headerPageIconStyle(),
                        cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
       }
-      if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: 20, weight: .medium, size: 20, height: 20),
+      if let drawn = headerDrawn ?? IconGlyph.draw(.symbol("magnifyingglass"), .init(color: .textPrimary, fontSize: embedded == nil ? 20 : 17, weight: .medium, size: 20, height: 20),
                                                    cache: nil, offline: false, appearance: appearance, scale: scale) {
         return (Shown.Drawn(glyph: drawn, safari: headerSpec == .symbol("safari")),
                 headerDrawn != nil ? (headerSpec ?? .symbol("magnifyingglass")) : .symbol("magnifyingglass"))
@@ -862,7 +889,12 @@ final class LazySearch: NSView {
     s.picking = model.isPickingHistory
     s.pickCount = model.historyPicks.count
     s.tabHint = model.tabTarget.map { LazySearchModel.tabHint(for: $0.mode) }
-    s.modifierChips = model.modifierChips
+    s.showsNextMode = model.stepsNewPageMode
+    s.asking = model.newPageMode == .ask
+    // Beside the hint only one turned on by hand, so it's never on unseen.
+    s.modifierChips = model.modifierChips.filter { modifier in
+      !s.showsNextMode || (model.lockedModifiers.contains(modifier) && !model.openingModifiers.contains(modifier))
+    }
     s.locked = model.lockedModifiers
     s.pressed = model.pressedModifiers
     // The ghost completion behind the field: what was typed in clear, then the rest and the hint at secondary 50 %.
@@ -884,7 +916,8 @@ final class LazySearch: NSView {
     s.highlightTint = highlightColor(for: model.flatOptions[safe: s.highlighted])
     s.slides = historySlides()
     s.openCredit = model.openCredit
-    s.typing = !model.searchText.isEmpty || model.filter != nil || model.siteSearch != nil || model.omniboxExtension != nil
+    s.typing = !s.asking && !model.newPageWaitsForWords
+      && (!model.searchText.isEmpty || model.filter != nil || model.siteSearch != nil || model.omniboxExtension != nil)
     var row = RowContext()
     row.drawnIconsRevision = drawnIconsRevision
     row.logoChoice = logoChoice
@@ -967,7 +1000,7 @@ final class LazySearch: NSView {
       keyboardMoved(from: previous, to: model.highlightedIndex, options: options)
     }
     field.update(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count,
-                                  isWarmUp: isWarmUp, embedded: embedded))
+                                  isWarmUp: isWarmUp, embedded: embedded, shortPlaceholder: embeddedShortPlaceholder))
     // ⌘T on the New Page's own search with text: the caret back in the field, its text selected.
     if model.fieldFocusRequests != lastFocusRequests {
       lastFocusRequests = model.fieldFocusRequests
@@ -1275,7 +1308,8 @@ final class LazySearch: NSView {
   private func modeChipSpecs() -> [ModeChipSpec] {
     let accent = palette?.accent ?? .accentMain
     var specs: [ModeChipSpec] = []
-    if let filter = model.filter, filter != .ai {
+    // None for the modes of the New Page's toggle: it says which.
+    if let filter = model.filter, filter != .ai, model.newPageMode == nil {
       let remove: @MainActor (LazySearchModel) -> Void = { $0.filter = nil }
       switch filter {
       case .agent(let id, let name):
@@ -1322,7 +1356,7 @@ final class LazySearch: NSView {
 
   /// A mode shows as a chip: the field keeps the plain magnifier then (`showsModeChip`).
   private var showsModeChip: Bool {
-    (model.filter != nil && model.filter != .ai) || model.omniboxExtension != nil || model.siteSearch != nil
+    (model.filter != nil && model.filter != .ai && model.newPageMode == nil) || model.omniboxExtension != nil || model.siteSearch != nil
   }
 
   private func updatePrefixChips() {
@@ -1703,6 +1737,8 @@ final class LazySearch: NSView {
     let headerInset = inPanel ? 0 : embeddedHeaderInset
     let headerWidth = bounds.width - 2 * headerInset
     let iconX = Self.headerIconX(inset: headerInset)
+    // Ask has its agent's button on the row under its words.
+    headerIcon.isHidden = shown.asking
     if let drawn = shown.headerIcon {
       drawn.glyph.apply(to: headerIcon)
       // Leading in its 25 pt frame, centered on the 60 pt header.
@@ -1727,6 +1763,7 @@ final class LazySearch: NSView {
     // 20 pt in from the card's edge (`clip.bounds.width + 1` in the clip's coordinates): the header's trailing 20 pt
     // counts from the card's edge, not the clip's 1 pt in (from the clip, the chips sat 1 px left).
     var trailing = Self.chipsEnd(clipWidth: clip.bounds.width, inset: headerInset)
+    if embeddedTrailing > 0 { trailing = min(trailing, bounds.width - headerInset - embeddedTrailing) }
     // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
       let end = clip.bounds.width + 1 - 16
@@ -1810,6 +1847,13 @@ final class LazySearch: NSView {
     // 244.0/207.0, here 243.5/206.5 before); the clip sits on whole pixels in the card, the card on the window's.
     LayerMotion.set(field.field, frame: Pixel.origin(field.field.frame(forAlignmentRect: fieldRect), scale: scale), animation: motion,
                         gated: false)
+    // Ask's own field lies over this one, its words in the same place: this one shows nothing, and stays, so it can hand
+    // the keyboard over.
+    let fieldAlpha: CGFloat = shown.asking ? 0 : 1
+    if field.field.alphaValue != fieldAlpha {
+      field.field.alphaValue = fieldAlpha
+      field.field.setAccessibilityHidden(shown.asking)
+    }
     // The ghost completion behind the field (`shown.ghost`: empty when there's nothing to complete) starts at the
     // field's alignment rect; the label's own 2 pt inset comes off.
     ghost.setIfChanged(shown.ghost)

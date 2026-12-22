@@ -10,8 +10,10 @@ import Observation
 @Observable
 public final class LazySearchModel {
   public static let defaultPlaceholder = "Search or ask a question"
-  /// In private browsing, where Dew Agent is off.
+  /// In private browsing, where Dew Agent is off, and on a New Page whose toggle has Ask of its own.
   public static let privatePlaceholder = "Search or type an address"
+  /// On a New Page too narrow for a longer one whole.
+  public static let shortPlaceholder = "Search"
   public static let historyPageSize = 100
   /// Maximum number of live search-engine suggestion rows listed under the top rows.
   public static let searchSuggestionLimit = 2
@@ -327,6 +329,9 @@ public final class LazySearchModel {
     get { filterValue }
     set {
       guard newValue != filterValue else { return }
+      if newValue != .command { commandsWaitForWords = false }
+      let modeBefore = newPageMode
+      defer { if newPageMode != modeBefore { onNewPageModeChange?() } }
       filterValue = newValue
       // Another list: its first row, as entering a mode does (⌫ out of Commands kept the row the highlight was on, and
       // Enter ran what was there on the empty bar).
@@ -340,6 +345,10 @@ public final class LazySearchModel {
       requestKeptPages()
     }
   }
+
+  /// The New Page's own search went to another of its modes: called at once, in the key or click that did it, so the
+  /// field that takes the next key is in place before it comes.
+  @ObservationIgnored public var onNewPageModeChange: (@MainActor () -> Void)?
 
   /// The row whose credit its ⓘ has opened (an answer's rates, cited), by id; closed again when the text changes.
   public private(set) var openCredit: String?
@@ -575,6 +584,7 @@ public final class LazySearchModel {
   /// pressing Enter while an embedded empty New Page snapshot is deferred never drops the key.
   public var keyboardOptionCount: Int {
     if !flatOptions.isEmpty { return flatOptions.count }
+    if newPageWaitsForWords { return 0 }
     return (snapshotDeferred || emptyBarNeedsFullRecompute) && !snapshot.walkthroughOnPagesStep ? 1 : 0
   }
 
@@ -670,7 +680,8 @@ public final class LazySearchModel {
   public var placeholder: String {
     if let siteSearch { return "Search \(siteSearch.name)" }
     guard let placeholder = filterValue?.placeholder, !placeholder.isEmpty else {
-      return isPrivate ? Self.privatePlaceholder : Self.defaultPlaceholder
+      // A New Page whose toggle has Ask: asking is its own mode there.
+      return isPrivate || newPageModes.contains(.ask) ? Self.privatePlaceholder : Self.defaultPlaceholder
     }
     return placeholder
   }
@@ -687,6 +698,8 @@ public final class LazySearchModel {
   public struct Draft {
     var text: String
     var filter: LazySearchFilter?
+    /// `newPageWaitsForWords`' own.
+    var commandsWaitForWords: Bool
     var siteSearch: SiteSearch?
     var omniboxExtension: ExtensionSummary?
     /// The chips turned on in it, not the one it opened with (`openingModifiers`): the page may be in the other pane now.
@@ -701,7 +714,7 @@ public final class LazySearchModel {
   /// What's in the field now; nil when nothing is, or as an option runs: the search is used then, whatever it says.
   public var draft: Draft? {
     guard !disabled, !performing, hasSomethingInField else { return nil }
-    return Draft(text: text, filter: filterValue, siteSearch: siteSearch, omniboxExtension: omniboxExtension,
+    return Draft(text: text, filter: filterValue, commandsWaitForWords: commandsWaitForWords, siteSearch: siteSearch, omniboxExtension: omniboxExtension,
                  addedModifiers: lockedModifiers.subtracting(openingModifiers),
                  textNotTypedByPerson: textNotTypedByPerson, textByAgent: textByAgent)
   }
@@ -715,6 +728,7 @@ public final class LazySearchModel {
     lockedModifiers = openingModifiers.union(draft.addedModifiers)
     siteSearch = draft.siteSearch
     omniboxExtension = draft.omniboxExtension
+    commandsWaitForWords = draft.commandsWaitForWords
     filter = draft.filter
     if text == draft.text { recompute() } else { searchText = draft.text }
     textNotTypedByPerson = draft.textNotTypedByPerson
@@ -724,8 +738,58 @@ public final class LazySearchModel {
   }
 
   /// The New Page's own search frosts its page (`TypingFrost`): it has something in the field. Clearing the field
-  /// ends it; the field's focus, the window going inactive or another bar over the page don't touch it.
-  public var frostsItsNewPage: Bool { isNewPagesOwnSearch && hasSomethingInField }
+  /// ends it; the field's focus, the window going inactive or another bar over the page don't touch it. Asking lists
+  /// nothing over the picture, so the page stays clear.
+  public var frostsItsNewPage: Bool { isNewPagesOwnSearch && hasSomethingInField && newPageMode != .ask && !newPageWaitsForWords }
+
+  /// Commands reached with a New Page's toggle, nothing typed: the bar alone, as in Search, its rows coming with the first
+  /// letter. ⌘K's Commands lists them all.
+  public var newPageWaitsForWords: Bool { commandsWaitForWords && text.isEmpty && newPageMode == .commands }
+  private var commandsWaitForWords = false
+
+  /// The modes this search's toggle offers; none for any other bar.
+  public var newPageModes: [NewPageSearchMode] {
+    isNewPagesOwnSearch ? env.newPageSearchModes(isPrivate: isPrivate) : []
+  }
+
+  /// The toggle's mode the search is in; nil with no toggle, or in a mode of its own (a site's search, History).
+  public var newPageMode: NewPageSearchMode? {
+    guard siteSearch == nil, omniboxExtension == nil else { return nil }
+    return newPageModes.first { $0.filter == filterValue }
+  }
+
+  /// ⇥ goes to the next of the toggle's modes, and the field's end says so: nothing is typed.
+  public var stepsNewPageMode: Bool {
+    newPageMode != nil && newPageModes.count > 1 && text.trimmingCharacters(in: .whitespaces).isEmpty
+  }
+
+  /// The mode ⇥ goes to, or ⇧⇥ (`backward`); nil with no other to go to.
+  public func nextNewPageMode(backward: Bool = false) -> NewPageSearchMode? {
+    let modes = newPageModes
+    guard modes.count > 1, let mode = newPageMode, let at = modes.firstIndex(of: mode) else { return nil }
+    return modes[(at + (backward ? modes.count - 1 : 1)) % modes.count]
+  }
+
+  /// Goes to `mode` (the toggle, ⇥), out of a site's search or a list of its own too. What's typed goes along; Ask takes it
+  /// into its own field.
+  public func setNewPageMode(_ mode: NewPageSearchMode) {
+    guard !disabled, mode != newPageMode, newPageModes.contains(mode) else { return }
+    if isPickingHistory { cancelHistoryPicks() }
+    clearSiteSearch()
+    if omniboxExtension != nil { setOmniboxExtension(nil) }
+    commandsWaitForWords = mode == .commands
+    filter = mode.filter
+  }
+
+  /// Takes what's in the field out of it, for Ask's own field (typed before the switch, or dictated), with whose words
+  /// they are. Nil when it's empty.
+  public func takeWordsForAsk() -> (words: String, byAgent: Bool, notTyped: Bool)? {
+    guard newPageMode == .ask, !text.isEmpty else { return nil }
+    let taken = (text, textByAgent || AgentInput.isActive, textNotTypedByPerson)
+    searchText = ""
+    textRevision += 1
+    return taken
+  }
 
   /// Modifier chips shown right of the field. The New Page's own search has no ⌥ Replace: there's nothing on a New Page
   /// to replace.
@@ -1834,8 +1898,8 @@ public final class LazySearchModel {
     computeCount += 1
     // Here, before the view draws the new rows: a new row's hover can come in the same update as they do.
     restingPointer.rest()
-    if snapshotDeferred {
-      if hasSomethingInField || omniboxExtension != nil {
+    if snapshotDeferred || newPageWaitsForWords {
+      if !newPageWaitsForWords, hasSomethingInField || omniboxExtension != nil {
         materializeFullSnapshot()
       } else {
         sections = []
@@ -1932,7 +1996,7 @@ extension LazySearchModel {
   /// Tab before the field moves the highlight. Returns true when Tab did something here instead:
   /// - what's typed is a mode's keyword ("yt", "agents", "ask") → that mode;
   /// - the highlighted row goes somewhere (`tabMode(for:)`) → there;
-  /// - an empty bar → every command (⌘K's list).
+  /// - an empty bar → every command (⌘K's list); on a New Page, the next of its toggle's modes (`NewPageSearchMode`).
   /// Otherwise (false) the field completes what's typed: the gray completion (a website's address, a search suggestion),
   /// else the next row. Tab only ever acts on the highlighted row: another row's Site Search further down never takes
   /// it, so Tab still completes a typed address.
@@ -1967,6 +2031,8 @@ extension LazySearchModel {
     // One letter with a gray completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
     // A highlighted prefix suggestion also owns Tab so pressing ⇥ fills the gray suffix instead of entering a keyword mode.
     if completesOneLetter || completesHighlightedSuggestion { return nil }
+    // The New Page's toggle has ⇥ there (`stepsNewPageMode`).
+    if stepsNewPageMode { return nil }
     func keywordTarget(_ mode: LazySearchMode) -> (index: Int, mode: LazySearchMode)? {
       func drawsTabKey(_ option: LazySearchOption) -> Bool { option.style != .passage && option.style != .history }
       let index = flatOptions.firstIndex { $0.action == .enterMode(mode) }
@@ -2124,6 +2190,10 @@ extension LazySearchModel {
   }
 
   public func handleTab(backward: Bool = false) -> Bool {
+    if stepsNewPageMode, let next = nextNewPageMode(backward: backward) {
+      setNewPageMode(next)
+      return true
+    }
     guard !backward else { return false }
     if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) || Self.isAppMode($0) ? nil : $0 }) {
       enterMode(mode)
@@ -2200,6 +2270,7 @@ extension LazySearchModel {
     case .filter(let filter):
       text = ""
       textRevision += 1
+      commandsWaitForWords = false
       if self.filter == filter { recompute() } else { self.filter = filter }
     }
   }

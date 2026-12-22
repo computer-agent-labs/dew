@@ -20,8 +20,12 @@ enum CommandBarFieldRegistry {
   /// The text was first edited in the field of the presentation (`KeyboardMonitor`'s opening timings).
   static var fieldDidEdit: ((_ session: UUID?) -> Void)?
 
-  /// Whether `responder` is the field editor currently editing the Lazy Search field.
+  /// The text view that has the bar's keyboard in its field's place (a New Page's Ask): its keys are the bar's.
+  static weak var standIn: NSTextView?
+
+  /// Whether `responder` is the field editor currently editing the Lazy Search field, or what stands in for it.
   static func isCommandBarFieldEditor(_ responder: NSResponder) -> Bool {
+    if let standIn, responder === standIn { return true }
     guard let field, let textView = responder as? NSTextView, textView.isFieldEditor else { return false }
     return (textView.delegate as? NSTextField) === field
   }
@@ -43,6 +47,9 @@ final class NavigableNSTextField: NSTextField {
   var rowDelete: (() -> Bool)?
   private var didAutoFocus = false
   private(set) var tookKeyboard = false
+  /// Asked as the field would take the keyboard: true when another view took it in its place (a New Page's Ask, whose
+  /// field lies over this one). The bar counts as focused then, so keys held for it are let go to that view.
+  var givesKeyboard: (() -> Bool)?
   /// The caret or selection to put back as the field next takes the keyboard (a New Page's own search coming back from
   /// under another bar or a dialog), instead of selecting all; used once.
   var selectionOnFocus: NSRange?
@@ -70,6 +77,11 @@ final class NavigableNSTextField: NSTextField {
     let registered = CommandBarFieldRegistry.field === self
     // A command bar's field left from a bar that was dismissed or replaced meanwhile.
     if commandBarSession != nil, !registered || !CommandBarFieldRegistry.isCurrentSession(commandBarSession) { return false }
+    if givesKeyboard?() == true {
+      tookKeyboard = true
+      if registered { announceKeyboard(in: window) }
+      return true
+    }
     guard window.makeFirstResponder(self), let editor = currentEditor(), window.firstResponder === editor else { return false }
     tookKeyboard = true
     if let range = selectionOnFocus, range.location + range.length <= (stringValue as NSString).length {
@@ -95,7 +107,7 @@ final class NavigableNSTextField: NSTextField {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.stopWaitingForKeyWindow()
-        guard self.window === window, let editor = self.currentEditor(), window.firstResponder === editor,
+        guard self.window === window, let responder = window.firstResponder, CommandBarFieldRegistry.isCommandBarFieldEditor(responder),
               CommandBarFieldRegistry.field === self, CommandBarFieldRegistry.isCurrentSession(self.commandBarSession) else { return }
         CommandBarFieldRegistry.fieldTookKeyboard?(self.commandBarSession)
       }
@@ -152,6 +164,10 @@ final class NavigableNSTextField: NSTextField {
   /// clicked): the caret where it was. True once the field has it.
   @discardableResult
   func retakeKeyboard() -> Bool {
+    if givesKeyboard?() == true {
+      tookKeyboard = true
+      return true
+    }
     if let window, let editor = currentEditor(), window.firstResponder === editor { return true }
     tookKeyboard = false
     if selectionOnFocus == nil { selectionOnFocus = selectionAtEnd }

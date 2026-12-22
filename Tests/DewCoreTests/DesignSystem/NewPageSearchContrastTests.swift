@@ -197,8 +197,8 @@ final class NewPageSearchContrastTests: XCTestCase {
     if low.well < Contrast.text { failures.append("\(tag): placeholder in the well \(low.well)") }
   }
 
-  /// The cards' sizes: the field card 58 pt tall round a 46 pt well; the rows' card centered under it, 2.5 % of the
-  /// column past it on each side (680 → 714 pt of rows), the same both sides; a narrow pane shrinks the overhang first,
+  /// The cards' sizes: the field card 46 pt tall round the field's 38 pt well; the rows' card centered under it, 2.5 % of
+  /// the column past it on each side (760 → 798 pt of rows), the same both sides; a narrow pane shrinks the overhang first,
   /// never below the field card's width; the last row's drop shadow never cut.
   func testTheCardsAndTheirSizes() {
     let spec = NewPageSearchLook.spec
@@ -207,7 +207,7 @@ final class NewPageSearchContrastTests: XCTestCase {
     XCTAssertEqual(spec.shownRows(9, typing: true), 6)
     // No width floor: a 200 pt Side Page keeps margins and a field.
     XCTAssertEqual(spec.columnWidth(in: 200), 176)
-    XCTAssertEqual(spec.columnWidth(in: 1400), 680)
+    XCTAssertEqual(spec.columnWidth(in: 1400), 760)
     // The carved mark: centered over the field's card, clear of it and the band, lifted by the tour's line; none where a
     // short pane has no room, and none pressed against a narrow one's sides.
     let pane = CGRect(x: 0, y: 40, width: 1200, height: 760)
@@ -219,12 +219,12 @@ final class NewPageSearchContrastTests: XCTestCase {
     XCTAssertNil(spec.markFrame(in: CGRect(x: 0, y: 40, width: 1200, height: 380)))
     XCTAssertNotNil(spec.markFrame(in: CGRect(x: 0, y: 40, width: 200, height: 760)))
     XCTAssertNil(spec.markFrame(in: CGRect(x: 0, y: 40, width: 70, height: 760)))
-    // The well 6 pt into its card; the rows' card 10 pt under it, 8 pt round the bar; the first row 8 pt into it.
-    let field = CGRect(x: 258, y: 252, width: 684, height: 46)
-    let bar = CGRect(x: 243, y: 252, width: 714, height: 46 + spec.listGap + 270 + 8)
+    // The well 4 pt into its card; the rows' card 10 pt under it, 8 pt round the bar; the first row 8 pt into it.
+    let field = CGRect(x: 216, y: 252, width: 768, height: 38)
+    let bar = CGRect(x: 201, y: 252, width: 798, height: 38 + spec.listGap + 270 + 8)
     let cards = spec.cards(field: field, bar: bar, rowsShown: true)
     let rows = try? XCTUnwrap(cards.rows)
-    XCTAssertEqual(cards.field, CGRect(x: 252, y: 246, width: 696, height: 58))
+    XCTAssertEqual(cards.field, CGRect(x: 212, y: 248, width: 776, height: 46))
     XCTAssertEqual(rows?.minX, bar.minX - NewPageSearchLook.Spec.pad)
     XCTAssertEqual(rows?.width, bar.width + 2 * NewPageSearchLook.Spec.pad)
     XCTAssertEqual(rows?.minY, cards.field.maxY + NewPageSearchLook.Spec.cardGap)
@@ -250,9 +250,9 @@ final class NewPageSearchContrastTests: XCTestCase {
     // As `NewPageSearchHost` lays them out, in the main pane, the captures' pane, panes just past the field and a narrow
     // Side pane: the rows' card centered under the field card, past it by exactly the same on both sides, never narrower,
     // inside the narrow-pane margins.
-    let overhangs: [String: CGFloat] = ["main 1200x760": 17, "captures 876x742": 17, "780": 17, "760": 8, "Side 420x742": 0, "Side 200": 0]
-    for pane in Self.panes + [Pane(name: "780", size: CGSize(width: 780, height: 742), band: 40),
-                              Pane(name: "760", size: CGSize(width: 760, height: 742), band: 40),
+    let overhangs: [String: CGFloat] = ["main 1200x760": 19, "captures 876x742": 19, "840": 8, "780": 0, "Side 420x742": 0, "Side 200": 0]
+    for pane in Self.panes + [Pane(name: "840", size: CGSize(width: 840, height: 742), band: 40),
+                              Pane(name: "780", size: CGSize(width: 780, height: 742), band: 40),
                               Pane(name: "Side 200", size: CGSize(width: 200, height: 600), band: 40)] {
       let placed = Self.cards(pane, rows: true)
       guard let rows = placed.rows else {
@@ -260,7 +260,7 @@ final class NewPageSearchContrastTests: XCTestCase {
         continue
       }
       let tag = pane.name
-      XCTAssertEqual(placed.field.height, 58, tag)
+      XCTAssertEqual(placed.field.height, 46, tag)
       XCTAssertEqual(placed.field.midX, pane.size.width / 2, accuracy: 0.5, tag)
       let left = placed.field.minX - rows.minX, right = rows.maxX - placed.field.maxX
       XCTAssertEqual(left, right, "\(tag): the same overhang both sides")
@@ -271,16 +271,16 @@ final class NewPageSearchContrastTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(rows.minX + NewPageSearchLook.Spec.pad, margin, tag)
       XCTAssertLessThanOrEqual(rows.maxX - NewPageSearchLook.Spec.pad, pane.size.width - margin, tag)
     }
-    // At full width: the field card 696 × 58; the rows 1.05 × the 680 pt column (714 pt), their card 730.
+    // At full width: the field card 776 × 46; the rows 1.05 × the 760 pt column (798 pt), their card 814.
     let main = Self.cards(Self.panes[0], rows: true)
-    XCTAssertEqual(main.field.size, CGSize(width: 696, height: 58))
-    XCTAssertEqual(main.rows?.width, 696 + 2 * 17)
-    XCTAssertEqual((main.rows?.width ?? 0) - 2 * NewPageSearchLook.Spec.pad, 680 * 1.05, accuracy: 0.001)
-    // A narrower pane: the overhang goes first (the column keeps its 680), then the narrow-pane margins and the field.
-    XCTAssertEqual(spec.columnWidth(in: 760), 680)
+    XCTAssertEqual(main.field.size, CGSize(width: 776, height: 46))
+    XCTAssertEqual(main.rows?.width, 776 + 2 * 19)
+    XCTAssertEqual((main.rows?.width ?? 0) - 2 * NewPageSearchLook.Spec.pad, 760 * 1.05, accuracy: 0.001)
+    // A narrower pane: the overhang goes first (the column keeps its 760), then the narrow-pane margins and the field.
+    XCTAssertEqual(spec.columnWidth(in: 840), 760)
     XCTAssertEqual(spec.columnWidth(in: 420), 380)
-    // The well keeps the field card's shape: 6 pt of glass round a 46 pt well, as wide as the card less its glass.
+    // The well keeps the field card's shape: 4 pt of glass round a 38 pt well, as wide as the card less its glass.
     XCTAssertEqual(main.field.insetBy(dx: spec.fieldPad, dy: spec.fieldPad).height, spec.fieldHeight)
-    XCTAssertEqual(spec.wellWidth(column: 680) + 2 * spec.fieldPad, 696)
+    XCTAssertEqual(spec.wellWidth(column: 760) + 2 * spec.fieldPad, 776)
   }
 }

@@ -155,6 +155,7 @@ final class CommandSystem {
       guard let card = hints.tourCard else { return !hints.isReplayStarting(in: app) }
       return card.windowNumber != window.windowNumber
     }
+    env.newPageAsksDew = { AppExtras.newPageAsk != nil }
     env.modalDismissing = { [weak self] modal, next in
       if case .lazySearch = modal {
         self?.cancelCommandPreload()
