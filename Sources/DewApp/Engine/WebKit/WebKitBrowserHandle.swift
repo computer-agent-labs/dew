@@ -1628,8 +1628,9 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   private var fieldScripts: [WKUserScript] = []
 
   /// Dew's field and passkey scripts for this page's next documents, in place of the last ones. WebKit can't take out
-  /// one user script, so all go and come back, Dew's first and then the others (`WebKitPageScripts`', DevTools',
-  /// extensions') in their order (`WebKitFieldScripts.pageScripts`).
+  /// one user script, so all go and come back, Dew's first and then the others (`WebKitPageScripts`', DevTools') in their
+  /// order (`WebKitFieldScripts.pageScripts`). The extensions' content scripts never go: they stay ahead of Dew's new
+  /// ones and aren't added again (`WebKitFieldScripts.toAdd`).
   func setPageScripts(_ scripts: [WKUserScript]) {
     guard !closed else { return }
     // Running without Dew: Dew's scripts are held out of the page (`rebuildUserScripts`), the new ones with them.
