@@ -53,13 +53,23 @@ final class WorkspaceRingTests: XCTestCase {
     func plan(_ width: CGFloat, own: Int = 0, offsets: [Int] = [-2, -1, 0, 1, 2]) -> WorkspaceBarPlan {
       WorkspaceBarPlan(offsets: offsets, own: own, width: width, corner: 35)
     }
-    XCTAssertEqual(plan(299).workspaces, [-2, -1, 0, 1, 2])
-    XCTAssertEqual([214, 184, 154, 124, 94, 40].map { plan($0).workspaces }, [[-1, 0, 1, 2], [-1, 0, 1], [0, 1], [0], [0], [0]])
+    // The bar is 16 pt narrower than the sidebar: 299 at the default width, 164 at the narrowest.
+    XCTAssertEqual([334, 299, 287].map { plan($0).workspaces }, Array(repeating: [-2, -1, 0, 1, 2], count: 3))
+    XCTAssertEqual([286, 245, 244, 236, 203, 202, 164, 160, 40].map { plan($0).workspaces },
+                   [[-1, 0, 1, 2], [-1, 0, 1, 2], [-1, 0, 1], [-1, 0, 1], [-1, 0, 1], [0, 1], [0, 1], [0], [0]])
     XCTAssertFalse(plan(40).folds)
-    // With two of the person's own buttons: the workspaces go first, down to the current one, then the buttons fold.
-    let own = [299, 214, 154, 124, 94].map { plan($0, own: 2) }
-    XCTAssertEqual(own.map(\.workspaces), [[-2, -1, 0, 1, 2], [0, 1], [0], [0], [0]])
-    XCTAssertEqual(own.map(\.own), [2, 2, 0, 0, 0])
-    XCTAssertEqual(own.map(\.folds), [false, false, true, true, true])
+    // With two of the person's own buttons: the workspaces go first, down to the current one; the buttons stay until the
+    // icons would touch, then fold.
+    let own = [299, 236, 164, 154, 94].map { plan($0, own: 2) }
+    XCTAssertEqual(own.map(\.workspaces), [[-1, 0, 1], [0], [0], [0], [0]])
+    XCTAssertEqual(own.map(\.own), [2, 2, 2, 0, 0])
+    XCTAssertEqual(own.map(\.folds), [false, false, false, true, true])
+    // Three of them with two spaces between: at the default width the spaces go for a second workspace, not for the current
+    // one alone, where they stay until the buttons would fold.
+    func spacesFit(_ width: CGFloat, _ offsets: [Int]) -> Bool {
+      WorkspaceBarPlan.spacesFit(offsets: offsets, own: 5, width: width, corner: 35)
+    }
+    XCTAssertEqual([299, 245, 244].map { spacesFit($0, [0]) }, [true, true, false])
+    XCTAssertEqual([371, 370, 299].map { spacesFit($0, [0, 1]) }, [true, false, false])
   }
 }

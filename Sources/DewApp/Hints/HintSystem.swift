@@ -2193,6 +2193,7 @@ final class HintSystem {
             "\(tour.app.map(rowIsOn) ?? false)", "\(tour.app.map(opensFromCorner) ?? false)",
             "\(tour.app?.workspaceRow?.phase ?? .hidden)",
             "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.workspaceRow?.isInteractive ?? false)",
+            "\(tourBackButton(tour.app))",
             "\(tour.app?.layout.showLeftPanel ?? false)",
             "\(tour.app?.layout.leftPanelFloatingEnabled ?? false)",
             "\(services.commandSystem?.env.modals.modal != nil)", "\(tour.app?.isAnyModalShowing ?? false)",
@@ -2751,7 +2752,7 @@ final class HintSystem {
   /// rings it there as the way back.
   private func tourBackButton(_ app: AppState?) -> Bool {
     guard let app, rowIsOn(app), let stage = currentStageWorkspace(for: app), app.currentWorkspace !== stage else { return false }
-    return WorkspaceRing.around(app.currentWorkspace, in: app.library).values.contains { $0 === stage }
+    return app.workspaceRow?.inBottomBar.contains(stage.id) == true
   }
 
   private var omittedExercises: Set<TourStep> {

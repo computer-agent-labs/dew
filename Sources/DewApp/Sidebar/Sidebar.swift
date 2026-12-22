@@ -1160,6 +1160,11 @@ final class Sidebar: NSView {
   /// some.
   private func layoutBottomRow(left: CGFloat, width: CGFloat, y: CGFloat) {
     let side = SidebarCornerButton.cell
+    // The tour says whether the way back is here.
+    defer {
+      let inBar = Set(bottomWorkspaces.filter { !$0.isHidden }.map(\.workspace.id))
+      if app.workspaceRow.inBottomBar != inBar { app.workspaceRow.inBottomBar = inBar }
+    }
     let items = bottomButtons.shown.items
     let corners = showsCorners
     if let all = cornerAllWorkspaces {
@@ -1187,7 +1192,7 @@ final class Sidebar: NSView {
     }
     let offsets = bottomWorkspaces.map(\.offset)
     // The spaces give up their room before anything goes.
-    if offsets.count + own.count > WorkspaceBarPlan.places(width: width, corner: side) { own.removeAll { $0.view == nil } }
+    if !WorkspaceBarPlan.spacesFit(offsets: offsets, own: own.count, width: width, corner: side) { own.removeAll { $0.view == nil } }
     let plan = WorkspaceBarPlan(offsets: offsets, own: own.count, width: width, corner: side)
     var views: [NSView?] = []
     for button in bottomWorkspaces {

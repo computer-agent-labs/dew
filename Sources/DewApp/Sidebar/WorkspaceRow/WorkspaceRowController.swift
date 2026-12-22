@@ -115,6 +115,8 @@ final class WorkspaceRowController {
   /// has that button hidden: the title opens it, under itself.
   @ObservationIgnored private(set) weak var cornerAnchor: NSView?
   private(set) var opensFromCorner = false
+  /// The workspaces the sidebar's bottom bar shows, as last laid out (`Sidebar.layoutBottomRow`): fewer in a narrow one.
+  var inBottomBar: Set<UUID> = []
   /// That button's frame, in the sidebar's coordinates.
   private var cornerFrame: CGRect? {
     guard opensFromCorner, stripDrop == nil, let cornerAnchor, let sidebarAnchor, cornerAnchor.window === sidebarAnchor.window else { return nil }

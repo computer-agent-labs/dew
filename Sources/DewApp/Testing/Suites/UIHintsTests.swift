@@ -3030,6 +3030,7 @@ extension UISuites {
       let (app, hints) = try tips(ctx, used: 0)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       try workspaceRowOn(ctx, app)
+      _ = try await ctx.workspace(d, "Tips hop past", tree: [("past", [])])
       let other = try await ctx.workspace(d, "Tips hop elsewhere", tree: [("other", [])])
       _ = try await ctx.workspace(d, "Tips hop home", tree: [("mine", [])])
       let home = try ctx.unwrap(app.currentWorkspace, "home")
@@ -3052,6 +3053,18 @@ extension UISuites {
       let said = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
       ctx.expect(said.contains("Your last one waits in the bar below"), "and says where it is", said)
       ctx.capture(w, "tips hopped to another workspace")
+      // One step past it in a narrow sidebar, the bar has room for the current one and the next: it isn't there to click.
+      let width = app.layout.leftPanelWidth
+      ctx.onCleanup { app.layout.leftPanelWidth = width }
+      let past = try ctx.unwrap(WorkspaceRing.around(home, in: app.library)[1], "the workspace after it")
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      app.actions.goToWorkspace(past)
+      @MainActor func cardSays(_ words: String) -> Bool { hints.tourCard.map { HintText.spoken($0.bodyParts).contains(words) } ?? false }
+      try await wait(ctx, hints, "out of the narrow bar, the card doesn't say it's there", timeout: 6) {
+        E2EViewFrames.frame("sidebar.bottomWorkspace.\(home.id.uuidString)", in: w) == nil && cardSays("Click your starting workspace")
+      }
+      app.layout.leftPanelWidth = width
+      try await wait(ctx, hints, "with room again, it does", timeout: 6) { cardSays("Your last one waits in the bar below") }
       await ctx.sleep(2.6)
       ctx.expect(hints.tourCard?.away == true && hints.tourStep == .workspaces, "nothing moves it on by itself")
       try await clickOnCard(ctx, hints, w, "tour.card.hopBack")

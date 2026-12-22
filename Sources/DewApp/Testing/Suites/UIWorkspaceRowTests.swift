@@ -1740,6 +1740,13 @@ extension UISuites {
         }
         ctx.expect(counts.first == 5 && zip(counts, counts.dropFirst()).allSatisfy { $0 - $1 == 1 }, "one at a time", "\(counts)")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-narrow")
+        // In between, fewer show and the icons stay well apart.
+        app.layout.leftPanelWidth = 252
+        try await ctx.waitUntil("one each way", timeout: 4) { bar() == ids(1...3) }
+        let ends = try ["sidebar.allWorkspaces", "sidebar.create"].map { try ctx.unwrap(E2EViewFrames.frame($0, in: w), $0).midX }
+        let middles = [ends[0]] + (try ws[1...3].map { try frame($0).midX }) + [ends[1]]
+        ctx.expect(zip(middles, middles.dropFirst()).allSatisfy { $1 - $0 >= WorkspaceBarPlan.roomyStep - 1 }, "well apart", "\(middles)")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-three")
         app.layout.leftPanelWidth = 315
         try await ctx.waitUntil("all five again", timeout: 4) { bar() == ids(0...4) }
       }
