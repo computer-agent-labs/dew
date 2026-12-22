@@ -344,7 +344,7 @@ final class HintSystem {
     send(.launched(ordinary: ordinary))
     // The two-launch rule ended it just now (`HintEngine.launched`): onboarding's setup kept across the quit goes too.
     if touring, !engine.ledger.tour.isActive { tourGaveUpAtLaunch = true }
-    if setupDone, !engine.ledger.setupFinished { send(.setupFinished(cohort: .fresh, tour: false)) }
+    if setupDone, !engine.ledger.setupFinished { send(.setupFinished(cohort: .fresh, tour: false, before: true)) }
     // A tour cut short by a quit after it ended: sweep any lingering practice pages or legacy Playground.
     if !engine.ledger.tour.isActive { sweepPracticePages() }
   }
@@ -754,7 +754,9 @@ final class HintSystem {
       context.flags.insert(.hasConnectedAgent)
     }
     // The workspaces the person made or was given: not incognito ones or Dew's own (Agent hub, the Playground).
-    context.stats[.workspaces] = services.library.workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }.count
+    let own = services.library.workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }
+    context.stats[.workspaces] = own.count
+    if own.contains(where: { $0.createdAt < HintCatalog.bottomBarArrived }) { context.flags.insert(.knewWorkspacesAtTheTop) }
     context.stats[.windowWidth] = Int(window.frame.width)
     context.stats.merge(statOverrides) { _, forced in forced }
     context.flags.formUnion(flagOverrides)
@@ -1002,6 +1004,9 @@ final class HintSystem {
       let fromCorner = targetApp.map(opensFromCorner) ?? true
       return (copy.title, HintCatalog.workspaceTipBody(row: row, fromCorner: fromCorner), [])
     }
+    if hint == .workspacesMoved {
+      return (copy.title, HintCatalog.workspacesMovedBody(fromCorner: targetApp.map(opensFromCorner) ?? true), [])
+    }
     if hint == .agentsHub {
       let row = targetApp.map(rowIsOn) ?? true
       let fromCorner = targetApp.map(opensFromCorner) ?? true
@@ -1122,7 +1127,7 @@ final class HintSystem {
         : definition.copy.icon
       let icon = HintCatalog.sanitizedIcon(rawIcon, fallback: definition.copy.icon)
       presentCompact(token: token, hint: presentation.hint, icon: icon, title: wording.title, text: wording.text, keys: wording.keys, in: app)
-    case .card:
+    case .card, .announcement:
       if presentation.hint == .markDone, let active = app.currentWorkspace?.primaryTab, !active.pinned {
         cardDoneRow = active.id
         setRowTargets(for: app, window)
@@ -1153,7 +1158,8 @@ final class HintSystem {
     }
     return HintCardModel(token: token, hint: hint, icon: HintCatalog.sanitizedIcon(definition.copy.icon), title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
-                         keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false)
+                         keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false,
+                         isAnnouncement: definition.style == .announcement)
   }
 
   // The card UI (`HintPresenter`) reports back. It shows the card and says what the person did with it; the times are
@@ -3081,7 +3087,8 @@ final class HintSystem {
 
   /// Tests: Tips as on a profile that just finished setup without a tour, with nothing learned or shown yet. Whatever
   /// was up goes, a Playground left over is put away, and the timers only move with `advance` from here on.
-  func startOverForTests() {
+  /// `before`: as on a profile set up in an older Dew, with the crucial hints' safety nets on, so its announcements come.
+  func startOverForTests(before: Bool = false) {
     guard isEnabled else { return }
     holdsTimers = true
     compact = nil
@@ -3117,7 +3124,7 @@ final class HintSystem {
     defaults.removeObject(forKey: Self.dewAgentSetupKey)
     engine = HintEngine(ledger: HintLedger())
     // (Without the crucial hints' safety nets: a test that uses Dew for half an hour is offered nothing by itself.)
-    engine.pacing.safetyNets = false
+    engine.pacing.safetyNets = before
     tokenEpoch = Self.newTokenEpoch()
     folderCardPage = nil
     folderCardWorkspace = nil
@@ -3128,7 +3135,7 @@ final class HintSystem {
     clearTourSections()
     sweepPracticePages(clearHome: true)
     send(.launched(ordinary: true))
-    send(.setupFinished(cohort: .fresh, tour: false))
+    send(.setupFinished(cohort: .fresh, tour: false, before: before))
   }
 
   /// What the engine would be told about the app right now.
@@ -3268,6 +3275,8 @@ struct HintCardModel: Equatable, Identifiable {
   var windowNumber: Int
   /// Just did what it teaches: the UI plays its "going home" exit, then drops it.
   var mastered: Bool
+  /// Drawn as the walkthrough's cards are (`HintStyle.announcement`).
+  var isAnnouncement = false
 }
 
 struct TourCardModel: Equatable {
@@ -3320,7 +3329,7 @@ enum HintText {
   /// The sentence split around its keycaps, control icons, and `**highlighted**` keywords.
   /// `{keys2}` is a second command's keycaps (`TourCopy.command2`: "press ⌘↑ and ⌘↓").
   static func parts(_ text: String, keys: [String], keys2: [String] = []) -> [HintTextPart] {
-    let hasMarkup = text.contains("{more}") || text.contains("{done}") || text.contains("**")
+    let hasMarkup = ["{more}", "{done}", "{box}", "**"].contains { text.contains($0) }
     guard (!keys.isEmpty && text.contains("{keys}")) || (!keys2.isEmpty && text.contains("{keys2}")) || hasMarkup else {
       let plain = withoutKeys(text)
       return plain.isEmpty ? [] : [.text(plain)]
@@ -3337,7 +3346,7 @@ enum HintText {
     }
     let tokens: [(String, HintTextPart?)] = [("{keys2}", keys2.isEmpty ? nil : .keys(keys2)),
                                               ("{keys}", keys.isEmpty ? nil : .keys(keys)), ("{more}", .icon("more")),
-                                              ("{done}", .icon("done"))]
+                                              ("{done}", .icon("done")), ("{box}", .icon("box"))]
     while true {
       let nextToken = tokens.compactMap { token -> (Range<Substring.Index>, HintTextPart?)? in
         rest.range(of: token.0).map { ($0, token.1) }
@@ -3373,9 +3382,19 @@ enum HintText {
   static func withoutKeys(_ text: String) -> String {
     var out = HintCatalog.plainText(text).replacingOccurrences(of: "{keys2}", with: "").replacingOccurrences(of: "{keys}", with: "")
       .replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓")
+      .replacingOccurrences(of: "{box}", with: iconName("box"))
     while out.contains("  ") { out = out.replacingOccurrences(of: "  ", with: " ") }
     for mark in [",", ".", ":", ";"] { out = out.replacingOccurrences(of: " \(mark)", with: mark) }
     return out.trimmingCharacters(in: .whitespaces)
+  }
+
+  /// What a control's icon in the words is called, as its button is to VoiceOver.
+  static func iconName(_ name: String) -> String {
+    switch name {
+    case "done": "check mark"
+    case "box": "Workspaces"
+    default: "More"
+    }
   }
 
   /// What VoiceOver says: the keys spelled as words ("command K").
@@ -3384,7 +3403,7 @@ enum HintText {
       switch part {
       case .text(let text), .emphasis(let text): return text
       case .keys(let keys): return keys.joined(separator: " ")
-      case .icon(let name): return name == "done" ? "check mark" : "More"
+      case .icon(let name): return iconName(name)
       }
     }.joined().trimmingCharacters(in: .whitespaces)
   }

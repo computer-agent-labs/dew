@@ -212,7 +212,9 @@ final class AllWorkspacesButton: NSView {
 
   private func open() {
     if opensPicker {
+      let opens = !app.workspaceRow.isPinned
       app.workspaceRow.iconClicked()
+      if opens { app.actions.hints.signal(.workspacePickerOpened) }
     } else {
       app.commandSystem?.env.run(.showAllWorkspaces)
     }

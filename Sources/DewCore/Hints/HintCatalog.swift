@@ -12,6 +12,8 @@ public struct HintID: RawRepresentable, Hashable, Sendable, Codable, Expressible
   public static let siteSearch: HintID = "site-search"
   /// Lazy Search from anywhere (Footer Strip when returning to Dew, or inside a 2nd+ Mini Window).
   public static let lazyAnywhere: HintID = "lazy-anywhere"
+  /// The bottom bar, where the workspaces went, for someone who used Dew before they did.
+  public static let workspacesMoved: HintID = "workspaces-moved"
   /// The Workspaces sheet, for someone with three or more workspaces.
   public static let overview: HintID = "overview"
   /// Bottom-right "+" Create menu in the sidebar.
@@ -98,6 +100,10 @@ public enum HintStyle: String, Sendable {
   case card
   /// One line and its keys, where toasts show.
   case compact
+  /// Something Dew moved, told once to whoever knew it at its old place: the walkthrough's large card, its circle and arrow
+  /// on the new one. Never for someone who set Dew up with it already there. One left unanswered comes back, up to
+  /// `HintPacing.announcementShows` times.
+  case announcement
 }
 
 public struct HintCopy: Sendable, Equatable {
@@ -170,10 +176,14 @@ public struct HintDefinition: Sendable, Equatable {
 /// about; none repeats the tour for
 /// someone who took it. Copy leads with the user takeaway (what the feature does and why it matters) followed by
 /// the action, in two short sentences at most. Short enough to stay a tip: a title is one line of `titleLimit`
-/// characters at most, a body `bodyLimit`.
+/// characters at most, a body `bodyLimit`. An announcement has the walkthrough's large card and its room
+/// (`TourScript.bodyLimit`, three sentences): what moved, then how to use it there.
 public enum HintCatalog {
   public static let titleLimit = 26
   public static let bodyLimit = 110
+  /// When the workspaces came to the sidebar's bottom bar (22 December 2026). Whoever has no workspace older than this set
+  /// Dew up with them there already, and nothing moved for them. (An import's workspaces are made as they come in.)
+  public static let bottomBarArrived = Date(timeIntervalSince1970: 1_797_930_670)
   /// Strips inline `**…**` emphasis markers so copy-length checks and plain-text surfaces measure visible characters.
   public static func plainText(_ text: String) -> String { text.replacingOccurrences(of: "**", with: "") }
   /// Banned sparkle/star/wand SF Symbols that must never appear on tips or AI surfaces.
@@ -187,6 +197,14 @@ public enum HintCatalog {
   }
 
   public static let all: [HintDefinition] = [
+    // MARK: What moved (the walkthrough's large card, for someone who used Dew before)
+    HintDefinition(
+      id: .workspacesMoved, priority: 10, style: .announcement, anchor: .workspaceBar,
+      mastery: [.workspacePickerOpened], byUse: 0,
+      netNeeds: .all([.stat(.workspaces, atLeast: 2), .flag(.knewWorkspacesAtTheTop)]),
+      copy: HintCopy(icon: "rectangle.3.group", title: "Your workspaces moved",
+                     body: workspacesMovedBody())),
+
     // MARK: Contextual beside Lazy Search rows (rendered beside Lazy Search when their row appears)
     HintDefinition(
       id: .siteSearch, priority: 5, style: .compact,
@@ -501,6 +519,15 @@ public enum HintCatalog {
       : "Swipe on the sidebar or use the bar below. Click your workspace name to see them all."
   }
 
+  /// The `.workspacesMoved` card's words: the list opens from the bottom-left box, or from the workspace's name when that
+  /// box is hidden. (No workspace column: nothing moved there, and the bar isn't in sight.) The words show the box's own icon,
+  /// not where it is: the bar is by either edge of the window.
+  public static func workspacesMovedBody(fromCorner: Bool = true) -> String {
+    fromCorner
+      ? "They're down here now, not at the top. Click the {box} icon to see them all. Click any workspace icon in the row to switch to it."
+      : "They're down here now. Click any workspace icon in the row to switch to it. To see them all, click the workspace name at the top."
+  }
+
   /// The `.overview` tip's no-shortcut body across workspace picker and column layouts.
   public static func overviewTipBodyWithoutKey(row: Bool, fromCorner: Bool = true) -> String {
     guard row else { return "Spot any open page across all your workspaces in one view. Click All workspaces." }
@@ -590,7 +617,7 @@ public struct TourCopy: Sendable, Equatable {
   public var subtitle: String
   public var title: String
   /// `{keys}`: the step's command's keycaps. `{more}`: the ⋯ button's icon, drawn as it is, not three periods;
-  /// `{done}`: a row's ✓.
+  /// `{done}`: a row's ✓; `{box}`: the Workspaces box's.
   public var body: String
   /// The body when the command has no key.
   public var bodyWithoutKey: String

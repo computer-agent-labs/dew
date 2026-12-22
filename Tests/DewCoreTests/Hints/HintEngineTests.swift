@@ -1164,6 +1164,88 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(rig.engine.openChances, [], "two pages: nothing to clear")
   }
 
+  // MARK: - What moved (`HintStyle.announcement`)
+
+  /// A profile set up in an older Dew, opened again after the update, with `workspaces` workspaces. `knew`: one of them is
+  /// from before the bottom bar had them.
+  private func updated(workspaces: Int = 3, knew: Bool = true) -> Rig {
+    var ledger = HintLedger()
+    ledger.setupFinished = true
+    ledger.tour.status = .completed
+    ledger.tour.practiced = TourStep.allCases
+    ledger.tourEndedActive = 0
+    ledger.activeSeconds = 40 * 3600
+    // Every other hint is behind them, so none takes a turn while the hours pass.
+    for definition in HintCatalog.all where definition.style != .announcement {
+      var learned = HintRecord()
+      learned.retired = .mastered
+      ledger.records[definition.id.rawValue] = learned
+    }
+    var rig = Rig(ledger: ledger, nets: true)
+    rig.context.stats[.workspaces] = workspaces
+    if knew { rig.context.flags.insert(.knewWorkspacesAtTheTop) }
+    rig.send(.launched(ordinary: false))
+    return rig
+  }
+
+  func testWhereTheWorkspacesWentIsToldAfterTheUpdateUntilAnswered() {
+    var rig = updated()
+    XCTAssertNil(rig.wake(after: 30), "not in the first minute after a launch")
+    // Nobody touched Dew for longer than a chance lasts: it still comes with the next thing they do.
+    rig.send(.activity, after: 4 * 60)
+    let card = rig.show()
+    XCTAssertEqual(card?.hint, .workspacesMoved, "though they finished the walkthrough of the older Dew")
+    // Typing hides it unanswered: it comes back later, by itself.
+    rig.context.busy = .typing
+    rig.send(.contextChanged, after: 10)
+    XCTAssertNil(rig.engine.visibleHint)
+    rig.context.busy = []
+    rig.use(3600)
+    XCTAssertFalse(rig.engine.openChances.contains(.workspacesMoved), "not within two hours")
+    rig.engine.pacing.gaps = [0]
+    rig.use(3600)
+    XCTAssertEqual(rig.engine.ledger.records["workspaces-moved"]?.shows ?? 0, 1)
+    rig.send(.activity, after: 60)
+    let again = rig.show()
+    XCTAssertEqual(again?.hint, .workspacesMoved)
+    rig.send(.ended(token: again!.token, .gotIt, visibleFor: 5), after: 5)
+    rig.send(.launched(ordinary: true), after: 86_400)
+    rig.use(3 * 60)
+    XCTAssertFalse(rig.engine.openChances.contains(.workspacesMoved), "answered: never again")
+  }
+
+  func testWhereTheWorkspacesWentIsOnlyForWhoKnewTheOldPlace() {
+    func offered(_ rig: Rig) -> Bool { rig.engine.openChances.contains(.workspacesMoved) || rig.engine.waitingHint == .workspacesMoved }
+    for tour in [true, false] {
+      var fresh = Rig(nets: true)
+      fresh.context.stats[.workspaces] = 3
+      // (Set up again over a library from before: old workspaces, but setup showed them where they are now.)
+      fresh.context.flags.insert(.knewWorkspacesAtTheTop)
+      fresh.send(.launched(ordinary: true))
+      fresh.send(.setupFinished(cohort: .fresh, tour: tour))
+      if tour { fresh.send(.tourSkip, after: 5) }
+      fresh.use(7 * 60)
+      XCTAssertFalse(offered(fresh), "set up in this Dew, tour \(tour)")
+    }
+    var old = Rig(nets: true)
+    old.context.stats[.workspaces] = 3
+    old.context.flags.insert(.knewWorkspacesAtTheTop)
+    old.send(.launched(ordinary: true))
+    old.send(.setupFinished(cohort: .fresh, tour: false, before: true))
+    old.use(5 * 60)
+    XCTAssertTrue(offered(old), "a profile older than Tips")
+    var between = updated(knew: false)
+    between.use(5 * 60)
+    XCTAssertFalse(offered(between), "set up once the bottom bar had them, before this card")
+    var one = updated(workspaces: 1)
+    one.use(5 * 60)
+    XCTAssertFalse(offered(one), "one workspace: nothing to find")
+    var found = updated()
+    found.send(.signal(.workspacePickerOpened), after: 20)
+    found.use(5 * 60)
+    XCTAssertFalse(offered(found), "opened the list from its new place already")
+  }
+
   // MARK: - Sessions, days, saving
 
   func testSessionsAndActiveDays() {
@@ -1293,17 +1375,18 @@ final class HintEngineTests: XCTestCase {
       XCTAssertFalse(definition.copy.title.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip titles")
       // Short enough to stay a hint: a long card reads as a dialog.
       XCTAssertLessThanOrEqual(definition.copy.title.count, HintCatalog.titleLimit, "\(definition.id): \(definition.copy.title)")
+      let large = definition.style == .announcement
       XCTAssertFalse(definition.copy.title.contains("\n"), "\(definition.id): a title is one line")
       for body in [definition.copy.body, definition.copy.bodyWithoutKey].compactMap({ $0 }) {
         let visible = HintCatalog.plainText(body)
-        XCTAssertLessThanOrEqual(visible.count, HintCatalog.bodyLimit, "\(definition.id): \(visible)")
+        XCTAssertLessThanOrEqual(visible.count, large ? TourScript.bodyLimit : HintCatalog.bodyLimit, "\(definition.id): \(visible)")
         XCTAssertFalse(visible.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip copy")
-        XCTAssertLessThanOrEqual(sentenceCount(visible), 2, "\(definition.id): two sentences at most: \(visible)")
+        XCTAssertLessThanOrEqual(sentenceCount(visible), large ? 3 : 2, "\(definition.id): two sentences at most, three on the large card: \(visible)")
       }
       if definition.copy.body.contains("{keys}") && definition.copy.staticKeys.isEmpty {
         XCTAssertNotNil(definition.command ?? (definition.on.isEmpty ? .lazySearch : nil), "\(definition.id) names keys")
       }
-      if definition.style == .card { XCTAssertNotNil(definition.anchor, "\(definition.id): a card points at something") }
+      if definition.style != .compact { XCTAssertNotNil(definition.anchor, "\(definition.id): a card points at something") }
       if !definition.on.isEmpty || !definition.onCommands.isEmpty {
         XCTAssertFalse(definition.mastery.isEmpty && definition.masteryCommands.isEmpty, "\(definition.id) can be learned")
       }
@@ -1329,6 +1412,10 @@ final class HintEngineTests: XCTestCase {
         XCTAssertLessThanOrEqual(sentenceCount(body), 2, body)
         XCTAssertFalse(body.contains("\u{2014}"))
         XCTAssertFalse(body.contains("+"), "+ is at the sidebar bottom and has its own tip")
+        let moved = HintCatalog.workspacesMovedBody(fromCorner: fromCorner)
+        XCTAssertLessThanOrEqual(moved.count, TourScript.bodyLimit, moved)
+        XCTAssertLessThanOrEqual(sentenceCount(moved), 3, moved)
+        XCTAssertFalse(moved.contains("\u{2014}"))
         let overview = HintCatalog.overviewTipBodyWithoutKey(row: row, fromCorner: fromCorner)
         XCTAssertLessThanOrEqual(overview.count, HintCatalog.bodyLimit, overview)
         XCTAssertLessThanOrEqual(sentenceCount(overview), 2, overview)

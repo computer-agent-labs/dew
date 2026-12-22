@@ -37,6 +37,8 @@ final class Sidebar: NSView {
   /// The page column's parts as one frame (`TabColumnView`'s `.hintAnchor(.sidebarParts)`): the tour's sidebar step
   /// rings them, top to bottom.
   private let hintParts = HintAnchorSpot()
+  /// The bottom bar from corner to corner, for the card that says the workspaces are there now.
+  private let hintBar = HintAnchorSpot()
   private var pinnedObservation: StateObservation?
   private let favorites: Favorites
   private let favoritesTab: FavoritesPill
@@ -310,6 +312,8 @@ final class Sidebar: NSView {
     favoritesTab.isHidden = true
     addSubview(hintParts)
     HintAnchors.tag(hintParts, .sidebarParts)
+    addSubview(hintBar)
+    HintAnchors.tag(hintBar, .workspaceBar)
     addSubview(workspaceTitle)
     addSubview(actionsRow)
     addSubview(list)
@@ -1167,6 +1171,8 @@ final class Sidebar: NSView {
     }
     let items = bottomButtons.shown.items
     let corners = showsCorners
+    hintBar.frame = CGRect(x: left, y: y, width: width, height: side)
+    hintBar.isHidden = !corners
     if let all = cornerAllWorkspaces {
       all.isHidden = !(corners && items.contains(.builtIn(.allWorkspaces)))
       LayerMotion.set(all, frame: CGRect(x: left, y: y, width: side, height: side), animation: layoutMotion)

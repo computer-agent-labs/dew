@@ -49,6 +49,8 @@ public struct HintPacing: Sendable, Equatable {
   public var flipWindow: TimeInterval = 120
   /// The crucial hints show after enough use even when their moment never came (`HintDefinition.byUse`).
   public var safetyNets = true
+  /// An announcement hidden before it was answered comes back until it was seen this often.
+  public var announcementShows = 3
 
   public init() {}
 }
@@ -158,8 +160,9 @@ public struct HintEngine: Sendable {
       }
     case .ended(let token, let ending, let visibleFor):
       ended(token, ending, visibleFor: visibleFor, now: now)
-    case .setupFinished(let cohort, let tour):
+    case .setupFinished(let cohort, let tour, let before):
       ledger.setupFinished = true
+      if !before { retireAnnouncements(now: now) }
       if tour {
         startTour(cohort: cohort, now: now, effects: &effects)
       } else if ledger.tourEndedActive == nil {
@@ -268,8 +271,20 @@ public struct HintEngine: Sendable {
     }
   }
 
+  /// Setup or the walkthrough just showed them Dew as it is now: nothing in it moved for them.
+  private mutating func retireAnnouncements(now: Date) {
+    for definition in catalog where definition.style == .announcement {
+      var record = ledger.records[definition.id.rawValue] ?? HintRecord()
+      guard record.retired == nil else { continue }
+      record.retired = .mastered
+      record.retiredAt = now
+      ledger.records[definition.id.rawValue] = record
+    }
+  }
+
   private mutating func startTour(cohort: TourCohort, now: Date, effects: inout [HintEffect]) {
     takeDown(mastered: false, blameless: true, now: now, effects: &effects)
+    retireAnnouncements(now: now)
     pending = nil
     chances = [:]
     // Allow the skip receipt once for this tour run if the person explicitly skips again after Restart walkthrough.
@@ -468,7 +483,10 @@ public struct HintEngine: Sendable {
       let record = ledger.records[definition.id.rawValue] ?? HintRecord()
       guard record.retired == nil else { continue }
       if retireIfMastered(definition, now: now, effects: &effects) { continue }
-      guard record.shows == 0, (record.notBefore ?? .distantPast) <= now, tourAllows(definition),
+      // An announcement's chance opens only once it may show: due from launch, it would run out in the quiet after it.
+      if definition.style == .announcement, !paceAllows(context, now: now) { continue }
+      guard record.shows < (definition.style == .announcement ? pacing.announcementShows : 1),
+            (record.notBefore ?? .distantPast) <= now, tourAllows(definition),
             holds(definition.netNeeds, context: context, now: now)
       else { continue }
       chances[definition.id] = Chance(openedAt: now, command: nil, fromNet: true)

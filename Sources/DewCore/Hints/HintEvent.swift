@@ -110,6 +110,8 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case helpOpened
   /// Two pages were paired together into one split row (attached side page).
   case pagesPaired
+  /// The list of all workspaces opened from the bottom-left box.
+  case workspacePickerOpened
 }
 
 /// Inline text, highlighted keyword, keycap, or control-icon segment shared by hint cards, tour cards, and compact tip toasts.
@@ -118,7 +120,8 @@ public enum HintTextPart: Equatable, Sendable {
   /// Highlighted keyword or action (parsed from `**…**` in catalog copy), rendered semibold in accent ink.
   case emphasis(String)
   case keys([String])
-  /// A control's own icon in the words (`{more}`: the ⋯ button's; `{done}`: a row's ✓).
+  /// A control's own icon in the words (`{more}`: the ⋯ button's; `{done}`: a row's ✓; `{box}`: the
+  /// Workspaces box at the bottom of the sidebar).
   case icon(String)
 }
 
@@ -200,6 +203,9 @@ public enum HintFlag: String, Codable, Sendable {
   case activePageClearable
   /// Attached side pages (drag a page onto another row to pair them) are active in this build.
   case attachedPagesEnabled
+  /// The person has a workspace from before the sidebar's bottom bar had them (`HintCatalog.bottomBarArrived`): they knew
+  /// the list at its old place.
+  case knewWorkspacesAtTheTop
 }
 
 /// A control a hint points at. The app reports which are on screen (`HintContext.visibleAnchors`): a hint never
@@ -216,6 +222,8 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case clearButton
   /// The All workspaces button (the sheet "See every workspace" is about).
   case allWorkspacesButton
+  /// The sidebar's bottom bar, corner to corner: the picker's box, the workspaces around the current one and the "+".
+  case workspaceBar
   /// The Focus mode button in the top bar.
   case focusModeButton
   /// The bottom-right "+" Create menu button in the sidebar.
@@ -312,8 +320,9 @@ public enum HintEvent: Sendable, Equatable {
   case notPresented(token: Int)
   case ended(token: Int, HintEnding, visibleFor: TimeInterval)
   // The tour:
-  /// Setup finished (`OnboardingSystem.finish`). `tour`: start it (not for a returning account).
-  case setupFinished(cohort: TourCohort, tour: Bool)
+  /// Setup finished (`OnboardingSystem.finish`). `tour`: start it (not for a returning account). `before`: it finished
+  /// before Tips existed, so the person knows an older Dew (`HintStyle.announcement`).
+  case setupFinished(cohort: TourCohort, tour: Bool, before: Bool = false)
   /// Help › Restart walkthrough.
   case tourRestart(cohort: TourCohort)
   /// A step finished (`performed`: true only when the person did the skill themselves; false for Show me, already-open

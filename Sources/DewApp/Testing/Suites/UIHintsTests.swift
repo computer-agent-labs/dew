@@ -733,6 +733,114 @@ extension UISuites {
       }
     }
 
+    // The card that says where the workspaces went, for a profile set up before they moved: the walkthrough's large card
+    // beside the sidebar, its circle round the whole bottom bar and its arrow to it. Kept in light and dark, and with the
+    // box hidden (its words name the workspace's name then).
+    s.test("tips: after the update a card circles the bottom bar, where the workspaces are now, and Got it or opening the list ends it",
+           timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let saved = app.preferences.colorScheme, classic = app.preferences.classicSidebar, appearance = NSApp.appearance
+      let side = app.sidebarPlacement
+      ctx.onCleanup {
+        app.sidebarPlacement = side
+        app.preferences.colorScheme = saved
+        NSApp.appearance = appearance
+        app.updatePalette()
+        app.setBoolPreference(.classicSidebar, classic)
+        if app.workspaceRow.isPinned { app.workspaceRow.dismiss() }
+      }
+      app.setBoolPreference(.classicSidebar, false)
+      for name in ["Trip", "Studio", "Reading"] {
+        _ = try await ctx.workspace(d, name, tree: [("page \(name)", [])], urls: [try ctx.fixture("/tab", ["n": name])])
+      }
+      try await ctx.waitUntil("the bottom bar shows the workspaces") { HintAnchors.visibleFrame(.workspaceBar, in: w) != nil && app.workspaceRow.opensFromCorner }
+
+      // Set up with the workspaces in the bottom bar already (every one of them made now): nothing moved, so no card.
+      hints.startOverForTests(before: true)
+      hints.advance(by: 6 * 60, using: true)
+      hints.advance(by: 2)
+      await ctx.sleep(1.2)
+      ctx.expect(hints.card == nil && cardPanel(w) == nil, "no card for someone who never knew the old place")
+      let old = try ctx.unwrap(app.library.workspaces.first { !$0.isPrivate && !$0.isBuiltIn }, "a workspace")
+      let made = old.createdAt
+      ctx.onCleanup { old.createdAt = made }
+      old.createdAt = HintCatalog.bottomBarArrived.addingTimeInterval(-86_400)
+
+      /// As an update leaves it: set up before, five minutes of use (the quiet after the tour), then the settle.
+      @MainActor func bring() async throws {
+        if w.firstResponder is NSTextView { w.makeFirstResponder(nil) }
+        hints.startOverForTests(before: true)
+        // (A card still up from the last round goes first: a new one starts from its own number again.)
+        try await ctx.waitUntil("no card is up", timeout: 3) { cardPanel(w) == nil }
+        hints.advance(by: 6 * 60, using: true)
+        hints.advance(by: 2)
+        try await wait(ctx, hints, "the card is up") { hints.card?.hint == .workspacesMoved && hints.isCardOnScreen && onCard(w, "hint.card.gotIt") != nil }
+        await ctx.sleep(1.8)
+      }
+
+      for (placed, scheme) in [(SidebarPlacement.left, ColorSchemeSetting.light), (.left, .dark), (.right, .light), (.right, .dark)] {
+        let name = "\(placed.rawValue), \(scheme.rawValue)"
+        NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        app.sidebarPlacement = placed
+        await ctx.sleep(0.6)
+        try await bring()
+        let bar = try ctx.unwrap(HintAnchors.visibleFrame(.workspaceBar, in: w), "\(name): the bottom bar")
+        let placement = try ctx.unwrap(HintPresenter.lastShown?.placement, "\(name): the card's place")
+        let ring = try ctx.unwrap(placement.target, "\(name): its circle")
+        ctx.expect(abs(ring.width - bar.width) <= 8 && abs(ring.midX - bar.midX) <= 1, "\(name): the circle is round the whole bar",
+                   "circle \(ring), bar \(bar)")
+        // As it's drawn: it holds both ends of the bar, by either edge of the window.
+        let circle = HandCircle(around: ring, within: try ctx.unwrap(w.contentView, "the window's content").bounds)
+        let (from, to) = (circle.center.x - circle.halfWidth(right: false), circle.center.x + circle.halfWidth(right: true))
+        ctx.expect(from <= bar.minX && to >= bar.maxX, "\(name): the drawn circle holds the whole bar", "circle \(from) to \(to), bar \(bar)")
+        let line = try ctx.unwrap(placement.line, "\(name): an arrow from the card to it")
+        ctx.expect(placement.plate == nil, "\(name): no tint under the bar")
+        // The card is over the page and the arrow comes in from there, whichever side the sidebar is on.
+        let onRight = placed == .right
+        ctx.expect(onRight ? placement.card.maxX < ring.minX : placement.card.minX > ring.maxX, "\(name): the card is on the page's side",
+                   "card \(placement.card), circle \(ring)")
+        ctx.expect(abs(line.end.x - (onRight ? ring.minX : ring.maxX)) <= 1, "\(name): the arrow meets the circle there", "\(line)")
+        let width = w.contentView?.bounds.width ?? 0
+        ctx.expect(placement.card.minX >= 0 && placement.card.maxX <= width, "\(name): the card is inside the window", "\(placement.card)")
+        keepWithCard(ctx, w, "moved-\(placed.rawValue)-\(scheme.rawValue)")
+      }
+      let words = try ctx.unwrap(hints.card, "the card").bodyParts
+      ctx.expect(words.contains(.icon("box")), "the words show the box's own icon", cardWords(words))
+      ctx.expect(HintText.spoken(words).contains("Click the Workspaces icon to see them all."), "and VoiceOver hears its name", HintText.spoken(words))
+      try await clickOnCard(ctx, hints, w, "hint.card.gotIt")
+      try await wait(ctx, hints, "Got it takes it down") { hints.card == nil && cardPanel(w) == nil }
+      ctx.expectEqual(hints.ledger.records["workspaces-moved"]?.retired, .gotIt, "for good")
+
+      try await bring()
+      let box = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box")
+      await E2EInput.click(at: NSPoint(x: box.midX, y: box.midY), in: w)
+      try await wait(ctx, hints, "the list opens and the card goes") { app.workspaceRow.isInteractive && hints.card == nil && cardPanel(w) == nil }
+      ctx.expectEqual(hints.ledger.records["workspaces-moved"]?.retired, .mastered, "opening the list is learning it")
+      app.workspaceRow.dismiss()
+
+      // A strip across the window has no bottom bar: nothing to circle, so no card, and it's kept for when there is one.
+      for placed in [SidebarPlacement.top, .bottom] {
+        app.sidebarPlacement = placed
+        await ctx.sleep(0.6)
+        hints.startOverForTests(before: true)
+        hints.advance(by: 6 * 60, using: true)
+        hints.advance(by: 2)
+        await ctx.sleep(1.2)
+        ctx.expect(hints.card?.hint != .workspacesMoved && cardPanel(w) == nil, "\(placed.rawValue): no card with no bar to circle")
+        ctx.expect(hints.ledger.records["workspaces-moved"]?.retired == nil, "\(placed.rawValue): it's still to come")
+      }
+      app.sidebarPlacement = .left
+      await ctx.sleep(0.6)
+
+      try await workspaceTitleOpensRow(ctx, app)
+      try await bring()
+      ctx.expectEqual(hints.card?.body, HintCatalog.workspacesMovedBody(fromCorner: false), "no box: it names the workspace's name")
+      keepWithCard(ctx, w, "moved-no-box")
+    }
+
     s.test("tips: zz shots, the floating tip card and a notification toast in light and dark (the needs-you cards' references)",
            requires: [.shellDriver, .fixtures]) { ctx in
       // Ref 1, a real floating tip card as the hint presenter shows it; Ref 2, a real toast; both
@@ -3362,7 +3470,7 @@ extension UISuites {
           tok += 1
           let num = String(format: "%02d", idx + 1)
           let name = "tip-\(mode)-\(num)-\(def.id.rawValue)"
-          if def.style == .card {
+          if def.style != .compact {
             guard let model = hints.cardModel(def.id, token: tok, window: w.windowNumber) else {
               ctx.expect(false, "GALLERY nil model for \(name)")
               continue

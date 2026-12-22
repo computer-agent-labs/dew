@@ -32,6 +32,13 @@ final class HintPresenter {
     }
 
     var isTour: Bool { if case .tour = self { true } else { false } }
+    /// Drawn as the walkthrough's cards are: the large card, the circle round its control and the marker's arrow to it.
+    var isMarked: Bool {
+      switch self {
+      case .hint(let model): model.isAnnouncement
+      case .tour: true
+      }
+    }
     /// The walkthrough's last card, "You're all set!".
     var isFinale: Bool { if case .tour(let model) = self { model.step == .finale } else { false } }
 
@@ -62,7 +69,7 @@ final class HintPresenter {
         switch part {
         case .text(let text), .emphasis(let text): text
         case .keys(let keys): keys.joined(separator: " ")
-        case .icon(let name): name == "done" ? "check mark" : "More"
+        case .icon(let name): HintText.iconName(name)
         }
       }.joined()
       return "\(title). \(words)"
@@ -634,11 +641,11 @@ final class HintPresenter {
     // Every card beside the sidebar stands the same clean gap past its edge.
     let minTrailingX: CGFloat? = inSidebar && !verticalAnchor ? page.minX + m.rowTipGap : nil
     let verticalTipInset: CGFloat = m.tipInset
-    switch HintLook.connector(tour: content.isTour) {
+    switch HintLook.connector(tour: content.isMarked) {
     case .pointer:
       var placement = HintCardLayout.beside(body: body, anchor: frame, bounds: bounds, prefers: preferredSide, tip: true,
                                             minTrailingX: minTrailingX, verticalTipInset: verticalTipInset)
-      if HintLook.targetCue == .tint, !content.isTour {
+      if HintLook.targetCue == .tint, !content.isMarked {
         placement.target = frame
         placement.targetRadius = Self.cornerRadius(of: id, frame: frame)
         // As much as a selected row has; a page row already carries its selection's tint: a light extra touch, never a
@@ -647,7 +654,7 @@ final class HintPresenter {
       }
       return placement.rounded()
     case .ring:
-      guard content.isTour else {
+      guard content.isMarked else {
         var placement = HintCardLayout.beside(body: body, anchor: frame.insetBy(dx: -m.ringOutset, dy: -m.ringOutset), bounds: bounds,
                                               prefers: preferredSide, tip: false, minTrailingX: minTrailingX,
                                               verticalTipInset: verticalTipInset)
@@ -659,15 +666,15 @@ final class HintPresenter {
     case .line:
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id, frame: frame), bounds: bounds, page: page,
                                   prefers: id == .dewAgentButton || id == .sidebarToggle || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
-                                  line: HintLook.connector(tour: content.isTour) == .line,
-                                  enter: content.isTour ? m.tourTitleLine : m.titleLine,
+                                  line: HintLook.connector(tour: content.isMarked) == .line,
+                                  enter: content.isMarked ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
                                     : id == .homeWorkspaceTile ? Self.clearHeight(beside: frame, in: window, nearest: true)
                                     : id == .sidebarParts ? frame.minY + min(frame.height / 2, 170) : nil,
                                   gap: id == .workspaceRow || id == .homeWorkspaceTile ? 24 : m.apart,
                                   bendOut: id == .homeWorkspaceTile ? 5 : m.lineBend,
-                                  extra: content.isTour && HintLook.line == .marker ? HintMarker.room : 0,
-                                  drop: content.isTour && HintLook.line == .marker ? HintMarker.drop : 0,
+                                  extra: content.isMarked && HintLook.line == .marker ? HintMarker.room : 0,
+                                  drop: content.isMarked && HintLook.line == .marker ? HintMarker.drop : 0,
                                   keepsToPage: !(id == .homeWorkspaceTile && Self.rowIsOn(in: window))).rounded()
     }
   }
@@ -712,7 +719,7 @@ final class HintPresenter {
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
-    case .allWorkspacesButton, .sidebarCreateButton, .agentsHubButton: 24
+    case .allWorkspacesButton, .workspaceBar, .sidebarCreateButton, .agentsHubButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
     case .sidebarPinned: 30
@@ -740,7 +747,7 @@ final class HintPresenter {
     case .sidebarParts, .nowPlayingCard: 12
     case .sidebarPinned, .sidebarPages, .sidebarSide, .newPageButton: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
-    case .allWorkspacesButton, .sidebarCreateButton, .agentsHubButton: 10
+    case .allWorkspacesButton, .workspaceBar, .sidebarCreateButton, .agentsHubButton: 10
     case .dewAgentSetupPrompt: 13.5
     case .dewAgentNewChat: 8
     case .dewAgentSetupPlan: 10

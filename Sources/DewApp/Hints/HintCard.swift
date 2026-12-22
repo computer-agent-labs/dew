@@ -330,6 +330,24 @@ private enum HintCardPlanner {
     var y = inset.y
     let width: CGFloat
     switch content {
+    case .hint(let model) where model.isAnnouncement:
+      // The walkthrough's card (its title, words and main button), with no steps to count and nothing to skip.
+      width = m.textWidth
+      let ink = HintInk.onCard(palette, increasedContrast: more)
+      let titleText = NSAttributedString(string: model.title, attributes: [.font: HintType.titleFont(HintLook.tourTitle),
+                                                                           .foregroundColor: ink.title])
+      let titleHeight = ceil(titleText.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                                    options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+      plan.title = CGRect(x: inset.x, y: y, width: width, height: titleHeight)
+      plan.drawn.append(.text(titleText, plan.title))
+      y += titleHeight + 12
+      y += body(model.bodyParts, ink: ink.body, emphasis: palette.accent.readable(on: palette.background, minimum: more ? 7 : Contrast.text),
+                size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
+      plan.wordsBottom = y
+      y += 16
+      plan.main = (HintCardAction(title: "Got it", id: "hint.card.gotIt", perform: actions.gotIt),
+                   CGRect(x: inset.x, y: y, width: width, height: mainHeight), false)
+      y += mainHeight
     case .hint(let model):
       // The strip (`HintCardView`: `HintA2StripBody` 244 pt wide, 11 pt in at the sides and 9 above and below, the tip
       // outside that), its ✓ the only button: no "Later" any more.
@@ -1413,13 +1431,17 @@ private final class HintWordsView: NSView {
       case .key(let key, let rect, let more):
         HintGlassKey.draw(key, in: rect, more: more, dark: dark, scale: scale, rim: embossRim)
       case .icon(let name, let rect, let ink, let size):
-        // The control's own icon, as its button lights on hover: the ⋯ upright and bold, a row's ✓.
+        // The control's own icon, as its button lights on hover: the ⋯ upright and bold, a row's ✓, the Workspaces box.
         NSGraphicsContext.current?.cgContext.addPath(Shapes.continuousAsSwiftUI(rect, radius: 5))
         NSGraphicsContext.current?.cgContext.setFillColor(hoverFill.cgColor(in: effectiveAppearance))
         NSGraphicsContext.current?.cgContext.fillPath()
-        let done = name == "done"
-        HintArt.drawSymbol(done ? "checkmark" : "ellipsis", pointSize: size, weight: .bold, color: ink, centeredOn: CGPoint(x: rect.midX, y: rect.midY),
-                           turned: !done, appearance: effectiveAppearance, scale: scale)
+        let symbol = switch name {
+        case "done": "checkmark"
+        case "box": DewSymbol.clutterBox.rawValue
+        default: "ellipsis"
+        }
+        HintArt.drawSymbol(symbol, pointSize: size, weight: .bold, color: ink, centeredOn: CGPoint(x: rect.midX, y: rect.midY),
+                           turned: name == "more", appearance: effectiveAppearance, scale: scale)
       case .capsule(let rect, let color):
         color.setFill()
         NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()

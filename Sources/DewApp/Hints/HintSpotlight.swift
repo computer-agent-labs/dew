@@ -73,7 +73,7 @@ enum HintMarker {
 }
 
 /// A control circled by hand with the marker (`HandCircle`): one smooth, slightly egg-shaped oval, a touch fuller to
-/// the left, that holds the whole control; the pen starts thin a little inside, at the top left, swells as it joins the
+/// the left (to the right by the window's right edge, the mirror of its left), that holds the whole control; the pen starts thin a little inside, at the top left, swells as it joins the
 /// oval, goes round, and runs on over its start along the outside, thinning out.
 struct HandCircle {
   static let width: CGFloat = 3.5
@@ -87,7 +87,9 @@ struct HandCircle {
   private static let turns: CGFloat = 1.12
   private static let begin: CGFloat = -.pi / 2 - 0.7
   private static let merge: CGFloat = 0.2
-  private static let egg: CGFloat = 0.04
+  private static let eggSize: CGFloat = 0.04
+  /// How much fuller it is to the left; below 0, to the right.
+  private let egg: CGFloat
   private static let tilt: CGFloat = -0.012
 
   /// - Parameter hug: a big block (the open workspace list): a squarer oval close round it, not a round one that runs
@@ -97,9 +99,12 @@ struct HandCircle {
     let wide = rect.width > rect.height * 2.2
     roundness = hug ? 6 : wide ? 2.6 : 2
     var rx = hug ? w + 16 : wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
-    let margin = 3 + Self.width / 2 + rx * Self.egg
+    let margin = 3 + Self.width / 2 + rx * Self.eggSize
     var midX = rect.midX
     let overLeft = (bounds.minX + margin) - (midX - rx), overRight = (midX + rx) - (bounds.maxX - margin)
+    // Its fuller end is the one by the edge: fuller to the left there, it stopped short of the control's right end and ran
+    // out past its left one.
+    egg = overRight > 0 && overLeft <= 0 ? -Self.eggSize : Self.eggSize
     if overLeft > 0 { rx -= overLeft / 2; midX += overLeft / 2 }
     if overRight > 0 { rx -= overRight / 2; midX -= overRight / 2 }
     var ry = hug ? h + 10 : wide ? h + max(8, rect.height * 0.3) : h + max(6, rect.height * 0.2)
@@ -121,8 +126,8 @@ struct HandCircle {
     reach = Self.width / 2
   }
 
-  /// How far the oval reaches to the right or the left of its middle (it is a little fuller to the left).
-  func halfWidth(right: Bool) -> CGFloat { rx * (right ? 1 - Self.egg : 1 + Self.egg) }
+  /// How far the oval reaches to the right or the left of its middle (it is a little fuller to one side).
+  func halfWidth(right: Bool) -> CGFloat { rx * (right ? 1 - egg : 1 + egg) }
 
   /// The stroke as points, with how far along it each is (0…1).
   func samples() -> [(point: CGPoint, along: CGFloat)] {
@@ -132,7 +137,7 @@ struct HandCircle {
       let t = Self.begin + f * Self.turns * 2 * .pi
       let out = -inset * (1 - Self.smoothstep(0, Self.merge, f))
       let (c, s) = (cos(t), sin(t))
-      let x = (rx * (c < 0 ? 1 + Self.egg : 1 - Self.egg) + out) * copysign(pow(abs(c), 2 / roundness), c)
+      let x = (rx * (c < 0 ? 1 + egg : 1 - egg) + out) * copysign(pow(abs(c), 2 / roundness), c)
       let y = (ry + out) * copysign(pow(abs(s), 2 / roundness), s)
       return (CGPoint(x: center.x + x * cos(Self.tilt) - y * sin(Self.tilt), y: center.y + x * sin(Self.tilt) + y * cos(Self.tilt)), f)
     }
@@ -240,10 +245,10 @@ final class HintSpotlightView: NSView {
     // card as a ghost.
     let away = presenter.holding || presenter.gliding
     // The card's shadow.
-    if !away, placement != shownPlacement || content.isTour != shownContent?.isTour {
+    if !away, placement != shownPlacement || content.isMarked != shownContent?.isMarked {
       let reach = HintCardShadowMetrics.reach
       let shape = HintCardShape(side: placement.side, tip: placement.tip)
-      cardShadow.contents = HintArt.cardShadow(size: placement.card.size, shape: shape, dark: dark, soft: content.isTour && dark, scale: scale)
+      cardShadow.contents = HintArt.cardShadow(size: placement.card.size, shape: shape, dark: dark, soft: content.isMarked && dark, scale: scale)
       cardShadow.contentsScale = scale
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -275,9 +280,9 @@ final class HintSpotlightView: NSView {
     } else {
       plate.isHidden = true
     }
-    // The circle and the arrow (a tour card); a hint card's line and ring are the clean thin ones (`HintConnector`'s
-    // `thin: !content.isTour`: a 1.5 pt line and a ring concentric with the control, never the marker).
-    let thin = !content.isTour || HintLook.line != .marker
+    // The circle and the arrow (a tour card, an announcement); a hint card's line and ring are the clean thin ones (`HintConnector`'s
+    // `thin: !content.isMarked`: a 1.5 pt line and a ring concentric with the control, never the marker).
+    let thin = !content.isMarked || HintLook.line != .marker
     let marks = thin ? placement.line != nil || placement.target != nil : placement.line != nil && placement.target != nil
     // (Not while the card waits for the window or is on its way to the next step: they draw once it has landed.)
     if placement.plate == nil, marks, !away {
