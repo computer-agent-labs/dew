@@ -126,7 +126,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// picks after it moved along to make room (`SetupPickDrop`). Nil: no drag over a place that takes it.
   public var dropSlot: Int?
   /// The sidebar with the workspace row (Classic sidebar off, as a new account's app is): no workspace column, the
-  /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Pinned section as
+  /// workspace's icon and name as its title, the workspaces between the picker's box and "+" in the sidebar's foot, and the Pinned section as
   /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`). The sign-in's too.
   public var workspaceRow = false
   /// The sidebar on the window's right (`SidebarPlacement.right`, Settings › Appearance's Right tile): the page on the

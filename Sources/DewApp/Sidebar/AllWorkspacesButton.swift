@@ -126,16 +126,19 @@ final class AllWorkspacesButton: NSView {
     // A box stuffed with pages, its lid up on the pile: lit, the lid lifts and the pages hop.
     let size: CGFloat = compact ? 20 * SidebarCornerButton.scale : 22
     var place = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
-    if opensPicker {
-      // 18 pt tall, its ink's middle on the cell's (the drawing sits low in its square), level with the "+".
-      let ink = ClutterBoxGlyph.ink, k = 18 / ink.height
-      place = CGRect(x: bounds.midX - ink.midX * k, y: bounds.midY - (ink.midY + 1) * k, width: 24 * k, height: 24 * k)
-    }
+    if opensPicker { place = Self.pickerGlyph(in: bounds) }
     glyph.place(place, color: .textSecondary, appearance: appearance)
     glyph.layer.opacity = lit ? 1 : 0.5
     placeHand(appearance)
     hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
     glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen)
+  }
+
+  /// The box's square as the picker's button: 18 pt tall, its ink's middle on the cell's (the drawing sits low in its
+  /// square), level with the "+".
+  static func pickerGlyph(in cell: CGRect) -> CGRect {
+    let ink = ClutterBoxGlyph.ink, k = 18 / ink.height
+    return CGRect(x: cell.midX - ink.midX * k, y: cell.midY - (ink.midY + 1) * k, width: 24 * k, height: 24 * k)
   }
 
   /// The ✋ at the top trailing corner of the row's cell in the box's middle, as on a tile (`WorkspaceRowTile`).

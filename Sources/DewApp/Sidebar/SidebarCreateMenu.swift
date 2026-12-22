@@ -20,6 +20,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private let app: AppState
   private let chip = StillLayer()
   private let plus = StillLayer()
+  /// The symbol's size that draws the "+" 15 pt across.
+  static let plusSize: CGFloat = 15 * 17.5 / 14.5
   private let press = PressBounce.workspace
   private var tracking: NSTrackingArea?
   private var observation: StateObservation?
@@ -146,10 +148,10 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     Shapes.fill(chip, cell, radius: SidebarCornerButton.radius)
     chip.backgroundColor = shown.frameHighlight.cgColor(in: appearance)
     LayerMotion.set(chip, "opacity", to: lit ? 1 : 0, animation: fade)
-    // "+" at 14 pt a quarter up (17.5): semibold while open or a page is over it, else medium; the accent's complement
+    // "+" (`plusSize`; the strip's at 14 pt a quarter up): semibold while open or a page is over it, else medium; the accent's complement
     // under a page, primary open, else secondary; half ink at rest.
     let ink: NSColor = targeted ? shown.accentComplement : open ? .textPrimary : .textSecondary
-    if let image = SymbolImages.image("plus", pointSize: stripDrop == nil ? 15 * 17.5 / 14.5 : 14 * SidebarCornerButton.scale,
+    if let image = SymbolImages.image("plus", pointSize: stripDrop == nil ? Self.plusSize : 14 * SidebarCornerButton.scale,
                                      weight: open || targeted ? .semibold : .medium, color: ink,
                                      appearance: appearance, scale: scale) {
       image.apply(to: plus)

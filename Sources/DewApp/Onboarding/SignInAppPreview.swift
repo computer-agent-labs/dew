@@ -385,9 +385,6 @@ final class PreviewWindow: NSView {
   }
   /// All workspaces' box in the sidebar's foot with the workspace row (`ClutterBoxGlyph`, closed).
   private let footBox = ClutterBoxGlyph()
-  /// The foot's Junk drawer and Agent hub glyphs (`SpecialWorkspaceGlyph`, at rest).
-  private let footQuick = SpringGlyph()
-  private let footAgents = SpringGlyph()
   /// The window's stoplights (`TrafficLightsView`): raspberry, mandarin and fig in the preview's appearance.
   private static func stoplights(dark: Bool) -> [NSColor] { [BrandColor.raspberry, .mandarin, .fig].map { $0.nsColor(dark: dark) } }
   /// The page card in the window.
@@ -1010,37 +1007,35 @@ final class PreviewWindow: NSView {
     d.ink("ws.plus.glyph", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: plus, center: middle)
   }
 
-  /// The workspace row's foot of the sidebar (`sidebarFoot`, as `SidebarView`'s): All workspaces' box (closed, 25 pt, the
-  /// muted ink at 50 %) in the bottom-left corner, "+" (15 pt medium, muted) in the bottom-right one, each centered in its
-  /// corner cell (`SidebarCornerButton.cell`), 8 pt above the window's foot, across the page column; between them, as the
-  /// foot's default buttons (`ButtonLayout.standard`), the way back to the last workspace (its icon, 15 pt), then Junk
-  /// drawer's and Agent hub's glyphs at rest in the quiet ink, a cell each, 4 pt apart, centered.
+  /// The workspace row's foot of the sidebar (`sidebarFoot`, as `Sidebar.layoutBottomRow`'s): the picker's box (closed, 18 pt
+  /// tall, the muted ink at 50 %) in the bottom-left corner, "+" (15 pt, as faint) in the bottom-right one, 8 pt above the
+  /// window's foot, across the page column; between them the workspaces around the current one (`WorkspaceRing`: up to two
+  /// each way, round and round), it on its lit cell and the others at 55 %, every icon the same step from the next.
   private func sidebarFoot(_ d: PreviewDraw, _ t: PreviewTheme) {
     let cell = SidebarCornerButton.cell
     let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
     let g = d.group("foot", in: base.content, frame: frame)
     let box = d.group("foot.box", in: g, frame: CGRect(x: 0, y: 0, width: cell, height: cell), opacity: 0.5)
     if footBox.layer.superlayer !== box { box.addSublayer(footBox.layer) }
-    let size = 20 * SidebarCornerButton.scale
-    footBox.place(CGRect(x: (cell - size) / 2, y: (cell - size) / 2, width: size, height: size), color: t.muted, appearance: d.appearance)
-    d.ink("foot.plus", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: g, center: CGPoint(x: frame.width - cell / 2, y: cell / 2))
-    // `layoutBottomRow`: the group's cells `cell + 4` apart, centered between the corners.
-    let step = cell + 4, room = frame.width - 2 * cell
-    var x = cell + (room - (cell + 2 * step)) / 2
-    let recent = spec.workspaces.count > 1 ? spec.workspaces[1] : nil
-    if let recent, let icon = PreviewWorkspaceIcon.drawn(recent, size: WorkspaceRowSlots.iconSize, color: .textPrimary, d: d) {
-      d.ink("foot.recent", icon, in: g, center: CGPoint(x: x + cell / 2, y: cell / 2))
+    footBox.place(AllWorkspacesButton.pickerGlyph(in: CGRect(x: 0, y: 0, width: cell, height: cell)), color: t.muted, appearance: d.appearance)
+    let plus = d.group("foot.plus", in: g, frame: CGRect(x: frame.width - cell, y: 0, width: cell, height: cell), opacity: 0.5)
+    d.ink("foot.plus.glyph", d.symbol("plus", size: SidebarCreateButton.plusSize, weight: .medium, color: t.muted), in: plus, center: CGPoint(x: cell / 2, y: cell / 2))
+    let all = spec.workspaces
+    var around = all.isEmpty ? [] : [0]
+    for k in 1...WorkspaceRing.reach {
+      if k < all.count, !around.contains(k) { around.append(k) }
+      if all.count > 2, k < all.count, !around.contains(all.count - k) { around.insert(all.count - k, at: 0) }
     }
-    x += step
-    // The tiles' glyph frame: 20 pt at the row's 15 pt icon over 18 (`WorkspaceRowTile`).
-    let side = 20 * WorkspaceRowSlots.iconSize / 18
-    for (glyph, picked, name) in [(footQuick, SpecialWorkspaceGlyphChoice.shared.quick, "foot.quick"),
-                                  (footAgents, SpecialWorkspaceGlyphChoice.shared.agents, "foot.agents")] {
-      let holder = d.group(name, in: g, frame: CGRect(x: x + (cell - side) / 2, y: (cell - side) / 2, width: side, height: side))
-      if glyph.layer.superlayer !== holder { holder.addSublayer(glyph.layer) }
-      glyph.show(picked, open: false, frame: CGRect(x: 0, y: 0, width: side, height: side), color: .textSecondary,
-                 appearance: d.appearance, scale: d.ink, host: self)
-      x += step
+    let step = (frame.width - cell) / CGFloat(around.count + 1)
+    for (place, i) in around.enumerated() {
+      let g = d.group("foot.ws.\(i)", in: g, frame: CGRect(x: (CGFloat(place + 1) * step).rounded(), y: 0, width: cell, height: cell), opacity: i == 0 ? 1 : 0.55)
+      let tile = WorkspaceRowSlots.cell
+      if i == 0 {
+        let lit = CGRect(x: (cell - tile) / 2, y: (cell - tile) / 2, width: tile, height: tile)
+        d.shape("foot.ws.lit", in: g, frame: lit, path: Shapes.continuous(CGRect(origin: .zero, size: lit.size), radius: WorkspaceRowSlots.cellRadius), fill: accent(t))
+      }
+      d.ink("foot.ws.\(i).icon", PreviewWorkspaceIcon.drawn(all[i], size: WorkspaceRowSlots.iconSize, color: .textPrimary, d: d), in: g,
+            center: CGPoint(x: cell / 2, y: cell / 2))
     }
   }
 
