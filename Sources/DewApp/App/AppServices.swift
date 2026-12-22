@@ -548,6 +548,8 @@ final class AppServices {
     openFlightRecorder()
     later("services.flightRecorder") { [weak self] in self?.startFlightRecorder() }
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
+    // Favicon colors' Core Image context, made and run once at utility priority, so no read in use is cold.
+    later("services.keyColors") { KeyColorExtraction.warmUp() }
     // Agents' automatic sweep: after the first picture (so its toast has a window), whenever Dew
     // comes to the front, and at the next deadline.
     later("services.agentSweep") { [weak self] in
@@ -744,12 +746,17 @@ final class AppServices {
 
   /// Hidden pages are freed when macOS says memory is short, or when the app's processes pass their budget (a third of
   /// the Mac's memory, 2.1 GB at 8 GB or less: `PressureRelief.budgetBytes`; checked every 30 s, off the main thread):
-  /// `TabRuntime.relieveMemoryPressure`.
+  /// `TabRuntime.relieveMemoryPressure`. Favicon colors' Core Image context goes when macOS says it's critical.
   private func startMemoryPressureWatch() {
     let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
     source.setEventHandler { [weak self, weak source] in
       guard let event = source?.data else { return }
       let level: PressureRelief.Level = event.contains(.critical) ? .critical : .warning
+      // Favicon colors' Core Image context goes too when it's critical; the next read makes it again. Off the main
+      // thread: it waits for a read or the context being made.
+      if level == .critical {
+        DispatchQueue.global(qos: .utility).async { KeyColorExtraction.releaseForMemoryPressure() }
+      }
       Task { @MainActor [weak self] in await self?.relieveMemoryPressure(level) }
     }
     source.resume()

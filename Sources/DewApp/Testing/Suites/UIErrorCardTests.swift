@@ -201,12 +201,13 @@ extension UISuites {
       ctx.onCleanup { _ = try? await recorder?.finish(to: frames) }
       /// Watches the card every 8 ms, for 0.6 s after `done` (a grow-in crosses the card in about 0.1 s), returning the
       /// samples with no card, the samples where something between its button and the card was scaled, moved, faded or
-      /// animating, as the screen draws it (the presentation layers).
-      @MainActor func watchCard(until done: () -> Bool = { true }) async -> (missing: [String], off: [String]) {
+      /// animating, as the screen draws it (the presentation layers), and the colors its button was drawn in, in turn.
+      @MainActor func watchCard(until done: () -> Bool = { true }) async -> (missing: [String], off: [String], colors: [String]) {
         let start = E2EInput.now
         var doneAt: Double?
         var missing: [String] = []
         var off: [String] = []
+        var colors: [String] = []
         while E2EInput.now - start < 10 {
           let at = String(format: "%.3f s", E2EInput.now - start)
           if doneAt == nil, done() { doneAt = E2EInput.now }
@@ -215,6 +216,11 @@ extension UISuites {
             missing.append("\(at): \(tab.liveState.loadState)")
             await ctx.sleep(0.008)
             continue
+          }
+          if let fill = view.layer?.backgroundColor.flatMap({ NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }) {
+            let color = String(format: "%02X%02X%02X", Int((fill.redComponent * 255).rounded()),
+                               Int((fill.greenComponent * 255).rounded()), Int((fill.blueComponent * 255).rounded()))
+            if colors.last != color { colors.append(color) }
           }
           while true {
             if let layer = view.layer {
@@ -230,12 +236,12 @@ extension UISuites {
           }
           await ctx.sleep(0.008)
         }
-        return (missing, off)
+        return (missing, off, colors)
       }
 
       app.runtime.navigate(tab, to: try ctx.unwrap(URL(string: "nosuchapp://x"), "the link"))
       try await ctx.waitUntil("the load's card", timeout: 10) { card() != nil }
-      let (_, loaded) = await watchCard()
+      let (_, loaded, loadColors) = await watchCard()
       let code = tab.liveState.loadState.error?.code
       ctx.expect([ErrorPageContent.NetError.unknownURLScheme, ErrorPageContent.NetError.disallowedURLScheme].contains(code ?? 0),
                  "a scheme Dew can't open", "\(code.map(String.init) ?? "no error")")
@@ -246,12 +252,15 @@ extension UISuites {
       let failures = browser.state.loadFailureCount
       let error = tab.liveState.loadState.error
       app.runtime.reload(tab, byPerson: true)
-      let (gone, reloaded) = await watchCard { browser.state.loadFailureCount > failures }
+      let (gone, reloaded, reloadColors) = await watchCard { browser.state.loadFailureCount > failures }
       ctx.expect(browser.state.loadFailureCount > failures, "the reload failed again", "\(browser.state.loadFailureCount) failures")
       ctx.expect(gone.isEmpty, "the card stays through the reload, on every sample", gone.prefix(5).joined(separator: "; "))
       ctx.expect(tab.liveState.loadState.error == error, "the reload's card is the same error at the same address",
                  "\(String(describing: tab.liveState.loadState.error))")
       ctx.expect(reloaded.isEmpty, "the reload's card shows at once, fully drawn", reloaded.prefix(5).joined(separator: "; "))
+      ctx.expect(!loadColors.isEmpty && reloadColors == Array(loadColors.suffix(1)),
+                 "the card's button keeps the page's color through the reload",
+                 "load \(loadColors.joined(separator: " then ")); reload \(reloadColors.joined(separator: " then "))")
       ctx.capture(w, "error-card-reloaded")
       // A link away from it: the card stays until the next page has something to show (its main content in), every 8 ms.
       app.runtime.navigate(tab, to: try ctx.fixture("/nav/b.html"))

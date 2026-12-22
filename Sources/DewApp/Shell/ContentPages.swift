@@ -113,6 +113,9 @@ final class ErrorPage: NSView {
       ? LocalAddress(url) : nil
     local = localAddress.map { LocalProjectCopy.refused($0, remembered: app.localProjects.remembered(for: url)) }
     content = local.map { Self.content($0) } ?? Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
+    // The page's colors in the card's first frame when its favicon's were read a moment ago and the palette hasn't
+    // caught up yet. A color still being read (11 to 25 ms off the main thread) comes in when done.
+    if app.palette.appliedPage != app.displayedPageColors { app.updatePalette() }
     // The project's folder in the person's terminal (with its command to paste there), in place of the card's action.
     let terminal = local?.folder == nil ? nil
       : ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: app.services.machineDefaults)?.name ?? "Terminal"
