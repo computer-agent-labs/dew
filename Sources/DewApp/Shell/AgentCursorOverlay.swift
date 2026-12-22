@@ -294,7 +294,7 @@ final class AgentPointer: NSView {
     let size = CGSize(width: max(AgentShapes.dartSize.width, 9 + tagSize.width), height: AgentShapes.dartSize.height + 1 + 2 + 20)
     tagView.frame = CGRect(x: 9, y: AgentShapes.dartSize.height + 1 + 2, width: tagSize.width, height: tagSize.height)
     let dark = ColorMath.isDark(effectiveAppearance)
-    let rim = ThemeLevels.of(background).rim(dark: dark, on: background.rgba(for: effectiveAppearance))
+    let rim = ThemeLevels.rim(for: background, dark: dark, on: background.rgba(for: effectiveAppearance))
     emboss.update(rect: tagView.frame, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: true, rim: rim)
     sway.frame = CGRect(origin: .zero, size: AgentShapes.dartSize)
     glyph.position = .zero

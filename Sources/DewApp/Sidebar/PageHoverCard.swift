@@ -275,7 +275,7 @@ final class PageHoverCardBackground: NSView {
     // Over the glass's own layer (still under the body, a view after this one).
     emboss.light.zPosition = 5
     emboss.update(rect: card, cornerRadius: radius, dark: dark, isOn: true,
-                  rim: ThemeLevels.of(color).rim(dark: dark, on: color.rgba(for: appearance)))
+                  rim: ThemeLevels.rim(for: color, dark: dark, on: color.rgba(for: appearance)))
   }
 }
 

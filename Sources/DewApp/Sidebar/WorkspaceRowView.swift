@@ -130,6 +130,7 @@ final class WorkspaceRowView: NSView {
     restBackground.wantsLayer = true
     restBackground.layer?.opacity = 0
     restBackground.isHidden = true
+    restBackground.pinAppearanceWhileHidden(true)
     addSubview(frameUnderlay)
     frameUnderlay.onShowingChange = { [weak self] _ in self?.applyColors() }
     // Over the underlay, under the still background, as the hand-added layer was over a plain sidebar (the still
@@ -162,6 +163,7 @@ final class WorkspaceRowView: NSView {
     scroll.contentView.postsBoundsChangedNotifications = true
     content.addSubview(scroll)
     shelf.isHidden = true
+    shelf.pinAppearanceWhileHidden(true)
     NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
                                            object: scroll.contentView)
   }
@@ -277,8 +279,10 @@ final class WorkspaceRowView: NSView {
     materialShadow.shadowOffset = .zero
     // Its glass clear only where the frame's picture lies under it (the same question the underlay asks); in a see-through
     // window, or with the picture view hidden, our live glass: never the page rows through clear glass.
-    restBackground.show(fill: colors.surface, glassOpacity: colors.glassOpacity, dark: colors.dark,
-                        overFramePicture: MaxGlassFrameUnderlay.canShow(in: window))
+    if !restBackground.isHidden {
+      restBackground.show(fill: colors.surface, glassOpacity: colors.glassOpacity, dark: colors.dark,
+                          overFramePicture: MaxGlassFrameUnderlay.canShow(in: window))
+    }
   }
 
   /// `top` at `alpha` over `base`, opaque, in sRGB (the resting glass's fill over the flat gray).
@@ -687,10 +691,14 @@ final class WorkspaceRowView: NSView {
   }
 
   func animateOpen(generation: UInt64) {
+    shelf.pinAppearanceWhileHidden(false)
+    restBackground.pinAppearanceWhileHidden(false)
     layoutSubtreeIfNeeded()
     shelf.isHidden = false
     restBackground.isHidden = false   // its glass draws only while the row is out (`hideAll`)
+    restBackground.needsLayout = true
     frameUnderlay.active = true
+    syncColors()
     applyColors()   // the material's fill: over the picture, or opaque without one
     revealCurrent()
     let done: () -> Void = { [weak self] in self?.controller?.animationFinished(generation: generation) }
@@ -879,9 +887,11 @@ final class WorkspaceRowView: NSView {
     frameUnderlay.setShape(nil)
     CATransaction.commit()
     shelf.isHidden = true
+    shelf.pinAppearanceWhileHidden(true)
     // Off the render tree while the row is in: a closed row's glass (live where the window has no picture) samples
     // nothing, and its underlay follows no picture.
     restBackground.isHidden = true
+    restBackground.pinAppearanceWhileHidden(true)
     frameUnderlay.active = false
   }
 
@@ -1041,6 +1051,7 @@ final class WorkspaceRowView: NSView {
 
     override func layout() {
       super.layout()
+      guard !isHidden else { return }
       let shape = bounds.insetBy(dx: WorkspaceRowView.bleed, dy: WorkspaceRowView.bleed)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -1048,7 +1059,7 @@ final class WorkspaceRowView: NSView {
       glass?.frame = shape
       glassFill.frame = glass?.bounds ?? .zero
       emboss.update(rect: shape, cornerRadius: WorkspaceRowView.cornerRadius, dark: dark, isOn: true,
-                    rim: ThemeLevels.of(face).rim(dark: dark, on: face.rgba(for: effectiveAppearance)))
+                    rim: ThemeLevels.rim(for: face, dark: dark, on: face.rgba(for: effectiveAppearance)))
       CATransaction.commit()
     }
   }

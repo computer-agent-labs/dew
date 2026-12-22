@@ -29,6 +29,18 @@ final class FloatingPanel: NSView {
     }
   }
   private var underlay: MaxGlassFrameUnderlay?
+  private var needsSyncWhenShown = false
+
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden != oldValue else { return }
+      pinAppearanceWhileHidden(isHidden)
+      if !isHidden, needsSyncWhenShown {
+        needsSyncWhenShown = false
+        sync()
+      }
+    }
+  }
 
   init(app: AppState) {
     self.app = app
@@ -50,6 +62,11 @@ final class FloatingPanel: NSView {
   /// The glass (or not) and the frame color, set from the palette here (from the observation), not in layout: `layout()`
   /// lays out only frames.
   private func sync() {
+    guard !isHidden else {
+      needsSyncWhenShown = true
+      return
+    }
+    needsSyncWhenShown = false
     let appearance = effectiveAppearance
     let palette = app.palette
     var onGlass = false

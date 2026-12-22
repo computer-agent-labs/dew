@@ -55,13 +55,26 @@ public enum Role: CaseIterable, Sendable {
 extension RGBA {
   /// This color with its OKLCH lightness moved the least it takes to reach `minimum` contrast on every one of
   /// `backgrounds` (darker over light ones, lighter over dark ones), in its own hue and chroma (gamut-fitted). Itself
-  /// when it already does.
+  /// when it already does. Opaque colors only: the contrast here ignores alpha (`minimumContrast` blends a translucent
+  /// one over each background first).
   public func reaching(_ minimum: Double, over backgrounds: [RGBA]) -> RGBA {
-    guard minimumContrast(over: backgrounds) < minimum else { return self }
+    guard !backgrounds.isEmpty else { return self }
+    let bgLums = backgrounds.map(\.relativeLuminance)
+    func minContrast(_ color: RGBA) -> Double {
+      let l = color.relativeLuminance
+      var worst = Double.infinity
+      for bg in bgLums {
+        let hi = Swift.max(l, bg), lo = Swift.min(l, bg)
+        let ratio = (hi + 0.05) / (lo + 0.05)
+        if ratio < worst { worst = ratio }
+      }
+      return worst
+    }
+    guard minContrast(self) < minimum else { return self }
     let tone = oklch
     let darker = backgrounds.allSatisfy { $0.prefersLightScheme }
     var lightness = tone.l, moved = self
-    while moved.minimumContrast(over: backgrounds) < minimum, lightness > 0.005, lightness < 0.995 {
+    while minContrast(moved) < minimum, lightness > 0.005, lightness < 0.995 {
       lightness += darker ? -0.005 : 0.005
       moved = RGBA(oklch: OKLCH(l: lightness, c: tone.c, h: tone.h), alpha: a)
     }

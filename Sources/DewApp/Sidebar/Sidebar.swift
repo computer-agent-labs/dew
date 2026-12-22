@@ -596,7 +596,8 @@ final class Sidebar: NSView {
   /// `shown` now holds; nothing when no switch is waiting or the list has no window (the switch's own next-turn finish
   /// covers that).
   private func finishListSwitch() {
-    guard window != nil, controller.tables.contains(where: { ($0 as? TabListNSTableView)?.holdsContent == true }) else { return }
+    guard window != nil, swipeView?.isLiveDeferred != true,
+          controller.tables.contains(where: { ($0 as? TabListNSTableView)?.holdsContent == true }) else { return }
     layoutSubtreeIfNeeded()
   }
 

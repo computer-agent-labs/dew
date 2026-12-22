@@ -1327,6 +1327,7 @@ final class RootView: NSView {
     observations.append(StateObservation(read: { _ = app.currentWorkspace?.id }, changed: { _ in
       guard app.currentWorkspace?.id != workspaceID else { return }
       workspaceID = app.currentWorkspace?.id
+      guard app.lastEffectsWorkspaceSwitchCount != app.library.workspaceSwitchCount else { return }
       app.refreshDisplayedTabs(immediately: true)
     }))
     // The window's title, HTML full screen, the mouse shield.
@@ -1428,8 +1429,43 @@ final class RootView: NSView {
     }
   }
 
+  /// The window's views given its new light or dark ahead of the window itself (`applyAppearance`), to give back once it
+  /// has it.
+  private var appearanceMarks: [NSView] = []
+  private var pendingWindowAppearance: ScheduledWork?
+
+  /// The window's light or dark. Its views take a new one at once, in this turn's commit with what changed with it (a
+  /// swipe's page and its colors), and the window itself right after that commit: AppKit's work for the window's own
+  /// appearance (about 12 ms on an M1, however many of its views already show it) held back the frame that shows the
+  /// page. The views take it through the frame view's children (the content and the title bar) that have none of their
+  /// own, and give it back once the window has it. Read the views' look with `NSWindow.shownAppearance`.
   private func applyAppearance() {
-    window?.appearance = colorScheme.appearance
+    guard let window else { return }
+    let next = colorScheme.appearance
+    pendingWindowAppearance?.cancel()
+    pendingWindowAppearance = nil
+    guard window.isVisible, window.appearance?.name != next?.name, let frame = window.contentView?.superview else {
+      window.appearance = next
+      giveBackAppearanceMarks()
+      return
+    }
+    let shown = next ?? NSApp.effectiveAppearance
+    for view in appearanceMarks { view.appearance = shown }
+    for view in frame.subviews where view.appearance == nil {
+      view.appearance = shown
+      appearanceMarks.append(view)
+    }
+    pendingWindowAppearance = ScheduledWork.afterCommit { [weak self] in
+      guard let self else { return }
+      self.pendingWindowAppearance = nil
+      self.window?.appearance = next
+      self.giveBackAppearanceMarks()
+    }
+  }
+
+  private func giveBackAppearanceMarks() {
+    for view in appearanceMarks { view.appearance = nil }
+    appearanceMarks.removeAll()
   }
 
   override func viewDidMoveToWindow() {

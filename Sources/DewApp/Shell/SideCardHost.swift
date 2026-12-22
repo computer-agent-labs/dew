@@ -53,6 +53,10 @@ final class SideCardHostView: NSView {
     override func isAccessibilityElement() -> Bool { false }
   }
 
+  override var isHidden: Bool {
+    didSet { if isHidden != oldValue { pinAppearanceWhileHidden(isHidden) } }
+  }
+
   init() {
     super.init(frame: .zero)
     wantsLayer = true

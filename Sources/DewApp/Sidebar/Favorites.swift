@@ -117,6 +117,7 @@ final class Favorites: NSView {
     /// The open favorite's tile, when it's this window's current workspace's.
     var activeFavorite: UUID?
     var accent = NSColor.clear
+    var levels: ThemeLevels = .fixed
     /// Plain glass for the selection (`Palette.plainGlassSelection`): the open tile's (`neutralSelection.tile`) and
     /// hover's glass (`frameHighlight`).
     var plain: Tile.Plain?
@@ -128,6 +129,7 @@ final class Favorites: NSView {
   private func readShown() -> Shown {
     var shown = Shown()
     shown.accent = app.palette.accent
+    shown.levels = app.palette.levels
     if app.palette.plainGlassSelection {
       shown.plain = Tile.Plain(open: app.palette.neutralSelection?.tile, hover: app.palette.frameHighlight)
     }
@@ -302,6 +304,11 @@ final class Favorites: NSView {
   private func openPicker() {
     guard let workspace, app.actions.favoritePlacesLeft(in: workspace) > 0 else { return }
     app.commandSystem?.env.modals.present(.favoritePicker)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   override func layout() {

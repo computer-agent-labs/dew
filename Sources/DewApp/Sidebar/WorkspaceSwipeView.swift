@@ -61,6 +61,9 @@ final class WorkspaceSwipeView: NSView {
   private var displayLink: CADisplayLink?
   private var observation: StateObservation?
   private var scheme: ColorScheme?
+  private var levels: ThemeLevels?
+  /// Off-screen previews whose scheme changed while hidden; refreshed one per turn at idle or before the next swipe begins.
+  private var stalePreviews: Set<UUID> = []
   /// The neighbors that should be waiting (`neighbors`), kept by `sync` from the observation: `layout()` places the
   /// previews from these only.
   private var wanted: [Int: Workspace] = [:]
@@ -90,14 +93,18 @@ final class WorkspaceSwipeView: NSView {
     strip.wantsLayer = true
     strip.clipsToBounds = false
     viewport.addSubview(strip)
-    // The neighbors follow the current workspace and the list; the previews take a new look (light / dark) at once.
+    // The neighbors follow the current workspace and the list; visible previews follow the look and theme levels at once,
+    // while off-screen previews defer scheme refreshes until idle or the next swipe.
     wanted = neighbors
+    scheme = app.palette.resolvedColorScheme
+    levels = app.palette.levels
     observation = StateObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.workspaceRow.isOn
       _ = self.app.currentWorkspace?.id
       _ = WorkspaceRing.workspaces(in: self.app.library, showing: self.app.currentWorkspace).map(\.id)
       _ = self.app.palette.resolvedColorScheme
+      _ = self.app.palette.levels
     }, changed: { [weak self] _ in self?.sync() })
     // The previews' kept bitmaps were dropped: drawn again at idle.
     NotificationCenter.default.addObserver(self, selector: #selector(lookDrawingsDropped), name: LookDrawingsEpoch.didChange, object: nil)
@@ -132,12 +139,48 @@ final class WorkspaceSwipeView: NSView {
     app.workspaceRow.isOn ? WorkspaceRing.around(app.currentWorkspace, in: app.library) : [:]
   }
 
+  /// True while the real column is hidden/off-screen behind a landed preview or chain cover, so `Sidebar.finishListSwitch`
+  /// defers laying out `live` until `prepareLive()` after the landing frame commits.
+  var isLiveDeferred: Bool { live.isHidden }
+
+  private func pinAppearance(_ preview: WorkspaceColumnPreview) {
+    guard let slot = preview.superview as? Slot else { return }
+    if slot.appearance == nil { slot.appearance = window?.shownAppearance ?? slot.effectiveAppearance }
+  }
+
+  private func unpinAppearance(_ preview: WorkspaceColumnPreview) {
+    guard let slot = preview.superview as? Slot else { return }
+    if slot.appearance != nil { slot.appearance = nil }
+  }
+
   private func sync() {
     wanted = neighbors
     let scheme = app.palette.resolvedColorScheme
-    if self.scheme != scheme {
-      self.scheme = scheme
-      for preview in previews.values { preview.needsLayout = true; preview.refresh() }
+    let levels = app.palette.levels
+    let schemeChanged = self.scheme != scheme
+    let levelsChanged = self.levels != levels
+    if schemeChanged { self.scheme = scheme }
+    if levelsChanged { self.levels = levels }
+    if schemeChanged {
+      for (id, preview) in previews {
+        let onScreen = cover?.id == id
+          || (swipe?.isActive == true && (handingOff ? swipe?.handoff?.id == id : offsets[id] != 0))
+        if onScreen {
+          unpinAppearance(preview)
+          stalePreviews.remove(id)
+          preview.needsLayout = true
+          preview.refresh()
+        } else {
+          pinAppearance(preview)
+          stalePreviews.insert(id)
+        }
+      }
+      if !stalePreviews.isEmpty { scheduleWarmup() }
+    } else if levelsChanged {
+      for (id, preview) in previews where cover?.id == id
+        || (swipe?.isActive == true && (handingOff ? swipe?.handoff?.id == id : offsets[id] != 0)) {
+        preview.refreshThemeColors()
+      }
     }
     if swipe?.isActive != true { placePreviews() }
   }
@@ -202,6 +245,7 @@ final class WorkspaceSwipeView: NSView {
     for (id, preview) in previews where next[id] == nil {
       Slot.remove(preview)
       previews[id] = nil
+      stalePreviews.remove(id)
     }
     offsets = next
     CATransaction.begin()
@@ -212,7 +256,9 @@ final class WorkspaceSwipeView: NSView {
       preview.isHidden = k == 0 && cover?.id != id
     }
     CATransaction.commit()
-    if previews.count < wanted.count || previews.values.contains(where: \.lookWarmOwed) { scheduleWarmup() }
+    if previews.count < wanted.count || previews.values.contains(where: \.lookWarmOwed) || !stalePreviews.isEmpty {
+      scheduleWarmup()
+    }
   }
 
   private func scheduleWarmup(after delay: TimeInterval = 0.25) {
@@ -231,11 +277,21 @@ final class WorkspaceSwipeView: NSView {
     func rank(_ k: Int) -> Int { k == 0 ? 1 : abs(k) == 1 ? 0 : 2 }
     if let pick = wanted.filter({ previews[$0.value.id] == nil }).min(by: { rank($0.key) < rank($1.key) }) {
       build(pick.value, at: pick.key)
+    } else if let staleID = stalePreviews.first {
+      // All built: one whose scheme changed while off screen drawn again, one a turn.
+      stalePreviews.remove(staleID)
+      if let preview = previews[staleID] {
+        unpinAppearance(preview)
+        preview.needsLayout = true
+        preview.refresh()
+        if cover?.id != staleID { pinAppearance(preview) }
+      }
     } else if let owed = previews.filter({ $0.value.lookWarmOwed }).min(by: { rank(offsets[$0.key] ?? 0) < rank(offsets[$1.key] ?? 0) }) {
-      // All built: each one's landed light or dark next (`WorkspaceColumnPreview.warmLandedLook`), one a turn.
+      // Then each one's landed light or dark (`WorkspaceColumnPreview.warmLandedLook`), one a turn.
       owed.value.warmLandedLook()
     }
-    if wanted.contains(where: { previews[$0.value.id] == nil }) || previews.values.contains(where: \.lookWarmOwed) {
+    if wanted.contains(where: { previews[$0.value.id] == nil }) || !stalePreviews.isEmpty
+      || previews.values.contains(where: \.lookWarmOwed) {
       scheduleWarmup(after: 0.05)
     }
   }
@@ -256,6 +312,7 @@ final class WorkspaceSwipeView: NSView {
     // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
     if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
+    if displayLink == nil && cover?.id != workspace.id { pinAppearance(preview) }
     CATransaction.commit()
     previews[workspace.id] = preview
     offsets[workspace.id] = k
@@ -273,8 +330,8 @@ final class WorkspaceSwipeView: NSView {
     guard observation?.pendingForTesting != true else { return false }
     var ids = Set(neighbors.values.map(\.id))
     if let cover { ids.insert(cover.id) }
-    // A preview waiting for a live resize's size is not settled either.
-    return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting } && !previewsNeedSize
+    // A preview waiting for a live resize's size or a deferred scheme refresh is not settled either.
+    return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting } && !previewsNeedSize && stalePreviews.isEmpty
   }
 
   /// Test only: settled, and each preview's light and dark drawn ahead by the idle warm-up (`lookWarmOwed`).
@@ -291,8 +348,13 @@ final class WorkspaceSwipeView: NSView {
     defer { parked.isHidden = wasHidden }
     // Its rows as a swipe would show them (draw-only rows read again as their preview comes on screen).
     let wasLive = parked.rowsLive
+    let prevAppearance = (parked.superview as? Slot)?.appearance
+    unpinAppearance(parked)
     parked.rowsLive = true
-    defer { parked.rowsLive = wasLive }
+    defer {
+      parked.rowsLive = wasLive
+      if let slot = parked.superview as? Slot { slot.appearance = prevAppearance }
+    }
     let rect = CGRect(x: 0, y: 0, width: bounds.width, height: min(height, bounds.height))
     func render(_ view: NSView) -> CGImage? {
       view.layoutSubtreeIfNeeded()
@@ -422,6 +484,9 @@ final class WorkspaceSwipeView: NSView {
     // and observe while it runs (their draw-only rows wait off screen without observing), laid out before the first
     // frame moves.
     for (id, preview) in previews where offsets[id] != 0 || cover?.id == id {
+      unpinAppearance(preview)
+      if stalePreviews.remove(id) != nil { preview.refresh() }
+      preview.refreshThemeColors()
       preview.rowsLive = true
       preview.layoutSubtreeIfNeeded()
     }
@@ -493,20 +558,31 @@ final class WorkspaceSwipeView: NSView {
   }
 
   /// Landed: the neighbor's preview stays where the fingers left it, filling the column, while the real column (now one
-  /// column off to the side, clipped away, still drawing) switches to that workspace out of sight.
+  /// column off to the side, clipped away) defers its appearance/layout work until `prepareLive()` right after the
+  /// landing frame commits.
   func land(previous: Bool) {
     handingOff = true
     move(to: (previous ? 1 : -1) * (bounds.width + 8))
+    let landedID = swipe?.handoff?.id ?? offsets.first(where: { $0.value == (previous ? -1 : 1) })?.key
+    for (id, preview) in previews {
+      if id == landedID { unpinAppearance(preview) } else { pinAppearance(preview) }
+    }
+    if live.appearance == nil { live.appearance = window?.shownAppearance ?? live.effectiveAppearance }
+    live.isHidden = true
   }
 
   /// The landed workspace's preview (in the column now, as the swipe left it) stays over the real column, in place.
   func coverLive(with workspace: Workspace) {
     guard let preview = previews[workspace.id] ?? build(workspace, at: 0) else { return }
     cover = (workspace.id, preview)
+    unpinAppearance(preview)
+    if stalePreviews.remove(workspace.id) != nil { preview.refresh() }
+    preview.refreshThemeColors()
     // On screen in the column's place: its rows observe until it's taken away, and show what its workspace has now (a
     // swipe back to the column just left: held while it slid away, `leftInSwipe`).
     preview.rowsLive = true
     preview.leftInSwipe = false
+    if live.appearance == nil { live.appearance = window?.shownAppearance ?? live.effectiveAppearance }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     preview.isHidden = false
@@ -521,12 +597,18 @@ final class WorkspaceSwipeView: NSView {
     self.cover = nil
     holdBlend(cover.id, cover.host.landedFrame)
     if displayLink == nil { endBlend() }
+    if live.appearance != nil { live.appearance = nil }
+    live.isHidden = false
+    live.layoutSubtreeIfNeeded()
+    live.displayIfNeeded()
     // Off screen again, unless a swipe under way shows it (its end takes it off then).
-    if displayLink == nil { cover.host.rowsLive = false }
+    if displayLink == nil {
+      cover.host.rowsLive = false
+      pinAppearance(cover.host)
+    }
     let k = neighbors.first(where: { $0.value.id == id })?.key
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    live.isHidden = false
     if let k {
       offsets[id] = k
       place(cover.host, at: k)
@@ -540,6 +622,10 @@ final class WorkspaceSwipeView: NSView {
   }
 
   func prepareLive() {
+    if cover == nil {
+      if live.appearance != nil { live.appearance = nil }
+      if handingOff && live.isHidden { live.isHidden = false }
+    }
     live.layoutSubtreeIfNeeded()
     live.displayIfNeeded()
   }
@@ -548,8 +634,12 @@ final class WorkspaceSwipeView: NSView {
     displayLink?.invalidate()
     displayLink = nil
     tableLayoutsDuringMotion = SidebarCellCounters.layouts - initialLayouts
-    live.layoutSubtreeIfNeeded()
-    live.displayIfNeeded()
+    if cover == nil {
+      if live.appearance != nil { live.appearance = nil }
+      if live.isHidden { live.isHidden = false }
+      live.layoutSubtreeIfNeeded()
+      live.displayIfNeeded()
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     // One transaction: the real column back in place as the preview leaves.
@@ -565,10 +655,13 @@ final class WorkspaceSwipeView: NSView {
     wanted = neighbors
     placePreviews()
     // Off screen again: their rows keep what they drew and stop observing, but a landed one standing in.
-    for (id, preview) in previews where cover?.id != id { preview.rowsLive = false }
+    for (id, preview) in previews where cover?.id != id {
+      preview.rowsLive = false
+      pinAppearance(preview)
+    }
     // The missing one (the far one ahead) is built once things are quiet: not during the hand-over, and a quick next swipe
     // finds its neighbors already waiting.
-    if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
+    if offsets.contains(where: { previews[$0.key] == nil }) || !stalePreviews.isEmpty { scheduleWarmup(after: 0.25) }
   }
 
   // MARK: The blended background
@@ -609,7 +702,7 @@ final class WorkspaceSwipeView: NSView {
     let target = x == 0 ? nil : offsets.first(where: { $0.value == k }).flatMap { previews[$0.key] }
     // A landed workspace standing in (a caught swipe), or the one a chain landed on, is where the frame comes from.
     let from = cover?.host.landedFrame ?? heldHere
-    let windowDark = ColorMath.isDark(window.effectiveAppearance)
+    let windowDark = ColorMath.isDark(window.shownAppearance)
     let to = target?.landedFrame
     let crosses = to.map { $0.dark != windowDark } ?? false
     let looked = blendLooked != nil && blendLooked === target
@@ -654,7 +747,7 @@ final class WorkspaceSwipeView: NSView {
   private func endBlend() {
     if let cover, let landed = cover.host.landedFrame {
       blendFrame?.blend(from: nil, to: landed, progress: 1)
-      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.effectiveAppearance) ? landed.dark : nil) }
+      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.shownAppearance) ? landed.dark : nil) }
       return
     }
     if let heldHere, app.presentationHold != nil {
@@ -1040,6 +1133,11 @@ final class WorkspaceColumnPreview: NSView {
   /// rows off screen keep what they drew, so they don't show it until it's on screen.
   var accentForTesting: String { colors.colors.map { $0.accent.rgba(for: effectiveAppearance).hex } ?? "-" }
 
+  /// Re-layouts theme-colored subviews (favorites' raised face and rim) when `palette.levels` changes without a scheme flip.
+  func refreshThemeColors() {
+    favorites?.needsLayout = true
+  }
+
   /// The rows from `given`, what its observation just read (its pages changed), or read again.
   private func rebuild(_ given: Shown?) {
     Self.rebuildsForTesting += 1
@@ -1371,16 +1469,18 @@ final class WorkspaceColumnPreview: NSView {
       let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
       let radius = Metrics.tabRowCornerRadius
       let face = app.palette.levels.raised
+      let rim = app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance))
+      let faceCG = face.cgColor(in: appearance)
       for (index, (_, tile)) in zip(favorites, tiles).enumerated() {
         let shown = index < frames.count && FavoriteGrid.isShown(place: index, places: places, shownColumns: shownColumns)
         tile.chip.isHidden = !shown
         tile.favicon.isHidden = !shown
         tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown,
-                           rim: shown ? app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance)) : nil)
+                           rim: shown ? rim : nil)
         guard shown else { continue }
         let frame = frames[index]
         Shapes.fill(tile.chip, frame, radius: radius)
-        tile.chip.backgroundColor = face.cgColor(in: appearance)
+        tile.chip.backgroundColor = faceCG
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, disabled text on a line), when this set can take more.

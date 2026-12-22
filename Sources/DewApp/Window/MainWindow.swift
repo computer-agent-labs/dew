@@ -683,3 +683,21 @@ extension NSWindow {
     }
   }
 }
+
+extension NSWindow {
+  /// The light or dark its views show: the content's, which takes a new one a moment before the window itself does
+  /// (`RootView.applyAppearance`). What a hidden view keeps while it waits off screen is this, not the window's own.
+  var shownAppearance: NSAppearance { contentView?.effectiveAppearance ?? effectiveAppearance }
+}
+
+extension NSView {
+  /// Hidden (`hidden`), it keeps the light or dark its window's views show (`NSWindow.shownAppearance`), so a change of
+  /// the window's doesn't walk and lay out what no one sees; shown, it takes the window's again.
+  func pinAppearanceWhileHidden(_ hidden: Bool) {
+    if hidden {
+      if appearance == nil { appearance = window?.shownAppearance ?? effectiveAppearance }
+    } else if appearance != nil {
+      appearance = nil
+    }
+  }
+}

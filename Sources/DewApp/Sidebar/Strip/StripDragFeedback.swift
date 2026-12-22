@@ -588,7 +588,7 @@ final class StripCarriedCardEdges {
     let dark = view.effectiveAppearance.isDark
     emboss.update(rect: view.bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: true,
                   scale: view.window?.backingScaleFactor,
-                  rim: ThemeLevels.of(face).rim(dark: dark, on: face.rgba(for: view.effectiveAppearance)))
+                  rim: ThemeLevels.rim(for: face, dark: dark, on: face.rgba(for: view.effectiveAppearance)))
   }
 }
 

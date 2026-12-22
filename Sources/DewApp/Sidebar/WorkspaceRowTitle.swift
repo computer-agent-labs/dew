@@ -820,13 +820,13 @@ final class WorkspaceRowTitle: NSView {
       glassFill.frame = glass?.bounds ?? .zero
       // The circle's emboss: its shadow's shape a circle too (`Emboss`'s `circular`).
       emboss.update(rect: motion.bounds, cornerRadius: bounds.width / 2, dark: dark, isOn: true, circular: true,
-                    rim: ThemeLevels.of(face).rim(dark: dark, on: face.rgba(for: effectiveAppearance)))
+                    rim: ThemeLevels.rim(for: face, dark: dark, on: face.rgba(for: effectiveAppearance)))
       CATransaction.commit()
     }
 
     func update(fill: NSColor, glassOpacity: Double?, dark: Bool, raised: Bool, animated: Bool, reduceMotion: Bool) {
       let appearance = effectiveAppearance
-      face = fill
+      if face != fill { face = fill; needsLayout = true }
       if self.dark != dark { self.dark = dark; needsLayout = true }
       if let glassOpacity {
         let view = glass ?? {

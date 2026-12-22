@@ -769,6 +769,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         app?.sidebar.flashWorkspaceSwitcher = false
       }
     }
+    app.lastEffectsWorkspaceSwitchCount = app.library.workspaceSwitchCount
     app.refreshDisplayedTabs(immediately: true)
     app.updateNotificationMuting()
     // Into incognito: a voice question for Dew Agent being recorded is dropped. Ask Dew open: the new workspace's quick

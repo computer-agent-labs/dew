@@ -2176,7 +2176,7 @@ final class TabRow: NSView {
     keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                    scale: edgeScale, darkFoot: true)
     // The theme's top light on the pill's face (its fill over the theme's background).
-    let rim = app.palette.levels.rim(dark: ColorMath.isDark(appearance), on: fillShade.rgba(for: appearance))
+    let rim = embossed ? app.palette.levels.rim(dark: ColorMath.isDark(appearance), on: fillShade.rgba(for: appearance)) : nil
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                   scale: edgeScale, rim: rim)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot; none

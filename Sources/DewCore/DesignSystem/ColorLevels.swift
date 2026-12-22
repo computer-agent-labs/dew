@@ -108,6 +108,15 @@ public struct ColorLevels: Hashable, Sendable {
     return RGBA(r: tint(level.r, base.r), g: tint(level.g, base.g), b: tint(level.b, base.b), a: a)
   }
 
+  /// Background 2 (one step from `base`) without building the full level set, text contrast floors, or raised faces.
+  public static func background2(base: RGBA) -> RGBA {
+    let base = RGBA(r: base.r, g: base.g, b: base.b)
+    let isLight = base.prefersLightScheme
+    let start = base.oklch
+    let growth = Swift.min(start.c * chromaGrowth, chromaGrowthCap)
+    return RGBA(oklch: OKLCH(l: start.l + (isLight ? -lightStep : darkStep), c: start.c + growth, h: start.h))
+  }
+
   // MARK: The emboss's light
 
   /// The thin light along a raised part's top (the emboss's, `Emboss`) on `face`, the fill it lies on: white on a light
@@ -117,6 +126,16 @@ public struct ColorLevels: Hashable, Sendable {
   /// a colored key's lit edge does, as far as the base is colorful (`rimTint`): Brand zero's bases are near neutral, so
   /// Light, Dark and System keep their white light on their fixed faces.
   public func rim(on face: RGBA) -> RimLight {
+    Self.rim(base: base, isLight: isLight, on: face)
+  }
+
+  /// The emboss's light on `face` over `base` without building a full `ColorLevels`.
+  public static func rim(base: RGBA, on face: RGBA) -> RimLight {
+    let base = RGBA(r: base.r, g: base.g, b: base.b)
+    return rim(base: base, isLight: base.prefersLightScheme, on: face)
+  }
+
+  private static func rim(base: RGBA, isLight: Bool, on face: RGBA) -> RimLight {
     let tone = base.oklch
     // The neutral light: white on a light base (any tint would only dim it on a near-white key); near white in the base's
     // hue on a dark one.
@@ -243,15 +262,14 @@ public struct ThemeLevels: Equatable, Sendable {
   /// gray, nor in dark, where it's a hole in the window.
   public let resting: NSColor
   public let restingHover: NSColor
-  /// Each role's mark (3:1) and ink (4.5:1) on this theme's own four backgrounds (design rule C17, `Role`): a Magic or
-  /// Personal base deeper than Light's takes them further than the fixed themes' (`NSColor.successMark` …).
-  private let marks: [Role: NSColor]
-  private let inks: [Role: NSColor]
+  /// Each role's mark (3:1) and ink (4.5:1) on this theme's own four backgrounds (design rule C17, `Role`), computed on
+  /// first read so theme switches don't run 20 contrast searches up front.
+  private let roleCache: RoleCache
 
   /// The role's mark on this theme: an icon, a dot, a state mark (`Contrast.icon` on every level).
-  public func mark(_ role: Role) -> NSColor { marks[role] ?? .clear }
+  public func mark(_ role: Role) -> NSColor { roleCache.color(role, ink: false) }
   /// The role's ink on this theme: words (`Contrast.text` on every level).
-  public func ink(_ role: Role) -> NSColor { inks[role] ?? .clear }
+  public func ink(_ role: Role) -> NSColor { roleCache.color(role, ink: true) }
 
   public init(light: ColorLevels, dark: ColorLevels) {
     self.init(light: light, dark: dark, lightHex: nil, darkHex: nil)
@@ -259,9 +277,14 @@ public struct ThemeLevels: Equatable, Sendable {
 
   /// A theme's levels from its background: resolved in the light and the dark appearance, the formula on each.
   public init(base: NSColor) {
-    let light = ColorLevels(base: base.rgba(for: Self.aqua))
-    let dark = ColorLevels(base: base.rgba(for: Self.darkAqua))
-    self.init(light: light, dark: dark)
+    let lightBase = base.rgba(for: Self.aqua)
+    let darkBase = base.rgba(for: Self.darkAqua)
+    if lightBase == darkBase {
+      let one = ColorLevels(base: lightBase)
+      self.init(light: one, dark: one)
+    } else {
+      self.init(light: ColorLevels(base: lightBase), dark: ColorLevels(base: darkBase))
+    }
   }
 
   private init(light: ColorLevels, dark: ColorLevels, lightHex: (backgrounds: [String], texts: [String])?,
@@ -293,13 +316,37 @@ public struct ThemeLevels: Equatable, Sendable {
     let nearWhite = light.base.oklch.l >= Self.nearWhite
     resting = pair(nearWhite ? light.glass[1] : light.raised[0], dark.raised[0])
     restingHover = pair(nearWhite ? light.glass[1] : light.raised[1], dark.raised[1])
-    func roles(_ minimum: Double) -> [Role: NSColor] {
-      Dictionary(uniqueKeysWithValues: Role.allCases.map { role in
-        (role, pair(role.fill.light.reaching(minimum, over: l.backgrounds), role.fill.dark.reaching(minimum, over: d.backgrounds)))
-      })
+    roleCache = RoleCache(lightBackgrounds: l.backgrounds, darkBackgrounds: d.backgrounds)
+  }
+
+  /// Lazily resolves role marks and inks against this theme's four light and dark backgrounds.
+  private final class RoleCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let lightBackgrounds: [RGBA]
+    private let darkBackgrounds: [RGBA]
+    private var marks: [Role: NSColor] = [:]
+    private var inks: [Role: NSColor] = [:]
+
+    init(lightBackgrounds: [RGBA], darkBackgrounds: [RGBA]) {
+      self.lightBackgrounds = lightBackgrounds
+      self.darkBackgrounds = darkBackgrounds
     }
-    marks = roles(Contrast.icon)
-    inks = roles(Contrast.text)
+
+    func color(_ role: Role, ink: Bool) -> NSColor {
+      lock.lock()
+      if let hit = ink ? inks[role] : marks[role] {
+        lock.unlock()
+        return hit
+      }
+      lock.unlock()
+      let minimum = ink ? Contrast.text : Contrast.icon
+      let resolved = NSColor.dynamic(light: role.fill.light.reaching(minimum, over: lightBackgrounds),
+                                     dark: role.fill.dark.reaching(minimum, over: darkBackgrounds))
+      lock.lock()
+      if ink { inks[role] = resolved } else { marks[role] = resolved }
+      lock.unlock()
+      return resolved
+    }
   }
 
   /// A light base from this OKLCH lightness up has no room for a lighter face to show on it.
@@ -326,26 +373,36 @@ public struct ThemeLevels: Equatable, Sendable {
     return levels.rim(on: face.a < 1 ? face.composited(over: levels.base) : face)
   }
 
-  /// The levels over `background` (a theme's background, as views are given it): `fixed` for Brand zero, else the
-  /// formula on it, kept for the colors last asked about.
-  @MainActor public static func of(_ background: NSColor) -> ThemeLevels {
-    if background == .staticBackground { return fixed }
-    if let hit = cache[background] { return hit }
-    let levels = ThemeLevels(base: background)
-    if cache.count >= 32 { cache.removeAll(keepingCapacity: true) }
-    cache[background] = levels
-    return levels
+  /// The emboss's light on `face` over `background` without building or caching a full `ThemeLevels`.
+  public static func rim(for background: NSColor, dark: Bool, on face: RGBA) -> RimLight {
+    let base = background == .staticBackground
+      ? (dark ? ColorLevels.darkZero : ColorLevels.lightZero)
+      : background.rgba(for: dark ? Self.darkAqua : Self.aqua)
+    let opaque = face.a < 1 ? face.composited(over: base) : face
+    return ColorLevels.rim(base: base, on: opaque)
   }
 
-  @MainActor private static var cache: [NSColor: ThemeLevels] = [:]
+  /// The levels over `background` (a theme's background, as views are given it): `fixed` for Brand zero (the static
+  /// background, or one that resolves to its colors), else the formula on it (`formula(on:)`).
+  @MainActor public static func of(_ background: NSColor) -> ThemeLevels {
+    if background == .staticBackground { return fixed }
+    let key = Resolved(light: background.rgba(for: aqua), dark: background.rgba(for: darkAqua))
+    if key.light == ColorLevels.lightZero && key.dark == ColorLevels.darkZero { return fixed }
+    return formula(key)
+  }
 
   /// `init(base:)`, kept for the backgrounds last asked about. It reads only the background's light and dark values, so
-  /// a palette made new (a swipe's preview has its own) takes the levels another worked out for the same background.
+  /// a palette made new (a swipe's preview has its own) or a dynamic color made again takes the levels another worked
+  /// out for the same background.
   @MainActor public static func formula(on background: NSColor) -> ThemeLevels {
-    let key = Resolved(light: background.rgba(for: aqua), dark: background.rgba(for: darkAqua))
+    formula(Resolved(light: background.rgba(for: aqua), dark: background.rgba(for: darkAqua)))
+  }
+
+  @MainActor private static func formula(_ key: Resolved) -> ThemeLevels {
     if let hit = formulas[key] { return hit }
-    let levels = ThemeLevels(light: ColorLevels(base: key.light), dark: ColorLevels(base: key.dark))
-    if formulas.count >= 32 { formulas.removeAll(keepingCapacity: true) }
+    let light = ColorLevels(base: key.light)
+    let levels = ThemeLevels(light: light, dark: key.dark == key.light ? light : ColorLevels(base: key.dark))
+    if formulas.count >= 128 { formulas.removeAll(keepingCapacity: true) }
     formulas[key] = levels
     return levels
   }

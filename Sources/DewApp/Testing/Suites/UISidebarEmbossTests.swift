@@ -191,6 +191,64 @@ extension UISuites {
       try await ctx.waitUntil("the tap selects the page", timeout: 2) { app.currentWorkspace?.primaryTab === page }
     }
 
+    // The raised parts' top light and the key's edges are drawn once for a sample of the shape (its corners and a column
+    // or row between them) and stretched to it (`Emboss.lightSlice`, `KeyEdge`): stretched as the layer stretches them,
+    // they match the same shape drawn whole, pixel for pixel. A sample too short for its corners drew them tighter (a
+    // continuous corner is capped at a third of its rect's height), and one in whole points put a fractional shape's far
+    // corner part of a pixel off. Each stretched picture is attached (`emboss-<case>.png`).
+    s.test("sidebar: the raised parts' light and key edges, stretched from a sample, match them drawn whole", requires: []) { ctx in
+      // Width, height, corner radius, a field's bottom light, a round face.
+      let lights: [(String, CGSize, CGFloat, Double, Bool)] = [
+        ("pill", CGSize(width: 220, height: 36), 10, 0, false),
+        ("pill-fractional", CGSize(width: 220.5, height: 36), 10, 0, false),
+        ("pill-quarter", CGSize(width: 300.25, height: 44), 10, 0, false),
+        ("tile", CGSize(width: 64, height: 52), 12, 0, false),
+        ("panel-r12", CGSize(width: 240, height: 100), 12, 0, false),
+        ("panel-r20", CGSize(width: 240, height: 100), 20, 0, false),
+        ("field", CGSize(width: 200, height: 30), 8, 0.35, false),
+        ("field-tall", CGSize(width: 200.5, height: 80.5), 15, 0.35, false),
+        ("bubble", CGSize(width: 30, height: 30), 15, 0, true),
+      ]
+      let keys: [(String, CGSize, CGFloat)] = [
+        ("key", CGSize(width: 220, height: 36), 10), ("key-fractional", CGSize(width: 220.5, height: 36), 10),
+        ("key-quarter", CGSize(width: 120.25, height: 30), 8),
+      ]
+      for scale in [CGFloat(1), 2] {
+        for dark in [false, true] {
+          for (name, size, radius, bottom, circular) in lights {
+            let label = "light-\(name)-\(dark ? "dark" : "light")-\(Int(scale))x"
+            let wholePixels = try ctx.unwrap(Emboss.lightImage(size: size, cornerRadius: radius, dark: dark, scale: scale, rim: nil,
+                                                               bottom: bottom, cached: false, circular: circular)
+              .flatMap(EmbossPixels.init), "\(label): drawn whole")
+            let slice = try ctx.unwrap(Emboss.lightSlice(for: size, cornerRadius: radius, dark: dark, scale: scale, rim: nil,
+                                                         bottom: bottom, circular: circular), "\(label): its slice")
+            let stretched = try ctx.unwrap(EmbossPixels(slice.image).map {
+              $0.stretched(center: slice.center, across: slice.stretchesAcross, down: slice.stretchesDown,
+                           width: wholePixels.width, height: wholePixels.height)
+            }, "\(label): its slice's pixels")
+            ctx.expect(stretched.differs(from: wholePixels) == nil, "\(label): the slice stretched is the light drawn whole",
+                       stretched.differs(from: wholePixels) ?? "")
+            if let png = stretched.png { _ = ctx.attach(png, name: "emboss-\(label).png", allowedWhenPrivate: true) }
+          }
+          for (name, size, radius) in keys {
+            for side in [true, false] {
+              let label = "\(name)-\(side ? "side" : "foot")-\(dark ? "dark" : "light")-\(Int(scale))x"
+              let drawn = KeyEdge.forTesting(side: side, size: size, cornerRadius: radius, dark: dark, scale: scale)
+              let wholePixels = try ctx.unwrap(drawn.whole.flatMap(EmbossPixels.init), "\(label): drawn whole")
+              let slice = try ctx.unwrap(drawn.slice, "\(label): its slice")
+              let stretched = try ctx.unwrap(EmbossPixels(slice.image).map {
+                $0.stretched(center: slice.center, across: slice.stretchesAcross, down: false,
+                             width: wholePixels.width, height: wholePixels.height)
+              }, "\(label): its slice's pixels")
+              ctx.expect(stretched.differs(from: wholePixels) == nil, "\(label): the slice stretched is the edge drawn whole",
+                         stretched.differs(from: wholePixels) ?? "")
+              if let png = stretched.png { _ = ctx.attach(png, name: "emboss-\(label).png", allowedWhenPrivate: true) }
+            }
+          }
+        }
+      }
+    }
+
     // Speed: a progress step of a loading page reaches only the highlighted row's fill
     // (`TabRowLoadFill`), which glides to it with the same spring; the row itself and its pill closure don't redraw, and a
     // page loading in a row that isn't highlighted redraws only its (full) fill. Steps are written straight into the pages'
@@ -378,5 +436,78 @@ private struct EmbossSample: CustomStringConvertible {
     lightPixel = light; insidePixel = inside; rightLightPixel = rightLight; rightInsidePixel = rightInside
     self.above = Self.luminance(above); self.below1 = Self.luminance(below1); self.below25 = Self.luminance(below25)
     self.right1 = Self.luminance(right1)
+  }
+}
+
+/// A picture's premultiplied RGBA bytes, top row first.
+private struct EmbossPixels {
+  let width: Int
+  let height: Int
+  var bytes: [UInt8]
+
+  init(width: Int, height: Int, bytes: [UInt8]) {
+    self.width = width
+    self.height = height
+    self.bytes = bytes
+  }
+
+  init?(_ image: CGImage) {
+    let (width, height) = (image.width, image.height)
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return nil }
+    self.init(width: width, height: height, bytes: bytes)
+  }
+
+  /// Stretched to `width` × `height` as a layer stretches its contents past `contentsCenter`: the caps as they are, the
+  /// middle column (row) repeated. Rows past the picture's own (a light trimmed to its depth) are clear.
+  func stretched(center: CGRect, across: Bool, down: Bool, width: Int, height: Int) -> EmbossPixels {
+    let left = Int((center.minX * CGFloat(self.width)).rounded()), right = self.width - Int((center.maxX * CGFloat(self.width)).rounded())
+    let top = Int((center.minY * CGFloat(self.height)).rounded()), bottom = self.height - Int((center.maxY * CGFloat(self.height)).rounded())
+    func source(_ i: Int, _ length: Int, _ own: Int, _ low: Int, _ high: Int, _ stretches: Bool) -> Int? {
+      guard stretches else { return i < own ? i : nil }
+      if i < low { return i }
+      if i >= length - high { return own - (length - i) }
+      return low
+    }
+    var out = [UInt8](repeating: 0, count: width * height * 4)
+    for y in 0..<height {
+      guard let sy = source(y, height, self.height, top, bottom, down) else { continue }
+      for x in 0..<width {
+        guard let sx = source(x, width, self.width, left, right, across) else { continue }
+        for c in 0..<4 { out[(y * width + x) * 4 + c] = bytes[(sy * self.width + sx) * 4 + c] }
+      }
+    }
+    return EmbossPixels(width: width, height: height, bytes: out)
+  }
+
+  /// nil when every channel is within 1 of `other`'s; otherwise how many pixels differ, by how much at most, and where.
+  func differs(from other: EmbossPixels) -> String? {
+    guard width == other.width, height == other.height else { return "\(width)×\(height) against \(other.width)×\(other.height)" }
+    var count = 0, worst = 0, at = (0, 0)
+    for i in 0..<(width * height) {
+      let d = (0..<4).map { abs(Int(bytes[i * 4 + $0]) - Int(other.bytes[i * 4 + $0])) }.max() ?? 0
+      guard d > 1 else { continue }
+      count += 1
+      if d > worst { worst = d; at = (i % width, i / width) }
+    }
+    return count == 0 ? nil : "\(count) pixels differ, at most by \(worst) (at x \(at.0), y \(at.1) of \(width)×\(height))"
+  }
+
+  var png: Data? {
+    var bytes = self.bytes
+    return bytes.withUnsafeMutableBytes { buffer -> Data? in
+      guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let image = context.makeImage() else { return nil }
+      return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
   }
 }

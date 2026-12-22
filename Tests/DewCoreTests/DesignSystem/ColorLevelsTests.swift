@@ -203,4 +203,25 @@ final class ColorLevelsTests: XCTestCase {
       XCTAssertEqual(Palette(setting: setting).levels, .fixed, "\(setting)")
     }
   }
+
+  /// Fast helpers (`ColorLevels.background2`, `ColorLevels.rim(base:on:)`, `ThemeLevels.rim(for:dark:on:)`) and
+  /// RGBA-keyed `ThemeLevels.of` caching match the full formula on both opaque and dynamic colors.
+  func testFastHelpersAndDynamicCacheMatchFullFormula() {
+    for hex in ["FFFCFA", "15171E", "E8F5E9", "202536", "B3F0C7", "3A2440"] {
+      let base = RGBA(hex: hex)!
+      let full = ColorLevels(base: base)
+      assertHex(ColorLevels.background2(base: base), full.backgrounds[1].hex, tolerance: 0)
+      let face = RGBA(hex: "F75C00")!
+      XCTAssertEqual(ColorLevels.rim(base: base, on: face), full.rim(on: face))
+      let color = NSColor(themeRGBA: base)
+      XCTAssertEqual(ThemeLevels.rim(for: color, dark: !base.prefersLightScheme, on: face),
+                     ThemeLevels.of(color).rim(dark: !base.prefersLightScheme, on: face))
+    }
+    let light = RGBA(hex: "E8F5E9")!, dark = RGBA(hex: "202536")!
+    let dyn1 = NSColor.dynamic(light: light, dark: dark)
+    let dyn2 = NSColor.dynamic(light: light, dark: dark)
+    XCTAssertEqual(ThemeLevels.of(dyn1), ThemeLevels.of(dyn2))
+    let brandZeroDyn = NSColor.dynamic(light: ColorLevels.lightZero, dark: ColorLevels.darkZero)
+    XCTAssertEqual(ThemeLevels.of(brandZeroDyn), .fixed)
+  }
 }

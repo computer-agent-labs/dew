@@ -250,7 +250,8 @@ public final class Palette {
   @ObservationIgnored private var levelsMemo: (bg: NSColor, levels: ThemeLevels)?
   @ObservationIgnored private var tileAccentMemo: (accent: NSColor, color: NSColor)?
 
-  /// The levels over a Magic or Personal background, kept while it stays the same.
+  /// The levels over a Magic or Personal background, kept while it stays the same, from `ThemeLevels.formula`'s cache
+  /// keyed by its resolved colors across switches.
   private func themeLevels(over bg: NSColor) -> ThemeLevels {
     if let memo = levelsMemo, memo.bg == bg { return memo.levels }
     let levels = ThemeLevels.formula(on: bg)
@@ -566,7 +567,7 @@ public final class Palette {
       // its own appearance: a light/dark pair resolved by the window while the appearance came from the Mac gave dark
       // controls on the dark neutral of a dark wallpaper on a light Mac (and the reverse).
       let windowIsDark = nextScheme.map { $0 == .dark } ?? systemIsDark
-      let resolved = ColorLevels(base: windowIsDark ? dark : light).backgrounds[1]
+      let resolved = ColorLevels.background2(base: windowIsDark ? dark : light)
       nextTitleBar = NSColor(themeRGBA: resolved)
       nextTitleScheme = resolved.prefersLightScheme ? .light : .dark
     }

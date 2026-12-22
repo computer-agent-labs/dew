@@ -1306,8 +1306,27 @@ final class WorkspaceRowController {
     app.swipeLanding()
     SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
     app.swipeLanded()
+    // `springTick` runs in CADisplayLink (after `UpdateCycle`'s order 1,000,000 observer has already passed for this
+    // turn): flush now so the toolbar band, title, sidebar controls and window appearance commit in the same frame as
+    // the newly attached page instead of 1–3 frames later.
+    UpdateCycle.shared.flush()
+    // The page and the chrome go out in a commit of their own, now, as a page switch's early commit does
+    // (`PageSwitchCommit`): what else this pass holds commits after them, a frame later at most.
+    if let window = view?.window {
+      window.layoutIfNeeded()
+      window.displayIfNeeded()
+      CATransaction.flush()
+    }
     let token = UUID()
     handoffToken = token
+    // The real column (covered by the landed preview) is laid out once the commit carrying the page has gone out: a
+    // task queued now ran in this same pass, ahead of it.
+    _ = ScheduledWork.afterCommit { [weak self] in self?.handOff(to: target, token: token) }
+  }
+
+  /// The hand-over after `land(on:)`'s commit: the real column takes over once its list shows `target`.
+  private func handOff(to target: Workspace, token: UUID) {
+    guard handoffToken == token else { return }
     Task { @MainActor [weak self] in
       while let self, self.handoffToken == token {
         guard self.app.currentWorkspace?.id == target.id else { self.abandonSwipe(); return }

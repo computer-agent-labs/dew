@@ -75,7 +75,7 @@ final class Emboss {
     if !shadowOn {
       // Left as it was, hidden.
     } else if let slice = Self.shadowSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, circle: circle,
-                                    circular: circular) {
+                                           circular: circular) {
       if shadow.contents as AnyObject? !== slice.image { shadow.contents = slice.image }
       if shadow.contentsScale != scale { shadow.contentsScale = scale }
       if shadow.contentsCenter != slice.center { shadow.contentsCenter = slice.center }
@@ -86,11 +86,15 @@ final class Emboss {
       shadow.contents = nil
     }
     // The light.
-    if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
+    if let slice = Self.lightSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
                                    bottom: bottom, frosted: frosted, circle: circle, circular: circular) {
-      if light.contents as AnyObject? !== image { light.contents = image }
+      if light.contents as AnyObject? !== slice.image { light.contents = slice.image }
       if light.contentsScale != scale { light.contentsScale = scale }
-      light.frame = CGRect(x: rect.minX, y: rect.minY, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+      if light.contentsCenter != slice.center { light.contentsCenter = slice.center }
+      // Whole pixels, as the picture drawn whole was: a fractional width isn't stretched by part of a pixel.
+      let width = slice.stretchesAcross ? (rect.width * scale).rounded(.up) / scale : CGFloat(slice.image.width) / scale
+      let height = slice.stretchesDown ? (rect.height * scale).rounded(.up) / scale : CGFloat(slice.image.height) / scale
+      light.frame = CGRect(x: rect.minX, y: rect.minY, width: width, height: height)
     } else {
       light.contents = nil
     }
@@ -245,6 +249,13 @@ final class Emboss {
     }
   }
 
+  struct LightSlice {
+    var image: CGImage
+    var center: CGRect
+    var stretchesAcross: Bool
+    var stretchesDown: Bool
+  }
+
   private struct LightKey: Hashable {
     var width: CGFloat
     var height: CGFloat
@@ -257,9 +268,96 @@ final class Emboss {
     var frosted = false
     var circle = false
     var circular = false
+    var trimmed = false
+  }
+
+  private struct LightMaskKey: Hashable {
+    var width: CGFloat
+    var height: CGFloat
+    var cornerRadius: CGFloat
+    var scale: CGFloat
+    var bottom: Double
+    var frosted: Bool
+    var circle: Bool
+    var circular: Bool
+    var trimmed: Bool
+  }
+
+  private struct LightMask {
+    var pixelsW: Int
+    var pixelsH: Int
+    /// Per-pixel weight (`depth * turn`, or `max(top, bottom * band)` when `bottom > 0`), independent of color/peak.
+    var weights: [Float]
   }
 
   private static var lightImages: [LightKey: CGImage] = [:]
+  private static var lightImageOrder: [LightKey] = []
+  /// `lightImage`'s pictures, drawn whole: their own, smaller store, as a popover body's is far larger than a slice.
+  private static var wholeLightImages: [LightKey: CGImage] = [:]
+  private static var lightMasks: [LightMaskKey: LightMask] = [:]
+  private static var lightMaskOrder: [LightMaskKey] = []
+
+  /// From each side edge of the shape, how far the top corners change the light: the corner curve (1.52866 × radius
+  /// continuous, 1 × circular) or the light's reach, plus 1 pt margin. Past this, every column along the top is identical.
+  private static func lightCornerZone(cornerRadius: CGFloat, circular: Bool) -> CGFloat {
+    max((circular ? 1.0 : 1.52866483) * max(0, cornerRadius), lightReach).rounded(.up) + 1
+  }
+
+  /// The shape the light's picture is drawn for (`lightSlice`, `lightImage`): past the corners every column along the top
+  /// is the same, and past the light's depth every row, so a sample of the corners and a column or row between them is
+  /// stretched to the shape. It's as tall as the corners reach at least (`zone`): a shorter one caps their radius
+  /// (`Shapes.continuous`, a third of its height), and the light would follow a tighter corner than the face's. A sample
+  /// stretched keeps the shape's part of a pixel (its width less whole pixels), so its far corner falls on the pixels the
+  /// whole shape's does, and the layer on whole pixels (`update`).
+  private static func lightSample(for size: CGSize, cornerRadius: CGFloat, scale: CGFloat, bottom: Double, circle: Bool,
+                                  circular: Bool)
+    -> (zone: CGFloat, vZone: CGFloat, across: Bool, down: Bool, trimmed: Bool, width: CGFloat, height: CGFloat) {
+    let zone = lightCornerZone(cornerRadius: cornerRadius, circular: circular)
+    let sliceW = 2 * zone + 2
+    let across = !circle && size.width > sliceW
+    let topDepth = lightDepth(cornerRadius: cornerRadius, height: size.height)
+    let vZone = topDepth.rounded(.up) + 1
+    let reach = max(vZone, zone)
+    let sliceH = 2 * reach + 2
+    let down = bottom > 0 && !circle && size.height > sliceH
+    let trimmed = bottom == 0
+    func sample(_ length: CGFloat, _ slice: CGFloat) -> CGFloat { length - ((length - slice) * scale).rounded(.down) / scale }
+    let width = across ? sample(size.width, sliceW) : size.width
+    // A trimmed top-only light has the same top rows for any height past `2 * reach`: one slice for them all.
+    let height = down ? sample(size.height, sliceH) : (trimmed && !circle && size.height > 2 * reach ? 2 * reach : size.height)
+    return (zone, vZone, across, down, trimmed, width, height)
+  }
+
+  /// The top light as a stretchable slice (`contentsCenter`, like `shadowSlice`): sliced horizontally past the corners
+  /// and trimmed to `lightDepth` vertically when `bottom == 0` (or sliced vertically when `bottom > 0`).
+  static func lightSlice(for size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
+                         rim: RimLight?, bottom: Double = 0, frosted: Bool = false, circle: Bool = false,
+                         circular: Bool = false) -> LightSlice? {
+    guard size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let rim = rim ?? ThemeLevels.fixed.rim(dark: dark)
+    let (zone, vZone, across, down, trimmed, sampleW, sampleH) = lightSample(for: size, cornerRadius: cornerRadius,
+                                                                            scale: scale, bottom: bottom, circle: circle,
+                                                                            circular: circular)
+
+    let key = LightKey(width: sampleW, height: sampleH, cornerRadius: cornerRadius, dark: dark, scale: scale,
+                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom, frosted: frosted, circle: circle, circular: circular,
+                       trimmed: trimmed)
+    let image: CGImage
+    if let kept = lightImages[key] {
+      image = kept
+    } else {
+      let maskKey = LightMaskKey(width: sampleW, height: sampleH, cornerRadius: cornerRadius, scale: scale,
+                                 bottom: bottom, frosted: frosted, circle: circle, circular: circular, trimmed: trimmed)
+      guard let mask = lightMask(for: maskKey),
+            let drawn = tintLightMask(mask, color: key.color, peak: key.peak) else { return nil }
+      storeLightImage(drawn, for: key)
+      image = drawn
+    }
+    let w = CGFloat(image.width) / scale, h = CGFloat(image.height) / scale
+    let center = CGRect(x: across ? zone / w : 0, y: down ? vZone / h : 0,
+                        width: across ? max(0, 1 - 2 * zone / w) : 1, height: down ? max(0, 1 - 2 * vZone / h) : 1)
+    return LightSlice(image: image, center: center, stretchesAcross: across, stretchesDown: down)
+  }
 
   /// The top light for a shape of `size`: liquid glass's light, redrawn (the top of Apple's own glass buttons on the
   /// iPhone). Lit from straight above: a crisp band just inside the top edge, brightest at the edge, with a soft glow under
@@ -282,60 +380,118 @@ final class Emboss {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
     let rim = rim ?? ThemeLevels.fixed.rim(dark: dark)
     let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale,
-                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom, frosted: frosted, circle: circle, circular: circular)
-    if cached, let kept = lightImages[key] { return kept }
-    let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
-    let shape = LightShape(circle: circle, circular: circular)
-    guard pixelsW > 0, pixelsH > 0, let depths = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, shape: shape, frosted: frosted) else { return nil }
+                       peak: peak ?? rim.peak, color: rim.color, bottom: bottom, frosted: frosted, circle: circle, circular: circular,
+                       trimmed: false)
+    if cached, let kept = wholeLightImages[key] { return kept }
+    // Drawn whole, for the shape's own size: its callers (hint cards, popovers, onboarding) draw a few sizes, off a
+    // swipe's path. The layers take the sampled slice (`lightSlice`). The picture is kept, never its mask (a float a
+    // pixel, four times the picture).
+    let maskKey = LightMaskKey(width: size.width, height: size.height, cornerRadius: cornerRadius, scale: scale,
+                               bottom: bottom, frosted: frosted, circle: circle, circular: circular, trimmed: false)
+    guard let mask = lightMask(for: maskKey, keep: false),
+          let image = tintLightMask(mask, color: key.color, peak: key.peak) else { return nil }
+    guard cached else { return image }
+    if wholeLightImages.count >= 64 { wholeLightImages.removeAll() }
+    wholeLightImages[key] = image
+    return image
+  }
+
+  private static func storeLightImage(_ image: CGImage, for key: LightKey) {
+    if lightImageOrder.count >= 256 {
+      let drop = lightImageOrder.prefix(64)
+      for old in drop { lightImages.removeValue(forKey: old) }
+      lightImageOrder.removeFirst(drop.count)
+    }
+    lightImages[key] = image
+    lightImageOrder.append(key)
+  }
+
+  /// `keep` false: not kept (`lightImage`'s whole masks: it keeps only the picture).
+  private static func lightMask(for key: LightMaskKey, keep: Bool = true) -> LightMask? {
+    if let hit = lightMasks[key] { return hit }
+    let size = CGSize(width: key.width, height: key.height)
+    let pixelsW = Int((size.width * key.scale).rounded(.up))
+    let fullH = Int((size.height * key.scale).rounded(.up))
+    let shape = LightShape(circle: key.circle, circular: key.circular)
+    guard pixelsW > 0, fullH > 0,
+          let depths = lightDepths(size: size, cornerRadius: key.cornerRadius, scale: key.scale, shape: shape,
+                                    frosted: key.frosted) else { return nil }
+    let topRows = depths.count / pixelsW
+    let pixelsH = key.trimmed ? topRows : fullH
+    guard pixelsH > 0 else { return nil }
     // A circle's corner is its whole half (the turn from the top runs across it).
-    let corner = max(0.5, circle ? min(size.width, size.height) / 2 : min(cornerRadius, size.width / 2, size.height / 2))
-    var rgba = [UInt8](repeating: 0, count: pixelsW * pixelsH * 4)
-    // The top's light, then a field's bottom one: the band alone, mirrored (the shape is the same upside down).
-    var passes: [(depths: [Float], share: Double, flipped: Bool)] = [(depths, 1, false)]
-    if key.bottom > 0, let band = lightDepths(size: size, cornerRadius: cornerRadius, scale: scale, shape: shape, glow: false) {
-      passes.append((band, key.bottom, true))
+    let corner = max(0.5, key.circle ? min(size.width, size.height) / 2 : min(key.cornerRadius, size.width / 2, size.height / 2))
+    var weights = [Float](repeating: 0, count: pixelsW * pixelsH)
+    var passes: [(depths: [Float], share: Float, flipped: Bool)] = [(depths, 1, false)]
+    if key.bottom > 0, let band = lightDepths(size: size, cornerRadius: key.cornerRadius, scale: key.scale, shape: shape, glow: false) {
+      passes.append((band, Float(key.bottom), true))
     }
     for pass in passes {
       let rows = pass.depths.count / pixelsW
       for row in 0..<rows {
-        let y = (CGFloat(row) + 0.5) / scale
+        let y = (CGFloat(row) + 0.5) / key.scale
         let target = pass.flipped ? pixelsH - 1 - row : row
+        guard target >= 0, target < pixelsH else { continue }
+        let srcRow = row * pixelsW
+        let dstRow = target * pixelsW
         for column in 0..<pixelsW {
-          let depth = pass.depths[row * pixelsW + column]
+          let depth = pass.depths[srcRow + column]
           guard depth > 0 else { continue }
-          // Round a corner, the turn of the edge from the top: from the corner's circle (a continuous corner meets it at
-          // its middle, and the light is faint where they part).
-          let x = (CGFloat(column) + 0.5) / scale
+          let x = (CGFloat(column) + 0.5) / key.scale
           let dx = x < corner ? x - corner : x > size.width - corner ? x - (size.width - corner) : 0
-          var turn: Double = 1
+          var turn: Float = 1
           if dx != 0 {
             let up = corner - y
             guard up > 0 else { continue }
-            let cosine = Double(up / (dx * dx + up * up).squareRoot())
+            let cosine = Float(up / (dx * dx + up * up).squareRoot())
             turn = cosine * cosine
           }
-          let alpha = min(1, key.peak * pass.share * Double(depth) * turn)
-          let i = (target * pixelsW + column) * 4
-          guard alpha > 0, UInt8((alpha * 255).rounded()) > rgba[i + 3] else { continue }
-          // Premultiplied.
-          rgba[i] = UInt8((key.color.r * alpha * 255).rounded())
-          rgba[i + 1] = UInt8((key.color.g * alpha * 255).rounded())
-          rgba[i + 2] = UInt8((key.color.b * alpha * 255).rounded())
-          rgba[i + 3] = UInt8((alpha * 255).rounded())
+          let w = pass.share * depth * turn
+          if w > weights[dstRow + column] { weights[dstRow + column] = w }
         }
       }
     }
-    let image = rgba.withUnsafeMutableBytes { bytes -> CGImage? in
+    let mask = LightMask(pixelsW: pixelsW, pixelsH: pixelsH, weights: weights)
+    guard keep else { return mask }
+    if lightMaskOrder.count >= 128 {
+      let drop = lightMaskOrder.prefix(32)
+      for old in drop { lightMasks.removeValue(forKey: old) }
+      lightMaskOrder.removeFirst(drop.count)
+    }
+    lightMasks[key] = mask
+    lightMaskOrder.append(key)
+    return mask
+  }
+
+  private static func tintLightMask(_ mask: LightMask, color: RGBA, peak: Double) -> CGImage? {
+    let count = mask.pixelsW * mask.pixelsH
+    var rgba = [UInt8](repeating: 0, count: count * 4)
+    let cr = color.r * 255, cg = color.g * 255, cb = color.b * 255
+    mask.weights.withUnsafeBufferPointer { weights in
+      rgba.withUnsafeMutableBufferPointer { dst in
+        for i in 0..<count {
+          let w = weights[i]
+          guard w > 0 else { continue }
+          let alpha = min(1.0, peak * Double(w))
+          guard alpha > 0 else { continue }
+          let base = i * 4
+          dst[base] = UInt8((cr * alpha).rounded())
+          dst[base + 1] = UInt8((cg * alpha).rounded())
+          dst[base + 2] = UInt8((cb * alpha).rounded())
+          dst[base + 3] = UInt8((alpha * 255).rounded())
+        }
+      }
+    }
+    return makeRGBAImage(&rgba, width: mask.pixelsW, height: mask.pixelsH)
+  }
+
+  private static func makeRGBAImage(_ rgba: inout [UInt8], width: Int, height: Int) -> CGImage? {
+    rgba.withUnsafeMutableBytes { bytes -> CGImage? in
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,
+            let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                     space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
       return context.makeImage()
     }
-    guard let image else { return nil }
-    guard cached else { return image }
-    if lightImages.count >= 64 { lightImages.removeAll() }
-    lightImages[key] = image
-    return image
   }
 
   /// How deep the light reaches in from the top edge: its band and the glow under it (`lightAt`).
@@ -368,34 +524,45 @@ final class Emboss {
     let rows = min(Int((size.height * scale).rounded(.up)), Int((lightDepth(cornerRadius: cornerRadius, height: size.height) * scale).rounded(.up)))
     guard pixelsW > 0, rows > 0 else { return nil }
     let count = pixelsW * rows
-    /// The coverage of the face `inset` points in, 0…1 per pixel, the top `rows` rows.
-    func coverage(inset: CGFloat) -> [Float]? {
-      let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
-      guard rect.width > 0, rect.height > 0 else { return [Float](repeating: 0, count: count) }
-      var mask = [UInt8](repeating: 0, count: count)
-      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+    let graySpace = CGColorSpaceCreateDeviceGray()
+    let fillColor = CGColor(gray: 0, alpha: 1)   // color: a mask's coverage
+
+    /// Rasterizes the face `inset` points in into `mask` (0…255 coverage per pixel, top `rows` rows).
+    func rasterize(inset: CGFloat, into mask: inout [UInt8]) -> Bool {
+      mask.withUnsafeMutableBytes { bytes in
+        memset(bytes.baseAddress, 0, count)
+        let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+        guard rect.width > 0, rect.height > 0 else { return }
         guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: rows, bitsPerComponent: 8, bytesPerRow: pixelsW,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+                                      space: graySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return }
         // Top-down points from the face's top: what's below the rows falls outside.
         context.translateBy(x: 0, y: CGFloat(rows))
         context.scaleBy(x: scale, y: -scale)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
+        context.setFillColor(fillColor)
         context.addPath(shape.path(rect, radius: max(0, cornerRadius - inset)))
         context.fillPath()
-        return true
       }
-      return drawn ? mask.map { Float($0) / 255 } : nil
+      return true
     }
+
     let rings = Int((lightReach * scale).rounded(.up))
-    guard var outer = coverage(inset: 0) else { return nil }
+    var outer = [UInt8](repeating: 0, count: count)
+    var inner = [UInt8](repeating: 0, count: count)
+    guard rasterize(inset: 0, into: &outer) else { return nil }
     var depths = [Float](repeating: 0, count: count)
     for ring in 0..<rings {
       let inset = CGFloat(ring) / scale
-      guard let inner = coverage(inset: inset + 1 / scale) else { return nil }
-      let value = Float(frosted ? frostAt(Double(inset + 0.5 / scale)) : lightProfile(from: inset, to: inset + 1 / scale, glow: glow))
-      for i in 0..<count where outer[i] > inner[i] { depths[i] += value * (outer[i] - inner[i]) }
-      outer = inner
-      if !outer.contains(where: { $0 > 0 }) { break }
+      guard rasterize(inset: inset + 1 / scale, into: &inner) else { return nil }
+      let scaledValue = Float((frosted ? frostAt(Double(inset + 0.5 / scale)) : lightProfile(from: inset, to: inset + 1 / scale, glow: glow))
+                              / 255.0)
+      var anyInside = false
+      for i in 0..<count {
+        let o = outer[i], n = inner[i]
+        if n > 0 { anyInside = true }
+        if o > n { depths[i] += scaledValue * Float(o - n) }
+      }
+      swap(&outer, &inner)
+      if !anyInside { break }
     }
     return depths
   }
@@ -467,7 +634,8 @@ final class KeyEdge {
 
   init() {
     for layer in [side, foot] {
-      layer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "hidden": NSNull()]
+      layer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsCenter": NSNull(),
+                       "contentsScale": NSNull(), "hidden": NSNull()]
     }
   }
 
@@ -483,22 +651,26 @@ final class KeyEdge {
     if side.isHidden == on { side.isHidden = !on }
     if foot.isHidden == footOn { foot.isHidden = !footOn }
     guard on else { return }
-    // Sized from the picture (whole pixels), as the emboss's light: a fractional width isn't stretched by part of a pixel.
-    func frame(of image: CGImage) -> CGRect {
-      CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    // Sized in whole pixels, as the emboss's light: a fractional width isn't stretched by part of a pixel.
+    func frame(of slice: Slice) -> CGRect {
+      let width = slice.stretchesAcross ? ((rect.width + 2 * Self.margin) * scale).rounded(.up) / scale
+        : CGFloat(slice.image.width) / scale
+      return CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: width, height: CGFloat(slice.image.height) / scale)
     }
-    if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
-      if side.contents as AnyObject? !== image { side.contents = image }
+    if let slice = Self.slice(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+      if side.contents as AnyObject? !== slice.image { side.contents = slice.image }
       if side.contentsScale != scale { side.contentsScale = scale }
-      side.frame = frame(of: image)
+      if side.contentsCenter != slice.center { side.contentsCenter = slice.center }
+      side.frame = frame(of: slice)
     } else {
       side.contents = nil
     }
     guard footOn else { return }
-    if let image = Self.image(.foot, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
-      if foot.contents as AnyObject? !== image { foot.contents = image }
+    if let slice = Self.slice(.foot, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+      if foot.contents as AnyObject? !== slice.image { foot.contents = slice.image }
       if foot.contentsScale != scale { foot.contentsScale = scale }
-      foot.frame = frame(of: image)
+      if foot.contentsCenter != slice.center { foot.contentsCenter = slice.center }
+      foot.frame = frame(of: slice)
     } else {
       foot.contents = nil
     }
@@ -515,6 +687,12 @@ final class KeyEdge {
   /// How far past the face its pictures reach (`picture`).
   static var pictureMargin: CGFloat { margin }
 
+  private struct Slice {
+    var image: CGImage
+    var center: CGRect
+    var stretchesAcross: Bool
+  }
+
   private struct Key: Hashable {
     var part: Part
     var width: CGFloat
@@ -525,6 +703,30 @@ final class KeyEdge {
   }
 
   private static var images: [Key: CGImage] = [:]
+
+  /// E2E: the side (`side`) or the foot drawn whole, and as the slice `update` stretches.
+  static func forTesting(side: Bool, size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat)
+    -> (whole: CGImage?, slice: (image: CGImage, center: CGRect, stretchesAcross: Bool)?) {
+    let part: Part = side ? .side : .foot
+    let slice = slice(part, size: size, cornerRadius: cornerRadius, dark: dark, scale: scale)
+    return (image(part, size: size, cornerRadius: cornerRadius, dark: dark, scale: scale),
+            slice.map { ($0.image, $0.center, $0.stretchesAcross) })
+  }
+
+  /// Horizontally sliced like `Emboss.shadowSlice`: past the continuous corners every column along the bottom is identical.
+  private static func slice(_ part: Part, size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> Slice? {
+    let zone = (1.52866483 * max(0, cornerRadius)).rounded(.up) + 1
+    let sliceW = 2 * zone + 2
+    let across = size.width > sliceW
+    // The shape's part of a pixel kept, as the light's (`Emboss.lightSample`).
+    let sampleW = across ? size.width - ((size.width - sliceW) * scale).rounded(.down) / scale : size.width
+    guard let image = image(part, size: CGSize(width: sampleW, height: size.height), cornerRadius: cornerRadius,
+                            dark: dark, scale: scale) else { return nil }
+    let w = CGFloat(image.width) / scale
+    let cap = margin + zone
+    let center = CGRect(x: across ? cap / w : 0, y: 0, width: across ? max(0, 1 - 2 * cap / w) : 1, height: 1)
+    return Slice(image: image, center: center, stretchesAcross: across)
+  }
 
   /// The side: the shape `depth` down times what's outside the shape (`maskedOutside { shape }`). The foot: the shape
   /// times what's outside the shape 2 pt up (`maskedOutside { shape.offset(y: -2) }`, then `clipShape(shape)`).
@@ -538,19 +740,21 @@ final class KeyEdge {
     guard pixelsW > 0, pixelsH > 0 else { return nil }
     let count = pixelsW * pixelsH
     let shape = CGRect(x: m, y: m, width: size.width, height: size.height)
-    func coverage(_ rect: CGRect) -> [Float]? {
+    let graySpace = CGColorSpaceCreateDeviceGray()
+    let maskFill = CGColor(gray: 0, alpha: 1)   // color: a mask's coverage
+    func coverage(_ rect: CGRect) -> [UInt8]? {
       var mask = [UInt8](repeating: 0, count: count)
       let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
         guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+                                      space: graySpace, bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
         context.translateBy(x: 0, y: CGFloat(pixelsH))
         context.scaleBy(x: scale, y: -scale)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))   // color: a mask's coverage
+        context.setFillColor(maskFill)
         context.addPath(Shapes.continuous(rect, radius: cornerRadius))
         context.fillPath()
         return true
       }
-      return drawn ? mask.map { Float($0) / 255 } : nil
+      return drawn ? mask : nil
     }
     let filled: CGRect, cut: CGRect, color: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)
     switch part {
@@ -565,8 +769,13 @@ final class KeyEdge {
     }
     guard let inside = coverage(filled), let outside = coverage(cut) else { return nil }
     var rgba = [UInt8](repeating: 0, count: count * 4)
+    let inv255: CGFloat = 1 / 255
     for i in 0..<count {
-      let alpha = color.a * CGFloat(inside[i] * (1 - outside[i]))
+      let ins = inside[i]
+      guard ins > 0 else { continue }
+      let out = outside[i]
+      guard out < 255 else { continue }
+      let alpha = color.a * (CGFloat(ins) * inv255) * (CGFloat(255 - out) * inv255)
       guard alpha > 0 else { continue }
       // Premultiplied.
       rgba[i * 4] = UInt8((color.r * alpha * 255).rounded())

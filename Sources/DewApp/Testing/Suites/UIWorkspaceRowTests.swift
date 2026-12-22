@@ -831,6 +831,74 @@ extension UISuites {
       try await ctx.waitUntil("released", timeout: 3) { !row.swipe.isActive }
     }
 
+    // A swipe's page comes in once: put back for a frame (the leaving one) or put in again (the arriving one), each move
+    // in or out of the window has the engine sync the page's surface, and the window's frames wait for the page to draw
+    // (a dark card, then a held frame before the page). The window then takes the arriving workspace's appearance.
+    s.test("workspace row: a swipe's page joins its card once as it lands, and the window takes the workspace's appearance",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let (scheme, appearance) = (app.colorScheme, NSApp.appearance)
+      ctx.onCleanup {
+        NSApp.appearance = appearance
+        app.colorScheme = scheme
+      }
+      // Magic in a light Mac: a dark page's workspace is dark, a light page's light, so the landing changes the window's
+      // appearance and its colors.
+      NSApp.appearance = NSAppearance(named: .aqua)
+      try await ctx.waitUntil("the palette has the Mac's appearance (light)", timeout: 3) { !app.palette.systemIsDark }
+      app.colorScheme = .magic
+      var spaces: [Workspace] = []
+      var pages: [BrowserTab] = []
+      for (k, page) in ["/theme/night.html", "/theme/cream.html"].enumerated() {
+        let tree = try await ctx.workspace(d, "Lands once \(k)", tree: [("lands once \(k)", [])], urls: [try ctx.fixture(page)])
+        await d.e2eSelectWorkspace(id: tree.ws)
+        let tab = try ctx.unwrap(UUID(uuidString: tree.order[0]).flatMap(app.findTab), "page \(k)")
+        app.actions.goToTab(tab)
+        _ = try await ctx.readyBrowser(d, w, tab.id.uuidString)
+        try await ctx.waitUntil("page \(k) told its colors", timeout: 10) {
+          tab.liveState.themeColor != nil && tab.liveState.pageTopColor != nil
+        }
+        spaces.append(try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: tree.ws)!), "workspace \(k)"))
+        pages.append(tab)
+      }
+      let list = app.library.visibleWorkspacesInThisWindow
+      guard let first = list.firstIndex(of: spaces[0]), list.firstIndex(of: spaces[1]) == first + 1 else {
+        try ctx.skip("fixture workspaces aren't side by side")
+      }
+      app.actions.goToWorkspace(spaces[0])
+      try await ctx.waitUntil("the dark workspace's page shown, the next one's preview waiting", timeout: 5) {
+        guard app.displayedPrimaryTab === pages[0], let view = row.swipe.view else { return false }
+        return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == spaces[1].id
+      }
+      await ctx.sleep(1)
+
+      ShellPerfCounters.enabled = true
+      ShellPerfCounters.reset()
+      ctx.onCleanup {
+        ShellPerfCounters.enabled = false
+        ShellPerfCounters.reset()
+      }
+      // As the swipe film: a little over halfway in a quarter of a second, then let go, and the spring lands it.
+      let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
+      for step in 1...16 {
+        row.debugSwipe(token, amount: -0.04 * CGFloat(step))
+        await ctx.sleep(0.016)
+      }
+      row.debugSwipe(token, amount: -0.66, ended: true)
+      try await ctx.waitUntil("landed on the light workspace", timeout: 5) { app.currentWorkspace === spaces[1] }
+      try await ctx.waitUntil("handed off", timeout: 5) { !row.swipe.isActive && row.swipe.view?.isCovered != true }
+      await ctx.sleep(0.5)
+      let attaches = ShellPerfCounters.browserAttaches
+      ShellPerfCounters.enabled = false
+      ctx.log("landing: \(attaches) attach(es)")
+      ctx.expect(app.displayedPrimaryTab === pages[1], "the light workspace's page is shown")
+      ctx.expectEqual(attaches, 1, "the page joined its card once (the leaving page never came back in)")
+      ctx.expect(!ColorMath.isDark(w.effectiveAppearance), "the window took the light workspace's appearance")
+    }
+
     // The chain's cover over the page card: New Page's own backdrop when it lands on a New Page, from a New Page or from a
     // page (in the palette's background it turned the backdrop a flat beige), and in the card's own rounded corners (it
     // was square).

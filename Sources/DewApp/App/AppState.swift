@@ -575,6 +575,10 @@ final class AppState {
 
   /// A swipe landing's own refresh requests (the switch's, its page's, the root view's a moment later) stay held;
   /// any other request for the pages now — a command, a menu, the CLI — ends the hold first.
+  /// Switch count last handled by `didSwitchWorkspaceEffects`, so `RootView`'s workspace-ID observer doesn't run a
+  /// duplicate `refreshDisplayedTabs(immediately: true)` in the same turn.
+  @ObservationIgnored var lastEffectsWorkspaceSwitchCount = -1
+
   @ObservationIgnored private var swipeLandingUntil: CFTimeInterval = 0
   func swipeLanding() { swipeLandingUntil = CACurrentMediaTime() + 0.15 }
 

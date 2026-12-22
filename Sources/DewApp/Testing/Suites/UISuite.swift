@@ -2137,6 +2137,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarSwitchFlickerTests(s)
       // MARK: Swipes across light and dark, filmed (UISwipeCrossingFilmTests.swift)
       addSwipeCrossingFilmTests(s)
+      // MARK: A swipe's landing, filmed at the display's rate (UISwipeLandingFilmTests.swift)
+      addSwipeLandingFilmTests(s)
       addSidebarListGeometryTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)
