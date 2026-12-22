@@ -30,9 +30,9 @@ document.addEventListener('touchstart', e => { R.touchstart++; R.touchTargets.pu
 document.addEventListener('touchend', () => { R.touchend++; }, {passive: true});
 document.addEventListener('touchcancel', () => { R.touchcancel++; }, {passive: true});
 document.addEventListener('pointerdown', e => { R.pointerTypes.push(e.pointerType); });
-// The pad listens the way a map or a drawing page does: a touch listener that may cancel, and pointer moves.
+// The pad follows a finger through touch moves (a listener that only listens, like most pages') and pointer moves.
 const pad = document.getElementById('pad');
-pad.addEventListener('touchmove', () => { R.padMoves++; }, {passive: false});
+pad.addEventListener('touchmove', () => { R.padMoves++; }, {passive: true});
 pad.addEventListener('pointermove', e => { if (e.pointerType === 'touch') R.padPointerMoves++; });
 document.getElementById('target').addEventListener('click', e => { R.clicks++; R.click = {x: e.clientX, y: e.clientY}; });
 // A long press's menu: the page keeps it (no native menu in a test run).

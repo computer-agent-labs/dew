@@ -22,6 +22,15 @@ copy, and builds no official engine for the whole pending set, new patches inclu
 
 Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
 
+- `0111-touchmove-beyond-slop-on-mac.patch`: a finger's `touchmove` reaches the page on Mac. Touch events sent into a
+  native browser view (CEF's windowed `SendTouchEvent`, which Dew's touch input uses) go through
+  `RenderWidgetHostViewMac::RouteOrProcessTouchEvent`, which never copied the gesture provider's slop result onto the
+  event, and Blink holds back a single finger's touchmoves after a touchstart no listener consumed until one is marked
+  as beyond the slop: such a page got touchstart, touchend, pointer moves and every gesture, but no `touchmove`. One
+  line, the one iOS has; moves inside the first slop (about 15 DIP) are still held back, as on Android and ChromeOS.
+  Chrome itself never sends touch events through this function on Mac. No export and nothing for the app to fall back
+  on: without it pages keep getting no `touchmove` from touch input. Test: E2E `ui/touch: a finger on a Chromium
+  page*` checks the pad's touchmoves when the engine lists this patch.
 - `0113-offscreen-documents-open-windows.patch` (one CEF file, which 0057 touches elsewhere): an extension's offscreen
   document, and a site framed in one, can open a window, as in Chrome. An offscreen document has no CEF browser, and
   CEF's `CefBrowserInfoManager::CanCreateWindow` cancelled every window whose opener has none, so `window.open` gave
