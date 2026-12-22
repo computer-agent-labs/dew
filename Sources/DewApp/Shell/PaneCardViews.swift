@@ -352,12 +352,9 @@ final class PeekCardEdgesView: NSView {
 /// on every frame while lit, and WindowServer redid the glass behind it).
 final class TypingHaloView: NSView {
   private let glow = CALayer()
-  /// The tab shown and whether its field had the focus, at the last update: a pulse needs the focus to rise in the same
-  /// tab (a switch of tab, or of split pane, only resets this).
-  private var tabID: UUID?
-  private var wasFocused = false
-  private var focusLostAt: TimeInterval = -.infinity
-  private var pulseEndsAt: TimeInterval = 0
+  /// The tab shown, its field focus, and recent blur/pulse timestamps (`TypingHalo.State`): a pulse needs focus to rise
+  /// in the same tab, and switching tabs resets the state so a prior tab's blur cooldown or pulse doesn't carry over.
+  private var state = TypingHalo.State()
   private var cornerRadius: CGFloat = 0
   private var inset: CGFloat = 0
   private var avoid: CGRect?
@@ -398,23 +395,24 @@ final class TypingHaloView: NSView {
       place()
     }
     let now = ProcessInfo.processInfo.systemUptime
-    let sameTab = tabID == self.tabID
-    if sameTab, wasFocused, !fieldFocused { focusLostAt = now }
-    let pulses = TypingHalo.pulses(focusRose: sameTab && fieldFocused && !wasFocused, shows: shows,
-                                   personJustActed: PeekCardEdgesView.personJustActed,
-                                   animationsAllowed: AnimationPolicy.app.enabled, reduceMotion: Motion.reduceMotion,
-                                   sinceFocusLost: now - focusLostAt, pulseRunning: now < pulseEndsAt)
-    self.tabID = tabID
-    wasFocused = fieldFocused
-    guard pulses else { return }
+    switch state.update(tabID: tabID, shows: shows, fieldFocused: fieldFocused,
+                        personJustActed: PeekCardEdgesView.personJustActed,
+                        animationsAllowed: AnimationPolicy.app.enabled, reduceMotion: Motion.reduceMotion,
+                        now: now, pulseDuration: Motion.duration(Self.designedDuration)) {
+    case .none:
+      return
+    case .clearPulse:
+      glow.removeAnimation(forKey: Self.key)
+      return
+    case .startPulse:
+      break
+    }
     Self.pulsesStarted += 1
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     glow.shadowColor = color
     CATransaction.commit()
-    let pulse = Self.pulse(peak: look.peakOpacity)
-    pulseEndsAt = now + pulse.duration
-    glow.add(pulse, forKey: Self.key)
+    glow.add(Self.pulse(peak: look.peakOpacity), forKey: Self.key)
   }
 
   private static let key = "dew.typing.halo"

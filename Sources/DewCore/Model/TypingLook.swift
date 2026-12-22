@@ -37,6 +37,47 @@ public enum TypingHalo {
     focusRose && shows && personJustActed && animationsAllowed && !reduceMotion && sinceFocusLost >= refocusQuiet
       && !pulseRunning
   }
+
+  /// What a reused card's halo view does for an update (`State.update`).
+  public enum Action: Equatable, Sendable {
+    case none
+    case startPulse
+    case clearPulse
+  }
+
+  /// Per-card focus and pulse history, reset when the card switches to another tab so the previous tab's blur cooldown
+  /// or in-flight pulse never carries into the new tab.
+  public struct State: Equatable, Sendable {
+    public private(set) var tabID: UUID?
+    public private(set) var wasFocused = false
+    public private(set) var focusLostAt: TimeInterval = -.infinity
+    public private(set) var pulseEndsAt: TimeInterval = -.infinity
+
+    public init() {}
+
+    public mutating func update(tabID: UUID?, shows: Bool, fieldFocused: Bool, personJustActed: Bool,
+                                animationsAllowed: Bool, reduceMotion: Bool, now: TimeInterval,
+                                pulseDuration: TimeInterval) -> Action {
+      let sameTab = tabID != nil && tabID == self.tabID
+      if !sameTab {
+        let hadPulse = now < pulseEndsAt
+        self.tabID = tabID
+        wasFocused = fieldFocused
+        focusLostAt = -.infinity
+        pulseEndsAt = -.infinity
+        return hadPulse ? .clearPulse : .none
+      }
+      if wasFocused, !fieldFocused { focusLostAt = now }
+      let pulses = TypingHalo.pulses(focusRose: fieldFocused && !wasFocused, shows: shows,
+                                     personJustActed: personJustActed, animationsAllowed: animationsAllowed,
+                                     reduceMotion: reduceMotion, sinceFocusLost: now - focusLostAt,
+                                     pulseRunning: now < pulseEndsAt)
+      wasFocused = fieldFocused
+      guard pulses else { return .none }
+      pulseEndsAt = now + pulseDuration
+      return .startPulse
+    }
+  }
 }
 
 /// How strong the halo's glow is, by the theme's tone: on a light theme the glow is fuller and a little wider, to read
