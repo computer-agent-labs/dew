@@ -20,7 +20,17 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
+
+- `0111-touchmove-beyond-slop-on-mac.patch`: a finger's `touchmove` reaches the page on Mac. Touch events sent into a
+  native browser view (CEF's windowed `SendTouchEvent`, which Dew's touch input uses) go through
+  `RenderWidgetHostViewMac::RouteOrProcessTouchEvent`, which never copied the gesture provider's slop result onto the
+  event, and Blink holds back a single finger's touchmoves after a touchstart no listener consumed until one is marked
+  as beyond the slop: such a page got touchstart, touchend, pointer moves and every gesture, but no `touchmove`. One
+  line, the one iOS has; moves inside the first slop (about 15 DIP) are still held back, as on Android and ChromeOS.
+  Chrome itself never sends touch events through this function on Mac. No export and nothing for the app to fall back
+  on: without it pages keep getting no `touchmove` from touch input. Test: E2E `ui/touch: a finger on a Chromium
+  page*` checks the pad's touchmoves when the engine lists this patch.
 
 On 2027-01-01: 0053's update (an extension's capture of a page is reported and can be stopped,
 `dew_display_capture_reports_tabs_v1`), 0060's update (a tab an extension opens in the background stays there,

@@ -62,19 +62,23 @@ extension UISuites {
       }
       ctx.expectEqual(try await ctx.js(b, "window.getSelection().toString()").string, "", "the drag selected no text")
 
-      // A touch-action: none area gets the finger's pointer moves and the page doesn't scroll for them, before a long
-      // press and after one. (The page sees no touchmove events from the engine's touch input yet, only pointer moves:
-      // the count is in the details.)
+      // A touch-action: none area gets the finger's touch and pointer moves and the page doesn't scroll for them, before
+      // a long press and after one. Its touchmoves need the engine's patch 0111 (without it, a single finger's
+      // touchmoves after a touchstart no listener consumed never reach the page; pointer moves do).
+      let touchMovesPatch = ctx.hasChromiumPatch("touchmove-beyond-slop-on-mac")
       @MainActor func padDrag(_ when: String) async throws {
         let pad = try await ctx.js(b, "(r => ({x: r.left + 100, y: r.top + 150}))(document.getElementById('pad').getBoundingClientRect())")
         let px = pad["x"].double ?? 360, py = pad["y"].double ?? 190
-        let pointerMoves = try await result("padPointerMoves").int ?? 0
+        let touchMoves = try await result("padMoves").int ?? 0, pointerMoves = try await result("padPointerMoves").int ?? 0
         let scrolled = try await number("scrollY")
         await fingers.drag(from: inWindow(px, py), to: inWindow(px, py - 120), steps: 10, stepSeconds: 0.016)
         await ctx.sleep(0.3)
         let seen = "touch targets \(try await result("touchTargets")), last touch \(try await result("lastTouch")), "
           + "pad touch moves \(try await result("padMoves")), pad at \(px),\(py), scrollY before \(scrolled)"
-        ctx.expect((try await result("padPointerMoves").int ?? 0) > pointerMoves, "\(when): the touch-action: none area gets the pointer moves", seen)
+        if touchMovesPatch {
+          ctx.expect((try await result("padMoves").int ?? 0) > touchMoves, "\(when): the touch-action: none area gets the touch moves", seen)
+        }
+        ctx.expect((try await result("padPointerMoves").int ?? 0) > pointerMoves, "\(when): and the pointer moves", seen)
         ctx.expectEqual(try await number("scrollY"), scrolled, "\(when): and the page doesn't scroll for them")
       }
       // The fling first runs out: a scroll to the top under a fling still going would be carried on by it.
