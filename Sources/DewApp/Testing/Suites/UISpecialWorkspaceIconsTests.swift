@@ -162,7 +162,7 @@ extension UISuites {
           try await ctx.waitUntil("an agent needs the person", timeout: 3) { agents.agentsNeedYou }
           try await shoot("\(glyph.rawValue)-agents-needs-you-\(look)")
           // The picker closed, its box says it.
-          @MainActor func box() -> String { E2EViewFrames.tagged("sidebar.allWorkspaces", in: w)?.view.accessibilityLabel() ?? "" }
+          @MainActor func box() -> String { E2EViewFrames.tagged("sidebar.allWorkspaces", in: w)?.view.superview?.accessibilityLabel() ?? "" }
           ctx.expect(!box().contains("needs you"), "the open picker's line says it, not the box", box())
           row.dismiss()
           try await ctx.waitUntil("the box says an agent needs you", timeout: 3) { !row.isVisible && box().contains("an agent needs you") }
@@ -219,6 +219,44 @@ extension UISuites {
         ctx.log("title-agents: icon \(icon)")
         _ = ctx.capture(w, "title-agents-\(dark ? "dark" : "light")")
       }
+    }
+
+    // A Junk drawer from an earlier build keeps its own glyph wherever its icon shows, until the person picks another icon.
+    s.test("special workspace icons: a Junk drawer kept from an earlier build draws its glyph, and an icon picked for it instead; Light and Dark",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let (appearanceWas, schemeWas) = (NSApp.appearance, app.colorScheme)
+      let previous = app.currentWorkspace
+      try workspaceRowOn(ctx, app)
+      let drawer = Workspace(id: Workspace.junkDrawerID, title: Workspace.junkDrawerTitle, icon: Workspace.junkDrawerIcon)
+      app.library.addToWorkspaces(drawer)
+      ctx.onCleanup {
+        drawer.liveState.editingAttribute = nil
+        if let previous { app.pickWorkspace(previous) }
+        app.library.removeFromWorkspaces(drawer)
+        NSApp.appearance = appearanceWas
+        app.colorScheme = schemeWas
+      }
+      app.pickWorkspace(drawer)
+      try await ctx.waitUntil("Junk drawer is current", timeout: 5) { app.currentWorkspace === drawer }
+      ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: drawer), .e6, "its own glyph")
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+        await ctx.sleep(0.8)
+        _ = ctx.capture(w, "junk-drawer-kept-\(dark ? "dark" : "light")")
+      }
+      drawer.liveState.editingAttribute = .settings
+      try await ctx.waitUntil("its settings open", timeout: 3) {
+        NSApp.windows.contains { $0.isVisible && E2EViewFrames.frame("workspaceSettings.icon", in: $0) != nil }
+      }
+      await ctx.sleep(0.5)
+      E2EWindowHelpers.captureWithPopovers(ctx, w, "junk-drawer-kept-settings")
+      drawer.liveState.editingAttribute = nil
+      app.actions.editWorkspace(drawer, title: drawer.title ?? "", icon: "🗂️")
+      ctx.expect(SpecialWorkspaceGlyph.glyph(for: drawer) == nil, "the picked icon shows as any workspace's")
     }
 
     s.test("special workspace icons: the search bar's row for Agent hub draws its current glyph, not the old icon; Light and Dark",

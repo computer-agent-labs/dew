@@ -16,7 +16,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// delete, with this id on every Mac, so Macs that update apart end up with the same one. Its old id couldn't stay:
   /// earlier builds put a workspace with that id back whenever it was changed or deleted.
   public nonisolated static let junkDrawerID = UUID(uuidString: "4E5A4588-B2A9-4A9B-90FE-32748AD23846")!
-  /// The name and icon it starts with.
+  /// The name and icon it has from then; the app draws this icon as Junk drawer's own (`SpecialWorkspaceGlyph.glyph(for:)`).
   public nonisolated static let junkDrawerTitle = "Junk drawer"
   public nonisolated static let junkDrawerIcon = "⚡️"
   /// The id a workspace saved or sent as `id` has now.
@@ -258,7 +258,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
         tab.favoriteLibrary?.removeFavorite(tab)
         if !tab.pinned { tab.pinnedURL = nil }
       }
-        if let other = tab.workspace, other !== self {
+      if let other = tab.workspace, other !== self {
         let key = ObjectIdentifier(other)
         if otherWorkspaces[key] == nil {
           otherWorkspaces[key] = (other, [ObjectIdentifier(tab)])

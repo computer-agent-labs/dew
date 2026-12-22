@@ -64,6 +64,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     var playground = false
     var builtIn = false
     var icon: WorkspaceIcon?
+    /// Junk drawer's own, in its place (`SpecialWorkspaceGlyph.glyph(for:)`).
+    var glyph: SpecialWorkspaceGlyph?
     var title: String?
     /// The icon's picture once it has loaded (a site icon, an image).
     var loaded: NSImage?
@@ -88,6 +90,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
       playground = workspace.isPlayground
       builtIn = workspace.isBuiltIn
       icon = workspace.workspaceIcon
+      glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       loaded = WorkspaceIconImage.loadedImage(workspace.workspaceIcon)
       title = workspace.title
       editing = workspace.liveState.editingAttribute
@@ -106,6 +109,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private var drawnIcon: (key: IconKey, drawn: WorkspaceIconImage.Drawn)?
   private struct IconKey: Equatable {
     var icon: WorkspaceIcon
+    var glyph: SpecialWorkspaceGlyph?
     var loaded: NSImage?
     var appearance: NSAppearance.Name
     var scale: CGFloat
@@ -532,9 +536,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     iconButton.setColor(fillForPicker ? app.palette.levels.background4Glass : .clear, animation: fillMotion)
     iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)
     if let icon = shown.icon {
-      let key = IconKey(icon: icon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
+      let key = IconKey(icon: icon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
       if drawnIcon?.key != key,
-         let drawn = WorkspaceIconImage.draw(icon, loaded: shown.loaded, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
+         let drawn = WorkspaceIconImage.draw(icon, glyph: shown.glyph, loaded: shown.loaded, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
                                             maxGlyphWidth: h - 2, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn)
         drawn.apply(to: iconLayer)

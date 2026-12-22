@@ -4,8 +4,10 @@ import Observation
 
 /// Dew's own workspaces' tile icons, drawn like the All workspaces box, with `CGPath`s (the E2E suite names
 /// `SpecialWorkspaceGlyph` and `SpecialWorkspaceGlyphChoice`). The ids name the drawn options:
-/// Agents is E10; B9, B10, D12 and B12 are kept as backups to switch to. Drawn by `SpringGlyph`.
+/// Junk drawer's is E6, Agents' E10; B9, B10, D12 and B12 are kept as backups to switch to. Drawn by `SpringGlyph`.
 enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
+  /// Junk drawer: a magnifier sweeps over a pad of sticky notes; the top note flutters.
+  case e6 = "E6"
   /// Agents: a bot with ears and a smile; the ears wiggle as the antenna boings.
   case b9 = "B9"
   /// Agents: a bot whose round eyes turn into happy arcs as its head tilts.
@@ -32,6 +34,7 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
 
   var design: SpringGlyphDesign {
     switch self {
+    case .e6: Self.lensOverPad
     case .b9: Self.botWithEars
     case .b10: Self.happyBot
     case .d12: Self.scannerVisor
@@ -45,9 +48,11 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
     }
   }
 
-  /// The glyph a workspace's tile draws, if it is one of Dew's own.
+  /// The glyph a workspace's tile draws in its icon's place: Agent hub's, and that of a Junk drawer from an earlier build
+  /// while it has the icon it came with (one the person picks shows as on any workspace).
   @MainActor static func glyph(for workspace: Workspace) -> SpecialWorkspaceGlyph? {
     if workspace.isAgents { return SpecialWorkspaceGlyphChoice.shared.agents }
+    if workspace.id == Workspace.junkDrawerID, workspace.icon == Workspace.junkDrawerIcon { return .e6 }
     return nil
   }
 
@@ -87,6 +92,29 @@ private func both(_ s: CGFloat) -> CGSize { CGSize(width: s, height: s) }
 
 // The designed glyphs, number for number.
 extension SpecialWorkspaceGlyph {
+  private static var sticky: CGPath { S.polygon([pt(5.6, 6.4), pt(17.2, 6.4), pt(17.2, 13.6), pt(12.4, 18.4), pt(5.6, 18.4)]) }
+  private static var curl: CGPath {
+    let p = CGMutablePath()
+    p.move(to: pt(17.2, 13.6))
+    p.addLine(to: pt(12.4, 18.4))
+    p.addLine(to: pt(12.4, 14.8))
+    p.addQuadCurve(to: pt(13.6, 13.6), control: pt(12.4, 13.6))
+    p.closeSubpath()
+    return p
+  }
+
+  /// E6 · Lens over the pad: a magnifier sweeps over a pad of sticky notes and the top note flutters.
+  static var lensOverPad: SpringGlyphDesign {
+    SpringGlyphDesign(parts: [
+      Part("back", [S.centered(12.6, 10.6, 11.6, 11.6, 2.2, rotated: 8)]),
+      Part("front", [sticky], holes: [S.capsule(8, 9.6, 14.4, 9.6, 1.3), S.capsule(8, 12.4, 12.4, 12.4, 1.3)], round: 1.6,
+           motion: M(dy: -1.2, degrees: -8, pivot: pt(5.6, 6.4)), delay: 0.1, bounce: 0.5),
+      Part("curl", [curl], round: 0.8, motion: M(pivot: pt(12.4, 13.6), scale: both(1.3)), delay: 0.16, parent: "front"),
+      Part("lens", [S.circle(16.2, 16.2, 3.8), S.capsule(18.9, 18.9, 21.2, 21.2, 2.1)], holes: [S.circle(16.2, 16.2, 2.2)],
+           motion: M(dx: -4, dy: -4.4, degrees: -12, pivot: pt(16.2, 16.2)), duration: 0.46, bounce: 0.4),
+    ])
+  }
+
   private static var antenna: [CGPath] { [S.capsule(12, 7.4, 12, 4.8, 1.4), S.circle(12, 3.6, 1.7)] }
 
   /// B9 · Bot with ears: ears and a smile; the ears wiggle up as the antenna boings.
