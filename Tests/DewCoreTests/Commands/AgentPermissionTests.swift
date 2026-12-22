@@ -177,6 +177,8 @@ final class AgentPermissionTests: XCTestCase {
     // A page's request to open another app asks while a dew mcp call runs and for a moment after, never at once.
     let start = Date()
     XCTAssertFalse(OtherAppLinks.held(now: start.addingTimeInterval(3600)), "nothing running")
+    // The hold is the process's: left set, it holds the next tests' always-allowed apps for its grace.
+    defer { OtherAppLinks.lastEnded = nil }
     OtherAppLinks.begin()
     XCTAssertTrue(OtherAppLinks.held(now: start))
     OtherAppLinks.end(now: start)
