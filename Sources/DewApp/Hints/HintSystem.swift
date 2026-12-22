@@ -1009,7 +1009,7 @@ final class HintSystem {
     }
     if hint == .workspace {
       let row = targetApp.map(rowIsOn) ?? true
-      return (copy.title, HintCatalog.workspaceTipBody(row: row, recent: targetApp?.recentWorkspace != nil), [])
+      return (copy.title, HintCatalog.workspaceTipBody(row: row), [])
     }
     // Mark pages done with ✓ hidden from page rows: the row's menu, not a ✓ that isn't there.
     var copy = copy
@@ -2757,11 +2757,11 @@ final class HintSystem {
   /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
 
-  /// The bottom bar's recent-workspace button goes back to the tour's starting workspace in `app` (the row on, hopped
-  /// away from it): the Workspaces step's way back names it ("Back to <workspace>", left of Junk drawer).
+  /// The bottom bar shows the tour's starting workspace in `app` (the row on, hopped away from it): the Workspaces step
+  /// rings it there as the way back.
   private func tourBackButton(_ app: AppState?) -> Bool {
     guard let app, rowIsOn(app), let stage = currentStageWorkspace(for: app), app.currentWorkspace !== stage else { return false }
-    return app.recentWorkspace === stage
+    return WorkspaceRing.around(app.currentWorkspace, in: app.library).values.contains { $0 === stage }
   }
 
   private var omittedExercises: Set<TourStep> {
@@ -2926,7 +2926,7 @@ final class HintSystem {
     // In Junk drawer the card rings Junk drawer (its words name the button on its left as the way back); in another
     // workspace, the way back itself.
     let rawAnchor: HintAnchorID? = !away ? copy.anchor
-      : awayInQuick ? .quickButton : tourBackButton(shownApp) ? .recentWorkspaceButton : .homeWorkspaceTile
+      : awayInQuick ? .quickButton : .homeWorkspaceTile
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
     // The keys are the person's own: Modern or Classic, their layout, their remaps (`ShortcutStore.keycaps`). None a
     // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.

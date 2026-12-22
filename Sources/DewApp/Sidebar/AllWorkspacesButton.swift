@@ -3,7 +3,8 @@ import DewCore
 
 /// The All workspaces tile (Sidebar/SidebarView.swift's `AllWorkspacesButton`, in AppKit): the workspace column's last
 /// tile, or (`compact`, a quarter bigger than the workspace row's 28 pt cells: `SidebarCornerButton`) the sidebar's
-/// bottom-left corner with the workspace row on. A click opens the Workspaces sheet (`showAllWorkspaces`). Quiet at rest as "+" is (the box at 50 %); on the
+/// bottom-left corner with the workspace row on. A click opens the Workspaces sheet (`showAllWorkspaces`); in the
+/// sidebar's corner, the workspace picker (`opensPicker`), whose last line opens the sheet. Quiet at rest as "+" is (the box at 50 %); on the
 /// frame's hover chip under the pointer (not during a drag) and while the sheet is up in this window (the key one), the
 /// box at full ink with its lid up (`ClutterBoxGlyph`, 25 pt compact, else 22). The press bounce of a workspace tile,
 /// the pointing hand, "All workspaces" with its keys in a tooltip on its right.
@@ -15,6 +16,16 @@ final class AllWorkspacesButton: NSView {
   override func isAccessibilityEnabled() -> Bool { true }
   private let app: AppState
   let compact: Bool
+  /// The sidebar's corner opening the picker (`Sidebar.syncCornerPicker`), not the Workspaces sheet.
+  var opensPicker = false {
+    didSet {
+      guard opensPicker != oldValue else { return }
+      setAccessibilityLabel(label)
+      shown = read()
+      needsLayout = true
+    }
+  }
+  private var label: String { opensPicker ? "Workspaces" : "All workspaces" }
   private let chip = StillLayer()
   private let glyph = ClutterBoxGlyph()
   /// Short hover-intent wait before popping the box lid open and hopping its items on hover.
@@ -58,7 +69,8 @@ final class AllWorkspacesButton: NSView {
     Pointer.button(self)
     tip = ToolTip(on: self, app: app, side: .trailing) { [weak self] in
       guard let self else { return [] }
-      return [DewToolTip("All workspaces", shortcut: self.app.keycaps(.showAllWorkspaces))]
+      if self.opensPicker { return self.shown.isOpen ? [] : [DewToolTip(self.label)] }
+      return [DewToolTip(self.label, shortcut: self.app.keycaps(.showAllWorkspaces))]
     }
     observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -78,7 +90,10 @@ final class AllWorkspacesButton: NSView {
 
   private func read() -> Shown {
     // Lit in the window the sheet is up in (the key one), not in every window's sidebar.
-    Shown(isOpen: app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview,
+    // Both read whichever it opens, so its observation follows either.
+    let picker = app.workspaceRow.isVisible
+    let sheet = app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview
+    return Shown(isOpen: opensPicker ? picker : sheet,
           dragging: app.sidebar.isDragging,
           frameHighlight: app.palette.frameHighlight)
   }
@@ -92,8 +107,13 @@ final class AllWorkspacesButton: NSView {
     chip.opacity = lit ? 1 : 0
     // A box stuffed with pages, its lid up on the pile: lit, the lid lifts and the pages hop.
     let size: CGFloat = compact ? 20 * SidebarCornerButton.scale : 22
-    glyph.place(CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size),
-                color: .textSecondary, appearance: appearance)
+    var place = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
+    if opensPicker {
+      // 18 pt tall, its ink's middle on the cell's (the drawing sits low in its square), level with the "+".
+      let ink = ClutterBoxGlyph.ink, k = 18 / ink.height
+      place = CGRect(x: bounds.midX - ink.midX * k, y: bounds.midY - (ink.midY + 1) * k, width: 24 * k, height: 24 * k)
+    }
+    glyph.place(place, color: .textSecondary, appearance: appearance)
     glyph.layer.opacity = lit ? 1 : 0.5
     hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
     glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen)
@@ -143,11 +163,19 @@ final class AllWorkspacesButton: NSView {
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-    app.commandSystem?.env.run(.showAllWorkspaces)
+    open()
+  }
+
+  private func open() {
+    if opensPicker {
+      app.workspaceRow.iconClicked()
+    } else {
+      app.commandSystem?.env.run(.showAllWorkspaces)
+    }
   }
 
   override func accessibilityPerformPress() -> Bool {
-    app.commandSystem?.env.run(.showAllWorkspaces)
+    open()
     return true
   }
 }

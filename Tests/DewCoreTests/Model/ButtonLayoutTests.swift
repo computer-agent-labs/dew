@@ -32,9 +32,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(prefs.buttonLayout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.dewAgent)],
                    "the sidebar button, then Ask Dew")
     XCTAssertEqual(prefs.buttonLayout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink)])
-    XCTAssertEqual(prefs.buttonLayout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.recentWorkspace), .builtIn(.junkDrawer),
-                                                      .builtIn(.agentHub), .builtIn(.create)],
-                   "main's bottom row: All workspaces, the recent workspace, Dew's own workspaces in their rank's order, New")
+    XCTAssertEqual(prefs.buttonLayout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.create)], "the bottom row's corners")
     XCTAssertEqual(prefs.buttonLayout.sidebarActions, [.builtIn(.tidy), .builtIn(.clear)])
     XCTAssertEqual(prefs.buttonLayout.pageRow, [.builtIn(.pageMenu), .builtIn(.pagePin), .builtIn(.pageDone)], "main's row: ⋯, the pin, ✓")
     XCTAssertTrue(prefs.buttonLayout.removed.isEmpty)
@@ -48,7 +46,6 @@ final class ButtonLayoutTests: XCTestCase {
     let earlier = "earlier-ask-token"
     XCTAssertEqual(ButtonLayout.renamedToken(earlier, earlierAgentID: EarlierNames.digest(earlier)), dewAgent)
     XCTAssertEqual(ButtonLayout.renamedToken("focusMode", earlierAgentID: EarlierNames.digest(earlier)), "focusMode", "others as they are")
-    XCTAssertEqual(ButtonLayout.renamedToken("externalLinks"), "recentWorkspace")
     XCTAssertEqual(ButtonLayout.renamedToken(dewAgent), dewAgent)
     XCTAssertNotEqual(EarlierNames.digest(dewAgent), EarlierNames.agentID, "the token now isn't the earlier one")
   }
@@ -80,7 +77,7 @@ final class ButtonLayoutTests: XCTestCase {
     layout.set(.addFavorites, hidden: true)
     layout.remove(.builtIn(.clear), from: .sidebarActions)
     let stored = layout.storage
-    XCTAssertEqual(stored["sidebarBottom"], ["allWorkspaces", "recentWorkspace", "junkDrawer", "agentHub", dewAgent, "create"])
+    XCTAssertEqual(stored["sidebarBottom"], ["allWorkspaces", dewAgent, "create"])
     XCTAssertEqual(stored["sidebarActions"], ["tidy", "command:pinMainPage"])
     XCTAssertEqual(ButtonLayout(storage: stored), layout)
     // An older build (no such places, no such built-ins): the rows are a newer build's lists, Ask Dew stays out of the
@@ -148,15 +145,14 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(layout.sidePillCommands { PageCommands.acts($0) && $0 != .duplicateMainPage }, [.renameMainPage], "only those that run here")
   }
 
-  /// A layout from before the recent workspace's button had External links' button: the recent workspace takes its slot,
-  /// and a hidden External links doesn't hide it; "Add pinned pages" is "Add favorites".
-  func testExternalLinksSlotGoesToTheRecentWorkspace() {
+  /// A layout from when the bottom row held buttons for Junk drawer, Agent hub and the last workspace (and External links
+  /// before it), shown or hidden: they go, the person's own stay in their order, and nothing stands for an unknown button.
+  /// "Add pinned pages" is "Add favorites".
+  func testTheBottomRowsEarlierWorkspaceButtonsGo() {
     let old = ButtonLayout(storage: ["topBar": [], "titleBar": [],
-                                     "sidebarBottom": ["allWorkspaces", "junkDrawer", "externalLinks", "agentHub", "create"],
-                                     "removed": ["externalLinks", "addPinnedPages"]])!
-    XCTAssertEqual(old.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.junkDrawer), .builtIn(.recentWorkspace),
-                                       .builtIn(.agentHub), .builtIn(.create)], "in External links' slot")
-    XCTAssertTrue(old.contains(.recentWorkspace), "not hidden")
+                                     "sidebarBottom": ["allWorkspaces", "junkDrawer", "command:newPage", "recentWorkspace", "create"],
+                                     "removed": ["agentHub", "externalLinks", "addPinnedPages"]])!
+    XCTAssertEqual(old.sidebarBottom, [.builtIn(.allWorkspaces), .command(.newPage), .builtIn(.create)])
     XCTAssertTrue(old.hides(.addFavorites))
     XCTAssertEqual(old.storage["removed"], ["addFavorites"], "written back with today's names")
   }

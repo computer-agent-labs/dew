@@ -178,6 +178,9 @@ final class ClutterBoxGlyph {
     Part(id: "box", body: boxOutline, holes: boxSlot, motion: .still, delay: 0),
   ]
 
+  /// What the resting drawing covers, in its 24 pt square (`place` puts it 1 pt lower).
+  static let ink: CGRect = parts.reduce(CGRect.null) { $0.union($1.body.boundingBoxOfPath) }
+
   /// The outline grown by 1 pt all round: the outline filled and stroked 2 pt wide, round joins.
   private static func halo(_ body: CGPath) -> CGPath {
     body.union(body.copy(strokingWithWidth: 2, lineCap: .butt, lineJoin: .round, miterLimit: 10))

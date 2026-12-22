@@ -4,8 +4,8 @@ import DewCore
 /// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), every icon in the same 28 pt
 /// cell (an emoji and a picture take the same room, so the gaps are even). `WorkspaceGridPlan` places
 /// them: one line while everything fits, then the workspaces in balanced rows, scrolling past
-/// three rows, 12 pt in from every side of the row and 18 pt apart at least. Only the regular
-/// workspaces: Dew's own sit in the sidebar's bottom bar (`SidebarBottomWorkspaceButton`), and
+/// three rows, 12 pt in from every side of the row and 18 pt apart at least. Only the person's
+/// workspaces: Agent hub is a line of the picker's footer (`WorkspacePickerFooter`), and
 /// the "+" in its bottom-right corner (`SidebarCreateButton`). Their places are the plan's slots, so
 /// their drop frames are worked out from the plan rather than reported by the views.
 enum WorkspaceRowSlots {
@@ -51,6 +51,12 @@ enum WorkspaceRowSlots {
     var out: [UUID: Int] = [:]
     for (i, ws) in app.drawnWorkspaces.prefix(9).enumerated() { out[ws.id] = i + 1 }
     return out
+  }
+
+  /// The keys that go to `workspace`: its own shortcut (`WorkspaceCommands`), else its ⌘ number.
+  @MainActor static func keycaps(_ app: AppState, _ workspace: Workspace) -> [String] {
+    let own = app.keycaps(WorkspaceCommands.id(workspace.id))
+    return own.isEmpty ? numbers(app)[workspace.id].map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [] : own
   }
 }
 

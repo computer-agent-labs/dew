@@ -516,14 +516,10 @@ public enum HintCatalog {
 
   /// Column-mode adaptation for `.workspace` tip copy (leads with Junk drawer and Agent hub since the card points below;
   /// with the row on, the bottom bar's first button goes back to the last workspace too).
-  public static func workspaceTipBody(row: Bool, recent: Bool = true) -> String {
-    if row && !recent {
-      // (No workspace left in this window yet: no button back to one.)
-      return "\(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your workspace name up top to see yours."
-    }
-    return row
-      ? "\(Workspace.quickTitle), \(Workspace.agentsTitle) and your last workspace live below. Click your workspace name up top to see yours."
-      : "\(Workspace.quickTitle) and \(Workspace.agentsTitle) here come with Dew. Your own workspaces live in the sidebar."
+  public static func workspaceTipBody(row: Bool) -> String {
+    row
+      ? "Swipe on the sidebar to move between them. The box at the bottom left shows them all."
+      : "Each tile is one of your workspaces. Click one to switch."
   }
 }
 

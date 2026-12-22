@@ -96,7 +96,7 @@ final class WorkspaceSwipeView: NSView {
       guard let self else { return }
       _ = self.app.workspaceRow.isOn
       _ = self.app.currentWorkspace?.id
-      _ = self.app.library.visibleWorkspacesInThisWindow.map(\.id)
+      _ = WorkspaceRing.workspaces(in: self.app.library, showing: self.app.currentWorkspace).map(\.id)
       _ = self.app.palette.resolvedColorScheme
     }, changed: { [weak self] _ in self?.sync() })
   }
@@ -119,13 +119,7 @@ final class WorkspaceSwipeView: NSView {
   /// Offsets from the current workspace to the ones that should be waiting. 0: the current workspace's own preview, parked
   /// out of sight behind the real column; after a switch it is the one just left, so a switch builds one preview, not two.
   private var neighbors: [Int: Workspace] {
-    guard app.workspaceRow.isOn, let current = app.currentWorkspace else { return [:] }
-    // Where a swipe steps: every workspace with a tile, Junk drawer and Agents too (`visibleWorkspacesInThisWindow`).
-    let list = app.library.visibleWorkspacesInThisWindow
-    guard let index = list.firstIndex(of: current) else { return [:] }
-    var wanted: [Int: Workspace] = [:]
-    for k in [-2, -1, 0, 1, 2] where list.indices.contains(index + k) { wanted[k] = list[index + k] }
-    return wanted
+    app.workspaceRow.isOn ? WorkspaceRing.around(app.currentWorkspace, in: app.library) : [:]
   }
 
   private func sync() {

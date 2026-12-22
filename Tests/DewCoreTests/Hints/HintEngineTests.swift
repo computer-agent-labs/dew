@@ -1333,7 +1333,6 @@ final class HintEngineTests: XCTestCase {
       }
     }
     for row in [true, false] {
-      XCTAssertFalse(HintCatalog.workspaceTipBody(row: row, recent: false).contains("last workspace"), "no button back: not named")
       let body = HintCatalog.workspaceTipBody(row: row)
       XCTAssertLessThanOrEqual(body.count, HintCatalog.bodyLimit)
       XCTAssertLessThanOrEqual(sentenceCount(body), 2)
@@ -1490,7 +1489,7 @@ final class HintEngineTests: XCTestCase {
         }
       }
       let tipBody = HintCatalog.workspaceTipBody(row: row)
-      XCTAssertTrue(tipBody.contains(row ? "workspace name" : "sidebar"), tipBody)
+      XCTAssertTrue(tipBody.contains(row ? "bottom left" : "tile"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(tipBody).count, HintCatalog.bodyLimit, tipBody)
     }
     XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag this page to the right side"), "the words")

@@ -145,10 +145,7 @@ extension ButtonLayout.BuiltIn {
     case "back", "forward", "backforward", "backandforwardbuttons": return .backForward
     case "link": return .copyLink
     case "sidebarbutton", "sidebartoggle": return .sidebarToggle
-    case "allworkspacesbutton", "workspaces": return .allWorkspaces
-    case "quick", "quickworkspace", "junk": return .junkDrawer
-    case "agents", "agentsworkspace", "agentshub", "hub": return .agentHub
-    case "recent", "recentworkspace", "lastworkspace", "previousworkspace", "backtoworkspace", "backtolastworkspace": return .recentWorkspace
+    case "allworkspacesbutton", "workspacesbutton", "workspacepicker": return .allWorkspaces
     case "plus", "create", "newbutton", "newmenu", "createbutton", "createmenu": return .create
     case "broom", "organize", "tidybutton": return .tidy
     case "clearbutton", "cleanup": return .clear
@@ -268,7 +265,7 @@ extension ButtonLayout {
       case .full(let place):
         return ButtonEditProblem("\(place.phrase.prefix(1).uppercased() + place.phrase.dropFirst()) is full: it takes \(Self.maxOwnButtons(in: place)) of your own buttons.")
       case .fixed(.sidebarToggle): return ButtonEditProblem("The sidebar button stays at the sidebar's left.")
-      case .fixed(.allWorkspaces): return ButtonEditProblem("All workspaces stays at the bottom of the sidebar, on its left.")
+      case .fixed(.allWorkspaces): return ButtonEditProblem("Workspaces stays at the bottom of the sidebar, on its left.")
       case .fixed(.create): return ButtonEditProblem("New stays at the bottom of the sidebar, on its right.")
       case .fixed(.pageMenu): return ButtonEditProblem("Page options stays where it is on every page's row: it can be hidden, not moved.")
       case .fixed: return ButtonEditProblem("Back and forward stay at the title bar's left.")
@@ -331,8 +328,8 @@ extension ButtonLayout {
 
     case .icon(let item, let icon):
       if item == .builtIn(.backForward) { throw ButtonEditProblem("Back and forward keep their arrows.") }
-      // The sidebar rows' own (a workspace's button, All workspaces, New, Tidy, Clear) draw their own look, and some share
-      // a command with another (the workspaces' buttons and All workspaces): an icon there would land elsewhere.
+      // The sidebar rows' own (Workspaces, New, Tidy, Clear) draw their own look, and some share
+      // a command with another (Workspaces has the Workspaces sheet's): an icon there would land elsewhere.
       if case .builtIn(let b) = item, !Place.bars.contains(b.defaultPlace) {
         throw ButtonEditProblem("\(name(item)) keeps its own look in the sidebar.")
       }

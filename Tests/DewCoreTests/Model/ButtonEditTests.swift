@@ -67,8 +67,8 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(ButtonLayout.BuiltIn.named("focus mode"), .focusMode)
     XCTAssertNil(ButtonLayout.BuiltIn.named("lock page"), "a command, not a built-in")
     XCTAssertEqual(ButtonLayout.BuiltIn.named("Clear"), .clear)
-    XCTAssertEqual(ButtonLayout.BuiltIn.named("Agent hub"), .agentHub)
-    XCTAssertEqual(ButtonLayout.BuiltIn.named("agents"), .agentHub)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("All workspaces"), .allWorkspaces)
+    XCTAssertEqual(ButtonLayout.BuiltIn.named("workspaces"), .allWorkspaces)
     XCTAssertEqual(ButtonLayout.BuiltIn.named("New"), .create)
     XCTAssertEqual(ButtonLayout.Part.named("the favorites box"), .addFavorites)
     XCTAssertEqual(ButtonLayout.Part.named("the Add favorites button"), .addFavorites)  // as `phrase` says it
@@ -105,20 +105,9 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(problem(.add(.command(lock), in: .sidebarBottom, after: nil), on: full)?.message,
                    "The bottom of the sidebar is full: it takes 3 of your own buttons.")
     // A bar's built-in moves into them; theirs stay in their row.
-    let moved = try apply(.move(.builtIn(.dewAgent), in: .sidebarBottom, after: .builtIn(.agentHub)))
+    let moved = try apply(.move(.builtIn(.dewAgent), in: .sidebarBottom, after: .builtIn(.allWorkspaces)))
     XCTAssertFalse(moved.layout.sidebar.contains(.builtIn(.dewAgent)))
-    XCTAssertEqual(moved.layout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.recentWorkspace), .builtIn(.junkDrawer),
-                                                .builtIn(.agentHub), .builtIn(.dewAgent), .builtIn(.create)])
-    // The recent workspace hides, comes back and moves along its row, as Dew's workspaces do.
-    let recentHidden = try apply(.hide(.builtIn(.recentWorkspace)))
-    XCTAssertFalse(recentHidden.layout.contains(.recentWorkspace))
-    XCTAssertEqual(try apply(.show(.builtIn(.recentWorkspace), in: nil, after: nil), to: recentHidden.layout).layout, .standard)
-    let recentLast = try apply(.move(.builtIn(.recentWorkspace), in: .sidebarBottom, after: .builtIn(.agentHub)))
-    XCTAssertEqual(recentLast.layout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.junkDrawer), .builtIn(.agentHub),
-                                                     .builtIn(.recentWorkspace), .builtIn(.create)])
-    XCTAssertEqual(problem(.move(.builtIn(.recentWorkspace), in: .topBar, after: nil))?.message,
-                   "Recent workspace stays at the bottom of the sidebar.")
-    XCTAssertEqual(ButtonLayout.BuiltIn.named("last workspace"), .recentWorkspace)
+    XCTAssertEqual(moved.layout.sidebarBottom, [.builtIn(.allWorkspaces), .builtIn(.dewAgent), .builtIn(.create)])
     XCTAssertEqual(problem(.move(.builtIn(.clear), in: .topBar, after: nil))?.message, "Clear stays in the row above your pages.")
     XCTAssertEqual(problem(.move(.builtIn(.create), in: .topBar, after: nil))?.message, "New stays at the bottom of the sidebar, on its right.")
     let along = try apply(.move(.builtIn(.clear), in: .sidebarActions, after: nil), to: line.layout)
@@ -135,14 +124,11 @@ final class ButtonEditTests: XCTestCase {
     XCTAssertEqual(back.layout, .standard)
     let corner = try apply(.hide(.builtIn(.allWorkspaces)))
     XCTAssertEqual(try apply(.show(.builtIn(.allWorkspaces), in: nil, after: nil), to: corner.layout).layout, .standard)
-    XCTAssertEqual(problem(.show(.builtIn(.agentHub), in: .topBar, after: nil), on: try apply(.hide(.builtIn(.agentHub))).layout)?.message,
-                   "Agent hub stays at the bottom of the sidebar.")
   }
 
-  /// The sidebar rows' own draw their own look, and Dew's workspaces share All workspaces' command: an icon for one would
-  /// land on Show all workspaces' row while the card names the workspace.
+  /// The sidebar rows' own draw their own look: an icon for Workspaces would land on Show all workspaces' row.
   func testTheSidebarRowsOwnKeepTheirLook() throws {
-    for b in [ButtonLayout.BuiltIn.junkDrawer, .allWorkspaces, .create, .clear] {
+    for b in [ButtonLayout.BuiltIn.tidy, .allWorkspaces, .create, .clear] {
       XCTAssertEqual(problem(.icon(.builtIn(b), .symbol("trash")))?.message, "\(b.title) keeps its own look in the sidebar.")
     }
     // Their commands, as the person's buttons, take one.
@@ -409,7 +395,7 @@ final class ButtonEditTests: XCTestCase {
   func testResetKeepsTheIconsAndResetIconsKeepsThePlaces() throws {
     var layout = try apply(.hide(.builtIn(.dewAgent))).layout
     // Every place, and every hideable part: the ones Customize Buttons' panel doesn't show too.
-    layout = try apply(.hide(.builtIn(.junkDrawer)), to: layout).layout
+    layout = try apply(.hide(.builtIn(.create)), to: layout).layout
     layout = try apply(.hide(.builtIn(.tidy)), to: layout).layout
     layout = try apply(.hide(.builtIn(.pagePin)), to: layout).layout
     layout = try apply(.add(.command(lock), in: .pageRow, after: nil), to: layout).layout

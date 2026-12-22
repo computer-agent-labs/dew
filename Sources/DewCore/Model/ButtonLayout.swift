@@ -15,8 +15,8 @@ import Foundation
 /// removed: the button comes back when the rule allows it. A command that can't run here (one of the person's own
 /// that's off, for another workspace, or an AI one with Ask Dew off) doesn't count toward `maxOwnButtons` either.
 ///
-/// Two more places in the sidebar take buttons through Dew Agent and `dew buttons` only: its bottom row (All workspaces, the
-/// recent workspace, Dew's own workspaces and New) and the row above the pages (Tidy and Clear). So does every page's
+/// Two more places in the sidebar take buttons through Dew Agent and `dew buttons` only: its bottom row (Workspaces and
+/// New, around the workspaces themselves) and the row above the pages (Tidy and Clear). So does every page's
 /// row (`Place.pageRow`): its ⋯, pin and ✓ hide and move along it, and it takes up to 2 of the person's own, each a
 /// command that acts on one page (`PageCommands`), run on that row's page. Three parts of the sidebar that aren't rows
 /// of buttons, the favorites' Add box, the New Page row and a page row's "double-click to rename", can be hidden the
@@ -29,8 +29,8 @@ public struct ButtonLayout: Hashable, Sendable {
   public enum Place: String, CaseIterable, Sendable {
     // In this order a built-in found in two places stays in the first.
     case topBar, titleBar, sidebar
-    /// The sidebar's bottom row (with the workspace row): All workspaces at its left, New at its right, Dew's own
-    /// workspaces and the person's buttons between them.
+    /// The sidebar's bottom row (with the workspace row): Workspaces at its left, New at its right, and between them the
+    /// workspaces around the current one (not in the layout: they follow the person) and the person's buttons.
     case sidebarBottom
     /// The row above the pages: the hairline, then the person's buttons, Tidy and Clear.
     case sidebarActions
@@ -70,10 +70,9 @@ public struct ButtonLayout: Hashable, Sendable {
     case copyLink
     /// Shows and hides the sidebar, at the sidebar row's left (never moved or hidden: the sidebar could be lost).
     case sidebarToggle
-    /// The sidebar's bottom row: All workspaces (its left corner), the recent workspace (the way back to the last one,
-    /// `AppState.recentWorkspace`, disabled while there's none), Dew's own workspaces (in `Workspace.specialRank`'s order) and New
-    /// (its right corner, the create menu).
-    case allWorkspaces, recentWorkspace, junkDrawer, agentHub, create
+    /// The sidebar's bottom row: Workspaces (its left corner, the workspace picker) and New (its right corner, the create
+    /// menu).
+    case allWorkspaces, create
     /// The row above the pages.
     case tidy, clear
     /// A page's row: ⋯ (its menu, also on a right-click), the pin (Pin page and Unpin page, and a pinned page's mark),
@@ -86,7 +85,7 @@ public struct ButtonLayout: Hashable, Sendable {
       case .focusMode, .downloads, .splitScreen: return .topBar
       case .backForward, .reload, .copyLink: return .titleBar
       case .sidebarToggle, .dewAgent: return .sidebar
-      case .allWorkspaces, .junkDrawer, .agentHub, .recentWorkspace, .create: return .sidebarBottom
+      case .allWorkspaces, .create: return .sidebarBottom
       case .tidy, .clear: return .sidebarActions
       case .pageMenu, .pagePin, .pageDone: return .pageRow
       }
@@ -113,11 +112,11 @@ public struct ButtonLayout: Hashable, Sendable {
     /// Fixed at its place's start: drawn there whatever its place in the list.
     var leadsPlace: Bool { !movable && !endsPlace && !holdsItsPlace }
 
-    /// Dew's own workspaces, Tidy and Clear, and a page row's own stay in their own row (they're that row's: a
-    /// workspace's button, the line's actions, the page's); they move along it and hide.
+    /// Tidy and Clear, and a page row's own stay in their own row (they're that row's: the line's actions, the page's);
+    /// they move along it and hide.
     public var staysHome: Bool {
       switch self {
-      case .junkDrawer, .agentHub, .recentWorkspace, .tidy, .clear, .pagePin, .pageDone: return true
+      case .tidy, .clear, .pagePin, .pageDone: return true
       default: return !movable
       }
     }
@@ -138,10 +137,7 @@ public struct ButtonLayout: Hashable, Sendable {
       case .reload: return "Reload"
       case .copyLink: return "Copy link"
       case .sidebarToggle: return "Sidebar"
-      case .allWorkspaces: return "All workspaces"
-      case .junkDrawer: return Workspace.quickTitle
-      case .agentHub: return Workspace.agentsTitle
-      case .recentWorkspace: return "Recent workspace"
+      case .allWorkspaces: return "Workspaces"
       case .create: return "New"
       case .tidy: return "Tidy"
       case .clear: return "Clear"
@@ -163,9 +159,6 @@ public struct ButtonLayout: Hashable, Sendable {
       case .copyLink: return .symbol("link")
       case .sidebarToggle: return .symbol("sidebar.left")
       case .allWorkspaces: return .symbol("square.grid.2x2")
-      case .junkDrawer: return .symbol("tray")
-      case .agentHub: return .symbol("bubble.left.and.bubble.right")
-      case .recentWorkspace: return .symbol("rectangle.stack")
       case .create: return .symbol("plus")
       case .tidy: return .symbol("wand.and.stars")
       case .clear: return .symbol("tornado")
@@ -186,7 +179,7 @@ public struct ButtonLayout: Hashable, Sendable {
       case .reload: return .reloadPage
       case .copyLink: return .copyLinkMainPage
       case .sidebarToggle: return .toggleLeftPanel
-      case .allWorkspaces, .junkDrawer, .agentHub, .recentWorkspace: return .showAllWorkspaces
+      case .allWorkspaces: return .showAllWorkspaces
       case .create: return .createWorkspace
       case .tidy: return .tidyWorkspace
       case .clear: return .clearWorkspace
@@ -209,15 +202,6 @@ public struct ButtonLayout: Hashable, Sendable {
       }
     }
 
-    /// Dew's own workspace whose button it is (`Workspace.specialRank`): nil, not one (the recent workspace's is whichever
-    /// the person was in last).
-    public var specialRank: Int? {
-      switch self {
-      case .junkDrawer: return 1
-      case .agentHub: return 2
-      default: return nil
-      }
-    }
   }
 
   /// A part of the sidebar that isn't a row of buttons, which the person can hide (kept in `removed` by name, so an older
@@ -350,15 +334,16 @@ public struct ButtonLayout: Hashable, Sendable {
 
   /// Built-ins this place doesn't have (an earlier dev build put the clean-up and the Command Line in the sidebar's
   /// row; Clear is on the workspace's row now and ⌘ in Lazy Search; Lazy Search's own button went on 2026-12-05, as
-  /// almost nobody clicked it: New Page opens it), and the person's own buttons for commands that are gone (Snooze,
+  /// almost nobody clicked it: New Page opens it; the bottom row's own workspaces, the last one used and before it External
+  /// links, went when the bar began to show the workspaces around the current one), and the person's own buttons for commands that are gone (Snooze,
   /// Reminders): dropped as a layout is read, never kept as a newer build's token or put back.
-  static let retiredTokens: Set<String> = ["cleanUp", "commandLine", "lazySearch", "command:snoozeMainPage", "command:snoozeSidePage",
+  static let retiredTokens: Set<String> = ["cleanUp", "commandLine", "lazySearch", "recentWorkspace", "externalLinks",
+                                           "junkDrawer", "agentHub", "command:snoozeMainPage", "command:snoozeSidePage",
                                            "command:toggleSnoozedTabs", "command:createTodoMain", "command:createTodoSide",
                                            "command:toggleTodos"]
 
-  /// Names a build before the recent workspace's button used: External links' button (gone with External links) is the
-  /// recent workspace's in that slot, and "Add pinned pages" is "Add favorites".
-  static let renamedTokens: [String: String] = ["externalLinks": "recentWorkspace", "addPinnedPages": "addFavorites"]
+  /// A name an earlier build used: "Add pinned pages" is "Add favorites".
+  static let renamedTokens: [String: String] = ["addPinnedPages": "addFavorites"]
 
   /// A stored token under its name now: `renamedTokens`, and Ask Dew's from before Dew Agent's rename, known by its
   /// digest (`earlierAgentID`: `EarlierNames.agentID`).
@@ -378,7 +363,7 @@ public struct ButtonLayout: Hashable, Sendable {
     /// Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left, All workspaces and
     /// New in the bottom row's corners.
     case fixed(BuiltIn)
-    /// Dew's own workspaces, Tidy and Clear stay in their own row.
+    /// Tidy and Clear stay in their own row.
     case home(BuiltIn)
     /// A space goes between two buttons: not first, last, or next to another space.
     case edge

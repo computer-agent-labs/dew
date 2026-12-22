@@ -264,6 +264,8 @@ final class WorkspaceRowTitle: NSView {
     var bubbleRaised = false
     var pinned = false
     var rowVisible = false
+    /// The row opens from the sidebar's corner: the title only names the workspace (and holds its ⋯).
+    var namesOnly = false
     var dragging = false
     var frameHighlight = NSColor.clear
     var background = NSColor.clear
@@ -283,9 +285,12 @@ final class WorkspaceRowTitle: NSView {
   private func readShown() -> Shown {
     var shown = Shown()
     let palette = app.palette
-    shown.bubbleRaised = row.bubbleRaised
-    shown.pinned = row.isPinned
-    shown.rowVisible = row.isVisible
+    shown.namesOnly = row.opensFromCorner
+    if !shown.namesOnly {
+      shown.bubbleRaised = row.bubbleRaised
+      shown.pinned = row.isPinned
+      shown.rowVisible = row.isVisible
+    }
     shown.dragging = app.sidebar.isDragging
     shown.frameHighlight = palette.frameHighlight
     shown.background = palette.background
@@ -340,7 +345,7 @@ final class WorkspaceRowTitle: NSView {
     settings.update(anchor: self, workspace: ws, sidebarShown: shown.sidebarShown)
     if wasOpen, !app.layout.showingSidebarSettingsPopover { closedAt = Date() }
     if row.glyphAnchor !== bubble { row.glyphAnchor = bubble }
-    let label = shown.rowVisible ? "Hide workspaces" : "\(shown.title), show workspaces"
+    let label = shown.namesOnly ? shown.title : shown.rowVisible ? "Hide workspaces" : "\(shown.title), show workspaces"
     if accessibilityLabel() != label { setAccessibilityLabel(label) }
     let help = shown.othersUnread ? "Another workspace has something new." : ""
     if accessibilityHelp() != help { setAccessibilityHelp(help) }
@@ -372,7 +377,7 @@ final class WorkspaceRowTitle: NSView {
     let activeCue = !shown.rowVisible && !shown.dragging && editing == nil ? shown.tourTitleCue : nil
     let tourHovered = activeCue == .hoverChevron || activeCue == .clickPress
     let tourPressed = activeCue == .clickPress
-    let filled = editing != nil || (hovering || tourHovered) && !shown.dragging
+    let filled = editing != nil || (hovering || tourHovered) && !shown.dragging && !shown.namesOnly
     Self.place(fill, bounds)
     fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
     let fillColor = (filled ? shown.frameHighlight : .clear).cgColor(in: appearance)
@@ -505,7 +510,7 @@ final class WorkspaceRowTitle: NSView {
     // (`showsChevron`): chevron.down, 12 pt semibold, primary at 75 %, centered in the icon's slot; the icon
     // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
     // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
-    let showsChevron = (hoverSettled || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
+    let showsChevron = (hoverSettled || activeCue != nil) && !shown.namesOnly && !shown.rowVisible && !shown.dragging && editing == nil
     let chevronChanged = shownChevron != nil && shownChevron != showsChevron
     let chevronMotion = chevronChanged ? motion : nil
     shownChevron = showsChevron
@@ -616,7 +621,7 @@ final class WorkspaceRowTitle: NSView {
 
   override func keyDown(with event: NSEvent) {
     // Space (or Return) on the focused button: the press, from the keyboard, so ← → Return work on the row.
-    if event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+    if !shown.namesOnly, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
        event.isSpaceKey || event.keyCode == 36 || event.keyCode == 76 {
       row.iconClicked()
       return
@@ -679,11 +684,12 @@ final class WorkspaceRowTitle: NSView {
       return
     }
     defer { mouseDownInSwitcher = false }
-    guard mouseDownInSwitcher, switcherFrame.contains(point) else { return }
+    guard mouseDownInSwitcher, switcherFrame.contains(point), !shown.namesOnly else { return }
     row.iconClicked()
   }
 
   override func accessibilityPerformPress() -> Bool {
+    guard !shown.namesOnly else { return false }
     row.iconClicked()
     return true
   }
@@ -704,7 +710,7 @@ final class WorkspaceRowTitle: NSView {
 
   override func resetCursorRects() {
     super.resetCursorRects()
-    addCursorRect(switcherFrame, cursor: .pointingHand)
+    if !shown.namesOnly { addCursorRect(switcherFrame, cursor: .pointingHand) }
   }
 
   private func moreClicked() {

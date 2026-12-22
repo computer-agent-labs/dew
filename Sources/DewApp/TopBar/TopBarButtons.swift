@@ -32,11 +32,8 @@ enum BarButtons {
     case .focusMode: return !app.sidebarAddressSelected || app.layout.isSmallWindow
     case .downloads: return app.downloads.hasDownloads
     case .dewAgent: return app.currentWorkspace?.isAgents != true
-    // The sidebar's bottom row is there with the workspace row; Dew's own workspaces while they are.
-    // The recent workspace's too, disabled while there's none to go back to.
-    case .allWorkspaces, .create, .recentWorkspace: return app.workspaceRow.isOn
-    case .junkDrawer, .agentHub:
-      return app.workspaceRow.isOn && WorkspaceRowSlots.special(app).contains { $0.specialRank == b.specialRank }
+    // The sidebar's bottom row's corners are there with the workspace row.
+    case .allWorkspaces, .create: return app.workspaceRow.isOn
     // As the broom shows (`WorkspaceActions`).
     case .tidy: return AppExtras.sidebar?.tidyIsOn(app: app) == true
     default: return true

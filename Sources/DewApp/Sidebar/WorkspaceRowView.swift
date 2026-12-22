@@ -3,8 +3,8 @@ import DewCore
 import QuartzCore
 
 /// The workspace row on screen: an AppKit view laid over the sidebar under the title, its tiles (`WorkspaceRowTile`) in
-/// a native container (the workspaces, which scroll past three rows; Dew's own are the sidebar's bottom bar's,
-/// `SidebarBottomWorkspaceButton`), placed by `WorkspaceGridPlan` (one line, or balanced rows, 12 pt in from every
+/// a native container (the workspaces, which scroll past three rows; Agent hub is in the footer,
+/// `WorkspacePickerFooter`), placed by `WorkspaceGridPlan` (one line, or balanced rows, 12 pt in from every
 /// side, 18 pt apart); everything that moves moved by Core Animation. Nothing is laid out again while it moves: the
 /// container sits at its final frame under a mask.
 ///
@@ -52,6 +52,9 @@ final class WorkspaceRowView: NSView {
   /// The tiles (faded in after the material).
   private let content = Flipped()
   private var footer: (view: NSView, height: CGFloat)?
+  /// The sidebar's picker ends with it; the strip's has its own footer.
+  private var pinned: WorkspacePickerFooter?
+  var pinnedHeight: CGFloat { pinned?.height ?? 0 }
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: WorkspaceRowStrip?
   private var colors = Colors()
@@ -194,6 +197,16 @@ final class WorkspaceRowView: NSView {
       HintAnchors.tag(self, .workspaceRow, when: self.controller?.isInteractive ?? false)
     })
     HintAnchors.tag(self, .workspaceRow, when: controller.isInteractive)
+    if footer == nil {
+      let made = WorkspacePickerFooter(app: app)
+      made.heightChanged = { [weak self, weak made] in
+        guard let self, let made else { return }
+        self.footer = (made, made.height)
+        self.controller?.planChanged()
+      }
+      pinned = made
+      installFooter(made, height: made.height)
+    }
     needsLayout = true
   }
 
@@ -205,6 +218,7 @@ final class WorkspaceRowView: NSView {
     }
     colorObservation?.cancel()
     planObservation?.cancel()
+    pinned?.stop()
     regularHost?.stop()
   }
 

@@ -54,7 +54,7 @@ enum HintAnchors {
   static let inSidebar: Set<HintAnchorID> = [
     .newPageButton, .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
     .clearButton, .allWorkspacesButton, .quickButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
-    .recentWorkspaceButton, .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
+    .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
   ]
 
   /// `window`'s sidebar is on screen: shown, or held out over the page (a drag, a popover of it, a Help guide).
@@ -103,7 +103,7 @@ enum HintAnchors {
       guard let item = targets[window.windowNumber]?[id] else { return nil }
       key = Self.key(id, of: item)
     case .newPageButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
-         .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .recentWorkspaceButton,
+         .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
          .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
          .dewAgentSetupPlan,
          .sidebarToggle:

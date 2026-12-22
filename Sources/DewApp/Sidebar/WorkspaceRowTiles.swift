@@ -325,6 +325,14 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       needsLayout = true
     }
   }
+  /// Drawn as a list line though its button holds it (`WorkspacePickerFooter`'s line).
+  var pinnedListLine = false {
+    didSet {
+      guard pinnedListLine != oldValue else { return }
+      observeLater.startSoon { [weak self] in self?.restartObservation() }
+      needsLayout = true
+    }
+  }
   /// Its button's hover (in the bottom bar).
   var bottomBarHovered = false {
     didSet {
@@ -352,8 +360,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   /// Open in another window: the tile pressed into the glass, over the chip and under the icon.
   private let glass = PressedInGlass()
 
-  /// - Parameter rowAnchors: false for the bottom bar's recent-workspace button (`SidebarRecentWorkspaceButton`), whose
-  ///   workspace also has a tile in the row: it takes neither that tile's anchor and accessibility id nor the tour's.
+  /// - Parameter rowAnchors: false for the bottom bar's buttons and the picker's own line (`SidebarBottomWorkspaceButton`):
+  ///   the workspace has a tile in the row too, whose anchor, accessibility id and tour ring this one leaves alone.
   init(app: AppState, controller: WorkspaceRowController, workspace: Workspace, rowAnchors: Bool = true) {
     self.workspace = workspace
     super.init(app: app, controller: controller)
@@ -484,7 +492,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       agentsNeedYou = ws.agentsNeedYou
       agentsWorking = ws.isAgents && !ws.isGrayedOut
       title = ws.displayTitle
-      list = WorkspaceRowLayout.shared.isList && !tile.inBottomBar
+      list = (WorkspaceRowLayout.shared.isList && !tile.inBottomBar) || tile.pinnedListLine
       settledIdle = controller.isSettledIdle
       showNumbers = app.sidebar.showWorkspaceNumbers
       fullyVisible = controller.fullyVisibleSlots
@@ -557,7 +565,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
   }
 
   private var tip: DewToolTip {
-    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+    return DewToolTip(workspace.displayTitle, shortcut: WorkspaceRowSlots.keycaps(app, workspace))
   }
 
   private var isSelected: Bool { shown.selected }
@@ -728,7 +736,8 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       springGlyph = spring
     }
     spring.layer.isHidden = false
-    let side = 24 * iconK
+    // Agent hub's drawing is 17 pt wide in a 15 pt icon: in the bar it's 15, as the ones beside it.
+    let side = 24 * iconK * (inBottomBar && !pinnedListLine && workspace.isAgents ? 15.0 / 17 : 1)
     // On the window's pixels, as the picture is (`resnap` places it again after a move).
     iconFrame = CGRect(x: cell.midX - side / 2, y: cell.midY - side / 2, width: side, height: side)
     resnap()

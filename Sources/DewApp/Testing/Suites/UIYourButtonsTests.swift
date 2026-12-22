@@ -1753,7 +1753,7 @@ extension UISuites {
       let createAtRest = try ctx.unwrap(frame("sidebar.create"), "New at rest")
       let clearAtRest = try ctx.unwrap(frame("sidebar.cleanUp"), "Clear at rest")
       let listed = await dew("buttons")
-      ctx.expect(listed.stdout.contains("Bottom of the sidebar (sidebar-bottom): All workspaces")
+      ctx.expect(listed.stdout.contains("Bottom of the sidebar (sidebar-bottom): Workspaces")
                  && listed.stdout.contains("Above your pages (sidebar-actions): Tidy, Clear")
                  && listed.stdout.contains("Sidebar parts: Add favorites (shown), New Page row (shown)"), "listed", listed.stdout)
 
@@ -1785,48 +1785,23 @@ extension UISuites {
       try await ctx.waitUntil("Pin page ran", timeout: 3) { app.mainPaneTab?.pinned == true }
       app.mainPaneTab?.pinned = false
 
-      // The recent workspace (the one before this): first in the group by default, moved along the row, then hidden.
-      let recentID = "sidebar.bottomWorkspace.recent"
-      try await ctx.waitUntil("the recent workspace's button", timeout: 3) { frame(recentID) != nil }
-      let recentFirst = try ctx.unwrap(frame(recentID), "the recent workspace at rest")
-      let movedRecent = await dew("buttons", "move", "Recent", "workspace", "--in", "sidebar-bottom", "--after", "Agent hub")
-      ctx.expect(movedRecent.stdout == "Moved Recent workspace to the bottom of the sidebar", "moved along its row",
-                 movedRecent.stdout + movedRecent.stderr)
-      try await ctx.waitUntil("drawn after Agent hub", timeout: 3) { (frame(recentID)?.minX ?? 0) > recentFirst.minX + 1 }
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-recent-moved")
-      ctx.expectEqual(await dew("buttons", "hide", "Recent", "workspace").stdout, "Hid Recent workspace", "hidden")
-      try await ctx.waitUntil("gone", timeout: 3) { frame(recentID) == nil }
-      try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-recent-hidden")
-      ctx.expectEqual(await dew("buttons", "show", "Recent", "workspace").status, 0, "back")
-      try await ctx.waitUntil("back", timeout: 3) { frame(recentID) != nil }
-
       // At the narrowest sidebar, the person's own fold into the row's "…"; Dew's own workspaces don't.
       for words in [["Duplicate", "page"], ["Find", "on", "page"]] {
         _ = await commands.handle(DewRequest(argv: ["buttons", "add"] + words + ["--in", "sidebar-bottom"], cwd: NSTemporaryDirectory(),
                                              json: false, client: nil))
       }
-      // A space after the recent workspace's button too: at the narrowest it gives up its room before the tiles do.
-      let bottomItems = app.preferences.buttonLayout.items(.sidebarBottom)
-      if let i = bottomItems.firstIndex(of: .builtIn(.recentWorkspace)), i + 1 < bottomItems.count {
-        ctx.expect(app.preferences.buttonLayout.place(.newSpace, in: .sidebarBottom, before: bottomItems[i + 1]) == nil, "a space placed")
-      }
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       try await ctx.waitUntil("the \u{2026} at the narrowest", timeout: 3) { frame("sidebar.bottom.more") != nil }
       await ctx.sleep(0.4)
-      let tiles = E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w).compactMap { frame($0) }.sorted { $0.minX < $1.minX }
-      // The recent workspace gives way there (beside the "…" Dew's own tiles wouldn't stay apart).
-      ctx.expect(tiles.count == 2 && zip(tiles, tiles.dropFirst()).allSatisfy { $1.minX >= $0.maxX - 0.5 } && frame(recentID) == nil,
-                 "the narrowest row's workspace tiles apart, without the recent workspace", "\(tiles)")
-      // Dew's own and the "…" all between the corners (closer together, as they don't fit at rest).
-      let leftCorner = try ctx.unwrap(frame("sidebar.allWorkspaces"), "All workspaces at the narrowest")
+      // The workspaces leave before the person's own fold: only the current one is left, first, and everything fits.
+      let tiles = E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w).filter { frame($0) != nil }
+      ctx.expectEqual(tiles, ["sidebar.bottomWorkspace.tile.\(app.currentWorkspace?.id.uuidString ?? "")"], "the current workspace alone")
+      let leftCorner = try ctx.unwrap(frame("sidebar.allWorkspaces"), "the picker's button at the narrowest")
       let rightCorner = try ctx.unwrap(frame("sidebar.create"), "New at the narrowest")
-      let narrowRow = tiles + ["sidebar.bottom.more"].compactMap { frame($0) }
-      ctx.expect(narrowRow.count == 3 && narrowRow.allSatisfy { $0.minX >= leftCorner.maxX - 0.5 && $0.maxX <= rightCorner.minX + 0.5 },
+      let narrowRow = (tiles + ["sidebar.bottom.more"]).compactMap { frame($0) }
+      ctx.expect(narrowRow.count == 2 && narrowRow.allSatisfy { $0.minX >= leftCorner.midX && $0.maxX <= rightCorner.midX },
                  "the narrowest row between the corners", "\(narrowRow) \(leftCorner) \(rightCorner)")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "sidebar-rows-narrow")
-      if let space = app.preferences.buttonLayout.items(.sidebarBottom).first(where: \.isSpace) {
-        app.preferences.buttonLayout.remove(space, from: .sidebarBottom)
-      }
       app.layout.leftPanelWidth = 300
       try await ctx.waitUntil("room again: no \u{2026}", timeout: 3) { frame("sidebar.bottom.more") == nil }
 
@@ -2243,7 +2218,7 @@ extension UISuites {
       // Changed where only Dew Agent and `dew buttons` reach: a page row's part, the bottom row, an icon.
       var changed = ButtonLayout.standard
       changed.set(.renameHint, hidden: true)
-      changed.remove(.builtIn(.junkDrawer), from: .sidebarBottom)
+      changed.remove(.builtIn(.allWorkspaces), from: .sidebarBottom)
       changed.setIcon(.emoji("🚀"), for: .newPage)
       app.preferences.buttonLayout = changed
       try await ctx.waitUntil("both resets show", timeout: 3) { shows(resetButtons) && shows(resetIcons) }
@@ -2274,7 +2249,7 @@ extension UISuites {
       try await ctx.waitUntil("it asks first", timeout: 3) { shows("modal.button.Reset 1 icon") }
       try await click("modal.button.Reset 1 icon", "the question's Reset 1 icon")
       try await ctx.waitUntil("Dew's icons", timeout: 3) { layout().icons.isEmpty }
-      ctx.expect(layout().hides(.renameHint) && !layout().contains(.junkDrawer), "the places stay")
+      ctx.expect(layout().hides(.renameHint) && !layout().contains(.allWorkspaces), "the places stay")
       ctx.expect(toast("Put back Dew's icons"), "a toast with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
       try await ctx.waitUntil("Reset icons gone", timeout: 3) { !shows(resetIcons) && shows(resetButtons) }
 
@@ -2303,7 +2278,7 @@ extension UISuites {
       }
       var changed = ButtonLayout.standard
       changed.set(.renameHint, hidden: true)
-      changed.remove(.builtIn(.junkDrawer), from: .sidebarBottom)
+      changed.remove(.builtIn(.allWorkspaces), from: .sidebarBottom)
       changed.setIcon(.emoji("🚀"), for: .newPage)
       changed.setIcon(.symbol("flame.fill"), for: .pinMainPage)
       app.preferences.buttonLayout = changed

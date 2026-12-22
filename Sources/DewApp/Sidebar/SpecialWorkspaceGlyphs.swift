@@ -33,6 +33,9 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
   case syncCookie = "sync-cookies"
   /// Incognito: a hat over glasses; the hat tips.
   case syncIncognito = "sync-incognito"
+  // The workspace picker's "Show gallery view" line (`WorkspacePickerFooter`).
+  /// The Workspaces sheet's row of cards, the middle one raised; the side ones slide out.
+  case galleryCards = "gallery-cards"
 
   var design: SpringGlyphDesign {
     switch self {
@@ -48,6 +51,7 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
     case .syncPages: Self.boxOfPages
     case .syncCookie: Self.bittenCookie
     case .syncIncognito: Self.hatAndGlasses
+    case .galleryCards: Self.cardRow
     }
   }
 
@@ -213,6 +217,17 @@ extension SpecialWorkspaceGlyph {
            bounce: 0.7, parent: "bot"),
       Part("eyes", [S.circle(10.6, 15, 0.8), S.circle(13.4, 15, 0.8)], cut: true, parent: "bot"),
       Part("house", [S.rect(5.2, 12.2, 13.6, 8.2, 2.4)], holes: [S.rect(10.3, 15.6, 3.4, 4.8, 1)]),
+    ])
+  }
+
+  /// Card row: the Workspaces sheet itself, a card raised between two that go on past it; the side cards slide out from
+  /// behind it and it lifts.
+  static var cardRow: SpringGlyphDesign {
+    SpringGlyphDesign(parts: [
+      Part("left", [S.rect(2, 6.8, 7, 10.4, 1.8)], motion: M(dx: -1.2, degrees: -7, pivot: pt(9, 17.2)), delay: 0.08, bounce: 0.45),
+      Part("right", [S.rect(15, 6.8, 7, 10.4, 1.8)], motion: M(dx: 1.2, degrees: 7, pivot: pt(15, 17.2)), delay: 0.12, bounce: 0.45),
+      Part("front", [S.rect(7.6, 4, 8.8, 16, 2.4)], holes: [S.capsule(10.4, 8.2, 13.6, 8.2, 1.4), S.capsule(10.4, 11.4, 12.2, 11.4, 1.4)],
+           motion: M(dy: -1), duration: 0.42),
     ])
   }
 

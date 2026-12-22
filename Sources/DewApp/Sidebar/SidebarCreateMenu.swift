@@ -149,7 +149,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     // "+" at 14 pt a quarter up (17.5): semibold while open or a page is over it, else medium; the accent's complement
     // under a page, primary open, else secondary; half ink at rest.
     let ink: NSColor = targeted ? shown.accentComplement : open ? .textPrimary : .textSecondary
-    if let image = SymbolImages.image("plus", pointSize: 14 * SidebarCornerButton.scale,
+    if let image = SymbolImages.image("plus", pointSize: stripDrop == nil ? 15 * 17.5 / 14.5 : 14 * SidebarCornerButton.scale,
                                      weight: open || targeted ? .semibold : .medium, color: ink,
                                      appearance: appearance, scale: scale) {
       image.apply(to: plus)

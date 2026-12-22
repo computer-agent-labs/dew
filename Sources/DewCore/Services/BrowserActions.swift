@@ -2042,16 +2042,15 @@ public final class BrowserActions {
     if landsOnNewPage { fx.openCommandBarForNewPage(inSide: false) }
   }
 
-  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. ⌘↑ / ⌘↓ and the
-  /// sidebar's swipes step through the same list, every workspace with a tile, Dew's own too: Junk drawer empty or not,
-  /// Agents idle or working, so the swipes and ⌘↑ / ⌘↓ always agree.
+  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. ⌘↑ / ⌘↓, the
+  /// sidebar's swipes and its bottom bar step through the same list (`WorkspaceRing`), so they always agree.
   public func goToNextWorkspace(opensNewPage: Bool = true) {
-    stepWorkspace(through: library.visibleWorkspacesInThisWindow, opensNewPage: opensNewPage)
+    stepWorkspace(through: WorkspaceRing.workspaces(in: library, showing: library.currentWorkspace), opensNewPage: opensNewPage)
   }
 
   public func goToPreviousWorkspace(opensNewPage: Bool = true) {
     guard let source = library.currentWorkspace else { return }
-    let visible = library.visibleWorkspacesInThisWindow
+    let visible = WorkspaceRing.workspaces(in: library, showing: library.currentWorkspace)
     guard !visible.isEmpty, let oldIndex = visible.firstIndex(of: source) else { return }
     goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count], opensNewPage: opensNewPage)
   }

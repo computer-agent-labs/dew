@@ -1585,16 +1585,16 @@ extension UISuites {
       ctx.expect(edges.allSatisfy { abs($0 - WorkspaceGridPlan.edge) < 0.5 }, "the tiles 12 pt in from the sides and the top", "\(edges)")
       let rowTops = Set(flow.map { Int($0.minY.rounded()) }).sorted()
       ctx.expect(zip(rowTops, rowTops.dropFirst()).allSatisfy { $1 - $0 == Int(WorkspaceGridPlan.rowPitch) }, "rows 18 pt apart", "\(rowTops)")
-      // Dew's own between All workspaces and "+" in the bottom bar, in their order.
-      // Quick is always there, the first of them, on the left.
-      ctx.expect(special.first?.isQuick == true, "Quick is the bar's first workspace")
-      let all = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "All workspaces")
+      // In the bottom bar: the current workspace and two each way, evenly apart from the box to the "+", on one line.
+      let all = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "the picker's button")
       let create = try ctx.unwrap(E2EViewFrames.frame("sidebar.create", in: w), "the \"+\"")
-      var previousMaxX = all.maxX
-      for ws in special {
+      let around = WorkspaceRing.around(app.currentWorkspace, in: app.library)
+      ctx.expectEqual(around.count, 5, "the current workspace and two each way")
+      var last5 = all
+      let step = (create.midX - all.midX) / 6
+      for (_, ws) in around.sorted(by: { $0.key < $1.key }) {
         let button = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(ws.id.uuidString)", in: w), ws.displayTitle)
-        ctx.log("bottom bar: \(ws.displayTitle) \(button)")
-        ctx.expect(previousMaxX <= button.minX && button.maxX <= create.minX, "\(ws.displayTitle) between All workspaces and +, in order")
+        ctx.expect(abs(button.midX - last5.midX - step) <= 1.01, "\(ws.displayTitle) one even step on", "\(last5) \(button) step \(step)")
         ctx.expect(abs(all.midY - button.midY) < 0.5 && abs(create.midY - button.midY) < 0.5, "one line")
         ctx.expect(frames.bottomBarWorkspaces[ws.id] != nil, "\(ws.displayTitle) takes dropped pages")
         // Its tile matches the row's, centered in its cell.
@@ -1606,10 +1606,9 @@ extension UISuites {
         // (a test Mac's) puts the tile on a whole point, 3 on one side and 4 on the other. Within half a pixel, then.
         let scale = w.backingScaleFactor
         let offCenter = (x: tile.midX - button.midX, y: tile.midY - button.midY)
-        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCenter) off center at \(scale)x")
         ctx.expect(abs(offCenter.x) <= 0.5 / scale + 0.01 && abs(offCenter.y) <= 0.5 / scale + 0.01,
                    "centered in its cell (within half a pixel)", "\(offCenter) at \(scale)x")
-        previousMaxX = button.maxX
+        last5 = button
       }
       // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
       let last = try ctx.unwrap(WorkspaceRowSlots.regular(app).last, "a last workspace")
@@ -1629,105 +1628,67 @@ extension UISuites {
       row.iconClicked()
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
       // The setting set to what it already is resets the drop frames; bottom-bar buttons don't move, so they keep theirs.
-      if let quick = WorkspaceRowSlots.special(app).first {
-        app.workspaceRowSettingChanged()
-        await ctx.sleep(0.3)
-        ctx.expect(app.sidebar.dropFrames.bottomBarWorkspaces[quick.id] != nil, "Junk drawer still takes dropped pages after the setting is reapplied")
-        if app.recentWorkspace != nil {
-          ctx.expect(app.sidebar.dropFrames.recentWorkspace != nil, "the recent button still takes dropped pages after the setting is reapplied")
-        }
-      }
+      app.workspaceRowSettingChanged()
+      await ctx.sleep(0.3)
+      ctx.expectEqual(Set(app.sidebar.dropFrames.bottomBarWorkspaces.keys),
+                      Set(WorkspaceRing.around(app.currentWorkspace, in: app.library).values.map(\.id)),
+                      "the bar's workspaces still take dropped pages after the setting is reapplied")
     }
 
-    // The bottom bar's first button (before Junk drawer and Agent hub) offers the last workspace this window showed:
-    // "Back to <workspace>".
-    s.test("workspace row: the bottom bar's recent button offers Back to the last workspace; switches on click; takes page drops; ignores workspace drags; a window opened from none has none; a new window starts with the workspace it came from; another window's workspace brings that window forward",
+    // The bottom bar: the current workspace in the middle and those a swipe or ⌘↑ / ⌘↓ goes to around it.
+    s.test("workspace row: the bottom bar keeps the current workspace in the middle; a click goes to one, a page dropped on one moves there, a workspace dragged over one isn't reordered; narrow, they leave one at a time; the box opens the picker above itself, whose last line opens the Workspaces sheet",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let windows = try ctx.unwrap(app.services.windows, "windows")
       try workspaceRowOn(ctx, app)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
-      let quick = app.actions.ensureQuick()
-      let agents = app.actions.ensureAgents()
-      let start = app.currentWorkspace
-
-      let extra = try await ctx.workspace(d, "Recent Extra", tree: [("e1", [])])
-      let home = try await ctx.workspace(d, "Recent Home", tree: [("h1", [])])
-      let work = try await ctx.workspace(d, "Recent Work", tree: [("dragme", []), ("stay", [])])
-      let extraWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == extra.ws }, "extra workspace")
-      let homeWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == home.ws }, "home workspace")
-      let workWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == work.ws }, "work workspace")
+      let start = app.currentWorkspace, width = app.layout.leftPanelWidth
+      app.layout.leftPanelWidth = 315
+      var made: [E2ETree] = []
+      for i in 1...6 { made.append(try await ctx.workspace(d, "Bar \(i)", tree: i == 3 ? [("dragme", []), ("stay", [])] : [("p\(i)", [])])) }
+      let ws = try made.map { tree in try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "a made workspace") }
       ctx.onCleanup {
+        app.layout.leftPanelWidth = width
         if row.isVisible { row.dismiss() }
         if let start, app.library.workspaces.contains(start) { app.actions.goToWorkspace(start, userInitiated: false) }
       }
+      /// The bar's workspaces left to right, as drawn.
+      @MainActor func bar() -> [UUID] {
+        E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w)
+          .compactMap { id in E2EViewFrames.frame(id, in: w).map { (id, $0.minX) } }.sorted { $0.1 < $1.1 }
+          .compactMap { UUID(uuidString: $0.0.replacingOccurrences(of: "sidebar.bottomWorkspace.tile.", with: "")) }
+      }
+      @MainActor func frame(_ ws: Workspace) throws -> CGRect {
+        try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(ws.id.uuidString)", in: w), ws.displayTitle)
+      }
+      @MainActor func ids(_ range: ClosedRange<Int>) -> [UUID] { range.map { ws[$0].id } }
 
-      @MainActor func recentButton(in window: NSWindow) -> SidebarRecentWorkspaceButton? {
-        E2EViewFrames.tagged("sidebar.bottomWorkspace.recent", in: window)?.view.superview as? SidebarRecentWorkspaceButton
+      try await ctx.step("the third in the middle, then a click on the one after it, then ⌘↑'s step back") {
+        app.actions.goToWorkspace(ws[2])
+        try await ctx.waitUntil("1 to 5 around the third", timeout: 4) { bar() == ids(0...4) }
+        let agents = app.actions.ensureAgents()
+        ctx.expect(!bar().contains(agents.id), "Agent hub isn't in the bar")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-five")
+        let next = try frame(ws[3])
+        ctx.expect(UISuites.contextMenu(at: NSPoint(x: next.midX, y: next.midY), in: w).map { !$0.items.isEmpty } == true,
+                   "a right-click on one has the workspace's menu")
+        await E2EInput.click(at: NSPoint(x: next.midX, y: next.midY), in: w)
+        try await ctx.waitUntil("the fourth in the middle", timeout: 4) { app.currentWorkspace === ws[3] && bar() == ids(1...5) }
+        app.actions.goToPreviousWorkspace(opensNewPage: false)
+        try await ctx.waitUntil("back", timeout: 4) { app.currentWorkspace === ws[2] && bar() == ids(0...4) }
       }
 
-      try await ctx.step("Home → Work puts Back to Home first in the bottom bar, before Junk drawer and Agent hub") {
-        try await ctx.waitUntil("Work is current and Home is recent", timeout: 4) {
-          app.currentWorkspace === workWS && app.recentWorkspace === homeWS
-            && E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w) != nil
-            && app.sidebar.dropFrames.recentWorkspace?.id == homeWS.id
+      try await ctx.step("Agent hub in front stands in the middle, after the workspace it was opened from") {
+        app.actions.goToWorkspace(app.actions.ensureAgents())
+        try await ctx.waitUntil("it's in the middle", timeout: 4) {
+          app.currentWorkspace?.isAgents == true && bar() == [ws[1].id, ws[2].id, Workspace.agentsWorkspaceId, ws[3].id, ws[4].id]
         }
-        let all = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "All workspaces")
-        let recent = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "recent button")
-        let recentTile = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.tile.recent", in: w), "recent tile")
-        let quickFrame = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(quick.id.uuidString)", in: w), "Junk drawer button")
-        let agentsFrame = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(agents.id.uuidString)", in: w), "Agent hub button")
-        let create = try ctx.unwrap(E2EViewFrames.frame("sidebar.create", in: w), "+")
-        ctx.expect(all.maxX <= recent.minX && recent.maxX <= quickFrame.minX
-                     && quickFrame.maxX <= agentsFrame.minX && agentsFrame.maxX <= create.minX,
-                   "bottom bar order: All workspaces, recent, Junk drawer, Agent hub, +",
-                   "recent=\(recent) quick=\(quickFrame) agents=\(agentsFrame)")
-        ctx.expect(abs(recent.midY - quickFrame.midY) < 0.5 && abs(quickFrame.midY - agentsFrame.midY) < 0.5, "bottom bar buttons share one line")
-        ctx.expect(recent.contains(NSPoint(x: recentTile.midX, y: recentTile.midY)), "recent tile sits inside its button")
-        let button = try ctx.unwrap(recentButton(in: w), "recent button view")
-        ctx.expect(button.isEnabled && button.workspace === homeWS, "recent button targets Home")
-        ctx.expectEqual(button.accessibilityIdentifier(), "sidebar.bottomWorkspace.recent", "recent button accessibility identifier")
-        ctx.expect(button.accessibilityLabel()?.hasPrefix("Back to \(homeWS.displayTitle)") == true,
-                   "recent button is labeled Back to Home", button.accessibilityLabel())
-        ctx.expect(E2EViewFrames.frames("workspaceRow.tile.\(homeWS.id.uuidString)", in: w).isEmpty,
-                   "recent button does not take the row tile's anchor")
-        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-recent-workspace")
-        // Its tiles' menu on a right-click, and its name in a tooltip above while the pointer rests on it.
-        let center = NSPoint(x: recent.midX, y: recent.midY)
-        ctx.expect(UISuites.contextMenu(at: center, in: w).map { !$0.items.isEmpty } == true, "a right-click on it has the workspace's menu")
-        @MainActor func tooltip() -> ToolTipWindow? {
-          w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
-        }
-        await E2EInput.hover(to: center, in: w)
-        try await ctx.waitUntil("resting on it shows Back to Home", timeout: 3) {
-          tooltip()?.rows.first?.title.hasPrefix("Back to \(homeWS.displayTitle)") == true
-        }
-        await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+        app.actions.goToPreviousWorkspace(opensNewPage: false)
+        try await ctx.waitUntil("a step back returns to that workspace", timeout: 4) { app.currentWorkspace === ws[2] && bar() == ids(0...4) }
       }
 
-      try await ctx.step("clicking the recent button goes to Home and then offers Work") {
-        let recent = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "recent button")
-        await E2EInput.click(at: NSPoint(x: recent.midX, y: recent.midY), in: w)
-        try await ctx.waitUntil("clicking Back to Home switches to Home and offers Work", timeout: 4) {
-          app.currentWorkspace === homeWS && app.recentWorkspace === workWS
-            && recentButton(in: w)?.workspace === workWS
-            && app.sidebar.dropFrames.recentWorkspace?.id == workWS.id
-        }
-        ctx.expect(recentButton(in: w)?.accessibilityLabel()?.hasPrefix("Back to \(workWS.displayTitle)") == true,
-                   "recent button now offers Back to Work", recentButton(in: w)?.accessibilityLabel())
-        // Click again to return to Work so Home is recent for the drag and multi-window steps.
-        let backToWork = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "Back to Work button")
-        await E2EInput.click(at: NSPoint(x: backToWork.midX, y: backToWork.midY), in: w)
-        try await ctx.waitUntil("clicking Back to Work returns to Work with Home recent again", timeout: 4) {
-          app.currentWorkspace === workWS && app.recentWorkspace === homeWS
-            && recentButton(in: w)?.workspace === homeWS
-            && app.sidebar.dropFrames.recentWorkspace?.id == homeWS.id
-        }
-      }
-
-      try await ctx.step("a page dragged onto the recent button moves to that workspace") {
-        let page = work["dragme"]
+      try await ctx.step("a page dragged onto the workspace before moves there") {
+        let page = made[2]["dragme"]
         try await ctx.waitUntil("the drag source is mounted", timeout: 3) {
           guard let list = app.dragController.tabList, let id = UUID(uuidString: page),
                 let i = list.rowIndex(ofTab: id), let (table, r) = list.place(ofRow: i),
@@ -1736,132 +1697,81 @@ extension UISuites {
           cell.displayIfNeeded()
           return !cell.bounds.isEmpty
         }
-        w.contentView?.layoutSubtreeIfNeeded()
-        w.displayIfNeeded()
-        await ctx.sleep(0.15)
         let from = try ctx.unwrap(await ctx.rowFrame(d, page), "dragme row")
-        let dropTarget = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "recent button for drop")
+        let onto = try frame(ws[1])
         let startPt = NSPoint(x: from.minX + 60, y: from.midY)
-        let onRecent = NSPoint(x: dropTarget.midX, y: dropTarget.midY)
         let g = await E2EDragGesture.begin(at: startPt, in: w)
         await g.move(to: NSPoint(x: startPt.x + 4, y: startPt.y - 14), duration: 0.12)
         try await ctx.waitUntil("page drag started", timeout: 3) { app.sidebar.tabDrag != nil }
-        await g.move(to: onRecent, duration: 0.35)
-        try await ctx.waitUntil("dragging onto the recent button targets Home", timeout: 3) {
-          app.sidebar.tabDrag?.hoveredTarget == .workspace(homeWS.id)
-        }
+        await g.move(to: NSPoint(x: onto.midX, y: onto.midY), duration: 0.35)
+        try await ctx.waitUntil("it's the target", timeout: 3) { app.sidebar.tabDrag?.hoveredTarget == .workspace(ws[1].id) }
         await g.release()
-        try await ctx.waitUntil("the page moved to Home via the recent button", timeout: 3) {
-          app.sidebar.tabDrag == nil && ctx.order(d, home.ws).contains(page) && !ctx.order(d, work.ws).contains(page)
+        try await ctx.waitUntil("the page moved", timeout: 3) {
+          app.sidebar.tabDrag == nil && ctx.order(d, made[1].ws).contains(page) && !ctx.order(d, made[2].ws).contains(page)
         }
-        ctx.expect(ctx.order(d, work.ws).contains(work["stay"]), "the other page stayed in Work")
-        ctx.expect(app.currentWorkspace === workWS, "dropping a page on the recent button kept Work current")
+        ctx.expect(app.currentWorkspace === ws[2], "the workspace in front stays")
       }
 
-      try await ctx.step("a workspace drag released over the recent button does not reorder") {
-        let orderBefore = WorkspaceRowSlots.regular(app).map(\.id)
-        row.iconClicked()
-        try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      try await ctx.step("narrower, the outermost leave one at a time and the current one never") {
+        var counts: [Int] = []
+        for width in stride(from: 315, through: LayoutState.minLeftPanelWidth, by: -5) {
+          app.layout.leftPanelWidth = width
+          await ctx.sleep(0.05)
+          let shown = bar()
+          if counts.last != shown.count { counts.append(shown.count) }
+          ctx.expect(shown.contains(ws[2].id), "the current one at \(width)")
+        }
+        ctx.expect(counts.first == 5 && zip(counts, counts.dropFirst()).allSatisfy { $0 - $1 == 1 }, "one at a time", "\(counts)")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-narrow")
+        app.layout.leftPanelWidth = 315
+        try await ctx.waitUntil("all five again", timeout: 4) { bar() == ids(0...4) }
+      }
+
+      try await ctx.step("the box opens the picker above itself; a workspace dragged from it over the bar isn't reordered; its last line opens the Workspaces sheet") {
+        let corner = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "the box")
+        await E2EInput.click(at: NSPoint(x: corner.midX, y: corner.midY), in: w)
+        try await ctx.waitUntil("the picker opens", timeout: 4) { row.isInteractive }
         await ctx.sleep(0.4)
-        let visible = WorkspaceRowSlots.regular(app).filter { ws in
-          rowTile(d, ws.id.uuidString).map { $0.height >= WorkspaceRowSlots.cell - 1 } == true
+        let picker = try ctx.unwrap(row.view.map { $0.convert($0.bounds, to: nil) }, "the picker")
+        ctx.expect(picker.minY >= corner.maxY, "above the box", "\(picker) \(corner)")
+        try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-picker")
+        let order = WorkspaceRowSlots.regular(app).map(\.id)
+        let visible = WorkspaceRowSlots.regular(app).compactMap { ws in rowTile(d, ws.id.uuidString).map { $0.height >= WorkspaceRowSlots.cell - 1 ? $0 : nil } ?? nil }
+        try ctx.require(visible.count >= 2, "two whole lines in view", "\(visible.count)")
+        let onto = try frame(ws[1])
+        let g = await E2EDragGesture.begin(at: NSPoint(x: visible[0].midX, y: visible[0].midY), in: w)
+        await g.move(to: NSPoint(x: visible[0].midX + 16, y: visible[0].midY), duration: 0.12)
+        await g.move(to: NSPoint(x: visible[1].minX + visible[1].width * 0.8, y: visible[1].minY + visible[1].height * 0.2), duration: 0.35)
+        try await ctx.waitUntil("the drag shows another order", timeout: 3) {
+          app.sidebar.workspaceDrag != nil && WorkspaceRowSlots.regular(app).map(\.id) != order
         }
-        try ctx.require(visible.count >= 2, "at least two visible tiles in the row", "\(visible.count)")
-        let tileA = try ctx.unwrap(rowTile(d, visible[0].id.uuidString), "first visible tile")
-        let tileB = try ctx.unwrap(rowTile(d, visible[1].id.uuidString), "second visible tile")
-        let recentDrop = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "recent button")
-        let from = NSPoint(x: tileA.midX, y: tileA.midY)
-        // B's far half: the grid's right half, the list's (stacked lines) lower half.
-        let overB = WorkspaceRowLayout.shared.isList
-          ? NSPoint(x: tileB.minX + tileB.width * 0.8, y: tileB.minY + tileB.height * 0.2)
-          : NSPoint(x: tileB.minX + tileB.width * 0.8, y: tileB.midY)
-        let overRecent = NSPoint(x: recentDrop.midX, y: recentDrop.midY)
-        let g = await E2EDragGesture.begin(at: from, in: w)
-        await g.move(to: NSPoint(x: from.x + (overB.x >= from.x ? 16 : -16), y: from.y), duration: 0.12)
-        await g.move(to: overB, duration: 0.35)
-        try await ctx.waitUntil("workspace drag projected a reorder over the neighbor tile", timeout: 3) {
-          app.sidebar.workspaceDrag != nil && WorkspaceRowSlots.regular(app).map(\.id) != orderBefore
-        }
-        await g.move(to: overRecent, duration: 0.35)
+        await g.move(to: NSPoint(x: onto.midX, y: onto.midY), duration: 0.35)
         await g.hover(0.15)
         await g.release()
-        try await ctx.waitUntil("the workspace drag ended", timeout: 3) { app.sidebar.workspaceDrag == nil }
-        ctx.expectEqual(WorkspaceRowSlots.regular(app).map(\.id), orderBefore,
-                        "releasing a workspace drag over the recent button does not reorder")
-        if row.isVisible {
+        try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.workspaceDrag == nil }
+        ctx.expectEqual(WorkspaceRowSlots.regular(app).map(\.id), order, "released over the bar, the order stays")
+        if !row.isInteractive {
           row.iconClicked()
-          try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+          try await ctx.waitUntil("the picker again", timeout: 4) { row.isInteractive }
+          await ctx.sleep(0.4)
         }
+        ctx.expect(E2EViewFrames.frame("workspaceRow.pinned.\(Workspace.agentsWorkspaceId.uuidString)", in: w) != nil, "Agent hub has a line in it")
+        try await E2EWindowHelpers.click(ctx, "workspaceRow.gallery", in: w)
+        try await ctx.waitUntil("the Workspaces sheet", timeout: 4) { app.commandSystem?.env.modals.modal == .workspaceOverview && !row.isVisible }
+        app.commandSystem?.env.modals.dismiss()
       }
 
-      // A new window starts with the workspace it was opened from, and a workspace another window
-      // shows is offered too, its click bringing that window forward (vice versa from the new window).
-      try await ctx.step("a window opened from none (as a restored one) shows the recent button disabled until it switches") {
-        let bareFrame = NSRect(x: w.frame.minX + 60, y: w.frame.minY + 30, width: max(900, w.frame.width), height: max(640, w.frame.height))
-        let bare = windows.openWindow(showing: extraWS, frame: bareFrame)
-        let wb = try ctx.unwrap(bare.window, "opener-less window")
-        ctx.onCleanup { if !bare.isClosed { wb.close() } }
-        bare.setLeftPanel(showing: true, floating: false)
-        try await ctx.waitUntil("its bottom bar is laid out", timeout: 4) {
-          E2EViewFrames.frame("sidebar.bottomWorkspace.\(quick.id.uuidString)", in: wb) != nil
-        }
-        ctx.expect(bare.leftWorkspaceIDs.isEmpty && bare.recentWorkspace == nil, "a window opened from none has no recent workspace")
-        let placeholder = try ctx.unwrap(recentButton(in: wb), "the recent button keeps its place")
-        ctx.expect(!placeholder.isEnabled && placeholder.workspace == nil && !placeholder.isAccessibilityEnabled(),
-                   "it is disabled with nowhere to go back to")
-        ctx.expectEqual(placeholder.accessibilityLabel(), "No recent workspaces", "it says there's none")
-        ctx.expect(!placeholder.accessibilityPerformPress() && bare.currentWorkspace === extraWS, "pressing it does nothing")
-        ctx.expect(bare.sidebar.dropFrames.recentWorkspace == nil, "no recent drop frame in it")
-        try await E2EWindowHelpers.captureBothAppearances(ctx, wb, "bottom-bar-recent-workspace-disabled")
-        wb.close()
-        w.makeKeyAndOrderFront(nil)
-        try await ctx.waitUntil("it closed and the first window is active again", timeout: 4) { bare.isClosed && app.isActiveWindow }
-      }
-
-      try await ctx.step("a new window starts with the workspace it came from; one another window shows is offered, its click brings that window forward") {
-        let second = try ctx.unwrap(windows.openNewWindow(presentsSearch: false), "a new window (File › New Window)")
+      // Each window's bar leaves out what the others show.
+      try await ctx.step("another window's workspace isn't in this one's bar") {
+        let windows = try ctx.unwrap(app.services.windows, "windows")
+        let second = windows.openWindow(showing: ws[3], frame: w.frame.offsetBy(dx: 40, dy: -40))
         let w2 = try ctx.unwrap(second.window, "second window")
         ctx.onCleanup { if !second.isClosed { w2.close() } }
-        second.setLeftPanel(showing: true, floating: false)
-        try await ctx.waitUntil("the new window offers Back to Work, the workspace it was opened from", timeout: 4) {
-          second.recentWorkspace === workWS && recentButton(in: w2)?.workspace === workWS
-        }
-        ctx.expect(second.leftWorkspaceIDs == [workWS.id], "its list is Work alone, not the first window's older ones (Home)",
-                   "\(second.leftWorkspaceIDs)")
-        ctx.expect(recentButton(in: w2)?.accessibilityLabel()?.hasPrefix("Back to \(workWS.displayTitle)") == true,
-                   "the new window's button is labeled Back to Work", recentButton(in: w2)?.accessibilityLabel())
-        let shownInSecond = second.currentWorkspace
-        let recent2 = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w2), "the new window's recent button")
-        await E2EInput.click(at: NSPoint(x: recent2.midX, y: recent2.midY), in: w2)
-        try await ctx.waitUntil("its click brings the first window (on Work) forward; the new window keeps its workspace", timeout: 4) {
-          app.isActiveWindow && app.currentWorkspace === workWS && second.currentWorkspace === shownInSecond
-        }
-
-        // Vice versa: Home in the new window (it may have opened on it); the first window still offers it, and its click
-        // brings the new window forward.
-        if shownInSecond !== homeWS {
-          // As the person makes it key; a background run's Dew is never the active app, so AppKit makes no window key.
-          try await ctx.env.ensureForeground(w2)
-          try await ctx.waitUntil("the new window is the active one", timeout: 4) { second.isActiveWindow }
-          app.actions.goToWorkspace(homeWS)
-          if let left = shownInSecond, !left.isBuiltIn {
-            try await ctx.waitUntil("the new window, now on Home, offers the workspace it just left", timeout: 4) {
-              second.currentWorkspace === homeWS && second.recentWorkspace === left && recentButton(in: w2)?.workspace === left
-            }
-          }
-        }
-        try await ctx.waitUntil("the new window shows Home and the first window still offers Back to Home", timeout: 4) {
-          second.currentWorkspace === homeWS && app.recentWorkspace === homeWS && recentButton(in: w)?.workspace === homeWS
-        }
-        let recent1 = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w), "the first window's recent button")
-        try await ctx.env.ensureForeground(w)
-        try await ctx.waitUntil("the first window is the active one", timeout: 4) { app.isActiveWindow }
-        await E2EInput.click(at: NSPoint(x: recent1.midX, y: recent1.midY), in: w)
-        try await ctx.waitUntil("its click brings the new window (on Home) forward; the first window stays on Work", timeout: 4) {
-          second.isActiveWindow && second.currentWorkspace === homeWS && app.currentWorkspace === workWS
+        try await ctx.waitUntil("the fourth left the first window's bar", timeout: 4) {
+          app.currentWorkspace === ws[2] && !bar().contains(ws[3].id) && bar().contains(ws[4].id)
         }
         w2.close()
-        try await ctx.waitUntil("the second window closed", timeout: 4) { second.isClosed }
+        try await ctx.waitUntil("closed: it's back", timeout: 4) { second.isClosed && bar().contains(ws[3].id) }
       }
     }
 

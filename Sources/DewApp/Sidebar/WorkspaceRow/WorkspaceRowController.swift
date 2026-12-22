@@ -106,15 +106,39 @@ final class WorkspaceRowController {
   @ObservationIgnored private var columnIdentityFrame: CGRect = .zero
   @ObservationIgnored private var columnNameFrame: CGRect = .zero
   @ObservationIgnored private var columnIconFrame: CGRect = .zero
-  private var titleFrame: CGRect { stripDrop?.chipFrame ?? columnTitleFrame }
-  private var identityFrame: CGRect { stripDrop?.chipFrame ?? columnIdentityFrame }
+  private var titleFrame: CGRect { stripDrop?.chipFrame ?? cornerFrame ?? columnTitleFrame }
+  private var identityFrame: CGRect { stripDrop?.chipFrame ?? cornerFrame ?? columnIdentityFrame }
   private var nameFrame: CGRect { stripDrop?.chipFrame ?? columnNameFrame }
-  var iconFrame: CGRect { stripDrop?.iconFrame ?? columnIconFrame }
+  var iconFrame: CGRect { stripDrop?.iconFrame ?? cornerFrame ?? columnIconFrame }
+
+  /// The sidebar's corner button the row opens up from, in place of the title (`Sidebar`'s All corner); nil while the person
+  /// has that button hidden: the title opens it, under itself.
+  @ObservationIgnored private(set) weak var cornerAnchor: NSView?
+  private(set) var opensFromCorner = false
+  /// That button's frame, in the sidebar's coordinates.
+  private var cornerFrame: CGRect? {
+    guard opensFromCorner, stripDrop == nil, let cornerAnchor, let sidebarAnchor, cornerAnchor.window === sidebarAnchor.window else { return nil }
+    return cornerAnchor.convert(cornerAnchor.bounds, to: sidebarAnchor)
+  }
+
+  func openFromCorner(_ anchor: NSView?) {
+    guard anchor !== cornerAnchor || opensFromCorner != (anchor != nil) else { return }
+    if stripDrop == nil, state.isVisible { resetAll() }
+    cornerAnchor = anchor
+    opensFromCorner = anchor != nil
+    columnView?.opensUp = opensFromCorner
+    refreshRowFrame()
+  }
+
+  /// The sidebar placed the corner: the row's frame follows it.
+  func cornerLaidOut() {
+    if opensFromCorner, stripDrop == nil { refreshRowFrame() }
+  }
 
   /// Read the actual native anchor after the final workspace has laid out. Geometry callbacks are not guaranteed
   /// to repeat when the same title stays in the same place (cancel), or when only its glyph width changes.
   func currentGlyphFrame() -> CGRect {
-    if stripDrop == nil, let anchor = glyphAnchor, let view, anchor.window === view.window {
+    if stripDrop == nil, let anchor = opensFromCorner ? cornerAnchor : glyphAnchor, let view, anchor.window === view.window {
       let local = anchor.convert(anchor.bounds, to: view)
       return local.offsetBy(dx: rowFrame.minX, dy: rowFrame.minY)
     }
@@ -426,11 +450,20 @@ final class WorkspaceRowController {
     if let stripDrop {
       frame = stripDrop.dropFrame
       if stripDrop.row.frame != frame { stripDrop.row.frame = frame }
+    } else if let corner = cornerFrame {
+      // Up from the corner, as wide as the column, no higher than under the title.
+      let title = columnTitleFrame
+      let plan = WorkspaceRowSlots.plan(app, width: title.width)
+      let bottom = corner.minY - Self.gap
+      let pinned = columnView?.pinnedHeight ?? 0
+      let height = min(plan.height, max(plan.cellHeight, bottom - title.maxY - Self.gap - pinned)) + pinned
+      frame = CGRect(x: title.minX, y: bottom - height, width: title.width, height: height)
     } else {
       let title = titleFrame
       let plan = WorkspaceRowSlots.plan(app, width: title.width)
       let top = title.maxY + Self.gap
-      let height = min(plan.height, max(plan.cellHeight, columnEnd - top))
+      let pinned = columnView?.pinnedHeight ?? 0
+      let height = min(plan.height, max(plan.cellHeight, columnEnd - top - pinned)) + pinned
       frame = CGRect(x: title.minX, y: top, width: title.width, height: height)
     }
     if frame != rowFrame {
@@ -967,10 +1000,10 @@ final class WorkspaceRowController {
   /// Only a finished swipe switches, once (or a caught one, on its way somewhere: `catchSwipe`).
   @discardableResult
   private func beginSwipe(at time: TimeInterval, delta: CGFloat = 0) -> Bool {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace)
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return false }
-    let previous = index > 0 ? list[index - 1] : nil
-    let next = index + 1 < list.count ? list[index + 1] : nil
+    let previous = WorkspaceRing.stepped(list, from: index, by: -1)
+    let next = WorkspaceRing.stepped(list, from: index, by: 1)
     guard previous != nil || next != nil else { return false }
     view?.finishListSlide()
     swipe.begin(previous: previous, next: next)
@@ -1053,10 +1086,10 @@ final class WorkspaceRowController {
     if !listed { swipe.view?.coverLive(with: target) }
     lastSupersedeListed = listed
     lastSupersedeCovered = swipe.view?.isCovered
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace)
     let index = list.firstIndex(of: target)
-    let previous = index.flatMap { $0 > 0 ? list[$0 - 1] : nil }
-    let next = index.flatMap { $0 + 1 < list.count ? list[$0 + 1] : nil }
+    let previous = index.flatMap { WorkspaceRing.stepped(list, from: $0, by: -1) }
+    let next = index.flatMap { WorkspaceRing.stepped(list, from: $0, by: 1) }
     swipe.end()
     swipe.begin(previous: previous, next: next)
     // The column just left slides away on screen: it keeps what it showed (the switch took its unused New Page).
@@ -1184,7 +1217,7 @@ final class WorkspaceRowController {
   /// meanwhile wins), and the neighbor still has a tile here (it may have been closed or archived meanwhile).
   private func landable(_ id: UUID?) -> Workspace? {
     guard let id, swipeOrigin == app.library.workspaceSwitchCount else { return nil }
-    return app.library.visibleWorkspacesInThisWindow.first { $0.id == id }
+    return WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace).first { $0.id == id }
   }
 
   /// Where a settling swipe is going: a neighbor, or nowhere (settling back, or fingers still down).
@@ -1300,17 +1333,16 @@ final class WorkspaceRowController {
   }
 
   private func swipeSwitch(_ step: Int) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace)
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
-    // No wrapping round: the row has two ends.
-    let target = index + step
-    guard list.indices.contains(target) else {
+    // Only two don't go round (`WorkspaceRing.stepped`): the other is on one side.
+    guard let target = WorkspaceRing.stepped(list, from: index, by: step) else {
       view?.nudgeEnd(step)
       return
     }
     // The pages slide in from the side the fingers came from (the list's own view, `TabListContainerView`).
     app.dragController.tabList?.slideIn(from: step)
-    app.actions.goToWorkspace(list[target])
+    app.actions.goToWorkspace(target)
     requestSwitchFeedback()
   }
 

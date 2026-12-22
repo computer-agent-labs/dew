@@ -1,17 +1,20 @@
 import AppKit
 import DewCore
 
-/// One of Dew's own workspaces in the sidebar's bottom bar with the workspace row on, between All workspaces and the "+"
-/// (Junk drawer, Agent hub; not in the row), after the way back to the last workspace (`SidebarRecentWorkspaceButton`).
-/// (Sidebar/SidebarView.swift's `SidebarBottomWorkspaceButton`, in AppKit.) The
-/// row's tile at the row's size (`WorkspaceRowTile` drawn as `WorkspaceRowIcon`, 28 pt), centered in a cell the corner
-/// buttons' size (`SidebarCornerButton.cell`) so the bar keeps one line. A click goes to it, a page dropped on it moves
-/// there (its frame is `SidebarDropFrames.bottomBarWorkspaces`), it has the tiles' menu, its name and ⌘ number in a
-/// tooltip above; it isn't dragged (the special workspaces keep their place). Pressed as a tile in the row is.
+/// A workspace in the sidebar's bottom bar with the workspace row on, between the picker's button and the "+": the current
+/// one, or one a step or two from it (`WorkspaceRing.around`). The row's tile at the row's size (`WorkspaceRowTile` drawn as
+/// `WorkspaceRowIcon`, 28 pt), centered in a cell the corner buttons' size (`SidebarCornerButton.cell`) so the bar keeps one
+/// line. A click goes to it, a page dropped on it moves there (its frame is `SidebarDropFrames.bottomBarWorkspaces`), it has
+/// the tiles' menu, its name and keys in a tooltip above; it isn't dragged (its place follows the current workspace).
+/// Pressed as a tile in the row is.
+///
+/// Agent hub's line at the end of the picker (`WorkspacePickerFooter`) is one too, drawn as the list's lines (`line`).
 @MainActor
 final class SidebarBottomWorkspaceButton: NSView {
   let workspace: Workspace
   private let app: AppState
+  /// Steps from the current workspace (0: it is), left to right.
+  var offset = 0 { didSet { if offset != oldValue { resetHover() } } }
   /// The tile's own box (`sidebar.bottomWorkspace.tile.<id>`): the row's 28 pt cell.
   private let tileBox = NSView()
   private let tile: WorkspaceRowTile
@@ -21,33 +24,38 @@ final class SidebarBottomWorkspaceButton: NSView {
   /// The frame last written to the drop frames (window, top-left), so a write happens only when it moved.
   private var registered: CGRect?
   private var registerQueued = false
+  /// One of the picker's lines (icon and name, the chip as wide as the button): a click picks it as a row's tile does, and
+  /// it takes no drop frame.
+  private let line: Bool
 
-  init(app: AppState, workspace: Workspace) {
+  init(app: AppState, workspace: Workspace, line: Bool = false) {
     self.app = app
     self.workspace = workspace
-    tile = WorkspaceRowTile(app: app, controller: app.workspaceRow, workspace: workspace)
+    self.line = line
+    tile = WorkspaceRowTile(app: app, controller: app.workspaceRow, workspace: workspace, rowAnchors: false)
     super.init(frame: .zero)
     wantsLayer = true
     tile.inBottomBar = true
+    tile.pinnedListLine = line
     tileBox.wantsLayer = true
     tileBox.addSubview(tile)
     addSubview(tileBox)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     Pointer.button(self)
+    refreshAccessibility()
+    if line {
+      ViewAnchors.tag(self, "workspaceRow.pinned.\(workspace.id.uuidString)")
+      return
+    }
     tip = ToolTip(on: self, app: app, side: .above) { [weak self] in
       guard let self else { return [] }
-      let number = WorkspaceRowSlots.numbers(self.app)[self.workspace.id]
-      return [DewToolTip(self.name, shortcut: number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
+      return [DewToolTip(self.name, shortcut: WorkspaceRowSlots.keycaps(self.app, self.workspace))]
     }
     ViewAnchors.tag(self, "sidebar.bottomWorkspace.\(workspace.id.uuidString)")
     ViewAnchors.tag(tileBox, "sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
-    // Junk drawer's and the Agents hub's tips point at their buttons (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
-    // `.agentsHubButton` alike); the tile inside keeps its own tag (the tour's).
-    if let id = HintAnchorID.specialButton(of: workspace) {
-      HintAnchors.tag(self, id)
-    }
-    refreshAccessibility()
+    // The tour's way back rings the workspace to go back to.
+    HintAnchors.tag(self, .homeWorkspaceTile, of: workspace.id)
   }
 
   @available(*, unavailable)
@@ -81,9 +89,14 @@ final class SidebarBottomWorkspaceButton: NSView {
 
   override func layout() {
     super.layout()
+    if line {
+      tileBox.frame = bounds
+      tile.frame = tileBox.bounds
+      return
+    }
     let cell = WorkspaceRowSlots.cell
     // 28 pt centered in the 35 pt cell is 3.5 pt in. Across, the tile goes on the window's pixel grid (a half going
-    // right): unsnapped, Quick's ⚡️ sat 0.35 px left of the reference capture. Down, it belongs where the unsnapped
+    // right): unsnapped, a glyph sat 0.35 px left of the reference capture. Down, it belongs where the unsnapped
     // frame is (measured: snapped, it went 0.6 px low), so only x is snapped.
     let centered = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
     tileBox.frame = CGRect(x: PixelSnap.snap(centered, in: self).minX, y: centered.minY, width: cell, height: cell)
@@ -128,8 +141,9 @@ final class SidebarBottomWorkspaceButton: NSView {
     if inside { activate() }
   }
 
-  // Quick's is Q (`AppState.pickWorkspace`).
-  private func activate() { app.pickWorkspace(workspace) }
+  private func activate() {
+    if line { app.workspaceRow.picked(workspace) } else { app.pickWorkspace(workspace) }
+  }
 
   override func accessibilityPerformPress() -> Bool {
     activate()
@@ -169,6 +183,7 @@ final class SidebarBottomWorkspaceButton: NSView {
   }
 
   private func register() {
+    guard !line else { return }
     guard let window, let content = window.contentView, !isHidden, superview != nil else { return unregister() }
     let w = convert(bounds, to: nil)
     let frame = CGRect(x: w.minX, y: content.bounds.height - w.maxY, width: w.width, height: w.height)

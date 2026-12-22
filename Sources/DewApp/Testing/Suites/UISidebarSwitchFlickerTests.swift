@@ -87,14 +87,11 @@ extension UISuites {
         results.append(try await film.record("tile-A-to-B-again", to: wb) { await go(wb) })
       }
 
-      // The bottom bar's recent workspace button: back to the last one (A).
-      if let recent = E2EViewFrames.frame("sidebar.bottomWorkspace.recent", in: w) {
-        results.append(try await film.record("recent-button-B-to-A", to: wa) {
-          await E2EInput.click(at: NSPoint(x: recent.midX, y: recent.midY), in: w)
-        })
-      } else {
-        ctx.log("no recent workspace button in the bottom bar: not recorded")
-      }
+      // The bottom bar: A, just before B in it.
+      let inBar = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(wa.id.uuidString)", in: w), "A in the bottom bar")
+      results.append(try await film.record("bar-B-to-A", to: wa) {
+        await E2EInput.click(at: NSPoint(x: inBar.midX, y: inBar.midY), in: w)
+      })
 
       // A swipe on the sidebar to the next workspace (A, B and N were made in that order): the rows slide, so it's
       // recorded for the eye, not checked frame by frame. Mid-slide, the previews' line starts with the pin, as the
@@ -768,9 +765,9 @@ extension UISuites {
     let rawFrames = await stream.stop()
     let stats = stream.stats
     let frames = rawFrames.filter { $0.contentScale == 1 }
-    // The sidebar down to its bottom bar: a button pressed there (the recent workspace's) eases its own look.
+    // The sidebar down to its bottom bar: a button pressed there eases its own look.
     let column = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
-    let barTop = ["sidebar.bottomWorkspace.recent", "sidebar.allWorkspaces", "sidebar.create"]
+    let barTop = ["sidebar.allWorkspaces", "sidebar.create"]
       .compactMap { E2EViewFrames.frame($0, in: w) }.filter { $0.minY < column.midY }.map(\.maxY).max()
     let sidebar = barTop.map { NSRect(x: column.minX, y: $0 + 4, width: column.width, height: column.maxY - $0 - 4) } ?? column
     let shot = NSRect(origin: .zero, size: w.frame.size)
