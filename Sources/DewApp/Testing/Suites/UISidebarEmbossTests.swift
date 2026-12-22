@@ -15,6 +15,8 @@ extension UISuites {
     s.test("sidebar: the selected page is embossed like an applet tile (inner light, shadow past its bottom and right edges)",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`); nothing otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // Compare shadows against the same frame color. Magic changes it when the other page finishes loading.
       let previousScheme = app.preferences.colorScheme
@@ -55,7 +57,7 @@ extension UISuites {
       // off; 2.5 pt below it is past the row's own 2 pt, where the row view cut it off. There the shadow is its faint tail:
       // on a 1x screen (a test Mac's) the point's pixel is the one 2 to 3 pt below, 3 levels darker in a light sidebar
       // (luminance from 0.5 pt down in 0.5 pt steps: 196, 202, 202, 208, 208, 210, over 211): 1 % of the spot, where a
-      // cut-off shadow is 0.
+      // cut-off shadow is 0. At 2x it's the pixel 2.5 to 3 pt below, with the same margin (208 over 211).
       func darker(_ s: Double, than u: Double, by share: Double) -> Bool { u - s >= max(1.5, u * share) }
       ctx.expect(darker(selected.below1, than: unselected.below1, by: 0.03), "a shadow 1 pt below the pill", "\(selected) vs \(unselected)")
       ctx.expect(darker(selected.right1, than: unselected.right1, by: 0.03), "a shadow 1 pt right of the pill", "\(selected) vs \(unselected)")
@@ -71,6 +73,8 @@ extension UISuites {
     s.test("sidebar: in a light Magic frame the selected page's light is subtle and takes the page's color",
            requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`); nothing otherwise.
+      try await PixelScreen.moveToTwoX(w, ctx)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let (previousScheme, systemIsDark) = (app.preferences.colorScheme, app.palette.systemIsDark)
       app.colorScheme = .magic
@@ -119,8 +123,8 @@ extension UISuites {
         app.preferences.colorScheme = scheme
         app.updatePalette()
         /// The face's luminance in its middle and 1 pt above its bottom, about two thirds of the way along (clear of the
-        /// favicon, the title's end and the emboss's light down the right side); nil until two grabs agree on a face of
-        /// the scheme's own (light over 128, dark under it), so two stale grabs from before the switch don't count.
+        /// favicon and the title's end); nil until two grabs agree on a face of the scheme's own (light over 128, dark
+        /// under it), so two stale grabs from before the switch don't count.
         var last: (middle: Double, foot: Double)?
         var settled: (middle: Double, foot: Double)?
         ctx.expect(await ctx.poll(timeout: 4, interval: 0.2) {
@@ -322,22 +326,26 @@ private struct PillEdges: CustomStringConvertible {
   try await ctx.waitUntil("no row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab == nil }
 }
 
-/// A light sidebar's light, subtle and blended with the page's color:
-/// along the top and down the right side it lifts the pill toward white by well under the old white light's ~85 % of
-/// the way, and keeps a good part of the pill's tint (the old one was a white line: a tenth of it).
+/// A light sidebar's light, subtle and blended with the page's color: along the top it lifts the pill toward white by
+/// well under the old white light's ~85 % of the way, and keeps a good part of the pill's tint (the old one was a white
+/// line: a tenth of it). It's lit from straight above (design rule G2), so nothing runs down the right side, where the
+/// old light did: there the edge reads as the pill 4 pt in, within the level or so its antialiasing and rounding give.
 @MainActor private func expectSubtleTintedLight(_ ctx: E2EContext, _ s: EmbossSample) {
-  for (name, light, inside) in [("top", s.lightPixel, s.insidePixel), ("right side", s.rightLightPixel, s.rightInsidePixel)] {
-    let lift = EmbossSample.luminance(light) - EmbossSample.luminance(inside)
-    let room = 255 - EmbossSample.luminance(inside)
-    ctx.expect(lift > 0 && lift <= 0.72 * room, "\(name): the light lifts the pill part of the way to white, subtly",
-               "lift \(String(format: "%.1f", lift)) of \(String(format: "%.1f", room)): \(light) over \(inside)")
-    ctx.expect(Double(EmbossSample.spread(light)) >= 0.25 * Double(EmbossSample.spread(inside)),
-               "\(name): the light keeps the pill's color", "\(light) over \(inside)")
-  }
+  let (light, inside) = (s.lightPixel, s.insidePixel)
+  let lift = EmbossSample.luminance(light) - EmbossSample.luminance(inside)
+  let room = 255 - EmbossSample.luminance(inside)
+  ctx.expect(lift > 0 && lift <= 0.72 * room, "top: the light lifts the pill part of the way to white, subtly",
+             "lift \(String(format: "%.1f", lift)) of \(String(format: "%.1f", room)): \(light) over \(inside)")
+  ctx.expect(Double(EmbossSample.spread(light)) >= 0.25 * Double(EmbossSample.spread(inside)),
+             "top: the light keeps the pill's color", "\(light) over \(inside)")
+  let side = EmbossSample.luminance(s.rightLightPixel) - EmbossSample.luminance(s.rightInsidePixel)
+  ctx.expect(abs(side) < 3, "right side: no light down it, only along the top",
+             "lift \(String(format: "%.1f", side)): \(s.rightLightPixel) over \(s.rightInsidePixel)")
 }
 
 /// Pixels in and around a page's pill (36 pt, 2 pt down its 40 pt row, as wide as the row), from one capture: the light
-/// inside its top edge (0.25 pt in) and right side, the pill 4 pt further in, and the shadow's spots outside it.
+/// inside its top edge (0.25 pt in), the same spot inside its right side (where no light should be), the pill 4 pt
+/// further in from each, and the shadow's spots outside it.
 private struct EmbossSample: CustomStringConvertible {
   var lightPixel, insidePixel, rightLightPixel, rightInsidePixel: E2ECapture.Pixel
   var above, below1, below25, right1: Double
