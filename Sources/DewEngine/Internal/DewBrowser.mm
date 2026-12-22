@@ -1340,6 +1340,10 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSString* _acceptedTopKey;
   BOOL _topEdgeProvisional;  // the accepted capture saw only the window's default background while the page was loading
   BOOL _pageBackgroundDefault;  // the reported background is the default canvas (the page sets none)
+  // What the page paints down its trailing side, as its page script last read it: nothing, or not one color (no stand-in
+  // for the canvas), or the one color its backgrounds paint there (nil when unread or unknown). `canvasStandIn`.
+  BOOL _pageSideNone;
+  NSColor* _pageSideColor;
   BOOL _scrollStateKnown;     // the document has said whether it's at its top (nothing is sampled before)
   BOOL _pageScrollSettled;    // the renderer: no scroll of a top-moving scroller lately (and two stable frames)
   NSUInteger _scrollSettles;  // scrolls that ended (settled after moving), counted for the comeback pictures
@@ -1810,23 +1814,36 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
   return [NSColor colorWithSRGBRed:r green:g blue:b alpha:1.0];
 }
 
+/// What stands in for the canvas once the top edge is measured: the one color the page paints down its trailing side,
+/// at its middle and its bottom (a dark app filling the window over a root and body that paint nothing, in two shades
+/// too), or the top edge's trailing color where styles can't tell. None where the page paints nothing there, or not one
+/// color: the color behind the page shows wherever the page paints nothing, and a dark header's or footer's there would
+/// be the whole page's (its text dark on it).
+- (nullable NSColor*)canvasStandIn {
+  NSColor* edge = [self sampledTrailingEdgeColor];
+  if (!edge || _pageSideNone) {
+    return nil;
+  }
+  return [_pageSideColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: edge;
+}
+
 - (NSColor*)resolvedHostBackgroundColor {
   NSColor* base = [NSColor.whiteColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
   NSColor* canvas = [_canvasColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   if (canvas && canvas.alphaComponent >= 1) {
     // Dark SPAs with transparent html/body and no color-scheme: dark report the light default canvas (white) even
     // though the painted page edge is dark. When a fresh top-edge capture matches the current DOM signature, use the
-    // painted trailing edge color so growing the card never flashes white.
+    // painted trailing edge color so growing the card never flashes white (`canvasStandIn`).
     const BOOL lightDefault =
         _pageBackgroundDefault && canvas.redComponent > 0.95 && canvas.greenComponent > 0.95 && canvas.blueComponent > 0.95;
     if (lightDefault && _acceptedSignature.length > 0 && [_acceptedSignature isEqualToString:_topSignature ?: @""]) {
-      if (NSColor* edge = [self sampledTrailingEdgeColor]) {
+      if (NSColor* edge = [self canvasStandIn]) {
         return edge;
       }
     }
     return canvas;
   }
-  if (NSColor* edge = [self sampledTrailingEdgeColor]) {
+  if (NSColor* edge = [self canvasStandIn]) {
     return edge;
   }
   return base;
@@ -6568,6 +6585,8 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     _underBarColor = nil;
     _underBarTop = NO;
     _pageBackgroundDefault = NO;
+    _pageSideNone = NO;
+    _pageSideColor = nil;
     _topKey = nil;
     _acceptedTopKey = nil;
     _topEdgeProvisional = NO;
@@ -7916,6 +7935,19 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
     _themeColor = theme;
     _pageBackgroundColor = bg;
+    // What the page paints down its trailing side, as read at its top ("~": nothing, or not one color; sent only while
+    // its background is the default canvas): applied with the canvas below, in one pass (`canvasStandIn`).
+    BOOL sideChanged = NO;
+    if (args->GetSize() > 14) {
+      NSString* side = ToNS(args->GetString(14));
+      const BOOL none = [side isEqualToString:@"~"];
+      NSColor* sideColor = none ? nil : ParseCSSColor(side);
+      if (none != _pageSideNone || !(sideColor == _pageSideColor || [sideColor isEqual:_pageSideColor])) {
+        _pageSideNone = none;
+        _pageSideColor = sideColor;
+        sideChanged = YES;
+      }
+    }
     if (NSColor* canvas = args->GetSize() > 12 ? ParseCSSColor(ToNS(args->GetString(12))) : nil) {
       _canvasColor = canvas;
       _canvasColorDocument = _documentGeneration;
@@ -7923,6 +7955,8 @@ static NSColor* ParseCSSColor(NSString* s) {
         dispatch_source_cancel(_canvasColorTimer);
         _canvasColorTimer = nil;
       }
+      [self updateHostBackground];
+    } else if (sideChanged) {
       [self updateHostBackground];
     }
     if (changed) {

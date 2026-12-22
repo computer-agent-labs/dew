@@ -1510,7 +1510,7 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetString(1, str(1));
       msg->GetArgumentList()->SetString(2, str(2));
       msg->GetArgumentList()->SetString(3, str(3));
-      for (size_t i = 4; i < 14; ++i) {  // … kind, key under the top bar, background is the page's own, color there, canvas, document
+      for (size_t i = 4; i < 15; ++i) {  // … kind, key under the top bar, background is the page's own, color there, canvas, document, its side's paint
         msg->GetArgumentList()->SetString(i, str(i));
       }
       frame->SendProcessMessage(PID_BROWSER, msg);
@@ -3435,6 +3435,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
   const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   let ctx = null, last = null, timer = 0, slowTimer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
   let forced = false;  // a "dirty" went out: the next report is sent even if nothing it carries changed
+  let sideAtTop = '';  // what the page paints down its trailing side, as read at the top (send)
   let unchangedChecks = 0;  // dry checks since the last sent report (skips no-op extension data-* writes on html/body)
   // Scrolled from the top, what's under the bar: the key of what's at its edge (its color, or what styles can't tell)
   // and its color once that's 24 px below too ('' when not); the elements painting it. At the top, the key of what's
@@ -3801,13 +3802,13 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     // The canvas takes the root's background, else body's (body then paints none of its own).
     const rootStyle = getComputedStyle(root);
     const rootPaints = rgba(rootStyle.backgroundColor)[3] > 0 || rootStyle.backgroundImage !== 'none';
-    let r = 0, g = 0, b = 0, a = 0;
+    let r = 0, g = 0, b = 0, a = 0, painter = null;  // painter: the topmost element whose own background was read
     const add = (c, alpha) => { const f = (1 - a) * alpha; r += f * c[0]; g += f * c[1]; b += f * c[2]; a += f; };
     const approx = [];
     const hex = (cr, cg, cb) => '#' + [cr, cg, cb].map(v => Math.min(255, Math.round(v)).toString(16).padStart(2, '0')).join('');
     const result = () => {
       const color = hex(r, g, b);
-      return { color, key: approx.length ? '~' + approx.join('|') + '|' + color : color };
+      return { color, key: approx.length ? '~' + approx.join('|') + '|' + color : color, el: painter };
     };
     // What can't be read: unknown, unless what's read already mostly covers it.
     const cover = key => {
@@ -3815,7 +3816,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
       r /= a; g /= a; b /= a; a = 1;
       return result();
     };
-    const unknown = (el, s) => a >= mostly ? cover(unknownKey(el, s)) : { color: '', key: unknownKey(el, s) };
+    const unknown = (el, s) => a >= mostly ? cover(unknownKey(el, s)) : { color: '', key: unknownKey(el, s), el };
     // What an element is painted inside: 0 when invisible, -1 when that changes how it's painted (a group's opacity,
     // which applies to the group as a whole; a filter; blending).
     const groups = new Map();
@@ -3878,6 +3879,7 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
         const alpha = c[3] * own;
         if (alpha > 0 && a < opaque) {
           if (els && box.height < innerHeight / 2) els.push(el);
+          if (!painter) painter = el;
           add(c, alpha);
         }
       }
@@ -4064,11 +4066,45 @@ const char kColorObserver[] = R"JS((function (report, immediate) {
     // The canvas color can't keep the report from going out ('': the engine keeps what it has).
     let edge = '';
     try { edge = canvas(); } catch (e) {}
-    const k = v.join('|') + '|' + key + '|' + curBgOwn + '|' + curUnderColor + '|' + edge;
+    // With no background of its own, what the page paints down its trailing side, at its middle and its bottom: the
+    // color both paint (within a few shades), '~' where either paints nothing (the default canvas shows) or they differ,
+    // or '' where styles can't tell either. The engine puts that color behind the page in place of the canvas (a dark
+    // app filling the window, in two shades too, doesn't flash white as it grows), the top edge's where styles can't
+    // tell, and the canvas otherwise: a dark header, or a footer, over a page that paints nothing doesn't fill it. Read
+    // at the top once settled, as the top edge is measured: scrolled, the reading there stands (a band in the header's
+    // color scrolled to the bottom isn't the page's side). On a page that scrolls, the color counts only where what
+    // paints each point is fixed or runs to the document's end (within a body margin's worth), and so does a reading
+    // styles can't tell: a dark hero as tall as the window, or a photo, ends above it, and the page below paints
+    // nothing; a fixed bar of the hero's color at the bottom doesn't vouch for it. Paint from generated content names
+    // no element: on a page that scrolls, it doesn't count.
+    let side = sideAtTop;
+    if (!curBgOwn && atTop && !scrolling && document.body && innerWidth && innerHeight) {
+      try {
+        const m = paintAt(probeX(), Math.round(innerHeight / 2), undefined, true), b = paintAt(probeX(), innerHeight - 2, undefined, true);
+        const near = (p, q) => [1, 3, 5].every(i => Math.abs(parseInt(p.substr(i, 2), 16) - parseInt(q.substr(i, 2), 16)) <= 10);
+        const runs = el => {
+          const end = document.documentElement.scrollHeight;
+          if (end <= innerHeight + 2) return true;
+          if (!el) return false;
+          if (el.getBoundingClientRect().bottom + scrollY >= end - 16) return true;
+          for (let e = el; e && e !== document.body && e !== document.documentElement; e = composedParent(e)) {
+            if (getComputedStyle(e).position === 'fixed') return true;
+          }
+          return false;
+        };
+        if (!m.stale && !b.stale) {
+          const both = () => runs(m.el) && runs(b.el);
+          side = m.canvas || b.canvas ? '~' : !m.color && !b.color ? (both() ? '' : '~') : m.color && b.color && near(m.color, b.color) && both() ? b.color : '~';
+        }
+      } catch (e) {}
+    }
+    if (!dry) sideAtTop = side;
+    if (curBgOwn) side = '';
+    const k = v.join('|') + '|' + key + '|' + curBgOwn + '|' + curUnderColor + '|' + edge + '|' + side;
     if (dry) return k === last && reusable && !stale && !topAnimated && !topTransition && !topHasSVG;
     if (k !== last || forced) {
       last = k; forced = false; unchangedChecks = 0;
-      report(...v, 'report', key, curBgOwn ? '1' : '0', curUnderColor, edge, docId);
+      report(...v, 'report', key, curBgOwn ? '1' : '0', curUnderColor, edge, docId, side);
     }
     if (stale) later(250);  // read again once the page is back under the point
   };
