@@ -160,7 +160,9 @@ final class WebKitFieldScriptsTests: XCTestCase {
   }
 
   /// A real extension's content script (WebKit's extension controller's), which `removeAllUserScripts` never takes out:
-  /// once in the page however often Dew's scripts change, and it runs once per document, before Dew's changed ones.
+  /// once in the page however often Dew's scripts change, and it runs once per document, before Dew's changed ones. Both
+  /// are in the page's world, where Dew's passkey script is: WebKit runs one world's scripts in their order, but goes
+  /// through the worlds in none (a hash map's), so nothing says which of two worlds' scripts runs first.
   func testAnExtensionsContentScriptStaysOnceWhenDewsScriptsChange() async throws {
     guard #available(macOS 15.4, *) else { throw XCTSkip("WebKit runs extensions from macOS 15.4") }
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-extension-\(UUID().uuidString)")
@@ -168,7 +170,8 @@ final class WebKitFieldScriptsTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: folder) }
     try """
       {"manifest_version": 3, "name": "Content script", "version": "1",
-       "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_start"}]}
+       "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_start",
+                            "world": "MAIN"}]}
       """.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
     try "document.documentElement.dataset.runs = String(Number(document.documentElement.dataset.runs || 0) + 1)"
       .write(to: folder.appendingPathComponent("cs.js"), atomically: true, encoding: .utf8)
@@ -191,7 +194,7 @@ final class WebKitFieldScriptsTests: XCTestCase {
     }
     let dew = (0..<3).map { _ in
       WKUserScript(source: "document.documentElement.dataset.before = document.documentElement.dataset.runs || 'none'",
-                   injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)
+                   injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page)
     }
     set([], [dew[0]])
     set([dew[0]], [dew[1]])

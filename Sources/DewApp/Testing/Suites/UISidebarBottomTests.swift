@@ -321,7 +321,7 @@ extension UISuites {
 
     // Clicks, and Esc only with the app in front (else what Esc runs): it runs in background mode too
     // (`E2EVirtualPointer`).
-    s.test("sidebar bottom: no footer; over the sidebar the top bar has no ⌘ or clean-up, and New Page's Lazy Search has a Commands row that opens every command; ⌘K opens the Command Line on the cheat sheet and feedback",
+    s.test("sidebar bottom: no footer; over the sidebar the top bar has no ⌘ or clean-up, and New Page's Lazy Search lists nothing at first and has Commands on its toggle; ⌘K opens the Command Line on the cheat sheet and feedback",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -354,10 +354,13 @@ extension UISuites {
       let newPage = try await ctx.visibleControl("sidebar.newPage", in: w, "the New Page row")
       await E2EInput.hover(to: NSPoint(x: newPage.midX, y: newPage.midY), in: w)
       await E2EInput.click(at: NSPoint(x: newPage.midX, y: newPage.midY), in: w)
-      try await ctx.waitUntil("a New Page, Lazy Search over it", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
+      try await ctx.waitUntil("a New Page, its own Lazy Search open", timeout: 3) {
+        system.env.isEmbeddedNewPageSearch(system.env.modals.modal) && system.currentLazySearchModel != nil
+      }
       ctx.onCleanup { E2ECommandDriver.system?.env.modals.dismiss() }
-      ctx.expect(c.e2eCommandBarResults().contains { $0.id == "Start|commands" && $0.title == "Commands" }, "Lazy Search offers every command",
-                 "\(c.e2eCommandBarResults().map(\.title))")
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the New Page's search")
+      ctx.expect(c.e2eCommandBarResults().isEmpty, "nothing listed until something is typed", "\(c.e2eCommandBarResults().map(\.title))")
+      ctx.expect(model.newPageModes.contains(.commands), "Commands is on its toggle", "\(model.newPageModes)")
       _ = ctx.capture(w, "topbar-lazy-search")
       try await close("Lazy Search")
 

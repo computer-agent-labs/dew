@@ -54,7 +54,7 @@ public enum WebKitFieldScripts {
   /// in its order. WebKit runs a document's scripts in that order, so one added after the page was made stays outside
   /// Dew's however late Dew's change comes. An extension's content scripts (WebKit's extension controller's) aren't
   /// among what goes back: `removeAllUserScripts` never takes them out (`toAdd`), so after a change they stay where they
-  /// were, ahead of Dew's new scripts, and run before them.
+  /// were, ahead of Dew's new scripts, and those in the same world run before them (WebKit keeps no order between worlds).
   public static func pageScripts<S: AnyObject>(_ current: [S], replacing previous: [S], with scripts: [S]) -> [S] {
     scripts + current.filter { script in !previous.contains { $0 === script } }
   }
