@@ -72,6 +72,29 @@ public final class BackdropArt: @unchecked Sendable {
     return RGBA(r: Double(pixels[i]) / 255, g: Double(pixels[i + 1]) / 255, b: Double(pixels[i + 2]) / 255)
   }
 
+  /// The picture's own tone round `point`, its dots blurred away: the average of the `softDots` square of dots there. The
+  /// dither repeats every 4 dots, so a square of a multiple of 4 holds the same share of each shade wherever it lies.
+  public func softColor(at point: CGPoint, in size: CGSize) -> RGBA {
+    guard size.width > 0, size.height > 0 else { return RGBA(r: 0, g: 0, b: 0) }
+    let scale = max(size.width / CGFloat(width), size.height / CGFloat(height))
+    let x = (point.x - (size.width - CGFloat(width) * scale) / 2) / scale
+    let y = (point.y - (size.height - CGFloat(height) * scale) / 2) / scale
+    let across = min(Self.softDots, width), down = min(Self.softDots, height)
+    let left = min(width - across, max(0, Int(x.rounded()) - across / 2))
+    let top = min(height - down, max(0, Int(y.rounded()) - down / 2))
+    var r = 0, g = 0, b = 0
+    for row in top..<(top + down) {
+      for column in left..<(left + across) {
+        let i = (row * width + column) * 4
+        r += Int(pixels[i]); g += Int(pixels[i + 1]); b += Int(pixels[i + 2])
+      }
+    }
+    let n = Double(across * down) * 255
+    return RGBA(r: Double(r) / n, g: Double(g) / n, b: Double(b) / n)
+  }
+
+  private static let softDots = 16
+
   private static let lock = NSLock()
   nonisolated(unsafe) private static var cache: [String: BackdropArt?] = [:]
 

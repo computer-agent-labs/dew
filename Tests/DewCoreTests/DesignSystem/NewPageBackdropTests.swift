@@ -70,6 +70,35 @@ final class NewPageBackdropTests: XCTestCase {
     XCTAssertEqual(average?.b ?? 0, (Double(0xF1) + Double(0xD6)) / 2 / 255, accuracy: 0.03)
   }
 
+  /// The carved mark's floor is the picture's tone with no dots in it: where the picture steps from shade to shade dot by
+  /// dot, the soft color barely moves.
+  func testTheSoftColorHasNoDots() throws {
+    func step(_ a: RGBA, _ b: RGBA) -> Double { max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) * 255 }
+    // Over a 1120 × 740 box a dot is 2 pt.
+    let box = CGSize(width: 1120, height: 740)
+    var dotted = 0
+    for backdrop in NewPageBackdrop.all {
+      for look in [backdrop.light, backdrop.dark] {
+        let picture = try XCTUnwrap(look.picture, backdrop.name)
+        var dots = 0.0, soft = 0.0
+        for y in stride(from: 201.0, to: 261, by: 2) {
+          for x in stride(from: 531.0, to: 591, by: 2) {
+            let here = CGPoint(x: x, y: y), next = CGPoint(x: x + 2, y: y)
+            dots = max(dots, step(picture.color(at: here, in: box), picture.color(at: next, in: box)))
+            soft = max(soft, step(picture.softColor(at: here, in: box), picture.softColor(at: next, in: box)))
+          }
+        }
+        // The picture's own light and shade still moves it, a little at a time.
+        XCTAssertLessThan(soft, 3, look.art ?? "")
+        if dots > 8 {
+          dotted += 1
+          XCTAssertLessThan(soft, dots / 5, look.art ?? "")
+        }
+      }
+    }
+    XCTAssertGreaterThan(dotted, 10, "most of the pictures have dots there")
+  }
+
   /// Every daily background draws its dithered picture, Light and Dark: the pictures ship in DewCore, and the colors
   /// the top bar and Magic read are the picture's.
   func testEveryBackgroundDrawsItsShippedPicture() throws {

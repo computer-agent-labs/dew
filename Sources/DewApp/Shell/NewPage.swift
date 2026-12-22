@@ -484,7 +484,8 @@ final class NewPage: NSView {
       return
     }
     let scale = window?.backingScaleFactor ?? 2
-    let image = CarvedMark.image(side: frame.width, dark: !look.prefersLightScheme, scale: scale)
+    let floor = look.picture.map { CarvedMark.Floor($0, box: pictureBox(size), under: frame) }
+    let image = CarvedMark.image(side: frame.width, dark: !look.prefersLightScheme, scale: scale, floor: floor)
     if (mark.contents as AnyObject?) !== image { mark.contents = image }
     mark.contentsScale = scale
     // Coming in, it starts at its place; already there, it moves with the card.

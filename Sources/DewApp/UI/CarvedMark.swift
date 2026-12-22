@@ -5,9 +5,12 @@ import DewCore
 /// paper. The wave fades out below, as the icon's glass does. Every app icon choice has this same shape, so the pick
 /// doesn't change it.
 ///
+/// The dithered picture lies under it and the mark is cut through its dots: inside the mark is the picture's own tone, blurred
+/// smooth (`Floor`), never a dot, and the line of paper between the sun and the wave is smooth too.
+///
 /// The edges are the concave recipe's (`CardSlice`): a soft shadow just inside the top and left (a 3 pt line, blurred
-/// 1.6, 0.6 right and 1.1 down) and a thin light inside the bottom. A still picture, drawn once per size, appearance and
-/// scale.
+/// 1.6, 0.6 right and 1.1 down) and a thin light inside the bottom. A still picture, drawn once per size, appearance,
+/// scale and floor.
 // Design exception G5: the recipe fills a well with the frame's highlight, which vanishes on a near-white picture with
 // no well round it; the mark takes a light black instead, so it reads as pressed in and stays quiet.
 @MainActor
@@ -16,15 +19,47 @@ enum CarvedMark {
     var side: CGFloat
     var dark: Bool
     var scale: CGFloat
+    var floor: Floor?
+  }
+
+  /// The picture's tone under the mark, without its dots: a few colors across and down, blended into each other as it's
+  /// drawn. It reaches past the mark on every side, so the blend never meets its own edge inside the mark.
+  struct Floor: Hashable {
+    fileprivate static let count = 6
+    /// Where it lies, in fractions of the mark's side.
+    fileprivate static let reach = CGRect(x: -0.25, y: -0.25, width: 1.5, height: 1.5)
+    /// RGBX, 8 bits a channel, rows top to bottom.
+    private var pixels: [UInt8] = []
+
+    /// The floor for a mark at `frame` on `art`, which fills `box` (both in the same space, y down).
+    init(_ art: BackdropArt, box: CGRect, under frame: CGRect) {
+      for row in 0..<Self.count {
+        for column in 0..<Self.count {
+          let x = Self.reach.minX + (CGFloat(column) + 0.5) / CGFloat(Self.count) * Self.reach.width
+          let y = Self.reach.minY + (CGFloat(row) + 0.5) / CGFloat(Self.count) * Self.reach.height
+          let c = art.softColor(at: CGPoint(x: frame.minX + x * frame.width - box.minX, y: frame.minY + y * frame.height - box.minY),
+                                in: box.size)
+          pixels += [c.r, c.g, c.b].map { UInt8(min(255, max(0, ($0 * 255).rounded()))) } + [255]
+        }
+      }
+    }
+
+    fileprivate var image: CGImage? {
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB), let data = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+      return CGImage(width: Self.count, height: Self.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: Self.count * 4,
+                     space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: data,
+                     decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
   }
 
   private static var kept: [Key: CGImage] = [:]
 
-  /// The mark `side` points across at `scale`, for a light or a dark picture.
-  static func image(side: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
-    let key = Key(side: side, dark: dark, scale: scale)
+  /// The mark `side` points across at `scale`, for a light or a dark picture, on the picture's `floor` (nil on a gradient,
+  /// which has no dots to cut through).
+  static func image(side: CGFloat, dark: Bool, scale: CGFloat, floor: Floor?) -> CGImage? {
+    let key = Key(side: side, dark: dark, scale: scale, floor: floor)
     if let hit = kept[key] { return hit }
-    guard let image = draw(side: side, dark: dark, scale: scale) else { return nil }
+    guard let image = draw(side: side, dark: dark, scale: scale, floor: floor?.image) else { return nil }
     if kept.count >= 8 { kept.removeAll() }
     kept[key] = image
     return image
@@ -40,6 +75,8 @@ enum CarvedMark {
   private static let ridge: CGFloat = 20
   /// Where the wave starts to fade, and where it's gone.
   private static let fade: (from: CGFloat, to: CGFloat) = (600, 762)
+  /// The wave's smooth floor holds longer than its shade, so the dots come back only where the carve is nearly gone.
+  private static let floorFade: (from: CGFloat, to: CGFloat) = (700, 762)
   /// How far in from each side the wave fades.
   private static let sideFade: CGFloat = 26
 
@@ -51,12 +88,18 @@ enum CarvedMark {
   }
 
   /// The sun, above the ridge.
-  private static var sun: CGPath {
+  private static var sun: CGPath { disc(downTo: -ridge * 0.7) }
+
+  /// The sun and the ridge under it, reaching a little under the wave's edge so no dots show along it.
+  private static var sunAndRidge: CGPath { disc(downTo: ridge * 0.6) }
+
+  /// The sun's disc over the wave's top edge moved down by `dy`.
+  private static func disc(downTo dy: CGFloat) -> CGPath {
     let disc = CGPath(ellipseIn: CGRect(x: sunCenter.x - sunRadius, y: sunCenter.y - sunRadius, width: 2 * sunRadius,
                                         height: 2 * sunRadius), transform: nil)
     let over = CGMutablePath()
     over.move(to: CGPoint(x: 262, y: 200))
-    addWave(to: over, dy: -ridge * 0.7)
+    addWave(to: over, dy: dy)
     over.addLine(to: CGPoint(x: 762, y: 200))
     over.closeSubpath()
     return disc.intersection(over)
@@ -74,20 +117,28 @@ enum CarvedMark {
 
   // MARK: Drawing
 
-  private static func draw(side: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+  private static func draw(side: CGFloat, dark: Bool, scale: CGFloat, floor: CGImage?) -> CGImage? {
     let pixels = Int((side * scale).rounded())
-    guard pixels > 0, let under = context(pixels), let whole = context(pixels) else { return nil }
+    guard pixels > 0, let ground = context(pixels), let under = context(pixels), let whole = context(pixels) else { return nil }
     // The grid to pixels, top down.
     let unit = CGFloat(pixels) / box.width
     var place = CGAffineTransform(a: unit, b: 0, c: 0, d: -unit, tx: -box.minX * unit, ty: CGFloat(pixels) + box.minY * unit)
-    guard let sun = sun.copy(using: &place), let wave = wave.copy(using: &place) else { return nil }
+    guard let sun = sun.copy(using: &place), let wave = wave.copy(using: &place),
+          let sunAndRidge = sunAndRidge.copy(using: &place) else { return nil }
+    let all = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+    func fadeOut(_ context: CGContext, _ fade: (from: CGFloat, to: CGFloat)) -> CGImage? {
+      keep(context, from: CGPoint(x: 0, y: CGFloat(pixels) - (fade.from - box.minY) * unit),
+           to: CGPoint(x: 0, y: CGFloat(pixels) - (fade.to - box.minY) * unit))
+      keep(context, from: CGPoint(x: sideFade * unit, y: 0), to: .zero)
+      keep(context, from: CGPoint(x: CGFloat(pixels) - sideFade * unit, y: 0), to: CGPoint(x: pixels, y: 0))
+      return context.makeImage()
+    }
+    lay(floor, in: wave, of: ground, pixels: pixels)
     carve(wave, in: under, dark: dark, scale: scale)
-    keep(under, from: CGPoint(x: 0, y: CGFloat(pixels) - (fade.from - box.minY) * unit),
-         to: CGPoint(x: 0, y: CGFloat(pixels) - (fade.to - box.minY) * unit))
-    keep(under, from: CGPoint(x: sideFade * unit, y: 0), to: .zero)
-    keep(under, from: CGPoint(x: CGFloat(pixels) - sideFade * unit, y: 0), to: CGPoint(x: pixels, y: 0))
-    guard let faded = under.makeImage() else { return nil }
-    whole.draw(faded, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+    guard let smooth = fadeOut(ground, floorFade), let shade = fadeOut(under, fade) else { return nil }
+    lay(floor, in: sunAndRidge, of: whole, pixels: pixels)
+    whole.draw(smooth, in: all)
+    whole.draw(shade, in: all)
     carve(sun, in: whole, dark: dark, scale: scale)
     return whole.makeImage()
   }
@@ -97,6 +148,19 @@ enum CarvedMark {
       CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: $0,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
+  }
+
+  /// The picture's smooth tone in `shape`, in place of its dots.
+  private static func lay(_ floor: CGImage?, in shape: CGPath, of context: CGContext, pixels: Int) {
+    guard let floor else { return }
+    let side = CGFloat(pixels), reach = Floor.reach
+    context.saveGState()
+    context.addPath(shape)
+    context.clip()
+    context.interpolationQuality = .high
+    // Its reach is the same on every side, so it needs no turning over for y up.
+    context.draw(floor, in: CGRect(x: reach.minX * side, y: reach.minY * side, width: reach.width * side, height: reach.height * side))
+    context.restoreGState()
   }
 
   /// `shape` (pixels, y up) pressed in: its fill, the shadow inside its top and left, the light inside its bottom.
