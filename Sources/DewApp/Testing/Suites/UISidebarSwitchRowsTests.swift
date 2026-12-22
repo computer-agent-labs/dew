@@ -176,7 +176,7 @@ extension UISuites {
     guard !label.contains("(setup)") else { return joined }
     var read = 0
     for (row, pages) in try accessiblePagesByRow() {
-      let expected = list.rows.indices.contains(row) ? list.rows[row].id.tabID?.uuidString : nil
+      let expected = list.table.flatMap { list.row(row, in: $0) }?.id.tabID?.uuidString
       ctx.expectEqual(pages, expected.map { [$0] } ?? [], "\(label): row \(row) reads its own page and only it")
       read += pages.count
     }

@@ -814,28 +814,30 @@ final class DragController {
       if table.numberOfRows > 0 {
         local.y = DragEdgeScroll.rowY(local.y, rowsEnd: table.rect(ofRow: table.numberOfRows - 1).maxY)
       }
-      var index = table.row(at: local)
+      let index = table.row(at: local)
       guard index >= 0, var row = tabList.row(index, in: table) else { return nil }
       // A section's label is the top of its pages: Main's and the Side section's stand for their New Page button (the
       // first place under their line, never the pinned pages right under the label) or, without pages, their drop
       // area.
       // (With Classic sidebar on, as before the Pinned section: the row under the label.)
+      // The rows after it are looked up in the whole list: Main's label is in the Pinned part, its New Page button in the next.
+      var at = tabList.start(of: table) + index
       if PinnedSection.isEnabled, case .header(let section) = row.kind {
-        let target = ((index + 1)..<tabList.numberOfRows(in: table)).first { i in
-          switch tabList.row(i, in: table)?.kind {
-          case .createPage(let s?)?: return s == section
-          case .emptyDropArea(let s)?: return s == section
+        let target = tabList.rows.indices.dropFirst(at + 1).first { i in
+          switch tabList.rows[i].kind {
+          case .createPage(let s?): return s == section
+          case .emptyDropArea(let s): return s == section
           default: return false
           }
         }
-        if let target, let next = tabList.row(target, in: table) {
-          index = target
-          row = next
+        if let target {
+          at = target
+          row = tabList.rows[target]
           underHeader = true
         }
       }
-      while case .header = row.kind, let next = tabList.row(index + 1, in: table) {
-        index += 1
+      while case .header = row.kind, let next = tabList.rows[safe: at + 1] {
+        at += 1
         row = next
         underHeader = true
       }

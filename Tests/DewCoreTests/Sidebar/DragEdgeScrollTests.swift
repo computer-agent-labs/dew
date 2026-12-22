@@ -41,6 +41,16 @@ final class DragEdgeScrollTests: XCTestCase {
     XCTAssertEqual(DragEdgeScroll.zones([main]), [zone(0, .top, 192, 230), zone(0, .bottom, 777, 809)], "Main alone")
   }
 
+  /// The Pinned pages scroll down over their own last rows, not over Main's hairline and New Page stuck under them, which
+  /// take the page; and the list's bottom zone reaches over the points left empty under its last whole row.
+  func testThePinnedPagesHaveTheirOwnBottomZoneAndTheListsReachesItsEdge() {
+    let pinned = DragEdgeScroll.Part(id: 2, top: 100, bottom: 400, ownBottomZone: true)
+    let under = DragEdgeScroll.Part(id: 0, top: 400, bottom: 800, labelHeight: 58, roomBelow: 20)
+    let bottoms = DragEdgeScroll.zones([pinned, under]).filter { $0.edge == .bottom }
+    XCTAssertEqual(bottoms.map(\.top), [400 - 23, 800 - 23])
+    XCTAssertEqual(bottoms.map(\.bottom), [400, 800 + 20 + 9])
+  }
+
   /// An empty Side section (the split screen's drop area under its label) doesn't scroll: its label is Main's bottom zone
   /// all the same.
   func testAnEmptySideSectionsLabelIsMainsBottomZone() {

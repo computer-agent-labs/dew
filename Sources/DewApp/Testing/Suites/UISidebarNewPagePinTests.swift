@@ -94,7 +94,7 @@ extension UISuites {
     // window coming up at its size, a workspace without favorites after one with them), and the sticky was read again
     // against the part's previous height, so it stayed where it was until the list was scrolled. The
     // button is on the bottom edge only under a Pinned section longer than the list.
-    s.test("sidebar: under a long Locked section the New Page button sits on the bottom edge, and keeps to it as the list grows or shrinks",
+    s.test("sidebar: under a long Locked section the hairline and New Page button stay in view under it, the Locked pages scrolling in their own part, as the list grows or shrinks",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
@@ -119,14 +119,26 @@ extension UISuites {
       ctx.expectEqual(list.rows.firstIndex { $0.debugID == "actions" }, 36, "the hairline under the Locked section")
       ctx.expectEqual(list.rows.firstIndex { $0.debugID == "create.main" }, 37, "then the New Page button")
       await d.e2eSelectTab(id: t.order[0])
-      try await ctx.waitUntil("the New Page button on the bottom edge", timeout: 3) { container.sticky?.section == .main }
-      // Before the line reaches the top, the pages scroll directly under the workspace title.
-      let scroll = container.scroll
+      /// The Locked pages in their own part, scrolling there (`SidebarSectionShares`), and right under it Main's part
+      /// with the hairline and the New Page button in their own places at its top, in view.
+      @MainActor func underLocked() -> Bool {
+        let pinnedRows = (container.pinned.scroll.documentView as? NSTableView).map { $0.numberOfRows > 0 ? $0.rect(ofRow: $0.numberOfRows - 1).maxY : 0 } ?? 0
+        let unit = TabListRowMetrics.actionsRowHeight(atTop: false) + RowSize.pitch
+        return container.pinnedHeight > 0 && pinnedRows > container.pinnedHeight + 0.5
+          && abs(container.main.frame.minY - container.pinnedHeight) < 0.5 && container.main.frame.height >= unit - 0.5
+          && container.main.scroll.contentView.bounds.minY < 0.5 && container.sticky == nil
+      }
+      @MainActor func state() -> String {
+        "list \(container.bounds.height) pt, Locked part \(container.pinnedHeight) pt, Main's part \(container.main.frame.minY) + \(container.main.frame.height) pt, Main scrolled \(container.main.scroll.contentView.bounds.minY) pt"
+      }
+      try await ctx.waitUntil("the hairline and New Page under the Locked part", timeout: 3) { underLocked() }
+      // The Locked pages scroll directly under the workspace title.
+      let scroll = container.pinned.scroll
       @MainActor func checkTop(_ offset: CGFloat) {
         let clip = scroll.contentView
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
         scroll.reflectScrolledClipView(clip)
-        ctx.expect(container.main.label == nil && abs(clip.bounds.minY - offset) < 0.5, "scrolled to \(offset) with no stuck header")
+        ctx.expect(container.pinned.label == nil && abs(clip.bounds.minY - offset) < 0.5, "scrolled to \(offset) with no stuck header")
         let mask = scroll.layer?.mask as? CAGradientLayer
         let alpha = (mask?.colors as? [CGColor])?.first?.alpha ?? 1
         ctx.expect(offset > 0 ? alpha < 1 : alpha == 1, "the top edge fades only while scrolled", "offset \(offset), alpha \(alpha)")
@@ -135,26 +147,17 @@ extension UISuites {
       checkTop(0)
       let frame = w.frame
       defer { w.setFrame(frame, display: true) }
-      @MainActor func onBottomEdge() -> Bool {
-        guard let sticky = container.sticky else { return false }
-        return abs(sticky.top - (container.bounds.height - sticky.height)) < 0.5 && abs(container.scroll.frame.height - sticky.top) < 0.5
-      }
-      @MainActor func state() -> String {
-        "list \(container.bounds.height) pt, pinned at \(container.sticky.map { "\($0.top)" } ?? "nil"), pages to \(container.scroll.frame.height)"
-      }
       for (label, dh) in [("shorter", -200.0), ("taller again", 200.0)] {
-        // Each step from a right sticky: a wrong one left by the step before would be corrected by this one.
-        list.updateStickyRow()
-        try ctx.require(onBottomEdge(), "\(label): on the bottom edge before", state())
+        try ctx.require(underLocked(), "\(label): under the Locked part before", state())
         let before = container.bounds.height
         var f = w.frame
         f.size.height += dh
         f.origin.y -= dh
         w.setFrame(f, display: true)
         try await ctx.waitUntil("the list is \(label)", timeout: 3) { abs(container.bounds.height - (before + dh)) < 1 }
-        // Nothing scrolls the list here: a stale sticky stays put.
-        let settled = await ctx.poll(timeout: 1) { onBottomEdge() }
-        ctx.expect(settled, "\(label): on the list's new bottom edge, the pages ending at its top", state())
+        // Nothing scrolls the list here: a stale split stays put.
+        let settled = await ctx.poll(timeout: 1) { underLocked() }
+        ctx.expect(settled, "\(label): still under the Locked part, in view", state())
       }
 
       // The same growth from a workspace switch: a workspace whose set of favorites is empty shows none (only while a
@@ -191,27 +194,26 @@ extension UISuites {
         try await ctx.waitUntil("\(label): current, the applets \(favorites ? "shown" : "gone")", timeout: 3) {
           d.e2eCurrentWorkspaceID() == tree.ws && (app.sidebar.dropFrames.favorites != nil) == favorites
         }
-        // Read once the list has its new height: before it, the old sticky still matches the old one.
+        // Read once the list has its new height: before it, the old split still matches the old one.
         try await ctx.waitUntil("\(label): the list is \(favorites ? "shorter" : "taller")", timeout: 3) {
           favorites ? container.bounds.height < before - 1 : container.bounds.height > before + 1
         }
-        let settled = await ctx.poll(timeout: 1) { onBottomEdge() }
-        ctx.expect(settled, "\(label): on the list's bottom edge, the pages ending at its top", state())
+        let settled = await ctx.poll(timeout: 1) { underLocked() }
+        ctx.expect(settled, "\(label): under the Locked part, in view", state())
       }
 
-      // Scrolled to the hairline, the button is in its own place; a click on the copy before that opens a page right
-      // under the hairline, after the Pinned section.
+      // A click on the button opens a page right under the hairline, after the Pinned section.
       await d.e2eSelectWorkspace(id: shared.ws)
       await d.e2eSelectTab(id: shared.order[0])
-      try await ctx.waitUntil("back on the bottom edge", timeout: 3) { onBottomEdge() }
-      let sticky = try ctx.unwrap(container.sticky, "pin")
-      let copy = container.convert(NSRect(x: 0, y: sticky.top, width: container.bounds.width, height: sticky.height), to: nil)
-      // (On the button: the copy's lower row, under the hairline's.)
-      await E2EInput.click(at: NSPoint(x: copy.minX + 70, y: copy.minY + RowSize.pitch / 2), in: w)
+      try await ctx.waitUntil("back under the Locked part", timeout: 3) { underLocked() }
+      let mainTable = try ctx.unwrap(container.main.scroll.documentView as? NSTableView, "Main's table")
+      let buttonRow = try ctx.unwrap((0..<mainTable.numberOfRows).first { list.row($0, in: mainTable)?.debugID == "create.main" }, "the button's row")
+      let button = mainTable.convert(mainTable.rect(ofRow: buttonRow), to: nil)
+      await E2EInput.click(at: NSPoint(x: button.minX + 70, y: button.midY), in: w)
       try await ctx.waitUntil("a New Page was opened", timeout: 3) { ctx.order(d, shared.ws).count == shared.order.count + 1 }
       let added = try ctx.unwrap(ctx.order(d, shared.ws).first { !shared.order.contains($0) }, "new page")
       ctx.expectEqual(ctx.order(d, shared.ws).firstIndex(of: added), 36, "right after the Locked section, before the unlocked pages")
-      try await ctx.waitUntil("the list scrolled to it: the button in its own place above it", timeout: 3) {
+      try await ctx.waitUntil("Main's part shows it, the button in its own place above it", timeout: 3) {
         container.sticky == nil && d.e2eSidebarRowFrame(tabID: added) != nil
       }
       if let c = E2EDrivers.commands, c.e2eIsCommandBarOpen {
@@ -223,7 +225,7 @@ extension UISuites {
 
     // Main's title stays while scrolling. Scrolled into the Pinned section, Main's
     // title sticks alone on the top edge; scrolled past the line, the line and New Page stick under it.
-    s.test("sidebar: scrolled into the Locked section only Main's title sticks, past the line the line and New Page stick under it",
+    s.test("sidebar: scrolled into the Locked section its part keeps Main's title stuck on its top edge; Main's part past its line sticks the line and New Page",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
@@ -231,7 +233,6 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Stuck title", tree: (1...34).map { ("\($0)", []) })
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
       let container = try ctx.unwrap(list.container, "list container")
-      let table = try ctx.unwrap(list.table, "table")
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
@@ -245,30 +246,141 @@ extension UISuites {
         list.rows.first?.debugID == "header.main" && list.rows.firstIndex { $0.debugID == "actions" } == 16
       }
       let title = TabListDividerView.height(atTop: true)
-      let clip = container.main.scroll.contentView
-      @MainActor func scroll(to y: CGFloat) {
+      // Main's title and the Locked pages are the Pinned part, the line, New Page and the other pages Main's
+      // (`TabListContainerView.pinned`), each scrolling on its own.
+      let pinnedTable = try ctx.unwrap(container.pinned.scroll.documentView as? NSTableView, "the Pinned part's table")
+      try await ctx.waitUntil("the Locked pages in their own part", timeout: 3) {
+        container.pinnedHeight > 0 && pinnedTable.numberOfRows > 0
+          && pinnedTable.rect(ofRow: pinnedTable.numberOfRows - 1).maxY > container.pinnedHeight + 0.5
+      }
+      @MainActor func scroll(_ part: TabListContainerView.Part, to y: CGFloat) {
+        let clip = part.scroll.contentView
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
-        container.main.scroll.reflectScrolledClipView(clip)
+        part.scroll.reflectScrolledClipView(clip)
       }
 
-      scroll(to: 120)
+      scroll(container.pinned, to: 120)
       try await ctx.waitUntil("into the locked pages: the title stuck alone", timeout: 3) {
-        container.main.label?.section == .main && abs((container.main.label?.height ?? 0) - title) < 0.5
+        container.pinned.label?.section == .main && abs((container.pinned.label?.height ?? 0) - title) < 0.5
       }
-      ctx.expectEqual(list.stuckTitleAloneRow(in: table), 0, "the title alone is the stuck label")
+      ctx.expect(container.main.label == nil, "Main's part, not scrolled, sticks nothing")
       ctx.capture(w, "stuck-title-alone")
 
-      let line = try ctx.unwrap(list.rows.firstIndex { $0.debugID == "actions" }, "the line's row")
-      scroll(to: table.rect(ofRow: line).maxY + 60)
+      scroll(container.main, to: 60)
       let unit = WorkspaceActionsRow.rowHeight(atTop: false) + RowSize.pitch
-      try await ctx.waitUntil("past the line: the line and New Page under the title", timeout: 3) {
-        abs((container.main.label?.height ?? 0) - (title + unit)) < 0.5
+      try await ctx.waitUntil("Main's part past the line: the line and New Page stuck", timeout: 3) {
+        abs((container.main.label?.height ?? 0) - unit) < 0.5
       }
-      ctx.expect(list.stuckTitleAloneRow(in: table) == nil, "no longer the title alone")
+      ctx.expect(container.pinned.label?.section == .main, "the title stays stuck above")
       ctx.capture(w, "stuck-title-and-unit")
 
-      scroll(to: 0)
-      try await ctx.waitUntil("at the top: nothing stuck", timeout: 3) { container.main.label == nil }
+      scroll(container.pinned, to: 0)
+      scroll(container.main, to: 0)
+      try await ctx.waitUntil("at the top: nothing stuck", timeout: 3) { container.main.label == nil && container.pinned.label == nil }
+    }
+
+    // The Pinned pages and Main's others are two scroll parts, and one section to use: a drop on Main's label is the top of
+    // the pages under New Page, picking a page up moves no row, and a workspace opens with each part at its top.
+    s.test("sidebar: with a long Locked section picking a page up moves no row, one dropped on Main's label lands under New Page, unlocked, and a workspace opens with the part without its page in front at its top",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.pinnedSectionOn()
+      let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
+      let app = try ctx.unwrap(adapter.app, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
+      @MainActor func offset(_ part: TabListContainerView.Part) -> CGFloat { part.scroll.contentView.bounds.minY }
+      /// A workspace of 40 pages, its first `locked` locked and the 37th in front.
+      @MainActor func workspace(_ name: String, locked: Int = 36) async throws -> E2ETree {
+        let t = try await ctx.workspace(d, name, tree: (1...40).map { ("\(name)\($0)", []) })
+        for id in t.order.prefix(locked) { if let tab = adapter.tab(id), !tab.pinned { app.actions.togglePin(tab, notify: false) } }
+        await d.e2eSelectTab(id: t.order[36])
+        try await ctx.waitUntil("\(name): the Locked pages scroll in their part", timeout: 3) {
+          list.rows.firstIndex { $0.debugID == "actions" } == locked && container.pinnedHeight > 0
+            && (list.pinTable.map { $0.rect(ofRow: 35).maxY } ?? 0) > container.pinnedHeight + 0.5
+        }
+        await E2EInput.settle(0.3)
+        return t
+      }
+      let a = try await workspace("A")
+      @MainActor func pickUp(_ id: String) async throws -> E2EDragGesture {
+        try await ctx.env.ensureForeground(w)
+        let src = try ctx.unwrap(await ctx.rowFrame(d, id), "the page's row")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+        await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y), duration: 0.08)
+        try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
+        await g.hover(0.2)
+        return g
+      }
+
+      // No side pages: the drag's empty Side section goes under Main's rows, taking no room from the parts.
+      let pinnedBefore = container.pinnedHeight
+      let rowBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: a.order[36]), "the first unlocked page's row")
+      var g = try await pickUp(a.order[37])
+      ctx.expectEqual(container.pinnedHeight, pinnedBefore, "the Locked part keeps its height")
+      ctx.expect(d.e2eSidebarRowFrame(tabID: a.order[36]).map { abs($0.minY - rowBefore.minY) < 1 } == true, "no row moved",
+                 "\(rowBefore.minY) → \(d.e2eSidebarRowFrame(tabID: a.order[36])?.minY ?? -1)")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+
+      // Two side pages bring Main's label, in the Locked pages' part.
+      for id in a.order.suffix(2) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
+      try await ctx.waitUntil("Main's label", timeout: 3) { list.rows.first?.debugID == "header.main" }
+      await d.e2eSelectTab(id: a.order[36])
+      await E2EInput.settle(0.3)
+      let side = a.order[39]
+      g = try await pickUp(side)
+      let label = try ctx.unwrap(list.rowRectInWindow(0), "Main's label")
+      await g.move(to: NSPoint(x: label.midX, y: label.midY), duration: 0.35)
+      await g.hover(0.15)
+      ctx.expectEqual(adapter.dragHoveredTarget(), "createPage", "Main's label stands for New Page")
+      await g.release()
+      try await ctx.waitUntil("the page is in Main", timeout: 3) { ctx.tab(d, side)?.area == .main }
+      ctx.expectEqual(adapter.tab(side)?.pinned, false, "not locked")
+      ctx.expectEqual(ctx.order(d, a.ws).firstIndex(of: side), 36, "first under New Page")
+
+      // The Locked pages scrolled down, then another workspace: its Locked pages from the first.
+      let clip = container.pinned.scroll.contentView
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: 300))
+      container.pinned.scroll.reflectScrolledClipView(clip)
+      ctx.expect(offset(container.pinned) > 200, "scrolled into the Locked pages")
+      let b = try await workspace("B")
+      ctx.expectEqual(d.e2eCurrentWorkspaceID(), b.ws, "the other workspace")
+      ctx.expect(abs(offset(container.pinned)) < 0.5, "its Locked pages from their top", "\(offset(container.pinned)) pt")
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: 300))
+      container.pinned.scroll.reflectScrolledClipView(clip)
+      await d.e2eSelectWorkspace(id: a.ws)
+      try await ctx.waitUntil("back, the Locked pages from their top", timeout: 3) {
+        d.e2eCurrentWorkspaceID() == a.ws && abs(offset(container.pinned)) < 0.5
+      }
+
+      // Every page locked: the drag's drop area for the empty Main takes no room from them either, and one let go where
+      // it was picked up stays there.
+      let c = try await workspace("C", locked: 40)
+      let last = try ctx.unwrap(c.order.last { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > RowSize.pitch - 1 }, "the last Locked page in view")
+      let allPinned = container.pinnedHeight
+      g = try await pickUp(last)
+      ctx.expectEqual(container.pinnedHeight, allPinned, "every page locked: the Locked part keeps its height")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      ctx.expectEqual(ctx.order(d, c.ws), c.order, "let go in its place: nothing moved")
+      ctx.expectEqual(adapter.tab(last)?.pinned, true, "still locked")
+
+      // As many as just leave room for the drag's Side section: its drop area doesn't grow into theirs.
+      let dragRows = TabListRowMetrics.actionsRowHeight(atTop: false) + RowSize.pitch + TabListRowMetrics.dividerHeight(atTop: false)
+        + TabListRowMetrics.emptyDropAreaHeight(for: .side, width: list.table?.bounds.width ?? 0)
+      let count = Int((container.bounds.height - dragRows) / RowSize.pitch)
+      let e = try await ctx.workspace(d, "E", tree: (1...count).map { ("E\($0)", []) })
+      for id in e.order { if let tab = adapter.tab(id), !tab.pinned { app.actions.togglePin(tab, notify: false) } }
+      try await ctx.waitUntil("E: every page locked", timeout: 3) { list.rows.firstIndex { $0.debugID == "actions" } == count }
+      await E2EInput.settle(0.3)
+      let fitting = container.pinnedHeight
+      ctx.log("\(count) locked pages: \(fitting) pt, \(container.bounds.height - fitting - dragRows) pt free with the drag's rows")
+      g = try await pickUp(try ctx.unwrap(e.order.last, "the last page"))
+      ctx.expectEqual(container.pinnedHeight, fitting, "a list that just fits: the Locked part keeps its height")
+      await g.release()
+      try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      ctx.expect(e.order.allSatisfy { adapter.tab($0)?.pinned == true }, "every page still locked")
     }
 
     // Speed: a scroll step reads the pinned New Page row and the stuck labels again only

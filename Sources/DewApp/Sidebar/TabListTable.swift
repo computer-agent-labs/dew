@@ -90,8 +90,9 @@ final class TabListNSTableView: NSTableView {
   }
 }
 
-/// The list in two parts, top to bottom: Shared and Main, then the Side section, which starts right under Main or sits
-/// on the list's bottom edge as tall as its pages, growing up to 70 % of the window's height (`SideSectionPlacement`).
+/// The list in three parts, top to bottom: the Pinned section, Main's pages under their hairline and New Page button,
+/// then the Side section. Each is as tall as its rows while they all fit; else they share the list's height
+/// (`SidebarSectionShares`) and each scrolls in its own.
 /// Each part is a scroll view and, under it, a copy of the part's New Page row while
 /// that row is pinned to the part's bottom edge (`StickyCreatePageRow`). The scroll view then ends at
 /// the copy's top, so the pages behind it can't be hovered or clicked. The pages fade out over a scroll view's last
@@ -204,6 +205,9 @@ final class TabListContainerView: NSView {
     fileprivate init(scroll: NSScrollView) { self.scroll = scroll }
   }
 
+  /// The Pinned section, with Main's label above it (`SidebarRowsBuilder.pinnedPartEnd`): above `main`, hidden without
+  /// rows (`SidebarSectionShares`).
+  let pinned: Part
   /// Shared and Main (everything when there's no Side section).
   let main: Part
   /// The Side section, under `main`.
@@ -214,15 +218,23 @@ final class TabListContainerView: NSView {
   var sticky: StickyPlace? { main.sticky }
   /// The Side part's top edge from the list's, nil while there's no Side section (`main` takes the whole list).
   private(set) var sideTop: CGFloat?
+  /// The Pinned part's height, on the list's top edge (0: no such part, `main` starts at the top).
+  private(set) var pinnedHeight: CGFloat = 0
+  /// The bottom part's height when its section scrolls (nil: down to the list's bottom edge): it ends on a row's edge,
+  /// the few points under it left empty, so no row is cut at the list's bottom (`SidebarSectionShares`).
+  private(set) var bottomPartHeight: CGFloat?
+  /// Every part, top to bottom.
+  var parts: [Part] { [pinned, main, side] }
   /// Called when the list's size changes (the controller places the Side section and re-reads the pins).
   var onResize: (() -> Void)?
 
-  init(scroll: NSScrollView, sideScroll: NSScrollView) {
+  init(pinnedScroll: NSScrollView, scroll: NSScrollView, sideScroll: NSScrollView) {
+    pinned = Part(scroll: pinnedScroll)
     main = Part(scroll: scroll)
     side = Part(scroll: sideScroll)
     super.init(frame: .zero)
     clipsToBounds = true
-    for part in [main, side] {
+    for part in [pinned, main, side] {
       part.scroll.wantsLayer = true
       addSubview(part.scroll)
       part.stickyRow.prepare()
@@ -244,6 +256,7 @@ final class TabListContainerView: NSView {
       }
     }
     side.scroll.isHidden = true
+    pinned.scroll.isHidden = true
   }
 
   @available(*, unavailable)
@@ -393,7 +406,7 @@ final class TabListContainerView: NSView {
   /// its unit in the same place at the same height, which would keep the copy: Clear on it would close the pages of
   /// the workspace shown before.
   func dropCopies() {
-    for part in [main, side] {
+    for part in parts {
       part.labelCollapseWork?.cancel()
       part.labelCollapseWork = nil
       part.scrollShift = 0
@@ -415,7 +428,7 @@ final class TabListContainerView: NSView {
   /// Where one of the list's scroll views shows its pages, in window coordinates: its frame without the strip under its
   /// stuck section label, where the pages going under the label are hidden (`place`). Nil: not one of this list's.
   func pagesArea(of scroll: NSScrollView) -> NSRect? {
-    guard let part = [main, side].first(where: { $0.scroll === scroll }), !scroll.isHidden else { return nil }
+    guard let part = parts.first(where: { $0.scroll === scroll }), !scroll.isHidden else { return nil }
     let hidden = min(labelBottom(in: part), part.frame.height)
     let visibleHeight = part.sticky.map { max(0, $0.top) } ?? part.frame.height
     let area = NSRect(x: part.frame.minX, y: part.frame.minY + (isFlipped ? hidden : 0), width: part.frame.width,
@@ -437,10 +450,37 @@ final class TabListContainerView: NSView {
     Self.slide(layer, by: from - top, smoothPinDrop: smoothPinDrop)
   }
 
+  /// Sets the bottom part's height when its section scrolls (nil: to the list's bottom edge).
+  func setBottomPartHeight(_ height: CGFloat?) {
+    guard height != bottomPartHeight else { return }
+    // A part scrolled to its end stays at its end (its last row in view) as it gets shorter: AppKit keeps its top.
+    let part = sideTop == nil ? main : side
+    let clip = part.scroll.contentView
+    let end = part.scroll.documentView?.frame.height ?? 0
+    let atEnd = clip.bounds.minY > 0.5 && clip.bounds.maxY >= end - 0.5
+    bottomPartHeight = height
+    place()
+    if atEnd, clip.bounds.maxY < end - 0.5 {
+      clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, end - clip.bounds.height)))
+      part.scroll.reflectScrolledClipView(clip)
+    }
+  }
+
+  /// Sets the Pinned part's height (0: none). `animated` slides Main's part from where it's drawn, as `setSideTop`.
+  func setPinnedHeight(_ height: CGFloat, animated: Bool, smoothPinDrop: Bool = false) {
+    guard height != pinnedHeight else { return }
+    let from = pinnedHeight + Self.slideOffset(of: main.scroll.layer)
+    pinnedHeight = height
+    place()
+    for layer in [main.scroll.layer, main.stickyRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
+    guard animated, abs(from - height) > 0.5, let layer = main.scroll.layer else { return }
+    Self.slide(layer, by: from - height, smoothPinDrop: smoothPinDrop)
+  }
+
   /// Ends the slides still in flight (the Side part's and the pinned rows'): a row change without animation (another
   /// workspace, a drop) puts everything in its place at once, even where that place didn't change.
   func endSlides() {
-    for layer in [side.scroll.layer, main.stickyRow.layer, side.stickyRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
+    for layer in [side.scroll.layer, main.scroll.layer, main.stickyRow.layer, side.stickyRow.layer] { layer?.removeAnimation(forKey: "dew.slide") }
   }
 
   /// Where the parts' pinned New Page rows are drawn, Main's then the Side section's (top edges in the list, with any
@@ -516,7 +556,7 @@ final class TabListContainerView: NSView {
   // Pointer action: none — a scroll over the pinned rows goes to the list
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
-    let part = sideTop.map { point.y >= $0 } == true ? side : main
+    let part = sideTop.map { point.y >= $0 } == true ? side : point.y < pinnedHeight ? pinned : main
     part.scroll.scrollWheel(with: event)
   }
 
@@ -537,10 +577,17 @@ final class TabListContainerView: NSView {
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
     let split = sideTop.map { min(max(0, $0), bounds.height) }
+    let pinnedEdge = min(max(0, pinnedHeight), split ?? bounds.height)
     let width = tableWidth
-    main.frame = NSRect(x: 0, y: 0, width: width, height: split ?? bounds.height)
-    side.frame = NSRect(x: 0, y: split ?? bounds.height, width: width, height: split.map { bounds.height - $0 } ?? 0)
+    pinned.frame = NSRect(x: 0, y: 0, width: width, height: pinnedEdge)
+    pinned.scroll.isHidden = pinnedEdge <= 0
+    let mainHeight = (split ?? bounds.height) - pinnedEdge
+    main.frame = NSRect(x: 0, y: pinnedEdge, width: width,
+                        height: split == nil ? min(mainHeight, bottomPartHeight ?? .infinity) : mainHeight)
+    side.frame = NSRect(x: 0, y: split ?? bounds.height, width: width,
+                        height: split.map { min(bounds.height - $0, bottomPartHeight ?? .infinity) } ?? 0)
     side.scroll.isHidden = split == nil
+    place(pinned)
     place(main)
     place(side)
   }
@@ -621,8 +668,7 @@ final class TabListContainerView: NSView {
 
   /// The list's length changed (pages added or taken away): its bottom edge fades out or not as it now runs on or ends.
   fileprivate func updatePagesFades() {
-    updatePagesFade(in: main, ifChanged: true)
-    updatePagesFade(in: side, ifChanged: true)
+    for part in parts { updatePagesFade(in: part, ifChanged: true) }
   }
 
   /// Masks `view` so its content fades to `endAlpha` over the `bottomFade` points above `edge` (from the view's top)
@@ -675,9 +721,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   weak var table: NSTableView?
   /// The Side section, from its New Side Page button (`SideSectionPlacement`).
   weak var sideTable: NSTableView?
+  /// The Pinned section, with Main's label above it: the rows above Main's hairline (`SidebarSectionShares`).
+  weak var pinTable: NSTableView?
   weak var container: TabListContainerView? {
     didSet {
-      for part in [oldValue?.main, oldValue?.side].compactMap({ $0 }) {
+      for part in oldValue?.parts ?? [] {
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: part.scroll.contentView)
         NotificationCenter.default.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: part.scroll)
         NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: part.scroll.documentView)
@@ -693,7 +741,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         self?.scheduleHoverReconcile()
         self?.keepFrontInView()
       }
-      for part in [container.main, container.side] {
+      for part in container.parts {
         let clip = part.scroll.contentView
         clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: clip)
@@ -806,6 +854,39 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       widthRows = nil
       rowsVersion &+= 1
       sideStart = splitIndex(for: rows)
+      pinEnd = pinnedIndex(for: rows, sideStart: sideStart)
+    }
+  }
+  /// Where Main's part starts in `rows` (0 without a Pinned part): `pinTable` shows the rows before it, `table` the rows
+  /// from it to `sideStart` (`SidebarRowsBuilder.pinnedPartEnd`).
+  private(set) var pinEnd = 0
+
+  private func pinnedIndex(for newRows: [SidebarRow], sideStart: Int) -> Int {
+    guard pinTable != nil else { return 0 }
+    return min(SidebarRowsBuilder.pinnedPartEnd(in: newRows), sideStart)
+  }
+
+  /// The first row of `rows` that `table` shows.
+  func start(of table: NSTableView) -> Int { table === sideTable ? sideStart : table === pinTable ? 0 : pinEnd }
+
+  /// The rows of `rows` that `table` shows.
+  func rowRange(of table: NSTableView) -> Range<Int> {
+    if table === sideTable { return sideStart..<max(sideStart, rows.count) }
+    if table === pinTable { return 0..<pinEnd }
+    return pinEnd..<max(pinEnd, sideStart)
+  }
+
+  /// `table`'s part of the list.
+  func part(of table: NSTableView) -> TabListContainerView.Part? {
+    guard let container else { return nil }
+    return table === sideTable ? container.side : table === pinTable ? container.pinned : container.main
+  }
+
+  /// Each part with its table, top to bottom.
+  private var partTables: [(part: TabListContainerView.Part, table: NSTableView)] {
+    guard let container else { return [] }
+    return [(container.pinned, pinTable), (container.main, table), (container.side, sideTable)].compactMap { part, table in
+      table.map { (part, $0) }
     }
   }
   /// Where the Side section starts in `rows` (`rows.count` without one): `table` shows the rows before it, `sideTable`
@@ -851,12 +932,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// The list's tables, top to bottom.
-  var tables: [NSTableView] { [table, sideTable].compactMap { $0 } }
+  var tables: [NSTableView] { [pinTable, table, sideTable].compactMap { $0 } }
 
   /// The table showing row `i` of `rows`, and the row's index there.
   func place(ofRow i: Int) -> (table: NSTableView, row: Int)? {
     guard i >= 0, i < rows.count else { return nil }
-    if i < sideStart { return table.map { ($0, i) } }
+    if i < pinEnd { return pinTable.map { ($0, i) } }
+    if i < sideStart { return table.map { ($0, i - pinEnd) } }
     return sideTable.map { ($0, i - sideStart) }
   }
 
@@ -935,7 +1017,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// it as it was); the cells, the selection and a rename in progress are the same views, laid out again.
   private func textSizeChanged() {
     guard let container else { return }
-    let parts = [table, sideTable].compactMap { $0 }
+    let parts = tables
     // The top row in view of each part, and how far into it the list was scrolled.
     let anchors: [(part: NSTableView, row: Int, into: CGFloat)] = parts.compactMap { part in
       guard let clip = part.enclosingScrollView?.contentView, clip.bounds.minY > 0 else { return nil }
@@ -1046,6 +1128,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard pendingSwitchScroll else { return }
     pendingSwitchScroll = false
     let held = tables.compactMap { $0 as? TabListNSTableView }.filter(\.holdsContent)
+    // Main's parts without the page in front (the pinned pages, or the others) open at their top, not where the last
+    // workspace's were scrolled to.
+    let front = workspace?.activeTab.flatMap { rowIndex(ofTab: $0.id) }.flatMap { place(ofRow: $0)?.table }
+    let atTop = [pinTable, table].compactMap { $0 }.filter { $0 !== front }
     if held.contains(where: { keptRowViews.contains(ObjectIdentifier($0)) }) {
       // The kept views go to the rows in view where the list will be scrolled to, before it scrolls: a held table's
       // scroll would put every view it has out of view (its visible rect is empty while held) and into the reuse queue.
@@ -1056,7 +1142,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         // Where the list will show: the active row's place, else where it is now, both within the new list's length
         // (a shorter list brings the scroll back up).
         let content = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
-        let y = target.flatMap { $0.table === table ? $0.y : nil } ?? clip.bounds.minY
+        let y = atTop.contains(where: { $0 === table }) ? 0 : target.flatMap { $0.table === table ? $0.y : nil } ?? clip.bounds.minY
         let visible = NSRect(x: clip.bounds.minX, y: max(0, min(y, content - clip.bounds.height)),
                              width: clip.bounds.width, height: clip.bounds.height)
         placeKeptRowViews(in: table, visible: visible)
@@ -1064,6 +1150,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       for table in held { table.holdsContent = false }
     }
     if container?.window != nil {
+      for table in atTop { table.scroll(NSPoint.zero) }
       scrollToActive()
     }
     var released = false
@@ -1083,7 +1170,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let container else { return }
     NSAnimationContext.runAnimationGroup { ctx in
       ctx.duration = 0
-      for part in [container.main, container.side] {
+      for part in container.parts {
         let clip = part.scroll.contentView
         clip.animator().setBoundsOrigin(clip.bounds.origin)
       }
@@ -1258,7 +1345,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         frozenActionsLayout = nil
       }
       if !base.hasSecondaryTabs, let container, let table {
-        let mainH = Self.contentHeight(of: table)
+        let mainH = Self.contentHeight(of: table) + (pinTable.map { Self.contentHeight(of: $0) } ?? 0)
         let sideNaturalH = TabListRowMetrics.dividerHeight(atTop: false)
           + TabListRowMetrics.emptyDropAreaHeight(for: .side, width: max(1, table.bounds.width))
         sideInMainScroll = mainH + sideNaturalH > container.bounds.height + 0.5
@@ -1383,8 +1470,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func apply(_ newRows: [SidebarRow], update: RowUpdate, dragModeChanged: Bool = false,
                      previousFrozenActionsLayout: (atTop: Bool, followsHeader: Bool)? = nil) -> Bool {
     clearPinDropTransitionLayers()
-    guard let table, let sideTable else { rows = newRows; return false }
-    let old = rows, oldStart = sideStart
+    guard let table, let sideTable, let pinTable else { rows = newRows; return false }
+    let old = rows, oldStart = sideStart, oldPin = pinEnd
     // A row kept on a folder's card whose ends changed (a page came or went next to it) draws its new part of the card.
     var keepsCells = update != .reload
     defer {
@@ -1414,6 +1501,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if update == .reload || update == .keep, !SidebarSwitchFixes.reusesCells {
       rows = newRows
       let launchTally = LaunchTally.begin()
+      pinTable.reloadData()
       table.reloadData()
       sideTable.reloadData()
       LaunchTally.end("tabList.reload", launchTally)
@@ -1428,12 +1516,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // workspace switch tore down every row's hosting view and made new ones (on a 491-page workspace the teardown
       // alone was ~11 % of the main thread's switch time). Removed this way, the cells wait for reuse and the new
       // rows take them, as rows scrolled into view do.
-      let newStart = splitIndex(for: newRows)
+      let newStart = splitIndex(for: newRows), newPin = pinnedIndex(for: newRows, sideStart: newStart)
       rows = newRows
       // The launch's first fill comes this way with cells reused (the default): its tally as `reloadData`'s above.
       let launchTally = LaunchTally.begin()
       defer { LaunchTally.end("tabList.reload", launchTally) }
-      for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
+      for (part, after) in [(pinTable, newPin), (table, newStart - newPin), (sideTable, newRows.count - newStart)] {
         let before = part.numberOfRows
         NSAnimationContext.runAnimationGroup { ctx in
           ctx.duration = 0
@@ -1448,12 +1536,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     let animate = update == .animated && app.preferences.enableAnimations
     // Each table takes its part of the rows (a page moved between Main and Side leaves one and comes into the other).
-    let newStart = splitIndex(for: newRows)
-    let oldMain = Array(old[..<oldStart]), newMain = Array(newRows[..<newStart])
-    let pinDropOnly = Self.isPinDropOnlyChange(old: oldMain, new: newMain)
+    let newStart = splitIndex(for: newRows), newPin = pinnedIndex(for: newRows, sideStart: newStart)
+    let oldMain = Array(old[oldPin..<oldStart]), newMain = Array(newRows[newPin..<newStart])
+    let pinDropOnly = Self.isPinDropOnlyChange(old: Array(old[..<oldStart]), new: Array(newRows[..<newStart]))
+    // Main's first: its row is the one the hairline's height change is for.
     let changes = [
       plan(table, from: oldMain, to: newMain, animate: animate, smoothPinDrop: pinDropOnly),
       plan(sideTable, from: Array(old[oldStart...]), to: Array(newRows[newStart...]), animate: animate),
+      plan(pinTable, from: Array(old[..<oldPin]), to: Array(newRows[..<newPin]), animate: animate, smoothPinDrop: pinDropOnly),
     ]
     // When `.actions` changes height context (row 0 under title, row 1 under "Main", or under pinned rows),
     // re-configure its row and notify the table so its height and bar position update immediately (and when sliding for
@@ -1466,8 +1556,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       if i == 1, case .header(.main) = list[0].kind { return .afterHeader }
       return .normal
     }
-    let oldKind = actionsKind(in: oldMain, frozen: previousFrozenActionsLayout)
-    let newKind = actionsKind(in: newMain, frozen: frozenActionsLayout)
+    let oldKind = actionsKind(in: Array(old[..<oldStart]), frozen: previousFrozenActionsLayout)
+    let newKind = actionsKind(in: Array(newRows[..<newStart]), frozen: frozenActionsLayout)
     let actionsHeightRow: Int? = oldKind != newKind ? newMain.firstIndex(where: { Self.isActions($0) }) : nil
     var actionsOldBottom: CGFloat?
     if actionsHeightRow != nil, let oldActionsIdx = oldMain.firstIndex(where: { Self.isActions($0) }),
@@ -1500,7 +1590,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // On drag start/end, `.createPage` keeps its RowID while morphing between "+ New Page" and the quiet drop strip:
     // reconfigure kept cells in both tables and update heights immediately (0 pt shift).
     if dragModeChanged {
-      for (partTable, partRows) in [(table, newMain), (sideTable, Array(newRows[newStart...]))] {
+      for (partTable, partRows) in [(table, newMain), (sideTable, Array(newRows[newStart...])), (pinTable, Array(newRows[..<newPin]))] {
         var changedHeights = IndexSet()
         for (i, r) in partRows.enumerated() where i < partTable.numberOfRows {
           guard case .createPage = r.kind else { continue }
@@ -1544,9 +1634,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// themselves (`TabRow.showsPin`), their cards through `refreshCards`. False, nothing changed: the pages' rows
   /// differ, or the rows both have come in another order.
   private func keepRowsAcrossSwitch(from old: [SidebarRow], oldStart: Int, to newRows: [SidebarRow]) -> Bool {
-    guard let table, let sideTable else { return false }
-    let newStart = splitIndex(for: newRows)
-    let parts: [(NSTableView, [SidebarRow], [SidebarRow])] = [(table, Array(old[..<oldStart]), Array(newRows[..<newStart])),
+    guard let table, let sideTable, let pinTable else { return false }
+    let newStart = splitIndex(for: newRows), newPin = pinnedIndex(for: newRows, sideStart: newStart)
+    let oldPin = pinEnd
+    let parts: [(NSTableView, [SidebarRow], [SidebarRow])] = [(pinTable, Array(old[..<oldPin]), Array(newRows[..<newPin])),
+                 (table, Array(old[oldPin..<oldStart]), Array(newRows[newPin..<newStart])),
                  (sideTable, Array(old[oldStart...]), Array(newRows[newStart...]))]
     var plans: [(table: NSTableView, plan: SidebarSwitchRows)] = []
     for (part, before, after) in parts {
@@ -1566,7 +1658,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     for (part, plan) in plans where !plan.keptOthers.isEmpty {
-      let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
+      let partRows = Array(rows[rowRange(of: part)])
       for i in plan.keptOthers {
         guard let cell = part.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView else { continue }
         configure(cell, for: partRows[i], atTop: rowAtTop(partRows[i], index: i, in: part))
@@ -1590,17 +1682,17 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// given them there (`placeKeptRowViews`), each once. A table not held gives them their rows at their places now.
   /// `DEW_SWITCH_ROWS_REATTACH=1` (or an earlier one): every row goes and comes, as before.
   private func giveRowsInPlace(_ newRows: [SidebarRow]) {
-    guard let table, let sideTable else { rows = newRows; return }
+    guard let table, let sideTable, let pinTable else { rows = newRows; return }
     // A page's rename still open ends on the page it was for, as when its cell left the window (`resignRename` keeps
     // what was typed): the cell is about to show another page.
     if app.sidebar.renamingTabID != nil, let container, let window = container.window,
        let responder = window.firstResponder as? NSText, responder.isDescendant(of: container) {
       window.makeFirstResponder(nil)
     }
-    let newStart = splitIndex(for: newRows)
+    let newStart = splitIndex(for: newRows), newPin = pinnedIndex(for: newRows, sideStart: newStart)
     rows = newRows
     lastSlides = [:]
-    for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
+    for (part, after) in [(pinTable, newPin), (table, newStart - newPin), (sideTable, newRows.count - newStart)] {
       let before = part.numberOfRows
       let held = (part as? TabListNSTableView)?.holdsContent == true
       // (A row view just removed can still be listed, at -1.)
@@ -1683,7 +1775,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// The row views `part` has below `limit` are given the rows of their places (and their heights noted).
   private func giveKeptRowViews(in part: NSTableView, upTo limit: Int, notingHeights: Bool = true) {
     guard limit > 0 else { return }
-    let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
+    let partRows = Array(rows[rowRange(of: part)])
     var given = 0
     part.enumerateAvailableRowViews { rowView, i in
       guard i >= 0, i < limit, i < partRows.count, rowView.numberOfColumns > 0,
@@ -1751,7 +1843,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// it is (⌥→ / ⌥←, the command bar, a drag sideways, or into the slot its row already showed) would keep drawing its
   /// old depth, as if the change hadn't happened. Only rows with a view: one made later takes its row then.
   private func refreshDepths() {
-    for (table, offset) in [(table, 0), (sideTable, sideStart)] {
+    for (table, offset) in [(pinTable, 0), (table, pinEnd), (sideTable, sideStart)] {
       guard let table else { continue }
       table.enumerateAvailableRowViews { rowView, index in
         let i = offset + index
@@ -1972,7 +2064,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Row `index` of `table` is right under the workspace's title and hairline: the list's first row (the hairline's
   /// own, without a Pinned section).
   private func isListTop(_ index: Int, in table: NSTableView) -> Bool {
-    guard table === self.table else { return false }
+    guard table !== sideTable else { return false }
+    let index = start(of: table) + index
     return index == 0 || (index == 1 && Self.isActions(rows.first))
   }
 
@@ -1985,7 +2078,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func isActionsAtTop(_ index: Int, in table: NSTableView) -> Bool {
     guard table === self.table else { return false }
     if let frozen = frozenActionsLayout { return frozen.atTop }
-    return index == 0
+    return start(of: table) + index == 0
   }
 
   /// `.actions` at row 1 directly under Main's section label (no pinned pages): centers the hairline symmetrically between
@@ -1993,7 +2086,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func isActionsAfterHeader(_ index: Int, in table: NSTableView) -> Bool {
     guard table === self.table else { return false }
     if let frozen = frozenActionsLayout { return frozen.followsHeader }
-    guard index == 1, case .header(.main)? = rows.first?.kind else { return false }
+    guard start(of: table) + index == 1, case .header(.main)? = rows.first?.kind else { return false }
     return true
   }
 
@@ -2053,7 +2146,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func tableWidthChanged(_ table: NSTableView) {
     // In the middle of a row change the table's rows aren't the controller's yet: the change measures its rows itself.
     guard table.numberOfRows == numberOfRows(in: table) else { return }
-    let start = table === sideTable ? sideStart : 0
+    let start = self.start(of: table)
     let found = widthRows ?? rows.indices.filter {
       switch rows[$0].kind {
       case .emptyDropArea, .pinDropArea: return true
@@ -2062,7 +2155,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     widthRows = found
     var changed = IndexSet()
-    for i in found where i >= start && i - start < table.numberOfRows {
+    for i in found where rowRange(of: table).contains(i) && i - start < table.numberOfRows {
       let index = i - start
       if abs(rowHeight(rows[i], in: table, at: index) - table.rect(ofRow: index).height) >= 0.5 { changed.insert(index) }
     }
@@ -2083,24 +2176,44 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Whether that drop area grew to fit the split screen's icon (`SideSectionPlacement.dropAreaGrows`).
   private var sideDropAreaGrows = false
 
-  /// Puts the Side section right under Main, or on the list's bottom edge as tall as its pages once Main reaches it, up
-  /// to 70 % of the window's height, and sizes an empty Side section's drop area during a drag: as tall as its text
+  /// Gives each section its share of the list's height (`SidebarSectionShares`), the next right under it, and sizes an
+  /// empty Side section's drop area during a drag: as tall as its text
   /// needs, like Main's, or with the split screen's icon above its text on the list's bottom edge once Main fills the
   /// list (`SideSectionPlacement`). Runs after every row change and when the list's size changes.
   func placeSideSection(animated: Bool, smoothPinDrop: Bool = false) {
     guard let container, let table, let sideTable else { return }
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("tabList.placeSide", launchTally) }
+    let listHeight = container.bounds.height
+    let pinned = pinTable.map { sectionShape(of: $0) }
+    // An empty Main's drop area in a drag is counted only while everything fits: else it's under Main's part, to scroll
+    // to (New Page takes the page too), and the parts keep the heights they had before the drag.
+    func mainShape(beside side: CGFloat) -> SidebarSectionShares.Section {
+      let main = sectionShape(of: table)
+      let fits = (pinned?.natural ?? 0) + main.natural + side <= listHeight + 0.5
+      return fits || app.sidebar.tabDrag == nil ? main : sectionShape(of: table, countingDropArea: false)
+    }
+    // Classic sidebar's New Page row comes last and stays on its part's bottom edge, over the pages: the parts reach the
+    // list's bottom edge there, and the row ends level with the workspace column's last tile. (In a drag an empty Side
+    // section's rows in Main's scroll come after it.)
+    let lastRow = rows.last { row in
+      switch row.kind {
+      case .header(.side), .emptyDropArea(.side): return !sideInMainScroll
+      default: return true
+      }
+    }
+    let endsOnNewPage = if case .createPage? = lastRow?.kind { true } else { false }
     guard sideStart < rows.count else {
+      let main = mainShape(beside: 0)
       container.setSideTop(nil, animated: false)
       sideDropAreaHeight = nil
       sideDropAreaGrows = false
+      let shares = SidebarSectionShares.heights([pinned, main].compactMap { $0 }, room: listHeight)
+      container.setPinnedHeight(pinned == nil ? 0 : shares[0], animated: animated, smoothPinDrop: smoothPinDrop)
+      // Main scrolling in its share: it ends on its last whole row.
+      container.setBottomPartHeight(shares.last.flatMap { $0 < main.natural - 0.5 && !endsOnNewPage ? $0 : nil })
       return
     }
-    let windowHeight = container.window?.contentView?.bounds.height ?? container.bounds.height
-    let listTop = container.window?.contentView.map { $0.bounds.height - container.convert(NSPoint.zero, to: nil).y } ?? 0
-    let listHeight = container.bounds.height
-    let mainHeight = Self.contentHeight(of: table)
     // While a page is dragged an empty Side section is its drop area, counted at the height its text needs.
     let drop = (0..<sideTable.numberOfRows).last.flatMap { i -> Int? in
       if case .emptyDropArea(.side)? = row(i, in: sideTable)?.kind { return i } else { return nil }
@@ -2110,27 +2223,35 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     let natural = TabListRowMetrics.emptyDropAreaHeight(for: .side, width: sideTable.bounds.width)
     let sideHeight = others.map { $0 + natural } ?? Self.contentHeight(of: sideTable)
-    // While its drop area is the target the Side section stays where it is, grown or not. The area is
-    // there because the dragged side pages are shown elsewhere; as the target it takes their slot out of Main, and
-    // following Main's rows would move it from under the pointer: up with a short Main, leaving the pointer under it,
-    // or down from the mark when Main no longer fills the list without the slot, the next move making the slot again.
-    // A list shrinking under it raises it, so it still fits on the bottom edge (`heldTop`).
+    // An empty Side section's drop area grows by the split screen's icon once the parts above fill the list.
     let held = drop != nil && (app.sidebar.tabDrag?.hoveredTarget == .emptyArea(.side) || app.sidebar.tabDrag?.keptEmpty == .side)
-      ? container.sideTop.map {
-        SideSectionPlacement.heldTop(current: $0, mainHeight: mainHeight, sideHeight: sideHeight, grows: sideDropAreaGrows,
-                                     listTop: listTop, listHeight: listHeight, windowHeight: windowHeight)
-      } : nil
-    let top = held ?? SideSectionPlacement.top(mainHeight: mainHeight, sideHeight: sideHeight, dragging: drop != nil,
-                                               listTop: listTop, listHeight: listHeight, windowHeight: windowHeight)
+    let grows = held ? sideDropAreaGrows
+      : drop != nil && SideSectionPlacement.dropAreaGrows(mainHeight: (pinned?.natural ?? 0) + mainShape(beside: sideHeight).natural,
+                                                          sideHeight: sideHeight, listHeight: listHeight)
+    var side = sectionShape(of: sideTable)
+    if let others {
+      // One row: a short list never takes the drop area away from under its label.
+      side = .init(ends: [others + natural + (grows ? SideSectionPlacement.dropAreaIconRoom : 0)], chromeRows: 1)
+    }
+    let main = mainShape(beside: side.natural)
+    let shares = SidebarSectionShares.heights([pinned, main, side].compactMap { $0 }, room: listHeight)
+    let pinnedShare = pinned == nil ? 0 : shares[0]
+    let mainShare = shares[shares.count - 2], sideShare = shares[shares.count - 1]
+    var top = pinnedShare + mainShare
+    // A whole Side section under a long Main: Main takes the points left.
+    if endsOnNewPage, mainShare < main.natural - 0.5, sideShare >= side.natural - 0.5 { top = max(top, listHeight - sideShare) }
+    // While its drop area is the target the Side section stays where it is, grown or not: following the rows above
+    // would move it from under the pointer. A list shrinking under it raises it, so it still fits on the bottom edge.
+    if held, let current = container.sideTop { top = max(0, min(current, listHeight - side.natural)) }
+    container.setPinnedHeight(pinnedShare, animated: animated, smoothPinDrop: smoothPinDrop)
     container.setSideTop(top, animated: animated, smoothPinDrop: smoothPinDrop)
+    // The Side section scrolling in its share: it ends on its last whole row.
+    container.setBottomPartHeight(drop == nil && !held && !endsOnNewPage && sideShare < side.natural - 0.5 ? sideShare : nil)
     guard let drop, let others else {
       sideDropAreaHeight = nil
       sideDropAreaGrows = false
       return
     }
-    let grows = held != nil
-      ? sideDropAreaGrows
-      : SideSectionPlacement.dropAreaGrows(mainHeight: mainHeight, sideHeight: sideHeight, listHeight: listHeight)
     sideDropAreaGrows = grows
     let height = grows
       ? SideSectionPlacement.dropAreaHeight(natural: natural, sideHeight: listHeight - top, others: others)
@@ -2149,6 +2270,22 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     keeper?.keptRowsRect = nil
   }
 
+  /// `table`'s section as the list lays it out, for its share of the list's height (`SidebarSectionShares`). An empty Side
+  /// section in Main's scroll (`sideInMainScroll`) isn't counted: Main keeps the height it had before the drag.
+  private func sectionShape(of table: NSTableView, countingDropArea: Bool = true) -> SidebarSectionShares.Section {
+    var shown = Array(rows[rowRange(of: table)].prefix(table.numberOfRows))
+    if let end = shown.firstIndex(where: { row in
+      switch row.kind {
+      case .header(.side): return sideInMainScroll
+      case .emptyDropArea(.main): return !countingDropArea
+      default: return false
+      }
+    }) {
+      shown.removeSubrange(end...)
+    }
+    return .init(rows: shown, ends: shown.indices.map { table.rect(ofRow: $0).maxY })
+  }
+
   /// The height of `table`'s rows, laid out in full.
   private static func contentHeight(of table: NSTableView) -> CGFloat {
     table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
@@ -2162,11 +2299,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     (table as? TabListNSTableView)?.scrollsByRows == true ? contentHeight(of: table) : table.frame.height
   }
 
-  /// The Main list has more rows than its part of the sidebar shows: it scrolls. (Tips: "too many pages" is this,
+  /// The Main list has more rows than its parts of the sidebar show (pinned pages, or the others): it scrolls. (Tips: "too many pages" is this,
   /// whatever their number.)
   var mainListOverflows: Bool {
-    guard let table, let clip = container?.main.scroll.contentView else { return false }
-    return Self.contentHeight(of: table) > clip.bounds.height + 1
+    partTables.contains { part, table in
+      table !== sideTable && Self.contentHeight(of: table) > part.scroll.contentView.bounds.height + 1
+    }
   }
 
   // MARK: Scrolling under a dragged page
@@ -2188,7 +2326,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // As far as the list can move under them: its own height.
     let margin = Int((container.bounds.height / RowSize.pitch).rounded(.up)) + 1
     var tops: [SidebarRow.RowID: CGFloat] = [:]
-    for i in max(0, visible.location - margin)..<min(sideStart, visible.location + visible.length + margin) {
+    for i in max(0, visible.location - margin)..<min(table.numberOfRows, visible.location + visible.length + margin) {
       guard let row = row(i, in: table) else { continue }
       var y = table.rect(ofRow: i).minY - offset
       if let layer = table.rowView(atRow: i, makeIfNecessary: false)?.layer, let shown = layer.presentation() {
@@ -2241,7 +2379,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Side section's when it shows (`DragEdgeScroll`).
   func dragScrollParts() -> [DragEdgeScroll.Part]? {
     guard let container, let table, let sideTable, let content = container.window?.contentView else { return nil }
-    return [(0, container.main, table), (1, container.side, sideTable)].compactMap { id, part, table in
+    // Top to bottom; Main keeps id 0 and the Side section 1, the Pinned part is 2.
+    let pinned = pinTable.map { [(2, container.pinned, $0)] } ?? []
+    return (pinned + [(0, container.main, table), (1, container.side, sideTable)]).compactMap { id, part, table in
       let visibleHeight = part.sticky.map { max(0, $0.top) } ?? part.frame.height
       guard !part.scroll.isHidden, visibleHeight > 0 else { return nil }
       // Use the stationary part bounds (not `part.scroll.frame`, which shifts down during stuck lock-drop reveal).
@@ -2263,7 +2403,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
       return DragEdgeScroll.Part(id: id, top: top, bottom: top + visibleHeight,
                                  labelHeight: labelHeight, canScrollUp: offset > 0.5,
-                                 canScrollDown: offset < end - 0.5)
+                                 canScrollDown: offset < end - 0.5, ownBottomZone: id == 2,
+                                 roomBelow: id == (container.sideTop == nil ? 0 : 1) ? max(0, container.bounds.height - part.frame.maxY) : 0)
     }
   }
 
@@ -2279,16 +2420,18 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// edge, the slot following them as they scroll by. On the Side section's first rows while they scroll Main down
   /// (`zone`): on Main's last rows in view, half a row up from its edge, the slot going down with them.
   func dragHitY(_ y: CGFloat, zone: (part: Int, edge: DragEdgeScroll.Edge)?) -> CGFloat {
-    guard let parts = dragScrollParts(), let first = parts.first, let last = parts.last else { return y }
-    if y < first.top || y > last.bottom {
+    guard let parts = dragScrollParts(), let top = parts.first, let last = parts.last else { return y }
+    if y < top.top || y > last.bottom {
       guard DragEdgeScroll.zones(parts).contains(where: { $0.contains(y) }) else { return y }
-      return y < first.top ? first.top + 0.5 : last.bottom - 0.5
+      return y < top.top ? top.top + 0.5 : last.bottom - 0.5
     }
+    // Main's part (the rules below are Main's and the Side section's).
+    guard let first = parts.first(where: { $0.id == 0 }) else { return y }
     if sideInMainScroll, let header = emptySideHeaderInMain(),
        y >= header.frameTopY, y < header.frameTopY + header.height, y >= first.top, y <= first.bottom {
       return max(first.top + 0.5, header.frameTopY - RowSize.pitch / 2)
     }
-    guard parts.count > 1, y > first.bottom else { return y }
+    guard parts.contains(where: { $0.id == 1 }), y > first.bottom else { return y }
     let scrollsMain = zone.map { $0 == (0, .bottom) } == true
     guard scrollsMain || isOnEmptySideLabel(y, parts: parts) else { return y }
     // Main's rows can end above its part's edge: the Side section held where it was over a slot taken out of Main
@@ -2304,11 +2447,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   private func isOnEmptySideLabel(_ y: CGFloat, parts: [DragEdgeScroll.Part]) -> Bool {
-    if parts.count > 1, y >= parts[1].top, y < parts[1].top + parts[1].labelHeight, let sideTable,
+    if let side = parts.first(where: { $0.id == 1 }), y >= side.top, y < side.top + side.labelHeight, let sideTable,
        case .emptyDropArea? = row(1, in: sideTable)?.kind {
       return true
     }
-    if sideInMainScroll, let first = parts.first, let header = emptySideHeaderInMain(),
+    if sideInMainScroll, let first = parts.first(where: { $0.id == 0 }), let header = emptySideHeaderInMain(),
        y >= first.top, y <= first.bottom, y >= header.frameTopY, y < header.frameTopY + header.height {
       return true
     }
@@ -2336,8 +2479,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Scrolls part `id` of `dragScrollParts` by `dy` points (down the list when positive), as far as its rows go. Returns
   /// whether it moved.
   func scrollDragPart(_ id: Int, by dy: CGFloat) -> Bool {
-    guard let container, let table = id == 0 ? table : sideTable else { return false }
-    let scroll = id == 0 ? container.main.scroll : container.side.scroll
+    guard let container, let table = id == 0 ? table : id == 2 ? pinTable : sideTable else { return false }
+    let scroll = id == 0 ? container.main.scroll : id == 2 ? container.pinned.scroll : container.side.scroll
     stopFollowing()
     return !scroll.isHidden && scrollPart(scroll, of: table, by: dy) != nil
   }
@@ -2597,8 +2740,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// list is there already). `fromTop`: the smallest offset that shows it, as if the list were at its top.
   private func scrollTarget(forRow i: Int, fromTop: Bool = false) -> (table: NSTableView, y: CGFloat)? {
     guard let container, let (table, row) = place(ofRow: i), row < table.numberOfRows,
-          let clip = table.enclosingScrollView?.contentView else { return nil }
-    let part = table === sideTable ? container.side : container.main
+          let clip = table.enclosingScrollView?.contentView, let part = part(of: table) else { return nil }
     let rect = table.rect(ofRow: row)
     var visible = clip.documentVisibleRect
     if fromTop { visible.origin.y = 0 }
@@ -2838,43 +2980,49 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       return (.stuckLabel, overPill)
     }
 
-    // Unscrolled: the hairline is a real row in `table`.
-    let local = table.convert(point, from: nil)
-    guard table.visibleRect.contains(local) else { return (.none, false) }
-    let count = numberOfRows(in: table)
+    // Unscrolled: the hairline is a real row in `table`, Main's label and a revealed drop area above it in `pinTable`'s
+    // (`pinEnd`). Their rects in the window, where each is in view.
     var headerIdx: Int?
     var dropIdx: Int?
     var actionsIdx: Int?
-    for i in 0..<min(count, sideStart) {
-      switch row(i, in: table)?.kind {
-      case .header(.main)?: headerIdx = i
-      case .pinDropArea(taken: false)?: dropIdx = i
-      case .actions?: actionsIdx = i
+    for i in 0..<min(rows.count, sideStart) {
+      switch rows[i].kind {
+      case .header(.main): headerIdx = i
+      case .pinDropArea(taken: false): dropIdx = i
+      case .actions: actionsIdx = i
       default: break
       }
       if actionsIdx != nil { break }
     }
-    guard let actionsIdx else { return (.none, false) }
-    let actionsRect = table.rect(ofRow: actionsIdx)
-    let headerRect = headerIdx.map { table.rect(ofRow: $0) }
-    let dropRect = dropIdx.map { table.rect(ofRow: $0) }
-    if !SidebarDragFixes.inPlaceIdlePinHover, pinDropReveal == .table {
-      let inDrop = dropRect?.contains(local) == true
-      let inActions = actionsRect.contains(local)
-      let inHeader = headerRect?.contains(local) == true
-      guard inDrop || inActions || inHeader else { return (.none, false) }
-      guard uncovered || isFrontmost(table, at: point, in: window) else { return (.none, false) }
-      // If the animated row insertion hasn't committed yet (`dropRect == nil`), the pointer in `actionsRect` will land inside the inserted drop pill.
-      return (.table, dropRect != nil ? inDrop : inActions)
+    func shownRect(_ i: Int?) -> (rect: NSRect, table: NSTableView)? {
+      guard let i, let (t, r) = place(ofRow: i), r < t.numberOfRows, !t.isHiddenOrHasHiddenAncestor else { return nil }
+      let rect = t.rect(ofRow: r).intersection(t.visibleRect)
+      guard !rect.isEmpty else { return nil }
+      return (t.convert(rect, to: nil), t)
     }
-    let inHeader = headerRect?.contains(local) == true
+    guard let actions = shownRect(actionsIdx) else { return (.none, false) }
+    let actionsRect = actions.rect
+    let header = shownRect(headerIdx)
+    let drop = shownRect(dropIdx)
+    let local = point
+    let under = [actions, header, drop].compactMap { $0 }.first { $0.rect.contains(local) }?.table ?? table
+    if !SidebarDragFixes.inPlaceIdlePinHover, pinDropReveal == .table {
+      let inDrop = drop?.rect.contains(local) == true
+      let inActions = actionsRect.contains(local)
+      let inHeader = header?.rect.contains(local) == true
+      guard inDrop || inActions || inHeader else { return (.none, false) }
+      guard uncovered || isFrontmost(under, at: point, in: window) else { return (.none, false) }
+      // If the animated row insertion hasn't committed yet (`drop == nil`), the pointer in `actionsRect` will land inside the inserted drop pill.
+      return (.table, drop != nil ? inDrop : inActions)
+    }
+    let inHeader = header?.rect.contains(local) == true
     let inActions = actionsRect.contains(local)
     guard inHeader || inActions else { return (.none, false) }
     if !inHeader {
       let triggerMaxX = max(actionsRect.minX + 24, actionsRect.maxX - buttonsKeepOut)
       guard local.x < triggerMaxX else { return (.none, false) }
     }
-    guard uncovered || isFrontmost(table, at: point, in: window) else { return (.none, false) }
+    guard uncovered || isFrontmost(under, at: point, in: window) else { return (.none, false) }
     return (.table, !inHeader)
   }
 
@@ -3070,12 +3218,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   // MARK: New Page row kept in view
 
   /// Each part's New Page rows, in the part's own row indexes (made again when the rows change).
-  private var stickyAnchors: (main: [StickyCreatePageRow.Anchor], side: [StickyCreatePageRow.Anchor])?
+  private var stickyAnchors: [ObjectIdentifier: [StickyCreatePageRow.Anchor]]?
   private func anchors(in table: NSTableView) -> [StickyCreatePageRow.Anchor] {
-    let anchors = stickyAnchors ?? (StickyCreatePageRow.anchors(in: Array(rows[..<sideStart])),
-                                    StickyCreatePageRow.anchors(in: Array(rows[sideStart...])))
+    let anchors = stickyAnchors ?? Dictionary(uniqueKeysWithValues: tables.map { table in
+      (ObjectIdentifier(table), StickyCreatePageRow.anchors(in: Array(rows[rowRange(of: table)])))
+    })
     stickyAnchors = anchors
-    return table === sideTable ? anchors.side : anchors.main
+    return anchors[ObjectIdentifier(table)] ?? []
   }
   private var updatingSticky = false
 
@@ -3087,7 +3236,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
     if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updateStickyRow() } else { SidebarCellCounters.stickySkips += 1 }
     if let container, let clip = note.object as? NSClipView {
-      let part = clip === container.scroll.contentView ? container.main : container.side
+      let part = container.parts.first { $0.scroll.contentView === clip } ?? container.main
       container.updatePagesFade(in: part, ifChanged: true)
     }
     scheduleHoverReconcile()
@@ -3126,8 +3275,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// excluding any pinned New Page row at the part's bottom edge.
   func containsPart(of table: NSTableView, at windowPoint: NSPoint) -> Bool {
     guard let container else { return false }
-    let part = table === sideTable ? container.side : container.main
-    guard !part.scroll.isHidden else { return false }
+    guard let part = part(of: table), !part.scroll.isHidden else { return false }
     let height = part.sticky.map { max(0, $0.top) } ?? part.frame.height
     let visible = NSRect(x: part.frame.minX, y: part.frame.minY, width: part.frame.width, height: height)
     return visible.contains(container.convert(windowPoint, from: nil))
@@ -3181,7 +3329,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// on every scroll step, as before).
   private func stickyHolds() -> Bool {
     guard !updatingSticky, let container else { return false }
-    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+    for (part, table) in partTables.map({ ($0.part, $0.table as NSTableView?) }) {
       guard let table else { continue }
       guard let reading = stickyReadings[ObjectIdentifier(table)], let sticky = reading.sticky, let label = reading.label else { return false }
       let now = stickyInputs(part, table, in: container)
@@ -3199,7 +3347,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     updatingSticky = true
     defer { updatingSticky = false }
     SidebarCellCounters.stickyUpdates += 1
-    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+    for (part, table) in partTables.map({ ($0.part, $0.table as NSTableView?) }) {
       guard let table else { continue }
       let clip = part.scroll.contentView
       // Resizing the scroll view can move its scroll offset (at the end of the list): read the sticky again.
@@ -3219,12 +3367,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// `keepRowsAcrossSwitch`): the rows themselves, each table's row count, and every cell made showing its own row.
   /// Empty when all is right.
   func rowsMismatchFreshReading() -> [String] {
-    guard let workspace, let table, let sideTable else { return ["no list"] }
+    guard let workspace, let table, let sideTable, let pinTable else { return ["no list"] }
     let fresh = SidebarRowsBuilder.rows(for: workspace, drag: app.sidebar.tabDrag, revealPinDropArea: pinDropReveal == .table,
                                         hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
     var wrong: [String] = []
     if fresh.map(\.id) != rows.map(\.id) { wrong.append("rows: \(rows.count) listed, \(fresh.count) read afresh") }
-    if table.numberOfRows != sideStart { wrong.append("Main's table: \(table.numberOfRows) rows, \(sideStart) listed") }
+    if pinTable.numberOfRows != pinEnd { wrong.append("Pinned's table: \(pinTable.numberOfRows) rows, \(pinEnd) listed") }
+    if table.numberOfRows != sideStart - pinEnd { wrong.append("Main's table: \(table.numberOfRows) rows, \(sideStart - pinEnd) listed") }
     if sideTable.numberOfRows != rows.count - sideStart {
       wrong.append("Side's table: \(sideTable.numberOfRows) rows, \(rows.count - sideStart) listed")
     }
@@ -3241,7 +3390,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// that kept them, `stickyHolds`, kept the right ones).
   func stickyMatchesFreshReading() -> Bool {
     guard let container else { return true }
-    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+    for (part, table) in partTables.map({ ($0.part, $0.table as NSTableView?) }) {
       guard let table else { continue }
       let offset = part.scroll.contentView.bounds.minY
       var range = StickyOffsetRange(offset: offset)
@@ -3257,12 +3406,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// the rows change): the first row of its anchored unit (its line and its New Page button, `StickyCreatePageRow`).
   /// The Main and Side titles stick
   /// above it (`titleRow`, `updateStuckLabels`).
-  private var headerRows: (main: [Int], side: [Int])?
+  private var headerRows: [ObjectIdentifier: [Int]]?
   private func headers(in table: NSTableView) -> [Int] {
     func indexes(_ part: ArraySlice<SidebarRow>) -> [Int] { StickyCreatePageRow.anchors(in: Array(part)).map(\.row) }
-    let headers = headerRows ?? (indexes(rows[..<sideStart]), indexes(rows[sideStart...]))
+    let headers = headerRows ?? Dictionary(uniqueKeysWithValues: tables.map { table in
+      (ObjectIdentifier(table), indexes(rows[rowRange(of: table)]))
+    })
     headerRows = headers
-    return table === sideTable ? headers.side : headers.main
+    return headers[ObjectIdentifier(table)] ?? []
   }
 
   /// The height of an anchored unit's rows as the list lays them out.
@@ -3276,8 +3427,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// on the part's top edge once scrolled past, the anchored unit under it once that's scrolled past too.
   /// The title row stuck alone on `table`'s part (scrolled into its pinned pages, the unit not yet under it), nil
   /// otherwise.
-  private var stuckTitleAlone: (main: Int?, side: Int?) = (nil, nil)
-  func stuckTitleAloneRow(in table: NSTableView) -> Int? { table === sideTable ? stuckTitleAlone.side : stuckTitleAlone.main }
+  private var stuckTitleAlone: (main: Int?, side: Int?, pinned: Int?) = (nil, nil, nil)
+  func stuckTitleAloneRow(in table: NSTableView) -> Int? {
+    table === sideTable ? stuckTitleAlone.side : table === pinTable ? stuckTitleAlone.pinned : stuckTitleAlone.main
+  }
 
   private func titleRow(in table: NSTableView) -> Int? {
     let want: TabListSection = table === sideTable ? .side : .main
@@ -3325,14 +3478,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// is dragged too: held on it, the page is on the first row wholly under it (`DragController.tabListHit`).
   private func updateStuckLabels() {
     guard let container else { return }
-    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+    for (part, table) in partTables.map({ ($0.part, $0.table as NSTableView?) }) {
       guard let table else { continue }
       let inputs = stickyInputs(part, table, in: container)
       var range = StickyOffsetRange(offset: part.scroll.contentView.bounds.minY)
       let (label, stuckTitle) = stuckLabel(in: part, table: table, range: &range)
       stickyReadings[ObjectIdentifier(table), default: (nil, nil)].label = (inputs, range)
       let alone = stuckTitle.flatMap { $0.unit ? nil : $0.row }
-      if table === sideTable { stuckTitleAlone.side = alone } else { stuckTitleAlone.main = alone }
+      if table === sideTable { stuckTitleAlone.side = alone } else if table === pinTable { stuckTitleAlone.pinned = alone } else { stuckTitleAlone.main = alone }
       let animate = app.preferences.enableAnimations && table === self.table
       let revealed = (label?.dropHeight ?? 0) > 0
       let pinDrag = label?.pinDrag == true
@@ -3429,8 +3582,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// under the label: hidden, and no place to drop a page on (`DragController.tabListHit`).
   func stuckLabelBottom(in table: NSTableView) -> CGFloat? {
     guard let container else { return nil }
-    let part = table === sideTable ? container.side : container.main
-    guard part.label != nil, !part.scroll.isHidden else { return nil }
+    guard let part = part(of: table), part.label != nil, !part.scroll.isHidden else { return nil }
     return part.scroll.contentView.bounds.minY + max(0, container.labelBottom(in: part) - part.scrollShift)
   }
 
@@ -3442,7 +3594,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if !PinnedSection.isEnabled {
       // Classic sidebar, as before the Pinned section: not a hidden button's (its list holds a fresh New Page), and
       // never above its section's first row.
-      let partRows = Array(table === sideTable ? rows[sideStart...] : rows[..<sideStart])
+      let partRows = Array(rows[rowRange(of: table)])
       for anchor in anchors(in: table) where sectionsWithNewPageButton.contains(anchor.section) {
         let rect = table.rect(ofRow: anchor.row)
         let content = StickyCreatePageRow.contentRow(of: anchor.row, section: anchor.section, in: partRows)
@@ -3474,7 +3626,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard app.sidebar.tabDrag == nil, let (table, row) = place(ofRow: i), numberOfRows(in: table) == table.numberOfRows else { return 0 }
     guard let anchor = anchors(in: table).first(where: { row < $0.row }) else { return 0 }
     if !PinnedSection.isEnabled {
-      let partRows = Array(table === sideTable ? rows[sideStart...] : rows[..<sideStart])
+      let partRows = Array(rows[rowRange(of: table)])
       guard StickyCreatePageRow.contentRow(of: anchor.row, section: anchor.section, in: partRows) <= row,
             sectionsWithNewPageButton.contains(anchor.section) else { return 0 }
     }
@@ -3524,12 +3676,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Row `index` of `tableView`.
   func row(_ index: Int, in tableView: NSTableView) -> SidebarRow? {
     guard index >= 0, index < numberOfRows(in: tableView) else { return nil }
-    return rows[safe: (tableView === sideTable ? sideStart : 0) + index]
+    return rows[safe: start(of: tableView) + index]
   }
 
   // MARK: NSTableViewDataSource / Delegate
 
-  func numberOfRows(in tableView: NSTableView) -> Int { tableView === sideTable ? rows.count - sideStart : sideStart }
+  func numberOfRows(in tableView: NSTableView) -> Int { rowRange(of: tableView).count }
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
     let launchTally = LaunchTally.begin()

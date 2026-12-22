@@ -5,13 +5,13 @@ import AppKit
 import DewCore
 
 /// The Side section follows Main, and under a long Main sits on the list's bottom edge as tall as its pages, growing
-/// with them up to 70 % of the window's height (`SideSectionPlacement`): in a short workspace it's right under Main,
+/// with them until the two share the list evenly (`SidebarSectionShares`): in a short workspace it's right under Main,
 /// in a long one Main scrolls above it. While a page is dragged it works as Main: with pages, the placeholder where
 /// the page lands among them and no drop area; empty, a drop area the size of Main's, which only once Main fills the
 /// list grows on the list's bottom edge to fit the split screen's icon.
 extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {
-    s.test("sidebar: the Side section follows Main, grows with its pages up to 70 % of the window, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
+    s.test("sidebar: the Side section follows Main, grows with its pages until it shares the list evenly with Main, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
@@ -22,15 +22,19 @@ extension UISuites {
       let table = try ctx.unwrap(list.table, "table")
       let sideTable = try ctx.unwrap(list.sideTable, "side table")
       let content = try ctx.unwrap(w.contentView, "content view")
-      let mark = content.bounds.height * SideSectionPlacement.markFractionOfWindow
 
       @MainActor func mainHeight() -> CGFloat { table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0 }
       @MainActor func sideHeight() -> CGFloat {
         sideTable.numberOfRows > 0 ? sideTable.rect(ofRow: sideTable.numberOfRows - 1).maxY : 0
       }
-      /// The Side section on the list's bottom edge, as tall as its rows.
+      /// The Side section on the list's bottom edge, as tall as its rows: under a Main that scrolls, less the few points
+      /// under Main's last whole row (`SidebarSectionShares`), left empty under the Side section.
       @MainActor func sideFitsItsPages() -> Bool {
-        container.sideTop.map { abs($0 - (container.bounds.height - sideHeight())) < 0.5 } == true
+        container.sideTop.map { let gap = container.bounds.height - sideHeight() - $0; return gap > -0.5 && gap < RowSize.pitch } == true
+      }
+      /// The Side section right under Main's rows (Main's label and pinned pages are the Pinned part above Main's).
+      @MainActor func underMain() -> Bool {
+        container.sideTop.map { abs($0 - (container.pinnedHeight + mainHeight())) < 0.5 } == true
       }
       /// The Side section's top edge from the window's top edge.
       @MainActor func sideTopInWindow() -> CGFloat? {
@@ -75,15 +79,14 @@ extension UISuites {
         dropArea().map { sideTable.convert(NSPoint(x: $0.midX, y: $0.midY), to: nil) }
       }
 
-      // A short workspace: the Side section right under Main, as before, and far above the mark.
+      // A short workspace: the Side section right under Main, as before.
       let short = try await ctx.workspace(d, "SideShort", tree: [("a", []), ("b", []), ("s1", []), ("s2", [])])
       makeSidePages([short["s1"], short["s2"]])
       try await ctx.waitUntil("two side pages", timeout: 3) { [short["s1"], short["s2"]].allSatisfy { ctx.tab(d, $0)?.area == .side } }
       try await ctx.waitUntil("the Side section right under Main", timeout: 3) {
-        container.sideTop.map { abs($0 - mainHeight()) < 0.5 } == true
+        underMain()
       }
-      ctx.log("window \(content.bounds.height) pt, mark \(mark) pt; short: Side at \(sideTopInWindow() ?? -1) pt, Main \(mainHeight()) pt")
-      ctx.expect((sideTopInWindow() ?? .infinity) < mark - 100, "a short Main keeps it well above the mark")
+      ctx.log("window \(content.bounds.height) pt; short: Side at \(sideTopInWindow() ?? -1) pt, Main \(mainHeight()) pt")
 
       // Dragging a main page onto the side pages: as Main, a Side section with pages shows no drop area, only the
       // placeholder where the page lands among them. On the lower half of its last page: after it, the section's end.
@@ -93,7 +96,7 @@ extension UISuites {
       ctx.expectEqual(d.e2eDragProjection()?.anchorTabID, lastShortSide, "the placeholder at its last page")
       ctx.expectEqual(d.e2eDragProjection()?.above, false, "after it")
       ctx.expect(inSideTable(short["a"]), "the placeholder in the Side section")
-      ctx.expect(container.sideTop.map { abs($0 - mainHeight()) < 0.5 } == true, "the Side section stays right under Main")
+      ctx.expect(underMain(), "the Side section stays right under Main")
       await g.hover(0.3)  // the slides (0.1 s) settled
       ctx.capture(w, "side-short-drag")
       let before = d.e2eWorkspaces()
@@ -121,7 +124,7 @@ extension UISuites {
       ctx.log("empty side: drop area \(emptyDrop.minY)–\(emptyDrop.maxY) pt in a \(container.side.frame.height) pt Side section")
       _ = ctx.capture(w, "side-section-empty-side-drop-area")
       ctx.expectEqual((d as? E2EShellAdapter)?.dragHoveredTarget(), "emptyArea", "its drop area is the target")
-      ctx.expect(container.sideTop.map { abs($0 - mainHeight()) < 0.5 } == true, "right under Main")
+      ctx.expect(underMain(), "right under Main")
       ctx.expect(emptyDrop.height < 120, "as tall as its text needs", "\(emptyDrop.height) pt")
       ctx.expect(container.side.frame.height - emptyDrop.maxY > 300, "not down to the bottom of the list")
       ctx.capture(w, "side-empty-drag")
@@ -187,10 +190,15 @@ extension UISuites {
       try await ctx.clickRow(d, w, firstMain)
       await ctx.sleep(0.35)
       g = try await pickUp(threshold["t0"]) { lowerPart(firstMain) }
-      try await ctx.waitUntil("the drop area grown on the bottom edge", timeout: 2) {
-        dropArea().map { abs($0.height - emptyDrop.height - SideSectionPlacement.dropAreaIconRoom) < 1 } == true
+      // (Grown by the icon's room, and by the few points under Main's last whole row, so it reaches the bottom edge.)
+      let grown = await ctx.poll(timeout: 2) {
+        dropArea().map { $0.height - emptyDrop.height - SideSectionPlacement.dropAreaIconRoom }.map { $0 > -1 && $0 < RowSize.pitch } == true
           && sideFitsItsPages()
       }
+      try ctx.require(grown, "the drop area grown on the bottom edge",
+                      "drop area \(dropArea().map { "\($0.height)" } ?? "none") pt (empty \(emptyDrop.height) + icon \(SideSectionPlacement.dropAreaIconRoom)); "
+                        + "list \(container.bounds.height) pt, Pinned part \(container.pinnedHeight), Main's rows \(mainHeight()) in \(container.main.frame.height), "
+                        + "Side at \(container.sideTop.map { "\($0)" } ?? "nil"), its rows \(sideHeight()) in \(container.side.frame.height)")
       let grownTop = try ctx.unwrap(container.sideTop, "Side section")
       ctx.log("threshold: \(fitting) main pages, Main \(mainHeight()) pt with the slot in a \(container.bounds.height) pt list")
       // Over the area where Main's rows would be without the slot.
@@ -207,7 +215,7 @@ extension UISuites {
       ctx.expectEqual(ctx.tab(d, threshold["t0"])?.area, .side, "still a side page")
 
       // A long workspace with two side pages: Main runs past the bottom of the list, so the Side section sits on that
-      // edge as tall as its pages, under the mark, and Main scrolls above it.
+      // edge as tall as its pages, and Main scrolls above it.
       let long = try await ctx.workspace(d, "SideLong", tree: (1...38).map { ("\($0)", []) })
       let o = long.order
       try await ctx.waitUntil("every page has a row", timeout: 3) { o.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil } }
@@ -226,9 +234,6 @@ extension UISuites {
       ctx.expectEqual(sideHeight(), TabListDividerView.height(atTop: false) + 3 * RowSize.pitch, "its label, New Side Page and the two pages")
       ctx.expectEqual(list.row(0, in: sideTable)?.debugID, "header.side", "its label first")
       ctx.expectEqual(list.row(1, in: sideTable)?.debugID, "create.side", "then New Side Page")
-      // On the list's bottom edge, not stopped at the mark: a row or more under it (the sidebar people have keeps its bottom
-      // bar under the list, so the edge is higher than the workspace column's).
-      ctx.expect((sideTopInWindow() ?? 0) > mark + RowSize.pitch, "well under the mark")
       ctx.expect(container.side.sticky == nil && container.side.label == nil, "every row in its place: New Side Page isn't pinned")
       ctx.expect(mainHeight() > container.main.frame.height, "Main runs past it")
       // Main's New Page button is the first row under its hairline, in view at the list's top: no copy
@@ -240,26 +245,31 @@ extension UISuites {
       ctx.expect(d.e2eSidebarRowFrame(tabID: long["37"]) != nil, "the side pages are in sight")
       ctx.capture(w, "side-long-two")
 
-      // More side pages: the Side section grows up, and stops on the mark.
-      makeSidePages([long["36"], long["35"], long["34"], long["33"], long["32"], long["31"]])
-      // Eight in all: as tall as the list is from the mark down in a window up to about 1,350 pt (six don't reach it
-      // in a 1,074 pt window).
-      try await ctx.waitUntil("eight side pages", timeout: 3) { order(long.ws, .side).count == 8 }
-      try await ctx.waitUntil("the Side section on the mark", timeout: 3) { sideTopInWindow().map { abs($0 - mark) < 1 } == true }
-      ctx.log("long, 8 side pages: Side at \(sideTopInWindow() ?? -1) pt, \(sideHeight()) pt of rows in a \(container.side.frame.height) pt part")
+      // More side pages than half the list holds: the Side section grows up until it shares the list with Main, each
+      // part about as tall as the other (`SidebarSectionShares`), each scrolling on its own. (Fewer, it would keep them
+      // all, as tall as its rows.)
+      let more = (27...36).reversed().map { long["\($0)"] }
+      makeSidePages(more)
+      try await ctx.waitUntil("twelve side pages", timeout: 3) { order(long.ws, .side).count == 12 }
+      try await ctx.waitUntil("the Side section in its share of the list", timeout: 3) {
+        container.sideTop != nil && sideHeight() > container.side.frame.height + 0.5
+          && abs(container.main.frame.height - container.side.frame.height) < 2 * RowSize.pitch
+      }
+      ctx.log("long, 12 side pages: Side at \(sideTopInWindow() ?? -1) pt, \(sideHeight()) pt of rows in a \(container.side.frame.height) pt part")
       ctx.expect(sideHeight() > container.side.frame.height, "its pages run past the bottom: it scrolls on its own")
       ctx.expect(container.side.sticky == nil, "New Side Page is at the Side part's top, not on its bottom edge")
 
       // Scrolling Main leaves the Side section where it is.
       let mainPoint = container.convert(NSPoint(x: container.bounds.midX, y: container.main.frame.midY), to: nil)
       let offset = container.scroll.contentView.bounds.minY
+      let sideTopBefore = container.sideTop
       E2EInput.scroll(dy: -200, at: mainPoint, in: w)
       try await ctx.waitUntil("Main scrolled", timeout: 2) { container.scroll.contentView.bounds.minY > offset + 20 }
-      ctx.expect(sideTopInWindow().map { abs($0 - mark) < 1 } == true, "the Side section stays on the mark")
+      ctx.expectEqual(container.sideTop, sideTopBefore, "the Side section stays where it is")
       ctx.capture(w, "side-long")
 
       // Back to two side pages: back down to the bottom edge.
-      makeSidePages([long["36"], long["35"], long["34"], long["33"], long["32"], long["31"]])
+      makeSidePages(more)
       try await ctx.waitUntil("two side pages again", timeout: 3) { order(long.ws, .side).count == 2 }
       try await ctx.waitUntil("the Side section back on the bottom edge", timeout: 3) { sideFitsItsPages() }
       // The last page moved back is Main's active page now: the list slides to it (0.2 s) before a row is picked up.
@@ -294,6 +304,11 @@ extension UISuites {
       try await ctx.waitUntil("no Side section", timeout: 3) { order(long.ws, .side).isEmpty && container.sideTop == nil }
       await ctx.sleep(0.35)
       let toSide = try ctx.unwrap(order(long.ws, .main).dropFirst().first, "a main page")
+      // The pages moved back are at Main's end, and its part slid down to the last one: back up to the page.
+      let mainClip = container.main.scroll.contentView
+      mainClip.scroll(to: NSPoint(x: mainClip.bounds.minX, y: 0))
+      container.main.scroll.reflectScrolledClipView(mainClip)
+      try await ctx.waitUntil("the main page in view", timeout: 2) { d.e2eSidebarRowFrame(tabID: toSide) != nil }
       g = try await pickUp(toSide) {
         let clip = container.main.scroll.contentView
         let docH = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0

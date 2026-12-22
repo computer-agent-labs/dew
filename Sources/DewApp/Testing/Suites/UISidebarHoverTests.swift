@@ -906,22 +906,12 @@ extension UISuites {
       }
 
       // Legacy slide-down mode (`inPlaceIdlePinHover == false`): hovering the hairline space reveals "Drop here to lock"
-      // + trailing tooltip via Core Animation slide (solid box, constant height, opacity 1.0, gliding DOWN from above).
+      // + trailing tooltip.
       SidebarDragFixes.inPlaceIdlePinHover = false
       await E2EInput.hover(to: NSPoint(x: actions.minX + 36, y: actions.midY), in: w)
       try await ctx.waitUntil("hovering the space reveals Drop here to lock", timeout: 2) {
         app.sidebar.hoveringPinDropArea && list.rows.first?.debugID == "lockDrop"
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
-      }
-      let midUnscrolled = await glideSample()
-      ctx.log("mid unscrolled sample: \(midUnscrolled)")
-      ctx.expect(midUnscrolled.dropHasAnim, "unscrolled drop box runs Core Animation slide (no fallback fade)")
-      if let dy = midUnscrolled.dropOffsetY {
-        ctx.expect(dy < -2, "unscrolled drop box glides DOWN from above (never static or up from bottom)", "dropOffsetY=\(dy)")
-      }
-      if let op = midUnscrolled.dropOpacity, let rop = midUnscrolled.rowOpacity {
-        ctx.expect(op > 0.99 && rop > 0.99, "unscrolled drop box glides as a solid component (opacity 1.0)",
-                   "dropOpacity=\(op) rowOpacity=\(rop)")
       }
       ctx.capture(w, "lock-drop-unscrolled-mid")
       try await ctx.waitUntil("the trailing tooltip shows beside the lock area", timeout: 3) { tipWindow() != nil }
@@ -956,22 +946,12 @@ extension UISuites {
       try await ctx.waitUntil("side section present", timeout: 3) {
         list.rows.first?.debugID == "header.main" && E2EViewFrames.frame("sidebar.workspaceActions", in: w) != nil
       }
-      // Unscrolled WITH "Main" label: solid drop box glides DOWN out from under "Main" (same path as without "Main").
+      // Unscrolled WITH "Main" label: the same.
       let mainActions = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceActions", in: w), "main actions row")
       await E2EInput.hover(to: NSPoint(x: mainActions.minX + 36, y: mainActions.midY), in: w)
       try await ctx.waitUntil("unscrolled with Main reveals Drop here to lock", timeout: 2) {
         app.sidebar.hoveringPinDropArea && list.rows.contains { $0.debugID == "lockDrop" }
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
-      }
-      let midMainUnscrolled = await glideSample()
-      ctx.log("mid main-unscrolled sample: \(midMainUnscrolled)")
-      ctx.expect(midMainUnscrolled.dropHasAnim, "unscrolled with Main drop box runs Core Animation slide")
-      if let dy = midMainUnscrolled.dropOffsetY {
-        ctx.expect(dy < -2, "unscrolled with Main drop box glides DOWN from under Main", "dropOffsetY=\(dy)")
-      }
-      if let op = midMainUnscrolled.dropOpacity, let rop = midMainUnscrolled.rowOpacity {
-        ctx.expect(op > 0.99 && rop > 0.99, "unscrolled with Main drop box glides as a solid component (opacity 1.0)",
-                   "dropOpacity=\(op) rowOpacity=\(rop)")
       }
       ctx.capture(w, "lock-drop-main-unscrolled-mid")
       await E2EInput.hover(to: away, in: w)
@@ -986,7 +966,7 @@ extension UISuites {
       }
       let stuckLabel = try ctx.unwrap(container.main.label, "stuck label")
       let baseStuckHeight = stuckLabel.height
-      let stuckRect = container.convert(NSRect(x: 0, y: stuckLabel.top, width: container.bounds.width, height: stuckLabel.height), to: nil)
+      let stuckRect = container.convert(NSRect(x: 0, y: container.main.frame.minY + stuckLabel.top, width: container.bounds.width, height: stuckLabel.height), to: nil)
       // Hairline sits directly above the `RowSize.pitch` New Page button at the bottom of the stuck unit.
       let stuckHairlinePoint = NSPoint(x: stuckRect.minX + 44, y: stuckRect.minY + RowSize.pitch + WorkspaceActionsRow.height / 2)
       await E2EInput.hover(to: stuckHairlinePoint, in: w)

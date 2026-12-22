@@ -221,7 +221,7 @@ extension UISuites {
       await ctx.sleep(0.2)
       let endOrder = mainOrder(long.ws)
       let low = endOrder[endOrder.count - 2], target = endOrder[endOrder.count - 6]
-      let endBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row")
+      let endBefore = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row (\(adapter.e2eSidebarRowDiagnosis(tabID: end)); Main's part \(container.main.frame.height) pt, table \(table.frame.height) pt)")
       g = try await pickUp(low)
       await g.move(to: try ctx.unwrap(d.e2eSidebarRowFrame(tabID: target).map { NSPoint(x: x(), y: $0.maxY - 8) }, "row"),
                    duration: 0.3)
@@ -230,7 +230,7 @@ extension UISuites {
       await g.release()
       try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
       await ctx.sleep(0.2)
-      let endAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row")
+      let endAfter = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: end), "last row after the drop (\(adapter.e2eSidebarRowDiagnosis(tabID: end)); Main's part \(container.main.frame.height) pt)")
       ctx.expect(abs(endAfter.minY - endBefore.minY) < 1, "back where it was before the drag")
       ctx.expectEqual(mainOrder(long.ws).firstIndex(of: low).map { mainOrder(long.ws)[safe: $0 + 1] }, target, "dropped above it")
 
@@ -314,10 +314,10 @@ extension UISuites {
       let firstInView = try ctx.unwrap(order(long.ws, .main).first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page in view")
       let firstFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: firstInView), "its row")
       let stuckHeight = try ctx.unwrap(container.main.label?.height, "the stuck rows' height")
-      // Main's title stays too (the hairline sits directly under it, centered between the label and New Main Page).
-      ctx.expectEqual(stuckHeight, TabListDividerView.height(atTop: true)
-                        + TabListRowMetrics.actionsRowHeight(atTop: false, followsHeader: true) + RowSize.pitch,
-                      "Main's title, the hairline's row under it and the button")
+      // Main's title stays above, in the Pinned part's place (`TabListContainerView.pinned`): the stuck rows are the
+      // hairline's row under it and the button.
+      ctx.expectEqual(stuckHeight, TabListRowMetrics.actionsRowHeight(atTop: false, followsHeader: true) + RowSize.pitch,
+                      "the hairline's row under Main's title and the button")
       ctx.expect(firstFrame.maxY <= mainView.maxY - stuckHeight + 1, "the first page in view starts under the stuck hairline and button")
       ctx.capture(w, "stuck-label-main")
 
@@ -335,7 +335,9 @@ extension UISuites {
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
       await g.hover(0.3)
-      let labelPoint = NSPoint(x: inView(container.main).minX + inView(container.main).width * 0.3, y: inView(container.main).maxY - 16)
+      // (On the stuck button, under the hairline's row: the hairline is the Pin target.)
+      let labelPoint = NSPoint(x: inView(container.main).minX + inView(container.main).width * 0.3,
+                               y: inView(container.main).maxY - stuckHeight + RowSize.pitch / 2)
       await g.move(to: NSPoint(x: labelPoint.x, y: inView(container.main).midY), duration: 0.2)
       await g.move(to: labelPoint, duration: 0.15)
       await g.hover(0.08)
@@ -406,8 +408,8 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
-      for id in long.order.suffix(12) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
-      try await ctx.waitUntil("twelve side pages", timeout: 3) { order(long.ws, .side).count == 12 }
+      for id in long.order.suffix(18) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
+      try await ctx.waitUntil("eighteen side pages", timeout: 3) { order(long.ws, .side).count == 18 }
       // The list takes them on its next pass, and Main's label comes in above its rows: a click before that lands a
       // row too high (on the New Page button, whose Lazy Search then takes every key and hover).
       try await ctx.waitUntil("the list shows the Side section, Main under its label", timeout: 3) {
@@ -416,10 +418,11 @@ extension UISuites {
       await E2EInput.settle(0.2)
       try await ctx.clickRow(d, w, try ctx.unwrap(order(long.ws, .main).first, "first main page"))
       await ctx.sleep(0.35)
-      // Both parts scrolled to the middle of their pages.
+      // Both parts scrolled into their pages, the Side section far enough not to reach its top in the 0.6 s below (there its
+      // label is Main's bottom zone alone, and the slot goes to Main's last rows).
       E2EInput.scroll(dy: -300, at: NSPoint(x: inView(container.main).midX, y: inView(container.main).midY), in: w)
-      E2EInput.scroll(dy: -120, at: NSPoint(x: inView(container.side).midX, y: inView(container.side).midY), in: w)
-      try await ctx.waitUntil("both parts scrolled", timeout: 2) { offsets().main > 100 && offsets().side > 40 }
+      E2EInput.scroll(dy: -280, at: NSPoint(x: inView(container.side).midX, y: inView(container.side).midY), in: w)
+      try await ctx.waitUntil("both parts scrolled", timeout: 2) { offsets().main > 100 && offsets().side > 220 }
       await ctx.sleep(0.3)
 
       let dragged = try ctx.unwrap(order(long.ws, .main).first { (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > RowSize.pitch - 1 }, "a page in view")

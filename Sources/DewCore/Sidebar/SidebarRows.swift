@@ -236,7 +236,7 @@ public enum SidebarRowsBuilder {
     let main = self.mainRows(primary, base: base, drag: drag)
     guard PinnedSection.isEnabled else { return classicSidebarRows(main.pinned + main.rest, secondary, base: base, drag: drag) }
 
-    // Main, top to bottom: its label (next to a Side section, and while a page is dragged), the
+    // Main, top to bottom: its label (next to a Side section, an empty Main too, so each section has its label), the
     // Pinned section, the hairline, the New Page button, the rest (`PinnedSection`). The hairline and the button are
     // there in a drag too: a row that came and went with the page's slot moved every row under the pointer. A workspace
     // without pages or folders has only the button: an empty workspace doesn't need the line.
@@ -253,7 +253,7 @@ public enum SidebarRowsBuilder {
     // button is back above it.
     if !dragging, let page = base.workspace.flatMap(Self.loneFreshNewPage(in:)) { return [.init(kind: .tab(page, section: .main))] }
     var rows: [SidebarRow] = []
-    if base.hasSecondaryTabs && hasMain {
+    if base.hasSecondaryTabs {
       rows.append(.init(kind: .header(.main)))
     }
     rows += main.pinned
@@ -537,14 +537,25 @@ public enum SidebarRowsBuilder {
     return (pinnedRows, rest)
   }
 
+  /// The index of Main's hairline unit in `rows` (its line, or its New Page row without one; with that button hidden, its
+  /// line or the Pin target in its place): the rows before it are the Pinned section's part, with Main's label
+  /// (`SidebarSectionShares`). 0 without one (Classic sidebar, Agents, a lone fresh New Page): Main's part has every row
+  /// above the Side section.
+  public static func pinnedPartEnd(in rows: [SidebarRow]) -> Int {
+    guard PinnedSection.isEnabled else { return 0 }
+    if let anchor = StickyCreatePageRow.anchors(in: rows).first(where: { $0.section == .main }) { return anchor.row }
+    return rows.firstIndex { if case .actions = $0.kind { return true } else { return false } }
+      ?? rows.firstIndex { if case .pinDropArea = $0.kind { return true } else { return false } } ?? 0
+  }
+
   /// The index of the Side section's first row in `rows` (its label; in Agents, Working's, Activity's or Archived's):
-  /// from there on the rows are the Side section's (`SideSectionPlacement`), or nil without one.
+  /// from there on the rows are the Side section's (`SidebarSectionShares`), or nil without one.
   public static func sideSectionStart(in rows: [SidebarRow]) -> Int? {
     rows.firstIndex { row in
       switch row.kind {
       case .header(.side): return true
       // The hub's lower part (Working in the lower half, Activity, Archived at the very bottom): placed as
-      // the Side section is, on the list's bottom edge once Chats fill it (`SideSectionPlacement`).
+      // the Side section is, on the list's bottom edge once Chats fill it (`SidebarSectionShares`).
       case .hubHeader(.working, _), .hubHeader(.activity, _), .hubHeader(.archived, _): return true
       default: return false
       }
@@ -552,65 +563,13 @@ public enum SidebarRowsBuilder {
   }
 }
 
-/// Where the Side section sits in the tab list, with the window's height split in ten and mark 8 the highest it goes.
-/// It follows the Main section, right under its last row. Once Main reaches the bottom of the list, the Side section
-/// sits on the list's bottom edge, as tall as its pages, and grows up as pages are added until it reaches 70 % of the
-/// window's height. Main scrolls above it, and past the mark the Side section scrolls on its own. While a page is
-/// dragged an empty Side section shows its drop area, the size of Main's, and only once Main fills the list does it
-/// grow over Main's pages: on the list's bottom edge, as tall as the split screen's icon and its text need, not up to
-/// the mark. A Side section with pages shows no drop area, as Main.
+/// The empty Side section's drop area while a page is dragged (where the section itself sits: `SidebarSectionShares`). It
+/// is the size of Main's, and only once the rows above fill the list does it grow over them: on the list's bottom edge,
+/// as tall as the split screen's icon and its text need. A Side section with pages shows no drop area, as Main.
 public enum SideSectionPlacement {
-  /// The highest the Side section grows under a long Main, as a fraction of the window's height from its top edge: the
-  /// top of the eighth tenth (mark 8, 791 pt in a 1130 pt window).
-  public static let markFractionOfWindow: CGFloat = 0.7
-  /// Room the Main section keeps above a Side section stopped at the mark in a short window: two rows.
-  public static let minimumMainHeight: CGFloat = 80
-  /// Room the Side section keeps at the bottom of a short list: its New Side Page button and one row.
-  public static let minimumSideHeight: CGFloat = 80
   /// The room a grown drop area adds above its text for the split screen's icon (`EmptyTabsDropAreaView`): the 24 pt
   /// symbol and the 10 pt under it.
   public static let dropAreaIconRoom: CGFloat = 34
-
-  /// The Side section's top, from the list's top edge.
-  /// - Parameters:
-  ///   - mainHeight: the rows above the Side section (Main's), laid out in full.
-  ///   - sideHeight: the Side section's rows, laid out in full; with its drop area, the height its text needs.
-  ///   - dragging: a page is dragged and the Side section shows its drop area (it's empty). Once Main fills the list
-  ///     (`dropAreaGrows`), the drop area is `dropAreaIconRoom` taller.
-  ///   - listTop: the list's top edge, from the window's top edge.
-  ///   - listHeight: the list's height.
-  ///   - windowHeight: the window's height.
-  public static func top(mainHeight: CGFloat, sideHeight: CGFloat, dragging: Bool = false, listTop: CGFloat,
-                         listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
-    let grows = dragging && dropAreaGrows(mainHeight: mainHeight, sideHeight: sideHeight, listHeight: listHeight)
-    return top(under: mainHeight, mainHeight: mainHeight, sideHeight: sideHeight, grows: grows, listTop: listTop,
-               listHeight: listHeight, windowHeight: windowHeight)
-  }
-
-  /// The Side section's top while its drop area is the target, where it stays (`TabListController.placeSideSection`):
-  /// `current`, raised only once the list shrinks under it (a shorter window, the Update ready card) as far as `top`
-  /// would put the section as it is, grown or not: on the bottom edge, no higher than the mark (otherwise a held grown
-  /// section 790 pt into a 936 pt list loses its icon, then its outline's bottom, to the card's 49 pt).
-  /// - Parameters:
-  ///   - current: where the section is.
-  ///   - grows: whether its drop area grew (`dropAreaGrows`) when the hold began.
-  ///   - mainHeight, sideHeight, listTop, listHeight, windowHeight: as `top`.
-  public static func heldTop(current: CGFloat, mainHeight: CGFloat, sideHeight: CGFloat, grows: Bool, listTop: CGFloat,
-                             listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
-    top(under: current, mainHeight: mainHeight, sideHeight: sideHeight, grows: grows, listTop: listTop,
-        listHeight: listHeight, windowHeight: windowHeight)
-  }
-
-  /// The Side section's top no lower than `limit` (Main's rows, or where a held section is).
-  private static func top(under limit: CGFloat, mainHeight: CGFloat, sideHeight: CGFloat, grows: Bool, listTop: CGFloat,
-                          listHeight: CGFloat, windowHeight: CGFloat) -> CGFloat {
-    let mark = windowHeight * markFractionOfWindow - listTop
-    // As tall as its rows, on the list's bottom edge, and no taller than down from the mark; a growing drop area makes
-    // room for the icon above its text.
-    let fitted = max(mark, listHeight - sideHeight - (grows ? dropAreaIconRoom : 0))
-    let top = min(limit, max(fitted, min(mainHeight, minimumMainHeight)))
-    return max(0, min(top, listHeight - minimumSideHeight))
-  }
 
   /// Whether the empty Side section's drop area grows over Main's pages during a drag, to fit the split screen's icon
   /// above its text on the list's bottom edge: only once Main fills the list, so the section with its drop area doesn't
@@ -624,11 +583,131 @@ public enum SideSectionPlacement {
     mainHeight + sideHeight > listHeight
   }
 
-  /// The height of a grown drop area (`dropAreaGrows`): the rest of the section's room under the rows above it (`others`: the section's label), its
-  /// text and icon on the bottom edge, less when the mark stops it in a short window, and never less than it needs for
-  /// its text (`natural`).
+  /// The height of a grown drop area (`dropAreaGrows`): the rest of the section's room under the rows above it
+  /// (`others`: the section's label), its text and icon on the bottom edge, less in a short window, and never less than
+  /// it needs for its text (`natural`).
   public static func dropAreaHeight(natural: CGFloat, sideHeight: CGFloat, others: CGFloat) -> CGFloat {
     max(natural, (sideHeight - others).rounded(.down))
+  }
+}
+
+/// How the page list shares its height between its sections, top to bottom (Pinned, Main's pages under the hairline,
+/// Side; a fourth is one more entry). Each section is its own scrolling part. When every section fits, each is as tall
+/// as its rows. When they don't, each keeps its label rows (its label, line and New … row) and the room left for pages
+/// is shared out evenly: a section with fewer pages than its share keeps them all and gives the rest to the others, and
+/// the long ones split what is left equally and scroll in it. No section with pages shows fewer than `minimumRows` of
+/// them, unless the window is too short for that. Each share ends on a row's bottom edge, never inside one, and the points that leaves go back row by row: first
+/// to a section the row shows whole, then to the sections showing the fewest pages.
+public enum SidebarSectionShares {
+  /// The pages a section with pages always shows under its label rows.
+  public static let minimumRows = 2
+
+  public struct Section: Equatable, Sendable {
+    /// Each row's bottom edge, from the section's top, top to bottom (its label rows first).
+    public var ends: [CGFloat]
+    /// How many of the first rows are its label, line or New … row, not its pages.
+    public var chromeRows: Int
+    public init(ends: [CGFloat], chromeRows: Int) {
+      self.ends = ends
+      self.chromeRows = chromeRows
+    }
+
+    /// `joined`: rows whose bottom edge is no place for the section to end, a folder's title over its open card: it is
+    /// kept with its first page, so the section never ends on a title whose pages are all out of view (no scroll cue on
+    /// them). The last row always ends it.
+    public init(ends: [CGFloat], chromeRows: Int, joined: Set<Int>) {
+      self.init(ends: ends.indices.filter { !joined.contains($0) || $0 == ends.count - 1 }.map { ends[$0] },
+                chromeRows: chromeRows)
+    }
+
+    /// A section of the list, from its rows and their bottom edges: its label rows are the first ones that aren't pages
+    /// or folders (in Agents, the live wall and New chat too), and an open folder's title is kept with its first page.
+    /// Classic sidebar's New Page row comes after the pages and stays over the section's bottom edge: its room is kept
+    /// too.
+    public init(rows: [SidebarRow], ends: [CGFloat]) {
+      var chrome = rows.firstIndex { row in
+        switch row.kind {
+        case .header, .actions, .pinDropArea, .createPage, .emptyDropArea, .hubHeader, .newChat, .liveWall: return false
+        default: return true
+        }
+      } ?? rows.count
+      if chrome < rows.count, case .createPage? = rows.last?.kind { chrome += 1 }
+      let joined = rows.indices.dropLast().filter { i in
+        if case .folder = rows[i].kind { return rows[i + 1].card != nil } else { return false }
+      }
+      self.init(ends: ends, chromeRows: chrome, joined: Set(joined))
+    }
+
+    /// As tall as all its rows.
+    public var natural: CGFloat { ends.last ?? 0 }
+    /// Its label rows' height.
+    public var chrome: CGFloat { chromeRows > 0 && !ends.isEmpty ? ends[min(chromeRows, ends.count) - 1] : 0 }
+    /// Its label rows and its first `minimumRows` pages.
+    public var floor: CGFloat { height(pages: minimumRows) }
+    /// Its label rows and its first `pages` pages.
+    func height(pages: Int) -> CGFloat {
+      guard !ends.isEmpty else { return 0 }
+      return ends[min(ends.count, chromeRows + pages) - 1]
+    }
+    /// The tallest whole-row height no taller than `height`, never under `floor`.
+    func snapped(_ height: CGFloat) -> CGFloat {
+      max(floor, ends.last { $0 <= height + 0.5 } ?? 0)
+    }
+  }
+
+  /// Each section's height in a list `room` points tall. Their sum is never more than `room` while a row of each fits.
+  public static func heights(_ sections: [Section], room: CGFloat) -> [CGFloat] {
+    let natural = sections.map(\.natural)
+    guard natural.reduce(0, +) > room + 0.5 else { return natural }
+    let chrome = sections.map(\.chrome)
+    let pages = zip(natural, chrome).map { $0 - $1 }
+    let floors = sections.map { $0.floor - $0.chrome }
+    // The level that makes each section's pages min(all, max(floor, level)) fill the room under the label rows
+    // (`fill`): found by halving.
+    let room = room - chrome.reduce(0, +)
+    func fill(_ level: CGFloat) -> [CGFloat] { pages.indices.map { min(pages[$0], max(floors[$0], level)) } }
+    var low: CGFloat = 0, high = pages.max() ?? 0
+    for _ in 0..<40 {
+      let mid = (low + high) / 2
+      if fill(mid).reduce(0, +) > room { high = mid } else { low = mid }
+    }
+    var shares = sections.indices.map { sections[$0].snapped(chrome[$0] + fill(low)[$0]) }
+    let total = room + chrome.reduce(0, +)
+    // The points left under the snapped shares: the next row to the section showing the fewest pages that has one and
+    // fits.
+    while true {
+      let left = total - shares.reduce(0, +)
+      let next = sections.indices.compactMap { i -> (i: Int, end: CGFloat)? in
+        guard let end = sections[i].ends.first(where: { $0 > shares[i] + 0.5 }), end - shares[i] <= left + 0.5 else { return nil }
+        return (i, end)
+      }.min { a, b in
+        // A row that shows a section's last page first (a short section shown whole), then the fewest pages shown.
+        let doneA = a.end >= natural[a.i] - 0.5, doneB = b.end >= natural[b.i] - 0.5
+        if doneA != doneB { return doneA }
+        return shares[a.i] - chrome[a.i] < shares[b.i] - chrome[b.i]
+      }
+      guard let next else { break }
+      shares[next.i] = next.end
+    }
+    /// Takes whole rows back, one at a time, until the shares fit: from the section with the most `size` (the lowest of
+    /// equals) that stays at least `least` tall.
+    func takeBack(from size: (Int) -> CGFloat, keeping least: (Section) -> CGFloat) {
+      while shares.reduce(0, +) - total > 0.5 {
+        let back = sections.indices.reversed().compactMap { i -> (i: Int, end: CGFloat)? in
+          guard let end = sections[i].ends.last(where: { $0 < shares[i] - 0.5 }), end >= least(sections[i]) - 0.5 else { return nil }
+          return (i, end)
+        }.max { size($0.i) < size($1.i) }
+        guard let back else { return }
+        shares[back.i] = back.end
+      }
+    }
+    let pagesShown = { (i: Int) in shares[i] - chrome[i] }
+    // Snapped past the room by a point or so (each snap allows half a point).
+    takeBack(from: pagesShown, keeping: \.floor)
+    // A window too short for two pages each: one page each, then the tallest give way, each still there to scroll.
+    takeBack(from: pagesShown, keeping: { $0.height(pages: 1) })
+    takeBack(from: { shares[$0] }, keeping: { $0.ends.first ?? 0 })
+    return shares
   }
 }
 

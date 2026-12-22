@@ -216,7 +216,7 @@ extension UISuites {
         ctx.log("\(what): while held offset \(shortOffset); at \(container.bounds.height) pt offset \(clip.bounds.minY)")
         ctx.expect(shortOffset > 0.5, "\(what): held short, the list scrolled to show the page", "offset \(shortOffset)")
         ctx.expectEqual(Self.drawnMismatches(list), [], "\(what): what the list draws is what it reads")
-        let row = list.rowIndex(ofTab: sixth.id).flatMap { list.table?.rect(ofRow: $0) } ?? .zero
+        let row = list.rowIndex(ofTab: sixth.id).flatMap { list.place(ofRow: $0) }.map { $0.table.rect(ofRow: $0.row) } ?? .zero
         let shown = row.minY >= clip.bounds.minY + container.labelBottom(in: container.main) - 0.5 && row.maxY <= clip.bounds.maxY + 0.5
         if what.hasSuffix("hand-over") {
           ctx.expect(clip.bounds.minY < 0.5 && shown, "\(what): the list is back at its top, the page in front in view there", "offset \(clip.bounds.minY)")
@@ -412,7 +412,8 @@ extension UISuites {
         // What's committed (what the screen gets): a sample in the turn of the row pass read the layer's last committed
         // place while its view had moved already.
         CATransaction.flush()
-        guard let i = list.rowIndex(ofTab: page.id), let layer = table.rowView(atRow: i, makeIfNecessary: false)?.layer else { return nil }
+        guard let i = list.rowIndex(ofTab: page.id).flatMap({ list.place(ofRow: $0) })?.row,
+              let layer = table.rowView(atRow: i, makeIfNecessary: false)?.layer else { return nil }
         let shown = layer.presentation().map { $0.position.y - layer.position.y } ?? 0
         return table.rect(ofRow: i).minY - clip.bounds.minY + shown
       }
@@ -586,7 +587,7 @@ extension UISuites {
     table.enumerateAvailableRowViews { view, i in
       guard i >= 0 else { return }
       let r = table.rect(ofRow: i)
-      let name = list.rows[safe: i]?.debugID.prefix(12) ?? "?"
+      let name = list.row(i, in: table)?.debugID.prefix(12) ?? "?"
       if abs(view.frame.minY - r.minY) > 0.5 || abs(view.frame.height - r.height) > 0.5 {
         wrong.append("row \(i) (\(name)) drawn at \(view.frame.minY)+\(view.frame.height), its rect \(r.minY)+\(r.height)")
       }

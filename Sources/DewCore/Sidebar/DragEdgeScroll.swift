@@ -42,14 +42,21 @@ public enum DragEdgeScroll {
     /// Whether it has rows above or below the ones in view.
     public var canScrollUp: Bool
     public var canScrollDown: Bool
+    /// Its bottom zone is on its own last rows, not on the next part's label: the Pinned pages', whose next part starts
+    /// with places to drop on (the hairline, New Page).
+    public var ownBottomZone: Bool
+    /// The empty points under the last part, to the list's bottom edge: its bottom zone reaches over them.
+    public var roomBelow: CGFloat
     public init(id: Int, top: CGFloat, bottom: CGFloat, labelHeight: CGFloat = 0, canScrollUp: Bool = true,
-                canScrollDown: Bool = true) {
+                canScrollDown: Bool = true, ownBottomZone: Bool = false, roomBelow: CGFloat = 0) {
       self.id = id
       self.top = top
       self.bottom = bottom
       self.labelHeight = labelHeight
       self.canScrollUp = canScrollUp
       self.canScrollDown = canScrollDown
+      self.ownBottomZone = ownBottomZone
+      self.roomBelow = roomBelow
     }
 
     var scrolls: Bool { (canScrollUp || canScrollDown) && bottom - top >= DragEdgeScroll.minimumPartHeight }
@@ -78,10 +85,10 @@ public enum DragEdgeScroll {
       zones.append(Zone(part: part.id, edge: .top, top: top.top, bottom: top.bottom, canScroll: part.canScrollUp))
       let next = i + 1 < parts.count ? parts[i + 1] : nil
       let bottom: (top: CGFloat, bottom: CGFloat)
-      if let next, next.labelHeight > 0 {
+      if let next, next.labelHeight > 0, !part.ownBottomZone {
         bottom = labelZone(of: next)
       } else {
-        bottom = (part.bottom - bottomZoneHeight, part.bottom + (next == nil ? bottomZoneOverhang : 0))
+        bottom = (part.bottom - bottomZoneHeight, part.bottom + (next == nil ? part.roomBelow + bottomZoneOverhang : 0))
       }
       zones.append(Zone(part: part.id, edge: .bottom, top: bottom.top, bottom: bottom.bottom, canScroll: part.canScrollDown))
     }

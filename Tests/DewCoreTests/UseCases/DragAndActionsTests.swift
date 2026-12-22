@@ -136,7 +136,7 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(rows(own).suffix(2), ["create.side", "tab.\(side.id).side"], "over nothing: back in Side")
   }
 
-  /// Main's label (when both sections have pages), the in-place Pin target (replacing the hairline with zero shift)
+  /// Main's label (beside Side pages, an empty Main too), the in-place Pin target (replacing the hairline with zero shift)
   /// and the New Page row stay at the top of the list whatever is dragged where: Main's drop area stands for an empty Main.
   func testTheHairlineAndTheNewPageRowStayDuringADrag() {
     let a = tab("a"); let side = tab("s"); side.displayInSideView = true
@@ -148,9 +148,9 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(Array(rows.prefix(4)), ["header.main", "lockDrop", "create.main", "empty.main"],
                    "the same rows, and Main's drop area stands for the empty Main")
     a.displayInSideView = true
-    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(2).map(\.debugID),
-                   ["actions", "create.main"],
-                   "an empty Main without a drag: the button alone under the hairline (no label without Main pages)")
+    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(3).map(\.debugID),
+                   ["header.main", "actions", "create.main"],
+                   "an empty Main without a drag beside Side pages: its label, the hairline (Clear takes the Side pages too) and the button")
   }
 
   /// Main's New Page row while the dragged page is Main's only one: no slot left behind in the list it came over.

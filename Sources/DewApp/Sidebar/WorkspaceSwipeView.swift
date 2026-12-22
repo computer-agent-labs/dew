@@ -29,6 +29,11 @@ final class WorkspaceSwipeView: NSView {
   var addressInSidebar = false {
     didSet { if addressInSidebar != oldValue { for preview in previews.values { preview.addressInSidebar = addressInSidebar } } }
   }
+  /// The room a card docked under the list takes at the column's bottom (Update ready, a tip), its gap too: the previews
+  /// share the height the list has above it.
+  var cardRoom: CGFloat = 0 {
+    didSet { if cardRoom != oldValue { for preview in previews.values { preview.cardRoom = cardRoom } } }
+  }
   private var offsets: [UUID: Int] = [:]
   /// While the window is live-resized (a drag of its edge, or setup's growth into the browser, which AppKit animates as
   /// one), the previews keep their size: a new height rebuilds a preview's rows, and on each frame of the motion that was
@@ -229,8 +234,8 @@ final class WorkspaceSwipeView: NSView {
   private func build(_ workspace: Workspace, at k: Int) -> WorkspaceColumnPreview? {
     let started = CACurrentMediaTime()
     SwitchCost.count("preview.build")
-    let preview = WorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size)
-    preview.addressInSidebar = addressInSidebar
+    let preview = WorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size, addressInSidebar: addressInSidebar,
+                                         cardRoom: cardRoom)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let slot = Slot(preview)
@@ -660,7 +665,9 @@ final class WorkspaceColumnPreview: NSView {
   private var refreshQueued = false
   private var favorites: PreviewFavorites?
   /// The address field is in the sidebar over this column (`Sidebar.columnLead`).
-  var addressInSidebar = false { didSet { if addressInSidebar != oldValue { needsLayout = true } } }
+  var addressInSidebar: Bool { didSet { if addressInSidebar != oldValue { refreshSoon() } } }
+  /// `WorkspaceSwipeView.cardRoom`.
+  var cardRoom: CGFloat { didSet { if cardRoom != oldValue { refreshSoon() } } }
   private let title = TitlePreview()
   private let actions = ActionsPreview()
   private var rows: [NSView] = []
@@ -698,12 +705,14 @@ final class WorkspaceColumnPreview: NSView {
 
   private static func pageRow(_ view: NSView) -> TabRow? { (view as? TabRow) ?? (view as? CardedTabRow)?.row }
 
-  init(app: AppState, workspace: Workspace, size: CGSize) {
+  init(app: AppState, workspace: Workspace, size: CGSize, addressInSidebar: Bool, cardRoom: CGFloat) {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("swipePreview.init", launchTally) }
     self.app = app
     self.workspace = workspace
     self.size = size
+    self.addressInSidebar = addressInSidebar
+    self.cardRoom = cardRoom
     super.init(frame: CGRect(origin: .zero, size: size))
     wantsLayer = true
     layer?.masksToBounds = true
@@ -717,6 +726,7 @@ final class WorkspaceColumnPreview: NSView {
       return Shown(self.app, ws)
     }, first: { [weak self] shown in self?.rebuild(shown) }, onChange: { [weak self] shown, _ in self?.stateChanged(shown) })
     DewSidebarSpacing.observe(self) { [weak self] in self?.refresh() }
+    DewType.observe(self) { [weak self] in self?.refresh() }
   }
 
   private func stateChanged(_ given: Shown) {
@@ -736,7 +746,10 @@ final class WorkspaceColumnPreview: NSView {
   override func accessibilityChildren() -> [Any]? { [] }
 
   /// Test only: the rows it built, top to bottom, as they were when it built them (`WorkspaceSwipeView.debugPreviewRows`).
-  var rowKindsForTesting: [String] { zip(rowsBuilt, shown.looks).map { Self.rowKindForTesting($0, $1) } }
+  var rowKindsForTesting: [String] {
+    let looks = Dictionary(zip(shown.rows.map(\.id), shown.looks), uniquingKeysWith: { first, _ in first })
+    return rowsBuilt.map { Self.rowKindForTesting($0, looks[$0.id]) }
+  }
 
   /// Test only: a row as `rowKindsForTesting` gives it (`page:<id>`, `folder:<id>`, `line`, `new.<section>`,
   /// `header.<section>`, `other`), then ` sub` for a page drawn as a subpage and ` card:` with the card's ends
@@ -859,7 +872,7 @@ final class WorkspaceColumnPreview: NSView {
     var kept = Dictionary(zip(rowsBuilt.map(\.id), rows), uniquingKeysWith: { first, _ in first })
     let before = rows
     rows = []
-    let built = shown.rows.prefix(max(1, Int(size.height / RowSize.pitch) + 1))
+    let built = rowsInView()
     actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area (Junk drawer's, empty)
@@ -898,7 +911,7 @@ final class WorkspaceColumnPreview: NSView {
     }
     let shownNow = Set(rows.map(ObjectIdentifier.init))
     for view in before where !shownNow.contains(ObjectIdentifier(view)) { view.removeFromSuperview() }
-    rowsBuilt = Array(built)
+    rowsBuilt = built
     needsLayout = true
   }
 
@@ -964,10 +977,8 @@ final class WorkspaceColumnPreview: NSView {
     super.layout()
     guard workspace != nil else { return }
     let width = bounds.width
-    // As the column starts (`Sidebar.columnLead`), then the favorites, `favoritesToTitle` above the title (the row on: no
-    // tile to center on), from the swipe view's own top (`Sidebar.columnLift`).
-    var y = Sidebar.columnLead(showsFavorites: favorites != nil, addressInSidebar: addressInSidebar)
-      - Sidebar.columnLift(addressInSidebar: addressInSidebar)
+    // The favorites, `favoritesToTitle` above the title (the row on: no tile to center on).
+    var y = columnStart
     if let favorites {
       let h = favorites.height(width: width)
       favorites.frame = CGRect(x: 0, y: y, width: width, height: h)
@@ -985,15 +996,8 @@ final class WorkspaceColumnPreview: NSView {
       y += TabListRowMetrics.actionsRowHeight(atTop: true)
     }
     // The rows at the column's width (the list's insets put them there).
-    for (index, (view, row)) in zip(rows, rowsBuilt).enumerated() {
-      let atTop = index == 0
-      let followsHeader: Bool
-      if case .actions = row.kind, index == 1, case .header(.main) = rowsBuilt[0].kind {
-        followsHeader = true
-      } else {
-        followsHeader = false
-      }
-      let h = emptyAreaHeight(row, width: width) ?? Self.height(row, atTop: atTop, followsHeader: followsHeader)
+    for (index, view) in rows.enumerated() {
+      let h = rowHeight(index, in: rowsBuilt, width: width)
       view.frame = CGRect(x: 0, y: y, width: width, height: h)
       y += h
     }
@@ -1001,6 +1005,38 @@ final class WorkspaceColumnPreview: NSView {
     // none to take: the walk passes it by, and covers the other rows (folders, dividers, New Page) only.
     // `DEW_PREVIEW_ROWS_FULL=1`: every row walked, as before.
     Self.stripTracking(self)
+  }
+
+  /// As the column starts (`Sidebar.columnLead`), from the swipe view's own top (`Sidebar.columnLift`).
+  private var columnStart: CGFloat {
+    Sidebar.columnLead(showsFavorites: favorites != nil, addressInSidebar: addressInSidebar)
+      - Sidebar.columnLift(addressInSidebar: addressInSidebar)
+  }
+
+  private func rowHeight(_ index: Int, in rows: [SidebarRow], width: CGFloat) -> CGFloat {
+    var followsHeader = false
+    if index == 1, case .actions = rows[1].kind, case .header(.main) = rows[0].kind { followsHeader = true }
+    return emptyAreaHeight(rows[index], width: width) ?? Self.height(rows[index], atTop: index == 0, followsHeader: followsHeader)
+  }
+
+  /// The rows the list shows at its top: each section's in its share of the height (`TabListController.placeSideSection`),
+  /// so a long Pinned section doesn't fill the column until the list takes over.
+  private func rowsInView() -> [SidebarRow] {
+    let rows = shown.rows, width = size.width
+    let top = columnStart + (favorites.map { $0.height(width: width) + Sidebar.favoritesToTitle } ?? 0) + RowSize.title
+      + (shown.pinnedSection ? shown.titleToList : Sidebar.titleToActions + TabListRowMetrics.actionsRowHeight(atTop: true))
+    let sideStart = SidebarRowsBuilder.sideSectionStart(in: rows) ?? rows.count
+    let pinEnd = min(SidebarRowsBuilder.pinnedPartEnd(in: rows), sideStart)
+    let parts = [0..<pinEnd, pinEnd..<sideStart, sideStart..<rows.count].map { part -> (rows: [SidebarRow], ends: [CGFloat]) in
+      var y: CGFloat = 0
+      let ends = part.map { i -> CGFloat in
+        y += rowHeight(i, in: rows, width: width)
+        return y
+      }
+      return (Array(rows[part]), ends)
+    }
+    let shares = SidebarSectionShares.heights(parts.map { .init(rows: $0.rows, ends: $0.ends) }, room: size.height - cardRoom - top)
+    return zip(parts, shares).flatMap { part, share in zip(part.rows, part.ends).filter { $0.1 <= share + 0.5 }.map { $0.0 } }
   }
 
   /// An empty drop area at the list's height (`TabListController.rowHeight`): its line wrapped to the column's width.

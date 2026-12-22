@@ -51,7 +51,11 @@ final class ClassicSidebarTests: XCTestCase {
 
   func testTheRowsAreAsBeforeThePinnedSection() {
     XCTAssertEqual(shown(), ["+?"], "an empty workspace has its own New Page row")
-    tab("a"); tab("b", pinned: true)
+    let alone = tab("only", side: true)
+    XCTAssertEqual(shown(), ["+?", "#side", "only", "+side"], "no label over an empty Main: its New Page row is first")
+    alone.displayInSideView = false
+    alone.title = "a"
+    tab("b", pinned: true)
     XCTAssertEqual(shown(), ["a", "🔒b", "+"], "no line in the list, locked pages where they are, New Page last")
     tab("s", side: true)
     XCTAssertEqual(shown(), ["#main", "a", "🔒b", "+", "#side", "s", "+side"])

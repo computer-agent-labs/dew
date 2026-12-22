@@ -82,8 +82,18 @@ extension UISuites {
         ctx.expectEqual(reloads, flips * windows, "with the switch on, every flip makes the rows again")
         ctx.expectEqual(keeps, 0, "and none keeps them")
       } else {
-        ctx.expectEqual(reloads, 0, "no flip makes the rows again")
-        ctx.expectEqual(keeps, flips * windows, "every flip keeps the rows both sidebars have")
+        // The locked pages are in the Pinned part with the Locked section and in Main's with Classic sidebar.
+        ctx.expectEqual(reloads, flips * windows, "with locked pages, which change parts, every flip makes the rows again")
+        for id in t.order.prefix(4) { if let tab = UUID(uuidString: id).flatMap(app.findTab), tab.pinned { app.actions.togglePin(tab, notify: false) } }
+        await ctx.sleep(0.3)
+        let keeps1 = SidebarCellCounters.classicSwitchKeeps, reloads1 = SidebarCellCounters.classicSwitchReloads
+        for pinned in [false, true] {
+          app.preferences.pinnedSectionForTests = pinned
+          ctx.expectEqual(list.rowsMismatchFreshReading(), [], "none locked: the right rows at once")
+          await ctx.sleep(0.3)
+        }
+        ctx.expectEqual(SidebarCellCounters.classicSwitchReloads - reloads1, 0, "none locked: no flip makes the rows again")
+        ctx.expectEqual(SidebarCellCounters.classicSwitchKeeps - keeps1, 2 * windows, "none locked: every flip keeps the rows both sidebars have")
       }
     }
 

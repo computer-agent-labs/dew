@@ -274,7 +274,8 @@ final class Sidebar: NSView {
     controller = TabListController(app: app, palette: app.palette)
     let (scroll, table) = Self.makeList(controller)
     let (sideScroll, sideTable) = Self.makeList(controller)
-    list = TabListContainerView(scroll: scroll, sideScroll: sideScroll)
+    let (pinnedScroll, pinTable) = Self.makeList(controller)
+    list = TabListContainerView(pinnedScroll: pinnedScroll, scroll: scroll, sideScroll: sideScroll)
     workspaceTitle = WorkspaceTitle(app: app)
     workspaceColumn = WorkspaceColumn(app: app)
     actionsRow = WorkspaceActions(app: app)
@@ -284,6 +285,7 @@ final class Sidebar: NSView {
     panelHeader = PanelHeader(app: app)
     controller.table = table
     controller.sideTable = sideTable
+    controller.pinTable = pinTable
     controller.container = list
     // The list's pointer area is the container's, not its tables': while a switch holds a table's rows its
     // `visibleRect` is empty (`TabListNSTableView.holdsContent`), which emptied a table's area.
@@ -486,7 +488,8 @@ final class Sidebar: NSView {
     let hasSide = !workspace.secondaryTabs.isEmpty
     // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
     if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
-    if hasMain && hasSide { return DewSidebarSpacing.current.titleToMainHeader }
+    // Main's label comes first beside a Side section, over an empty Main too.
+    if hasSide { return DewSidebarSpacing.current.titleToMainHeader }
     return PinnedSection.isShown(in: workspace) ? toRow : titleToActions
   }
 
@@ -1489,6 +1492,7 @@ final class Sidebar: NSView {
       LayerMotion.set(card, frame: place.offsetBy(dx: -o.x, dy: -o.y), animation: layoutMotion)
       bottom = place.minY - 8
     }
+    if let swipeView { swipeView.cardRoom = swipeView.frame.maxY - bottom }
     // With the workspace column and no card or bottom row beneath the list, keep the pinned New Page row's pill
     // (`RowSize.pillInset` above `list.maxY`) level with the workspace column's last tile (`slotBottom(c) - cardBottomInset`).
     if nowPlaying == nil, updateCard == nil, !shown.rowOn, !showsBottomRow {

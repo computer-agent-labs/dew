@@ -112,8 +112,8 @@ extension UISuites {
       ctx.expect(order(e.ws, .main).isEmpty, "Main is empty")
       before = d.e2eWorkspaces()
       g = try await pickUp(e["z"])
-      ctx.expectEqual(Array(list.rows.prefix(3).map(\.debugID)), ["lockDrop", "create.main", "empty.main"],
-                      "the in-place Pin target (replacing the hairline), New Page and Main's drop area while dragging")
+      ctx.expectEqual(Array(list.rows.prefix(4).map(\.debugID)), ["header.main", "lockDrop", "create.main", "empty.main"],
+                      "Main's label, the in-place Pin target (replacing the hairline), New Page and Main's drop area while dragging")
       over = try await hover(g, over: { row("create.main") }, "the empty Main's New Page button")
       ctx.expectEqual(over.target, "createPage", "the button is the target")
       ctx.expect(over.slot == nil, "no slot in the Side section besides it", String(describing: over.slot))

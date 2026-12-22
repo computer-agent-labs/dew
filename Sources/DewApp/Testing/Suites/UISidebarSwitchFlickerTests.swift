@@ -361,9 +361,13 @@ extension UISuites {
       let projects = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: p.ws)!), "Projects")
       app.actions.goToWorkspace(home)
       let view = try ctx.unwrap(row.swipe.view, "the swipe view")
-      @MainActor func expected() -> [String] {
+      /// The rows the list shows there: its first ones, as many whole ones as fit under the title and over `card` points.
+      @MainActor func expected(card: CGFloat = 0) -> [String] {
         let rows = SidebarRowsBuilder.rows(for: projects, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
-        return Array(rows.prefix(max(1, Int(view.bounds.height / RowSize.pitch) + 1))).map { WorkspaceColumnPreview.rowKindForTesting($0) }
+        let top = Sidebar.columnLead(showsFavorites: false, addressInSidebar: view.addressInSidebar)
+          - Sidebar.columnLift(addressInSidebar: view.addressInSidebar)
+          + RowSize.title + Sidebar.titleToList(of: projects) + TabListRowMetrics.actionsRowHeight(atTop: true)
+        return Array(rows.prefix(1 + Int((view.bounds.height - card - top + 0.5) / RowSize.pitch))).map { WorkspaceColumnPreview.rowKindForTesting($0) }
       }
       /// Animates the window to `to` as setup's growth does (AppKit counts it as a live resize), watching the previews'
       /// size, then runs `then` as the resize ends: before the idle wait (`previewResizeDelay`) is over.
@@ -432,6 +436,26 @@ extension UISuites {
         view.previewsSettledForTesting && view.debugPreviewSize(at: 1) == view.bounds.size
       }
       ctx.expect(view.debugPreviewRows(at: 1) == expected(), "at idle, Projects' preview shows the rows the grown height shows",
+                 "preview \(view.debugPreviewRows(at: 1)?.count ?? 0) rows, expected \(expected().count)")
+
+      // A card docked under the list (Update ready) shortens the previews' list as it does the real one's.
+      let update = app.readyUpdateVersion
+      ctx.onCleanup { app.readyUpdateVersion = update }
+      app.readyUpdateVersion = "9.9.9"
+      try await ctx.waitUntil("the update card shows", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) != nil }
+      try await ctx.waitUntil("the previews built for the list over the card", timeout: 3) {
+        view.cardRoom > 0 && view.previewsSettledForTesting
+      }
+      let card = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "the update card")
+      let overCard = expected(card: card.maxY + 8 - view.convert(view.bounds, to: nil).minY)
+      ctx.expect(view.debugPreviewRows(at: 1) == overCard && overCard.count < expected().count,
+                 "with a card under the list, Projects' preview shows the rows that fit over it",
+                 "preview \(view.debugPreviewRows(at: 1)?.count ?? 0) rows, expected \(overCard.count), without the card \(expected().count)")
+      app.readyUpdateVersion = update
+      try await ctx.waitUntil("the card gone, the previews built for the whole list again", timeout: 3) {
+        view.cardRoom == 0 && view.previewsSettledForTesting
+      }
+      ctx.expect(view.debugPreviewRows(at: 1) == expected(), "without the card, Projects' preview shows the rows of the whole height again",
                  "preview \(view.debugPreviewRows(at: 1)?.count ?? 0) rows, expected \(expected().count)")
 
       // 3. A live resize that ends at the height it started from, with a preview built during it at a height on the way

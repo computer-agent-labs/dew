@@ -623,8 +623,36 @@ extension UISuites {
       ctx.expect(!app.layout.sidebarVisible, "the hidden sidebar goes back")
       hiddenLayout.restore(app.layout)
 
+      // A page picked up with the list at its end: Main keeps its height, so its New Page row stays where it is.
+      let mainClip = container.main.scroll.contentView, table = try ctx.unwrap(container.main.scroll.documentView as? NSTableView, "Main's table")
+      mainClip.scroll(to: NSPoint(x: mainClip.bounds.minX, y: table.rect(ofRow: table.numberOfRows - 1).maxY - mainClip.bounds.height))
+      container.main.scroll.reflectScrolledClipView(mainClip)
+      await ctx.sleep(0.3)
+      let height = container.main.frame.height
+      let last = try ctx.unwrap(await ctx.rowFrame(d, order(.main).last ?? ""), "the last page's row")
+      let drag = await E2EDragGesture.begin(at: NSPoint(x: last.minX + last.width * 0.3, y: last.midY), in: w)
+      await drag.move(to: NSPoint(x: drag.position.x + 12, y: drag.position.y + 14), duration: 0.08)
+      try await ctx.waitUntil("the page is picked up", timeout: 1.5) { app.sidebar.tabDrag != nil }
+      await drag.hover(0.3)
+      ctx.expect(abs(container.main.frame.height - height) < 0.5 && abs(height - container.bounds.height) < 0.5,
+                 "Main keeps the list's whole height with a page picked up",
+                 "\(height) before, \(container.main.frame.height) now, list \(container.bounds.height)")
+      await drag.release()
+      try await ctx.waitUntil("the page is let go", timeout: 3) { app.sidebar.tabDrag == nil }
+      await ctx.sleep(0.4)
+
+      // A short Side section under a long Main: whole, on the list's bottom edge, its New Side Page row in the bottom place.
+      for id in o.suffix(2) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
+      try await ctx.waitUntil("two pages in the Side section", timeout: 5) { order(.side).count == 2 && container.sideTop != nil }
+      await ctx.sleep(0.4)
+      if let top = container.sideTop, let rows = container.side.scroll.documentView as? NSTableView {
+        let end = top + rows.rect(ofRow: rows.numberOfRows - 1).maxY
+        ctx.expect(abs(end - container.bounds.height) < 0.5, "a short Side section ends on the list's bottom edge",
+                   "ends at \(end) of \(container.bounds.height)")
+      }
+
       // A split screen with more pages than fit: its New Side Page row is pinned in the bottom place.
-      for id in o.suffix(30) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
+      for id in o.suffix(30).prefix(28) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       try await ctx.waitUntil("the Side section runs past the list's bottom", timeout: 5) {
         order(.side).count == 30 && container.sideTop != nil && !container.side.scroll.isHidden
       }
