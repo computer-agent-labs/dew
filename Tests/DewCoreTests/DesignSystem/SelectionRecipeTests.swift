@@ -60,6 +60,24 @@ final class SelectionRecipeTests: XCTestCase {
     XCTAssertLessThan(raised.oklabDistance(to: white), 0.02)
   }
 
+  /// Light's, a white page's Magic and the palest Personal glass take the desktop's color: a favorite at rest is a step
+  /// down in that color, never a gray patch on it.
+  func testGlassAtRestKeepsTheWindowsColor() {
+    let aqua = NSAppearance(named: .aqua)!
+    let cream = RGBA(r: 1, g: 0.945, b: 0.851)
+    let sky = CustomTheme(dots: [.init(hue: 240, chroma: 0.6)], intensity: 0.2).frameColor(dark: false)
+    for (name, levels) in [("Light", ThemeLevels.fixed), ("Magic on white", ThemeLevels(base: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))),
+                           ("a pale Personal", ThemeLevels(base: NSColor(srgbRed: sky.r, green: sky.g, blue: sky.b, alpha: 1)))] {
+      for (color, window) in [("cream", cream), ("blue", frames.light[0]), ("lilac", frames.light[1])] {
+        let shown = over(levels.resting.rgba(for: aqua), window).oklch, under = window.oklch
+        XCTAssertGreaterThan(shown.c, under.c * 0.85, "\(name), \(color): its color")
+        let turn = abs((shown.h - under.h + 540).truncatingRemainder(dividingBy: 360) - 180)
+        XCTAssertLessThan(turn, 5, "\(name), \(color): its hue")
+        XCTAssertLessThan(shown.l, under.l - 0.02, "\(name), \(color): a step down, so it shows")
+      }
+    }
+  }
+
   /// On a Personal theme's colorful window a favorite at rest is lighter, never a gray or beige patch in it.
   func testGlassAtRestIsLighterThanAPersonalWindow() {
     let aqua = NSAppearance(named: .aqua)!
