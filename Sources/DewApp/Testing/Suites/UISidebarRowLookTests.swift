@@ -96,6 +96,9 @@ extension UISuites {
       let content = try ctx.unwrap(w.contentView, "content view")
       let away = NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY)
       @MainActor func hoveredID() -> String? { app.currentWorkspace?.liveState.hoveringTab?.id.uuidString }
+      @MainActor func listRow(_ id: String?) -> TabRow? {
+        w.contentView.flatMap { Self.firstDescendant(of: TabRow.self, in: $0) { !$0.isPreview && $0.window === w && $0.tab.id.uuidString == id } }
+      }
 
       /// The row's pixels (its pill, the emboss's shadow beside it) in a capture of the window, as RGBA.
       @MainActor func row(_ id: String, _ name: String) async throws -> (pixels: [UInt8], width: Int, height: Int) {
@@ -141,7 +144,9 @@ extension UISuites {
         _ = try await ctx.readyBrowser(d, w, t["a"])
         await E2EInput.hover(to: away, in: w)
         try await ctx.waitUntil("no row hovered (\(arm))", timeout: 2) { hoveredID() == nil }
-        await ctx.sleep(0.6)
+        try await ctx.waitUntil("the rows drawn at rest (\(arm))", timeout: 3) {
+          [t["a"], t["b"], t["c"]].allSatisfy { id in listRow(id).map { Self.layersAtRest(in: $0) } ?? false }
+        }
         try await settledColors(arm)
         // The rows really drew with this arm's button (a row that didn't draw again would compare one button with itself).
         let drawn = TabRow.pillStylesDrawn ?? [:]
@@ -153,7 +158,7 @@ extension UISuites {
         let c = try ctx.unwrap(await ctx.rowFrame(d, t["c"]), "row c")
         await E2EInput.hover(to: NSPoint(x: c.midX, y: c.midY), in: w)
         try await ctx.waitUntil("row c hovered (\(arm))", timeout: 2) { hoveredID() == t["c"] }
-        await ctx.sleep(0.7)   // its tint, then ⋯, pin and ✓ after 0.3 s
+        await ctx.sleep(0.7)   // its tint, then ⋯, pin and ✓ after the hover's 0.3 s intent, sliding in
         out["hovered"] = try await row(t["c"], "row-hovered-\(arm)")
         await E2EInput.hover(to: away, in: w)
         try await ctx.waitUntil("row c no longer hovered (\(arm))", timeout: 2) { hoveredID() == nil }
@@ -163,12 +168,15 @@ extension UISuites {
         pageA.liveState.loadState = .loading(0.4)
         pageA.liveState.mainContentLoadedAt = nil
         pageA.liveState.navigationPendingSince = nil
-        await ctx.sleep(0.7)   // the fill's spring
+        try await ctx.waitUntilSteady("page a's row filled to 40 % (\(arm))", timeout: 3, interval: 0.05, consecutiveReads: 3) {
+          guard let r = listRow(t["a"]), r.drawnForTesting.fillCurrent, Self.layersAtRest(in: r) else { return nil as NSRect? }
+          return r.bounds
+        }
         out["loading"] = try await row(t["a"], "row-loading-\(arm)")
         pageA.liveState.loadState = state
         pageA.liveState.mainContentLoadedAt = content
         pageA.liveState.navigationPendingSince = pending
-        await ctx.sleep(0.5)
+        try await self.waitViewAtRest(ctx, "page a's row back at rest (\(arm))", timeout: 3) { listRow(t["a"]) }
         return out
       }
 
@@ -308,9 +316,8 @@ extension UISuites {
         let fb = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
         await E2EInput.hover(to: NSPoint(x: fb.midX, y: fb.midY), in: w)
         try await ctx.waitUntil("b's lock shows on the hovered row (\(arm))", timeout: 3) { E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w) != nil }
-        await ctx.sleep(0.3)
+        let pin = try await ctx.waitUntilSteady("b's lock settled (\(arm))", timeout: 3) { E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w) }
         let pageB = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["b"] }, "page b")
-        let pin = try ctx.unwrap(E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w), "b's lock")
         await E2EInput.click(at: NSPoint(x: pin.midX, y: pin.midY), in: w)
         try await ctx.waitUntil("clicking b's lock locks b (\(arm))", timeout: 3) { pageB.pinned }
         await ctx.sleep(0.4)
@@ -367,7 +374,7 @@ extension UISuites {
         try await ctx.waitUntil("the other workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
         await d.e2eSelectWorkspace(id: t.ws)
         try await ctx.waitUntil("the workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace === workspace }
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, "rows settled (\(arm), keyboard access)", in: w, timeout: 5)
         let drawn = TabRow.pillStylesDrawn ?? [:]
         // No row drew the tap button (with keyboard navigation on, the arm changes nothing, so the rows may not draw their
         // pills again at all; that they take it is checked live below).

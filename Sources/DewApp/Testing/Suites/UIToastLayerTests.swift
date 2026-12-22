@@ -27,7 +27,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, tabID)
       let browser = try await ctx.readyBrowser(d, w, tabID)
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.5)
+      try await self.waitViewAtRest(ctx, "window settled") { browser.view }
       let source = CGEventSource(stateID: .hidSystemState)
       /// The real pointer to `point` (the window's) in small steps, as a person's hand moves it.
       @MainActor func hid(to point: NSPoint) async {
@@ -57,7 +57,7 @@ extension UISuites {
       env.presentLazySearch()
       ctx.onCleanup { env.modals.dismiss() }
       try await ctx.waitUntil("Lazy Search open", timeout: 3) { app.commandSystem?.currentLazySearchModel != nil }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "Lazy Search settled", in: w)
       let under = await moves()
       await hid(to: a)
       await hid(to: b)
@@ -65,7 +65,7 @@ extension UISuites {
       ctx.expect(underAfter == under, "the page under the backdrop hears none of the moves", "\(under) → \(underAfter)")
       env.modals.dismiss()
       try await ctx.waitUntil("Lazy Search closed", timeout: 3) { app.commandSystem?.currentLazySearchModel == nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "Lazy Search closed", in: w)
       let closed = await moves()
       await hid(to: a)
       let back = await moves()
@@ -76,8 +76,8 @@ extension UISuites {
       _ = app.toasts.post(Toast(id: toastID, title: "E2E toast", text: "Over the page", sticky: true))
       ctx.onCleanup { app.toasts.dismiss(id: toastID) }
       try await ctx.waitUntil("the toast is on screen", timeout: 3) { E2EViewFrames.frame("toast.\(toastID)", in: w) != nil }
-      await ctx.sleep(0.8)
-      let card = try ctx.unwrap(E2EViewFrames.frame("toast.\(toastID)", in: w), "the card")
+      let card = try await ctx.waitUntilSteady("the toast settled") { E2EViewFrames.frame("toast.\(toastID)", in: w) }
+      try await ctx.waitUntilStill("the toast slide-in settled") { Self.toastStack(in: w) ?? w.contentView }
       ctx.expect(pageRect.contains(NSPoint(x: card.midX, y: card.midY)), "the card lies over the page", "card \(card), page \(pageRect)")
       await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.midY))
       let onCard = await moves()
@@ -95,6 +95,7 @@ extension UISuites {
       if inRoot { ctx.log("DEW_TOASTS_IN_ROOT=1 (or a later switch of the ladder): the stack is in the root, every tick is written") }
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "content view")
+      @MainActor func stack() -> Toasts? { Self.toastStack(in: w) }
 
       let t = try await ctx.workspace(d, "Toast layer", tree: [("page", []), ("gone", [])])
       try await ctx.clickRow(d, w, t["page"])
@@ -125,8 +126,8 @@ extension UISuites {
       // Short to keep the run quick (the toast is held above, so the click can't come after it went).
       let paused = await ctx.poll(timeout: 0.6) { app.toasts.isHovered }
       ctx.log("hovering the card paused the stack: \(paused)")
-      await ctx.sleep(0.4)   // the fan-out settles
-      pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
+      try await ctx.waitUntilStill("the fan-out settles", stack)
+      pill = try await ctx.waitUntilSteady("Undo at rest") { E2EViewFrames.frame("toast.action", in: w) }
       ctx.capture(w, "toast-layer-undo")
       await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
       try await ctx.waitUntil("Undo brings the page back", timeout: 3) {
@@ -144,8 +145,8 @@ extension UISuites {
       _ = app.toasts.post(Toast(id: stickyID, title: "E2E toast", text: "Click beside me", sticky: true))
       defer { app.toasts.dismiss(id: stickyID) }
       try await ctx.waitUntil("the toast is on screen", timeout: 3) { E2EViewFrames.frame("toast.\(stickyID)", in: w) != nil }
-      await ctx.sleep(0.6)   // the slide-in settles
-      let card = try ctx.unwrap(E2EViewFrames.frame("toast.\(stickyID)", in: w), "the card")
+      let card = try await ctx.waitUntilSteady("the slide-in settles") { E2EViewFrames.frame("toast.\(stickyID)", in: w) }
+      try await ctx.waitUntilStill("the slide-in settles", stack)
       let beside = NSPoint(x: card.maxX + 10, y: card.midY)
       let before = await downs()
       await E2EInput.hover(to: beside, in: w)
@@ -170,14 +171,14 @@ extension UISuites {
         try await ctx.waitUntil("both toasts are on screen", timeout: 3) {
           E2EViewFrames.frame("toast.\(olderID)", in: w) != nil && E2EViewFrames.frame("toast.\(newerID)", in: w) != nil
         }
-        await ctx.sleep(0.6)   // the slide-in settles
-        let newer = try ctx.unwrap(E2EViewFrames.frame("toast.\(newerID)", in: w), "the newer card")
+        let newer = try await ctx.waitUntilSteady("the slide-in settles") { E2EViewFrames.frame("toast.\(newerID)", in: w) }
+        try await ctx.waitUntilStill("the slide-in settles", stack)
         await E2EInput.hover(to: NSPoint(x: newer.midX, y: newer.midY), in: w)
         try await ctx.waitUntil("hovering a card shows Clear all", timeout: 2) { app.toasts.isHovered && app.toasts.showsClearAll }
-        await ctx.sleep(0.4)   // the fan-out and the capsule's fade settle
+        try await ctx.waitUntilStill("the fan-out settles", stack)
+        let clearAll = try await ctx.waitUntilSteady("Clear all settled") { E2EViewFrames.frame("toastStack.clearAll", in: w) }
         let fanned = try ctx.unwrap(E2EViewFrames.frame("toast.\(newerID)", in: w), "the newer card, fanned out")
         let older = try ctx.unwrap(E2EViewFrames.frame("toast.\(olderID)", in: w), "the older card")
-        let clearAll = try ctx.unwrap(E2EViewFrames.frame("toastStack.clearAll", in: w), "the Clear all capsule")
         // Window coordinates, y up: the older card is above the newer one, "Clear all" above both.
         for (name, low, high) in [("between the cards", fanned.maxY, older.minY), ("under Clear all", older.maxY, clearAll.minY)] {
           guard high - low >= 2 else { ctx.log("toast gap \(name): \(String(format: "%.1f", high - low)) pt, not parked in"); continue }
@@ -186,7 +187,7 @@ extension UISuites {
           ctx.log("toast gap \(name) (\(String(format: "%.1f", high - low)) pt, \(inRoot ? "in the root" : "own layer")): hovered \(app.toasts.isHovered), Clear all \(app.toasts.showsClearAll)")
           await E2EInput.hover(to: NSPoint(x: fanned.midX, y: fanned.midY), in: w)
           try await ctx.waitUntil("back on the card, the stack is hovered with Clear all", timeout: 2) { app.toasts.isHovered && app.toasts.showsClearAll }
-          await ctx.sleep(0.4)   // fanned out again, where the frames were read
+          try await ctx.waitUntilStill("fanned out again", stack)
         }
         await E2EInput.hover(to: NSPoint(x: clearAll.midX, y: clearAll.midY), in: w)
         await ctx.sleep(0.1)
@@ -199,8 +200,8 @@ extension UISuites {
 
       let parked = NSPoint(x: content.bounds.midX, y: content.bounds.maxY - 120)   // away from the stack and the sidebar
       await E2EInput.hover(to: parked, in: w)
-      await ctx.sleep(0.6)   // the stack's un-hover and any motion settle
-      ctx.expect(!app.toasts.isHovered, "the stack is no longer hovered once the pointer leaves it")
+      try await ctx.waitUntil("the stack is no longer hovered once the pointer leaves it", timeout: 2) { !app.toasts.isHovered }
+      try await ctx.waitUntilStill("the stack's un-hover settles") { stack() ?? w.contentView }
       let ticks = 120
 
       // A toast's progress written 60 times a second for 2 s (what a download's toast took before the 4-a-second cap):
@@ -209,7 +210,7 @@ extension UISuites {
       _ = app.toasts.post(Toast(id: barID, title: "E2E progress", text: "ticks", sticky: true, progress: 0))
       defer { app.toasts.dismiss(id: barID) }
       try await ctx.waitUntil("the progress toast shows", timeout: 3) { E2EViewFrames.frame("toast.\(barID)", in: w) != nil }
-      await ctx.sleep(0.8)   // its slide-in settles
+      try await ctx.waitUntilStill("its slide-in settles") { stack() ?? w.contentView }   // (its bar keeps moving)
       let (roots, hosts) = (SidebarCellCounters.rootLayouts, ToastHostingView.layouts)
       for tick in 1...ticks {
         app.toasts.update(id: barID) { $0.progress = Double(tick) / Double(ticks) }
@@ -227,7 +228,10 @@ extension UISuites {
         ctx.expect(hostLayouts >= 1, "the toast layer does", "\(hostLayouts) layer layouts")
       }
       app.toasts.dismiss(id: barID)
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("the progress toast leaves", timeout: 3) {
+        app.toasts.visibleToasts.isEmpty && E2EViewFrames.frame("toast.\(barID)", in: w) == nil
+      }
+      try await ctx.waitUntilStill("the progress toast slid out") { stack() ?? w.contentView }
 
       // A download's engine ticks, 60 a second for 2 s: its toast takes at most 4 a second (one more for the leading
       // write). The root's count is logged only: the top bar's downloads glyph, when shown, follows every tick itself.
@@ -236,7 +240,7 @@ extension UISuites {
       let toastID = "download.\(download.id)"
       defer { app.toasts.dismiss(id: toastID); app.toasts.dismiss(id: toastID + ".done") }
       try await ctx.waitUntil("the download's toast shows", timeout: 3) { E2EViewFrames.frame("toast.\(toastID)", in: w) != nil }
-      await ctx.sleep(0.8)   // its slide-in settles
+      try await ctx.waitUntilStill("its slide-in settles") { stack() ?? w.contentView }   // (its bar keeps moving)
       let (downloadRoots, writes) = (SidebarCellCounters.rootLayouts, AppEffects.downloadToastWrites)
       let started = ContinuousClock.now
       for _ in 0..<ticks {
@@ -273,6 +277,14 @@ extension UISuites {
       ctx.capture(w, "toast-layer-download-done")
       app.downloads.clearInactive()   // the finished test download leaves the downloads list (and the top bar's glyph)
     }
+  }
+
+  /// The window's toast stack view (in its own overlay layer, or inside the root view).
+  @MainActor static func toastStack(in window: NSWindow) -> Toasts? {
+    if let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) {
+      return host.stack
+    }
+    return window.contentView.flatMap { firstDescendant(of: Toasts.self, in: $0) }
   }
 }
 

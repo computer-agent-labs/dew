@@ -4,6 +4,7 @@
 import AppKit
 import DewCore
 import DewEngine
+import QuartzCore
 
 private final class Seen { var focused: Bool? }
 
@@ -4018,5 +4019,209 @@ extension E2EContext {
     let later = try await ctx.js(b, "document.getElementById('v').currentTime").double ?? 0
     // It loops: moving at all is playing.
     ctx.expect(abs(later - start) > 0.1, "\(round): the video plays on in it", "\(start) s, then \(later) s")
+  }
+}
+
+extension UISuites {
+  /// First descendant view (including `root`) of type `T` matching `predicate`, depth-first.
+  @MainActor static func firstDescendant<T: NSView>(
+    of type: T.Type,
+    in root: NSView,
+    where predicate: (T) -> Bool = { _ in true }
+  ) -> T? {
+    if let match = root as? T, predicate(match) { return match }
+    for sub in root.subviews {
+      if let found = firstDescendant(of: type, in: sub, where: predicate) { return found }
+    }
+    return nil
+  }
+
+  /// Whether every visible layer in `view`'s subtree is at rest with respect to active finite Core Animations.
+  ///
+  /// Uses `E2EViewAnimation.isActive` to ignore infinite loops, paused animations, and completed completion-held
+  /// slides. For each active finite `CAPropertyAnimation` (and children of `CAAnimationGroup`), compares
+  /// `presentation()` against the model layer on that animation's own `keyPath` (covering bounds, position, opacity,
+  /// transforms, colors, paths, shadows, and corner radius), so finished `isRemovedOnCompletion` animations whose keys
+  /// Core Animation hasn't pruned yet never stall a wait. Non-property animations and layers without a presentation
+  /// layer count as in-motion until `beginTime + effectiveDuration` elapses.
+  ///
+  /// - Parameters:
+  ///   - includeMasks: When `false` (default), `layer.mask` is skipped because `TabRow` runs a 5.25 s rename-nudge
+  ///     shimmer on its gradient mask, which would otherwise stall whole-window and sidebar settles. Pass `true` for
+  ///     subtrees (such as `TitlePill`) whose mask transitions must also settle.
+  ///   - waitFullDuration: When `true`, also waits until `beginTime + effectiveDuration` elapses on every active finite
+  ///     animation before checking presentation-vs-model equality (for spring tails and completion callbacks).
+  @MainActor static func layersAtRest(
+    in view: NSView,
+    includeMasks: Bool = false,
+    waitFullDuration: Bool = false
+  ) -> Bool {
+    let mediaTime = CACurrentMediaTime()
+    func valuesMatch(_ shown: Any?, _ model: Any?, keyPath: String) -> Bool {
+      switch (shown, model) {
+      case (nil, nil):
+        return true
+      case (let a as NSNumber, let b as NSNumber):
+        let tol: Double = (keyPath.contains("opacity") || keyPath.contains("Opacity") || keyPath.contains("scale")
+                           || keyPath.contains("rotation") || keyPath.contains("stroke")) ? 0.02 : 0.5
+        return abs(a.doubleValue - b.doubleValue) < tol
+      case (let a as NSValue, let b as NSValue):
+        let typeA = String(cString: a.objCType), typeB = String(cString: b.objCType)
+        guard typeA == typeB else { return a.isEqual(b) }
+        if typeA.hasPrefix("{CGPoint=") {
+          let pa = a.pointValue, pb = b.pointValue
+          let tol: CGFloat = keyPath == "anchorPoint" ? 0.01 : 0.5
+          return abs(pa.x - pb.x) < tol && abs(pa.y - pb.y) < tol
+        }
+        if typeA.hasPrefix("{CGSize=") {
+          let sa = a.sizeValue, sb = b.sizeValue
+          return abs(sa.width - sb.width) < 0.5 && abs(sa.height - sb.height) < 0.5
+        }
+        if typeA.hasPrefix("{CGRect=") {
+          let ra = a.rectValue, rb = b.rectValue
+          return abs(ra.origin.x - rb.origin.x) < 0.5 && abs(ra.origin.y - rb.origin.y) < 0.5
+            && abs(ra.size.width - rb.size.width) < 0.5 && abs(ra.size.height - rb.size.height) < 0.5
+        }
+        if typeA.hasPrefix("{CATransform3D=") {
+          var ta = CATransform3DIdentity, tb = CATransform3DIdentity
+          a.getValue(&ta, size: MemoryLayout<CATransform3D>.size)
+          b.getValue(&tb, size: MemoryLayout<CATransform3D>.size)
+          let linear: [(CGFloat, CGFloat)] = [
+            (ta.m11, tb.m11), (ta.m12, tb.m12), (ta.m13, tb.m13), (ta.m14, tb.m14),
+            (ta.m21, tb.m21), (ta.m22, tb.m22), (ta.m23, tb.m23), (ta.m24, tb.m24),
+            (ta.m31, tb.m31), (ta.m32, tb.m32), (ta.m33, tb.m33), (ta.m34, tb.m34),
+            (ta.m44, tb.m44),
+          ]
+          let translate: [(CGFloat, CGFloat)] = [(ta.m41, tb.m41), (ta.m42, tb.m42), (ta.m43, tb.m43)]
+          return linear.allSatisfy { abs($0 - $1) < 0.005 } && translate.allSatisfy { abs($0 - $1) < 0.5 }
+        }
+        return a.isEqual(b)
+      case (let a as NSObject, let b as NSObject):
+        return a.isEqual(b)
+      case (let a?, let b?):
+        return CFEqual(a as AnyObject, b as AnyObject)
+      default:
+        return false
+      }
+    }
+    func propertyAtRest(_ anim: CAAnimation, on layer: CALayer, shown: CALayer, pastDuration: Bool) -> Bool {
+      if let group = anim as? CAAnimationGroup {
+        guard let children = group.animations, !children.isEmpty else { return pastDuration }
+        return children.allSatisfy { propertyAtRest($0, on: layer, shown: shown, pastDuration: pastDuration) }
+      }
+      if let prop = anim as? CAPropertyAnimation, let keyPath = prop.keyPath, !keyPath.isEmpty {
+        return valuesMatch(shown.value(forKeyPath: keyPath), layer.value(forKeyPath: keyPath), keyPath: keyPath)
+      }
+      return pastDuration
+    }
+    func layerRest(_ layer: CALayer) -> Bool {
+      if layer.isHidden { return true }
+      if let keys = layer.animationKeys(), !keys.isEmpty {
+        for key in keys {
+          guard let anim = layer.animation(forKey: key),
+                let effective = E2EViewAnimation.effectiveDuration(of: anim),
+                E2EViewAnimation.isActive(anim, on: layer, mediaTime: mediaTime) else { continue }
+          let localNow = layer.convertTime(mediaTime, from: nil)
+          let pastDuration = anim.beginTime > 0 && localNow.isFinite && localNow >= anim.beginTime + effective
+          if waitFullDuration && !pastDuration { return false }
+          guard let shown = layer.presentation() else {
+            if !pastDuration { return false }
+            continue
+          }
+          if !propertyAtRest(anim, on: layer, shown: shown, pastDuration: pastDuration) { return false }
+        }
+      }
+      // Skip `layer.mask` unless `includeMasks` is set: `TabRow` runs a 5.25 s rename-nudge shimmer on its gradient
+      // mask, which would otherwise stall whole-window and sidebar settles.
+      if includeMasks, let mask = layer.mask, !layerRest(mask) { return false }
+      for sub in layer.sublayers ?? [] {
+        if !layerRest(sub) { return false }
+      }
+      return true
+    }
+    func viewRest(_ current: NSView, checkHidden: Bool) -> Bool {
+      if checkHidden && current.isHidden { return true }
+      if let layer = current.layer, !layerRest(layer) { return false }
+      for sub in current.subviews {
+        if !viewRest(sub, checkHidden: true) { return false }
+      }
+      return true
+    }
+    return viewRest(view, checkHidden: false)
+  }
+
+  /// Waits until `view()` is non-nil, its window frame is steady across `consecutiveReads` samples, and
+  /// `layersAtRest(in:)` holds for its visible subtree.
+  @MainActor func waitViewAtRest(
+    _ ctx: E2EContext,
+    _ description: String,
+    timeout: TimeInterval = 3,
+    interval: TimeInterval = 0.03,
+    consecutiveReads: Int = 3,
+    _ view: () -> NSView?
+  ) async throws {
+    try await ctx.waitUntilSteady(description, timeout: timeout, interval: interval, consecutiveReads: consecutiveReads) {
+      guard let target = view(), Self.layersAtRest(in: target) else { return nil as NSRect? }
+      return target.convert(target.bounds, to: nil)
+    }
+  }
+
+  /// Waits until the view tagged `tag` in `window` (falling back to `window.contentView`) is at rest.
+  @MainActor func taggedAtRest(
+    _ ctx: E2EContext,
+    _ tag: String,
+    _ description: String? = nil,
+    in window: NSWindow,
+    timeout: TimeInterval = 3
+  ) async throws {
+    try await waitViewAtRest(ctx, description ?? tag, timeout: timeout) {
+      E2EViewFrames.tagged(tag, in: window)?.view ?? window.contentView
+    }
+  }
+
+  /// Waits until the sidebar (falling back to the window's content view) is at rest.
+  @MainActor func sidebarAtRest(
+    _ ctx: E2EContext,
+    _ description: String = "sidebar settled",
+    in window: NSWindow,
+    timeout: TimeInterval = 3
+  ) async throws {
+    try await taggedAtRest(ctx, "sidebar", description, in: window, timeout: timeout)
+  }
+
+  /// Waits until `window`'s content view is at rest.
+  @MainActor func windowAtRest(
+    _ ctx: E2EContext,
+    _ description: String = "window settled",
+    in window: NSWindow,
+    timeout: TimeInterval = 3
+  ) async throws {
+    try await waitViewAtRest(ctx, description, timeout: timeout) { window.contentView }
+  }
+
+  /// Whether `window` currently resolves to dark (`dark == true`) or light (`dark == false`) appearance.
+  @MainActor static func hasAppearance(_ window: NSWindow, dark: Bool) -> Bool {
+    window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == (dark ? .darkAqua : .aqua)
+  }
+
+  /// Waits until `window` (and any `extra` windows) adopts the dark or light appearance, and optionally settles.
+  @MainActor func waitAppearance(
+    _ ctx: E2EContext,
+    in window: NSWindow,
+    dark: Bool,
+    extra: [NSWindow] = [],
+    settle: Bool = true,
+    timeout: TimeInterval = 3
+  ) async throws {
+    let label = dark ? "dark" : "light"
+    try await ctx.waitUntil("window in \(label) appearance", timeout: timeout) {
+      Self.hasAppearance(window, dark: dark) && extra.allSatisfy { Self.hasAppearance($0, dark: dark) }
+    }
+    if settle {
+      try await windowAtRest(ctx, "palette transition settled (\(label))", in: window, timeout: timeout)
+      for other in extra {
+        try await windowAtRest(ctx, "palette transition settled (\(label))", in: other, timeout: timeout)
+      }
+    }
   }
 }

@@ -44,7 +44,9 @@ extension UISuites {
           throw error
         }
         // Faded in: the bubble under the header's button.
-        await ctx.sleep(0.25)
+        try await ctx.waitUntil("\(label): its tooltip faded in", timeout: 2) {
+          mini.flatMap(popover(of:)).map { $0.alphaValue >= 0.99 } ?? false
+        }
         // The tooltip's own window, drawn in-process (`E2ECapture.drawnWindowImage`): a screen-region capture raised macOS
         // 27's Screen Recording prompt and sealed the run INVALID. Its pixels aren't read.
         if let mini, let tip = popover(of: mini) {
@@ -111,8 +113,9 @@ extension UISuites {
       let openIn = try ctx.unwrap(mini.flatMap { E2EViewFrames.frame("miniWindow.openIn.\(id)", in: $0) }, "Open in")
       await E2EInput.hover(to: NSPoint(x: openIn.midX, y: openIn.midY), in: try ctx.unwrap(mini, "mini-window"))
       try await ctx.waitUntil("the ⌄ button appears", timeout: 2) { mini.flatMap { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: $0) } != nil }
-      await ctx.sleep(0.4)   // expansion settles
-      let chevron = try ctx.unwrap(mini.flatMap { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: $0) }, "⌄")
+      let chevron = try await ctx.waitUntilSteady("the ⌄ button settled", timeout: 3) {
+        mini.flatMap { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: $0) }
+      }
       await E2EInput.hover(to: NSPoint(x: chevron.midX, y: chevron.midY), in: try ctx.unwrap(mini, "mini-window"))
       await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: try ctx.unwrap(mini, "mini-window"))
       let rowID = "miniWindow.openIn.workspace.\(target.id.uuidString)"
@@ -173,7 +176,8 @@ extension UISuites {
         let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "its mini-window")
         ctx.env.registerOwnWindow(mini)
         try await ctx.waitUntil("\(path): key", timeout: 5) { mini.isKeyWindow }
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("\(path): header laid out", timeout: 3) { E2EViewFrames.frame("miniWindow.trafficLights.close", in: mini) != nil }
+        try await ctx.waitUntilSteady("\(path): header steady", timeout: 3) { E2EViewFrames.frame("miniWindow.trafficLights.close", in: mini) }
         return (tab, mini)
       }
       @MainActor func frame(_ id: String, _ window: NSWindow) throws -> NSRect { try ctx.unwrap(E2EViewFrames.frame(id, in: window), id) }
@@ -185,12 +189,16 @@ extension UISuites {
       @MainActor func tooltipShows(_ id: String, _ label: String, in window: NSWindow) async throws {
         let target = try frame(id, window)
         await HIDInput.move(to: NSPoint(x: window.frame.width / 2, y: window.frame.height / 2), in: window)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 2) { window.childWindows?.contains { $0.isVisible && $0 is ToolTipWindow } != true }
         await HIDInput.move(to: NSPoint(x: target.midX, y: target.midY), in: window)
         let shown = await ctx.poll(timeout: 3) { window.childWindows?.contains { $0.isVisible && $0 is ToolTipWindow } == true }
         ctx.expect(shown, "\(label): its tooltip shows")
         // The header as it is (faded in: the bubble under it too).
-        await ctx.sleep(0.3)
+        if shown {
+          _ = await ctx.poll(timeout: 2) {
+            window.childWindows?.first(where: { $0.isVisible && $0 is ToolTipWindow }).map { $0.alphaValue >= 0.99 } ?? false
+          }
+        }
         var area = NSRect(x: window.frame.minX, y: window.frame.maxY - 90, width: window.frame.width, height: 90)
         if let tip = window.childWindows?.first(where: { $0.isVisible && $0 is ToolTipWindow }) { area = area.union(tip.frame).insetBy(dx: 0, dy: -10) }
         if let image = E2ECapture.screenImage(in: area), let png = E2ECapture.pngData(image) {
@@ -214,14 +222,14 @@ extension UISuites {
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
       await HIDInput.click(try await ctx.windowPoint(for: "#alert", handle: b), in: two)
       try await ctx.waitUntil("the alert shows", timeout: 5) { if case .jsDialog? = questions.current { return true } else { return false } }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("the alert takes answers", timeout: 3) { questions.current.map { !PageCards.answerWaiting($0.id) } ?? false }
       await HIDInput.press("\r")
       try await ctx.waitUntil("Return answers it", timeout: 4) { questions.current == nil }
       if NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:e2e@example.invalid")!) != nil {
         _ = try await ctx.js(b, "(function () { var a = document.createElement('a'); a.id = 'e2e-mail'; a.href = 'mailto:e2e@example.invalid'; a.textContent = 'Email us'; a.style.fontSize = '24px'; document.body.prepend(a); return true; })()")
         await HIDInput.click(try await ctx.windowPoint(for: "#e2e-mail", handle: b), in: two)
         try await ctx.waitUntil("\"Open <app>?\" shows", timeout: 5) { if case .externalProtocol? = questions.current { return true } else { return false } }
-        await ctx.sleep(0.4)
+        try await ctx.waitUntil("it takes answers", timeout: 3) { questions.current.map { !PageCards.answerWaiting($0.id) } ?? false }
         await HIDInput.press("\u{1b}")
         try await ctx.waitUntil("Esc cancels", timeout: 4) { questions.current == nil }
       }
@@ -239,13 +247,13 @@ extension UISuites {
       try await ctx.waitForJS(popup, "document.getElementById('e2e-user').value === 'dd'", timeout: 4)
       _ = try await ctx.js(popup, "(setTimeout(function () { alert('From the pop-up'); }, 0), true)")
       try await ctx.waitUntil("the pop-up's alert shows", timeout: 5) { if case .jsDialog? = questions.current { return true } else { return false } }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("the pop-up's alert takes answers", timeout: 3) { questions.current.map { !PageCards.answerWaiting($0.id) } ?? false }
       await HIDInput.press("\r")
       try await ctx.waitUntil("Return answers it; the pop-up is back", timeout: 4) { questions.current?.isPopup == true }
       try await closeLight(two)
       try await ctx.waitUntil("the second mini-window closes", timeout: 4) { d.e2eMiniWindow(tabID: second.id.uuidString) == nil }
       while case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "main window settled", in: w)
 
       // The next link's ✓ and "Keep in", and a page popped out of the sidebar: pip.exit and ✓.
       let (third, three) = try await openLink("/popup/links.html")
@@ -273,7 +281,8 @@ extension UISuites {
       ctx.env.registerOwnWindow(four)
       four.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("popped out and key", timeout: 4) { four.isKeyWindow }
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("popped-out header laid out", timeout: 3) { E2EViewFrames.frame("miniWindow.popOutExit.\(popped)", in: four) != nil }
+      try await ctx.waitUntilSteady("popped-out header steady", timeout: 3) { E2EViewFrames.frame("miniWindow.popOutExit.\(popped)", in: four) }
       try await tooltipShows("miniWindow.popOutExit.\(popped)", "popped pip exit", in: four)
       try await tooltipShows("miniWindow.done.\(popped)", "popped done", in: four)
       // A real click on ✓: the page is marked done, its mini-window closes.

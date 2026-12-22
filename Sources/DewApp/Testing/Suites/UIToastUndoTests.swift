@@ -15,6 +15,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)
       let t = try await ctx.workspace(d, "Toast undo", tree: [("a", []), ("b", []), ("c", [])])
+      @MainActor func stack() -> Toasts? { Self.toastStack(in: w) }
       for name in ["a", "b"] {
         let page = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
         await d.e2eSelectTab(id: t[name])
@@ -28,14 +29,18 @@ extension UISuites {
         var pill = try ctx.unwrap(E2EViewFrames.frame("toast.action", in: w), "the Undo pill")
         // Hovering the stack fans it out: the pill's frame after that is the one clicked.
         await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
-        await ctx.sleep(0.4)
-        pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
+        try await ctx.waitUntilStill("\(name): the stack fanned out", stack)
+        pill = try await ctx.waitUntilSteady("\(name): the Undo pill at rest") { E2EViewFrames.frame("toast.action", in: w) }
         ctx.capture(w, "toast-undo-\(name)")
         await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
         try await ctx.waitUntil("\(name): the click on the pill's middle brings the page back", timeout: 3) {
           !page.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(page) ?? false)
         }
-        await ctx.sleep(0.5)
+        // Its toast gone and the stack's slide-out done, so the next toast comes in on an empty stack.
+        try await ctx.waitUntil("\(name): its toast gone", timeout: 3) {
+          app.toasts.visibleToasts.isEmpty && E2EViewFrames.frame("toast.action", in: w) == nil
+        }
+        try await ctx.waitUntilStill("\(name): the stack slid out") { stack() ?? w.contentView }
       }
     }
 
@@ -118,7 +123,10 @@ extension UISuites {
       let first = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
       app.actions.removeTab(first)
       try await ctx.waitUntil("the first toast's Undo shows", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
-      await ctx.sleep(1.2)   // its slide-in settles
+      try await ctx.waitUntilStill("its slide-in settles") { Self.toastStack(in: w) ?? w.contentView }
+      try await ctx.waitUntilSteady("the first toast's card at rest") {
+        E2EViewFrames.frame("toast.undo.\(BrowserActions.markedAsDoneTitle)", in: w)
+      }
       let spots = try Self.toastSpots(ctx, w)
       try ctx.require(!app.toasts.isHovered, "the first toast isn't hovered")
       let off = 3.5
@@ -154,7 +162,10 @@ extension UISuites {
       let first = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
       app.actions.removeTab(first)
       try await ctx.waitUntil("the first toast's Undo shows", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
-      await ctx.sleep(1.2)   // its slide-in settles
+      try await ctx.waitUntilStill("its slide-in settles") { Self.toastStack(in: w) ?? w.contentView }
+      try await ctx.waitUntilSteady("the first toast's card at rest") {
+        E2EViewFrames.frame("toast.undo.\(BrowserActions.markedAsDoneTitle)", in: w)
+      }
       let spots = try Self.toastSpots(ctx, w)
       let (enter, leave) = (0.8, 1.8)
       // Just beside the card is off the toast layer's hover area only (`DEW_TOASTS_IN_ROOT=1`: the root's padded clip).
@@ -190,8 +201,14 @@ extension UISuites {
       defer { app.forcesSolidFrame = false }
       for (name, solid) in [("a", false), ("b", true)] {
         app.forcesSolidFrame = solid
+        try await ctx.waitUntil("\(name): \(solid ? "solid" : "glass") palette", timeout: 3) {
+          app.palette.glassFrame == (!solid && LiquidGlass.isAvailable)
+        }
         try await Self.clearToasts(ctx, app, w)
-        await ctx.sleep(0.8)
+        if let stack = Self.toastStack(in: w) {
+          try await ctx.waitUntilStill("\(name): frame settled", view: stack)
+        }
+        try await self.windowAtRest(ctx, "\(name): window settled", in: w)
         try ctx.require(app.palette.glassFrame == (!solid && LiquidGlass.isAvailable), "\(name): the \(solid ? "solid" : "glass") frame")
         let page = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
         let entrance = try await Self.toastEntrance(ctx, app, w, removing: page, solid: solid)
@@ -221,8 +238,12 @@ extension UISuites {
       // As it found them: the glass frame and no toast (the next test, the toast layer's, reads its card's place right
       // after posting, and found this test's last card still up, on the frame it switched back to).
       app.forcesSolidFrame = false
+      try await ctx.waitUntil("glass frame restored", timeout: 3) { app.palette.glassFrame == LiquidGlass.isAvailable }
       try await Self.clearToasts(ctx, app, w)
-      await ctx.sleep(0.8)
+      if let stack = Self.toastStack(in: w) {
+        try await ctx.waitUntilStill("glass frame restored", view: stack)
+      }
+      try await self.windowAtRest(ctx, "glass frame window settled", in: w)
     }
 
     // Reopen closed page (its command-bar row): the page marked as done last comes back though another page was moved
@@ -289,7 +310,7 @@ extension UISuites {
   @MainActor static func clearToasts(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow) async throws {
     app.toasts.clearAll()
     try await ctx.waitUntil("no toast card on screen", timeout: 5) { !toastCardDrawn(in: w, app: app) }
-    await ctx.sleep(0.2)
+    try await ctx.waitUntilStill("toast stack at rest") { Self.toastStack(in: w) ?? w.contentView }
   }
 
   /// Where a resting toast card's parts are, in window coordinates (read while one is up and at rest): its Undo pill's

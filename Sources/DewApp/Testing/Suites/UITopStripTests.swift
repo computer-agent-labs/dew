@@ -48,7 +48,8 @@ extension UISuites {
         guard let f = strip() else { return false }
         return near(f.maxY, height) && near(f.height, ShellGeometry.stripHeight) && near(f.width, width)
       }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("card under strip", timeout: 3) { card() }
       let docked = try ctx.unwrap(card(), "page card under the strip")
       ctx.expect(docked.maxY <= height - ShellGeometry.stripHeight - ShellGeometry.stripCardGap + 0.5, "the page card starts under the strip",
                  NSStringFromRect(docked))
@@ -70,7 +71,9 @@ extension UISuites {
       // Lifted, with nothing pinned the Pinned section's place opens at the row's start and the pills move along: b's
       // place is read again then.
       await drag.move(to: NSPoint(x: aPill.minX + 34, y: aPill.midY), duration: 0.1)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("a's pill lifted", timeout: 3) { E2EViewFrames.frame("strip.draggedPill", in: w) != nil }
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b's pill after lift", timeout: 3) { pillFrame(b.id) }
       let bLifted = pillFrame(b.id) ?? bPill0
       // Carried shrunk to its icon (`StripDrag.carriedWidth`), under the pointer: where it lands shows, not what it is.
       let carried = try ctx.unwrap(E2EViewFrames.frame("strip.draggedPill", in: w), "the carried pill")
@@ -82,21 +85,23 @@ extension UISuites {
         let o = order(); guard let i = o.firstIndex(of: b.id) else { return false }
         return o.indices.contains(i + 1) && o[i + 1] == a.id
       }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("pills after reorder", timeout: 3) { [pillFrame(b.id), pillFrame(folder.id)] }
       let bPill = try ctx.unwrap(pillFrame(b.id), "b's pill after the move")
       let folderPill = try ctx.unwrap(pillFrame(folder.id), "the folder's pill")
       let file = await E2EDragGesture.begin(at: NSPoint(x: bPill.minX + 20, y: bPill.midY), in: w)
       await file.move(to: NSPoint(x: bPill.minX + 34, y: bPill.midY), duration: 0.1)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("b's pill lifted", timeout: 3) { E2EViewFrames.frame("strip.draggedPill", in: w) != nil }
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("folder pill after lift", timeout: 3) { pillFrame(folder.id) }
       let folderLifted = pillFrame(folder.id) ?? folderPill
       await file.move(to: NSPoint(x: folderLifted.midX, y: folderLifted.midY), duration: 0.35)
       let currentFolder = try ctx.unwrap(pillFrame(folder.id), "the folder's live frame")
       await file.move(to: NSPoint(x: currentFolder.midX, y: currentFolder.midY), duration: 0.12)
       try await ctx.waitUntil("the folder hold settles", timeout: 3) { StripPillDragProbe.holdReady }
       await file.release()
-      await ctx.sleep(0.2)
-      ctx.log("folder drop: folder pill \(NSStringFromRect(folderPill)), b's \(NSStringFromRect(bPill)); \(StripPillDragProbe.ends.suffix(1).joined())")
       try await ctx.waitUntil("b is in the folder", timeout: 3) { b.folderID == folder.id }
+      ctx.log("folder drop: folder pill \(NSStringFromRect(folderPill)), b's \(NSStringFromRect(bPill)); \(StripPillDragProbe.ends.suffix(1).joined())")
       try await ctx.waitUntil("b has no pill of its own now", timeout: 3) { pillFrame(b.id) == nil }
       // Out again, for the click below.
       app.actions.takeOutOfFolder([b])
@@ -133,7 +138,7 @@ extension UISuites {
       let target = try ctx.unwrap(d.e2eSplitDropTargetFrame(), "drop target")
       ctx.expect(target.minX >= width / 2 - 40, "on the page's right half", NSStringFromRect(target))
       await split.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.3)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
       if let image = E2ECapture.windowImage(w) { ctx.attach(E2ECapture.pngData(image) ?? Data(), name: "strip-pill-drop-target.png") }
       await split.release()
       try await ctx.waitUntil("a opens in Side", timeout: 3) { a.displayInSideView && workspace.secondaryTab === a }
@@ -162,27 +167,29 @@ extension UISuites {
       let sideLabel = try ctx.unwrap(E2EViewFrames.frame("strip.sideLabel", in: w), "the Side label")
       ctx.expect(sideCell.minX >= sideLabel.maxX - 0.5, "the drop area after the label", "\(NSStringFromRect(sideLabel)) \(NSStringFromRect(sideCell))")
       await keep.move(to: NSPoint(x: sideCell.midX, y: sideCell.midY), duration: 0.35)
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.capture(w, "side-cell-lit")
       await keep.release()
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("side cell drop ended", timeout: 3) { !(app.dragController.strip?.row.drag.showsDropAreas ?? false) }
       ctx.log("side cell drop: \(StripPillDragProbe.ends.suffix(1).joined())")
       ctx.expect(a.displayInSideView, "a let go on Side's drop area stays in Side")
       // The label is no drop area of its own (the column's Side header isn't): with Side empty it stands for Main's end,
       // so a let go on it comes back to Main.
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("a's Side pill", timeout: 3) { pillFrame(a.id) }
       let aSide2 = try ctx.unwrap(pillFrame(a.id), "a's Side pill")
       let label = try ctx.unwrap(E2EViewFrames.frame("strip.sideLabel", in: w), "the Side label")
       let back = await E2EDragGesture.begin(at: NSPoint(x: aSide2.minX + 20, y: aSide2.midY), in: w)
       // Lifted, Side's drop area opens after the label and the pills make room for it: the label is aimed at where it is then.
       await back.move(to: NSPoint(x: aSide2.minX + 34, y: aSide2.midY), duration: 0.1)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("Side's drop area open for label drag", timeout: 3) { E2EViewFrames.frame("strip.side.cell", in: w) != nil }
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("Side label after lift", timeout: 3) { E2EViewFrames.frame("strip.sideLabel", in: w) }
       let liftedLabel = E2EViewFrames.frame("strip.sideLabel", in: w) ?? label
       await back.move(to: NSPoint(x: liftedLabel.midX, y: aSide2.midY), duration: 0.35)
       await back.release()
-      await ctx.sleep(0.3)
-      ctx.log("label drop: a's pill \(NSStringFromRect(aSide2)), label \(NSStringFromRect(label)); \(StripPillDragProbe.ends.suffix(2).joined(separator: "; "))")
       try await ctx.waitUntil("a back in Main", timeout: 3) { !a.displayInSideView }
+      ctx.log("label drop: a's pill \(NSStringFromRect(aSide2)), label \(NSStringFromRect(label)); \(StripPillDragProbe.ends.suffix(2).joined(separator: "; "))")
       // With Side empty, the label and Side's drop area show at the strip's end while a pill is dragged: b let go on the
       // area goes to Side.
       try await ctx.waitUntil("no label with Side empty", timeout: 3) { E2EViewFrames.frame("strip.sideLabel", in: w) == nil }
@@ -195,12 +202,12 @@ extension UISuites {
       // Pulled into the page first: the page drag carries it, and the drop areas stay; back on the strip, Side's takes it.
       await across.move(to: NSPoint(x: bPill2.minX + 40, y: bPill2.midY - 90), duration: 0.25)
       try await ctx.waitUntil("b's pill is the page drag's", timeout: 3) { app.sidebar.isDragging }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(E2EViewFrames.frame("strip.side.cell", in: w) != nil, "Side's drop area stays while b is over the page")
       let endCell = try ctx.unwrap(E2EViewFrames.frame("strip.side.cell", in: w), "Side's drop area at the end")
       await across.move(to: NSPoint(x: endCell.midX, y: bPill2.midY - 20), duration: 0.3)
       await across.move(to: NSPoint(x: endCell.midX, y: bPill2.midY), duration: 0.2)
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("Side's drop area lit", timeout: 3) { app.dragController.strip?.row.drag.overSideCell == true }
       await across.release()
       ctx.log("end cell drop: cell \(NSStringFromRect(endCell)); \(StripPillDragProbe.ends.suffix(1).joined())")
       try await ctx.waitUntil("b in Side", timeout: 3) { b.displayInSideView }
@@ -222,7 +229,7 @@ extension UISuites {
       try await ctx.waitUntil("the card takes the top again", timeout: 3) {
         bCard().map { $0.maxY > height - ShellGeometry.stripHeight } ?? false
       }
-      await ctx.sleep(0.3)
+      try await ctx.waitUntilSteady("page frame after hide", timeout: 3) { bPage() }
       let hidden = bPage()
 
       // The top edge (as the edge would in a background run) brings it back as a panel over the page.
@@ -239,7 +246,8 @@ extension UISuites {
       try await ctx.waitUntil("the panel is in", timeout: 3) {
         strip().map { near($0.maxY, height - ShellGeometry.floatingSidebarInset) } ?? false
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("revealed strip", timeout: 3) { strip() }
       ctx.expect(bPage() == hidden, "the panel comes over the page; the page doesn't move",
                  "\(NSStringFromRect(hidden)) → \(NSStringFromRect(bPage())), its card \(bCard().map(NSStringFromRect) ?? "none")")
       // One reveal at the top: the top bar comes down under the panel, stacked, never under it.
@@ -311,7 +319,8 @@ extension UISuites {
       // ⌘ held with the workspace row on and the strip hidden: there's no row at the top to open, so nothing brings it
       // out (it stayed out).
       withAppAnimation(nil) { layout.showLeftPanel = false }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("strip hidden before command hold", timeout: 3) { !layout.showLeftPanel }
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(!app.edgeReveal.acquire(.commandHold), "no lease for a row the strip doesn't have")
       await ctx.sleep(0.4)
       ctx.expect(!layout.showLeftPanel, "the strip stays hidden")
@@ -400,7 +409,8 @@ extension UISuites {
       try await ctx.waitUntil("docked, the title row shows (Always show top bar off)", timeout: 3) {
         layout.currentShowTopBar && !layout.topBarFloating
       }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("docked card", timeout: 3) { [strip(), card()] }
       let docked = try row("docked", barButtonsInStrip: true)
       // Slim: the page's card starts the column margin (`ShellGeometry.stripCardGap`) under the strip (inside its 1 pt outline).
       if let panel = strip(), let page = card() {
@@ -417,7 +427,8 @@ extension UISuites {
       try await ctx.waitUntil("the page's card takes the title row's place", timeout: 3) {
         card().map { $0.maxY > height - ShellGeometry.topBarHeight } ?? false
       }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("hidden card", timeout: 3) { card() }
       if let image = E2ECapture.windowImage(w) { ctx.attach(E2ECapture.pngData(image) ?? Data(), name: "title-row-hidden.png") }
 
       // The top edge brings both, stacked (as the edge does in a background run, where the window isn't key).
@@ -434,7 +445,8 @@ extension UISuites {
         layout.showLeftPanel && layout.currentShowTopBar
           && (strip().map { near($0.maxY, height - ShellGeometry.floatingSidebarInset) } ?? false)
       }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("revealed strip", timeout: 3) { strip() }
       same(docked, try row("revealed", barButtonsInStrip: true), "docked → revealed")
 
       // Docked again from the reveal by its shortcut.
@@ -442,7 +454,8 @@ extension UISuites {
       try await ctx.waitUntil("docked again", timeout: 3) {
         !layout.leftPanelFloatingEnabled && layout.currentShowTopBar && (strip().map { near($0.maxY, height) } ?? false)
       }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("re-docked strip", timeout: 3) { strip() }
       same(docked, try row("docked again", barButtonsInStrip: true), "revealed → docked")
 
       // Back on the left the stored setting rules again: the bar hides until the top edge.
@@ -507,11 +520,11 @@ extension UISuites {
       @MainActor func strip() -> NSRect? { E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true) }
       let (sideMore, barMore) = ("topbar.overflow.sidebar", "topbar.overflow.topBar")
       /// `w` (and the list, when open) in light and in dark, then the theme as it was.
-      @MainActor func captureBoth(_ name: String, list: NSWindow? = nil) async {
+      @MainActor func captureBoth(_ name: String, list: NSWindow? = nil) async throws {
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.preferences.colorScheme = scheme
           app.updatePalette()
-          await ctx.sleep(0.5)
+          try await self.waitAppearance(ctx, in: w, dark: scheme == .dark, extra: list.map { [$0] } ?? [])
           ctx.capture(w, "\(name)-\(scheme.rawValue)")
           if let list { ctx.capture(list, "\(name)-list-\(scheme.rawValue)") }
         }
@@ -526,15 +539,22 @@ extension UISuites {
         w.setFrame(NSRect(x: home.minX, y: home.minY, width: 1300, height: frame.height), display: true)
         app.setLeftPanel(showing: true, floating: false)
         app.sidebarPlacement = edge
-        try await ctx.waitUntil("the strip is docked at the \(edge.rawValue)", timeout: 3) { strip() != nil && layout.showLeftPanel }
-        await ctx.sleep(0.6)
+        try await ctx.waitUntil("the strip is docked at the \(edge.rawValue)", timeout: 3) {
+          guard let f = strip() else { return false }
+          return layout.showLeftPanel && abs(f.width - 1300) <= 1.5
+        }
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("wide strip (\(edge.rawValue))", timeout: 3) { strip() }
         ctx.expect(barIDs.allSatisfy(visible) && sidebarIDs.allSatisfy(visible) && !visible(sideMore) && !visible(barMore),
                    "at 1300 pt every button shows, no \"…\" (\(edge.rawValue))")
         // Narrower step by step: whenever none of the title row's buttons shows, its "…" is the strip's one.
         var both: CGFloat?
         for width in stride(from: CGFloat(1300), through: Metrics.windowMinSize.width, by: -20) {
           w.setFrame(NSRect(x: home.minX, y: home.minY, width: width, height: frame.height), display: true)
-          await ctx.sleep(0.25)
+          try await ctx.waitUntil("strip resized to \(Int(width))", timeout: 3) {
+            strip().map { abs($0.width - width) <= 1.5 } ?? false
+          }
+          try await self.sidebarAtRest(ctx, in: w)
           let barShows = barIDs.contains(where: visible)
           ctx.log("\(edge.rawValue) \(Int(width)) pt: sidebar \(sidebarIDs.filter(visible).count)/\(sidebarIDs.count)\(visible(sideMore) ? " …" : ""), title row \(barIDs.filter(visible).count)/\(barIDs.count)\(visible(barMore) ? " …" : "")")
           if visible(sideMore), visible(barMore), let a = E2EViewFrames.frame(sideMore, in: w), let b = E2EViewFrames.frame(barMore, in: w) {
@@ -545,8 +565,11 @@ extension UISuites {
         }
         let narrow = try ctx.unwrap(both, "a width where both rows fold (\(edge.rawValue))")
         w.setFrame(NSRect(x: home.minX, y: home.minY, width: narrow, height: frame.height), display: true)
-        await ctx.sleep(0.5)
-        await captureBoth("strip-one-overflow-\(edge.rawValue)")
+        try await ctx.waitUntil("strip at narrow width", timeout: 3) {
+          strip().map { abs($0.width - narrow) <= 1.5 } ?? false
+        }
+        try await self.sidebarAtRest(ctx, in: w)
+        try await captureBoth("strip-one-overflow-\(edge.rawValue)")
         ctx.expect(!visible(sideMore), "at \(Int(narrow)) pt (\(edge.rawValue)) the sidebar's row has no \"…\" of its own")
 
         // Its list: the sidebar's folded first (they read first), then the title row's; each row runs its own command.
@@ -564,7 +587,7 @@ extension UISuites {
         await E2EInput.click(at: NSPoint(x: sideRow.midX, y: sideRow.midY), in: list, via: .send)
         try await ctx.waitUntil("the sidebar's \(side.rawValue) ran from the list", timeout: 3) { env.lastExecutedCommandID == side }
         if env.modals.modal != nil { env.modals.dismiss() }
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, in: w)
         let again = try await ctx.visibleControl(barMore, in: w, "the strip's \"…\"")
         await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
         let (list2, pinRow) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(CommandID.pinMainPage.rawValue)", timeout: 3)
@@ -573,20 +596,20 @@ extension UISuites {
           env.lastExecutedCommandID == .pinMainPage && page.pinned
         }
         page.pinned = false
-        await ctx.sleep(0.4)
+        try await self.sidebarAtRest(ctx, in: w)
         // The strip with its list open, light and dark (a list of its own: a theme change makes its rows again).
         let third = try await ctx.visibleControl(barMore, in: w, "the strip's \"…\"")
         await E2EInput.click(at: NSPoint(x: third.midX, y: third.midY), in: w)
         let (list3, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(side.rawValue)", timeout: 3)
-        await captureBoth("strip-one-overflow-open-\(edge.rawValue)", list: list3)
+        try await captureBoth("strip-one-overflow-open-\(edge.rawValue)", list: list3)
         list3.orderOut(nil)
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, in: w)
 
         // Customizing: each row its own "…" again (its drop area, its list that row's buttons to edit).
         env.run(.editButtons)
         try await ctx.waitUntil("customizing (\(edge.rawValue))", timeout: 3) { app.buttonEditing.isEditing }
         try await ctx.waitUntil("each row's own \"…\" while customizing (\(edge.rawValue))", timeout: 3) { visible(sideMore) && visible(barMore) }
-        await ctx.sleep(0.6)
+        try await self.sidebarAtRest(ctx, in: w)
         ctx.capture(w, "strip-one-overflow-customize-\(edge.rawValue)")
         app.buttonEditing.done()
         try await ctx.waitUntil("one \"…\" again once customizing ends (\(edge.rawValue))", timeout: 3) {
@@ -613,14 +636,17 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: ids.ws)
       app.setLeftPanel(showing: true, floating: false)
       app.sidebarPlacement = .top
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("strip docked at top", timeout: 3) {
+        E2EViewFrames.frame("sidebar", in: w).map { abs($0.height - ShellGeometry.stripHeight) <= 1.5 } ?? false
+      }
+      try await self.sidebarAtRest(ctx, in: w)
       // Its shortcut's action (the strip has no toggle button): hidden, then shown, on the app's curve.
       @MainActor func click() async throws {
         withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
       }
       try await click()
       try await ctx.waitUntil("hidden", timeout: 3) { !app.layout.showLeftPanel }
-      await ctx.sleep(1)
+      try await self.sidebarAtRest(ctx, in: w)
       var woke: CFTimeInterval?
       var longest: CFTimeInterval = 0
       let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity([.afterWaiting, .beforeWaiting]).rawValue, true, 0) { _, activity in
@@ -631,7 +657,7 @@ extension UISuites {
       // Hidden, the title row went with the strip (the toggle with it): shown again by its shortcut, the toggle's action.
       withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: false) }
       try await ctx.waitUntil("shown", timeout: 6) { app.layout.showLeftPanel }
-      await ctx.sleep(0.8)
+      try await self.sidebarAtRest(ctx, in: w, timeout: 4)
       CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
       ctx.log("first show after a hide: longest main-thread stretch \(Int(longest * 1000)) ms")
       ctx.expect(longest < 0.4, "the first show after a hide takes no long main-thread stretch", "\(Int(longest * 1000)) ms")
@@ -667,7 +693,8 @@ extension UISuites {
       try await ctx.waitUntil("the strip is docked at the top", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxY - height) <= 1.5 } ?? false
       }
-      await ctx.sleep(1)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("docked strip", timeout: 3) { E2EViewFrames.frame("sidebar", in: w) }
 
       @MainActor func find<T: NSView>(_ view: NSView, _ type: T.Type) -> T? {
         (view as? T) ?? view.subviews.lazy.compactMap { find($0, type) }.first
@@ -752,12 +779,12 @@ extension UISuites {
       // Shown again mid-slide: back from where it's drawn, at rest docked, with its words.
       withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: false) }
       try await ctx.waitUntil("shown", timeout: 6) { app.layout.showLeftPanel && showing() >= 0.99 }
-      await ctx.sleep(1.5)
+      try await self.waitViewAtRest(ctx, "the show's slowed spring landed", timeout: 6) { panel }
       // Showing lays nothing out in the row by itself: a held hover grew the chip at the row's next layout (a page
       // added, a title changed, the pointer crossing it), here laid out at once.
       strip.row.needsLayout = true
       strip.row.layoutSubtreeIfNeeded()
-      await ctx.sleep(0.5)
+      try await self.waitViewAtRest(ctx, "row after layout", timeout: 3) { strip.row }
       ctx.log("the chip's hover across the slide: \(StripTidyProbe.events.suffix(6))")
       ctx.expect(E2EViewFrames.frame("strip.tidyClear", in: w) == nil,
                  "shown again with the pointer off it, the chip isn't grown round Tidy and Clear at the row's next layout")
@@ -782,7 +809,7 @@ extension UISuites {
         app.layout.showLeftPanel && showing() >= 0.99
           && (E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxY - height) <= 1.5 } ?? false)
       }
-      await ctx.sleep(0.5)
+      try await self.waitViewAtRest(ctx, "back, at rest", timeout: 6) { panel }
       let back = texts(panel).filter { drawn($0) && !$0.stringValue.isEmpty }.map(\.stringValue)
       ctx.expect(back.contains(DewAgentButton.ask) && back.count >= said.count, "back, it shows its words again", "\(back)")
       let offset = panel.layer.map { abs(($0.presentation() ?? $0).position.y - $0.position.y) } ?? -1
@@ -818,7 +845,7 @@ extension UISuites {
       }
       ctx.expect(favorites.count == 3, "three favorites", "\(favorites.count)")
       for name in ["p", "q"] { app.actions.togglePin(try t.page(name), notify: false) }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, in: w)
       let content = try ctx.unwrap(w.contentView, "content")
       let (width, height) = (content.bounds.width, content.bounds.height)
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
@@ -856,10 +883,12 @@ extension UISuites {
         app.sidebarPlacement = placement
         try await ctx.waitUntil("the strip in place (\(name))", timeout: 3) {
           guard let s = strip() else { return false }
-          return placement == .top ? abs(s.maxY - height) < 1 : abs(s.minY) < 1
+          return Self.hasAppearance(w, dark: scheme == .dark)
+            && (placement == .top ? abs(s.maxY - height) < 1 : abs(s.minY) < 1)
         }
         await point(away)
-        await ctx.sleep(0.8)
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("rest frames (\(name))", timeout: 3) { fixedFrames() }
         StripTidyProbe.events = []
         ctx.expect(frame("strip.tidyClear") == nil, "\(name): no Tidy and Clear at rest")
         let rest = fixedFrames()
@@ -867,7 +896,8 @@ extension UISuites {
         let chip = try ctx.unwrap(frame("strip.workspace"), "the workspace chip (\(name))")
         await hover(NSPoint(x: chip.midX.rounded(), y: chip.midY.rounded()))
         try await ctx.waitUntil("\(name): Tidy and Clear show", timeout: 3) { frame("strip.tidyClear") != nil }
-        await ctx.sleep(0.6)
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("grown chip (\(name))", timeout: 3) { [frame("strip.workspace"), frame("strip.tidyClear")] }
         let pair = try ctx.unwrap(frame("strip.tidyClear"), "the pair (\(name))")
         let clear = try ctx.unwrap(frame("strip.clear"), "Clear (\(name))")
         let broom = frame("strip.tidy")
@@ -892,18 +922,14 @@ extension UISuites {
         if onClear {
           // On Clear: the pills it would close strike through (`hoveringCleanUp`).
           await hover(NSPoint(x: clear.midX.rounded(), y: clear.midY.rounded()))
-          await ctx.sleep(0.3)
-          if !app.sidebar.hoveringCleanUp {
-            ctx.log("\(name): no hover yet; Clear now \(frame("strip.clear").map(NSStringFromRect) ?? "none"), pointer \(NSStringFromPoint(w.mouseLocationOutsideOfEventStream))")
-            ctx.log("\(name): tidy events \(StripTidyProbe.events.suffix(12).joined(separator: " | "))")
-          }
           try await ctx.waitUntil("\(name): Clear's hover", timeout: 3) { app.sidebar.hoveringCleanUp }
-          await ctx.sleep(0.7)
+          try await self.sidebarAtRest(ctx, in: w)
           ctx.capture(w, "\(name)-clear")
         }
         await point(away)
         try await ctx.waitUntil("\(name): gone off the chip", timeout: 3) { frame("strip.tidyClear") == nil }
-        await ctx.sleep(0.6)
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("restored frames (\(name))", timeout: 3) { fixedFrames() }
         ctx.expect(!app.sidebar.hoveringCleanUp, "\(name): Clear's hover ends")
         let after = moved(rest, fixedFrames())
         ctx.expect(after.isEmpty, "\(name): the row back as it was at rest", after.joined(separator: ", "))
@@ -937,7 +963,8 @@ extension UISuites {
       @MainActor func setRowMode(_ on: Bool) async throws {
         app.preferences.enableWorkspaceRow = on
         app.workspaceRowSettingChanged()
-        await ctx.sleep(0.4)
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("sidebar after row mode", timeout: 3) { E2EViewFrames.frame("sidebar", in: w) }
       }
       @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
       @MainActor func favTile(_ tab: BrowserTab) -> NSRect? { E2EViewFrames.frame("strip.favorite.\(tab.id.uuidString)", in: w) }
@@ -950,10 +977,12 @@ extension UISuites {
       let aPill0 = try ctx.unwrap(pill(a.id), "a pill")
       let multiEmpty = await E2EDragGesture.begin(at: NSPoint(x: aPill0.midX, y: aPill0.midY), in: w)
       await multiEmpty.move(to: NSPoint(x: aPill0.midX + 14, y: aPill0.midY), duration: 0.1)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("D55: multi-root lifted", timeout: 3) { app.dragController.strip?.row.drag.isDragging == true }
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(frame("strip.favorites.cell") == nil, "D55: empty favorites cell stays hidden for 2 selected roots")
       await multiEmpty.release()
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("D55: multi-root ended", timeout: 3) { app.dragController.strip?.row.drag.showsDropAreas != true }
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2. Single root onto empty favorites cell converts it (D55).
       ws.liveState.selection = []
@@ -965,9 +994,10 @@ extension UISuites {
       await single.move(to: NSPoint(x: favCell.midX, y: favCell.midY), duration: 0.3)
       try await ctx.waitUntil("D55: favorites cell lights", timeout: 3) { StripPillDragProbe.overFavorites }
       await single.release()
-      try await ctx.waitUntil("D55: a becomes a favorite", timeout: 3) { a.isFavorite }
+      try await ctx.waitUntil("D55: a becomes a favorite", timeout: 3) { a.isFavorite && favTile(a) != nil }
       createdFavorites.append(a)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("a tile and b pill", timeout: 3) { [favTile(a), pill(b.id)] }
 
       // 3. Nonempty inline well accepts multi-root selection, converts only lifted page and clears ALL selection (D56).
       ws.liveState.selection = [b, c]
@@ -982,7 +1012,7 @@ extension UISuites {
         b.isFavorite && !c.isFavorite && ws.liveState.selection.isEmpty
       }
       createdFavorites.append(b)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 4. Full set (6 favorites) rejects dropping a 7th page onto the inline well (D56).
       var extras: [BrowserTab] = []
@@ -993,7 +1023,8 @@ extension UISuites {
         }
       }
       ctx.expectEqual(app.library.favorites(for: ws).count, 6, "full favorites set")
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("full well frames", timeout: 3) { [pill(c.id), favTile(a)] }
       let cPillFull = try ctx.unwrap(pill(c.id), "c pill with full favorites")
       let wellTileFull = try ctx.unwrap(favTile(a), "well tile with full favorites")
       let fullDrag = await E2EDragGesture.begin(at: NSPoint(x: cPillFull.midX, y: cPillFull.midY), in: w)
@@ -1002,10 +1033,10 @@ extension UISuites {
       await ctx.sleep(0.2)
       ctx.expect(!StripPillDragProbe.overFavorites, "D56: full favorites well does not light")
       await fullDrag.release()
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("D56: full drag ended", timeout: 3) { app.dragController.strip?.row.drag.showsDropAreas != true }
       ctx.expect(!c.isFavorite && app.library.favorites(for: ws).count == 6, "D56: 7th page rejected on full set")
       for tab in extras.dropFirst() { app.library.removeFavorite(tab) }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 5. Well re-entry clears stale Main highlight and reorders with haptic; active favorite stays active (D57, D60).
       let f3 = extras[0]
@@ -1013,8 +1044,9 @@ extension UISuites {
       for page in allMain { app.actions.togglePin(page, notify: false) }
       app.actions.setPinned(true, for: folder)
       app.actions.goToFavorite(a)
-      try await ctx.waitUntil("active favorite is a", timeout: 3) { app.activeFavorite === a }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("active favorite is a", timeout: 3) { app.activeFavorite === a && favTile(a) != nil && favTile(f3) != nil }
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("inline well tiles", timeout: 3) { [favTile(a), favTile(f3)] }
       let aTile2 = try ctx.unwrap(favTile(a), "a tile in inline well")
       let f3Tile = try ctx.unwrap(favTile(f3), "last tile in inline well")
       let hapticsBefore = app.dragController.hapticCount
@@ -1038,7 +1070,8 @@ extension UISuites {
       // Restore pins on c, d, e, folder for remaining checks.
       for page in allMain { app.actions.togglePin(page, notify: false) }
       app.actions.setPinned(false, for: folder)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("f3 tile", timeout: 3) { favTile(f3) }
 
       // 6. Drag inline favorite onto empty Side cell (D60), folder pill (D59), and cancel over page content (D61).
       let f3TileCancel = try ctx.unwrap(favTile(f3), "f3 tile for cancel")
@@ -1046,7 +1079,7 @@ extension UISuites {
       await favCancel.move(to: NSPoint(x: f3TileCancel.midX + 14, y: f3TileCancel.midY), duration: 0.1)
       await favCancel.move(to: NSPoint(x: f3TileCancel.midX + 20, y: f3TileCancel.midY - 140), duration: 0.3)
       await favCancel.release()
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("D61: favorite cancel ended", timeout: 3) { !app.sidebar.isDragging && !stripDrag.showsDropAreas }
       ctx.expect(f3.isFavorite, "D61: releasing favorite over page content leaves it a favorite")
 
       let bTileSide = try ctx.unwrap(favTile(b), "b tile for Side cell")
@@ -1060,16 +1093,18 @@ extension UISuites {
       try await ctx.waitUntil("D60: b unfavorited into Side", timeout: 3) { !b.isFavorite && b.displayInSideView }
       app.actions.sendPagesAcross([b], toSide: false)
       if app.rightPanel.showing { app.rightPanel.showing = false }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("f3 tile for folder", timeout: 3) { favTile(f3) }
 
       let f3TileFolder = try ctx.unwrap(favTile(f3), "f3 tile for folder")
       let toFolder = await E2EDragGesture.begin(at: NSPoint(x: f3TileFolder.midX, y: f3TileFolder.midY), in: w)
       await toFolder.move(to: NSPoint(x: f3TileFolder.midX + 14, y: f3TileFolder.midY), duration: 0.1)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("D59: favorite lifted", timeout: 3) { stripDrag.isDragging && pill(folder.id) != nil }
+      try await self.sidebarAtRest(ctx, in: w)
       // Re-read after lift and again once the strip drop slot opens (which shifts the folder pill right).
       let folderPill = try ctx.unwrap(pill(folder.id), "folder pill")
       await toFolder.move(to: NSPoint(x: folderPill.midX, y: folderPill.midY), duration: 0.3)
-      await ctx.sleep(0.15)
+      try await ctx.waitUntilSteady("folder pill after slot", timeout: 3) { pill(folder.id) }
       let folderNow = try ctx.unwrap(pill(folder.id), "folder pill after slot")
       await toFolder.move(to: NSPoint(x: folderNow.midX, y: folderNow.midY), duration: 0.2)
       try await ctx.waitUntil("D59: folder pill targets dragged favorite", timeout: 3) {
@@ -1077,13 +1112,16 @@ extension UISuites {
       }
       await toFolder.release()
       try await ctx.waitUntil("D59: f3 unfavorited into folder", timeout: 3) { !f3.isFavorite && f3.folderID == folder.id }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 7. Private workspace rejects adding a private page to shared favorites and unfavoriting shared favorite (D55, D58).
       let pws = app.actions.createPrivateWorkspace(goTo: true)
       privateWS = pws
       let pTab = try ctx.unwrap(app.actions.createTab(in: pws, url: try ctx.fixture("/nav/b.html"), switchToTab: true), "private page")
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("private page pill and shared favorite shown", timeout: 3) {
+        pill(pTab.id) != nil && favTile(a) != nil
+      }
+      try await self.sidebarAtRest(ctx, in: w)
       let pPill = try ctx.unwrap(pill(pTab.id), "private page pill")
       let pFavTile = try ctx.unwrap(favTile(a), "shared favorite in private workspace")
       let privDrag = await E2EDragGesture.begin(at: NSPoint(x: pPill.midX, y: pPill.midY), in: w)
@@ -1092,16 +1130,17 @@ extension UISuites {
       await ctx.sleep(0.2)
       ctx.expect(!StripPillDragProbe.overFavorites, "D55: private workspace page cannot target shared favorites")
       await privDrag.release()
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("D55: private drag ended", timeout: 3) { !stripDrag.showsDropAreas }
       ctx.expect(!pTab.isFavorite, "D55: private page stays out of favorites")
       let privUnfav = await E2EDragGesture.begin(at: NSPoint(x: pFavTile.midX, y: pFavTile.midY), in: w)
       await privUnfav.move(to: NSPoint(x: pFavTile.midX + 14, y: pFavTile.midY), duration: 0.1)
       await privUnfav.move(to: NSPoint(x: pPill.midX, y: pPill.midY), duration: 0.3)
       await privUnfav.release()
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("D58: private unfavorite ended", timeout: 3) { !stripDrag.showsDropAreas }
       ctx.expect(a.isFavorite, "D58: shared favorite cannot unfavorite into private workspace")
       app.actions.goToWorkspace(ws)
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("back in ws", timeout: 3) { app.currentWorkspace === ws }
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 8. Docked rail mode: multi-root onto nonempty rail favorites (D56), vertical rail reorder (D57), and rail
       // favorite dragged onto top strip to unfavorite (D58) + cancel outside (D61).
@@ -1127,7 +1166,11 @@ extension UISuites {
       if let z = app.actions.addFavorite(url: try ctx.fixture("/nav/c.html"), title: "Rail Z", open: false) {
         createdFavorites.append(z)
       }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("rail shows at least 3 favorites", timeout: 3) {
+        let f = app.library.favorites(for: ws)
+        return f.count >= 3 && favTile(f[0]) != nil && favTile(f[f.count - 1]) != nil
+      }
+      try await self.taggedAtRest(ctx, "sidebar.rail", in: w)
       let railFavs = app.library.favorites(for: ws)
       ctx.expect(railFavs.count >= 3, "at least 3 rail favorites", "\(railFavs.count)")
       let rFirst = railFavs[0], rLast = railFavs[railFavs.count - 1]
@@ -1139,14 +1182,15 @@ extension UISuites {
       await railReorder.move(to: NSPoint(x: rFirstFrame.midX, y: rFirstFrame.midY - 14), duration: 0.1)
       try await ctx.waitUntil("D57: rail favorite drag started", timeout: 3) { app.sidebar.favoriteDrag != nil }
       await railReorder.move(to: NSPoint(x: rLastFrame.midX, y: rLastFrame.midY), duration: 0.35)
-      await ctx.sleep(0.2)
+      try await self.taggedAtRest(ctx, "sidebar.rail", in: w)
       await railReorder.release()
       let expectedRailOrder = Array(railOrderBefore.dropFirst()) + [railOrderBefore[0]]
       try await ctx.waitUntil("D57: rail favorite reordered vertically", timeout: 3) {
         app.library.favorites(for: ws).map(\.id) == expectedRailOrder
       }
       ctx.expect(app.dragController.hapticCount > railHaptics, "D57: rail favorite reorder fired haptic")
-      await ctx.sleep(0.3)
+      try await self.taggedAtRest(ctx, "sidebar.rail", in: w)
+      try await ctx.waitUntilSteady("rail tile to cancel", timeout: 3) { favTile(rLast) }
 
       // Rail favorite dragged onto page content cancels (D61).
       let rCancelFrame = try ctx.unwrap(favTile(rLast), "rail tile to cancel")
@@ -1154,14 +1198,15 @@ extension UISuites {
       await railCancel.move(to: NSPoint(x: rCancelFrame.midX + 16, y: rCancelFrame.midY), duration: 0.1)
       await railCancel.move(to: NSPoint(x: rCancelFrame.midX + 200, y: rCancelFrame.midY - 80), duration: 0.3)
       await railCancel.release()
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("D61: rail favorite cancel ended", timeout: 3) { app.sidebar.favoriteDrag == nil && !app.sidebar.isDragging }
       ctx.expect(rLast.isFavorite, "D61: rail favorite released over page stays favorite")
 
       // Rail favorite dragged onto top strip pills unfavorites there (D58).
       let rOutFrame = try ctx.unwrap(favTile(c), "c rail tile")
       let railOut = await E2EDragGesture.begin(at: NSPoint(x: rOutFrame.midX, y: rOutFrame.midY), in: w)
       await railOut.move(to: NSPoint(x: rOutFrame.midX + 16, y: rOutFrame.midY), duration: 0.1)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("D58: rail favorite drag started", timeout: 3) { app.sidebar.favoriteDrag != nil }
+      try await self.sidebarAtRest(ctx, in: w)
       let dPillRail = try ctx.unwrap(pill(d.id), "d pill for rail unfavorite")
       await railOut.move(to: NSPoint(x: dPillRail.midX, y: dPillRail.midY), duration: 0.4)
       try await ctx.waitUntil("D58: strip slot opens for dragged rail favorite", timeout: 3) {
@@ -1194,12 +1239,13 @@ extension UISuites {
       app.actions.goToTab(a)
       try await ctx.waitUntil("a is shown in Main", timeout: 3) { ws.primaryTab === a }
       if app.rightPanel.showing { app.rightPanel.showing = false }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
       @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
       let height = content.bounds.height
 
       // D75: drag page title from TitlePill onto top strip (pin cell, folder pill) and outside window (canceled).
+      try await ctx.waitUntilSteady("a's title", timeout: 3) { frame("topbar.title.\(a.id.uuidString)") }
       let titleFrame = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title")
       let titleToPin = await E2EDragGesture.begin(at: NSPoint(x: titleFrame.midX, y: titleFrame.midY), in: w)
       await titleToPin.move(to: NSPoint(x: titleFrame.midX + 10, y: titleFrame.midY), duration: 0.1)
@@ -1214,16 +1260,17 @@ extension UISuites {
       await titleToPin.release()
       try await ctx.waitUntil("D75: title drop pinned a", timeout: 3) { a.pinned && !app.sidebar.isDragging }
       app.actions.togglePin(a, notify: false)
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("a's title for folder", timeout: 3) { frame("topbar.title.\(a.id.uuidString)") }
 
       let titleFrame2 = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title for folder")
       let titleToFolder = await E2EDragGesture.begin(at: NSPoint(x: titleFrame2.midX, y: titleFrame2.midY), in: w)
       await titleToFolder.move(to: NSPoint(x: titleFrame2.midX + 10, y: titleFrame2.midY), duration: 0.1)
-      try await ctx.waitUntil("D75: title drag started for folder", timeout: 3) { app.sidebar.addressDragTabID == a.id }
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("D75: title drag started for folder", timeout: 3) { app.sidebar.addressDragTabID == a.id && pill(folder.id) != nil }
+      try await self.sidebarAtRest(ctx, in: w)
       let folderPill = try ctx.unwrap(pill(folder.id), "folder pill")
       await titleToFolder.move(to: NSPoint(x: folderPill.midX, y: folderPill.midY), duration: 0.3)
-      await ctx.sleep(0.15)
+      try await ctx.waitUntilSteady("folder pill after slot", timeout: 3) { pill(folder.id) }
       let folderNow = try ctx.unwrap(pill(folder.id), "folder pill after slot")
       await titleToFolder.move(to: NSPoint(x: folderNow.midX, y: folderNow.midY), duration: 0.2)
       try await ctx.waitUntil("D75: folder pill targets dragged title", timeout: 3) {
@@ -1233,7 +1280,8 @@ extension UISuites {
       try await ctx.waitUntil("D75: title drop filed a into folder", timeout: 3) { a.folderID == folder.id }
       app.actions.takeOutOfFolder([a])
       app.actions.goToTab(a)
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("a's title for outside", timeout: 3) { frame("topbar.title.\(a.id.uuidString)") }
 
       // Title dragged outside the window cancels with no mini-window (D73/D75).
       let titleFrame3 = try ctx.unwrap(frame("topbar.title.\(a.id.uuidString)"), "a's title for outside")
@@ -1241,7 +1289,7 @@ extension UISuites {
       await titleOutside.move(to: NSPoint(x: titleFrame3.midX + 10, y: titleFrame3.midY), duration: 0.1)
       await titleOutside.move(to: NSPoint(x: titleFrame3.midX, y: height + 30), duration: 0.3)
       await titleOutside.release()
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("D73/D75: title outside drag ended", timeout: 3) { !app.sidebar.isDragging }
       ctx.expect(a.liveState.miniWindowID == nil, "D73/D75: title dragged outside opens no mini-window")
     }
 
@@ -1273,7 +1321,8 @@ extension UISuites {
       app.actions.goToTab(a)
       try await ctx.waitUntil("a is shown in Main", timeout: 3) { ws.primaryTab === a }
       if app.rightPanel.showing { app.rightPanel.showing = false }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b pill", timeout: 3) { E2EViewFrames.frame("strip.pill.\(b.id.uuidString)", in: w) }
 
       @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
       @MainActor func stripFrame() -> NSRect? { E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true) }
@@ -1311,7 +1360,8 @@ extension UISuites {
       }
       await attachDrag.release()
       try await ctx.waitUntil("D71: b attached to a", timeout: 3) { ws.attachedSide(of: a) === b }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("c pill", timeout: 3) { pill(c.id) }
 
       // Replace b with c on Attach-to, then Undo restores b (D71).
       let cPill = try ctx.unwrap(pill(c.id), "c pill for pair replacement")
@@ -1331,9 +1381,10 @@ extension UISuites {
       app.actions.detach(b)
       app.actions.toggleTabInSideView(b)
       try await ctx.waitUntil("b is loose Side page", timeout: 3) {
-        b.displayInSideView && b.attachedToID == nil && app.rightPanel.showing
+        b.displayInSideView && b.attachedToID == nil && app.rightPanel.showing && pill(b.id) != nil
       }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b Side pill", timeout: 3) { pill(b.id) }
 
       // 2. D70: loose Side page dragged 18 pt below strip onto Main card moves to Main and closes split.
       let bSidePill = try ctx.unwrap(pill(b.id), "b Side pill")
@@ -1350,7 +1401,8 @@ extension UISuites {
         !b.displayInSideView && !app.rightPanel.showing
       }
       app.actions.goToTab(a)
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
 
       // 4. D72 & D73: direct window-edge tear-out (top edge, right edge, bottom edge at bottom strip, 4-root confirmation,
       // and folder/favorite exterior cancel).
@@ -1364,7 +1416,8 @@ extension UISuites {
       try await ctx.waitUntil("D72: top-edge tear-out opens mini-window", timeout: 5) { d.liveState.miniWindowID != nil }
       app.effects.returnFromMiniWindow(d)
       try await ctx.waitUntil("d returned from mini-window", timeout: 4) { d.liveState.miniWindowID == nil }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("e pill", timeout: 3) { pill(e.id) }
 
       // Right edge tear-out (D72).
       let ePill = try ctx.unwrap(pill(e.id), "e pill for right-edge tear-out")
@@ -1377,7 +1430,8 @@ extension UISuites {
       try await ctx.waitUntil("D72: right-edge tear-out opens mini-window", timeout: 5) { e.liveState.miniWindowID != nil }
       app.effects.returnFromMiniWindow(e)
       try await ctx.waitUntil("e returned from mini-window", timeout: 4) { e.liveState.miniWindowID == nil }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b pill for 4-root", timeout: 3) { pill(b.id) }
 
       // 4 selected roots dragged out top edge -> confirmation modal instead of opening 4 immediately (D72).
       ws.liveState.selection = [a, b, c, d]
@@ -1392,7 +1446,8 @@ extension UISuites {
       ctx.expect([a, b, c, d].allSatisfy { $0.liveState.miniWindowID == nil }, "D72: none popped before confirm")
       app.modals.dismiss()
       ws.liveState.selection = []
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("folder pill for outside", timeout: 3) { pill(folder.id) }
 
       // Folder pill, populated divider & favorite tile dragged straight out top edge: groups present the shared
       // exterior mini-window preview shape and all cancel with zero mini-windows (D73).
@@ -1408,7 +1463,7 @@ extension UISuites {
       try await ctx.waitUntil("F12: folder exterior release finishes cleanly", timeout: 3) {
         !app.sidebar.isDragging && app.dragController.strip?.row.drag.showsDropAreas != true
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(ws.folders.contains { $0.id == folder.id } && fPage.liveState.miniWindowID == nil,
                  "D73/F12: folder stays in workspace with zero mini-windows after exterior release")
 
@@ -1426,7 +1481,8 @@ extension UISuites {
       try await ctx.waitUntil("F12: drawer open showing divider heading", timeout: 3) {
         frame("strip.drawer") != nil && findDividerHeader(extDiv) != nil
       }
-      await ctx.sleep(0.35)
+      try await self.taggedAtRest(ctx, "strip.drawer", in: w)
+      try await ctx.waitUntilSteady("divider heading", timeout: 3) { findDividerHeader(extDiv) }
       let divHeader = try ctx.unwrap(findDividerHeader(extDiv), "divider heading in drawer")
       let divOut = await E2EDragGesture.begin(at: NSPoint(x: divHeader.minX + 30, y: divHeader.midY), in: w)
       await divOut.move(to: NSPoint(x: divHeader.minX + 30, y: divHeader.midY + 12), duration: 0.1)
@@ -1439,28 +1495,30 @@ extension UISuites {
       try await ctx.waitUntil("F12: divider exterior release finishes cleanly", timeout: 3) {
         !app.sidebar.isDragging && app.dragController.strip?.row.drag.showsDropAreas != true
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(fPage.dividerID == extDiv.id && fPage.folderID == folder.id && fPage.liveState.miniWindowID == nil,
                  "D73/F12: divider stays in folder with zero mini-windows after exterior release")
       app.sidebar.stripDropDown = nil
       app.actions.removeDivider(extDiv)
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("drawer closed after F12", timeout: 3) { frame("strip.drawer") == nil }
 
       if let fav = app.actions.addFavorite(url: try ctx.fixture("/nav/a.html"), title: "Fav Out", open: false) {
         extraFav = fav
-        await ctx.sleep(0.3)
+        try await ctx.waitUntil("fav tile shown for exterior", timeout: 3) { frame("strip.favorite.\(fav.id.uuidString)") != nil }
+        try await self.sidebarAtRest(ctx, in: w)
         let favFrame = try ctx.unwrap(frame("strip.favorite.\(fav.id.uuidString)"), "fav tile for exterior")
         let favOut = await E2EDragGesture.begin(at: NSPoint(x: favFrame.midX, y: favFrame.midY), in: w)
         await favOut.move(to: NSPoint(x: favFrame.midX, y: height + 24), duration: 0.25)
         await favOut.release()
-        await ctx.sleep(0.25)
+        try await ctx.waitUntil("D73: favorite exterior drag ended", timeout: 3) { !app.sidebar.isDragging && app.dragController.strip?.row.drag.showsDropAreas != true }
         ctx.expect(fav.isFavorite && fav.liveState.miniWindowID == nil, "D73: favorite exterior release opens no mini-window")
       }
 
       // Bottom strip: straight DOWN out bottom edge tears out (D72).
       app.sidebarPlacement = .bottom
       try await ctx.waitUntil("strip at bottom", timeout: 3) { stripFrame().map { abs($0.minY) < 1 } ?? false }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d pill at bottom strip", timeout: 3) { pill(d.id) }
       let dBottomPill = try ctx.unwrap(pill(d.id), "d pill at bottom strip")
       let bottomOut = await E2EDragGesture.begin(at: NSPoint(x: dBottomPill.midX, y: dBottomPill.midY), in: w)
       await bottomOut.move(to: NSPoint(x: dBottomPill.midX, y: -24), duration: 0.25)
@@ -1473,7 +1531,8 @@ extension UISuites {
       try await ctx.waitUntil("d returned from bottom mini-window", timeout: 4) { d.liveState.miniWindowID == nil }
       app.sidebarPlacement = .top
       try await ctx.waitUntil("strip back at top", timeout: 3) { stripFrame().map { abs($0.maxY - height) < 1 } ?? false }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("a pill back at top", timeout: 3) { pill(a.id) }
 
       // 5. D77 & D78: native URL drops on visible strip list create pages in order leaving last shown, reject outside list
       // and unregistered types, and Agents offers .copy cursor yet refuses at perform time.
@@ -1505,7 +1564,8 @@ extension UISuites {
 
       if let agents = app.library.workspaces.first(where: \.isAgents) {
         app.actions.goToWorkspace(agents)
-        await ctx.sleep(0.35)
+        try await ctx.waitUntil("on Agents workspace", timeout: 3) { app.currentWorkspace === agents }
+        try await self.sidebarAtRest(ctx, in: w)
         let agentsBefore = agents.tabs.count
         let onAgents = StripTestDraggingInfo(window: w, location: NSPoint(x: pillsPoint.midX, y: pillsPoint.midY), pasteboard: urlPasteboard)
         ctx.expectEqual(stripView.draggingEntered(onAgents), .copy, "D77: Agents still offers copy cursor on hover")
@@ -1553,10 +1613,11 @@ extension UISuites {
         app.preferences.enableWorkspaceRow = wasRow
         app.workspaceRowSettingChanged()
       }
-      @MainActor func setRowMode(_ on: Bool) async {
+      @MainActor func setRowMode(_ on: Bool) async throws {
         app.preferences.enableWorkspaceRow = on
         app.workspaceRowSettingChanged()
-        await ctx.sleep(0.4)
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("a pill", timeout: 3) { pill(a.id) }
       }
       @MainActor func pill(_ id: UUID) -> NSRect? { E2EViewFrames.frame("strip.pill.\(id.uuidString)", in: w) }
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
@@ -1567,11 +1628,12 @@ extension UISuites {
         }
       }
 
-      await setRowMode(true)
+      try await setRowMode(true)
       app.actions.goToTab(a)
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b pill", timeout: 3) { pill(b.id) }
 
       // 1. With split closed, local Main -> empty Side cell moves b to Side and keeps
       // the split screen open showing b; Undo returns b to Main with right panel closed (2026-12-07).
@@ -1579,7 +1641,7 @@ extension UISuites {
       let toEmptySide = await E2EDragGesture.begin(at: NSPoint(x: bPill0.midX, y: bPill0.midY), in: w)
       await toEmptySide.move(to: NSPoint(x: bPill0.midX + 14, y: bPill0.midY), duration: 0.1)
       try await ctx.waitUntil("H2: empty Side cell shows", timeout: 3) { frame("strip.side.cell") != nil }
-      await ctx.sleep(0.3)
+      try await ctx.waitUntilSteady("side cell", timeout: 3) { frame("strip.side.cell") }
       let sideCell0 = try ctx.unwrap(frame("strip.side.cell"), "side cell")
       await toEmptySide.move(to: NSPoint(x: sideCell0.midX, y: sideCell0.midY), duration: 0.25)
       try await ctx.waitUntil("H2: empty Side cell lights", timeout: 3) { stripDrag.overSideCell }
@@ -1588,12 +1650,12 @@ extension UISuites {
         b.displayInSideView && ws.secondaryTab === b
           && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
       app.undo()
       try await ctx.waitUntil("Decision 1: Undo after empty-Side drop returns b to Main with right panel closed", timeout: 3) {
         !b.displayInSideView && ws.secondaryTab == nil && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2.
       // 2a. Shown Main page c -> populated Side (b) with panel closed moves c to Side and keeps split open showing c;
@@ -1605,20 +1667,22 @@ extension UISuites {
       try await ctx.waitUntil("2a: panel closed before shown Main -> populated Side", timeout: 3) {
         !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("c pill", timeout: 3) { pill(c.id) }
       let cPill0 = try ctx.unwrap(pill(c.id), "c pill for populated Side")
       let toPopSide = await E2EDragGesture.begin(at: NSPoint(x: cPill0.midX, y: cPill0.midY), in: w)
       await toPopSide.move(to: NSPoint(x: cPill0.midX + 14, y: cPill0.midY), duration: 0.1)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("2a: c lifted", timeout: 3) { stripDrag.isDragging }
+      try await ctx.waitUntilSteady("b Side pill", timeout: 3) { pill(b.id) }
       let bSidePillNow = try ctx.unwrap(pill(b.id), "b Side pill")
       await toPopSide.move(to: NSPoint(x: bSidePillNow.maxX - 4, y: bSidePillNow.midY), duration: 0.25)
-      await ctx.sleep(0.15)
+      _ = await ctx.poll(timeout: 0.25) { stripDrag.slotAfter == b.id || stripDrag.slotBefore == b.id }
       await toPopSide.release()
       try await ctx.waitUntil("Decision 1/D27: shown Main c moved to populated Side keeping split open showing c", timeout: 3) {
         c.displayInSideView && ws.secondaryTab === c
           && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
       app.undo()
       try await ctx.waitUntil("Decision 1/D27: Undo returns c to Main with b restored and right panel closed", timeout: 3) {
         !c.displayInSideView && ws.secondaryTab === b && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
@@ -1631,19 +1695,20 @@ extension UISuites {
       try await ctx.waitUntil("2b: Downloads panel open", timeout: 3) {
         app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
       let dPillBg = try ctx.unwrap(pill(d.id), "background d pill")
       let bgToSide = await E2EDragGesture.begin(at: NSPoint(x: dPillBg.midX, y: dPillBg.midY), in: w)
       await bgToSide.move(to: NSPoint(x: dPillBg.midX + 14, y: dPillBg.midY), duration: 0.1)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("2b: d lifted", timeout: 3) { stripDrag.isDragging }
       let bSideBg = try ctx.unwrap(pill(b.id), "b Side pill for background move")
       await bgToSide.move(to: NSPoint(x: bSideBg.maxX - 4, y: bSideBg.midY), duration: 0.25)
-      await ctx.sleep(0.15)
+      _ = await ctx.poll(timeout: 0.25) { stripDrag.slotAfter == b.id || stripDrag.slotBefore == b.id }
       await bgToSide.release()
       try await ctx.waitUntil("Decision 1/D27: background d moved to Side showing d in .sideWebView", timeout: 3) {
         d.displayInSideView && ws.secondaryTab === d && app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       app.undo()
       try await ctx.waitUntil("Decision 1/D27: Undo restores Downloads and b", timeout: 3) {
         !d.displayInSideView && ws.secondaryTab === b
@@ -1659,21 +1724,23 @@ extension UISuites {
       try await ctx.waitUntil("2c: panel closed with hidden Downloads before Side reorder", timeout: 3) {
         !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .downloadManager
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d Side pill", timeout: 3) { pill(d.id) }
       let dSide0 = try ctx.unwrap(pill(d.id), "d Side pill for reorder")
       let sideReorderClosed = await E2EDragGesture.begin(at: NSPoint(x: dSide0.midX, y: dSide0.midY), in: w)
       await sideReorderClosed.move(to: NSPoint(x: dSide0.midX - 14, y: dSide0.midY), duration: 0.1)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("2c: d lifted", timeout: 3) { stripDrag.isDragging }
+      try await ctx.waitUntilSteady("b Side pill", timeout: 3) { pill(b.id) }
       let bSideBefore = try ctx.unwrap(pill(b.id), "b Side pill before")
       await sideReorderClosed.move(to: NSPoint(x: bSideBefore.minX + 4, y: bSideBefore.midY), duration: 0.25)
-      await ctx.sleep(0.15)
+      _ = await ctx.poll(timeout: 0.25) { stripDrag.slotBefore == b.id || stripDrag.slotAfter == b.id }
       await sideReorderClosed.release()
       try await ctx.waitUntil("F4: d reordered before b in Side", timeout: 3) {
         let sideIDs = ws.secondaryTabs.map(\.id)
         guard let di = sideIDs.firstIndex(of: d.id), let bi = sideIDs.firstIndex(of: b.id) else { return false }
         return di < bi && !stripDrag.showsDropAreas
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(!app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .sideWebView,
                  "F4: closed-panel loose Side reorder keeps panel closed and matches column stored .sideWebView",
                  "showing=\(app.rightPanel.showing) view=\(app.rightPanel.sideViewType)")
@@ -1685,17 +1752,18 @@ extension UISuites {
       let bSide1 = try ctx.unwrap(pill(b.id), "b Side pill for auxiliary reorder")
       let sideReorderAux = await E2EDragGesture.begin(at: NSPoint(x: bSide1.midX, y: bSide1.midY), in: w)
       await sideReorderAux.move(to: NSPoint(x: bSide1.midX - 14, y: bSide1.midY), duration: 0.1)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("2c aux: b lifted", timeout: 3) { stripDrag.isDragging }
+      try await ctx.waitUntilSteady("d Side pill", timeout: 3) { pill(d.id) }
       let dSideBefore = try ctx.unwrap(pill(d.id), "d Side pill before")
       await sideReorderAux.move(to: NSPoint(x: dSideBefore.minX + 4, y: dSideBefore.midY), duration: 0.25)
-      await ctx.sleep(0.15)
+      _ = await ctx.poll(timeout: 0.25) { stripDrag.slotBefore == d.id || stripDrag.slotAfter == d.id }
       await sideReorderAux.release()
       try await ctx.waitUntil("F4: direct loose Side reorder matches column .sideWebView on completion", timeout: 3) {
         let sideIDs = ws.secondaryTabs.map(\.id)
         guard let di = sideIDs.firstIndex(of: d.id), let bi = sideIDs.firstIndex(of: b.id) else { return false }
         return bi < di && app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       // 2d. Loose Side page dragged into neutral content (handed off), returned to strip
       // (reclaimed) preserves Downloads while still dragging, then selects .sideWebView once on completion (1:1 column).
       app.rightPanel.sideViewType = .downloadManager
@@ -1720,7 +1788,7 @@ extension UISuites {
       ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager,
                  "F4: reclaiming loose Side page keeps Downloads intact while drag is still live",
                  "showing=\(app.rightPanel.showing) view=\(app.rightPanel.sideViewType)")
-      await ctx.sleep(0.1)
+      _ = await ctx.poll(timeout: 0.25) { stripDrag.slotBefore == b.id || stripDrag.slotAfter == b.id }
       await detourReorder.release()
       try await ctx.waitUntil("F4: d reordered before b after content detour selects .sideWebView on completion", timeout: 3) {
         let sideIDs = ws.secondaryTabs.map(\.id)
@@ -1728,7 +1796,7 @@ extension UISuites {
         return di < bi && !stripDrag.showsDropAreas && !app.sidebar.isDragging
           && app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       // 2e. Control: loose Side page dragged into neutral content with Downloads open and released there
       // (cancel) leaves Side order unchanged and applies column's finish rule (.sideWebView).
       app.rightPanel.sideViewType = .downloadManager
@@ -1746,7 +1814,7 @@ extension UISuites {
       try await ctx.waitUntil("F4 control: neutral release ends drag", timeout: 3) {
         !app.sidebar.isDragging && !stripDrag.showsDropAreas
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       let sideIDsAfterCancel = ws.secondaryTabs.map(\.id)
       ctx.expect(sideIDsAfterCancel.firstIndex(of: d.id) ?? 99 < sideIDsAfterCancel.firstIndex(of: b.id) ?? -1,
                  "F4 control: canceled release leaves Side order unchanged")
@@ -1757,7 +1825,8 @@ extension UISuites {
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
       app.actions.goToTab(a)
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
 
       // 3. H2 control: canceling a Main drag still closes the provisional hover split.
       let dPillCancel = try ctx.unwrap(pill(d.id), "d pill for hover cancel")
@@ -1773,7 +1842,8 @@ extension UISuites {
       try await ctx.waitUntil("H2 control: canceled drag closes provisional hover split", timeout: 3) {
         !app.rightPanel.showing && !app.rightPanel.showHover
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("a title", timeout: 3) { frame("topbar.title.\(a.id.uuidString)") }
 
       // 4. Lift title, age > 250 ms over
       // content, send a single Side-entry drag event and read `overSideCell` inside `onDragEventProcessed` for that
@@ -1810,13 +1880,13 @@ extension UISuites {
         a.displayInSideView && ws.secondaryTab === a
           && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       app.undo()
       try await ctx.waitUntil("M5/Decision 1: Undo returns a to Main with right panel closed", timeout: 3) {
         !a.displayInSideView && ws.secondaryTab == nil && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
       app.actions.goToTab(a)
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 5. H4 (shared -> local on mouse-up only): all Main items pinned + Side fixture; drag a into page content
       // (handed off), then post a single .leftMouseUp directly onto strip.main.cell with NO prior drag move back onto
@@ -1826,14 +1896,15 @@ extension UISuites {
       app.actions.setPinned(true, for: folder)
       app.actions.sendPagesAcross([c, d, e], toSide: true)
       app.actions.goToTab(a)
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
       let aPinnedPill = try ctx.unwrap(pill(a.id), "a pinned pill")
       let aStart = NSPoint(x: aPinnedPill.midX, y: aPinnedPill.midY)
       post(.leftMouseDown, at: aStart)
       await ctx.sleep(0.12)
       post(.leftMouseDragged, at: NSPoint(x: aStart.x + 14, y: aStart.y))
-      await ctx.sleep(0.15)
       try await ctx.waitUntil("H4: Main cell shown for pinned lift", timeout: 3) { frame("strip.main.cell") != nil }
+      try await ctx.waitUntilSteady("strip.main.cell", timeout: 3) { frame("strip.main.cell") }
       let mainCellH4 = try ctx.unwrap(frame("strip.main.cell"), "strip.main.cell")
       let contentMid = NSPoint(x: content.bounds.width * 0.35, y: sTop.minY - 120)
       post(.leftMouseDragged, at: contentMid)
@@ -1849,11 +1920,11 @@ extension UISuites {
       app.actions.setPinned(false, for: folder)
       app.actions.sendPagesAcross([c, d, e], toSide: false)
       app.rightPanel.showing = false
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 6. H4 (local -> shared on mouse-up only) + M5 (frozen carriedSession across handoff):
       // Select [b, c], lift b locally, mutate live selection to [b], then post .leftMouseUp directly on otherWS's rail tile.
-      await setRowMode(false)
+      try await setRowMode(false)
       try await ctx.waitUntil("H4/M5: docked rail shows otherWS tile", timeout: 3) {
         frame("sidebar.rail") != nil && app.sidebar.dropFrames.visibleWorkspaceFrame(otherWS.id) != nil
       }
@@ -1875,7 +1946,7 @@ extension UISuites {
       app.actions.moveTab(b, to: ws, canUndo: false)
       app.actions.moveTab(c, to: ws, canUndo: false)
       ws.liveState.selection = []
-      await setRowMode(true)
+      try await setRowMode(true)
 
       // 7. M1 + T13: releasing a handed-off strip drag in a second Dew window cancels cleanly with NO mini-window,
       // and app deactivation mid-handoff cleans up both controllers.
@@ -1885,7 +1956,8 @@ extension UISuites {
       secondWindowApp = second
       let w2 = try ctx.unwrap(second.window, "second Dew window")
       w.makeKeyAndOrderFront(nil)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("M1: main window key", timeout: 3) { w.isKeyWindow }
+      try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
       let dPillM1 = try ctx.unwrap(pill(d.id), "d pill for M1")
       let dStart = NSPoint(x: dPillM1.midX, y: dPillM1.midY)
       post(.leftMouseDown, at: dStart)
@@ -1899,11 +1971,12 @@ extension UISuites {
       try await ctx.waitUntil("M1: second-window release cancels drag cleanly", timeout: 3) {
         !app.sidebar.isDragging && !stripDrag.showsDropAreas
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(d.liveState.miniWindowID == nil, "M1: releasing in another Dew window opens no mini-window")
       w2.close()
       secondWindowApp = nil
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("M1: second window closed", timeout: 3) { !w2.isVisible }
+      try await ctx.waitUntilSteady("e pill", timeout: 3) { pill(e.id) }
 
       // T13: app deactivation while handed off ends both shared and strip drags cleanly.
       let ePillResign = try ctx.unwrap(pill(e.id), "e pill for resign")
@@ -1918,14 +1991,15 @@ extension UISuites {
       }
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
       post(.leftMouseUp, at: eStart)
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 8. M7 + D69/D71: with a folder drawer open, moving into the 40 pt margin immediately beside the drawer
       // over the visible pairCard hands off immediately and attaches.
       app.actions.goToTab(a)
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("folder pill", timeout: 3) { pill(folder.id) }
       let fPillOpen = try ctx.unwrap(pill(folder.id), "folder pill to open drawer")
       await E2EInput.click(at: NSPoint(x: fPillOpen.midX, y: fPillOpen.midY), in: w)
       try await ctx.waitUntil("M7: folder drawer opened", timeout: 3) { frame("strip.drawer") != nil }
@@ -1936,7 +2010,8 @@ extension UISuites {
         app.sidebar.dropFrames.pairCard != nil
       }
       // Wait for strip drop cells (favorites/pin) to finish shifting the folder pill and drawer before reading live drawerWin.
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("strip.drawer", timeout: 3) { frame("strip.drawer") }
       let drawerWin = try ctx.unwrap(frame("strip.drawer"), "live open drawer frame after lift")
       let pairRectM7 = try ctx.unwrap(app.sidebar.dropFrames.pairCard, "pairCard M7")
       let sideRectM7 = app.sidebar.dropFrames.splitScreen
@@ -1965,7 +2040,8 @@ extension UISuites {
       app.actions.detach(d)
       app.rightPanel.showing = false
       app.sidebar.stripDropDown = nil
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("M7: drawer closed", timeout: 3) { frame("strip.drawer") == nil }
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 9. M7 + D77 + D78: visible All Pages panel and unclipped drawer accept native URL drops, while a drawer's
       // clipped-away portion and blank content outside reject them.
@@ -1978,7 +2054,8 @@ extension UISuites {
       for _ in 0..<20 {
         if let extra = app.actions.createTab(in: ws, url: url1, switchToTab: false) { extraTabs.append(extra) }
       }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("folder pill", timeout: 3) { pill(folder.id) }
       let fPillClip = try ctx.unwrap(pill(folder.id), "folder pill for clipped drawer")
       await E2EInput.click(at: NSPoint(x: fPillClip.midX, y: fPillClip.midY), in: w)
       try await ctx.waitUntil("M7: drawer opened for clip test", timeout: 3) { frame("strip.drawer") != nil }
@@ -1986,7 +2063,8 @@ extension UISuites {
       let scroll = try ctx.unwrap(pillView.enclosingScrollView, "folder pill scroll view")
       scroll.contentView.scroll(to: NSPoint(x: 90, y: 0))
       scroll.reflectScrolledClipView(scroll.contentView)
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("clipped drawer", timeout: 3) { frame("strip.drawer") }
       let fullDrawerWin = try ctx.unwrap(frame("strip.drawer"), "clipped drawer frame")
       let pillsWin = stripView.row.pills.convert(stripView.row.pills.bounds, to: nil)
       let clippedX = fullDrawerWin.minX + 6
@@ -2003,7 +2081,8 @@ extension UISuites {
       app.sidebar.stripDropDown = nil
       for tab in extraTabs where tab.workspace != nil { app.actions.removeTab(tab, canUndo: false) }
       extraTabs.removeAll()
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("strip.allPages", timeout: 3) { frame("strip.allPages") }
 
       // 9b. Visible All Pages panel accepts native URL drops, and blank content outside rejects them.
       let allPagesBtn = try ctx.unwrap(frame("strip.allPages"), "All Pages button")
@@ -2064,7 +2143,8 @@ extension UISuites {
       app.actions.goToTab(a)
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b pill", timeout: 3) { pill(b.id) }
 
       // 1. Bug 5 + M5 + D55 + D71: lift 2-root selection [b, c], then shrink live selection to [b] while strip owns
       // the drag. Neither Attach to nor the empty Favorites well may appear or accept b.
@@ -2080,7 +2160,7 @@ extension UISuites {
       }
       // Shrink live selection after pickup.
       ws.liveState.selection = [b]
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(!DragController.pairTakes(b, app: app), "Bug 5/D71: Attach to stays ineligible for 2-root pickup after selection shrinks")
       ctx.expect(app.sidebar.dropFrames.pairCard == nil, "Bug 5/D71: pairCard stays hidden for 2-root pickup")
       ctx.expect(!StripDrag.canDropFavorite(b, in: ws, emptySet: true, app: app),
@@ -2093,7 +2173,7 @@ extension UISuites {
       try await ctx.waitUntil("Bug 5: drag ended", timeout: 3) { !stripDrag.showsDropAreas }
       ctx.expect(!b.isFavorite && !c.isFavorite, "Bug 5/D55: releasing over empty Favorites area converts neither root")
       ws.liveState.selection = []
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2. M7 + D69 + D70 + T2: on docked bottom strip (4 pt card gap), an eligible open Side card at 2 pt inside its
       // bottom edge (6 pt above the strip, inside the old 8 pt slop band) must hand off and commit.
@@ -2106,7 +2186,8 @@ extension UISuites {
         guard let f = frame("sidebar") else { return false }
         return abs(f.minY) < 1.5 && app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("b pill bottom", timeout: 3) { pill(b.id) }
       let bottomStripDrag = try ctx.unwrap(app.dragController.strip?.row.drag, "bottom strip drag")
       let bottomStripFrame = try ctx.unwrap(frame("sidebar"), "bottom strip frame")
       let bBotPill = try ctx.unwrap(pill(b.id), "b pill on bottom strip")
@@ -2142,7 +2223,7 @@ extension UISuites {
         guard let f = frame("sidebar") else { return false }
         return abs(f.maxY - height) < 1.5
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 3. Prepare otherWS with Downloads open -> select an attached Main+Side pair
       // (so otherWS genuinely saves beforePair = Downloads). Switching to otherWS during a handed-off (and local)
@@ -2180,7 +2261,8 @@ extension UISuites {
       try await ctx.waitUntil("F3: back in ws with right panel closed", timeout: 3) {
         app.currentWorkspace === ws && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("c pill", timeout: 3) { pill(c.id) }
       let topStrip = try ctx.unwrap(frame("sidebar"), "top strip frame")
       let topStripDrag = try ctx.unwrap(app.dragController.strip?.row.drag, "top strip drag")
       let cPillT13 = try ctx.unwrap(pill(c.id), "c pill for workspace-switch cancel")
@@ -2197,7 +2279,11 @@ extension UISuites {
       try await ctx.waitUntil("T13: workspace switch cancels handed-off strip drag", timeout: 3) {
         !app.sidebar.isDragging && !topStripDrag.showsDropAreas
       }
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 1) {
+        otherWS.secondaryTab === otherSide && app.rightPanel.showing && !app.rightPanel.showHover
+          && app.rightPanel.sideViewType == .sideWebView
+      }
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(c.liveState.miniWindowID == nil, "T13: releasing outside at workspace switch boundary opens no mini-window")
       ctx.expect(otherWS.secondaryTab === otherSide && app.rightPanel.showing && !app.rightPanel.showHover
                  && app.rightPanel.sideViewType == .sideWebView,
@@ -2222,7 +2308,8 @@ extension UISuites {
       try await ctx.waitUntil("F3 local: ws closed", timeout: 3) {
         app.currentWorkspace === ws && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("c pill local", timeout: 3) { pill(c.id) }
       let cPillLocal = try ctx.unwrap(pill(c.id), "c pill for local workspace-switch cancel")
       let cLocalStart = NSPoint(x: cPillLocal.midX, y: cPillLocal.midY)
       post(.leftMouseDown, at: cLocalStart)
@@ -2233,7 +2320,14 @@ extension UISuites {
       }
       app.actions.goToWorkspace(otherWS)
       post(.leftMouseUp, at: cLocalStart)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("F3 local: local strip drag canceled", timeout: 3) {
+        !topStripDrag.showsDropAreas && !app.sidebar.isDragging
+      }
+      _ = await ctx.poll(timeout: 1) {
+        otherWS.secondaryTab === otherSide && app.rightPanel.showing && !app.rightPanel.showHover
+          && app.rightPanel.sideViewType == .sideWebView
+      }
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(!topStripDrag.showsDropAreas && !app.sidebar.isDragging, "F3 local: local strip drag canceled")
       ctx.expect(otherWS.secondaryTab === otherSide && app.rightPanel.showing && !app.rightPanel.showHover
                  && app.rightPanel.sideViewType == .sideWebView,
@@ -2247,7 +2341,11 @@ extension UISuites {
       app.actions.goToWorkspace(ws)
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
-      await ctx.sleep(0.35)
+      try await ctx.waitUntil("T13: back in ws", timeout: 3) {
+        app.currentWorkspace === ws && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+      }
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("d pill", timeout: 3) { pill(d.id) }
       let dPillT13 = try ctx.unwrap(pill(d.id), "d pill for layout-switch cancel")
       let dStart = NSPoint(x: dPillT13.midX, y: dPillT13.midY)
       post(.leftMouseDown, at: dStart)
@@ -2261,7 +2359,7 @@ extension UISuites {
         !app.sidebar.isDragging && !topStripDrag.showsDropAreas
       }
       post(.leftMouseUp, at: NSPoint(x: -100, y: dStart.y))
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
       ctx.expect(d.liveState.miniWindowID == nil, "T13: releasing outside after layout switch opens no mini-window")
       app.sidebarPlacement = .top
     }
@@ -2302,7 +2400,8 @@ extension UISuites {
         guard let s = frame("sidebar") else { return false }
         return abs(s.minY) < 1.5 && frame("topbar.title.\(p1.id.uuidString)") != nil
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("p1 title", timeout: 3) { frame("topbar.title.\(p1.id.uuidString)") }
       let bottomStripDrag = try ctx.unwrap(app.dragController.strip?.row.drag, "bottom strip drag")
       let title1 = try ctx.unwrap(frame("topbar.title.\(p1.id.uuidString)"), "p1 title on bottom strip")
       let t1Start = NSPoint(x: title1.midX, y: title1.midY)
@@ -2322,7 +2421,7 @@ extension UISuites {
       try await ctx.waitUntil("Bug 11: first-hit release on bottom inline Pin pins p1", timeout: 3) {
         p1.pinned && !app.sidebar.isDragging && !bottomStripDrag.showsDropAreas
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2. Scrolled sticky Main Pin box with existing pin p1 scrolled off left: start unpinned pLast's title drag
       // clear of the strip, wait for strip.pin.stuck, then send a single drag point directly into its center.
@@ -2330,7 +2429,8 @@ extension UISuites {
       try await ctx.waitUntil("Bug 11 sticky: pLast title visible", timeout: 3) {
         frame("topbar.title.\(pLast.id.uuidString)") != nil
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("pLast title", timeout: 3) { frame("topbar.title.\(pLast.id.uuidString)") }
       let lastPillView = try ctx.unwrap(E2EViewFrames.taggedView("strip.pill.\(pLast.id.uuidString)", in: w), "pLast pill view")
       let scroll = try ctx.unwrap(lastPillView.enclosingScrollView, "strip scroll view")
       let doc = try ctx.unwrap(scroll.documentView, "strip scroll document view")
@@ -2338,7 +2438,10 @@ extension UISuites {
       try ctx.require(maxScrollX > 40, "Bug 11 sticky: strip overflows enough to scroll past pinned rule (\(maxScrollX))")
       scroll.contentView.scroll(to: NSPoint(x: maxScrollX, y: 0))
       scroll.reflectScrolledClipView(scroll.contentView)
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("Bug 11 sticky: pinned rule scrolled off left", timeout: 3) {
+        E2EViewFrames.visibleFrame("strip.pinnedRule", in: w) == nil
+      }
+      try await ctx.waitUntilSteady("pLast title after scroll", timeout: 3) { frame("topbar.title.\(pLast.id.uuidString)") }
       try ctx.require(E2EViewFrames.visibleFrame("strip.pinnedRule", in: w) == nil,
                       "Bug 11 sticky: pinned rule scrolled off left")
       let titleLast = try ctx.unwrap(frame("topbar.title.\(pLast.id.uuidString)"), "pLast title")
@@ -2398,7 +2501,8 @@ extension UISuites {
       let s1 = try ctx.unwrap(app.actions.createTab(in: r5WS1, url: try ctx.fixture("/nav/c.html"), switchToTab: false), "r5WS1 s1")
       app.actions.sendPagesAcross([s1], toSide: true)
       app.sidebarPlacement = .left
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("R5: left layout active", timeout: 3) { !app.sidebar.stripMounted }
+      try await self.sidebarAtRest(ctx, in: w)
       let win1 = app.services.windows.openWindow(showing: r5WS1, frame: w.frame, makeKey: true)
       freshWin1 = win1
       let w1 = try ctx.unwrap(win1.window, "fresh window 1")
@@ -2415,7 +2519,10 @@ extension UISuites {
         guard let f = E2EViewFrames.frame("sidebar", in: w1) else { return false }
         return abs(f.minY) < 1.5 && win1.sidebar.stripMounted
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w1)
+      try await ctx.waitUntilSteady("m2 pill in fresh win1", timeout: 3) {
+        E2EViewFrames.frame("strip.pill.\(m2.id.uuidString)", in: w1)
+      }
       let m2Pill = try ctx.unwrap(E2EViewFrames.frame("strip.pill.\(m2.id.uuidString)", in: w1), "m2 pill in fresh win1")
       let g1 = await E2EDragGesture.begin(at: NSPoint(x: m2Pill.midX, y: m2Pill.midY), in: w1)
       await g1.move(to: NSPoint(x: m2Pill.midX + 14, y: m2Pill.midY), duration: 0.1)
@@ -2433,7 +2540,7 @@ extension UISuites {
       }
       w1.close()
       freshWin1 = nil
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("R5 win1 closed", timeout: 3) { !w1.isVisible }
 
       // 1b. R5: fresh window born DIRECTLY in `.bottom` — FIRST EVER drag registers Attach (`pairCard`) immediately
       // with Side closed, and then registers `mainCard` immediately with Side open.
@@ -2453,7 +2560,10 @@ extension UISuites {
         guard let f = E2EViewFrames.frame("sidebar", in: w2) else { return false }
         return abs(f.minY) < 1.5 && win2.sidebar.stripMounted && !win2.rightPanel.showing && !win2.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w2)
+      try await ctx.waitUntilSteady("n2 pill in fresh win2", timeout: 3) {
+        E2EViewFrames.frame("strip.pill.\(n2.id.uuidString)", in: w2)
+      }
       let n2Pill = try ctx.unwrap(E2EViewFrames.frame("strip.pill.\(n2.id.uuidString)", in: w2), "n2 pill in fresh win2")
       let g2 = await E2EDragGesture.begin(at: NSPoint(x: n2Pill.midX, y: n2Pill.midY), in: w2)
       await g2.move(to: NSPoint(x: n2Pill.midX + 14, y: n2Pill.midY), duration: 0.1)
@@ -2479,7 +2589,10 @@ extension UISuites {
       try await ctx.waitUntil("R5 win2: Side open on loose ns1", timeout: 3) {
         win2.rightPanel.showing && win2.rightPanel.sideViewType == .sideWebView && ns1.displayInSideView
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w2)
+      try await ctx.waitUntilSteady("ns1 Side pill", timeout: 3) {
+        E2EViewFrames.frame("strip.pill.\(ns1.id.uuidString)", in: w2)
+      }
       let ns1Pill = try ctx.unwrap(E2EViewFrames.frame("strip.pill.\(ns1.id.uuidString)", in: w2), "ns1 Side pill")
       let g3 = await E2EDragGesture.begin(at: NSPoint(x: ns1Pill.midX, y: ns1Pill.midY), in: w2)
       await g3.move(to: NSPoint(x: ns1Pill.midX - 14, y: ns1Pill.midY), duration: 0.1)
@@ -2501,7 +2614,7 @@ extension UISuites {
         guard let f = E2EViewFrames.frame("sidebar", in: w) else { return false }
         return abs(f.maxY - (w.contentView?.bounds.height ?? 0)) < 1.5 && app.sidebar.stripMounted
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2. M5 controlled-clock proof (249 ms vs 250 ms): drive the real title->empty-Side tracking decision with fixed
       // geometry and a controlled monotonic clock, sampling `overSideCell` synchronously right after processing the
@@ -2520,7 +2633,7 @@ extension UISuites {
       try await ctx.waitUntil("M5 clock: panel closed and Side empty", timeout: 3) {
         ws.primaryTab === a && ws.secondaryTabs.isEmpty && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2a. First Side entry at exactly 249 ms: must stay unarmed; releasing keeps a in Main and closes hover panel.
       clockNow = 1000.0
@@ -2543,7 +2656,7 @@ extension UISuites {
       try await ctx.waitUntil("M5 clock 249ms: release at 249 ms closes provisional hover panel", timeout: 3) {
         !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
       }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2b. First Side entry at exactly 250 ms: must arm immediately; release moves a to Side and closes hover; Undo
       // returns a to Main with panel closed.
@@ -2597,7 +2710,8 @@ extension UISuites {
         b.displayInSideView && ws.secondaryTab === b && ws.primaryTab === a
           && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("c and b pills", timeout: 3) { [pill(c.id), pill(b.id)] }
 
       // 1. Background Main c -> populated Side (b) on top bar with split closed: opens split showing c; Undo closes panel.
       let cPill = try ctx.unwrap(pill(c.id), "background c pill")
@@ -2608,19 +2722,21 @@ extension UISuites {
         app.rightPanel.showing && app.rightPanel.showHover
       }
       await gBg.move(to: NSPoint(x: bSide.maxX - 4, y: bSide.midY), duration: 0.25)
-      await ctx.sleep(0.15)
+      _ = await ctx.poll(timeout: 0.25) {
+        app.dragController.strip?.row.drag.slotAfter == b.id || app.dragController.strip?.row.drag.slotBefore == b.id
+      }
       await gBg.release()
       try await ctx.waitUntil("R7 Decision 1: background c dropped on populated Side keeps split open showing c", timeout: 3) {
         c.displayInSideView && ws.secondaryTab === c && ws.primaryTab === a
           && app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .sideWebView
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
       app.undo()
       try await ctx.waitUntil("R7 Decision 1: Undo restores b and closes right panel", timeout: 3) {
         !c.displayInSideView && ws.secondaryTab === b
           && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening && !app.rightPanel.showHover
       }
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 2. Canceled drag on bottom bar: lifting c opens hover split; releasing back on c closes preview.
       app.sidebarPlacement = .bottom
@@ -2628,7 +2744,8 @@ extension UISuites {
         guard let f = E2EViewFrames.frame("sidebar", in: w) else { return false }
         return abs(f.minY) < 1.5
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("c pill on bottom bar", timeout: 3) { pill(c.id) }
       let cBot = try ctx.unwrap(pill(c.id), "c pill on bottom bar")
       let gCancel = await E2EDragGesture.begin(at: NSPoint(x: cBot.midX, y: cBot.midY), in: w)
       await gCancel.move(to: NSPoint(x: cBot.midX + 14, y: cBot.midY), duration: 0.1)
@@ -2687,7 +2804,8 @@ extension UISuites {
         try await ctx.waitUntil("R8: All Pages open", timeout: 3) {
           rowFrame(p2) != nil && views(StripListPanel.self, in: content).first?.alphaValue == 1
         }
-        await ctx.sleep(0.35)
+        try await self.taggedAtRest(ctx, "strip.allPages.list", in: w)
+        try await ctx.waitUntilSteady("p2 row", timeout: 3) { rowFrame(p2) }
       }
       @MainActor func send(_ type: NSEvent.EventType, at point: NSPoint) throws {
         let ev = try ctx.unwrap(E2EInput.mouseEvent(type, at: point, in: w, pressure: type == .leftMouseUp ? 0 : 1), "mouse event")
@@ -2699,7 +2817,7 @@ extension UISuites {
       app.actions.goToTab(p1)
       app.rightPanel.showHover = false
       app.rightPanel.showing = false
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // --- 1. N8: All Pages source-row return over the right-hand Side card (move + mouse-up + Side reachability) ---
       try await openAllPages()
@@ -2727,7 +2845,7 @@ extension UISuites {
         !p2.displayInSideView && ws.secondaryTab == nil && !stripDrag.showsDropAreas
           && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 1b. Leave list into shared content, then return via MOUSE-UP ALONE directly onto p2's source row (over Side
       // card): must NOT drop p2 onto the Side card behind it.
@@ -2745,7 +2863,7 @@ extension UISuites {
         !p2.displayInSideView && ws.secondaryTab == nil && !app.sidebar.isDragging && !stripDrag.showsDropAreas
           && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 1c. Verify Side card BELOW p2's source row remains reachable after returning and leaving again.
       try await openAllPages()
@@ -2774,7 +2892,7 @@ extension UISuites {
       try await ctx.waitUntil("N8c: Undo returns p2 to Main with panel closed", timeout: 3) {
         !p2.displayInSideView && ws.secondaryTab == nil && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
       }
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // --- 2. N10: per-lift identity guards watchRelease's deferred block across a lost mouse-up + replacement lift ---
       try await openAllPages()
@@ -2806,9 +2924,11 @@ extension UISuites {
       ctx.expect(stripDrag.activeLiftID == thirdLiftID && stripDrag.lifted?.entry.id == p3.id,
                  "N10: queued mouse-up from Gesture #2 does not end replacement Gesture #3")
       try send(.leftMouseUp, at: p3Start)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("N10: drag ended", timeout: 3) { !stripDrag.showsDropAreas }
+      try await self.sidebarAtRest(ctx, in: w)
       app.sidebar.stripDropDown = nil
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("N10: All Pages closed", timeout: 3) { frame("strip.allPages.list") == nil }
+      try await self.sidebarAtRest(ctx, in: w)
 
       // --- 3. N12: back-to-back shared exit + return mouse-up without repaint, and empty-well shifted-footprint pickup ---
       // 3a. Occupied favorite well + pinned p1 scrolled off left: lift p8 under guarded sticky footprint, then deliver
@@ -2818,14 +2938,16 @@ extension UISuites {
         createdFavs.append(fav)
       }
       app.actions.togglePin(p1, notify: false)
-      await ctx.sleep(0.45)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("p8 pill", timeout: 3) { frame("strip.pill.\(p8.id.uuidString)") }
       let p8Tag = "strip.pill.\(p8.id.uuidString)"
       let p8View = try ctx.unwrap(E2EViewFrames.taggedView(p8Tag, in: w)?.superview, "p8 pill view")
       let scroll = try ctx.unwrap(p8View.enclosingScrollView, "strip scroll view")
       let clip = scroll.contentView
       clip.scroll(to: NSPoint(x: p8View.frame.maxX - 26, y: clip.bounds.minY))
       scroll.reflectScrolledClipView(clip)
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("visible p8", timeout: 3) { E2EViewFrames.visibleFrame(p8Tag, in: w) }
       let vis8 = try ctx.unwrap(E2EViewFrames.visibleFrame(p8Tag, in: w), "visible p8 under sticky footprint")
       let press8 = NSPoint(x: vis8.minX + 12, y: vis8.midY)
       let gN12Fast = await E2EDragGesture.begin(at: press8, in: w)
@@ -2852,19 +2974,20 @@ extension UISuites {
         p8.pinned && !app.sidebar.isDragging && !stripDrag.showsDropAreas
       }
       app.actions.togglePin(p8, notify: false)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, in: w)
 
       // 3b. Empty favorite well shifts `pills` origin right under a stationary pickup hand: no sticky label may pop in
       // under the stationary hand after the shift, and moving past the shifted footprint reveals it.
       for fav in app.library.favorites(for: ws) { app.library.removeFavorite(fav) }
-      await ctx.sleep(0.35)
+      try await self.sidebarAtRest(ctx, in: w)
       try ctx.require(app.library.favorites(for: ws).isEmpty, "N12b: favorite well empty")
       let p12 = pages[11]
       let p12Tag = "strip.pill.\(p12.id.uuidString)"
+      try await ctx.waitUntilSteady("p12 pill", timeout: 3) { frame(p12Tag) }
       let p12View = try ctx.unwrap(E2EViewFrames.taggedView(p12Tag, in: w)?.superview, "p12 pill view")
       clip.scroll(to: NSPoint(x: p12View.frame.maxX - 26, y: clip.bounds.minY))
       scroll.reflectScrolledClipView(clip)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntilSteady("probe pill", timeout: 3) { E2EViewFrames.visibleFrame(p12Tag, in: w) }
       // Measure the exact horizontal shift when `favoritesCell` opens at pickup.
       let pillsBeforeShift = scroll.convert(scroll.bounds, to: nil)
       let probeVis = try ctx.unwrap(E2EViewFrames.visibleFrame(p12Tag, in: w), "probe pill")
@@ -2880,7 +3003,7 @@ extension UISuites {
       }
       clip.scroll(to: NSPoint(x: p12View.frame.maxX - 26, y: clip.bounds.minY))
       scroll.reflectScrolledClipView(clip)
-      await ctx.sleep(0.25)
+      try await ctx.waitUntilSteady("p12 scrolled", timeout: 3) { E2EViewFrames.visibleFrame(p12Tag, in: w) }
       // Find a visible pill inside the shifted footprint once `favoritesCell` opens (outside the unshifted footprint).
       let shiftedMinX = pillsBeforeShift.minX + shiftX + 8
       let shiftedMaxX = pillsBeforeShift.minX + shiftX + 44
@@ -2907,7 +3030,7 @@ extension UISuites {
         frame("strip.mainLabel.stuck") != nil
       }
       await gShift.release()
-      await ctx.sleep(0.25)
+      try await ctx.waitUntil("N12b: drag ended", timeout: 3) { !stripDrag.showsDropAreas }
     }
 
     // H1 in the top bar: dropping an untouched active New Page N with a background page B beside Side pill S preserves
@@ -2941,11 +3064,18 @@ extension UISuites {
       app.rightPanel.showHover = false
       app.rightPanel.sideViewType = .sideWebView
       app.rightPanel.showing = false
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("H1 pills", timeout: 3) {
+        [E2EViewFrames.visibleFrame("strip.pill.\(n.id.uuidString)", in: w),
+         E2EViewFrames.visibleFrame("strip.pill.\(b.id.uuidString)", in: w)]
+      }
 
       for (label, lifted) in [("lift N ([N, B])", n), ("lift B ([B, N])", b)] {
         ws.liveState.selection = [n, b]
-        await ctx.sleep(0.25)
+        try await self.sidebarAtRest(ctx, in: w)
+        try await ctx.waitUntilSteady("H1 bar \(label): lifted pill", timeout: 3) {
+          E2EViewFrames.visibleFrame("strip.pill.\(lifted.id.uuidString)", in: w)
+        }
         let changeBefore = app.undoChangeCount
         let liftPill = try ctx.unwrap(E2EViewFrames.visibleFrame("strip.pill.\(lifted.id.uuidString)", in: w),
                                       "H1 bar \(label): lifted pill")
@@ -2985,7 +3115,7 @@ extension UISuites {
             && ws.primaryTab === n && ws.secondaryTab === s
             && !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
         }
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, in: w)
       }
     }
 
@@ -3026,10 +3156,16 @@ extension UISuites {
       app.rightPanel.showHover = false
       app.rightPanel.sideViewType = .sideWebView
       app.rightPanel.showing = false
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("paired pill M", timeout: 3) {
+        E2EViewFrames.visibleFrame("strip.pill.\(m.id.uuidString)", in: w)
+      }
 
       ws.liveState.selection = [n]
-      await ctx.sleep(0.25)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("paired pill M selected", timeout: 3) {
+        E2EViewFrames.visibleFrame("strip.pill.\(m.id.uuidString)", in: w)
+      }
       let changeBefore = app.undoChangeCount
       let mPill = try ctx.unwrap(E2EViewFrames.visibleFrame("strip.pill.\(m.id.uuidString)", in: w), "paired pill M")
       // Grab the right half of M's pill to detach and carry P alongside selected N.
@@ -3044,9 +3180,7 @@ extension UISuites {
       await ctx.sleep(0.35)
       let tPill = try ctx.unwrap(E2EViewFrames.visibleFrame("strip.pill.\(t.id.uuidString)", in: w), "Side pill T")
       await g.move(to: NSPoint(x: tPill.maxX - 8, y: tPill.midY), duration: 0.25)
-      try await ctx.waitUntil("H1 bar: placement beside T ready", timeout: 3) {
-        stripDrag.slotAfter == t.id || stripDrag.slotBefore == t.id
-      }
+      _ = await ctx.poll(timeout: 0.25) { stripDrag.slotAfter == t.id || stripDrag.slotBefore == t.id }
       await g.release()
 
       try await ctx.waitUntil("H1 bar: both P and N survive in Side with Side open", timeout: 3) {
@@ -3138,7 +3272,8 @@ extension UISuites {
         guard let f = stripFrame() else { return false }
         return abs(f.maxY - content.bounds.height) <= 1.5 && abs(f.height - ShellGeometry.stripHeight) <= 1.5
       }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("top shown card", timeout: 3) { pageCard(mainBrowser) }
       try await ctx.waitUntil("packed strip shows downloads", timeout: 3) {
         E2EViewFrames.frame("topbar.downloads", in: w) != nil
       }
@@ -3174,7 +3309,8 @@ extension UISuites {
       try await ctx.waitUntil("top strip hidden", timeout: 3) {
         !app.layout.showLeftPanel && (stripFrame().map { $0.minY >= content.bounds.height } ?? true)
       }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("top hidden card", timeout: 3) { pageCard(mainBrowser) }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-top-strip-hidden")
       expectEqualGutters("top hidden", atTop: true, shown: false)
 
@@ -3186,13 +3322,15 @@ extension UISuites {
         return app.rightPanel.showing && b.view.window === w && !b.state.isLoading && b.state.url != nil
       }
       let sideBrowser = try ctx.unwrap(d.e2eBrowser(tabID: side.id.uuidString), "side browser")
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("top hidden + side cards", timeout: 3) { [pageCard(mainBrowser), pageCard(sideBrowser)] }
       expectEqualGutters("top hidden + side", atTop: true, shown: false, sideBrowser: sideBrowser)
       app.setLeftPanel(showing: true, floating: false)
       try await ctx.waitUntil("top strip docked with side page", timeout: 3) {
         stripFrame().map { abs($0.maxY - content.bounds.height) <= 1.5 } ?? false
       }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("top shown + side cards", timeout: 3) { [pageCard(mainBrowser), pageCard(sideBrowser)] }
       expectEqualGutters("top shown + side", atTop: true, shown: true, sideBrowser: sideBrowser)
 
       // Bottom placement: shown (with and without Side page), then hidden.
@@ -3202,7 +3340,8 @@ extension UISuites {
       try await ctx.waitUntil("bottom strip docked", timeout: 3) {
         stripFrame().map { abs($0.minY) <= 1.5 && abs($0.height - ShellGeometry.stripHeight) <= 1.5 } ?? false
       }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("bottom shown card", timeout: 3) { pageCard(mainBrowser) }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-bottom-strip-shown")
       ctx.expectEqual(splitSymbol(), BarButtons.panelSymbol(app.rightPanel.showing), "bottom strip: Side Page shows the right panel's icon, as the top bar's does")
       expectEqualGutters("bottom shown", atTop: false, shown: true)
@@ -3211,7 +3350,8 @@ extension UISuites {
       try await ctx.waitUntil("bottom strip hidden", timeout: 3) {
         !app.layout.showLeftPanel && (stripFrame().map { $0.maxY <= 0 } ?? true)
       }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, in: w)
+      try await ctx.waitUntilSteady("bottom hidden card", timeout: 3) { pageCard(mainBrowser) }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "c-bottom-strip-hidden")
       expectEqualGutters("bottom hidden", atTop: false, shown: false)
     }

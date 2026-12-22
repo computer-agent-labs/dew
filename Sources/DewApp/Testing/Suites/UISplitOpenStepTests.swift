@@ -53,12 +53,19 @@ extension UISuites {
       }
       workspace.liveState.focusedOn = .primary
       _ = try await ctx.visibleControl("sidebar.section.main", in: w, "the Main title", timeout: 5)
-      await ctx.sleep(1.2)
+      // The list settled: the Main title's view the same one, in a still list, for three reads in a row (a reload hands
+      // the title to another row).
+      try await ctx.waitUntilSteady("the sidebar's list settled", timeout: 5) {
+        guard let title = E2EViewFrames.tagged("sidebar.section.main", in: w)?.view,
+              let list = title.enclosingScrollView,
+              !E2EViewAnimation.hasActiveAnimation(in: list) else { return nil as ObjectIdentifier? }
+        return ObjectIdentifier(title)
+      }
       try await ctx.expectMotion(w, "pixel/sidebar/section-title/main-to-side", of: "sidebar.section.main", "the Main title's tint",
                                  fade: .leaves) {
         workspace.liveState.focusedOn = .secondary
       }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilStill("the Main title's tint settled") { E2EViewFrames.tagged("sidebar.section.main", in: w)?.view }
       try await ctx.captureMotion(w, "pixel/sidebar/section-title/side-to-main", appearance: "light",
                                   frames: [0, 15, 30, 45, 60, 90, 120, 150, 200, 300]) {
         workspace.liveState.focusedOn = .primary
@@ -90,22 +97,21 @@ extension UISuites {
       }
       let browser = try ctx.unwrap(d.e2eBrowser(tabID: sideID), "the side page's browser")
       try await ctx.waitUntil("the side page loaded", timeout: 20) { !browser.state.isLoading && browser.state.url != nil }
-      // The main page keeps the keyboard, so ⌘→ goes to Dew (a field in the side page would take it).
-      workspace.liveState.focusedOn = .primary
-      app.toggleSplitScreen()
-      try await ctx.waitUntil("closed again", timeout: 3) { !panel.isShowingOrOpening }
-      try await ctx.waitUntil("the side page left the window", timeout: 3) { browser.view.window !== w }
-      await ctx.sleep(0.3)
-
-      let old = AppState.splitOpensOld
-      if old { ctx.log("DEW_SPLIT_OLD=1: the old open (the page after the width step); its check is turned around") }
-
       let mainTabID = try ctx.unwrap(UUID(uuidString: mainID), "main page id")
       @MainActor func mainCardFrame(_ app: AppState) -> CGRect? {
         guard let tab = app.displayedPrimaryTab, tab.id == mainTabID,
               let container = app.runtime.browser(for: tab)?.view.superview, container.window != nil else { return nil }
         return container.convert(container.bounds, to: nil)
       }
+      // The main page keeps the keyboard, so ⌘→ goes to Dew (a field in the side page would take it).
+      workspace.liveState.focusedOn = .primary
+      app.toggleSplitScreen()
+      try await ctx.waitUntil("closed again", timeout: 3) { !panel.isShowingOrOpening }
+      try await ctx.waitUntil("the side page left the window", timeout: 3) { browser.view.window !== w }
+      try await ctx.waitUntilSteady("panel close settled", timeout: 3) { mainCardFrame(app) }
+
+      let old = AppState.splitOpensOld
+      if old { ctx.log("DEW_SPLIT_OLD=1: the old open (the page after the width step); its check is turned around") }
       @MainActor func watchOpen(_ record: OpenPass) -> CFRunLoopObserver? {
         record.base = mainCardFrame(app)
         let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue

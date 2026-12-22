@@ -100,12 +100,12 @@ extension UISuites {
       }
       try await ctx.waitUntil("a ⌥ double-tap locks ⌥ Replace", timeout: 3) { model.lockedModifiers.contains(.here) }
       model.togglePin(.here)
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)   // past ⌥'s double-tap window (KeyboardModeState.doubleTapInterval), so the next ⌥ is one tap
       await E2EInput.press(.delete, modifiers: .option, in: w, hold: 0.01, via: .post)
       await E2EInput.press(.delete, modifiers: .option, in: w, hold: 0.01, via: .post)
-      await ctx.sleep(0.4)
-      ctx.expectEqual(model.searchText, "", "the word is gone")
-      ctx.expect(model.lockedModifiers.isEmpty, "nothing locked (was ⌥ Replace): \(model.lockedModifiers.rawValue)")
+      try await ctx.waitUntil("the word is gone", timeout: 3) { model.searchText.isEmpty }
+      let locked = await ctx.poll(timeout: 0.4) { !model.lockedModifiers.isEmpty }
+      ctx.expect(!locked && model.lockedModifiers.isEmpty, "nothing locked (was ⌥ Replace): \(model.lockedModifiers.rawValue)")
       ctx.capture(w, "lazy-search-keys-two-quick")
 
       // 3. With the text selected, ⌘⌫ deletes it, even on a page from history (whose row ⌘⌫ removes otherwise).
@@ -242,7 +242,7 @@ extension UISuites {
       try await ctx.waitUntil("the Undo pill", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
       var pill = try ctx.unwrap(E2EViewFrames.frame("toast.action", in: w), "the Undo pill")
       await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
-      await ctx.sleep(0.4)   // the fan-out settles (the toast's own auto-dismiss is 1.5 s)
+      try await ctx.waitUntilStill("the fan-out settles") { Self.toastStack(in: w) ?? w.contentView }   // its own auto-dismiss is 1.5 s
       pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
       await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
       try await ctx.waitUntil("Undo: back on Shelves", timeout: 3) { app.library.isShelved(saved) }

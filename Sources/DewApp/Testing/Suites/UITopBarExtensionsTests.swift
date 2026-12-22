@@ -8,6 +8,32 @@ import DewCore
 /// Ask Dew just left of Lazy Search. Every pin the row has room for is an icon, newest leftmost; a row too narrow folds
 /// the newest into the trailing puzzle's list one at a time.
 extension UISuites {
+  /// Waits until `pill()`'s frame is steady, the window's `SideCardHostView` matches `panel.isShowingOrOpening`,
+  /// all layers and masks inside `pill()` have finished their full finite animation durations, `rowClipMask` has
+  /// cleared (unless it still clips `pill.bounds`), and `extra(pill)` holds.
+  @MainActor private func waitTopBarPillStill(
+    _ ctx: E2EContext,
+    _ description: String,
+    in window: NSWindow,
+    panel: RightPanelState,
+    app: AppState,
+    timeout: TimeInterval = 5,
+    pill: () -> TitlePill?,
+    extra: (TitlePill) -> Bool
+  ) async throws {
+    try await ctx.waitUntilSteady(description, timeout: timeout, interval: 0.03, consecutiveReads: 2) {
+      guard let target = pill() else { return nil as NSRect? }
+      if let host = window.contentView.flatMap({ Self.firstDescendant(of: SideCardHostView.self, in: $0) }) {
+        let wantPhase: SideCardHostView.Phase = panel.isShowingOrOpening ? .shown : .hidden
+        guard host.phase == wantPhase, !app.sideCardSlidingOut else { return nil }
+      }
+      guard Self.layersAtRest(in: target, includeMasks: true, waitFullDuration: true) else { return nil }
+      let maskSettled = target.layer?.mask == nil || (target.rowClip.map { !$0.contains(target.bounds) } ?? false)
+      guard maskSettled, extra(target) else { return nil }
+      return target.frame
+    }
+  }
+
   func addTopBarExtensionsTests(_ s: E2ESuite) {
     s.test("topbar extensions: pinned ones sit before Copy link; a 4th and 5th pin show as icons leftmost and move none of the others",
            requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
@@ -50,11 +76,11 @@ extension UISuites {
       // The pointer off the bars: no hover (reload hidden), no tooltip.
       await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
 
-      @MainActor func captureBoth(_ name: String) async {
+      @MainActor func captureBoth(_ name: String) async throws {
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.preferences.colorScheme = scheme
           app.updatePalette()
-          await ctx.sleep(0.8)
+          try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
           _ = ctx.capture(w, "topbar-extensions-\(name)-\(scheme.rawValue)")
         }
       }
@@ -74,7 +100,7 @@ extension UISuites {
       try await ctx.waitUntil("three icons and persistent puzzle in the pill", timeout: 5) {
         three.allSatisfy { icon($0) != nil } && frame(puzzleID) != nil
       }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilSteady("three icons at rest") { three.map(icon) + [frame(puzzleID)] }
       let link = try ctx.unwrap(frame("topbar.button.link"), "Copy link")
       let title = try ctx.unwrap(frame("topbar.title.\(tabID.uuidString)"), "the title")
       let puzzle = try ctx.unwrap(frame(puzzleID), "the persistent trailing puzzle")
@@ -83,13 +109,14 @@ extension UISuites {
                  "after Copy link, newest leftmost to oldest nearest the trailing puzzle", "link \(link) slots \(slots) puzzle \(puzzle)")
       ctx.expect(slots.allSatisfy { $0.minX >= title.maxX && abs($0.midY - link.midY) < 2 }, "in the pill, after the title",
                  "\(slots) title \(title)")
-      await captureBoth("3")
+      try await captureBoth("3")
 
       // A 4th: the three icons and the trailing puzzle stay exactly where they were; the 4th is an icon too, leftmost.
       model.setPinned(made[3].id, in: wsID, pinned: true)
       let four = model.pinnedExtensions(in: wsID).map(\.id)
       ctx.expect(Array(four.prefix(3)) == three, "the 4th pinned goes last", "\(four)")
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the 4th's icon in the bar", timeout: 3) { icon(four[3]) != nil }
+      try await ctx.waitUntilSteady("4th icon at rest") { four.map(icon) + [frame(puzzleID)] }
       for (k, id) in four.prefix(3).enumerated() {
         let now = try ctx.unwrap(icon(id), "icon of \(id)")
         ctx.expect(abs(now.minX - slots[k].minX) < 0.5, "pinned \(k + 1) didn't move", "\(now) vs \(slots[k])")
@@ -99,13 +126,14 @@ extension UISuites {
       ctx.expect(fourth.maxX <= slots[2].minX + 0.5 && abs(fourth.midY - slots[2].midY) < 2, "the 4th leftmost of the pins",
                  "\(fourth) vs \(slots[2])")
       ctx.expect((frame("topbar.button.link")?.maxX ?? .infinity) <= fourth.minX + 0.5, "Copy link before the 4th")
-      await captureBoth("4")
+      try await captureBoth("4")
 
       // A 5th: an icon too, leftmost; the others and the puzzle stay put.
       model.setPinned(made[4].id, in: wsID, pinned: true)
       let five = model.pinnedExtensions(in: wsID).map(\.id)
       ctx.expect(Array(five.prefix(4)) == four, "the 5th pinned goes last", "\(five)")
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("the 5th's icon in the bar", timeout: 3) { icon(five[4]) != nil }
+      try await ctx.waitUntilSteady("5th icon at rest") { five.map(icon) + [frame(puzzleID)] }
       ctx.expect(frame(puzzleID).map { abs($0.minX - puzzle.minX) < 0.5 } ?? false, "the puzzle stays put with a 5th")
       let fifth = try ctx.unwrap(icon(five[4]), "the 5th's icon in the bar")
       ctx.expect(fifth.maxX <= fourth.minX + 0.5 && icon(five[3]).map { abs($0.minX - fourth.minX) < 0.5 } == true,
@@ -114,13 +142,13 @@ extension UISuites {
       // The puzzle's popover: compact icon-tile grid (ExtensionSettingsTile) for all active extensions + '+' tile.
       @MainActor func openDropdown() async throws {
         await E2EInput.hover(to: NSPoint(x: puzzle.midX, y: puzzle.midY), in: w)
-        await ctx.sleep(0.2)
+        try await self.taggedAtRest(ctx, puzzleID, "puzzle hover settled", in: w)
         await E2EInput.click(at: NSPoint(x: puzzle.midX, y: puzzle.midY), in: w)
         try await ctx.waitUntil("the popover shows icon tiles for all 5 active extensions and '+'", timeout: 3) {
           five.allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
             && windowShowing("workspaceSettings.addExtension") != nil
         }
-        await ctx.sleep(0.4)
+        try await self.waitViewAtRest(ctx, "popover settled") { windowShowing("extension.overflow.list")?.0.contentView }
       }
       try await openDropdown()
       if let list = windowShowing("extension.overflow.list") { _ = ctx.capture(list.0, "topbar-extensions-dropdown") }
@@ -133,7 +161,7 @@ extension UISuites {
         guard system.popup?.extensionID == five[4], let card = frame("extension.popover") else { return false }
         return card.maxY <= puzzle.minY + 1 && puzzle.minY - card.maxY < 24 && card.minX <= puzzle.midX && puzzle.midX <= card.maxX
       }
-      await ctx.sleep(0.4)
+      try await self.taggedAtRest(ctx, "extension.popover", "extension popup settled", in: w)
       _ = ctx.capture(w, "topbar-extensions-popup-from-puzzle")
       system.closePopup()
       try await ctx.waitUntil("the popup closes", timeout: 3) { system.popup == nil }
@@ -147,7 +175,7 @@ extension UISuites {
       }
       if let (rw, tileRect) = windowShowing("workspaceSettings.extension.\(five[1])") {
         await E2EInput.hover(to: NSPoint(x: tileRect.minX + 24, y: tileRect.minY + 16), in: rw)
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "tile hover settled", in: rw)
       }
       if let list = windowShowing("extension.overflow.list") { _ = ctx.capture(list.0, "topbar-extensions-dropdown-mixed") }
       ctx.expect(frame(puzzleID) != nil, "persistent puzzle stays visible after unpinning")
@@ -205,7 +233,7 @@ extension UISuites {
       try await ctx.waitUntil("every pin shows on the page's row", timeout: 5) {
         shownPins().count == pins.count && E2EViewFrames.frame(puzzleID, in: w) != nil
       }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "five pins settled on one page", in: w)
       ctx.capture(w, "pins-five-one-page")
       let pitch = ExtensionPillCluster.placeWidth + ExtensionPillCluster.gap
 
@@ -241,7 +269,9 @@ extension UISuites {
       var sidebarPinCounts: [Int] = []
       for sidebarWidth in [app.layout.leftPanelWidth, 250] {
         app.layout.leftPanelWidth = sidebarWidth
-        await ctx.sleep(0.8)
+        try await ctx.waitUntilSteady("sidebar \(Int(sidebarWidth)) pt layout steady") {
+          [E2EViewFrames.frame("topbar.titleArea", in: w), E2EViewFrames.frame("topbar.title.\(tabID)", in: w)]
+        }
         let shown = shownPins()
         let area = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w)?.width, "the sidebar's title area")
         let drawn = try ctx.unwrap(E2EViewFrames.frame("topbar.title.\(tabID)", in: w)?.width, "the sidebar's address")
@@ -281,7 +311,7 @@ extension UISuites {
       try await ctx.waitUntil("every pin shows on the focused side row", timeout: 5) {
         shownPins().count == pins.count && E2EViewFrames.frame("topbar.side.titleArea", in: w) != nil
       }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "five pins settled on side row", in: w)
       ctx.capture(w, "pins-five-split-side")
       var seen: [Int] = []
       var last = pins.count
@@ -301,7 +331,7 @@ extension UISuites {
         if shown.count != seen.last {
           seen.append(shown.count)
           if shown.count == pins.count - 2 {
-            await ctx.sleep(0.15)
+            try await self.windowAtRest(ctx, "two folded settled", in: w)
             ctx.capture(w, "pins-two-folded-split-side")
           }
         }
@@ -403,7 +433,7 @@ extension UISuites {
           let now = (side: try ctx.unwrap(shows("topbar.side.titleBar"), "the side row"),
                      main: try ctx.unwrap(shows("topbar.titleBar"), "the main row"))
           if let shot, shots.contains(Int(width)) {
-            await ctx.sleep(0.15)
+            try await self.windowAtRest(ctx, "split \(shot) \(Int(width)) settled", in: w)
             ctx.capture(w, "split-\(shot)-\(Int(width))")
           }
           if seen.side.last != now.side.count { seen.side.append(now.side.count) }
@@ -430,7 +460,7 @@ extension UISuites {
         let shot = focus == .secondary ? "side-focused" : "main-focused"
         workspace.liveState.focusedOn = focus
         panel.width = widest
-        await ctx.sleep(0.25)
+        try await self.windowAtRest(ctx, "\(tag) widest settled", in: w)
         let narrowing = try await sweep("\(tag), the side row narrowing", down, narrowing: "side", set: { panel.width = $0 },
                                         shot: shot, at: focus == .secondary ? [214, 212] : [])
         ctx.expect((narrowing.side.first ?? 0) > (narrowing.side.last ?? 0), "\(tag): the side row folds as it narrows", "\(narrowing.side)")
@@ -447,7 +477,7 @@ extension UISuites {
       try await ctx.waitUntil("the side page is private, its row with the Incognito tag", timeout: 10) {
         app.runtime.isPrivate(side) && shows("topbar.side.titleBar")?.contains("incognito") == true
       }
-      await ctx.sleep(0.25)
+      try await self.windowAtRest(ctx, "private side widest settled", in: w)
       _ = try await sweep("a private page, the side row narrowing", down, narrowing: "side", set: { panel.width = $0 })
       let sidebarLayout = E2ESidebarLayout(app.layout)
       ctx.onCleanup { sidebarLayout.restore(app.layout) }
@@ -455,7 +485,7 @@ extension UISuites {
       panel.width = narrowest
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       w.setFrame(NSRect(x: savedFrame.minX, y: savedFrame.minY, width: Metrics.windowMinSize.width, height: savedFrame.height), display: true)
-      await ctx.sleep(0.25)
+      try await self.windowAtRest(ctx, "private main narrowest window settled", in: w)
       _ = try await sweep("a private page, the main row narrowing as the sidebar widens",
                           Array(stride(from: LayoutState.minLeftPanelWidth, through: LayoutState.maxLeftPanelWidth, by: 2)),
                           narrowing: "main", set: { app.layout.leftPanelWidth = $0 })
@@ -527,8 +557,7 @@ extension UISuites {
       try await ctx.waitUntil("A's icon", timeout: 5) { icon(a.ws, shared) != nil }
       try await front(b, "b")
       try await ctx.waitUntil("B's icon, none of A's", timeout: 5) { icon(b.ws, shared) != nil && icon(a.ws, shared) == nil }
-      await ctx.sleep(0.4)
-      let sharedIcon = try ctx.unwrap(icon(b.ws, shared), "B's icon")
+      let sharedIcon = try await ctx.waitUntilSteady("B's icon settled") { icon(b.ws, shared) }
       await E2EInput.click(at: middle(sharedIcon), in: w)
       try await popupHangs(from: sharedIcon, shared, "B's icon")
 
@@ -561,20 +590,19 @@ extension UISuites {
       try await ctx.waitUntil("B's puzzle and icons, none of A's", timeout: 5) {
         puzzle(b.ws) != nil && puzzle(a.ws) == nil && four.prefix(2).allSatisfy { icon(b.ws, $0) != nil && icon(a.ws, $0) == nil }
       }
-      await ctx.sleep(0.4)
-      let bPuzzle = try ctx.unwrap(puzzle(b.ws), "B's puzzle")
+      let bPuzzle = try await ctx.waitUntilSteady("B's puzzle settled") { puzzle(b.ws) }
       let second = try ctx.unwrap(icon(b.ws, four[1]), "B's 2nd icon")
       await E2EInput.click(at: middle(second), in: w)
       try await popupHangs(from: second, four[1], "B's 2nd icon")
 
       @MainActor func openDropdown() async throws {
         await E2EInput.hover(to: middle(bPuzzle), in: w)
-        await ctx.sleep(0.2)
+        try await self.taggedAtRest(ctx, "extension.overflow.\(b.ws)", "B's puzzle hover settled", in: w)
         await E2EInput.click(at: middle(bPuzzle), in: w)
         try await ctx.waitUntil("B's popover shows icon tiles for B's active extensions", timeout: 3) {
           four.allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
         }
-        await ctx.sleep(0.4)
+        try await self.waitViewAtRest(ctx, "B's popover settled") { windowShowing("extension.overflow.list")?.0.contentView }
         ctx.expect(windowShowing("workspaceSettings.extension.\(ownA)") == nil, "A's own isn't in B's dropdown")
       }
       // B's own from its dropdown: its popup is B's, hanging from B's puzzle.
@@ -641,7 +669,7 @@ extension UISuites {
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.preferences.colorScheme = scheme
           app.updatePalette()
-          await ctx.sleep(0.8)
+          try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
           let what = "\"\(text)\" (\(scheme.rawValue))"
           let button = try ctx.unwrap(E2EViewFrames.frame(buttonID, in: w), "the icon's button")
           let badge = try ctx.unwrap(E2EViewFrames.frame(badgeID, in: w), "the badge")
@@ -1004,38 +1032,45 @@ extension UISuites {
         ctx.log("pins: \(model.pinnedExtensions(in: ws.id).count) pinned, the row \(titlePill() == nil ? "not found" : "found"), Extensions button \(cluster() == nil ? "not shown" : "with \(cluster()?.subviews.count ?? 0) views"), \(UIAnchors.frames("topbar.extensions", in: w).count) tagged")
         throw error
       }
-      await ctx.sleep(0.8)
+      @MainActor func waitBarStill(_ what: String, timeout: TimeInterval = 5) async throws {
+        try await self.waitTopBarPillStill(ctx, what, in: w, panel: panel, app: app, timeout: timeout, pill: titlePill) { _ in
+          guard let cluster = cluster(), !cluster.isHidden else { return true }
+          return (cluster.layer?.opacity ?? 1) > 0.99 && cluster.layer?.mask == nil
+            && drawn(cluster).allSatisfy { !$0.isHidden && ($0.layer?.opacity ?? 1) >= 0.99 && $0.layer?.mask == nil }
+        }
+      }
+      try await waitBarStill("the pins settled")
       // The widest window, from 1040 down, where every pin shows with the home closed and opening it folds one: the
       // project button goes to its icon before any pin folds, so how wide depends on the row.
       var foldWidth: CGFloat?
       for width in stride(from: CGFloat(1040), through: 820, by: -20) {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
-        await ctx.sleep(0.6)
+        try await waitBarStill("width \(Int(width)) settled")
         let closed = drawnCount()
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-        await ctx.sleep(0.8)
+        try await waitBarStill("width \(Int(width)) home open settled")
         let open = drawnCount()
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.8)
+        try await waitBarStill("width \(Int(width)) home close settled")
         if closed == made.count + 1, open < closed { foldWidth = width; break }
       }
       let tag = try ctx.unwrap(foldWidth.map { "\(Int($0))" }, "a window, 1040 pt or narrower, where the home opening folds a pin")
       let wide = settled("\(tag), the home closed")
       var opening = try await sampled("\(tag) home open", tabID: tabID) { app.toggleSidePage() }
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-      await ctx.sleep(0.6)
+      try await waitBarStill("\(tag) home open settled")
       // Now and then a run folds the pins at once on this first sampled move, as main always does (the fold's gate,
       // logged, says why): once more before it counts.
       if cutPart(opening) < 2 {
         ctx.log("\(tag) home open: no pin seen part way covered; \(sampling); the fold: \(cluster()?.lastFold ?? "none"); once more")
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.8)
+        try await waitBarStill("\(tag) home close before retry settled")
         opening = try await sampled("\(tag) home open, again", tabID: tabID) { app.toggleSidePage() }
         try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-        await ctx.sleep(0.6)
+        try await waitBarStill("\(tag) home open retry settled")
         ctx.log("\(tag) home open, again: \(sampling); the fold: \(cluster()?.lastFold ?? "none")")
       }
       let folded = settled("\(tag), the home open")
@@ -1044,20 +1079,20 @@ extension UISuites {
       checkMove(opening, "\(tag) home open")
       let closing = try await sampled("\(tag) home close", tabID: tabID) { app.toggleSidePage() }
       try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-      await ctx.sleep(0.6)
+      try await waitBarStill("\(tag) home close settled")
       ctx.expect(settled("\(tag), the home closed again") == wide, "\(tag): closing the home brings every pin back", "\(wide)")
       checkMove(closing, "\(tag) home close")
 
       // Narrow: the home closing unfolds the pins while the row's clip still widens, and Forward and Reload come back.
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
-      await ctx.sleep(0.8)
+      try await waitBarStill("760 settled")
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-      await ctx.sleep(1.0)
+      try await waitBarStill("760 home open settled")
       let narrow = settled("760, the home open")
       let widening = try await sampled("760 home close", tabID: tabID) { app.toggleSidePage() }
       try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-      await ctx.sleep(0.6)
+      try await waitBarStill("760 home close settled")
       let back = settled("760, the home closed")
       ctx.log("760: \(narrow) places with the home open, \(back) with it closed")
       try ctx.require(back > narrow, "the home closing unfolds a pin at 760", "\(narrow) → \(back)")
@@ -1067,13 +1102,13 @@ extension UISuites {
       // them cover them again from where they're drawn, their earlier motion still running under the new one.
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-      await ctx.sleep(1.0)
+      try await waitBarStill("760 turned-back setup settled")
       let turned = try await sampled("760 home close turned back", tabID: tabID) {
         app.toggleSidePage()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { app.toggleSidePage() }
       }
       try await ctx.waitUntil("the panel's home open again", timeout: 5) { panel.showing }
-      await ctx.sleep(0.6)
+      try await waitBarStill("760 turned-back settled")
       ctx.expect(settled("760, turned back") == narrow, "760 turned back: the pins fold again", "\(narrow)")
       let turnedCovered = under(turned)
       ctx.expect(turnedCovered.isEmpty, "760 home close turned back: no pin shows over what stays beside it or past the Extensions button",
@@ -1091,25 +1126,26 @@ extension UISuites {
       // the title arrives the gap it keeps at rest from it, then goes on with it; closing, they go together.
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-      await ctx.sleep(0.6)
+      try await waitBarStill("760 closed before private settled")
       app.actions.editWorkspace(ws, isPrivate: true, userInitiated: false)
       ctx.onCleanup { app.actions.editWorkspace(ws, isPrivate: false, userInitiated: false) }
-      await ctx.sleep(1.0)
       @MainActor func tagMinX() -> CGFloat? {
         titlePill().flatMap { pillField($0, "incognitoTag") }.flatMap { $0.isHidden ? nil : $0.layer.flatMap(shownX)?.minX }
       }
+      try await ctx.waitUntil("private Incognito tag shown", timeout: 5) { tagMinX() != nil }
+      try await waitBarStill("private mode settled")
       var privateWidth: CGFloat?
       for width in stride(from: CGFloat(800), through: 560, by: -20) {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
-        await ctx.sleep(0.6)
+        try await waitBarStill("private width \(Int(width)) settled")
         let (closedCount, closedTag) = (drawnCount(), tagMinX())
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-        await ctx.sleep(0.8)
+        try await waitBarStill("private width \(Int(width)) open settled")
         let (gone, openTag) = (cluster()?.isHidden ?? true, tagMinX())
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.8)
+        try await waitBarStill("private width \(Int(width)) close settled")
         ctx.log("private \(Int(width)): \(closedCount) places, Extensions button \(gone ? "folds" : "stays"), the tag \(closedTag.map { "\(Int($0))" } ?? "-") → \(openTag.map { "\(Int($0))" } ?? "-")")
         if closedCount > 0, gone, let a = closedTag, let b = openTag, abs(a - b) > 10 { privateWidth = width; break }
       }
@@ -1194,7 +1230,7 @@ extension UISuites {
         } else {
           try await ctx.waitUntil("the panel's home closes", timeout: 15) { !panel.isShowingOrOpening }
         }
-        await ctx.sleep(slow ? 1.5 : 0.6)
+        try await waitBarStill("\(name) settled", timeout: slow ? 20 : 5)
         let kept = goesInPlace(samples)
         ctx.expect(kept.isEmpty, "\(name): what goes keeps its place and shows until the edges have covered it",
                    kept.prefix(4).joined(separator: "; "))
@@ -1233,7 +1269,11 @@ extension UISuites {
       app.setBoolPreference(.localProjects, true)
       prefs.buttonLayout = .standard
       app.setLeftPanel(showing: true, floating: false)
-      if panel.isShowingOrOpening { panel.showing = false; await ctx.sleep(1.0) }
+      if panel.isShowingOrOpening {
+        panel.showing = false
+        try await ctx.waitUntil("side panel closed", timeout: 3) { !panel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "side panel closed settled", in: w)
+      }
 
       // A project served from a folder of its own: its main page throws once loaded (counted once its errors are
       // watched), its other page doesn't.
@@ -1514,12 +1554,26 @@ extension UISuites {
         return words.superview != nil && !words.isHidden ? "words" : "icon"
       }
 
+      @MainActor func waitRowStill(_ what: String, timeout: TimeInterval = 5) async throws {
+        try await self.waitTopBarPillStill(ctx, what, in: w, panel: panel, app: app, timeout: timeout, pill: mainPill) { pill in
+          guard let chip = field("project", of: pill) as? NSView else { return false }
+          let parts: [CALayer?] = [chip.layer, (field("words", of: chip) as? NSView)?.layer,
+                                   field("dot", of: chip) as? CALayer, field("focusIndicator", of: pill) as? CALayer]
+            + pill.subviews.compactMap { ($0 as? PillIconButton)?.layer }
+          let clean = parts.allSatisfy { layer in
+            guard let layer else { return true }
+            return layer.mask == nil && (layer.isHidden || layer.opacity >= 0.99)
+          }
+          return clean && field("wordsGhost", of: chip) as? CALayer == nil
+        }
+      }
+
       // A narrow side page: as it opens the main row runs short of room for the project's words and dot, and the page's
       // marker comes after the title; closing, they come back and it goes. Then the same with the page's errors counted.
       var roomy: CGFloat?
       for width: CGFloat in [1100, 1250, 1400, 1560] {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
-        await ctx.sleep(0.6)
+        try await waitRowStill("roomy width \(Int(width)) settled")
         if projectForm() == "words" { roomy = width; break }
       }
       let windowWidth = try ctx.unwrap(roomy, "a window wide enough for the project's words (at 1560 pt: \(projectForm()))")
@@ -1532,14 +1586,14 @@ extension UISuites {
       for width in stride(from: windowWidth - 340, through: RightPanelState.minWidth, by: -20) {
         panel.dragDivider(to: width)
         panel.endDividerDrag()
-        await ctx.sleep(0.4)
+        try await waitRowStill("narrow side \(Int(width)) settled")
         if projectForm() == "icon" { narrowWidth = width } else if narrowWidth != nil { break }
       }
       // The narrowest side page that still puts it at its icon: its words have the most room to go.
       if let narrowWidth {
         panel.dragDivider(to: narrowWidth)
         panel.endDividerDrag()
-        await ctx.sleep(0.4)
+        try await waitRowStill("narrowest side \(Int(narrowWidth)) settled")
       }
       try ctx.require(narrowWidth != nil, "a side page narrow enough puts the main row's project button at its icon", projectForm())
       ctx.log("side page at \(Int(narrowWidth ?? 0)) pt: the main row's project button \(projectForm())")
@@ -1551,17 +1605,17 @@ extension UISuites {
         for _ in 0..<12 {
           app.toggleSplitScreen()
           try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
-          await ctx.sleep(0.6)
+          try await waitRowStill("\(tag) closed settled")
           app.toggleSplitScreen()
           try await ctx.waitUntil("open", timeout: 3) { panel.showing }
-          await ctx.sleep(0.8)
+          try await waitRowStill("\(tag) reopened settled")
           let form = projectForm()
           ctx.log("\(tag): reopened: side page \(Int(panel.width)) pt (dragged to \(Int(target))), project button \(form)")
           if form == "icon" { reopens = true; break }
           target += form == "words" ? 20 : -20
           panel.dragDivider(to: target)
           panel.endDividerDrag()
-          await ctx.sleep(0.4)
+          try await waitRowStill("\(tag) nudged to \(Int(target)) settled")
         }
         try ctx.require(reopens, "\(tag): a side page opened again puts the main row's project button at its icon", projectForm())
       }
@@ -1575,18 +1629,18 @@ extension UISuites {
           try await ctx.waitUntil("its page is watched", timeout: 5) { app.localProjects.errors.isWatching(mainTab) }
           app.runtime.reload(mainTab)
           try await ctx.waitUntil("the page's error is counted", timeout: 15) { app.localProjects.errors.count(for: mainTab) >= 1 }
-          await ctx.sleep(0.6)
+          try await waitRowStill("error badge settled")
           // The count widens the button: the side page that puts it at its icon is narrower.
           try await reopensAtIcon("with errors")
         }
         app.toggleSplitScreen()
         try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.8)
+        try await waitRowStill("side page closed settled, \(tag)")
         settled("side page closed, \(tag)")
         let closedForm = projectForm()
         let opening = try await sampled("side page open, \(tag)") { app.toggleSplitScreen() }
         try await ctx.waitUntil("open", timeout: 3) { panel.showing }
-        await ctx.sleep(0.6)
+        try await waitRowStill("side page open settled, \(tag)")
         settled("side page open, \(tag)")
         ctx.log("\(tag): the project button \(closedForm) closed, \(projectForm()) open")
         try ctx.require(closedForm == "words" && projectForm() == "icon", "\(tag): opening the side page puts the project button at its icon",
@@ -1594,7 +1648,7 @@ extension UISuites {
         checkMove(opening, "side page open, \(tag)")
         let closing = try await sampled("side page close, \(tag)") { app.toggleSplitScreen() }
         try await ctx.waitUntil("closed", timeout: 3) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.6)
+        try await waitRowStill("side page close settled, \(tag)")
         settled("side page closed again, \(tag)")
         checkMove(closing, "side page close, \(tag)")
         // Turned back part way: the edge goes back over them from where it is, and nothing is left cut.
@@ -1602,7 +1656,7 @@ extension UISuites {
           app.toggleSplitScreen()
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { app.toggleSplitScreen() }
         }
-        await ctx.sleep(0.6)
+        try await waitRowStill("side page turned back settled, \(tag)")
         settled("side page turned back, \(tag)")
         checkMove(back, "side page open and back, \(tag)", holds: false)
         let backBreaks = turnedBackBreaks(back.map { (time: $0.time, places: $0.row) }, toward: opening.last?.row ?? [:],
@@ -1611,7 +1665,7 @@ extension UISuites {
                    backBreaks.prefix(4).joined(separator: "; "))
         app.toggleSplitScreen()
         try await ctx.waitUntil("open", timeout: 3) { panel.showing }
-        await ctx.sleep(0.8)
+        try await waitRowStill("side page reopened settled, \(tag)")
       }
       // The dot shows only for a project with one (none here has a server running): checked when it's drawn.
       ctx.expect((covered["words"] ?? 0) >= 2 && (dotSeen ? (covered["dot"] ?? 0) >= 1 : true),
@@ -1629,10 +1683,10 @@ extension UISuites {
         panel.dragDivider(to: width)
         panel.endDividerDrag()
         ws.liveState.focusedOn = .primary
-        await ctx.sleep(0.6)
+        try await waitRowStill("hand-off \(Int(width)) main settled")
         let onMain = projectForm()
         ws.liveState.focusedOn = .secondary
-        await ctx.sleep(0.6)
+        try await waitRowStill("hand-off \(Int(width)) side settled")
         let onSide = projectForm()
         ctx.log("hand-off search: side page \(Int(panel.width)) pt, focus on the main page: \(onMain), on the side page: \(onSide)")
         if onMain == "icon", onSide == "words" { hand = (width, .primary); break }
@@ -1642,16 +1696,16 @@ extension UISuites {
       let found = try ctx.unwrap(hand, "a side page width where the focus decides whether the main row's project button has its words")
       let handTo = "focus moving to the \(found.toIcon == .primary ? "main" : "side") page, the main row's project button to its icon"
       ws.liveState.focusedOn = found.toIcon == .primary ? .secondary : .primary
-      await ctx.sleep(0.8)
+      try await waitRowStill("before \(handTo) settled")
       try ctx.require(projectForm() == "words", "before \(handTo): the main row's project button has its words", projectForm())
       let handed = try await sampled(handTo) { ws.liveState.focusedOn = found.toIcon }
-      await ctx.sleep(0.6)
+      try await waitRowStill("\(handTo) settled")
       ctx.log("\(handTo): \(projectForm())")
       try ctx.require(projectForm() == "icon", "\(handTo): it ends at its icon", projectForm())
       settled(handTo)
       checkMove(handed, handTo, barMove: false)
       ws.liveState.focusedOn = .primary
-      await ctx.sleep(0.6)
+      try await waitRowStill("focus back to primary settled")
 
       // Under Reduce Motion, Back coming (the errors count going back to 0 with it): the marker and the project button's
       // badge are covered and uncovered as on a move, never faded or drawn over the title's words.
@@ -1664,13 +1718,13 @@ extension UISuites {
       let reduced = "reduce motion, Back comes"
       let backComing = try await sampled(reduced) { app.runtime.navigate(mainTab, to: notes) }
       try await ctx.waitUntil("\(reduced): done", timeout: 10) { mainTab.liveState.canGoBack }
-      await ctx.sleep(0.4)
+      try await waitRowStill("\(reduced) settled")
       checkMove(backComing, reduced, barMove: false)
       settled(reduced)
       // Back again (Forward shows then), the row the narrow-window search below is set for.
       app.runtime.goBack(mainTab)
       try await ctx.waitUntil("Back goes", timeout: 10) { !mainTab.liveState.canGoBack }
-      await ctx.sleep(0.4)
+      try await waitRowStill("Back gone settled")
       Motion.reduceMotionOverride = savedReduce
 
       // The panel's home in a narrow window: the project button goes into the row's "…" and comes back out of it.
@@ -1686,50 +1740,50 @@ extension UISuites {
       var besideWidth: CGFloat?
       for width: CGFloat in stride(from: 1040, through: 780, by: -20) {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
-        await ctx.sleep(0.6)
+        try await waitRowStill("beside width \(Int(width)) settled")
         let closed = rowShows()
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-        await ctx.sleep(0.8)
+        try await waitRowStill("beside width \(Int(width)) open settled")
         let open = rowShows()
         app.toggleSidePage()
         try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.8)
+        try await waitRowStill("beside width \(Int(width)) close settled")
         if !closed.dots, closed.copy, open.dots, open.copy { besideWidth = width; break }
       }
       let besideAt = try ctx.unwrap(besideWidth, "a window width where the panel's home folds a button into a new \u{2026} beside Copy link")
       ctx.log("window at \(Int(besideAt)) pt: the home's opening brings a \u{2026} beside Copy link")
       let besideOpen = try await sampled("home open beside copy link") { app.toggleSidePage() }
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-      await ctx.sleep(0.6)
+      try await waitRowStill("home open beside copy link settled")
       settled("home open beside copy link")
       checkMove(besideOpen, "home open beside copy link")
       let besideClose = try await sampled("home close beside copy link") { app.toggleSidePage() }
       try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-      await ctx.sleep(0.6)
+      try await waitRowStill("home close beside copy link settled")
       settled("home close beside copy link")
       checkMove(besideClose, "home close beside copy link")
 
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
-      await ctx.sleep(0.8)
+      try await waitRowStill("760 settled")
       var homeFolds = false
       for round in 0..<2 {
         let before = projectForm()
         let opening = try await sampled("home open \(round)") { app.toggleSidePage() }
         try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-        await ctx.sleep(0.6)
+        try await waitRowStill("home open \(round) settled")
         settled("home open \(round)")
         let after = projectForm()
         ctx.log("home \(round): the project button \(before) → \(after)")
         checkMove(opening, "home open \(round)")
         let closing = try await sampled("home close \(round)") { app.toggleSidePage() }
         try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-        await ctx.sleep(0.6)
+        try await waitRowStill("home close \(round) settled")
         settled("home close \(round)")
         checkMove(closing, "home close \(round)")
         if before != "folded", after == "folded" { homeFolds = true; break }
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 640, height: frame.height), display: true)
-        await ctx.sleep(0.8)
+        try await waitRowStill("640 settled")
       }
       try ctx.require(homeFolds, "the panel's home folds the project button into the row's \u{2026} in a narrow window")
       // The edge crosses its icon in about a frame's time: seen part way on one move of the two is enough.

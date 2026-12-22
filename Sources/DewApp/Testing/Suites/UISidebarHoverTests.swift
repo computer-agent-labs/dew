@@ -71,12 +71,11 @@ extension UISuites {
         let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
         await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
         try await ctx.waitUntil("⋯ shows on the hovered row", timeout: 2) { options() != nil }
-        await ctx.sleep(0.4)   // the hover animations
-        let b = try ctx.unwrap(options(), "⋯ frame")
+        let b = try await ctx.waitUntilSteady("⋯ settled on the hovered row", timeout: 3) { options() }
         // Its whole box takes the click, not only the dots.
         let point = nearCorner ? NSPoint(x: b.minX + 3, y: b.maxY - 4) : NSPoint(x: b.midX, y: b.midY)
         await E2EInput.hover(to: point, in: w)
-        await ctx.sleep(0.2)
+        try await self.waitViewAtRest(ctx, "⋯ hover settled") { E2EViewFrames.tagged("tabRow.options.\(id)", in: w)?.view }
         ctx.capture(w, "row-options-hovered")
         let opened = menus.opened.count
         await E2EInput.click(at: point, in: w)
@@ -127,7 +126,7 @@ extension UISuites {
         if case .preferencesList(let chosen)? = modals.modal { return chosen == host }
         return false
       }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "Website settings settled", in: w)
       ctx.capture(w, "website-settings-for-site")
       modals.dismiss()
 
@@ -155,7 +154,7 @@ extension UISuites {
       try await ctx.waitUntil("Settings for the workspace opens its settings", timeout: 3) {
         ws.liveState.editingAttribute == .settings && settingsPopover() != nil
       }
-      await ctx.sleep(0.5)
+      try await self.waitViewAtRest(ctx, "workspace settings popover settled") { settingsPopover()?.contentView }
       if let screen = w.screen { ctx.captureScreen(screen, "workspace-settings-open") }
     }
 
@@ -306,8 +305,7 @@ extension UISuites {
           let row = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame")
           await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
           try await ctx.waitUntil("lock button visible", timeout: 2) { buttonFrame() != nil }
-          await ctx.sleep(0.4)   // wait for the hover / row movement animations
-          let frame = try ctx.unwrap(buttonFrame(), "lock button frame")
+          let frame = try await ctx.waitUntilSteady("lock button settled", timeout: 3) { buttonFrame() }
           let point = NSPoint(x: frame.minX + frame.width * x, y: frame.minY + frame.height * y)
           await E2EInput.hover(to: point, in: w)
           await ctx.sleep(0.35)   // the icon's hover flip must not shrink the target
@@ -334,16 +332,18 @@ extension UISuites {
 
       // The rows settle in the Pinned section first (pinning moves them and draws the hairline).
       try await ctx.waitUntil("a and b in the Pinned section", timeout: 3) { PinnedSection.contains(a) && PinnedSection.contains(b) }
-      await ctx.sleep(0.6)
+      try await ctx.waitUntilSteady("a and b settled in the Pinned section", timeout: 3) {
+        [d.e2eSidebarRowFrame(tabID: ids["a"]), d.e2eSidebarRowFrame(tabID: ids["b"])]
+      }
 
       // The ✓ on a hovered pinned row.
       var doneFrame: NSRect?
       for attempt in 0..<3 where doneFrame == nil {
         let row = try ctx.unwrap(await ctx.rowFrame(d, ids["a"]), "a's row")
         await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
-        for _ in 0..<20 where doneFrame == nil {
-          await ctx.sleep(0.1)
+        _ = await ctx.poll(timeout: 2) {
           doneFrame = E2EViewFrames.frame("tabRow.done.\(ids["a"])", in: w)
+          return doneFrame != nil
         }
         if doneFrame == nil {
           ctx.log("attempt \(attempt): row \(row), a's hover \(a.liveState.sidebarHover), its pin shown "
@@ -355,7 +355,11 @@ extension UISuites {
       // ✓ just left of the pin, the pin keeping its place at the row's end as ✓ and ⋯ come in.
       @MainActor func frame(_ part: String, _ name: String = "a") -> NSRect? { E2EViewFrames.frame("tabRow.\(part).\(ids[name])", in: w) }
       let pinAtFirst = try ctx.unwrap(frame("lock"), "a's pin with its ✓")
-      await ctx.sleep(0.4)   // the hover animations, and ⋯ 0.3 s into the hover
+      // The hover animations, and ⋯ 0.3 s into the hover: ⋯ shown, and ✓, the pin and ⋯ where they were a poll ago.
+      try await ctx.waitUntilSteady("a's ⋯ shown and its actions still", timeout: 3) {
+        let parts = [frame("done"), frame("lock"), frame("options")]
+        return parts[2] != nil ? parts : nil
+      }
       let done = try ctx.unwrap(frame("done") ?? doneFrame, "a's ✓")
       let pin = try ctx.unwrap(frame("lock"), "a's pin")
       let more = try ctx.unwrap(frame("options"), "a's ⋯")
@@ -373,8 +377,7 @@ extension UISuites {
       let cRow = try ctx.unwrap(await ctx.rowFrame(d, ids["c"]), "c's row")
       await E2EInput.hover(to: NSPoint(x: cRow.midX, y: cRow.midY), in: w)
       try await ctx.waitUntil("c's ✓", timeout: 2) { frame("done", "c") != nil }
-      await ctx.sleep(0.4)
-      let cDone = try ctx.unwrap(frame("done", "c"), "c's ✓")
+      let cDone = try await ctx.waitUntilSteady("c's ✓ settled", timeout: 3) { frame("done", "c") }
       ctx.expect(near(cDone.maxX, pin.maxX) && near(cDone.width, pin.width), "a pinned row's pin in the column of an unpinned row's ✓",
                  "c's ✓ \(cDone), a's pin \(pin)")
       ctx.capture(w, "unpinned-row-hovered")
@@ -404,18 +407,17 @@ extension UISuites {
         await E2EInput.settle(0.3)
       }
       app.preferences.pinnedSectionForTests = false
-      await ctx.sleep(0.4)
+      let cRow2 = try await ctx.waitUntilSteady("c's row settled, no Pinned section", timeout: 3) { d.e2eSidebarRowFrame(tabID: ids["c"]) }
       let c = try ctx.unwrap(UUID(uuidString: ids["c"]).flatMap(app.findTab), "page c")
-      let cRow2 = try ctx.unwrap(await ctx.rowFrame(d, ids["c"]), "c's row, no Pinned section")
       await E2EInput.hover(to: NSPoint(x: cRow2.midX, y: cRow2.midY), in: w)
       try await ctx.waitUntil("c's pin and ✓", timeout: 2) { frame("lock", "c") != nil && frame("done", "c") != nil }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilSteady("c's pin and ✓ settled", timeout: 3) { [frame("lock", "c"), frame("done", "c")] }
       let cPin = try ctx.unwrap(frame("lock", "c"), "c's pin"), cCheck = try ctx.unwrap(frame("done", "c"), "c's ✓")
       ctx.expect(near(cPin.maxX, cCheck.minX), "an unpinned row: the pin, then ✓", "pin \(cPin), ✓ \(cCheck)")
       await E2EInput.hover(to: NSPoint(x: cPin.midX, y: cPin.midY), in: w)
       await E2EInput.click(at: NSPoint(x: cPin.midX, y: cPin.midY), in: w)
       try await ctx.waitUntil("c pinned", timeout: 2) { c.pinned }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilSteady("c's pin and ✓ settled after pinning", timeout: 3) { [frame("lock", "c"), frame("done", "c")] }
       ctx.expect(same(frame("lock", "c"), cPin) && same(frame("done", "c"), cCheck), "the pin and ✓ stay put under the pointer",
                  "pin \(cPin) → \(frame("lock", "c").map { "\($0)" } ?? "gone"), ✓ \(cCheck) → \(frame("done", "c").map { "\($0)" } ?? "gone")")
       ctx.capture(w, "classic-pinned-under-pointer")
@@ -423,7 +425,7 @@ extension UISuites {
       try await ctx.waitUntil("c's ✓ gone with the pointer", timeout: 2) { frame("done", "c") == nil }
       await E2EInput.hover(to: NSPoint(x: cRow2.midX, y: cRow2.midY), in: w)
       try await ctx.waitUntil("c's ✓ again", timeout: 2) { frame("done", "c") != nil }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilSteady("c's pinned pin and ✓ settled", timeout: 3) { [frame("lock", "c"), frame("done", "c")] }
       let cPin2 = try ctx.unwrap(frame("lock", "c"), "c's pin, pinned"), cCheck2 = try ctx.unwrap(frame("done", "c"), "c's ✓, pinned")
       ctx.expect(near(cCheck2.maxX, cPin2.minX) && near(cPin2.maxX, cCheck.maxX), "pinned: ✓, then the pin at the row's end",
                  "✓ \(cCheck2), pin \(cPin2)")
@@ -435,7 +437,7 @@ extension UISuites {
       try await ctx.waitUntil("c's pin and ✓, pinned", timeout: 2) { frame("lock", "c") != nil && frame("done", "c") != nil }
       await E2EInput.click(at: NSPoint(x: cPin2.midX, y: cPin2.midY), in: w)
       try await ctx.waitUntil("c unpinned", timeout: 2) { !c.pinned }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilSteady("c's pin and ✓ settled after unpinning", timeout: 3) { [frame("lock", "c"), frame("done", "c")] }
       ctx.expect(same(frame("lock", "c"), cPin2) && same(frame("done", "c"), cCheck2), "unpinned at once: the pin and ✓ stay put under the pointer",
                  "pin \(cPin2) → \(frame("lock", "c").map { "\($0)" } ?? "gone"), ✓ \(cCheck2) → \(frame("done", "c").map { "\($0)" } ?? "gone")")
       ctx.capture(w, "classic-unpinned-under-pointer")
@@ -462,23 +464,15 @@ extension UISuites {
       @MainActor func buttonFrame() -> NSRect? { E2EViewFrames.frame("tabRow.lock.\(id)", in: w) }
       // The family goes above the line as it's pinned: a1's row is read once it's where it stays. Above the line a
       // lock shows only with the pointer on its row, so a place read too early loses the hover, and the lock with it.
-      var row = try ctx.unwrap(await ctx.rowFrame(d, id), "a1 row frame")
-      var last: NSRect?
-      try await ctx.waitUntil("a1's row is where it stays", timeout: 3, poll: 0.2) {
-        guard let now = d.e2eSidebarRowFrame(tabID: id) else { return false }
-        defer { last = now }
-        row = now
-        return now == last
-      }
+      let row = try await ctx.waitUntilSteady("a1's row is where it stays", timeout: 3) { d.e2eSidebarRowFrame(tabID: id) }
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
       try await ctx.waitUntil("a1's lock button visible", timeout: 2) { buttonFrame() != nil }
-      await ctx.sleep(0.4)   // wait for the hover animations
-      let frame = try ctx.unwrap(buttonFrame(), "a1's lock button frame")
+      let frame = try await ctx.waitUntilSteady("a1's lock button settled", timeout: 3) { buttonFrame() }
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       try await ctx.waitUntil("a1 unlocked", timeout: 2) { ctx.tab(d, id)?.isPinned == false }
       ctx.expectEqual(ctx.order(d, t.ws), family + others, "a1 stays where it was, not at the end")
       ctx.expectEqual(ctx.tab(d, id)?.parentID, t["A"], "a1 is still A's subpage")
-      await ctx.sleep(0.4)   // let the row move settle before reading the rendered rows
+      try await ctx.waitUntilSteady("a1's row settled after unlocking", timeout: 3) { d.e2eSidebarRowFrame(tabID: id) }
       ctx.capture(w, "unlocked-subpage")
       ctx.checkTree(d, "after unlocking the subpage")
     }
@@ -572,7 +566,7 @@ extension UISuites {
       // No row hovered: the pointer is over the page, off the sidebar.
       let content = try ctx.unwrap(w.contentView, "content view")
       await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, "sidebar settled", in: w)
       app.sidebar.hoveringCleanUp = false
       ctx.onCleanup {
         app.sidebar.hoveringCleanUp = false
@@ -777,12 +771,17 @@ extension UISuites {
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.preferences.colorScheme = scheme
         app.updatePalette()
-        await ctx.sleep(0.4)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         for (label, y) in [("high", divider.maxY - divider.height * 0.3), ("low", divider.minY + divider.height * 0.3),
                            ("bottom edge", divider.minY + 2)] {
           await E2EInput.hover(to: NSPoint(x: divider.midX, y: y), in: w)
           _ = await ctx.poll(timeout: 2) { pill() != nil }
-          await ctx.sleep(0.3)   // its 50 ms delay and 0.2 s fade
+          if pill() != nil {
+            _ = await ctx.poll(timeout: 2) {
+              guard let v = E2EViewFrames.tagged("sidebar.dividerPill", in: w)?.view else { return false }
+              return Self.layersAtRest(in: v) && (v.layer.map { ($0.presentation()?.opacity ?? $0.opacity) >= 0.99 } ?? true)
+            }
+          }
           ctx.capture(w, "divider-hover-\(label)-\(scheme.rawValue)")
           guard let pill = pill() else {
             ctx.expect(false, "hovering the divider (\(label), \(scheme.rawValue)) shows the pill")
@@ -807,12 +806,18 @@ extension UISuites {
       try await ctx.waitUntil("the right column's divider", timeout: 3) {
         E2EViewFrames.frame("sidebar.divider", in: w).map { $0.minX > content.bounds.midX } ?? false
       }
-      await ctx.sleep(0.4)
-      let right = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "the right divider")
+      let right = try await ctx.waitUntilSteady("the right divider settled", timeout: 3) {
+        E2EViewFrames.frame("sidebar.divider", in: w)
+      }
       let y = right.maxY - right.height * 0.3
       await E2EInput.hover(to: NSPoint(x: right.midX, y: y), in: w)
       _ = await ctx.poll(timeout: 2) { pill() != nil }
-      await ctx.sleep(0.3)
+      if pill() != nil {
+        _ = await ctx.poll(timeout: 2) {
+          guard let v = E2EViewFrames.tagged("sidebar.dividerPill", in: w)?.view else { return false }
+          return Self.layersAtRest(in: v) && (v.layer.map { ($0.presentation()?.opacity ?? $0.opacity) >= 0.99 } ?? true)
+        }
+      }
       ctx.capture(w, "divider-hover-right")
       let rightPill = try ctx.unwrap(pill(), "hovering the right divider shows the pill")
       ctx.expect(rightPill.minX >= right.minX - 0.5 && rightPill.maxX <= right.maxX + 0.5 && abs(rightPill.width - 6) < 0.5,
@@ -830,7 +835,7 @@ extension UISuites {
       for (scheme, dx) in [(ColorSchemeSetting.light, CGFloat(-60)), (.dark, 60)] {
         app.preferences.colorScheme = scheme
         app.updatePalette()
-        await ctx.sleep(0.4)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         let divider = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "divider")
         // Pressed on the sidebar's side of the hit area, clear of the page card's edge.
         let start = NSPoint(x: divider.minX + 2, y: divider.midY)

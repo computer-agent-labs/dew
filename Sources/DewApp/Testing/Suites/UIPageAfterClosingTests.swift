@@ -64,15 +64,17 @@ enum PageAfterClosingE2E {
     _ = try await ctx.readyBrowser(d, w, tree["first"])
     ctx.expect(runtime.browser(for: next) == nil, "\(label): nothing loads ahead while the page on screen loads")
     // The page on screen stays as it is: the 2 s wait, then the next page's load.
-    await ctx.sleep(2.5 + Double(serverDelay) / 1000 + 1)
-    ctx.expectEqual(runtime.nextUpTabIDs, [next.id], "\(label): the next page is the one after the page on screen")
+    try await ctx.waitUntil("\(label): the next page is the one after the page on screen", timeout: 10) {
+      runtime.nextUpTabIDs == [next.id]
+    }
     if loadsAhead {
-      let browser = runtime.browser(for: next)
-      ctx.expect(browser.map { !$0.state.isLoading && $0.state.url?.path == "/slow" } == true, "loaded ahead, hidden",
-                 "\(String(describing: browser?.state.url))")
+      try await ctx.waitUntil("loaded ahead, hidden", timeout: 10 + Double(serverDelay) / 1000) {
+        runtime.browser(for: next).map { !$0.state.isLoading && $0.state.url?.path == "/slow" } == true
+      }
       ctx.expect(runtime.browser(for: after) == nil, "only the next page")
       ctx.expect(next.lastAccessed == stamp, "not stamped as used")
     } else {
+      await ctx.sleep(2.5 + Double(serverDelay) / 1000 + 1)
       ctx.expect(runtime.browser(for: next) == nil, "cold: not loaded")
     }
 

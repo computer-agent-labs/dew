@@ -125,7 +125,10 @@ extension UISuites {
           await E2EInput.hover(to: NSPoint(x: windowWidth / 2, y: height / 2), in: w)
           env.run(.toggleLeftPanel)
           try await ctx.waitUntil("\(way): closed", timeout: 4) { !layout.showLeftPanel && still() }
-          await ctx.sleep(0.2)
+          // The controls' own glide (a frame the app moves, no layer animation) done too, so the open starts from rest.
+          try await ctx.waitUntilSteady("\(way): its controls at rest, closed", timeout: 3) {
+            TopBarOpenMotion.controls(in: w, band: band).map { "\($0.id) \($0.x) \($0.opacity)" }
+          }
           let closed = TopBarOpenMotion.controls(in: w, band: band)
 
           let taken = OpenSamples()
