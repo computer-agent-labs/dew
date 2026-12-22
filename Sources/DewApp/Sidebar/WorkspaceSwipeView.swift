@@ -679,8 +679,7 @@ final class WorkspaceColumnPreview: NSView {
 
   /// The column a caught swipe just left (`WorkspaceSwipeView.holdLeftColumn`), on screen as it slides away: it keeps what
   /// it showed until it's off screen or stands in for the column again, then shows what changed. The switch takes that
-  /// workspace's unused New Page (`BrowserActions.windowDidLeave`), and an emptied Junk drawer's column put its drop area
-  /// up in the page's place on its way out. Any other preview on screen (the one sliding in) shows its changes as they come.
+  /// workspace's unused New Page (`BrowserActions.windowDidLeave`). Any other preview on screen (the one sliding in) shows its changes as they come.
   var leftInSwipe = false {
     didSet { if !leftInSwipe { showHeldRows() } }
   }
@@ -793,8 +792,6 @@ final class WorkspaceColumnPreview: NSView {
     var editsFavorites = false
     var pinnedSection = false
     var titleToList: CGFloat = 0
-    /// Go to Junk drawer's keys, which its empty drop area's line names (and its height follows).
-    var quickKeys: String?
     /// Its split and pane with the keyboard as they will be once it's current, for its rows and section titles.
     var look = PreviewLook()
 
@@ -813,7 +810,6 @@ final class WorkspaceColumnPreview: NSView {
       // The Agents hub's list always has the list's own line, never the fixed one.
       pinnedSection = app.preferences.pinnedSectionEnabled || ws.isAgents
       if pinnedSection { titleToList = Sidebar.titleToList(of: ws) }
-      if ws.isQuick { quickKeys = app.glyphs(.goToQuick) }
       look = PreviewLook(app, ws)
     }
   }
@@ -869,7 +865,7 @@ final class WorkspaceColumnPreview: NSView {
     let built = rowsInView()
     actions.isHidden = shown.pinnedSection
     for (index, row) in built.enumerated() {
-      // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area (Junk drawer's, empty)
+      // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area
       // as the list's; a folder's drop area clear (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
       if case .actions = row.kind {
@@ -879,8 +875,7 @@ final class WorkspaceColumnPreview: NSView {
         // it isn't among them at rest (it shows only on hover or during a drag).
         view = PinDropArea(app: app, preview: true)
       } else if case .emptyDropArea(let section) = row.kind {
-        // As the list draws it, with this workspace's line: an empty Junk drawer's says what it's for, and showed only once
-        // the list took over from the preview.
+        // As the list draws it.
         let area = EmptyDropArea(app: app, section: section, preview: true)
         area.workspace = workspace
         view = area
@@ -1037,8 +1032,7 @@ final class WorkspaceColumnPreview: NSView {
   private func emptyAreaHeight(_ row: SidebarRow, width: CGFloat) -> CGFloat? {
     guard case .emptyDropArea(let section) = row.kind, let workspace else { return nil }
     return TabListRowMetrics.emptyDropAreaHeight(
-      for: section, width: width, quick: workspace.isQuick && workspace.tabs.isEmpty, quickKeys: shown.quickKeys,
-      explains: workspace.liveState.showsSections && !HintLook.sidebarOneAtATime)
+      for: section, width: width, explains: workspace.liveState.showsSections && !HintLook.sidebarOneAtATime)
   }
 
   private static func stripTracking(_ view: NSView) {
@@ -1301,7 +1295,6 @@ final class WorkspaceColumnPreview: NSView {
       init() {}
       @MainActor init(_ app: AppState, _ workspace: Workspace) {
         pagesAbove = app.preferences.pinnedSectionEnabled && PinnedSection.isShown(in: workspace)
-        // Junk drawer's broom is Organize.
         let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
         showsTidy = tidy != nil
         canTidy = tidy?.canTidy ?? false

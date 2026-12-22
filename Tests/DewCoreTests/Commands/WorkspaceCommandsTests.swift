@@ -78,4 +78,65 @@ final class WorkspaceCommandsTests: XCTestCase {
     XCTAssertEqual(CommandID(id.rawValue), id, "the record's id reads back as the workspace's")
     XCTAssertEqual(WorkspaceCommands.workspaceID(of: id), workspace.id)
   }
+
+  // MARK: The keys Dew's own Junk drawer had
+
+  /// The launch that turns an earlier build's Junk drawer into an ordinary workspace gives it the keys that went there, once.
+  func testAnAdoptedJunkDrawerKeepsItsKeysOnce() {
+    for (mode, keys) in [(ShortcutMappingMode.modern, [Shortcut("q")]), (.classic, [Shortcut("q", .control), Shortcut("q")])] {
+      let (env, _, library) = make()
+      env.setMappingMode(mode)
+      let id = WorkspaceCommands.id(add("Junk drawer", to: library, id: Workspace.junkDrawerID).id)
+      env.followUserCommands()
+      WorkspaceCommands.keepJunkDrawersKeys(library, shortcuts: env.shortcuts)
+      XCTAssertEqual(env.shortcuts.shortcuts(for: id), [], "\(mode): only at that launch")
+
+      library.adoptedJunkDrawer = true
+      WorkspaceCommands.keepJunkDrawersKeys(library, shortcuts: env.shortcuts)
+      XCTAssertEqual(env.shortcuts.shortcuts(for: id), keys, "\(mode)")
+
+      env.shortcuts.resetToDefault(id)
+      WorkspaceCommands.keepJunkDrawersKeys(library, shortcuts: env.shortcuts)
+      XCTAssertEqual(env.shortcuts.shortcuts(for: id), [], "\(mode): taken away since, they stay away")
+    }
+  }
+
+  func testAnAdoptedJunkDrawerTakesNoKeyOfAnotherCommandAndKeepsItsOwn() {
+    // Q given to another command: only Classic's ⌃Q is left.
+    for (mode, keys) in [(ShortcutMappingMode.modern, nil), (.classic, [Shortcut("q", .control)])] as [(ShortcutMappingMode, [Shortcut]?)] {
+      let (env, _, library) = make()
+      env.setMappingMode(mode)
+      let id = WorkspaceCommands.id(add("Junk drawer", to: library, id: Workspace.junkDrawerID).id)
+      env.followUserCommands()
+      env.shortcuts.setShortcuts([Shortcut("q")], for: .doneMainPage)
+      library.adoptedJunkDrawer = true
+      WorkspaceCommands.keepJunkDrawersKeys(library, shortcuts: env.shortcuts)
+      XCTAssertEqual(env.settings.settings.remappedCommands[id.rawValue], keys, "\(mode)")
+      XCTAssertEqual(env.shortcuts.shortcuts(for: .doneMainPage), [Shortcut("q")], "\(mode)")
+    }
+    // Keys the person gave it, or none at all, stay.
+    for own in [[Shortcut("y", .control)], []] {
+      let (env, _, library) = make()
+      let id = WorkspaceCommands.id(add("Junk drawer", to: library, id: Workspace.junkDrawerID).id)
+      env.followUserCommands()
+      env.shortcuts.setShortcuts(own, for: id)
+      library.adoptedJunkDrawer = true
+      WorkspaceCommands.keepJunkDrawersKeys(library, shortcuts: env.shortcuts)
+      XCTAssertEqual(env.shortcuts.shortcuts(for: id), own)
+    }
+  }
+
+  /// Keys saved for Q's command under either id it had are the workspace's now (a saved file, a synced remap, `dew
+  /// shortcuts`).
+  func testKeysSavedForGoToQuickAreTheWorkspacesNow() throws {
+    let id = WorkspaceCommands.id(Workspace.junkDrawerID)
+    for earlier in ["goToQuick", "createEphemeralWorkspace"] {
+      XCTAssertEqual(CommandID(earlier), id, earlier)
+      XCTAssertEqual(try JSONDecoder().decode([CommandID].self, from: Data("[\"\(earlier)\"]".utf8)), [id], earlier)
+      var saved = CommandSettings()
+      saved.remappedCommands = [earlier: [Shortcut("j", .control)]]
+      let loaded = try JSONDecoder().decode(CommandSettings.self, from: JSONEncoder().encode(saved))
+      XCTAssertEqual(loaded.remappedCommands, [id.rawValue: [Shortcut("j", .control)]], earlier)
+    }
+  }
 }

@@ -42,8 +42,12 @@ final class LiveSyncNamesTests: XCTestCase {
     // The settings and a remap.
     let settings = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.preferencesID)
     XCTAssertEqual(plan([settings: ["peekAppletLinks": .bool(false)]], live: [settings]).upserts[settings], ["peekFavoriteLinks": .bool(false)])
-    let remap = LiveRecordKey(LiveSyncRecords.remap, "lockMainPage")
-    XCTAssertNotNil(plan([remap: [:]], live: [remap]).upserts[LiveRecordKey(LiveSyncRecords.remap, "pinMainPage")])
+    let junkDrawer = WorkspaceCommands.id(Workspace.junkDrawerID).rawValue
+    for (before, id) in [("lockMainPage", "pinMainPage"), ("goToQuick", junkDrawer), ("createEphemeralWorkspace", junkDrawer)] {
+      let remap = LiveRecordKey(LiveSyncRecords.remap, before), now = LiveRecordKey(LiveSyncRecords.remap, id)
+      XCTAssertNotNil(plan([remap: [:]], live: [remap]).upserts[now], before)
+      XCTAssertEqual(plan([:], [remap], live: [now]), LiveApplyPlan(), before)
+    }
   }
 
   /// Before the server knows format 1 a Mac writes the names an older Dew reads (`LiveSyncNames.wire`), and they read
@@ -59,6 +63,7 @@ final class LiveSyncNamesTests: XCTestCase {
       settings: ["peekFavoriteLinks": .bool(true), "orderedPinnedTabList": .bool(false), "colorScheme": .string("dark")],
       LiveRecordKey(LiveSyncRecords.remap, "pinMainPage"): ["keys": .array([])],
       LiveRecordKey(LiveSyncRecords.remap, "viewDewPasswords"): ["keys": .array([])],
+      LiveRecordKey(LiveSyncRecords.remap, WorkspaceCommands.id(Workspace.junkDrawerID).rawValue): ["keys": .array([])],
       LiveRecordKey(LiveSyncRecords.webext, "x"): ["pinned": .bool(true)],
     ]
     let before = LiveSyncNames.wire(records, format: 0)
@@ -68,10 +73,23 @@ final class LiveSyncNamesTests: XCTestCase {
     XCTAssertEqual(before[settings], ["peekAppletLinks": .bool(true), "orderedLockedTabList": .bool(false), "colorScheme": .string("dark")])
     XCTAssertNotNil(before[LiveRecordKey(LiveSyncRecords.remap, "lockMainPage")])
     XCTAssertNotNil(before[LiveRecordKey(LiveSyncRecords.remap, "viewDewPasswords")])
+    XCTAssertNotNil(before[LiveRecordKey(LiveSyncRecords.remap, "goToQuick")])
     XCTAssertEqual(before[LiveRecordKey(LiveSyncRecords.webext, "x")], ["pinned": .bool(true)])
     XCTAssertEqual(before.count, records.count)
     XCTAssertEqual(LiveSyncNames.wire(records, format: 1), records, "format 1: as they are")
     XCTAssertEqual(LiveSyncNames.current(LiveApplyPlan(upserts: before)) { _ in nil }.upserts, records, "read back")
+
+    // Junk drawer's Q, made at launch, waits for the first exchange under that name as under its own.
+    for (format, id) in [(0, "goToQuick"), (1, WorkspaceCommands.id(Workspace.junkDrawerID).rawValue)] {
+      var state = LiveSyncState()
+      state.wireFormat = format
+      state.commandsJoined = true
+      let key = LiveRecordKey(LiveSyncRecords.remap, id)
+      LiveSyncEngine.diff([key: ["keys": .array([])]], state: &state, now: 1000, moves: false)
+      XCTAssertNil(state.pending[key.string], id)
+      LiveSyncEngine.diff([key: ["keys": .array([])]], state: &state, now: 2000)
+      XCTAssertNotNil(state.pending[key.string], id)
+    }
   }
 
   /// The move is no edit of this Mac's: a field or record under its name now for the first time keeps the time it had

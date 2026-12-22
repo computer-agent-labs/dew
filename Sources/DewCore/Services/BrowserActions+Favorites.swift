@@ -44,7 +44,7 @@ extension BrowserActions {
   }
 
   /// Where the pages a favorite opens go (its links, its popups sent to the side or popped out): the current workspace when
-  /// it shows the favorite's set and isn't private, else the most recently used one that does, else (the shared set) Quick.
+  /// it shows the favorite's set and isn't private, else the most recently used one that does, else (the shared set) one on Personal.
   /// From a private workspace they follow the usual browser behavior: they stay in the favorite's
   /// profile, signed in, with `window.opener`, as an installed web app's links open in a normal window — never as private
   /// pages. Nil for a favorite of a profile no workspace is on.
@@ -55,9 +55,8 @@ extension BrowserActions {
     if let recent = live.max(by: { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }) {
       return recent
     }
-    // The shared set's links with no workspace of the person's on it: Quick, where pages without a home go, on
-    // Personal as the set is.
-    return scope == .shared ? ensureQuick() : nil
+    // The shared set's links with no workspace of the person's on it: Personal, as the set is.
+    return scope == .shared ? workspaceForPersonalPages() : nil
   }
 
   /// Favorites whose set no workspace shows (its own workspace archived, deleted, made private or back on the shared profile)
@@ -137,7 +136,7 @@ extension BrowserActions {
     let origin = tab.favoriteOrigin
     let parent = origin.flatMap { returningParent(for: $0, in: eligible) }
     // Pinned from External links (an earlier build): it goes back to Junk drawer, where External links' pages went.
-    let originWorkspace = eligible(origin.flatMap { library.workspace(withID: LinkRule.target($0.workspaceID)) })
+    let originWorkspace = eligible(origin.flatMap { library.workspace(withID: Workspace.current($0.workspaceID)) })
     guard let destination = parent?.workspace ?? originWorkspace ?? eligible(fallback ?? library.currentWorkspace)
             ?? eligible(library.currentWorkspace) else { return }
     // The page it goes after (and after that page's subpages, for a top-level page); else first or the bottom.

@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a SigmaOS import of this Mac's store would bring, counted the way `SigmaOSImportService.apply` brings it: the
-/// workspaces it makes (Shared with me goes to Junk drawer; an unused "+" workspace no site names goes), their pages, the
+/// workspaces it makes (Shared with me too; an unused "+" workspace no site names goes), their pages, the
 /// pinned ones and the Side Pages, the tags that become Shelves, history, and the sites signed in.
 public struct SigmaOSImportCounts: Sendable, Equatable {
   public var workspaces = 0

@@ -1165,7 +1165,7 @@ final class MiniWindowActions: NSView {
     }
     done.action = { [weak self] in
       guard let self else { return }
-      // A link's preview of a page that was already open where the link went (in Junk drawer, a page put there by hand
+      // A link's preview of a page that was already open where the link went (put there by hand
       // perhaps) isn't the link's to close: Done keeps it, as for a pinned page or a favorite, and closes the window as
       // its close light does (the page where it was, the person back where they were).
       if self.tab.pinned || self.tab.isFavorite || self.app.effects.miniWindows.showsAlreadyOpenPage(self.tab) {

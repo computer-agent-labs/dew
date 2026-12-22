@@ -131,7 +131,6 @@ enum TabRowMenu {
   /// move them to another folder (in this workspace or another one it can move to), as pages or as a new divider; take
   /// them out of their folder.
   static func folderItems(for tab: BrowserTab, pages: [BrowserTab], app: AppState) -> [DewMenuItem] {
-    // Folders in Junk drawer too (Organize makes them there).
     guard let workspace = tab.workspace, FolderLayout.isMain(tab) else { return [] }
     let roots = pages.filter { $0.parent.map { !pages.contains($0) } ?? true }.filter(FolderLayout.isMain)
     let shared = app.actions.sharedFolder(of: roots)
@@ -234,16 +233,14 @@ enum TabRowMenu {
       })
     }
     items.append(.divider)
-    // Nothing is pinned in Quick, nor in the Side section (`PinnedSection.canPin`): no Pin there.
-    if workspace?.isQuick != true {
-      if isSelectMode {
-        if selectionOrTab.contains(where: PinnedSection.canPin) {
-          items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.pinTabs(selectionOrTab, pinned: true) })
-        }
-        items.append(.button("Unpin all", systemImage: "dew.pin.slash") { app.actions.pinTabs(selectionOrTab, pinned: false) })
-      } else if tab.pinned || PinnedSection.canPin(tab) {
-        items.append(.button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "dew.pin.slash" : "dew.pin") { app.actions.togglePin(tab) })
+    // Nothing is pinned in the Side section (`PinnedSection.canPin`): no Pin there.
+    if isSelectMode {
+      if selectionOrTab.contains(where: PinnedSection.canPin) {
+        items.append(.button("Pin all", systemImage: "dew.pin") { app.actions.pinTabs(selectionOrTab, pinned: true) })
       }
+      items.append(.button("Unpin all", systemImage: "dew.pin.slash") { app.actions.pinTabs(selectionOrTab, pinned: false) })
+    } else if tab.pinned || PinnedSection.canPin(tab) {
+      items.append(.button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "dew.pin.slash" : "dew.pin") { app.actions.togglePin(tab) })
     }
     items.append(.menu("Pinned URL", systemImage: "dew.pin", enabled: !isSelectMode && tab.pinned, [
       .button("Reset to Pinned URL", systemImage: "arrow.left", enabled: tab.canGoBackToPinnedURL) {
@@ -300,9 +297,8 @@ enum TabRowMenu {
     if !isSelectMode, app.actions.editsFavorites(in: workspace) {
       items.append(.button("Add to Favorites", systemImage: "star", enabled: app.actions.canMakeFavorite(tab)) { app.actions.makeFavorite(tab) })
     }
-    // Not across the private browsing boundary (`BrowserActions.canMove`). Junk drawer takes pages too (pages without a
-    // home yet), not the tour's Playground nor Agents (`Workspace.isMoveTarget`); the tour's practice pages stay in the
-    // Playground.
+    // Not across the private browsing boundary (`BrowserActions.canMove`), nor to the tour's Playground or Agents
+    // (`Workspace.isMoveTarget`); the tour's practice pages stay in the Playground.
     let targets = app.library.visibleWorkspaces.filter {
       $0 !== workspace && !$0.isPlayground && $0.isMoveTarget && app.actions.canMove(tab, to: $0)
     }
@@ -361,26 +357,12 @@ enum TabRowMenu {
 
 /// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): Settings for it (its
 /// settings), Rename, Change Icon, then Clean up, then Archive and Delete (Delete alone for an incognito workspace that
-/// closes once empty), then Show All Workspaces (the Workspaces sheet). Quick's: its name, Organize…, Clear, Show All
-/// Workspaces.
+/// closes once empty), then Show All Workspaces (the Workspaces sheet).
 @MainActor
 enum WorkspaceMenu {
   static func items(for workspace: Workspace, app: AppState) -> [DewMenuItem] {
-    if workspace.isQuick {
-      // Quick's name, icon and settings are Dew's, and it's never archived or deleted.
-      return [
-        .button(workspace.titleWithIcon(), enabled: false) {},
-        .divider,
-        .button("Organize", enabled: AppExtras.appChat?.canOrganize(workspace, in: app) == true) {
-          AppExtras.appChat?.organize(workspace, in: app)
-        },
-        .button("Clear", enabled: workspace.tabs.contains(where: PinnedSection.closedByClear)) { app.actions.confirmClearWorkspace(workspace) },
-        .divider,
-        .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
-      ]
-    }
     if workspace.isAgents {
-      // Agents' name, icon and settings are Dew's too, and it's never archived or deleted. Its pages
+      // Agents' name, icon and settings are Dew's, and it's never archived or deleted. Its pages
       // are threads' chats: no Clear.
       return [
         .button(workspace.titleWithIcon(), enabled: false) {},
@@ -466,8 +448,7 @@ enum FolderMenu {
     // Up into the Pinned section with its pages pinned, or back down under the hairline with them unpinned
     // (`PinnedSection`). Not with Classic sidebar on: no Pinned section. Read from the preferences as the menu opens,
     // so a row a flip keeps (`RowUpdate.keep`) has its menu read afresh.
-    // (Nor in Quick: nothing is pinned there.)
-    if app.preferences.pinnedSectionEnabled, folder.workspace?.isQuick != true {
+    if app.preferences.pinnedSectionEnabled {
       items.append(.button(folder.isPinned ? "Unpin Folder" : "Pin Folder", systemImage: folder.isPinned ? "dew.pin.slash" : "dew.pin") {
         app.actions.setPinned(!folder.isPinned, for: folder)
       })

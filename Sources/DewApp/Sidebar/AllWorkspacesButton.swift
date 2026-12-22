@@ -21,13 +21,15 @@ final class AllWorkspacesButton: NSView {
     didSet {
       guard opensPicker != oldValue else { return }
       setAccessibilityLabel(label)
-      shown = read()
-      needsLayout = true
+      refresh()
     }
   }
   private var label: String { opensPicker ? "Workspaces" : "All workspaces" }
   private let chip = StillLayer()
   private let glyph = ClutterBoxGlyph()
+  /// Tips' workspaces while the picker is closed (`.workspaceRow`): a view of its own, since a view holds one tag and this
+  /// one's is `.allWorkspacesButton`.
+  private let pickerSpot = HintAnchorSpot()
   /// Short hover-intent wait before popping the box lid open and hopping its items on hover.
   private let hoverIntent = HoverIntent(delay: HoverIntentTiming.reaction)
   private var hovering = false {
@@ -46,6 +48,8 @@ final class AllWorkspacesButton: NSView {
   private struct Shown: Equatable {
     /// The Workspaces sheet is up in this window.
     var isOpen = false
+    /// It opens the picker, which isn't open: Tips point at the workspaces from it.
+    var standsForPicker = false
     var dragging = false
     var frameHighlight: NSColor = .clear
   }
@@ -72,15 +76,12 @@ final class AllWorkspacesButton: NSView {
       if self.opensPicker { return self.shown.isOpen ? [] : [DewToolTip(self.label)] }
       return [DewToolTip(self.label, shortcut: self.app.keycaps(.showAllWorkspaces))]
     }
-    observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.shown = self.read()
-      self.needsLayout = true
-    })
+    observation = StateObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in self?.refresh() })
     shown = read()
     ViewAnchors.tag(self, "sidebar.allWorkspaces")
-    // Tips' "The bird's-eye view" points at it.
+    // Tips' "See every workspace", "Your workspaces" and Agent hub's point at it.
     HintAnchors.tag(self, .allWorkspacesButton)
+    addSubview(pickerSpot)
   }
 
   @available(*, unavailable)
@@ -88,18 +89,24 @@ final class AllWorkspacesButton: NSView {
 
   override var isFlipped: Bool { true }
 
+  private func refresh() {
+    shown = read()
+    HintAnchors.tag(pickerSpot, .workspaceRow, when: shown.standsForPicker)
+    needsLayout = true
+  }
+
   private func read() -> Shown {
     // Lit in the window the sheet is up in (the key one), not in every window's sidebar.
     // Both read whichever it opens, so its observation follows either.
     let picker = app.workspaceRow.isVisible
     let sheet = app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview
-    return Shown(isOpen: opensPicker ? picker : sheet,
-          dragging: app.sidebar.isDragging,
-          frameHighlight: app.palette.frameHighlight)
+    return Shown(isOpen: opensPicker ? picker : sheet, standsForPicker: opensPicker && !app.workspaceRow.isInteractive,
+                 dragging: app.sidebar.isDragging, frameHighlight: app.palette.frameHighlight)
   }
 
   override func layout() {
     super.layout()
+    pickerSpot.frame = bounds
     let appearance = effectiveAppearance
     let lit = (hovering && !shown.dragging) || shown.isOpen
     Shapes.fill(chip, bounds, radius: compact ? SidebarCornerButton.radius : 10)

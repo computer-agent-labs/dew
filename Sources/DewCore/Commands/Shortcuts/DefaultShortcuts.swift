@@ -218,7 +218,6 @@ public enum DefaultShortcuts {
       (.togglePipInSidePage, Shortcut("o", .shift)),
 
       (.createWorkspace, Shortcut("w")),
-      (.goToQuick, Shortcut("q")),
       (.editWorkspaceTitle, Shortcut("w", .option)),
       // ⇧W makes an incognito workspace: it is the shortcut shown. ⌃W still works.
       (.createPrivateWorkspace, Shortcut("w", .shift)),
@@ -391,8 +390,6 @@ public enum DefaultShortcuts {
       (.createPrivateWorkspace, Shortcut("n", [.command, .control, .shift])),
       (.createPrivateWorkspace, Shortcut("w", .shift)),
       (.createPrivateWorkspace, Shortcut("w", .control)),
-      (.goToQuick, Shortcut("q", .control)),
-      (.goToQuick, Shortcut("q")),
       (.editWorkspaceTitle, Shortcut("w", .option)),
       (.previousWorkspace, Shortcut(.upArrow, [.command, .control])),
       (.nextWorkspace, Shortcut(.downArrow, [.command, .control])),
@@ -622,7 +619,7 @@ public enum DefaultShortcuts {
       .newPage, .pasteLinkAsNewPage, .reopenClosedPage,
       .recentPageNext, .recentPagePrevious, .nextPageInActive, .previousPageInActive, .nextPage, .previousPage,
       .nextLastAccessedPage, .previousLastAccessedPage,
-      .goToQuick, .previousWorkspace, .nextWorkspace, .createWorkspace, .createPrivateWorkspace, .showAllWorkspaces,
+      .previousWorkspace, .nextWorkspace, .createWorkspace, .createPrivateWorkspace, .showAllWorkspaces,
       .newWindow, .newPrivateWindow, .closeWindow, .windowFullscreen,
       .accountPreferences, .toggleLeftPanel, .toggleDownloadsManager, .toggleExtensionsManager, .toggleCheatSheet,
       .lazySearch, .lazySearchCommands, .lazySearchHistory, .searchFromAnyApp, .showShelves,

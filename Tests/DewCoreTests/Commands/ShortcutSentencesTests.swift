@@ -13,20 +13,6 @@ final class ShortcutSentencesTests: XCTestCase {
                          remappableOrder: CommandRegistry.standard.remappableOrder)
   }
 
-  func testQuicksEmptyLineFollowsGoToQuicksKeys() {
-    let store = makeStore()
-    XCTAssertEqual(ShortcutSentences.quickEmpty(keys: store.glyphs(for: .goToQuick)),
-                   "Pages that don't have a home yet. Press Q, or drop one here.", "the default")
-    store.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
-    XCTAssertEqual(ShortcutSentences.quickEmpty(keys: store.glyphs(for: .goToQuick)),
-                   "Pages that don't have a home yet. Press ⌥⌘K, or drop one here.", "a rebound key")
-    store.setShortcuts([], for: .goToQuick)
-    XCTAssertEqual(ShortcutSentences.quickEmpty(keys: store.glyphs(for: .goToQuick)),
-                   "Pages that don't have a home yet. Drop one here.", "unbound: no key named")
-    XCTAssertEqual(ShortcutSentences.quickEmpty(keys: makeStore(.classic, singleKeys: false).glyphs(for: .goToQuick)),
-                   "Pages that don't have a home yet. Press ⌃Q, or drop one here.", "Classic uses ⌃Q even with single keys off")
-  }
-
   func testHistoryNamesItsKeysOnlyWhenItHasSome() {
     let store = makeStore(.classic)
     XCTAssertEqual(ShortcutSentences.history(keys: store.glyphs(for: .lazySearchHistory)), "History (⌘Y)")

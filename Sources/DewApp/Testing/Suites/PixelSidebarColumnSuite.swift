@@ -216,7 +216,7 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("sidebar-column: sections, Locked section, new page, Quick", timeout: 300, requires: needs) { ctx in
+      s.test("sidebar-column: sections, Locked section, new page", timeout: 300, requires: needs) { ctx in
         let px = try await PixelSidebar(ctx)
         await ctx.pinnedSectionOn()
         let t = try await px.workspace([("a", []), ("b", []), ("c", []), ("s1", []), ("s2", [])])
@@ -250,17 +250,6 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         _ = empty
         await px.rest()
         await px.snap("sidebar", "empty")
-
-        // Quick, the inbox: empty, then with a page.
-        let quick = try ctx.unwrap(px.app.library.workspaces.first(where: \.isQuick), "Quick")
-        await px.d.e2eSelectWorkspace(id: quick.id.uuidString)
-        try await ctx.waitUntil("Quick in front", timeout: 3) { px.app.currentWorkspace === quick }
-        await px.rest()
-        if quick.tabs.isEmpty { await px.snap("quick", "empty") } else { ctx.log("pixel: Quick has pages on a fresh profile") }
-        let q = await px.d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "q"]), workspaceID: quick.id.uuidString, parentID: nil, select: true)
-        ctx.onCleanup { await px.d.e2eCloseTab(id: q) }
-        await px.rest(1.2)
-        await px.snap("quick", "with-page")
       }
 
       s.test("sidebar-column: cards, edge and resize", timeout: 240, requires: needs) { ctx in

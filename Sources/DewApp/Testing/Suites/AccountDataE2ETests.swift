@@ -205,7 +205,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("A link from another app while the sign-in card is up: no page is made or loaded, a newer link replaces it; it opens after Skip, after a new account's sign-in here once it has a name, and after a sign-in that opens the account's own data, once; with setup after the card, it waits through setup and is then one more page in Junk drawer, added quietly",
+      s.test("A link from another app while the sign-in card is up: no page is made or loaded, a newer link replaces it; it opens after Skip, after a new account's sign-in here once it has a name, and after a sign-in that opens the account's own data, once; with setup after the card, it waits through setup and is then one more page in the workspace in front, added quietly",
              requires: [.fixtures]) { ctx in
         let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
         try await E2EDew.resetMock(ctx)
@@ -284,7 +284,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(try pages(first).isEmpty, "the replaced link didn't open")
 
         // Setup between the card and the browser: the link waits through setup's pages, then it's one more page where
-        // links go (Junk drawer), added quietly: no mini-window, not switched to, no tip; once.
+        // links go (the workspace in front), added quietly: no mini-window, not switched to; once.
         (app, w) = try await cardUp()
         let commands = try ctx.unwrap(app.commandSystem, "commands")
         let setupFolder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-held-link-setup-\(tag)")
@@ -303,19 +303,12 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.capture(w, "held-link-setup")
         ctx.expectEqual(delegate.heldSignInLink, afterSetup, "the link is still held through setup")
         ctx.expect(try pages(afterSetup).isEmpty, "no page made for it during setup")
-        // Setup ends (as its last page's `finish` ends it: the app's setup goes); what tips hear from here on.
-        var tipSignals: [HintSignal] = []
-        let hints = app.actions.hints, sink = hints.sink
-        hints.sink = { event in
-          if case .signal(let signal) = event { tipSignals.append(signal) }
-          sink?(event)
-        }
-        defer { hints.sink = sink }
+        // Setup ends (as its last page's `finish` ends it: the app's setup goes).
         let miniWindowsBefore = app.effects.miniWindows.externalTabs.count
         app.onboarding = nil
         try await ctx.waitUntil("after setup: the held link is a page", timeout: 15) { (try? pages(afterSetup).count) == 1 }
         let setupPage = try ctx.unwrap(try pages(afterSetup).first, "its page")
-        ctx.expect(setupPage.workspace?.isQuick == true, "in Junk drawer (no rule picks another)", "\(setupPage.workspace?.title ?? "none")")
+        ctx.expect(setupPage.workspace === app.currentWorkspace, "in the workspace in front (no rule picks another)", "\(setupPage.workspace?.title ?? "none")")
         ctx.expect(setupPage.liveState.cameFromOtherApp, "kept as a link from another app")
         ctx.expect(delegate.heldSignInLink == nil, "nothing held any more")
         await ctx.sleep(0.5)
@@ -323,16 +316,8 @@ final class AccountDataSuites: E2ESuiteProvider {
         ctx.expect(app.effects.miniWindows.window(for: setupPage.id) == nil, "no mini-window for it")
         ctx.expectEqual(app.effects.miniWindows.externalTabs.count, miniWindowsBefore, "no mini-window opened")
         ctx.expect(app.displayedPrimaryTab !== setupPage, "not switched to")
-        ctx.expect(!tipSignals.contains(.linkArrivedInJunkDrawer), "no Junk drawer tip", "\(tipSignals)")
-        hints.sink = sink
-        // For review: Junk drawer's pages, the link's on top.
-        let shownWorkspace = app.currentWorkspace
-        if let junk = setupPage.workspace {
-          app.actions.goToWorkspace(junk, userInitiated: false)
-          await ctx.sleep(0.8)
-          ctx.capture(w, "held-link-after-setup-junk-drawer")
-          if let shownWorkspace { app.actions.goToWorkspace(shownWorkspace, userInitiated: false) }
-        }
+        // For review: the workspace's pages, the link's on top.
+        ctx.capture(w, "held-link-after-setup-page")
         app.actions.removeTab(setupPage, userInitiated: false, canUndo: false)
 
         // A new account's sign-in placed on this data (it takes the folder no account has): the card stays up for its

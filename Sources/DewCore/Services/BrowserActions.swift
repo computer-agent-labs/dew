@@ -93,9 +93,6 @@ public final class BrowserActions {
   /// The previous change was voluntary (user navigated) → successor after removal is next/previous;
   /// otherwise last-accessed. (Was the static `Workspace.voluntaryChange`.)
   @ObservationIgnored public var voluntaryChange = true
-  /// Set while Organize closes pages in Quick: its sheet is over Quick and nothing it does changes what the window shows,
-  /// so Quick emptied by it stays shown (`leaveEmptiedQuick`).
-  @ObservationIgnored public var keepsQuickShown = false
   /// ⌥[ / ⌥] is switching pages: nothing is stamped meanwhile.
   @ObservationIgnored private var steppingLastAccessed = false
   /// A loose side page `goToTab` asked for in another workspace: the switch leaves Side on it, as in its own workspace,
@@ -232,29 +229,14 @@ public final class BrowserActions {
 
   /// Esc on a New Page's command bar: the unused page goes as one left behind does, shown or not, and its pane goes back
   /// to what it showed before (`goToSubsequentTabAfterRemoving`). Not through `removeTab`, which keeps one made in a
-  /// pinned folder and frees it. In Quick: with pages left, the window stays in
-  /// Quick on the page it showed before the New Page (`pageBefore`); emptied, Quick closes back where the window came
-  /// from (`leaveEmptiedQuick`, run by the prune, the one way back), and when Q (or the tile) was pressed in another
-  /// window still showing that workspace, that window comes forward again (`returnFromQuick`). A window closed or moved
-  /// on since: nothing more.
+  /// pinned folder and frees it.
   public func discardNewPage(_ tab: BrowserTab) {
     guard tab.isFreshNewPage else { return }
-    let quick = tab.workspace?.isQuick == true ? tab.workspace : nil
-    let quickSource = quick != nil ? tab.liveState.quickSource : nil
     pruneFreshNewPage(tab)
-    // Only an unused New Page left (the Side one, its Esc next in the same cancel): it carries the way back.
-    if let quick, let quickSource, !quick.tabs.isEmpty, quick.tabs.allSatisfy(\.isFreshNewPage),
-       let left = quick.tabs.first(where: { $0.liveState.quickSource == nil }) {
-      left.liveState.quickSource = quickSource
-    }
-    guard let quick, quick.tabs.isEmpty, let quickSource, let back = quickSource.workspace, back !== quick,
-          back.archivedTimestamp == nil, library.workspaces.contains(back), library.isShownInOtherWindow(back)
-    else { return }
-    returnFromQuick(to: quickSource)
   }
 
   /// A page picked into Side from the command bar of a New Page in Main (Q's, ⌘T's; ⇧⏎, a copy by ⌘⇧⏎): that New Page
-  /// goes, unused, as Esc's would, and Main goes back to the page it showed before, in Quick or not: a duplicate into
+  /// goes, unused, as Esc's would, and Main goes back to the page it showed before: a duplicate into
   /// Side mustn't leave an unused New Page in Main. The keyboard stays on the Side page. Only when the pick put another
   /// page in Side
   /// (`sideBefore` is what the split screen showed as the bar opened, nil while it was closed): a ⇧ command row with
@@ -283,10 +265,6 @@ public final class BrowserActions {
       let leftPair = previous.map { isShowingAttachedPair($0) } ?? false
       let previousPanelWasSplit = leavesPrevious && isSplitScreenShowingSidePage
       let previousPanelWasNonSplit = leavesPrevious && (previous.map { rightPanelStaysNonSplit(entering: $0) } ?? false)
-      // To Quick from what this window showed: closing Quick's last page comes back here (`leaveEmptiedQuick`).
-      if leavesPrevious, workspace.isQuick, let previous {
-        workspace.liveState.cameFrom = .init(workspace: previous, favorite: library.activeFavorite)
-      }
       if leavesPrevious { library.activeFavorite = nil }
       library.currentWorkspace = workspace
       voluntaryChange = true
@@ -388,22 +366,6 @@ public final class BrowserActions {
       guard let title = undoOnce() else { return titles }
       titles.append(title)
       if undosPassedOver == passedOver || closeUndosRun != run { return titles }
-    }
-  }
-
-  /// Quick's last page closed while this window shows it: Quick "closes", it stays in the bottom bar,
-  /// grayed, and the window goes back to where it was before Quick, that workspace with its page and the favorite open over
-  /// it. Gone, archived or shown in another window since: the workspace used last in this window. Undo of the close
-  /// brings the page back in Quick and goes there again. Organize's closes leave Quick shown (`keepsQuickShown`).
-  public func leaveEmptiedQuick(_ quick: Workspace) {
-    guard quick.isQuick, quick.tabs.isEmpty, !keepsQuickShown, library.currentWorkspace === quick else { return }
-    let source = quick.liveState.cameFrom
-    quick.liveState.cameFrom = nil
-    if let source, let back = source.workspace, back !== quick, back.archivedTimestamp == nil,
-       library.workspaces.contains(back), !library.isShownInOtherWindow(back) {
-      returnFromQuick(to: source)
-    } else {
-      goToLastAccessedWorkspace()
     }
   }
 
@@ -607,8 +569,6 @@ public final class BrowserActions {
   /// page is the newest, as for any page gone to. With no walk going on it was stamped as it was shown, and nothing
   /// changes; nor for a page of a workspace the window doesn't show (`dew navigate`, a script).
   public func newPageGotItsAddress(_ tab: BrowserTab) {
-    // Used: Esc no longer leaves Quick for where Q was pressed.
-    tab.liveState.quickSource = nil
     guard lastAccessedCursor != nil, tab.workspace === library.currentWorkspace else { return }
     noteAccessed(tab)
   }
@@ -635,7 +595,7 @@ public final class BrowserActions {
     if !primary, workspace.attachedMain(of: tab) != nil { return nil }
     // Its unpinned subpages in its own section go with it (`removingTab`); the others only leave its family.
     let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.pinned }.map(\.id))
-    guard voluntaryChange || workspace.isQuick else {
+    guard voluntaryChange else {
       return library.allTabs.filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion }
         .max { $0.lastAccessed! < $1.lastAccessed! }
     }
@@ -709,12 +669,10 @@ public final class BrowserActions {
       // Its pane showed no page before it: it shows none again (below), and nothing loads in its place.
     } else if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
-    } else if voluntaryChange || unusedNewPage || (workspace.isQuick && action == .remove) || action == .move(follows: false)
+    } else if voluntaryChange || unusedNewPage || action == .move(follows: false)
                 || action == .moveInPlace {
       // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
-      // can be another workspace's.) A page closed in Quick: its pane goes to Quick's next page however the window came to
-      // Quick (a ⌥[ walk), never to a page used last elsewhere; with none left, Quick closes back where the window came
-      // from (`leaveEmptiedQuick`). A page moved out of it is still followed.
+      // can be another workspace's.)
       if let next = nearestPage(to: tab, leaving: { page in leaving.contains { $0 === page } }, in: workspace, primary: primary) {
         if action == .moveInPlace {
           if primary { workspace.primaryTab = nil } else { workspace.secondaryTab = nil }
@@ -900,7 +858,7 @@ public final class BrowserActions {
   }
 
   /// ⌘T: a fresh New Page (main or side) + the command bar (`openCommandBar: false` when the caller presents it).
-  /// `byItself`: Dew opens it on the way somewhere (Q, a workspace switch), the person didn't ask for another page
+  /// `byItself`: Dew opens it on the way somewhere (a workspace switch), the person didn't ask for another page
   /// (`TabLiveState.goesWhenLeft`).
   @discardableResult
   public func newPage(inSide: Bool = false, in workspace: Workspace? = nil, openCommandBar: Bool = true, byItself: Bool = false) -> BrowserTab? {
@@ -914,7 +872,6 @@ public final class BrowserActions {
     if preferences.multipleEmptyPages {
       if !byItself, let shown = inSide ? workspace.secondaryTab : workspace.primaryTab, shown.isFreshNewPage {
         shown.liveState.goesWhenLeft = false
-        shown.liveState.quickSource = nil
       }
       sectionTabs = byItself ? sectionTabs.filter(\.liveState.goesWhenLeft) : []
     }
@@ -927,8 +884,6 @@ public final class BrowserActions {
       placeAtNewPageEdge(existing)
     }
     let tab = existing ?? createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: false, displayInSideView: inSide, placement: .sectionEdge)
-    // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
-    existing?.liveState.quickSource = nil
     tab?.liveState.goesWhenLeft = byItself
     if let tab {
       rememberShownBefore(tab, in: workspace, inSide: inSide)
@@ -1087,19 +1042,9 @@ public final class BrowserActions {
     // Tips: the pages that went (the tour's Done step credits any page marked done in the stage workspace).
     if userInitiated {
       for page in [tab] + removedChildren { hints.pageDone(page.id, workspaceID: workspace.id) }
-      // Quick tip: closing an active short-lived web page in a regular workspace (`wasActive` skips sweeping away
-      // background rows via ✓, `!stackUndo` skips subsequent tabs in a multi-select bulk Done, and Clear passes
-      // `userInitiated: false`).
-      if wasActive, !stackUndo, !tab.isPlaygroundPractice, !tab.isNewPage, !tab.isFavorite, !tab.pinned,
-         !workspace.isPrivate, !workspace.isBuiltIn,
-         let scheme = tab.url?.scheme?.lowercased(), scheme == "http" || scheme == "https",
-         clock().timeIntervalSince(tab.createdAt) <= 180 {
-        hints.signal(.quickLookupDone)
-      }
     }
 
     checkToClosePrivateWorkspace(workspace)
-    leaveEmptiedQuick(workspace)
 
     guard canUndo else { return false }
     let removed = removedChildren
@@ -1771,7 +1716,7 @@ public final class BrowserActions {
   func movePage(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false,
                 withFolder: Bool = false) -> Bool {
     guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return false }
-    // The person's own move (an undoable one, as `didMoveTab`): not a link rule's or Organize's.
+    // The person's own move (an undoable one, as `didMoveTab`): not a link rule's.
     if canUndo, !source.isPrivate, !target.isPrivate { Analytics.capture(.pageMovedToWorkspace) }
     let primary = !tab.displayInSideView
     let children = tab.childTabs.filter { !$0.liveState.pendingDeletion }
@@ -1801,10 +1746,10 @@ public final class BrowserActions {
     let parent = tab.parent
     // Where it was, by its neighbors, for its Undo (`PageSpot`).
     let spot = PageSpot(of: tab, in: source)
-    // Into Quick the pages let go of their locks (`Workspace.settleIntoQuick`), and a side page pinned in Agents out of it
-    // (nothing is pinned in a Side section, `PinnedSection.canPin`); Undo gives them back.
+    // A side page pinned in Agents lets go of its lock out of it (nothing is pinned in a Side section,
+    // `PinnedSection.canPin`); Undo gives it back.
     let unpinsSide = !target.isAgents && moved.contains { $0.displayInSideView && $0.pinned }
-    let held = target.isQuick || unpinsSide ? moved.map { ($0, $0.pinned, $0.pinnedURL) } : []
+    let held = unpinsSide ? moved.map { ($0, $0.pinned, $0.pinnedURL) } : []
     // Its folder is its old workspace's: it leaves it (kept, it came back into it when moved back before a relaunch, and
     // loose after one). Undo puts it back in.
     let membership = tab.membership
@@ -2028,7 +1973,6 @@ public final class BrowserActions {
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
     if switched, userInitiated {
-      if workspace.isQuick { hints.signal(.quickOpened) }
       if workspace.isAgents { hints.signal(.agentsHubOpened) }
       hints.signal(.workspaceSwitched)
     }
@@ -2075,7 +2019,7 @@ public final class BrowserActions {
       goToWorkspace(last, userInitiated: false)
     } else {
       // Where the window goes when its workspace goes away.
-      stepWorkspace(through: library.visibleWorkspacesInThisWindow, userInitiated: false)
+      stepWorkspace(through: WorkspaceRing.workspaces(in: library, showing: current), userInitiated: false)
     }
   }
 
@@ -2098,37 +2042,6 @@ public final class BrowserActions {
       ws.liveState.awaitsFirstName = true
     }
     return ws
-  }
-
-  /// Q: goes to Quick, the one shared workspace for pages that don't have a home yet (the window showing it comes
-  /// forward), and opens a New Page there, the one already waiting if there is one; the caller opens the command bar.
-  /// Picking Quick by hand (its tile, ⌘ number, the sheet) is the same. Esc on that page (`discardNewPage`) stays in
-  /// Quick on its last page while it holds others, else
-  /// Quick closes back where the window was; the page remembers where Q was pressed for when that was another window.
-  @discardableResult
-  public func openQuick() -> BrowserTab? {
-    let quick = ensureQuick()
-    let source = library.currentWorkspace
-    if source === quick { hints.signal(.quickOpened) }
-    let favorite = library.activeFavorite
-    // Q again in Quick on Q's New Page, still unused: Esc still goes back to where the first Q was pressed.
-    let waiting = quick.tabs.first { $0.isFreshNewPage && $0.liveState.quickSource != nil }
-    let waitingSource = waiting?.liveState.quickSource
-    if source !== quick { goToWorkspace(quick, opensNewPage: false) }
-    guard let page = newPage(inSide: false, in: quick, openCommandBar: false, byItself: true) else { return nil }
-    page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
-      : source.map { TabLiveState.QuickSource(workspace: $0, favorite: favorite) }
-    return page
-  }
-
-  /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it),
-  /// and the favorite that was open over it (as Esc on ⌘T's New Page).
-  private func returnFromQuick(to source: TabLiveState.QuickSource) {
-    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
-    goToWorkspace(workspace, userInitiated: false)
-    if let favorite = source.favorite, favorite.isFavorite, library.currentWorkspace === workspace, workspace.favoriteScope == favorite.favoriteScope {
-      goToFavorite(favorite)
-    }
   }
 
   /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
@@ -2182,14 +2095,14 @@ public final class BrowserActions {
     return createWorkspace(title: pick.title, icon: pick.icon, isPrivate: true, closesWhenEmpty: true, goTo: goTo)
   }
 
-  /// Rename / icon / settings; a user edit keeps an incognito workspace that closed when emptied. Not Quick or Agents:
-  /// their name, icon, profile and privacy are Dew's. A profile change (Incognito, or `ownProfile`: a
+  /// Rename / icon / settings; a user edit keeps an incognito workspace that closed when emptied. Not Agents:
+  /// its name, icon, profile and privacy are Dew's. A profile change (Incognito, or `ownProfile`: a
   /// profile of its own, keyed by the workspace's id, or back on Personal) applies at once: the workspace's open pages
   /// move to the new profile. An incognito workspace keeps its profile for when it
   /// isn't any more (`ownProfile` is ignored meanwhile).
   public func editWorkspace(_ ws: Workspace, title: String? = nil, icon: String? = nil, iconURL: URL?? = nil,
                             ownProfile: Bool? = nil, isPrivate: Bool? = nil, userInitiated: Bool = true) {
-    guard !ws.isQuick, !ws.isAgents else { return }
+    guard !ws.isAgents else { return }
     let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     let wasPrivate = ws.isPrivate
     if let title { ws.title = title }
@@ -2227,7 +2140,7 @@ public final class BrowserActions {
   /// Puts a workspace on a profile (nil or `BrowserProfile.personalID`: Personal). Its open pages move to it at once; an
   /// incognito workspace goes there when Incognito is turned off.
   public func setProfile(_ profileID: UUID?, for ws: Workspace) {
-    guard !ws.isQuick, !ws.isAgents, !ws.isPlayground else { return }
+    guard !ws.isAgents, !ws.isPlayground else { return }
     let profileBefore = ws.persistentProfile, parentBefore = ws.privateParentID
     ws.profileID = profileID
     workspaceProfileChanged(ws, from: profileBefore, parent: parentBefore)
@@ -2254,7 +2167,7 @@ public final class BrowserActions {
   }
 
   public func moveWorkspace(_ ws: Workspace, to index: Int) {
-    // Dew's own keep their places, after the person's (`Workspace.specialRank`).
+    // Dew's own keep their places, after the person's.
     guard !ws.isSpecial else { return }
     library.removeFromWorkspaces(ws)
     library.insertIntoWorkspaces(ws, at: index)
@@ -2287,9 +2200,7 @@ public final class BrowserActions {
     let tabs = ws.tabs
     for tab in tabs { fx.unload(tab) }
     let detached = WorkspaceArchivalUseCase.detachPagePreferences(for: ws, in: library)
-    if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
-    if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
-       !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
+    let home = leaveWorkspace(ws)
     WorkspaceArchivalUseCase.archive(ws, in: library)
     let hadSideOpen = sidePageMemory.isOpen(ws)
     sidePageMemory.forget(ws.id)
@@ -2301,6 +2212,7 @@ public final class BrowserActions {
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
       if hadSideOpen { self.sidePageMemory.setOpen(true, for: ws) }
       self.goToWorkspace(ws, opensNewPage: false)
+      self.dropUntouchedHome(home)
     }, cleanup: nil)
     fx.present(toast: .init(title: "Workspace archived", subtitle: ws.titleWithIcon(), icon: "archivebox.fill", showsUndo: true))
   }
@@ -2322,9 +2234,7 @@ public final class BrowserActions {
     // Its "always open in" rules go with it (nothing is kept); Undo brings them back, and the
     // Preferred workspace for links from other apps when it was this one.
     let rules = library.removeLinkRules(forWorkspace: ws.id)
-    if library.currentWorkspace === ws { goToLastAccessedWorkspace() }
-    if library.currentWorkspace === ws, let fallback = WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library),
-       !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
+    let home = leaveWorkspace(ws)
     WorkspaceArchivalUseCase.remove(ws, from: library)
     let hadSideOpen = sidePageMemory.isOpen(ws)
     sidePageMemory.forget(ws.id)
@@ -2342,10 +2252,38 @@ public final class BrowserActions {
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
       if hadSideOpen { self.sidePageMemory.setOpen(true, for: ws) }
       self.goToWorkspace(ws, opensNewPage: false)
+      self.dropUntouchedHome(home)
     }, cleanup: nil)
     if userInitiated {
       fx.present(toast: .init(title: "Workspace deleted", subtitle: ws.titleWithIcon(), icon: "trash.fill", sentiment: .negative, showsUndo: true))
     }
+  }
+
+  /// The window leaves `ws`, which is going away: for the one used last, or, with none of the person's left in this window,
+  /// a fresh Home, returned so an Undo can take it away again.
+  private func leaveWorkspace(_ ws: Workspace) -> Workspace? {
+    guard library.currentWorkspace === ws else {
+      // (Agent hub in front, say: there's still always one of the person's.)
+      return library.workspaces.contains { $0 !== ws && !$0.isBuiltIn } ? nil : makeHome()
+    }
+    guard library.visibleWorkspacesInThisWindow.contains(where: { $0 !== ws && !$0.isBuiltIn }) else {
+      let home = makeHome()
+      switchWorkspace(to: home)
+      return home
+    }
+    goToLastAccessedWorkspace()
+    return nil
+  }
+
+  private func makeHome(profileID: UUID? = nil) -> Workspace {
+    CreateWorkspaceUseCase().execute(.init(library: library, title: "Home", icon: "🏠", profileID: profileID))
+  }
+
+  /// The Home made when the person's last workspace went, still as it was made: gone with that workspace's Undo.
+  private func dropUntouchedHome(_ home: Workspace?) {
+    guard let home, library.workspaces.contains(home), library.currentWorkspace !== home, home.onlyContainsFreshNewPage,
+          home.folders.isEmpty, home.title == "Home" else { return }
+    WorkspaceArchivalUseCase.remove(home, from: library)
   }
 
   private func restoreDeletedWorkspace(_ ws: Workspace, at index: Int) {
@@ -2385,33 +2323,33 @@ public final class BrowserActions {
       ]))
   }
 
-  /// Junk drawer (fixed id, ⚡️, the first of Dew's own; never hidden): where Q goes, and the pages that don't have a
-  /// home yet, links from other apps that match no waypoint and pages Dew opens for the account among
-  /// them. Personal always, never incognito, never archived or deleted.
-  @discardableResult
-  public func ensureQuick() -> Workspace { library.ensureQuick() }
+  /// Where a page that names no workspace goes (`BrowserLibrary.loosePagesWorkspace`), a Home made for it when the person has
+  /// no workspace for it.
+  public func workspaceForLoosePages() -> Workspace { library.loosePagesWorkspace ?? makeHome() }
 
-  /// Agent hub (fixed id, the Dew mark for its icon, the middle of Dew's own; never hidden): where agents' threads are.
+  /// The same for a page that belongs to Personal's sign-ins (a shared favorite's links, a page Dew opens for itself): only a
+  /// workspace on Personal.
+  public func workspaceForPersonalPages() -> Workspace {
+    library.workspaceToOpen(onEngineProfile: .shared) ?? makeHome(profileID: BrowserProfile.personalID)
+  }
+
+  /// Agent hub (fixed id, the Dew mark for its icon; never hidden): where agents' threads are.
   /// Personal always, never incognito, never archived or deleted.
   @discardableResult
   public func ensureAgents(renamingFormerTitles: Bool = false) -> Workspace {
     library.ensureAgents(renamingFormerTitles: renamingFormerTitles)
   }
 
-  /// "Move this page out of Junk drawer first.": Lock in Junk drawer.
-  public static let moveOutOfQuickFirst = "Move this page out of \(Workspace.quickTitle) first."
-
   /// Ensures there is at least one workspace (first launch / everything deleted).
   @discardableResult
   public func ensureWorkspaceExists() -> Workspace {
     if let current = library.currentWorkspace, library.workspaces.contains(current) { return current }
     let inThisWindow = library.workspaces.filter { !library.isShownInOtherWindow($0) }
-    // The person's last workspace gone: Quick; only a first launch makes Home.
-    if let first = inThisWindow.first(where: { !$0.isSpecial }) ?? inThisWindow.first(where: \.isQuick) {
+    if let first = inThisWindow.first(where: { !$0.isSpecial }) {
       switchWorkspace(to: first)
       return first
     }
-    let ws = CreateWorkspaceUseCase().execute(.init(library: library, title: "Home", icon: "🏠"))
+    let ws = makeHome()
     switchWorkspace(to: ws)
     return ws
   }

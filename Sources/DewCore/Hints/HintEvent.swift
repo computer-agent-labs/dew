@@ -68,10 +68,6 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case sidebarHidden
   /// Focus mode turned on (top-bar button or shortcut).
   case focusModeEntered
-  /// A web page opened and marked Done shortly after in a regular workspace (a one-off lookup).
-  case quickLookupDone
-  /// Quick workspace opened by the person (shortcut, tile click, or ⌘-number).
-  case quickOpened
   /// A page saved to Shelves (freshly inserted into Unsorted).
   case pageSavedToShelves
   /// Shelves opened or searched.
@@ -110,8 +106,6 @@ public enum HintSignal: String, Codable, Sendable, CaseIterable {
   case agentWaiting
   /// Replied to a waiting agent through Lazy Search.
   case agentRepliedFromSearch
-  /// A link from another app, or a page Dew opened for the account, landed in Junk drawer.
-  case linkArrivedInJunkDrawer
   /// Dew Help was opened.
   case helpOpened
   /// Two pages were paired together into one split row (attached side page).
@@ -182,7 +176,7 @@ public enum HintFlag: String, Codable, Sendable {
   case dewAgentOn
   /// Ask Dew is on (Settings › AI): the chat can be opened.
   case askDewOn
-  /// The current workspace is a regular user workspace (not Junk drawer, Private, Agent hub, or Playground).
+  /// The current workspace is a regular user workspace (not Private, Agent hub, or Playground).
   case regularWorkspace
   /// Global Lazy Search from anywhere is enabled and has a bound shortcut.
   case globalSearchReady
@@ -222,15 +216,13 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case clearButton
   /// The All workspaces button (the sheet "See every workspace" is about).
   case allWorkspacesButton
-  /// The Quick workspace tile (bottom bar or workspace rail).
-  case quickButton
   /// The Focus mode button in the top bar.
   case focusModeButton
   /// The bottom-right "+" Create menu button in the sidebar.
   case sidebarCreateButton
   /// The Now Playing mini media player card in the sidebar.
   case nowPlayingCard
-  /// The Agents hub workspace tile (bottom bar or workspace rail).
+  /// The Agents hub's line in the workspace picker, or its tile in the workspace rail.
   case agentsHubButton
   /// The "+ New chat" row inside the Agents hub sidebar.
   case agentsNewChatButton

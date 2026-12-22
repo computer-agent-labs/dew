@@ -268,14 +268,17 @@ public final class BrowserLibrary {
     if !workspaces.contains(workspace) { detach(workspace) }
   }
 
-  /// The id an incognito External links workspace got when External links went into Junk drawer
-  /// (`SessionStore.mergeLegacyExternalLinks`, saved): a window saved on External links reopens on it, else on Junk drawer.
+  /// The id an incognito External links workspace got when External links went (`SessionStore.adoptFormerInboxes`, saved):
+  /// a window saved on External links reopens on it, else where its pages went.
   public var legacyExternalLinksPrivateID: UUID?
+  /// This load turned Dew's own Junk drawer from an earlier build into an ordinary workspace: it keeps the keys that went
+  /// there (`WorkspaceCommands.keepJunkDrawersKeys`, at launch).
+  @ObservationIgnored public var adoptedJunkDrawer = false
 
-  /// The workspace a window saved on `id` reopens on: External links' old id is the incognito workspace it became, or
-  /// Junk drawer, where its pages went.
+  /// The workspace a window saved on `id` reopens on: External links' old id is the incognito workspace it became, or the
+  /// one its pages went to.
   public func savedWindowWorkspaceID(_ id: UUID) -> UUID {
-    id == Workspace.externalLinksID ? legacyExternalLinksPrivateID ?? Workspace.quickWorkspaceId : id
+    id == Workspace.externalLinksID ? legacyExternalLinksPrivateID ?? Workspace.current(id) : Workspace.current(id)
   }
   /// Threads that were working or waiting on the person when Dew last quit, as saved (their transcripts say whether Dew
   /// saved them on its way out): told to usage stats once the app has started, then emptied.
@@ -284,26 +287,30 @@ public final class BrowserLibrary {
   /// next launch, and a new run in one takes a fresh id.
   public var unrecoveredAgentThreads: Set<UUID> = []
 
-  /// Quick, made when it's missing (first launch, an import, another Mac's record) and put back as Dew has it when it isn't
-  /// (its name, icon, profile and place are Dew's, the same on every Mac). Recorded.
-  @discardableResult
-  public func ensureQuick() -> Workspace {
-    let ws = workspaces.first(where: \.isQuick) ?? archivedWorkspaces.first(where: \.isQuick) ?? Workspace(id: Workspace.quickWorkspaceId)
-    if ws.title != Workspace.quickTitle { ws.title = Workspace.quickTitle }
-    if ws.icon != Workspace.quickIcon { ws.icon = Workspace.quickIcon }
-    if ws.iconURL != nil { ws.iconURL = nil }
-    if ws.isPrivate { ws.isPrivate = false }
-    if ws.profileID != nil { ws.profileID = nil }
-    if ws.closesWhenEmpty { ws.closesWhenEmpty = false }
+  /// The workspace an earlier build's Junk drawer or External links is now (`Workspace.junkDrawerID`), made at the end of
+  /// the person's when it's missing and brought back when it's archived, as a page has to go somewhere in sight: at load, and
+  /// for a page an older Mac put in its own. Recorded.
+  func junkDrawerForFormerInbox() -> Workspace {
+    let known = workspace(withID: Workspace.junkDrawerID)
+    if let known, !archivedWorkspaces.contains(known) { return known }
+    let ws = known ?? Workspace(id: Workspace.junkDrawerID, title: Workspace.junkDrawerTitle, icon: Workspace.junkDrawerIcon)
     if ws.archivedTimestamp != nil { ws.archivedTimestamp = nil }
     removeFromArchivedWorkspaces(ws)
-    if !workspaces.contains(ws) { addToWorkspaces(ws) }
-    syncWorkspaceOrder()
+    insertIntoWorkspaces(ws, at: regularVisibleWorkspaces.count)
     return ws
   }
 
+  /// Where a page that names no workspace goes (a link from another app no waypoint matches, a sign-in page Dew opens): the
+  /// one in front, else (Agent hub or an incognito one in front) the person's used last, else their first. Nil when they
+  /// have none (`BrowserActions.workspaceForLoosePages` makes one).
+  public var loosePagesWorkspace: Workspace? {
+    let own = workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }
+    if let current = currentWorkspace, own.contains(where: { $0 === current }) { return current }
+    return own.filter { $0.liveState.lastAccessed != nil }.max { $0.liveState.lastAccessed! < $1.liveState.lastAccessed! } ?? own.first
+  }
+
   /// The Agents workspace (the hub), made when it's missing (first launch, an import) and put back as Dew has it when it
-  /// isn't, as Quick is (Dew's own, always there, never hidden, its name and icon Dew's).
+  /// isn't (Dew's own, always there, never hidden, its name and icon Dew's).
   /// Recorded.
   ///
   /// `renamingFormerTitles`: Dew Agent's chats and folders still under its earlier name take the name now
@@ -352,11 +359,10 @@ public final class BrowserLibrary {
     for id in ids { if let ws = workspace(withID: id) { changeLog.touch(ws) } }
   }
 
-  /// Live sync: the open workspaces in sort-key order (ties: id), Dew's own last in their fixed order: Junk drawer, then
-  /// Agents (`Workspace.specialRank`). Recorded.
+  /// Live sync: the open workspaces in sort-key order (ties: id), Agents last. Recorded.
   func syncWorkspaceOrder() {
     let sorted = workspaces.sorted {
-      ($0.specialRank, $0.isSpecial ? 0 : $0.sortKey, $0.id.uuidString) < ($1.specialRank, $1.isSpecial ? 0 : $1.sortKey, $1.id.uuidString)
+      ($0.isSpecial ? 1 : 0, $0.isSpecial ? 0 : $0.sortKey, $0.id.uuidString) < ($1.isSpecial ? 1 : 0, $1.isSpecial ? 0 : $1.sortKey, $1.id.uuidString)
     }
     guard sorted != workspaces else { return }
     workspaces = sorted
@@ -544,7 +550,7 @@ public final class BrowserLibrary {
   }
 
   /// The workspaces Settings › Profiles lists, and a profile can be picked for: open ones, not incognito (it never uses
-  /// a profile), Junk drawer or Agents (Dew's own, on Personal for good), nor the tour's Playground.
+  /// a profile), Agents (Dew's own, on Personal for good), nor the tour's Playground.
   public var profileListedWorkspaces: [Workspace] {
     workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }
   }
@@ -795,8 +801,7 @@ public final class BrowserLibrary {
                                              open: [Workspace], archived: [Workspace], current: Workspace?) -> [LinkRule]? {
     var adopted: [LinkRule] = []
     var changed = false
-    // Junk drawer is known even before it's made (a site that opened in External links, or in Quick Search, opens there).
-    let known = Set((open + archived).map(\.id)).union([Workspace.quickWorkspaceId])
+    let known = Set((open + archived).map(\.id))
     for row in rows {
       guard let openIn = row.openInWorkspace else { continue }
       row.openInWorkspace = nil
@@ -903,8 +908,10 @@ public final class BrowserLibrary {
   /// The pages of open and archived workspaces (an archived incognito workspace's are private too).
   public var allTabsIncludingArchived: [BrowserTab] { allTabs + archivedWorkspaces.flatMap(\.tabs) }
 
+  /// One named by an id from an earlier build is the workspace it is now (`Workspace.current(_:)`).
   public func workspace(withID id: UUID) -> Workspace? {
-    workspaces.first { $0.id == id } ?? archivedWorkspaces.first { $0.id == id }
+    let id = Workspace.current(id)
+    return workspaces.first { $0.id == id } ?? archivedWorkspaces.first { $0.id == id }
   }
 
   /// A page of a workspace, or a favorite. The last page found for an id is remembered and checked before it is given

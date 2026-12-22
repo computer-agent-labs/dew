@@ -37,7 +37,7 @@ final class WorkspaceRingTests: XCTestCase {
     XCTAssertEqual(bar(made[2]), "B[C]A")
     made[0].liveState.lastAccessed = Date(timeIntervalSinceNow: -60)
     made[1].liveState.lastAccessed = Date(timeIntervalSinceNow: -5)
-    XCTAssertEqual(bar(hub), "AB[H]C")
+    XCTAssertEqual(bar(hub), "B[H]CA")
   }
 
   /// Each window's bar leaves out what the others show, whichever is active.

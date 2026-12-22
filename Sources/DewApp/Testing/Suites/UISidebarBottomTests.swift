@@ -7,7 +7,7 @@ import DewCore
 /// The sidebar's bottom: no footer. Sync is automatic, and Dew's commands are in Lazy Search (the top bar over the
 /// sidebar is the magnifier only): its Commands row (every Dew command) and ⌘K open the Command Line, ⌘K on the cheat
 /// sheet and feedback. What's last in the page column ends level with the workspace column's last tile (All
-/// workspaces, under Quick and Agents): a pinned New Page row, Main's or the split screen's, or the update
+/// workspaces, under Agents): a pinned New Page row, Main's or the split screen's, or the update
 /// card, which pushes the list up. The workspace title is above the first page (at a page row's size, more space to
 /// the favorites and the first page than between pages, the pinned extensions at its right end); a click on it opens
 /// Workspace Settings, where the name and icon are edited.
@@ -405,42 +405,41 @@ extension UISuites {
       }
     }
 
-    // The list's rows keep the heights they were given: empty Quick's line, which wraps to the list's width, takes its
-    // height at each width of a drag of the sidebar's edge (`TabListController.tableWidthChanged`). The drag's frames
+    // The list's rows keep the heights they were given: a drop area's line, which wraps to the list's width, takes its
+    // height at each width of a drag of the sidebar's edge (`TabListController.tableWidthChanged`). At rest a list has them
+    // in the tour's sidebar step (`WorkspaceLiveState.showsSections`). The drag's frames
     // set the live width as the edge's drag does, one width a frame, then the release springs to the last one.
-    s.test("sidebar: empty Quick's line keeps its whole text, with no gap under it, through a drag of the sidebar's edge 350 → 180 → 350 pt",
+    s.test("sidebar: a drop area's line keeps its whole text, with no gap under it, through a drag of the sidebar's edge 350 → 180 → 350 pt",
            requires: [.shellDriver]) { ctx in
       let (d, w) = try await ctx.shell()
-      // Empty Quick says what it's for with the Pinned section on (the reference sidebar).
       await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
-      _ = try await ctx.workspace(d, "Widths Quick", tree: [("a", [])])
+      let t = try await ctx.workspace(d, "Widths", tree: [("a", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
       let sidebarLayout = E2ESidebarLayout(app.layout), previous = app.currentWorkspace
       ctx.onCleanup {
         app.sidebar.liveResizeWidth = nil
+        workspace.liveState.showsSections = false
         sidebarLayout.restore(app.layout)
         if let previous { app.actions.goToWorkspace(previous) }
       }
       app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
-      // Emptied before it's shown: Quick's last page closed while it's shown takes the window back where it came from
-      // (`leaveEmptiedQuick`).
-      let quick = app.actions.ensureQuick()
-      for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
-      app.actions.goToWorkspace(quick)
+      app.actions.goToWorkspace(workspace)
+      workspace.liveState.showsSections = true
       app.refreshDisplayedTabs(immediately: true)
-      /// Empty Quick's line: its row's height in its table, and the height its text needs at the table's width now.
+      /// Main's drop area: its row's height in its table, and the height its text needs at the table's width now.
       @MainActor func line() -> (table: CGFloat, row: CGFloat, text: CGFloat)? {
         guard let i = list.rows.firstIndex(where: { $0.debugID == "empty.main" }), let (table, row) = list.place(ofRow: i),
               row < table.numberOfRows else { return nil }
-        let text = EmptyTabsDropAreaView.height(for: .main, width: table.bounds.width, quick: true, quickKeys: app.glyphs(.goToQuick))
+        let text = TabListRowMetrics.emptyDropAreaHeight(for: .main, width: table.bounds.width, explains: !HintLook.sidebarOneAtATime)
         return (table.bounds.width, table.rect(ofRow: row).height, text)
       }
-      try await ctx.waitUntil("empty Quick's line shows at 350 pt", timeout: 3) {
+      try await ctx.waitUntil("the drop area shows at 350 pt", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.maxLeftPanelWidth) < 0.5 } == true && line() != nil
       }
       await ctx.sleep(0.3)
-      let start = try ctx.unwrap(line(), "empty Quick's line")
+      let start = try ctx.unwrap(line(), "Main's drop area")
       ctx.expect(abs(start.row - start.text) < 0.5, "at 350 pt its row fits its text", "row \(start.row), text \(start.text)")
 
       let low = Int(LayoutState.minLeftPanelWidth), high = Int(LayoutState.maxLeftPanelWidth)
@@ -464,9 +463,9 @@ extension UISuites {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
       }
       await ctx.sleep(0.5)
-      let end = try ctx.unwrap(line(), "empty Quick's line at 180 pt")
+      let end = try ctx.unwrap(line(), "Main's drop area at 180 pt")
       ctx.expect(abs(end.row - end.text) < 0.5, "after the release at 180 pt its row fits its text", "row \(end.row), text \(end.text)")
-      _ = ctx.capture(w, "quick-empty-narrow")
+      _ = ctx.capture(w, "drop-area-narrow")
     }
 
     s.test("sidebar bottom: a pinned New Page row (Main's, then the split screen's) and the update card end level with the workspace column's last tile (All workspaces); the card keeps its frame through Restart's answers (Restarting… Downloading… Couldn’t download)",
@@ -489,7 +488,7 @@ extension UISuites {
       try await ctx.waitUntil("every page has a row", timeout: 3) { o.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil } }
       try await ctx.clickRow(d, w, o[0])
       @MainActor func order(_ area: E2ETabSnapshot.Area) -> [String] { ctx.order(d, t.ws).filter { ctx.tab(d, $0)?.area == area } }
-      // The workspace column's last tile: All workspaces, under Quick's and Agents'.
+      // The workspace column's last tile: All workspaces, under Agents'.
       @MainActor func tile() -> NSRect? { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) }
       /// A part's pinned row's pill (`RowSize.pill`, `RowSize.pillInset` inside its `RowSize.pitch` row), window coordinates.
       @MainActor func pill(_ part: TabListContainerView.Part) -> NSRect? {

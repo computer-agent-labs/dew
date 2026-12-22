@@ -184,6 +184,8 @@ extension UISuites {
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     try workspaceRowOn(ctx, app)
+    // The row out under the title, over the page rows; its moving shapes are measured from the title's icon.
+    try await workspaceTitleOpensRow(ctx, app)
     let previousScheme = app.preferences.colorScheme
     ctx.onCleanup { app.colorScheme = previousScheme }
     ctx.log("glass: \(MaxGlass.arm); this window shows \(MaxGlassWallpaperView.shown[w.windowNumber]?.shows ?? "-")")

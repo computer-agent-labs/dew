@@ -1786,9 +1786,10 @@ extension UISuites {
       app.mainPaneTab?.pinned = false
 
       // At the narrowest sidebar, the person's own fold into the row's "…"; Dew's own workspaces don't.
-      for words in [["Duplicate", "page"], ["Find", "on", "page"]] {
-        _ = await commands.handle(DewRequest(argv: ["buttons", "add"] + words + ["--in", "sidebar-bottom"], cwd: NSTemporaryDirectory(),
-                                             json: false, client: nil))
+      for words in [["Duplicate", "page"], ["Find", "in", "page"]] {
+        let added = await commands.handle(DewRequest(argv: ["buttons", "add"] + words + ["--in", "sidebar-bottom"], cwd: NSTemporaryDirectory(),
+                                                     json: false, client: nil))
+        ctx.expectEqual(added.exitCode, 0, "\(words.joined(separator: " ")) added")
       }
       app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
       try await ctx.waitUntil("the \u{2026} at the narrowest", timeout: 3) { frame("sidebar.bottom.more") != nil }

@@ -400,12 +400,12 @@ final class PrivateBrowsingTests: XCTestCase {
   }
 
   func testClosingAnIncognitoWorkspacesLastPageRemovesIt() throws {
-    // Only ever a New Page: Quick stays, an incognito workspace goes.
-    let quickPage = actions.openQuick()
-    let quick = try XCTUnwrap(quickPage?.workspace)
-    XCTAssertTrue(quick.isQuick)
-    quickPage.map { actions.removeTab($0, userInitiated: false) }
-    XCTAssertTrue(library.workspaces.contains(quick), "Quick never closes when emptied")
+    // Only ever a New Page: an ordinary workspace stays, an incognito one goes.
+    let plain = actions.createWorkspace(title: "Plain", icon: "📄")
+    let plainPage = actions.newPage(openCommandBar: false)
+    XCTAssertTrue(plainPage?.workspace === plain)
+    plainPage.map { actions.removeTab($0, userInitiated: false) }
+    XCTAssertTrue(library.workspaces.contains(plain))
 
     let quiet = actions.createPrivateWorkspace()
     let newPage = actions.newPage(openCommandBar: false)

@@ -533,7 +533,6 @@ final class WorkspaceOverviewState {
   func open(_ workspace: Workspace) {
     guard library.workspaces.contains(workspace) else { return }
     modals.dismiss()
-    // Quick as Q, with Lazy Search over a New Page there (`AppState.pickWorkspace`), once the sheet is down.
     app.pickWorkspace(workspace)
   }
 

@@ -14,8 +14,8 @@ extension BrowserActions {
   /// under it is pinned (`PinnedSection`; the caller's `FolderLayout.normalize` puts them there).
   /// With Classic sidebar on, nothing: a drop, a folder or a section doesn't change a page's lock there.
   public func applyPin(_ pinned: Bool, to tab: BrowserTab) {
-    // Nothing is pinned in Quick, whatever `PinnedSection.isEnabled` is, nor in the Side section.
-    if pinned, tab.workspace?.isQuick == true || !PinnedSection.canPin(tab) { return }
+    // Nothing is pinned in the Side section, whatever `PinnedSection.isEnabled` is.
+    if pinned, !PinnedSection.canPin(tab) { return }
     guard PinnedSection.isEnabled, tab.pinned != pinned else { return }
     tab.pinned = pinned
     tab.pinnedURL = Self.pinnedURL(pinned, for: tab)
@@ -76,7 +76,6 @@ extension BrowserActions {
   /// The folder takes `pinned`, and so does every page in it that isn't a subpage (wherever it is now: the split screen
   /// ones come back into it). Nothing moves: the folder shows on its side of the hairline with them.
   public func applyPin(_ pinned: Bool, toFolder folder: PageFolder) {
-    if pinned, folder.workspace?.isQuick == true { return }
     guard PinnedSection.isEnabled else { return }
     if folder.isPinned != pinned { folder.isPinned = pinned }
     guard let workspace = folder.workspace else { return }
@@ -100,7 +99,6 @@ extension BrowserActions {
   // MARK: Lock / Unlock
 
   public func togglePin(_ tab: BrowserTab, notify: Bool = true) {
-    if !tab.pinned, tab.workspace?.isQuick == true { return refusePinInQuick() }
     // A New Page: nothing, and nothing said (Pin is grayed out or not offered on it, `PinnedSection.canPin`).
     if !tab.pinned, tab.isNewPage { return }
     if !tab.pinned, !PinnedSection.canPin(tab) { return refusePinInSide(paired: tab.workspace?.attachedMain(of: tab) != nil) }
@@ -114,7 +112,6 @@ extension BrowserActions {
   }
 
   public func pinTabs(_ tabs: [BrowserTab], pinned: Bool) {
-    if pinned, tabs.contains(where: { $0.workspace?.isQuick == true }) { return refusePinInQuick() }
     // Side pages and New Pages in the selection stay as they are: pinned are the others.
     let pinnable = pinned ? tabs.filter(PinnedSection.canPin) : tabs
     if pinnable.isEmpty, !tabs.isEmpty {
@@ -133,8 +130,8 @@ extension BrowserActions {
   /// (not when no lock changed, nor for pages in no workspace: the toast offers Undo only then).
   @discardableResult
   private func setPinned(_ pinned: Bool, _ tabs: [BrowserTab]) -> Bool {
-    // (Not in Quick or the Side section, Classic sidebar or not.)
-    let changing = tabs.filter { $0.pinned != pinned && !(pinned && ($0.workspace?.isQuick == true || !PinnedSection.canPin($0))) }
+    // (Not in the Side section, Classic sidebar or not.)
+    let changing = tabs.filter { $0.pinned != pinned && !(pinned && !PinnedSection.canPin($0)) }
     guard !changing.isEmpty else { return false }
     // Lock, Lock all and the lock commands all come here (docs/analytics.md).
     if changing.contains(where: { $0.workspace?.isPrivate != true }) { Analytics.capture(.pagePinChanged(pinned: pinned, pages: changing.count)) }
@@ -291,7 +288,6 @@ extension BrowserActions {
   /// the address it has), or comes down to the first place under the hairline with them unpinned. Subpages keep their
   /// own lock. Undoable.
   public func setPinned(_ pinned: Bool, for folder: PageFolder) {
-    if pinned, folder.workspace?.isQuick == true { return refusePinInQuick() }
     guard PinnedSection.isEnabled, folder.isPinned != pinned, let workspace = folder.workspace else { return }
     let snapshot = PinSnapshot(workspace)
     FolderLayout.normalize(workspace)
@@ -322,11 +318,6 @@ extension BrowserActions {
     // Without pages it shows by its anchor: after the last page above the hairline, or before the first one under it.
     folder.setAnchor(pinned ? FolderAnchor(after: lastAbove) : FolderAnchor(before: firstUnder))
     FolderLayout.normalize(workspace)
-  }
-
-  /// Lock in Quick: refused, with a toast saying to move the page out first.
-  private func refusePinInQuick() {
-    fx.present(toast: .init(title: "Pinning is off in \(Workspace.quickTitle)", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
   }
 
   /// Pin of a page in the Side section: refused (`PinnedSection.canPin`). A pair is pinned through its main page.

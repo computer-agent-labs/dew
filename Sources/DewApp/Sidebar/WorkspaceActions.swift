@@ -127,8 +127,6 @@ final class WorkspaceActions: NSView {
     var showsBroom = false
     var tidying = false
     var canTidy = false
-    /// Junk drawer's broom is Organize.
-    var organizes = false
   }
 
   static func tidyClearState(_ app: AppState, _ ws: Workspace) -> TidyClearState {
@@ -137,13 +135,12 @@ final class WorkspaceActions: NSView {
     if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
       s.showsBroom = true
       s.tidying = tidy.tidying
-      s.organizes = ws.isQuick
       s.canTidy = tidy.canTidy
     }
     return s
   }
 
-  /// A broom and a Clear wired as the line's: Tidy (Organize in Junk drawer) and Clear's question for `workspace`,
+  /// A broom and a Clear wired as the line's: Tidy and Clear's question for `workspace`,
   /// Clear's hover previewing what it closes (`hoveringCleanUp`), and their tooltips (shown while `tipsShow`).
   static func wire(broom: ChipButton, clear: ChipButton, app: AppState, side: DewToolTipSide,
                    workspace: @escaping () -> Workspace?, tipsShow: @escaping () -> Bool,
@@ -165,8 +162,6 @@ final class WorkspaceActions: NSView {
         guard let app, tipsShow() else { return [] }
         let ws = workspace()
         let busy = ws.map { AppExtras.sidebar?.isTidying($0, app: app) == true } ?? false
-        // Quick's broom is Organize.
-        if ws?.isQuick == true { return [DewToolTip(busy ? "Organizing…" : "Organize: find these pages a home")] }
         return [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")]
       },
       ToolTip(on: clear, app: app, side: side) {
@@ -180,10 +175,8 @@ final class WorkspaceActions: NSView {
   static func label(broom: ChipButton, clear: ChipButton, _ state: TidyClearState, pinnedSectionSetting: Bool) {
     clear.setAccessibilityHelp(pinnedSectionSetting ? "Closes this workspace's unpinned pages except the open ones. Pinned pages, above the line, stay."
                                                     : "Closes this workspace's unpinned pages except the open ones.")
-    broom.setAccessibilityLabel(state.organizes ? (state.tidying ? "Organizing" : "Organize") : (state.tidying ? "Tidying" : "Tidy"))
-    broom.setAccessibilityHelp(state.organizes
-      ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
-      : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
+    broom.setAccessibilityLabel(state.tidying ? "Tidying" : "Tidy")
+    broom.setAccessibilityHelp("Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
   }
 
   /// Applies `state` to a broom and a Clear: Clear enabled with something to clear, the broom sweeping while Tidy works
@@ -277,8 +270,6 @@ final class WorkspaceActions: NSView {
     var showsBroom = false
     var tidying = false
     var canTidy = false
-    /// Quick: the broom is Organize (its words to accessibility).
-    var organizes = false
     /// Pages above the line: it starts with the lock.
     var pagesAbove = false
     var accent = NSColor.clear
@@ -314,8 +305,7 @@ final class WorkspaceActions: NSView {
     })
     guard let ws = workspace ?? app.currentWorkspace else { return shown }
     shown.workspace = ws.id
-    // (Not in Quick: nothing is pinned there.)
-    if let drag = app.sidebar.tabDrag, shown.pinnedSection, !ws.isQuick, !SidebarRowsBuilder.startsAboveHairline(drag) {
+    if let drag = app.sidebar.tabDrag, shown.pinnedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
       shown.dropHint = true
       shown.dropHintTargeted = drag.hoveredTarget == .pinnedSection
     }
@@ -323,12 +313,11 @@ final class WorkspaceActions: NSView {
     shown.clearEnabled = tidy.clearEnabled
     shown.showsBroom = tidy.showsBroom
     shown.tidying = tidy.tidying
-    shown.organizes = tidy.organizes
     shown.canTidy = tidy.canTidy
     shown.pagesAbove = shown.pinnedSection && PinnedSection.isShown(in: ws)
     shown.hidesButtonsForDrag = app.sidebar.tabDrag != nil
     let hoveringPinDrop = app.sidebar.hoveringPinDropArea
-    shown.idlePinHint = SidebarDragFixes.inPlaceIdlePinHover && shown.pinnedSection && !ws.isQuick && !ws.isSpecial
+    shown.idlePinHint = SidebarDragFixes.inPlaceIdlePinHover && shown.pinnedSection && !ws.isSpecial
       && !shown.pagesAbove && app.sidebar.tabDrag == nil && hoveringPinDrop
     return shown
   }
@@ -344,7 +333,7 @@ final class WorkspaceActions: NSView {
   private func syncLabels() {
     syncOwnChips()
     setAccessibilityLabel(shown.pinnedSectionSetting ? "Pinned pages are above this line" : "")
-    Self.label(broom: broom, clear: clear, TidyClearState(tidying: shown.tidying, organizes: shown.organizes),
+    Self.label(broom: broom, clear: clear, TidyClearState(tidying: shown.tidying),
                pinnedSectionSetting: shown.pinnedSectionSetting)
   }
 

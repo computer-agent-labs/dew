@@ -6,31 +6,23 @@ import Observation
 @MainActor
 @Observable
 public final class PagePreference: Identifiable {
-  /// Where a link opens. `.junkDrawer` is the default, stored and synced as "sharedWithMe", the word from when those
-  /// links went to External links (now part of Junk drawer); a row that picked Junk
-  /// drawer itself stores its id, as it always did. Both are kept as stored, so an older Mac still tells them apart (it
-  /// reads the word as its own External links). The word, Junk drawer's id and External links' old id all open in Junk
-  /// drawer here (`workspaceID`).
-  ///
-  /// `.currentWorkspace` (Waypoints' "Current workspace"): links go to the workspace the active window shows when they
-  /// arrive (`OpenInWorkspaceUseCase.externalLinkPlan`). Stored and synced as "current": not a workspace id, so a Mac on
-  /// an older Dew reads it as a workspace that's gone and sends those links to Junk drawer.
+  /// Where a link opens: a workspace, or the one the active window shows when it arrives (`.currentWorkspace`, the default
+  /// and Waypoints' "Current workspace": `OpenInWorkspaceUseCase.externalLinkPlan`), stored and synced as "current". Earlier
+  /// builds' default was their own inbox, stored as "sharedWithMe": it reads as the current workspace.
   public enum OpenInWorkspace: Hashable, Sendable {
     case workspace(workspaceId: String)
-    case junkDrawer
     case currentWorkspace
 
     public var stringValue: String {
       switch self {
       case .workspace(let id): return id
-      case .junkDrawer: return "sharedWithMe"
       case .currentWorkspace: return "current"
       }
     }
     public init?(stringValue: String?) {
       guard let stringValue, !stringValue.isEmpty else { return nil }
       switch stringValue {
-      case "sharedWithMe": self = .junkDrawer
+      case "sharedWithMe": self = .currentWorkspace
       case "current": self = .currentWorkspace
       default: self = .workspace(workspaceId: stringValue)
       }
@@ -38,12 +30,10 @@ public final class PagePreference: Identifiable {
 
     public init(workspaceID id: UUID) { self = .workspace(workspaceId: id.uuidString) }
 
-    /// The workspace links open in: Junk drawer's id for `.junkDrawer` and for External links' old id. Nil for
-    /// `.currentWorkspace`, which names none until a link arrives.
+    /// The workspace links open in. Nil for `.currentWorkspace`, which names none until a link arrives.
     public var workspaceID: UUID? {
       switch self {
-      case .workspace(let id): UUID(uuidString: id).map(LinkRule.target)
-      case .junkDrawer: Workspace.quickWorkspaceId
+      case .workspace(let id): UUID(uuidString: id).map(Workspace.current)
       case .currentWorkspace: nil
       }
     }
@@ -101,7 +91,7 @@ public final class PagePreference: Identifiable {
   }
 
   /// Base defaults (`PagePreference.basePreference`): zoom 100 %, ad block on, autoplay always,
-  /// camera/mic/location/notifications ask, pop-outs on, open in Junk drawer.
+  /// camera/mic/location/notifications ask, pop-outs on, open in the current workspace.
   public static func makeBaseDefault() -> PagePreference {
     let p = PagePreference(host: nil)
     p.camera = .ask; p.microphone = .ask; p.location = .ask; p.notifications = .ask
@@ -109,7 +99,7 @@ public final class PagePreference: Identifiable {
     p.adBlockSetting = .on
     p.popOutSetting = .on
     p.zoomFactor = 1
-    p.openInWorkspace = .junkDrawer
+    p.openInWorkspace = .currentWorkspace
     return p
   }
 

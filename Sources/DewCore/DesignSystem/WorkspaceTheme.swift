@@ -55,7 +55,7 @@ public enum WorkspaceTheme {
     return theme
   }
 
-  /// Whether a workspace may have colors of its own: not Junk drawer or Agent hub (Dew's own, which aren't the
+  /// Whether a workspace may have colors of its own: not Agent hub (Dew's own, which isn't the
   /// person's to edit, `BrowserActions.editWorkspace`), not the tour's Playground, and not while it's incognito (Ink
   /// glass shows there; its colors are kept for when it isn't).
   @MainActor

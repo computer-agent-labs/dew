@@ -452,9 +452,9 @@ private enum HintCardPlanner {
           plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.showMe", perform: actions.showMe), row, false)
         } else {
           plan.quiet = (skipTour, row)
-          // (The sidebar step and Quick-in-other-window fallback have nothing to demo: "Next". Show me's hop, away:
+          // (The sidebar step and Workspaces have nothing to demo: "Next". In another workspace:
           // "Hop back", which comes back and goes on. Ask Dew with AI off: its Show me turns AI on first.)
-          let main = model.demo ? HintCardAction(title: "Hop back", id: "tour.card.hopBack", perform: actions.showMe)
+          let main = model.away ? HintCardAction(title: "Hop back", id: "tour.card.hopBack", perform: actions.showMe)
             : HintCardAction(title: model.needsAI ? "Turn on AI" : (model.step == .sidebar || model.usesNextButton) ? "Next" : "Show me",
                              id: "tour.card.showMe", perform: actions.showMe)
           plan.main = (main, row, false)

@@ -548,6 +548,7 @@ public final class LiveSyncService: LiveSyncTap {
       }
     }
     let all = LiveSyncNames.wire(everything(), format: wire), held = LiveSyncRecords.heldAgentRecords(sources).union(LiveSyncRecords.heldPageRecords(sources))
+      .union(LiveSyncRecords.formerInboxRecords)
     let extensions = outgoingExtensions()
     ledger.mutate { state in
       LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held, moves: movesReady)
@@ -1606,11 +1607,25 @@ public final class LiveSyncService: LiveSyncTap {
     // this account before, its join done then, at this sync rather than a join's).
     if caughtUp { carryCookiesIfDue() }
     // The server's rows are in: favorites and remaps under their keys from before move now, from them, and go up next.
+    // They're applied first, while a delete of Junk drawer's workspace still leaves the pages this Mac moved into it.
     if caughtUp, !movesReady {
+      await applyUnapplied()
+      guard same() else { return }
       movesReady = true
+      dropDeletedJunkDrawer()
       noteAll()
       if ledger.state.hasPending { schedulePush(urgent: false) }
     }
+  }
+
+  /// Junk drawer's workspace, made here from an earlier build's after it was deleted on another Mac: with nothing in it, it
+  /// goes here too. With pages, it stays and goes up again: they have nowhere else to be.
+  private func dropDeletedJunkDrawer() {
+    let key = LiveSyncRecords.junkDrawer
+    guard let ledger, ledger.state.base[key.string]?.isDeleted == true, ledger.state.pending[key.string] == nil,
+          library.workspace(withID: Workspace.junkDrawerID)?.holdsNothing == true else { return }
+    var summary = LiveSyncApplySummary()
+    apply(LiveApplyPlan(deletes: [key]), summary: &summary)
   }
 
   /// The move's changes waiting to go up, held until this launch's first exchange is in (`movesReady`): changes under keys
@@ -2283,7 +2298,7 @@ public final class LiveSyncService: LiveSyncTap {
     // A remap row of this Mac's own keys without their `saved` copy (sent by an earlier build) keeps the mark here
     // (`applyCommands`): the copy goes up now, not with the next edit.
     let remaps = plan.upserts.keys.contains { $0.collection == LiveSyncRecords.remap }
-    apply(plan, summary: &summary)
+    apply(plan, summary: &summary, keepsJunkDrawersPages: !movesReady)
     noteSiteSearchJoined()
     if joiningCommands {
       ledger.mutate { state -> Set<String> in
@@ -2375,12 +2390,13 @@ public final class LiveSyncService: LiveSyncTap {
     return plan
   }
 
-  private func apply(_ incoming: LiveApplyPlan, summary: inout LiveSyncApplySummary) {
+  private func apply(_ incoming: LiveApplyPlan, summary: inout LiveSyncApplySummary, keepsJunkDrawersPages: Bool = false) {
     guard let ledger, !incoming.isEmpty else { return }
     // Under the names now (`LiveSyncNames`): records from before format 1, and the moves' deletes, which never take an
     // item the server still has under its other key.
     let plan = LiveSyncNames.current(incoming, keys: ledger.state.base.keys) { key in ledger.state.base[key.string] }
     var applier = LiveSyncApplier(sources: sources)
+    applier.keepsJunkDrawersPages = keepsJunkDrawersPages
     applier.extensionsUnion = ledger.state.webextUnion
     applier.siteSearchUnion = LiveSyncRecords.isSiteSearchFirstSync(ledger.state)
     if let willRemoveTabs { applier.willRemoveTabs = willRemoveTabs }

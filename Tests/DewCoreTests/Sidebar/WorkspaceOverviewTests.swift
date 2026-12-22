@@ -49,14 +49,14 @@ final class WorkspaceOverviewTests: XCTestCase {
 
   // MARK: Which workspaces
 
-  /// An empty Junk drawer has a card. Archived workspaces stay out.
-  func testOverviewShowsAnEmptyJunkDrawerAndOmitsArchivedWorkspaces() {
-    let quick = library.ensureQuick()
+  /// An empty workspace has a card. Archived workspaces stay out.
+  func testOverviewShowsAnEmptyWorkspaceAndOmitsArchivedOnes() {
+    let empty = Fixture.workspace("Empty", in: library)
     let archived = Workspace(title: "Old")
     library.addToArchivedWorkspaces(archived)
 
-    XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", Workspace.quickTitle])
-    XCTAssertTrue(WorkspaceOverview.workspaces(in: library).last === quick)
+    XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", "Empty"])
+    XCTAssertTrue(WorkspaceOverview.workspaces(in: library).last === empty)
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home).map(\.isCurrent), [true, false, false])
   }
 
@@ -198,8 +198,6 @@ final class WorkspaceOverviewTests: XCTestCase {
     let secret = tab("secret", in: incognito)
     let archived = Workspace(title: "Old")
     library.addToArchivedWorkspaces(archived)
-    let quick = library.ensureQuick()
-    let loose = tab("loose", in: quick)
 
     func verdict(_ tab: BrowserTab, _ target: Workspace) -> WorkspaceOverview.DropVerdict {
       WorkspaceOverview.verdict(moving: tab, to: target, in: library)
@@ -208,17 +206,14 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(verdict(a, home), .sameWorkspace)
     XCTAssertEqual(verdict(a, incognito), .incognitoBoundary)
     XCTAssertEqual(verdict(secret, work), .incognitoBoundary)
-    XCTAssertEqual(verdict(loose, work), .allowed, "pages can leave Junk drawer")
-    XCTAssertEqual(verdict(a, quick), .allowed, "Quick takes pages")
-    XCTAssertEqual(verdict(secret, quick), .incognitoBoundary, "never an incognito one")
     XCTAssertEqual(verdict(a, archived), .unavailable)
     a.liveState.pendingDeletion = true
     XCTAssertEqual(verdict(a, work), .unavailable, "closed since the drag began")
 
     let agents = library.ensureAgents()
     XCTAssertEqual(verdict(tab("y"), agents), .notATarget, "Agents' card takes no page")
-    XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: false), [home, work, quick],
-                   "a page's Move to: regular workspaces with a card, plus Junk drawer, not Agents")
+    XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: false), [home, work],
+                   "a page's Move to: regular workspaces with a card, not Agents")
     XCTAssertEqual(WorkspaceOverview.moveTargets(in: library, incognito: true), [incognito])
     for target in WorkspaceOverview.moveTargets(in: library, incognito: false) where target !== home {
       XCTAssertEqual(verdict(tab("x"), target), .allowed, "what the menu offers, a drop allows")
@@ -576,16 +571,16 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(work.tabs.map { $0.title ?? "" }, ["pinned", "loose"])
   }
 
-  /// Quick isn't deleted when a move empties it; Undo puts the page back.
-  func testQuickEmptiedByAMoveStaysAndItsUndoBringsThePageBack() {
-    let quick = library.ensureQuick()
-    let only = tab("only", in: quick)
-    actions.noteNavigation(in: quick)
+  /// A workspace isn't deleted when a move empties it; Undo puts the page back.
+  func testAWorkspaceEmptiedByAMoveStaysAndItsUndoBringsThePageBack() {
+    let emptied = Fixture.workspace("Emptied", in: library)
+    let only = tab("only", in: emptied)
+    actions.noteNavigation(in: emptied)
     actions.moveTab(only, to: work, inPlace: true)
-    XCTAssertTrue(library.workspaces.contains(quick))
-    XCTAssertTrue(WorkspaceOverview.workspaces(in: library).contains(quick), "its card stays, empty")
+    XCTAssertTrue(library.workspaces.contains(emptied))
+    XCTAssertTrue(WorkspaceOverview.workspaces(in: library).contains(emptied), "its card stays, empty")
     effects.performUndo()
-    XCTAssertEqual(quick.tabs, [only])
+    XCTAssertEqual(emptied.tabs, [only])
   }
 
   // MARK: The sheet's modal

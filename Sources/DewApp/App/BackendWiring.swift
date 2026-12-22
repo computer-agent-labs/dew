@@ -169,10 +169,7 @@ extension AppDelegate {
     let env = commands.env
     backend.openURL = { [weak app] url in
       guard let app else { return }
-      // Junk drawer, where links from elsewhere land, External links included.
-      let inbox = app.actions.ensureQuick()
-      if let tab = app.actions.createTab(in: inbox, url: url, switchToTab: true, placement: .sectionEdge) {
-        app.actions.hints.signal(.linkArrivedInJunkDrawer)
+      if let tab = app.actions.createTab(in: app.actions.workspaceForPersonalPages(), url: url, switchToTab: true, placement: .sectionEdge) {
         app.actions.goToTab(tab)
       }
     }

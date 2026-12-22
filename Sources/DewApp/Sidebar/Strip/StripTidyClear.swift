@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// The strip's Tidy and Clear: the column's own two buttons (`WorkspaceActions.ChipButton`, the broom then Clear, 4 pt
-/// apart), read and wired as the column's line is (`WorkspaceActions.tidyClearState`, `wire`): Quick's broom is
-/// Organize, no broom in a private workspace, Clear dimmed with nothing to clear, its hover striking through the pills it
+/// apart), read and wired as the column's line is (`WorkspaceActions.tidyClearState`, `wire`):
+/// no broom in a private workspace, Clear dimmed with nothing to clear, its hover striking through the pills it
 /// would close (`StripPill`). They come and go with the pointer on the workspace chip on the column's 0.15 s fade (none
 /// under Reduce Motion), held in the chip's grown capsule after its short rule; the row (`StripRow`) says when.
 @MainActor

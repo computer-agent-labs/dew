@@ -36,6 +36,19 @@ public enum WorkspaceCommands {
     return CommandDefinition(id) { inv in inv.context.goToWorkspace(target, opensNewPage: !inv.isAutomated) }
   }
 
+  /// Dew's own Junk drawer opened with Q (and ⌃Q in Classic) until it became an ordinary workspace: the launch that finds
+  /// one from an earlier build (`BrowserLibrary.adoptedJunkDrawer`) gives that workspace those keys, but any another command
+  /// was given since. Keys the person set for it themselves came along already (`CommandID.aliases`).
+  public static func keepJunkDrawersKeys(_ library: BrowserLibrary, shortcuts: ShortcutStore) {
+    guard library.adoptedJunkDrawer else { return }
+    library.adoptedJunkDrawer = false
+    let id = id(Workspace.junkDrawerID), remaps = shortcuts.settings.settings.remappedCommands
+    guard remaps[id.rawValue] == nil else { return }
+    let taken = Set(remaps.values.joined())
+    let keys = (shortcuts.mappingMode == .classic ? [Shortcut("q", .control), Shortcut("q")] : [Shortcut("q")]).filter { !taken.contains($0) }
+    if !keys.isEmpty { shortcuts.setShortcuts(keys, for: id) }
+  }
+
   /// What Settings › Shortcuts, a clash and Dew Agent call it: "Go to Reading".
   static func title(of id: CommandID, in library: BrowserLibrary?) -> String? {
     workspace(of: id, in: library).map { "Go to \($0.displayTitle)" }

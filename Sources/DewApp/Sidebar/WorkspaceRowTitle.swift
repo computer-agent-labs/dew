@@ -200,14 +200,15 @@ final class WorkspaceRowTitle: NSView {
       self.needsLayout = true
     })
     sync()
-    // Tips point at the workspaces from the title while the row isn't open (`.hintAnchor(.workspaceRow, when:
-    // !app.workspaceRow.isInteractive)`).
-    hintObservation = StateObservation(value: { [weak self] in self?.app.workspaceRow.isInteractive ?? false }, changed: { [weak self] _ in
+    // Tips point at the workspaces from the title while it opens the row and that isn't open.
+    hintObservation = StateObservation(value: { [weak self] in self?.pointedAt ?? false }, changed: { [weak self] _ in
       guard let self else { return }
-      HintAnchors.tag(self, .workspaceRow, when: !self.app.workspaceRow.isInteractive)
+      HintAnchors.tag(self, .workspaceRow, when: self.pointedAt)
     })
-    HintAnchors.tag(self, .workspaceRow, when: !app.workspaceRow.isInteractive)
+    HintAnchors.tag(self, .workspaceRow, when: pointedAt)
   }
+
+  private var pointedAt: Bool { !row.opensFromCorner && !row.isInteractive }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -374,7 +375,7 @@ final class WorkspaceRowTitle: NSView {
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.12))
     // The title's fill (`isHighlighted`): the frame's highlight while hovered (not during a drag), during the Workspaces
     // tour hover/click cue, or while its settings are open — one fill for the whole title.
-    let activeCue = !shown.rowVisible && !shown.dragging && editing == nil ? shown.tourTitleCue : nil
+    let activeCue = !shown.namesOnly && !shown.rowVisible && !shown.dragging && editing == nil ? shown.tourTitleCue : nil
     let tourHovered = activeCue == .hoverChevron || activeCue == .clickPress
     let tourPressed = activeCue == .clickPress
     let filled = editing != nil || (hovering || tourHovered) && !shown.dragging && !shown.namesOnly

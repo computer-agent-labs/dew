@@ -324,6 +324,9 @@ public enum LiveSyncEngine {
       // is in but not applied here yet (compared now, the model's value would look like this Mac's change, made now).
       if moving, base == nil, LiveSyncNames.earlierRow(key, in: state) != nil,
          !moves || LiveSyncNames.earlier(key, in: state).contains(where: { state.unapplied.contains($0.string) }) { continue }
+      // Junk drawer's workspace and its shortcut, made here from an earlier build's: another Mac may have changed or deleted
+      // them already, so they wait for this launch's first exchange, and what the server has of them wins.
+      if !moves, LiveSyncRecords.madeFromFormerInbox.contains(k), base == nil || base!.isDeleted, state.pending[k] == nil { continue }
       var pending = state.pending[k] ?? LiveSyncState.Pending()
       // Closed here, the close sent, and back since (Undo, Recent Pages): made again after that close, as over the
       // tombstone the server has or is about to have. Its row coming back with the push's answer then leaves it

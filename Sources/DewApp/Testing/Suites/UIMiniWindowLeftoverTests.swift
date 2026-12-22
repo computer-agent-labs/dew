@@ -88,6 +88,8 @@ extension UISuites {
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let t = try await ctx.workspace(d, "Leftover target", tree: [("home", [])])
+      // The link opens in the workspace in front: another than the target.
+      _ = try await ctx.workspace(d, "Leftover start", tree: [("front", [])])
 
       let url = try ctx.fixture("/popup/links.html", ["via": "external-\(UUID().uuidString.prefix(8))"])
       if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut {
@@ -119,7 +121,7 @@ extension UISuites {
       }
       weak let list = NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("miniWindow.openIn.popover", in: $0) != nil }
       ctx.env.registerOwnWindow(try ctx.unwrap(list, "workspace list"))
-      // Rows are built as they scroll in: the filter brings the new (last) workspace up.
+      // Rows are built as they scroll in: the filter brings the new workspace up.
       try await ctx.waitUntil("its filter has the keyboard", timeout: 3) { list?.isKeyWindow == true && list?.firstResponder is NSTextView }
       await E2EInput.type(target.displayTitle, in: try ctx.unwrap(list, "workspace list"))
       let row = try await ctx.visibleControl(rowID, in: try ctx.unwrap(list, "workspace list"), "target row")

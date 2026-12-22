@@ -79,24 +79,12 @@ extension UISuites {
       try await wait(ctx, hints, "Next went on from \(step.rawValue)") { hints.tourStep != step || !hints.isTourRunning }
     }
 
-    /// After Show me on `step`'s card: its result card's Next, or the hop's Hop back (which comes back and goes straight
-    /// on), or nothing (the sidebar's Next, Turn on AI).
+    /// After Show me on `step`'s card: its result card's Next, or nothing (the sidebar's and Workspaces' Next, Turn on AI).
     @MainActor func onFromShowMe(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ step: TourStep) async throws {
       try await wait(ctx, hints, "Show me did the \(step.rawValue) step") {
-        hints.tourCard.map { $0.step != step || $0.result != nil || $0.demo } == true || !hints.isTourRunning
+        hints.tourCard.map { $0.step != step || $0.result != nil } == true || !hints.isTourRunning
       }
-      if hints.tourCard?.step == step, hints.tourCard?.demo == true {
-        try await wait(ctx, hints, "the hop's away card has Hop back, and nothing moves it on by itself") {
-          onCard(w, "tour.card.hopBack") != nil && onCard(w, "tour.card.showMe") == nil
-        }
-        await ctx.sleep(2.6)
-        ctx.expect(hints.tourCard?.demo == true && hints.tourStep == step, "still away after 2.6 s (it came back by itself after 2.2 s)")
-        try await clickOnCard(ctx, hints, w, "tour.card.hopBack")
-        try await wait(ctx, hints, "Hop back came back and went straight on") { hints.tourStep != step || !hints.isTourRunning }
-        ctx.expect(hints.tourCard?.result == nil, "with no result card for the hop: Hop back was the go-ahead")
-      } else if hints.tourCard?.step == step, hints.tourCard?.result != nil {
-        try await pastResult(ctx, hints, w, step)
-      }
+      if hints.tourCard?.step == step, hints.tourCard?.result != nil { try await pastResult(ctx, hints, w, step) }
     }
 
     /// Next on the result card that's up: the card holds still while the window changes for the next step, then goes
@@ -199,7 +187,7 @@ extension UISuites {
 
     /// Triggers the Overview card anchored at All Workspaces, then waits its 1.5 s settle delay.
     @MainActor func bringOverviewCard(_ hints: HintSystem) {
-      hints.send(.signal(.quickOpened))
+      hints.send(.signal(.agentsHubOpened))
       hints.statOverrides = [.workspaces: 3]
       hints.flagOverrides = [.regularWorkspace]
       hints.send(.signal(.workspaceCreated))
@@ -825,7 +813,7 @@ extension UISuites {
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       // (`tips` starts with this hint learned, for the other tests: here it isn't.)
       hints.startOverForTests()
-      hints.send(.signal(.quickOpened))
+      hints.send(.signal(.agentsHubOpened))
       hints.advance(by: 31 * 60, using: true)
       _ = try await ctx.workspace(d, "Tips overview", tree: [("a", [])])
       if let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
@@ -1498,15 +1486,18 @@ extension UISuites {
 
     // The tour, from Help's "Restart walkthrough", through its four playable steps directly inside the person's real
     // workspace (no Playground created): Lazy Search finds "Page two" (advances directly, no Next gate), Done marks the
-    // practice page done (shortcut only advertised when clearable practice page is in front), Workspaces opens real Quick
-    // with the Esc pill and returns straight home, Ask Dew opens Dew Agent (Return in Dew Agent's field does not dismiss Finale),
-    // and "Start browsing" leaves zero practice pages, zero Playground, nothing in History/sync/Undo, and Quick unchanged.
+    // practice page done (shortcut only advertised when clearable practice page is in front), Workspaces is done by a hop to
+    // another workspace and back, Ask Dew opens Dew Agent (Return in Dew Agent's field does not dismiss Finale),
+    // and "Start browsing" leaves zero practice pages, zero Playground, and nothing in History/sync/Undo.
     s.test("tips: the tour runs its four playable steps in the person's workspace from Help and cleans up without a trace",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx, used: 0)
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let env = system.env
+      // Another workspace, right before the tour's, to hop to.
+      let other = try await ctx.workspace(d, "Tips tour elsewhere", tree: [("other", [])])
+      let elsewhere = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == other.ws }, "the other workspace")
       let t = try await ctx.workspace(d, "Tips tour home", tree: [("mine", [])])
       let home = try ctx.unwrap(app.currentWorkspace, "the workspace the tour starts from")
       let homePages = home.tabs.count
@@ -1514,10 +1505,6 @@ extension UISuites {
       // The person had the sidebar hidden: the tour slides it out docked for its steps, and it stays out at the end.
       app.layout.showLeftPanel = false
       ctx.onCleanup { app.layout.showLeftPanel = true }
-      // Ensure Quick starts empty for the Esc-return pill check.
-      if let quick = app.library.workspaces.first(where: \.isQuick) {
-        for tab in quick.tabs { _ = app.actions.hints.automated { app.actions.removeTab(tab, userInitiated: false, canUndo: false) } }
-      }
       let mine = try ctx.unwrap(home.tabs.first { $0.id.uuidString == t["mine"] }, "the person's own page")
       app.actions.hints.automated { app.actions.goToTab(mine, userInitiated: false) }
       app.refreshDisplayedTabs(immediately: true)
@@ -1682,9 +1669,8 @@ extension UISuites {
         try await wait(ctx, hints, "Page two in front again, with the Done shortcut") { hints.tourCard?.keys == app.keycaps(.doneMainPage) }
 
         // A practice page cannot leave its workspace.
-        let quick = app.actions.ensureQuick()
-        ctx.expect(!app.actions.canMove(pageTwo, to: quick), "no workspace takes a practice page")
-        app.actions.moveTab(pageTwo, to: quick)
+        ctx.expect(!app.actions.canMove(pageTwo, to: elsewhere), "no workspace takes a practice page")
+        app.actions.moveTab(pageTwo, to: elsewhere)
         ctx.expect(pageTwo.workspace === home, "a move is refused")
 
         // Pressing Done advances straight to Workspaces without a Next gate.
@@ -1697,56 +1683,47 @@ extension UISuites {
         ctx.expect(hints.ledger.tour.practiced.contains(.done), "Done recorded as practiced")
       }
 
-      try await ctx.step("step 3: Workspaces points up at your workspaces, opens real Quick, and Esc returns straight to Ask Dew") {
+      try await ctx.step("step 3: Workspaces points at where your workspaces open, and a hop to another and back goes straight on to Ask Dew") {
         ctx.expectEqual(hints.tourCard?.stepIndex, sidebarParts + 3, "step \(sidebarParts + 3) of \(totalDots)")
         ctx.expectEqual(hints.tourCard?.stepCount, totalDots, "of \(totalDots)")
-        ctx.expectEqual(hints.tourCard?.anchor, .workspaceRow, "rings your workspaces up top")
+        ctx.expectEqual(hints.tourCard?.anchor, .workspaceRow, "rings what opens your workspaces")
         let spoken = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
         let expectsDropDown = app.workspaceRow.isOn
         try await wait(ctx, hints, "Workspaces card on screen") { onCard(w, "tour.card.skip") != nil }
         if expectsDropDown {
-          // Beat 1: switcher starts closed, workspace header shows hover highlight + downward chevron and is circled first.
-          ctx.expect(spoken.contains("Click your workspace name to see them all"), "Beat 1 asks to click the workspace name", spoken)
-          ctx.expect(!app.workspaceRow.isVisible, "Beat 1 starts with workspace switcher closed")
-          ctx.expectEqual(hints.tourWorkspaceTitleCue(inWindow: w.windowNumber), .hoverChevron, "Beat 1 highlights workspace header with downward chevron")
-          try await ctx.waitUntil("Beat 1 renders downward chevron on closed title", timeout: 3) {
-            E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
-          }
-          // Clicking the workspace name opens the switcher, clears the chevron, and advances cleanly to Beat 2 circling the row.
-          app.workspaceRow.iconClicked()
-          try await wait(ctx, hints, "Beat 2 opens workspace row and updates card copy", timeout: 4) {
+          // Beat 1: the picker starts closed, and the card rings the box at the bottom left that opens it.
+          ctx.expect(spoken.contains("Click the box at the bottom left to see them all"), "Beat 1 asks to click the box", spoken)
+          ctx.expect(!app.workspaceRow.isVisible, "Beat 1 starts with the picker closed")
+          let box = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box")
+          let ringed = try ctx.unwrap(HintAnchors.visibleFrame(.workspaceRow, in: w), "the card's control")
+          ctx.expect(ringed.intersects(box) && ringed.height < box.height * 2, "the box is what it rings", "\(ringed) box \(box)")
+          ctx.expect(E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil, "no chevron on the workspace's name: it opens nothing")
+          // A click on the box opens the picker, and the card goes on to Beat 2, ringing the picker.
+          await E2EInput.click(at: NSPoint(x: box.midX, y: box.midY), in: w)
+          try await wait(ctx, hints, "Beat 2: the picker is open and the card's words follow", timeout: 4) {
             app.workspaceRow.isInteractive
-              && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
               && hints.tourCard?.hidden == false
               && hints.tourCard?.rowOpen == true
               && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains(hopRowWords())
           }
           let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-          ctx.expect(beat2.contains(Workspace.quickTitle), "Beat 2 introduces Junk drawer", beat2)
-          // Round trip: closing the switcher during Beat 2 cleanly restores Beat 1 circling the closed header (never
-          // leaving Beat 2 pointing at a closed title), and reopening restores Beat 2.
+          ctx.expect(beat2.contains("click Next") || beat2.contains("Click Next"), "Beat 2 says how to go on", beat2)
+          ctx.expect(hints.tourCard?.usesNextButton == true, "its button says Next")
+          // Round trip: closing the picker during Beat 2 cleanly restores Beat 1 on the box, and reopening restores Beat 2.
           app.workspaceRow.dismiss()
-          try await wait(ctx, hints, "closing workspace row restores Beat 1 header cue", timeout: 4) {
-            !app.workspaceRow.isVisible
-              && hints.tourCard?.hidden == false
-              && hints.tourCard?.rowOpen == false
-              && hints.tourWorkspaceTitleCue(inWindow: w.windowNumber) == .hoverChevron
-              && E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
+          try await wait(ctx, hints, "closing the picker restores Beat 1", timeout: 4) {
+            !app.workspaceRow.isVisible && hints.tourCard?.hidden == false && hints.tourCard?.rowOpen == false
           }
           app.workspaceRow.iconClicked()
-          try await wait(ctx, hints, "reopening workspace row restores Beat 2", timeout: 4) {
-            app.workspaceRow.isInteractive
-              && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
-              && hints.tourCard?.hidden == false
-              && hints.tourCard?.rowOpen == true
+          try await wait(ctx, hints, "reopening it restores Beat 2", timeout: 4) {
+            app.workspaceRow.isInteractive && hints.tourCard?.hidden == false && hints.tourCard?.rowOpen == true
           }
         } else {
-          ctx.expect(spoken.contains("Your workspaces") && spoken.contains(Workspace.quickTitle), "column mode names workspaces and Junk drawer", spoken)
+          ctx.expect(spoken.contains("Your workspaces live here"), "column mode names the workspaces", spoken)
         }
 
         // An automated switch does not count as hopping.
-        let quick = app.actions.ensureQuick()
-        app.actions.hints.automated { app.actions.goToWorkspace(quick, userInitiated: false) }
+        app.actions.hints.automated { app.actions.goToWorkspace(elsewhere, userInitiated: false) }
         app.refreshDisplayedTabs(immediately: true)
         await ctx.sleep(0.4)
         ctx.expectEqual(hints.tourCard?.step, .workspaces, "automated switch doesn't finish the step")
@@ -1755,21 +1732,15 @@ extension UISuites {
         app.refreshDisplayedTabs(immediately: true)
         try await wait(ctx, hints, "the card is back in home") { hints.tourCard?.hidden == false && onCard(w, "tour.card.skip") != nil }
 
-        // The person opens Quick: real Quick behavior with Lazy Search open and the Esc pill above the bar.
-        env.run(.goToQuick, keyboardShortcut: true)
-        try await ctx.waitUntil("Quick is open with Lazy Search and the empty-Quick pill", timeout: 4) {
-          app.currentWorkspace?.isQuick == true && env.modals.modal != nil && hints.lazySearchLine == TourScript.quickEmptyPill
+        // The person goes to another workspace: the card says so and how to come back.
+        app.actions.goToWorkspace(elsewhere)
+        try await wait(ctx, hints, "in another workspace, the card asks back", timeout: 4) {
+          app.currentWorkspace === elsewhere && hints.tourCard?.away == true && hints.tourCard?.hidden == false
+            && onCard(w, "tour.card.hopBack") != nil
         }
-        // Quick's New Page's own search, its line over the field: no floating bar over the New Page.
-        ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown, "Quick's New Page's own search")
-        try await ctx.waitUntil("the empty-Quick line is over its field", timeout: 3) {
-          guard let line = E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w),
-                let field = E2EViewFrames.visibleFrame("newPageSearch.bar", in: w) else { return false }
-          return line.minY >= field.maxY - 1
-        }
-        // Pressing Esc closes Lazy Search, discards Quick's fresh page, returns to home, and advances straight to Ask Dew.
-        env.modals.clickOut(keyboardShortcut: true)
-        try await wait(ctx, hints, "Esc returns home and advances straight to Ask Dew", timeout: 6) {
+        // Back by their own key (it's the one before the tour's): the step is practiced, straight on to Ask Dew.
+        env.run(.nextWorkspace, keyboardShortcut: true)
+        try await wait(ctx, hints, "back home, straight on to Ask Dew", timeout: 6) {
           app.currentWorkspace === home && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
         }
         ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces recorded as practiced")
@@ -1806,7 +1777,7 @@ extension UISuites {
         if let presenter = HintPresenter.lastShown { ctx.expect(presenter.tickInterval == nil, "no control to watch: no looks at all") }
       }
 
-      try await ctx.step("Start browsing completes cleanly, leaves zero trace, and keeps real Quick behavior") {
+      try await ctx.step("Start browsing completes cleanly and leaves zero trace") {
         ctx.expectEqual(hints.ledger.totals, learnedBefore, "practice in the tour is never counted as learned")
         let responder = w.firstResponder
         try await clickOnCard(ctx, hints, w, "tour.card.finish")
@@ -1828,15 +1799,6 @@ extension UISuites {
         ctx.capture(w, "tour-end-sidebar")
         ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar the tour slid out stays as it was, docked")
         app.rightPanel.showing = false
-        // Post-tour Quick still opens Lazy Search normally.
-        env.run(.goToQuick, keyboardShortcut: true)
-        try await ctx.waitUntil("post-tour Quick still opens Lazy Search", timeout: 3) {
-          app.currentWorkspace?.isQuick == true && env.modals.modal != nil
-        }
-        env.modals.clickOut(keyboardShortcut: true)
-        try await ctx.waitUntil("Esc returns home after post-tour Quick", timeout: 3) {
-          env.modals.modal == nil && app.currentWorkspace === home
-        }
         app.refreshDisplayedTabs(immediately: true)
       }
     }
@@ -2024,8 +1986,8 @@ extension UISuites {
       }
     }
 
-    // "Show me" on every card to the end: each step is done for the person in their real workspace, keeping ✓ + Next
-    // (and Quick's Hop back), without granting mastery credit so tips still back up watched skills, and Start browsing ends it.
+    // "Show me" on every card to the end: each step is done for the person in their real workspace, keeping ✓ + Next,
+    // without granting mastery credit so tips still back up watched skills, and Start browsing ends it.
     s.test("tips: Show me on every card runs the tour to its last card, doing each step, and Done ends it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -2050,7 +2012,7 @@ extension UISuites {
         try await clickOnCard(ctx, hints, w, "tour.card.showMe")
         if rowClosed {
           // The workspace row on and closed: Show me opens it (the step's first beat), and the card's button then says
-          // Next, which takes them to Junk drawer.
+          // Next, which goes on: switching is theirs to try.
           try await wait(ctx, hints, "Show me opened the workspace row", timeout: 6) {
             hints.tourCard?.step == .workspaces && hints.tourCard?.rowOpen == true && hints.tourCard?.hidden == false
           }
@@ -2068,7 +2030,7 @@ extension UISuites {
         switch step {
         case .lazySearch: ctx.expectEqual(home.primaryTab?.title, "Page two", "it went to Page two")
         case .done: ctx.expect(!home.tabs.contains(where: \.isPlaygroundPractice), "it marked the practice page done")
-        case .workspaces: ctx.expect(app.currentWorkspace === home, "it went to Quick and came back", app.currentWorkspace?.displayTitle ?? "none")
+        case .workspaces: ctx.expect(app.currentWorkspace === home, "Next left them in their workspace", app.currentWorkspace?.displayTitle ?? "none")
         case .askDew:
           ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "it opened Dew Agent")
           ctx.expect(app.currentWorkspace === home, "in the person's own workspace")
@@ -2351,7 +2313,7 @@ extension UISuites {
         line["dots"] = "\(c.stepIndex)/\(c.stepCount)"
         line["hidden"] = c.hidden
         line["needsAI"] = c.needsAI
-        line["demo"] = c.demo
+        line["away"] = c.away
         line["resumed"] = c.resumed
         line["anchor"] = c.anchor?.rawValue ?? ""
       } else {
@@ -2515,7 +2477,7 @@ extension UISuites {
           var last = ""
           while let film, let video = film.video {
             let c = hints.tourCard
-            let now = c.map { "card \($0.step.rawValue) dots \($0.stepIndex)/\($0.stepCount) hidden \($0.hidden) demo \($0.demo) result \($0.result ?? "-") | \($0.title): \(cardWords($0.bodyParts))" } ?? "card none (step \(hints.tourStep?.rawValue ?? "none"))"
+            let now = c.map { "card \($0.step.rawValue) dots \($0.stepIndex)/\($0.stepCount) hidden \($0.hidden) away \($0.away) result \($0.result ?? "-") | \($0.title): \(cardWords($0.bodyParts))" } ?? "card none (step \(hints.tourStep?.rawValue ?? "none"))"
               + " | panel \(cardPanel(w) != nil) | lazySearchLine \(hints.lazySearchLine ?? "-") | modal \(env.modals.modal != nil) | ws \(app.currentWorkspace?.isPlayground == true ? "Playground" : app.currentWorkspace?.displayTitle ?? "-")"
             if now != last { video.mark(now); last = now }
             try? await Task.sleep(for: .milliseconds(30))
@@ -2570,9 +2532,8 @@ extension UISuites {
     }
 
     /// The tour from the card that's up to its end (or `skipAt`), the person's `way`.
-    /// `hopKeyDuringShowMe`: on "Hop between them", Show me, then the person's own ⌘↓ while Show me is still away.
     @MainActor func driveTour(_ ctx: E2EContext, _ film: TourFilm, _ app: AppState, _ hints: HintSystem, _ w: NSWindow,
-                              _ env: CommandEnvironment, way: TourWay, skipAt: TourStep? = nil, hopKeyDuringShowMe: Bool = false,
+                              _ env: CommandEnvironment, way: TourWay, skipAt: TourStep? = nil,
                               stopAt: TourStep? = nil, notNowWithAIOff: Bool = false) async throws {
       let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
       var rounds = 0
@@ -2696,21 +2657,21 @@ extension UISuites {
           await filmCard(ctx, film, app, hints, w, next: "Send to side's key")
           try await filmPress(ctx, film, app, hints, w, "key-sendToSide") { try await pressKey(ctx, env, w, .sendToSideView, film: film.video) }
         case .workspaceRow where way == .own:
-          await filmCard(ctx, film, app, hints, w, next: "a click on the workspace's name")
-          try await filmPress(ctx, film, app, hints, w, "click-workspaceName") {
+          await filmCard(ctx, film, app, hints, w, next: "a click on what opens the workspaces")
+          try await filmPress(ctx, film, app, hints, w, "click-openWorkspaces") {
             if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
               film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
               await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
             } else {
-              ctx.log("FILM \(film.variant): the workspace's name isn't on screen to click")
+              ctx.log("FILM \(film.variant): what opens the workspaces isn't on screen to click")
             }
           }
         case .workspaces where way == .own:
-          if app.currentWorkspace?.isQuick != true {
+          if hints.tourCard?.away != true {
             if app.workspaceRow.isOn && !app.workspaceRow.isVisible
                 && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
-              await filmCard(ctx, film, app, hints, w, next: "click workspace name to open row")
-              try await filmPress(ctx, film, app, hints, w, "click-workspaceName", moments: [0.15, 0.5, 1.0]) {
+              await filmCard(ctx, film, app, hints, w, next: "click the box to open the workspaces")
+              try await filmPress(ctx, film, app, hints, w, "click-openWorkspaces", moments: [0.15, 0.5, 1.0]) {
                 if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
                   film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
                   await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
@@ -2720,14 +2681,9 @@ extension UISuites {
               }
               _ = await ctx.poll(timeout: 4) { app.workspaceRow.isInteractive && hints.tourCard?.hidden == false }
             }
-            await filmCard(ctx, film, app, hints, w, next: "Quick's key (Q)")
-            try await filmPress(ctx, film, app, hints, w, "key-goToQuick", moments: [0.15, 0.5, 1.0]) {
-              env.run(.goToQuick, keyboardShortcut: true)
-            }
-            if env.modals.modal != nil {
-              try await filmPress(ctx, film, app, hints, w, "esc-from-quick", moments: [0.15, 0.5, 1.0]) {
-                env.modals.clickOut(keyboardShortcut: true)
-              }
+            await filmCard(ctx, film, app, hints, w, next: "⌘↓ (Next workspace)")
+            try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace", moments: [0.15, 0.5, 1.0]) {
+              try await pressKey(ctx, env, w, .nextWorkspace, film: film.video)
             }
           } else {
             let shown = hints.tourCard?.keys ?? []
@@ -2736,6 +2692,12 @@ extension UISuites {
             await filmCard(ctx, film, app, hints, w, next: "back to workspace (\(back))")
             try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back, film: film.video) }
           }
+        case .workspaces where hints.tourCard?.away == true:
+          // They went to another workspace themselves: Hop back comes back and goes on.
+          await filmCard(ctx, film, app, hints, w, next: "Hop back")
+          try await filmPress(ctx, film, app, hints, w, "hopBack", moments: [0.15, 0.5, 1.0, 1.6]) {
+            try await clickOnCard(ctx, hints, w, "tour.card.hopBack", film: film.video)
+          }
         case .workspaces:
           if app.workspaceRow.isOn && !app.workspaceRow.isVisible
               && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
@@ -2743,26 +2705,9 @@ extension UISuites {
             try await showMe("showMe-openRow", moments: [0.15, 0.5, 1.0, 1.6])
             _ = await ctx.poll(timeout: 4) { app.workspaceRow.isInteractive && hints.tourCard?.hidden == false }
           }
-          await filmCard(ctx, film, app, hints, w, next: hopKeyDuringShowMe ? "Show me, then back while away" : "Show me")
-          if hopKeyDuringShowMe {
-            try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video) }
-            try await filmPress(ctx, film, app, hints, w, "key-back-during-showMe", moments: [0.15, 0.5, 1.0, 1.8]) {
-              try await pressKey(ctx, env, w, .previousWorkspace, film: film.video)
-            }
-          } else {
-            // Show me goes to Quick; its away card waits for Hop back, which comes back and goes on.
-            try await showMe(moments: [0.15, 0.5, 1.0, 1.6])
-            if await ctx.poll(timeout: 4, { onCard(w, "tour.card.hopBack") != nil }) {
-              await filmCard(ctx, film, app, hints, w, next: "Hop back")
-              try await filmPress(ctx, film, app, hints, w, "hopBack", moments: [0.15, 0.5, 1.0, 1.6]) {
-                try await clickOnCard(ctx, hints, w, "tour.card.hopBack", film: film.video)
-              }
-            }
-          }
+          await filmCard(ctx, film, app, hints, w, next: "Next")
+          try await showMe("next", moments: [0.15, 0.5, 1.0, 1.6])
           _ = await ctx.poll(timeout: 6) { hints.tourStep != .workspaces || !hints.isTourRunning }
-          if hints.tourStep == .workspaces, app.currentWorkspace?.isQuick == true {
-            continue
-          }
         default:
           await filmCard(ctx, film, app, hints, w, next: "Show me")
           try await showMe()
@@ -2859,29 +2804,28 @@ extension UISuites {
       noteCard(ctx, film, app, hints, w, capture: "after skip", moment: "+3s", next: "")
     }
 
-    s.test("tips-variants: v5 Hop between them: Show me then ⌘↓ while it's away; and ⌘↓ first, then the key the card names",
+    s.test("tips-variants: v5 Hop between them, in the tour from Help: ⌘↓ first, then Hop back; and ⌘↓ first, then the key the card names",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
       let (w, app, hints, env, film) = try await tourVariant(ctx, "v5", rowAndPinned: true, aiOn: true)
-      // A workspace after the Playground, for ⌘↓ to reach.
+      // A workspace after the tour's, for ⌘↓ to reach.
       let d = try await ctx.shell().0
+      let start = try ctx.unwrap(app.currentWorkspace, "the workspace the tour runs in")
       _ = try await ctx.workspace(d, "Tour v5 later", tree: [("later", [])])
-      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: false), "the tour runs")
-      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
-      await jumpTo(ctx, hints, .workspaces)
-      try await driveTour(ctx, film, app, hints, w, env, way: .showMe, hopKeyDuringShowMe: true, stopAt: .askDew)
-      hints.send(.tourSkip)
-      await ctx.sleep(0.8)
-
-      // Again, the person's own ⌘↓ first.
-      ctx.expect(hints.setupFinished(cohort: .fresh, tour: true, dewAgentSetup: false), "the tour runs again")
-      try await wait(ctx, hints, "the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
-      await jumpTo(ctx, hints, .workspaces)
-      await filmCard(ctx, film, app, hints, w, next: "⌘↓ (Next workspace)")
-      try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace-first", moments: [0.15, 0.5, 1.0, 2.0]) {
-        try await pressKey(ctx, env, w, .nextWorkspace)
+      app.actions.goToWorkspace(start, userInitiated: false)
+      for (round, way) in [TourWay.showMe, .own].enumerated() {
+        env.run(.restartWalkthrough)
+        try await wait(ctx, hints, "round \(round + 1): the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+        await jumpTo(ctx, hints, .workspaces)
+        try await wait(ctx, hints, "round \(round + 1): Hop's card", timeout: 8) { hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false }
+        await filmCard(ctx, film, app, hints, w, next: "⌘↓ (Next workspace)")
+        try await filmPress(ctx, film, app, hints, w, "key-nextWorkspace-first", moments: [0.15, 0.5, 1.0, 2.0]) {
+          try await pressKey(ctx, env, w, .nextWorkspace)
+        }
+        ctx.log("FILM v5: ⌘↓ first went to \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-")")
+        try await driveTour(ctx, film, app, hints, w, env, way: way, stopAt: .askDew)
+        hints.send(.tourSkip)
+        await ctx.sleep(0.8)
       }
-      ctx.log("FILM v5: ⌘↓ first went to \(app.currentWorkspace?.displayTitle ?? "?"); the card names \(hints.tourCard?.keys.joined() ?? "-")")
-      try await driveTour(ctx, film, app, hints, w, env, way: .own, stopAt: .askDew)
     }
 
     s.test("tips-variants: v6 a tour picked up again after a launch, mid-way",
@@ -3047,13 +2991,13 @@ extension UISuites {
       try await backToStep("opened again with its key at Hop", .workspaces, hop.anchor)
 
       // Hop's Beat 2 (Show me opens the row), closed and opened again: VoiceOver hears the ask once. The row closed with
-      // the sidebar, so the card comes back at Beat 1 on the header, asking them to open it (the tour doesn't open it for
+      // the sidebar, so the card comes back at Beat 1 on the box, asking them to open it (the tour doesn't open it for
       // them), heard once, and Beat 2 isn't said again.
       try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film)
       try await wait(ctx, hints, "Hop's Beat 2: the card at rest on the open row", timeout: 6) {
         hints.tourCard?.rowOpen == true && atRest(.workspaceRow)
       }
-      let beat1 = "Click your workspace name", beat2 = hopRowWords()
+      let beat1 = "Click the box at the bottom left", beat2 = hopRowWords()
       ctx.expect(words().contains(beat2), "Hop's Beat 2: its words", words())
       let heardBefore = HintPresenter.announced.count
       try await closeWithKey("Hop's Beat 2: the sidebar closed with its key")
@@ -3065,7 +3009,7 @@ extension UISuites {
       film?.mark("Hop's Beat 2: opened again with its key")
       film?.key(sidebarKey)
       env.run(.toggleLeftPanel, keyboardShortcut: true)
-      try await wait(ctx, hints, "opened again at Hop's Beat 2: the card back at Beat 1 on the header", timeout: 6) {
+      try await wait(ctx, hints, "opened again at Hop's Beat 2: the card back at Beat 1 on the box", timeout: 6) {
         hints.tourCard?.rowOpen == false && atRest(.workspaceRow) && words().contains(beat1)
       }
       ctx.expect(!app.workspaceRow.isVisible, "opened again at Hop's Beat 2: the row stays closed for them to open")
@@ -3078,60 +3022,49 @@ extension UISuites {
       hints.send(.tourSkip)
     }
 
-    // Occupied Quick during the Workspaces step: Quick already holds a real page, so the Lazy Search pill says "Esc closes
-    // search." (not "Esc takes you back."), Esc stays in Quick showing the away card (what Junk drawer holds, and with the
-    // workspace row on, pointing at the bottom bar's button back to the starting workspace), and returning home completes
-    // the step directly to Ask Dew.
-    s.test("tips: occupied Quick shows the Esc-closes-search pill and away card before returning home",
+    // Gone to another workspace themselves during the Workspaces step: the card waits there, ringing the starting workspace
+    // in the bottom bar, and its one button, Hop back, comes back and goes on, with no practice credit.
+    s.test("tips: in another workspace the Workspaces card rings the way back in the bottom bar, and Hop back returns and goes on",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx, used: 0)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
-      _ = try await ctx.workspace(d, "Tips occupied Quick home", tree: [("mine", [])])
+      try workspaceRowOn(ctx, app)
+      let other = try await ctx.workspace(d, "Tips hop elsewhere", tree: [("other", [])])
+      _ = try await ctx.workspace(d, "Tips hop home", tree: [("mine", [])])
       let home = try ctx.unwrap(app.currentWorkspace, "home")
-      let quick = app.actions.ensureQuick()
-      let existing = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "quick-existing"]), switchToTab: false),
-                                    "existing page in Quick")
+      let elsewhere = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == other.ws }, "the other workspace")
       ctx.onCleanup {
         if hints.isTourRunning { hints.send(.tourSkip) }
-        if !existing.liveState.pendingDeletion { _ = app.actions.hints.automated { app.actions.removeTab(existing, userInitiated: false, canUndo: false) } }
         app.rightPanel.showing = false
       }
       env.run(.restartWalkthrough)
       try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       await jumpTo(ctx, hints, .workspaces)
       try await wait(ctx, hints, "the Workspaces card is up") { hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false }
-      env.run(.goToQuick, keyboardShortcut: true)
-      try await ctx.waitUntil("occupied Quick shows the Esc-closes-search pill", timeout: 4) {
-        app.currentWorkspace === quick && env.modals.modal != nil && hints.lazySearchLine == TourScript.quickOccupiedPill
+      app.actions.goToWorkspace(elsewhere)
+      try await wait(ctx, hints, "the card there has Hop back, and no Show me", timeout: 6) {
+        app.currentWorkspace === elsewhere && hints.tourCard?.away == true && hints.tourCard?.hidden == false
+          && onCard(w, "tour.card.hopBack") != nil && onCard(w, "tour.card.showMe") == nil
       }
-      // Quick's New Page's own search, its line over the field: no floating bar over the New Page.
-      ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown, "Quick's New Page's own search")
-      try await ctx.waitUntil("the Esc-closes-search line is over its field", timeout: 3) {
-        guard let line = E2EViewFrames.visibleFrame("lazySearch.tourLine", in: w),
-              let field = E2EViewFrames.visibleFrame("newPageSearch.bar", in: w) else { return false }
-        return line.minY >= field.maxY - 1
-      }
-      ctx.capture(w, "tips occupied Quick line over its field")
-      env.modals.clickOut(keyboardShortcut: true)
-      try await wait(ctx, hints, "Esc stays in occupied Quick and shows the away card", timeout: 4) {
-        env.modals.modal == nil && app.currentWorkspace === quick && hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false
-      }
-      ctx.expectEqual(hints.tourCard?.title, Workspace.quickTitle, "in-Junk drawer card is titled Junk drawer")
-      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Junk drawer card points down at Junk drawer")
-      let awayText = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-      ctx.expect(awayText.contains(Workspace.quickTitle) && awayText.contains("links from other apps"),
-                 "away card says Junk drawer holds links from other apps", awayText)
-      app.actions.goToWorkspace(home, userInitiated: true)
-      try await wait(ctx, hints, "returning home advances straight to Ask Dew", timeout: 6) {
+      ctx.expectEqual(hints.tourCard?.anchor, .homeWorkspaceTile, "it rings the way back")
+      ctx.expect(E2EViewFrames.frame("sidebar.bottomWorkspace.\(home.id.uuidString)", in: w) != nil, "the starting workspace is in the bottom bar")
+      let said = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
+      ctx.expect(said.contains("Your last one waits in the bar below"), "and says where it is", said)
+      ctx.capture(w, "tips hopped to another workspace")
+      await ctx.sleep(2.6)
+      ctx.expect(hints.tourCard?.away == true && hints.tourStep == .workspaces, "nothing moves it on by itself")
+      try await clickOnCard(ctx, hints, w, "tour.card.hopBack")
+      try await wait(ctx, hints, "Hop back came back and went straight on to Ask Dew", timeout: 6) {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
       }
-      ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
+      ctx.expect(hints.tourCard?.result == nil, "with no result card: Hop back was the go-ahead")
+      ctx.expect(!hints.ledger.tour.practiced.contains(.workspaces), "the card brought them back: no practice credit")
     }
 
-    // The list look (`WorkspaceRowLayout`): Hop between them's two beats, on the header and then on the open list, light
+    // The list look (`WorkspaceRowLayout`): Hop between them's two beats, on the box and then on the open list, light
     // and dark, captured with the card. The card rings the whole list at rest.
-    s.test("tips: with the workspace list, Hop between them asks on the header and then rings the open list",
+    s.test("tips: with the workspace list, Hop between them asks on the box and then rings the open list",
            timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx, used: 0)
@@ -3171,7 +3104,7 @@ extension UISuites {
       env.run(.restartWalkthrough)
       try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
       await jumpTo(ctx, hints, .workspaces)
-      try await wait(ctx, hints, "Hop's first beat on the header", timeout: 8) {
+      try await wait(ctx, hints, "Hop's first beat on the box", timeout: 8) {
         hints.tourCard?.step == .workspaces && hints.tourCard?.rowOpen == false && atRest(.workspaceRow)
       }
       await ctx.sleep(0.5)
@@ -3256,7 +3189,7 @@ extension UISuites {
           try await wait(ctx, hints, "the tour is over") { !hints.isTourRunning }
           let split = hints.tourModel(.split, cohort: .fresh, resumed: false, hidden: false, window: number)
           shown.append(("tour \(TourStep.split.rawValue)", HintText.spoken(split.bodyParts), split.keys))
-          for hint in [HintID.focus, .quick, .overview, .findPage, .markDone, .split, .tidy] {
+          for hint in [HintID.focus, .overview, .findPage, .markDone, .split, .tidy] {
             let tip = try card(hint)
             shown.append(("\(hint)", tip.said, tip.keys))
           }
@@ -3287,7 +3220,6 @@ extension UISuites {
             ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))
             ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
             ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
-            ctx.expect(said("\(HintID.quick)").hasSuffix("Click \(Workspace.quickTitle) below."), "Junk drawer names its button", said("\(HintID.quick)"))
             // New Page's ⌘T, then Lazy Search's own key over a page that pages don't keep (⌘J), not Space.
             let quick = env.shortcuts.keycaps(for: .lazySearch)
             // Find page names Lazy Search's key over a page (⌘J); New Page's ⌘T only when Lazy Search has none.
@@ -3401,7 +3333,6 @@ extension UISuites {
         for (tab, title) in zip(primaryTabs, pageNames) { app.actions.renameTab(tab, as: title) }
         if let first = primaryTabs.first { app.actions.goToTab(first, userInitiated: false) }
       }
-      _ = app.actions.ensureQuick()
       _ = app.actions.ensureAgents()
       app.refreshDisplayedTabs(immediately: true)
       await ctx.sleep(0.6)

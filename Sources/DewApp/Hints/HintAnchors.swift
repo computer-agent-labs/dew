@@ -53,7 +53,7 @@ enum HintAnchors {
   /// buttons.
   static let inSidebar: Set<HintAnchorID> = [
     .newPageButton, .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
-    .clearButton, .allWorkspacesButton, .quickButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
+    .clearButton, .allWorkspacesButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
     .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
   ]
 
@@ -102,7 +102,7 @@ enum HintAnchors {
     case .practiceDoneButton, .homeWorkspaceTile:
       guard let item = targets[window.windowNumber]?[id] else { return nil }
       key = Self.key(id, of: item)
-    case .newPageButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
+    case .newPageButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
          .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
          .dewAgentSetupPlan,

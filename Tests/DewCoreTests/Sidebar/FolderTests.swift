@@ -2238,24 +2238,6 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertFalse(actions.canMoveFolder(secret, to: other))
   }
 
-  /// Into Quick, nothing is pinned: a pinned folder and its pages let go of their locks there; Undo gives them back.
-  func testAPinnedFolderMovedIntoQuickLetsGoOfItsLocksAndUndoGivesThemBack() {
-    let a = tab("a"); tab("b")
-    let f = folder("F")
-    put(a, in: f)
-    actions.setPinned(true, for: f)
-    XCTAssertTrue(f.isPinned && a.pinned)
-    let quick = actions.ensureQuick()
-    XCTAssertTrue(actions.moveFolder(f, to: quick))
-    XCTAssertFalse(f.isPinned)
-    XCTAssertFalse(a.pinned)
-    XCTAssertTrue(FolderLayout.folder(of: a) === f)
-    undoOnce()
-    XCTAssertTrue(f.workspace === ws)
-    XCTAssertTrue(f.isPinned && a.pinned, "locked again")
-    XCTAssertTrue(FolderLayout.folder(of: a) === f)
-  }
-
   /// An empty folder moves too: at the end of the target's Main, after its last page.
   func testAnEmptyFolderMovesToTheEndOfTheTargetsMain() {
     tab("a")

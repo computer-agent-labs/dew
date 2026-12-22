@@ -194,20 +194,13 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.goToPage(8), keyboardShortcut: true)
     XCTAssertEqual(context.primaryTabID, mainTabs.last?.id, "index 8 jumps to the last page in the active pane")
 
-    // Toggle lock page locks then unlocks; in Quick it is refused.
+    // Toggle lock page locks then unlocks.
     context.primaryTabID = context.tabs[0].id
     context.tabs[0].isPinned = false
     env.run(.togglePinPage, keyboardShortcut: true)
     XCTAssertTrue(context.tabs[0].isPinned)
     env.run(.togglePinPage, keyboardShortcut: true)
     XCTAssertFalse(context.tabs[0].isPinned)
-    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
-                                 isSpecial: true, tabCount: 1, isQuick: true)
-    context.workspaces.append(quick)
-    context.tabs[0].workspaceID = quick.id
-    context.currentWorkspaceID = quick.id
-    env.run(.togglePinPage, keyboardShortcut: true)
-    XCTAssertFalse(context.tabs[0].isPinned, "Quick pages cannot be locked")
   }
 
   /// With the address in the sidebar the sidebar toggle enters and leaves Focus on its own curve (fastSnap), so the
@@ -263,28 +256,25 @@ final class CommandRegistryTests: XCTestCase {
   /// Command rows put "– " before their subtitle themselves (`LazySearchRow`): one in the subtitle showed "– – …".
   func testNoCommandSubtitleStartsWithADash() {
     context.workspaces.append(WorkspaceSummary(title: "Scratch", icon: ""))
-    context.workspaces.append(WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
-                                               isSpecial: true, isQuick: true))
-    XCTAssertEqual(env.row(.deleteAllEmptyWorkspaces)?.subtitle?.contains("1"), true, "an empty Quick isn't one to delete")
+    context.workspaces.append(WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon,
+                                               isSpecial: true, isAgents: true))
+    XCTAssertEqual(env.row(.deleteAllEmptyWorkspaces)?.subtitle?.contains("1"), true, "an empty Agent hub isn't one to delete")
     for id in env.registry.ids {
       guard let subtitle = env.row(id)?.subtitle else { continue }
       XCTAssertFalse(subtitle.hasPrefix("–") || subtitle.hasPrefix("-"), "\(id.rawValue): \(subtitle)")
     }
   }
 
-  /// In Quick, Lock is off and its name, icon and settings are Dew's.
-  func testInQuickPinAndWorkspaceEditsAreDisabled() {
-    let ids: [CommandID] = [.pinMainPage, .editWorkspaceTitle, .editWorkspaceIcon, .editWorkspaceSettings]
-    XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, [], "a page shown in a workspace of the person's")
-    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
-                                 isSpecial: true, tabCount: 1, isQuick: true)
-    context.workspaces.append(quick)
-    context.tabs[0].workspaceID = quick.id
-    context.currentWorkspaceID = quick.id
+  /// Agent hub's name, icon and settings are Dew's; any other workspace's are the person's.
+  func testInAgentHubWorkspaceEditsAreDisabled() {
+    let ids: [CommandID] = [.editWorkspaceTitle, .editWorkspaceIcon, .editWorkspaceSettings]
+    XCTAssertEqual(([.pinMainPage] + ids).filter { env.row($0)?.disabled == true }, [], "a page shown in a workspace of the person's")
+    let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon,
+                                  isSpecial: true, tabCount: 1, isAgents: true)
+    context.workspaces.append(agents)
+    context.tabs[0].workspaceID = agents.id
+    context.currentWorkspaceID = agents.id
     XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, ids)
-    XCTAssertEqual(env.row(.pinMainPage)?.subtitle, BrowserActions.moveOutOfQuickFirst)
-    XCTAssertEqual(env.row(.tidyWorkspace)?.title, "Organize \(Workspace.quickTitle)")
-    XCTAssertEqual(env.row(.goToQuick)?.title, Workspace.quickTitle)
   }
 
   func testRowShortcutsComeFromMappingOrFixedShortcut() {
@@ -1167,10 +1157,10 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   /// The New Page's own search comes back only where it was: on a New Page that showed it (never one a floating bar
-  /// left, Quick's), in the pane it was in when the keyboard is in neither (a bar over a Side New Page closed; each
+  /// left), in the pane it was in when the keyboard is in neither (a bar over a Side New Page closed; each
   /// window its own), and not under the tour's card (`newPageSearchComesBackByItself`).
   func testTheNewPagesOwnSearchComesBackOnlyWhereItWas() {
-    // Quick's New Page with its floating bar closed: no search of its own comes on it.
+    // A New Page whose floating bar closed: no search of its own comes on it.
     context.newPage(inSide: false)
     XCTAssertFalse(env.restoreEmbeddedNewPageSearch(), "a New Page no own search showed on")
     XCTAssertNil(env.modals.modal)

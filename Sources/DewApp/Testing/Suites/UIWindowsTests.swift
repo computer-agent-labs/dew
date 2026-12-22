@@ -238,9 +238,9 @@ extension UISuites {
       ctx.expect(ctx.isDisplayed(d, w2, b["b"]), "B's page stays in the second window")
     }
 
-    // File › New Window with every workspace shown opens on Quick when no window shows it. Quick is a tile in
-    // every window, the first of Dew's own (on the left), and "+" stays "+".
-    s.test("windows: a new window on Quick; every window draws Quick first of Dew's own and keeps its \"+\"", timeout: 60,
+    // Every window draws Agent hub after the person's workspaces and keeps its "+"; a window closed with its New Page
+    // unused leaves its workspace, without that page.
+    s.test("windows: a second window on another workspace; both draw Agent hub and keep their \"+\"; closed, its workspace stays without its unused New Page", timeout: 60,
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -249,25 +249,25 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: a.ws)
       _ = try await ctx.readyBrowser(d, w, a["a"])
       try await ctx.waitUntil("the first window has its \"+\"", timeout: 3) { first.sidebar.dropFrames.newWorkspaceButton != nil }
-      let quick = try ctx.unwrap(first.library.workspaces.first(where: \.isQuick), "Quick, made at launch")
+      let agents = first.actions.ensureAgents()
+      let other = first.actions.createWorkspace(title: "Plus B", icon: "🪟", goTo: false)
+      ctx.onCleanup { if first.library.workspaces.contains(other) { first.actions.deleteWorkspace(other, undoable: false, userInitiated: false) } }
       let workspaceCount = first.library.workspaces.count
       ctx.capture(w, "windows-plus-first-before-new-window")
 
-      // What New Window does when no workspace is free (the profile here may have one free, so its branch is taken by
-      // hand): a window on Quick, a New Page there.
-      let second = windows.openWindow(showing: quick, frame: nil)
+      let second = windows.openWindow(showing: other, frame: nil)
       second.newPage(inSide: false)
       let w2 = try ctx.unwrap(second.window, "second window")
       ctx.onCleanup { if !second.isClosed { w2.close() } }
-      try await ctx.waitUntil("the second window is the active one, on Quick", timeout: 4) {
-        windows.active === second && second.currentWorkspace === quick
+      try await ctx.waitUntil("the second window is the active one, on its workspace", timeout: 4) {
+        windows.active === second && second.currentWorkspace === other
       }
       ctx.expectEqual(first.library.workspaces.count, workspaceCount, "no workspace made for the window")
 
-      // Both windows draw Quick, the first of Dew's own, and keep "+"; ⌘ numbers reach it from both.
+      // Both windows draw Agent hub, the last, and keep "+"; ⌘ numbers reach it from both (with nine or fewer).
       for (name, app) in [("first", first), ("second", second)] {
-        ctx.expect(app.drawnWorkspaces.first(where: \.isSpecial) === quick, "Quick is the first of Dew's own", name)
-        ctx.expect(app.numberedWorkspaceIDs.contains(quick.id), "⌘ numbers reach Quick", name)
+        ctx.expect(app.drawnWorkspaces.last === agents, "Agent hub is drawn last", name)
+        if app.drawnWorkspaces.count <= 9 { ctx.expect(app.numberedWorkspaceIDs.contains(agents.id), "⌘ numbers reach Agent hub", name) }
       }
       try await ctx.waitUntil("each window keeps its \"+\"", timeout: 4) {
         first.sidebar.dropFrames.newWorkspaceButton != nil && second.sidebar.dropFrames.newWorkspaceButton != nil
@@ -277,11 +277,11 @@ extension UISuites {
       ctx.capture(w, "windows-plus-first-after-new-window")
       ctx.capture(w2, "windows-plus-new-window")
 
-      // The second window closed with Quick's New Page unused: Quick stays.
+      // The second window closed with its New Page unused: the workspace stays, the page goes.
       w2.close()
       try await ctx.waitUntil("the second window closes", timeout: 4) { second.isClosed }
-      ctx.expect(first.library.workspaces.contains(quick), "Quick stays when its window closes")
-      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "its unused New Page goes")
+      ctx.expect(first.library.workspaces.contains(other), "the workspace stays when its window closes")
+      ctx.expect(!other.tabs.contains(where: \.isFreshNewPage), "its unused New Page goes")
     }
 
     // ⇧⌘N (Classic: Chrome's New Incognito Window) showed the new window in Magic's light chrome on New Page's gradient
@@ -410,7 +410,7 @@ extension UISuites {
       try await ctx.waitUntil("a second window opens", timeout: 5) { windows.open.count == 2 }
       await ctx.sleep(1.5)
       ctx.log("FILM ordinary-window: \(try await film.finish()) frames; its workspace: "
-              + (windows.open.first { $0 !== first }?.currentWorkspace.map { $0.isQuick ? "Quick" : "another" } ?? "-"))
+              + (windows.open.first { $0 !== first }?.currentWorkspace.map(\.displayTitle) ?? "-"))
       let frames = PrivateWindowFirstFrames.film(filmed)
       ctx.log(PrivateWindowFirstFrames.timing(frames, keyAt: keyAt, firstFrameUptime: film.firstFrameUptime))
       ctx.log("film brightness: " + frames.map { String(format: "%.0f", $0.luma) }.joined(separator: " "))

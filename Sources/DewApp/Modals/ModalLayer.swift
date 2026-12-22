@@ -451,7 +451,7 @@ final class ModalLayer: NSView {
       - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centered.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centered on its modal's box, which may be narrower.
-    let wide = content is WideDialog || content is AutoSyncModal || content is MoveLinkRulesModal || content is any WideModal
+    let wide = content is WideDialog || content is AutoSyncModal || content is MoveLinkRulesModal
     // A skinny card may widen to hold its buttons' row or its title (`ModalButtonRow`): the card's own width, no
     // wider than the layer less 20 pt each side (a mini-window's page: `ModalCardWidth.room`).
     PromptCard.fitAll(in: content, room: bounds.width - 40)
@@ -473,7 +473,6 @@ final class ModalLayer: NSView {
         - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       (content as? WideDialog)?.maxHeight = offered
       (content as? MoveLinkRulesModal)?.maxHeight = offered
-      (content as? any WideModal)?.maxHeight = offered
       height = content.fittingSize.height
     } else if content is ModalSearchList || content is RenameTabModal || content is FavoritePickerView || content is PreferencesView
                 || content is SizedModal {
@@ -806,8 +805,6 @@ enum CommandDialogs {
   static func showsNothing(_ modal: Modal) -> Bool {
     switch modal {
     case .extensionRequestPrompt, .extensionPermissionsPrompt, .extensionPopup: return true
-    // Organize's sheet with its session already gone: nothing.
-    case .organizeQuick: return true
     default: return false
     }
   }
@@ -931,9 +928,6 @@ enum CommandDialogs {
     // Backend stubs: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return MoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
-    case .organizeQuick:
-      // Organize's sheet: the private side's (`ModalsExtras.organizeQuick`).
-      return AppExtras.modals?.organizeQuick(app: app, env: env)
     case .askForName:
       return askForName(env: env, app: app)
     case .workspaceOverview:

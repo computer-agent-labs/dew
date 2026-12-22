@@ -5639,7 +5639,7 @@ public final class TabRuntime {
     // in a kept profile while a private workspace is current is from an extension not allowed there, or is an extension
     // page: never a private page, it's the extension's own tab, and the extension reaches it by its id (Dashlane's
     // security check: `tabs.sendMessage` to the tab it created), which an off-the-record copy wouldn't have. It goes,
-    // with Chrome's browser, to the workspace on its profile used last, else (the shared profile) Quick, as Chrome opens
+    // with Chrome's browser, to the workspace on its profile used last, else (the shared profile) to a new one on Personal, as Chrome opens
     // a tab of an extension not allowed in Incognito in a normal window, and as a shared favorite's links do
     // (`BrowserActions.workspace(forLinksOf:)`). Only with no such workspace (a separate profile none is on), or on an
     // engine without the patch, does it load its URL off the record there (`adopt`).
@@ -5697,12 +5697,12 @@ public final class TabRuntime {
     // in its kept profile, and those stay private pages (off the record) as before, until the engine carries the patch.
     // A page opened again by its address (no Chrome browser) never becomes a private page.
     if workspace?.isPrivate == true, !profile.isIncognito, engine.extensionsSeePrivatePages || !hasBrowser {
-      workspace = library.workspaceToOpen(onEngineProfile: profile) ?? (profile == .shared || !hasBrowser ? actions.ensureQuick() : workspace)
+      workspace = library.workspaceToOpen(onEngineProfile: profile) ?? (profile == .shared || !hasBrowser ? actions.workspaceForPersonalPages() : workspace)
     }
     // Nor in the Agents hub, which holds agents' chats and their pages: the workspace on its profile used last, else
-    // Quick, as a shared favorite's links go.
+    // one on Personal, as a shared favorite's links do.
     if let current = workspace, current.isAgents {
-      workspace = library.workspaceToOpen(onEngineProfile: profile) ?? actions.ensureQuick()
+      workspace = library.workspaceToOpen(onEngineProfile: profile) ?? actions.workspaceForPersonalPages()
     }
     return workspace
   }

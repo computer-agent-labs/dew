@@ -39,7 +39,6 @@ import DewCore
     // Silence background hints that test setup (row clicks, workspaces, pages) would otherwise open accidentally.
     hints.send(.signal(.recentPagesOpened))
     hints.send(.signal(.sideOpened))
-    hints.send(.signal(.quickOpened))
     hints.send(.signal(.sidebarCreateOpened))
     hints.send(.signal(.agentsHubOpened))
     hints.send(.signal(.workspaceArchived))

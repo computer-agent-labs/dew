@@ -45,7 +45,7 @@ final class ProfilesTests: XCTestCase {
   func testAProfilesCardCountsTheWorkspacesItsListShows() {
     let archived = Fixture.workspace("Old", in: library)
     actions.archiveWorkspace(archived)
-    library.ensureQuick()
+    library.ensureAgents()
     let incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
     XCTAssertEqual(library.workspaces(onProfile: BrowserProfile.personalID).count, 4, "every workspace on Personal")
@@ -104,7 +104,7 @@ final class ProfilesTests: XCTestCase {
     let made = actions.createWorkspace(title: "New", icon: "🆕", goTo: false)
     XCTAssertEqual(made.profileID, work.id)
     XCTAssertEqual(actions.createUntitledWorkspace(goTo: false).profileID, work.id, "an untitled one too (a new window's)")
-    XCTAssertNil(actions.ensureQuick().profileID, "not Quick: it's on Personal for good")
+    XCTAssertNil(actions.ensureAgents().profileID, "not Agent hub: it's on Personal for good")
     let incognito = actions.createPrivateWorkspace(goTo: false)
     XCTAssertEqual(incognito.profileID, work.id, "kept for when Incognito is turned off")
     XCTAssertNil(incognito.persistentProfile)
@@ -154,12 +154,10 @@ final class ProfilesTests: XCTestCase {
     actions.setProfile(work.id, for: home)
     let favorite = BrowserTab(url: URL(string: "https://mail.example")!, title: "Mail")
     library.insertFavorite(favorite, in: .shared)
-    let ws = try XCTUnwrap(actions.workspace(forLinksOf: favorite), "no workspace on Personal: Quick")
-    XCTAssertTrue(ws.isQuick, "pages without a home go to Quick")
-    XCTAssertNil(ws.profileID, "on the applet's profile, not the default")
+    let ws = try XCTUnwrap(actions.workspace(forLinksOf: favorite), "no workspace on Personal: one is found or made")
+    XCTAssertNil(ws.profileID, "on the favorite's profile, with its sign-ins: not the current workspace's, nor the default")
     XCTAssertEqual(ws.favoriteScope, .shared)
-    XCTAssertTrue(actions.workspace(forLinksOf: favorite) === ws, "the same Quick each time, not a new workspace")
-    XCTAssertEqual(library.workspaces.filter(\.isQuick).count, 1)
+    XCTAssertTrue(actions.workspace(forLinksOf: favorite) === ws, "the same one each time, not a new workspace")
   }
 
   func testRenamingAndColors() {

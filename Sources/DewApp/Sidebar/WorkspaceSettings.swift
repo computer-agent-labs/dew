@@ -5,8 +5,8 @@ import DewCore
 /// workspace's title (its arrow at the pill), 310 pt, 15 pt in, on the theme's background at the frame's glass fill: the
 /// icon (a 35 pt button, the primary at 8 % hovered or while its picker is open), the name field (title 3 medium, on the
 /// background a step lighter, r10) with Save / Cancel / Surprise me / Delete once there's something to do; then
-/// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…), Incognito and the workspace's
-/// own colors (Theme: the app theme it follows or the colors' names, over tiles: App, three colors, ••• for the picker).
+/// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…), Incognito, the shortcut that
+/// goes to the workspace (`WorkspaceShortcutButton`) and its own colors (Theme: the app theme it follows or the colors' names, over tiles: App, three colors, ••• for the picker).
 /// Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
@@ -30,6 +30,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private let incognitoLabel = Label(labelWithString: "Incognito")
   private let incognitoHelp = HelpIcon()
   private let incognito = NSSwitch()
+  private let shortcutLabel = Label(labelWithString: "Shortcut")
+  private let shortcutHelp = HelpIcon()
+  private let shortcutButton: WorkspaceShortcutButton
   private let themeLabel = Label(labelWithString: "Theme")
   private let themeHelp = HelpIcon()
   /// The workspace's colors in words (`Workspace.theme`): the app theme it follows ("Magic"), or their names ("Lilac",
@@ -121,6 +124,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     field = SidebarNSTextField(fieldSize: 15, weight: .medium, autoFocus: workspace.liveState.editingAttribute == .title,
                                accent: app.palette.accent)
     themeStrip = ThemeStrip(app: app, workspace: workspace)
+    shortcutButton = WorkspaceShortcutButton(app: app, workspace: workspace)
     super.init(frame: .zero)
     wantsLayer = true
     iconButton.radius = 10
@@ -163,15 +167,19 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     addSubview(action)
     DewType.track(preferences, 11, weight: .medium)  // subheadline
     preferences.textColor = .textSecondary
-    for label in [profileLabel, incognitoLabel, themeLabel] { DewType.track(label, 13, weight: .medium) }
+    for label in [profileLabel, incognitoLabel, shortcutLabel, themeLabel] { DewType.track(label, 13, weight: .medium) }
     incognitoBox.wantsLayer = true
     incognitoBox.addSubview(incognito)
     DewType.track(themeValue, 13)
     themeValue.textColor = .textSecondary
     themeValue.lineBreakMode = .byTruncatingTail
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox,
-                 themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { addSubview(view) }
+                 shortcutLabel, shortcutHelp, shortcutButton, themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { addSubview(view) }
     ViewAnchors.tag(themeLabel, "workspaceSettings.theme")
+    shortcutButton.resized = { [weak self] in
+      self?.needsLayout = true
+      self?.fittingSizeChanged?()
+    }
     profileButton.action = { [weak self] in self?.openProfiles() }
     profileButton.opensMenu { [weak self] in self?.profileItems ?? [] }
     ViewAnchors.tag(profileButton, "profilePicker.\(workspace.id.uuidString)")
@@ -185,6 +193,9 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
         workspace?.isPrivate == true ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint
       }, kind: .info),
       ToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }, kind: .info),
+      ToolTip(on: shortcutHelp, app: app, text: { [weak self] in
+        [self?.shortcutButton.clash, WorkspaceProfileTexts.shortcutHint].compactMap { $0 }.joined(separator: " ")
+      }, kind: .info),
       ToolTip(on: themeHelp, app: app, text: { [weak workspace] in
         workspace?.isPrivate == true ? WorkspaceProfileTexts.themeWhileIncognitoHint : WorkspaceProfileTexts.themeHint
       }, kind: .info),
@@ -274,6 +285,11 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   private var preferencesHeight: CGFloat { ceil(preferences.intrinsicContentSize.height) }
   private var profileRowHeight: CGFloat { max(ceil(profileLabel.intrinsicContentSize.height), 16, ceil(profileButton.fittingSize.height)) }
   private var incognitoRowHeight: CGFloat { max(ceil(incognitoLabel.intrinsicContentSize.height), 16, ceil(incognito.intrinsicContentSize.height)) }
+  /// The Shortcut row: an incognito workspace's keys would be saved and synced, so it has none (`WorkspaceCommands.hasCommand`).
+  private var showsShortcutRow: Bool { !shown.isPrivate && !shown.playground }
+  private var shortcutRowHeight: CGFloat {
+    max(ceil(shortcutLabel.intrinsicContentSize.height), 16, ceil(shortcutButton.fittingSize.height))
+  }
   /// The Theme row: not in the tour's Playground, which stays on the app's theme (`WorkspaceTheme.allows`).
   private var showsThemeRow: Bool { !shown.builtIn }
   /// 12 above, the label's line, 8, the strip.
@@ -282,7 +298,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   }
   private var themeLineHeight: CGFloat { max(ceil(themeLabel.intrinsicContentSize.height), 16, ceil(themeValue.intrinsicContentSize.height)) }
   private var settingsHeight: CGFloat {
-    preferencesHeight + 12 + profileRowHeight + 12 + incognitoRowHeight + themeRowHeight + extensionsHeight
+    preferencesHeight + 12 + profileRowHeight + 12 + incognitoRowHeight + (showsShortcutRow ? 12 + shortcutRowHeight : 0)
+      + themeRowHeight + extensionsHeight
   }
 
   override var fittingSize: NSSize {
@@ -357,6 +374,8 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     themeValue.stringValue = shown.theme?.colorNames ?? shown.appTheme.title
     themeStrip.show(shown.theme, appTheme: shown.appTheme, enabled: !shown.isPrivate)
     for view in [themeLabel, themeHelp, themeValue, themeStrip] as [NSView] { view.isHidden = !showsThemeRow }
+    for view in [shortcutLabel, shortcutHelp, shortcutButton] as [NSView] { view.isHidden = !showsShortcutRow }
+    if !showsShortcutRow || editing == .icon { shortcutButton.stopRecording() }
     field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true
@@ -487,6 +506,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
   /// `replaced`: the title taking over shows them again at once (`anchorWillLeave`), in a new view, so these go now
   /// too.
   func popoverClosed(replaced: Bool = false) {
+    shortcutButton.stopRecording()
     if replaced || app.library.workspace(withID: workspace.id) == nil { ViewAnchors.untag(field) }
     // Handed to the colors' picker while being named: the name isn't given yet; the settings come back with it.
     guard workspace.liveState.namingHandoff == nil else { return }
@@ -545,7 +565,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     // the swap's ease while the picker fades over them (the height snaps: `fittingSize` changes at once).
     let fadeMotion = laidOutPicker != nil && laidOutPicker != showsPicker ? swapMotion : nil
     laidOutPicker = showsPicker
-    for view in ([preferences, profileHelp, incognitoHelp, incognitoBox, themeHelp, themeValue] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
+    for view in ([preferences, profileHelp, incognitoHelp, incognitoBox, shortcutHelp, shortcutButton, themeHelp, themeValue] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
       Self.fade(view, to: showsPicker ? 0 : 1, motion: fadeMotion)
     }
     // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`). Theme's too.
@@ -575,6 +595,10 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     let ss = incognito.intrinsicContentSize
     row(incognitoLabel, incognitoHelp, dimmed: false, incognitoBox, ss, height: incognitoRowHeight)
     incognito.frame = CGRect(origin: .zero, size: ss)
+    if showsShortcutRow {
+      shortcutLabel.textColor = .textPrimary
+      row(shortcutLabel, shortcutHelp, dimmed: false, shortcutButton, shortcutButton.fittingSize, height: shortcutRowHeight)
+    }
     if showsThemeRow {
       themeLabel.textColor = .textPrimary
       let vs = themeValue.intrinsicContentSize

@@ -149,7 +149,7 @@ public enum StripSectionTarget: Equatable {
     switch self {
     case .empty, .create(.side): return !session.movesGroup
     case .create(.main): return true
-    case .pin: return PinnedSection.isEnabled && !workspace.isQuick
+    case .pin: return PinnedSection.isEnabled
     }
   }
 
@@ -306,7 +306,7 @@ public struct SidebarStripRow {
     let items = SidebarStripItems.items(for: workspace)
     let pinned = items.filter(\.inPinnedSection)
     let pinnedStart = row.gaps.count
-    if PinnedSection.isEnabled && !workspace.isQuick && !workspace.isAgents {
+    if PinnedSection.isEnabled && !workspace.isAgents {
       row.addTopLevel(pinned, dragged: dragged, session: session, side: false)
     }
     row.pinnedGaps = pinnedStart..<row.gaps.count

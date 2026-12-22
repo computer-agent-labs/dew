@@ -61,7 +61,6 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .savePage), ["command", "d"])
     XCTAssertEqual(store.keycaps(for: .focusMode), ["shift", "command", "f"])
     XCTAssertEqual(store.keycaps(for: .copyLinkMainPage), ["shift", "command", "c"])
-    XCTAssertEqual(store.keycaps(for: .goToQuick), ["control", "q"])
     // Commands without a modified key keep Dew's single key while single keys are on.
     XCTAssertEqual(store.keycaps(for: .selectMainPage), ["x"])
     XCTAssertEqual(store.keycaps(for: .goBackInSideView), ["shift", "["])
@@ -91,7 +90,7 @@ final class ShortcutHintTests: XCTestCase {
     // Single keys turned on (Classic starts with them off, and then they're off for that reason first).
     env.settings.settings.enableSingleKeyShortcuts = true
     // Classic gives these a modified key as well: that one is shown, never the single key the page keeps.
-    for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode, .goToQuick, .toggleCheatSheet, .copyLinkMainPage] {
+    for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode, .toggleCheatSheet, .copyLinkMainPage] {
       let shown = store.displayShortcut(for: id)
       XCTAssertFalse(shown?.isSingleKey ?? true, "\(id): \(String(describing: shown))")
     }
@@ -133,7 +132,7 @@ final class ShortcutHintTests: XCTestCase {
     env.setMappingMode(.modern)
     env.setShortcutPreference(.preferWebsite)
     // Modern has only the single keys for these: none is shown.
-    for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode, .goToQuick] {
+    for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode] {
       XCTAssertEqual(store.keycaps(for: id), [], "\(id): Modern, Always the website picked by hand")
     }
     // Single keys off says that first.
@@ -265,7 +264,6 @@ final class ShortcutHintTests: XCTestCase {
     let classic = makeStore(.classic)
     let expected: [(CommandID, modern: [String], classic: [String])] = [
       (.doneMainPage, ["d"], ["command", "w"]),
-      (.goToQuick, ["q"], ["control", "q"]),
       (.toggleAssistant, ["a"], ["command", "option", "a"]),
       (.sendToSideView, ["shift", "arrow.right"], ["shift", "control", "arrow.right"]),
       (.undoLastAction, ["z"], ["command", "z"]),

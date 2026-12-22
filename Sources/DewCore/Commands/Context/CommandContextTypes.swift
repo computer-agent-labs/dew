@@ -174,10 +174,8 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var icon: String
   /// Uploaded icon image, if any.
   public var iconURL: URL?
-  /// Dew's own (Junk drawer, Agents): can't be archived/deleted.
+  /// Dew's own (Agents): can't be archived/deleted.
   public var isSpecial: Bool
-  /// Quick (the one inbox): its name, icon and settings are Dew's; nothing in it is pinned.
-  public var isQuick: Bool
   /// Agents (the hub, where agents' threads are): its name, icon and settings are Dew's.
   public var isAgents: Bool
   /// Offered where a person picks a workspace to move pages to (`Workspace.isMoveTarget`).
@@ -201,10 +199,10 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var lastAccessed: Date?
   /// The tour's Playground (`Workspace.playgroundWorkspaceID`).
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
-  /// One of Dew's own (Junk drawer, Agent hub, the Playground): can't be archived or deleted.
+  /// One of Dew's own (Agent hub, the Playground): can't be archived or deleted.
   public var isBuiltIn: Bool { isSpecial || isPlayground }
 
-  /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground, then Junk drawer.
+  /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground.
   /// Never Agents, the agents' hub, unless it is `kept`: an older rule that names it keeps showing where its links go
   /// until it's moved or removed.
   public static func linkRuleChoices(_ workspaces: [WorkspaceSummary], keeping kept: UUID? = nil) -> [WorkspaceSummary] {
@@ -215,19 +213,16 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   /// "Other links open in"'s first choice, the workspace the active window shows (`OpenInWorkspace.currentWorkspace`).
   public static let currentWorkspaceLinkFallbackTitle = "Current workspace"
 
-  /// "Other links open in"'s choices (Waypoints' footer): Current workspace first (a divider under it), then the person's
-  /// workspaces, no incognito one, then Junk drawer last, the default. Picking Junk drawer saves its id, so an older Mac
-  /// sends those links to its Junk drawer; it's the one shown for the default (`.junkDrawer`) too (`selectedLinkFallback`).
+  /// "Other links open in"'s choices (Waypoints' footer): Current workspace first, the default (a divider under it), then the person's
+  /// workspaces, no incognito one.
   public static func linkFallbackChoices(_ workspaces: [WorkspaceSummary]) -> [(title: String, place: PagePreference.OpenInWorkspace)] {
     let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { !$0.isBuiltIn && !$0.isPrivate }
       .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace(workspaceID: $0.id)) }
-    let junk = workspaces.first(where: \.isQuick).map { IconText.titleWithIcon($0) } ?? "\(Workspace.quickTitle) \(Workspace.quickIcon)"
     return [(currentWorkspaceLinkFallbackTitle, .currentWorkspace)] + own
-      + [(junk, PagePreference.OpenInWorkspace(workspaceID: Workspace.quickWorkspaceId))]
   }
 
-  /// The choice of `choices` (`linkFallbackChoices`) that `openIn` names, by the workspace its links open in: the word,
-  /// Junk drawer's id and External links' old one all select Junk drawer. Nil for a workspace that isn't a choice.
+  /// The choice of `choices` (`linkFallbackChoices`) that `openIn` names, by the workspace its links open in.
+  /// Nil for a workspace that isn't a choice.
   public static func selectedLinkFallback(_ openIn: PagePreference.OpenInWorkspace,
                                           in choices: [(title: String, place: PagePreference.OpenInWorkspace)]) -> Int? {
     if openIn == .currentWorkspace { return choices.firstIndex { $0.place == .currentWorkspace } }
@@ -237,7 +232,7 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
               hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,
-              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false, isAgents: Bool = false,
+              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isAgents: Bool = false,
               glyph: String? = nil) {
     self.id = id; self.title = title; self.icon = icon; self.iconURL = iconURL; self.isSpecial = isSpecial; self.isPrivate = isPrivate
     let lower = title.lowercased()
@@ -245,7 +240,6 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
     self.titleTokens = SearchTokens(lower)
     self.hasOwnProfile = hasOwnProfile
     self.profileID = profileID
-    self.isQuick = isQuick
     self.isAgents = isAgents
     self.glyph = glyph
     self.closesWhenEmpty = closesWhenEmpty; self.archivedAt = archivedAt; self.tabCount = tabCount; self.lastAccessed = lastAccessed

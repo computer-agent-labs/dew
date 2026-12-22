@@ -177,16 +177,8 @@ final class HintSystem {
     var showedSidebar = false
     /// Steps this tour leaves out, decided once and kept: the dots count the same from the first card to the last.
     var leftOut: Set<TourStep>?
-    /// Workspaces step: they hopped to another workspace (Quick, Agents, or another space) and need to return.
+    /// Workspaces step: they hopped to another workspace and need to return.
     var hopped = false
-    /// The outward hop was done manually by the user (not Show me).
-    var hoppedByUser = false
-    /// Show me hopped for them: the card there says where they are, and its one button is Hop back (`TourCopy.bodyDemo`).
-    var hopDemo = false
-    /// Whether Quick held zero real pages when this hop entered it (decides if Esc returns to the stage workspace).
-    var quickWasEmptyBeforeHop = false
-    /// Quick is currently shown in another window: show the local workspace / Next fallback instead of stealing focus.
-    var quickInOtherWindow = false
     /// Dew Agent panel was already open when `.askDew` prepared (advances without practice credit).
     var dewAgentWasOpenAtPrepare = false
     /// The sidebar step one part at a time (`HintLook.sidebarOneAtATime`): the part its card is on.
@@ -353,8 +345,6 @@ final class HintSystem {
     // The two-launch rule ended it just now (`HintEngine.launched`): onboarding's setup kept across the quit goes too.
     if touring, !engine.ledger.tour.isActive { tourGaveUpAtLaunch = true }
     if setupDone, !engine.ledger.setupFinished { send(.setupFinished(cohort: .fresh, tour: false)) }
-    // A link that launched Dew landed in Junk drawer before Tips listened: told now, in this launch's session.
-    services?.actions.hints.releaseHeldLinkArrival()
     // A tour cut short by a quit after it ended: sweep any lingering practice pages or legacy Playground.
     if !engine.ledger.tour.isActive { sweepPracticePages() }
   }
@@ -763,7 +753,7 @@ final class HintSystem {
     if services.preferences.allowCommandLineControl || !services.library.agentThreads.isEmpty || AppExtras.hints?.agentMarksShown == true {
       context.flags.insert(.hasConnectedAgent)
     }
-    // The workspaces the person made or was given: not incognito ones or Dew's own (Junk drawer, Agent hub, the Playground).
+    // The workspaces the person made or was given: not incognito ones or Dew's own (Agent hub, the Playground).
     context.stats[.workspaces] = services.library.workspaces.filter { !$0.isPrivate && !$0.isBuiltIn }.count
     context.stats[.windowWidth] = Int(window.frame.width)
     context.stats.merge(statOverrides) { _, forced in forced }
@@ -1510,15 +1500,11 @@ final class HintSystem {
     return row.phase == .open || row.phase == .opening
   }
 
-  /// The Workspaces step's card names ⋯ in `window`: shows without the pointer, lit (Beat 1 header beat in row mode,
-  /// or column mode where there is no drop-down header beat).
+  /// The Workspaces step's card names ⋯ in `window` (with the workspace column): shows without the pointer, lit.
   func tourShowsWorkspaceMenu(inWindow window: Int?) -> Bool {
     guard let card = tourCard, card.step == .workspaceRow || card.step == .workspaces, !card.hidden, !(tour?.hopped ?? false) else { return false }
     guard card.windowNumber == window else { return false }
-    if card.step == .workspaces, let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }), rowIsOn(app) {
-      return !workspaceRowShowsOpen(app)
-    }
-    return true
+    return card.step == .workspaceRow || services?.windows.open.first { $0.window?.windowNumber == window }.map(rowIsOn) != true
   }
 
   /// Visual cue on the closed workspace title in `window` during the Workspaces step:
@@ -1749,24 +1735,10 @@ final class HintSystem {
           return
         }
       }
-      // Quick shown in another window: card button is "Next", advances without stealing another window or granting credit.
-      if tour.quickInOtherWindow && !tour.hopped {
-        return send(.tourStepDone(.workspaces, performed: false))
-      }
       let stage = currentStageWorkspace(for: app)
       if !tour.hopped, app.currentWorkspace === stage || stage == nil {
-        let quick = actions.ensureQuick()
-        guard !services.library.isShownInOtherWindow(quick) else {
-          return send(.tourStepDone(.workspaces, performed: false))
-        }
-        // Show me switches cleanly into Quick without opening Lazy Search, so the away card with "Hop back" stays visible.
-        actions.hints.automated { actions.goToWorkspace(quick, userInitiated: false) }
-        guard app.currentWorkspace === quick else { return }
-        self.tour?.hopped = true
-        self.tour?.hoppedByUser = false
-        self.tour?.hopDemo = true
-        if rowIsOn(app) { app.workspaceRow?.pinOpen() }
-        refreshTour()
+        // "Next": switching is theirs to try, not asked for.
+        send(.tourStepDone(.workspaces, performed: false))
       } else {
         // "Hop back": returns directly to the starting workspace and advances with `performed: false`.
         actions.hints.automated {
@@ -2332,18 +2304,14 @@ final class HintSystem {
           run.showedSidebar = true
           showSidebarForTour(in: app)
         }
-        if tourAskedFor {
-          run.quickInOtherWindow = services.library.isShownInOtherWindow(actions.ensureQuick())
-        } else if rowIsOn(app) {
-          app.workspaceRow?.pinOpen()
-        }
+        if !tourAskedFor, rowIsOn(app) { app.workspaceRow?.pinOpen() }
       case .askDew:
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
           run.leftOut = (run.leftOut ?? []).union([.askDew])
           tour = run
           return send(.tourStepDone(.askDew, performed: false))
         }
-        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents || $0.isQuick }) == true, let stage {
+        if app.currentWorkspace.map({ $0.isPlayground || $0.isAgents }) == true, let stage {
           actions.hints.automated { actions.goToWorkspace(stage, userInitiated: false) }
           app.refreshDisplayedTabs(immediately: true)
         }
@@ -2383,16 +2351,9 @@ final class HintSystem {
       if rowIsOn(app), app.workspaceRow?.phase == .opening || app.workspaceRow?.phase == .open {
         cancelWorkspaceOpenDemo()
       }
-      let quickElsewhere = services.library.isShownInOtherWindow(actions.ensureQuick())
-      if run.quickInOtherWindow != quickElsewhere {
-        run.quickInOtherWindow = quickElsewhere
-        tour = run
-      }
       if run.hopped {
         if let stageID = run.stageWorkspaceID, app.currentWorkspace?.id == stageID {
-          // Returned to the starting workspace (including Quick's Esc `returnFromQuick`, which sets `userInitiated: false`).
-          let performed = run.hoppedByUser && !run.hopDemo
-          return send(.tourStepDone(.workspaces, performed: performed))
+          return send(.tourStepDone(.workspaces, performed: true))
         }
         // Starting workspace deleted, archived, or moved to another window: bypass return without practice credit.
         if currentStageWorkspace(for: app) == nil {
@@ -2463,7 +2424,7 @@ final class HintSystem {
   }
 
   /// A step's words as they are in `app`'s window: workspace row vs column, Ask Dew availability, remaining practice
-  /// pages, Quick away/other-window state.
+  /// pages, whether they're away from the starting workspace.
   private func tourCopy(_ step: TourStep, cohort: TourCohort, app: AppState?) -> TourCopy {
     let copy: TourCopy
     if step == .sidebar, HintLook.sidebarOneAtATime {
@@ -2477,15 +2438,13 @@ final class HintSystem {
       let newChat = step == .dewAgentSetup && app.map(setupNeedsNewChat) == true
       let avail = askDewAvailability(in: app ?? keyApp)
       let hasPractice = services?.actions.hasAnyPracticePages ?? false
-      let awayInQuick = app?.currentWorkspace?.isQuick == true
-      let quickElsewhere = tour?.quickInOtherWindow ?? false
       let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
       let rowOn = app.map(rowIsOn) ?? false
       let rowOpen = workspaceRowShowsOpen(app)
       copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
-                             dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
+                             dewAgentAvailability: avail, hasPracticePages: hasPractice,
                              backButton: step == .workspaces && tourBackButton(app),
-                             quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat,
+                             otherLocalWorkspace: otherLocal, newChat: newChat,
                              setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater,
                              list: rowOn && WorkspaceRowLayout.shared.isList,
                              doneButton: app.map { PageRowLayout($0.preferences.buttonLayout).shows(.pageDone) } ?? true)
@@ -2662,20 +2621,11 @@ final class HintSystem {
       return
     }
     if app.currentWorkspace?.id != stageID {
-      if !tour.hopped {
-        let quickEmpty = app.currentWorkspace.map { $0.isQuick && $0.tabs.allSatisfy(\.isFreshNewPage) && currentStageWorkspace(for: app) != nil } ?? false
-        self.tour?.hopped = true
-        self.tour?.hoppedByUser = true
-        self.tour?.hopDemo = false
-        if app.currentWorkspace?.isQuick == true {
-          self.tour?.quickWasEmptyBeforeHop = quickEmpty
-        }
-      }
+      if !tour.hopped { self.tour?.hopped = true }
       if rowIsOn(app), services?.commandSystem?.env.modals.modal == nil { app.workspaceRow?.pinOpen() }
       refreshTour()
     } else if tour.hopped {
-      let performed = tour.hoppedByUser && !tour.hopDemo
-      send(.tourStepDone(.workspaces, performed: performed))
+      send(.tourStepDone(.workspaces, performed: true))
     }
   }
 
@@ -2724,7 +2674,7 @@ final class HintSystem {
   /// `.nextWorkspace` or `.previousWorkspace` ONLY when one press lands directly on the starting workspace.
   private func hopBackCommand(from app: AppState?) -> CommandID? {
     guard let services, let app, let stage = currentStageWorkspace(for: app), let here = app.currentWorkspace else { return nil }
-    let list = services.library.visibleWorkspacesInThisWindow
+    let list = WorkspaceRing.workspaces(in: services.library, showing: here)
     guard list.count > 1, let from = list.firstIndex(of: here), let to = list.firstIndex(of: stage), from != to else { return nil }
     if (from + 1) % list.count == to { return .nextWorkspace }
     if (from - 1 + list.count) % list.count == to { return .previousWorkspace }
@@ -2868,7 +2818,7 @@ final class HintSystem {
       hidden = true
     }
     var model = tourModel(run.step, cohort: run.cohort, resumed: run.resumed, hidden: hidden, window: window.windowNumber,
-                          pointsAtControl: pointsAtControl, hopDemo: run.hopDemo, result: run.result)
+                          pointsAtControl: pointsAtControl, result: run.result)
     model.waiting = hidden && !covered
     model.waitingForWorkspaceRow = waitingForRowOpen && !covered
     if tourCard != model { tourCard = model }
@@ -2879,21 +2829,10 @@ final class HintSystem {
     watchFinaleKeys(model.step == .finale && !model.hidden)
     watchResultKeys(model.result != nil && !model.hidden)
     // While Lazy Search is open, show the tour's pill over its field (the New Page's own search's, `NewPageSearchHost`, or
-    // the floating bar's) for `.lazySearch` OR for the `.workspaces` Quick hop.
+    // the floating bar's).
     let lazySearchOpen: Bool = { if case .lazySearch = services.commandSystem?.env.modals.modal { true } else { false } }()
     var line: String?
-    if run.prepared, run.result == nil, lazySearchOpen {
-      if run.step == .lazySearch, onStage {
-        line = copy.inLazySearch
-      } else if run.step == .workspaces, let quick = app.currentWorkspace, quick.isQuick {
-        let willReturnOnEsc = run.quickWasEmptyBeforeHop
-          && !quick.tabs.isEmpty
-          && quick.tabs.allSatisfy(\.isFreshNewPage)
-          && quick.liveState.cameFrom?.workspace?.id == run.stageWorkspaceID
-          && currentStageWorkspace(for: app) != nil
-        line = willReturnOnEsc ? TourScript.quickEmptyPill : TourScript.quickOccupiedPill
-      }
-    }
+    if run.prepared, run.result == nil, lazySearchOpen, run.step == .lazySearch, onStage { line = copy.inLazySearch }
     if lazySearchLine != line { lazySearchLine = line }
     if tourDoneRow != doneRow { tourDoneRow = doneRow }
   }
@@ -2915,18 +2854,14 @@ final class HintSystem {
 
   /// A step's card with its words and keys as they are now. (UI scenarios build theirs here too.)
   func tourModel(_ step: TourStep, cohort: TourCohort, resumed: Bool, hidden: Bool, window: Int,
-                 pointsAtControl: Bool = true, hopDemo: Bool = false, result: String? = nil) -> TourCardModel {
+                 pointsAtControl: Bool = true, result: String? = nil) -> TourCardModel {
     let shownApp = services?.windows.open.first { $0.window?.windowNumber == window }
     let copy = tourCopy(step, cohort: cohort, app: shownApp)
     setRowTargets(inWindow: window)
     let shown = shownApp?.window
-    let away = step == .workspaces && copy.bodyAway != nil && (tour?.hopped == true
-      || (tour == nil && shownApp?.currentWorkspace?.isQuick == true))
-    let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
-    // In Junk drawer the card rings Junk drawer (its words name the button on its left as the way back); in another
-    // workspace, the way back itself.
-    let rawAnchor: HintAnchorID? = !away ? copy.anchor
-      : awayInQuick ? .quickButton : .homeWorkspaceTile
+    let away = step == .workspaces && copy.bodyAway != nil && tour?.hopped == true
+    // In another workspace, the card rings the way back.
+    let rawAnchor: HintAnchorID? = away ? .homeWorkspaceTile : copy.anchor
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
     // The keys are the person's own: Modern or Classic, their layout, their remaps (`ShortcutStore.keycaps`). None a
     // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.
@@ -2948,16 +2883,13 @@ final class HintSystem {
        let stage = currentStageWorkspace(for: shownApp) ?? shownApp.currentWorkspace {
       if !canSafelyAdvertiseDoneKey(in: shownApp, stage: stage) { hasKey = false }
     }
-    // Show me took them there: its button is Hop back wherever they are; its words say where it took them, Junk
-    // drawer, only while they're still there.
-    let demo = away && hopDemo && copy.bodyDemo != nil
     let offer = step == .finale && canOpenOffer(in: shownApp) ? setupOffer : nil
     let text: String
     if let offer {
       let lead = services?.actions.hasAnyPracticePages == true ? "The practice pages close now. " : ""
       text = lead + offer.text
     } else {
-      text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, demo: demo && awayInQuick, hasKey2: hasKey2)
+      text = copy.text(hasKey: hasKey, hasControl: pointsAtControl, away: away, hasKey2: hasKey2)
     }
     if text.contains("{keys}/{keys2}"), keys.count > 1, keys2.count == keys.count, keys.dropLast() == keys2.dropLast() {
       keys2 = Array(keys2.suffix(1))
@@ -2973,7 +2905,7 @@ final class HintSystem {
     // (Asking for the sidebar back, it's no beat: the row's own closing isn't another card for VoiceOver.)
     let needsSidebar = shownApp.map { asksForSidebar(step, in: $0) } ?? false
     let rowOpen = step == .workspaces && !away && !needsSidebar && workspaceRowShowsOpen(shownApp)
-    // Its button says Next before the hop too: it takes them to Junk drawer (no Lazy Search), not a demo of a key.
+    // Its button says Next: switching is theirs to try, not shown.
     let usesNext = step == .workspaces && !away && !needsSidebar && (!tourAskedFor || rowOpen || shownApp.map(rowIsOn) != true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
@@ -2981,7 +2913,7 @@ final class HintSystem {
                          windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
                          needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, away: away, asks: copy.anchor,
-                         rowOpen: rowOpen, needsSidebar: needsSidebar, demo: demo, usesNextButton: usesNext, result: result,
+                         rowOpen: rowOpen, needsSidebar: needsSidebar, usesNextButton: usesNext, result: result,
                          setup: step == .dewAgentSetup ? tourSetupCard : nil, offerButton: offer?.button)
   }
 
@@ -3325,9 +3257,7 @@ struct TourCardModel: Equatable {
   /// A step in the sidebar with the sidebar closed (or only peeking): the card asks for it back, and its button opens
   /// it (`TourScript.openSidebar`).
   var needsSidebar = false
-  /// Show me did the step's first half (the hop there): its one button is Hop back.
-  var demo = false
-  /// Fallback step where Show me isn't applicable (e.g. Quick shown in another window): main button says "Next".
+  /// A step with nothing to show for them: main button says "Next".
   var usesNextButton = false
   /// Hidden only while its step gets ready or its control comes into sight (the row opening, the window going to
   /// another workspace), not because something covers it: the card before it holds in place meanwhile

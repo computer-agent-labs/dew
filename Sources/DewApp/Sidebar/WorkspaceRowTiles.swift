@@ -437,9 +437,9 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
     var elsewhere = false
     var icon: WorkspaceIcon?
     var loaded: NSImage?
-    /// `Workspace.isGrayedOut` while no agent waits on the person: Quick while it's empty, Agents while idle.
+    /// `Workspace.isGrayedOut` while no agent waits on the person: Agents while idle.
     var grayedOut = false
-    /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of `DewQuickGlyph` or
+    /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of
     /// `DewAgentsGlyph` draws again), and its ink (`specialWorkspaceGlyphLook`).
     var glyph: SpecialWorkspaceGlyph?
     var glyphInk = NSColor.clear
@@ -656,7 +656,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       springGlyph.stop()
       springGlyph.layer.isHidden = true
     }
-    // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
+    // Always there and idle (Agents): grayed out (`.saturation(0)`, baked into the picture).
     if shown.glyph == nil, drawnIcon?.key != key,
        let drawn = WorkspaceIconImage.draw(iconShown, loaded: key.loaded, color: key.color, fontSize: 15 * k, weight: .medium,
                                           box: key.size, imageCornerRadius: 4 * k,
@@ -675,7 +675,7 @@ final class WorkspaceRowTile: WorkspaceRowTileBase {
       iconFrame = drawn.frame.offsetBy(dx: box.midX - half + overflow, dy: box.midY - half)
       resnap()
     }
-    // Grayed out (Quick, empty): 45 %, a little less (70 %) while it's the one shown or under the pointer (60 / 80 % light).
+    // Grayed out (Agents, idle): 45 %, a little less (70 %) while it's the one shown or under the pointer (60 / 80 % light).
     icon.opacity = shown.grayedOut
       ? Float(WorkspaceIconImage.grayedOpacity(emphasized: isSelected || shown.hovered, light: !ColorMath.isDark(appearance))) : 1
     // `.scaleEffect(0.92)` about its center: off the pixel grid again.

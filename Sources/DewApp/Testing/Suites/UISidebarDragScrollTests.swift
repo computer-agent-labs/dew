@@ -573,32 +573,33 @@ extension UISuites {
       }
       await ctx.sleep(0.3)
 
-      // 1. Junk drawer (Quick workspace): 6 favorites, 4 pages.
-      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Junk drawer")
-      await d.e2eSelectWorkspace(id: quick.id.uuidString)
-      try await ctx.waitUntil("Junk drawer current", timeout: 3) { d.e2eCurrentWorkspaceID() == quick.id.uuidString }
-      let quickTitles = ["Your prompts", "Why I am building a browser", "X. It's what's happening", "Gibson guitar notes"]
-      let quickURLs = try quickTitles.indices.map { try ctx.fixture("/tab", ["n": "q\($0)"]) }
-      let quickIDs = await d.e2eCreateTabs(urls: quickURLs, parents: Array(repeating: nil, count: quickURLs.count),
-                                           workspaceID: quick.id.uuidString)
+      // 1. A workspace with nothing pinned: 6 favorites, 4 pages.
+      let loose = app.actions.createWorkspace(title: "Loose pages", icon: "📥", goTo: false)
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: loose.id.uuidString) }
+      await d.e2eSelectWorkspace(id: loose.id.uuidString)
+      try await ctx.waitUntil("it's current", timeout: 3) { d.e2eCurrentWorkspaceID() == loose.id.uuidString }
+      let looseTitles = ["Your prompts", "Why I am building a browser", "X. It's what's happening", "Gibson guitar notes"]
+      let looseURLs = try looseTitles.indices.map { try ctx.fixture("/tab", ["n": "q\($0)"]) }
+      let looseIDs = await d.e2eCreateTabs(urls: looseURLs, parents: Array(repeating: nil, count: looseURLs.count),
+                                           workspaceID: loose.id.uuidString)
       ctx.onCleanup {
-        for id in quickIDs { await d.e2eCloseTab(id: id) }
+        for id in looseIDs { await d.e2eCloseTab(id: id) }
       }
       await ctx.sleep(0.35)
-      for (id, title) in zip(quickIDs, quickTitles) { adapter.tab(id)?.title = title }
+      for (id, title) in zip(looseIDs, looseTitles) { adapter.tab(id)?.title = title }
       await ctx.sleep(0.2)
       await E2EInput.hover(to: awayPoint(), in: w)
       await ctx.sleep(0.25)
-      captureWithOverlays("01-quick-rest")
+      captureWithOverlays("01-loose-rest")
 
-      let q1 = try ctx.unwrap(quickIDs.first, "quick page 1")
-      let (gQuick, q1Before) = try await startHorizontalDrag(tabID: q1)
-      let q1After = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: q1), "quick page 1 during drag")
-      ctx.log("Quick P1 shift: \(q1After.minY - q1Before.minY) pt; stuckLabel=\(String(describing: container.main.label))")
-      ctx.expect(abs(q1After.minY - q1Before.minY) < 1, "Quick P1 did not shift on pickup", "\(q1After.minY - q1Before.minY) pt")
-      ctx.expect(container.main.label == nil, "Quick has no sticky header covering Page 1")
-      captureWithOverlays("01-quick-drag")
-      try await releaseCleanly(gQuick, on: q1Before)
+      let q1 = try ctx.unwrap(looseIDs.first, "loose page 1")
+      let (gLoose, q1Before) = try await startHorizontalDrag(tabID: q1)
+      let q1After = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: q1), "loose page 1 during drag")
+      ctx.log("Loose P1 shift: \(q1After.minY - q1Before.minY) pt; stuckLabel=\(String(describing: container.main.label))")
+      ctx.expect(abs(q1After.minY - q1Before.minY) < 1, "Loose P1 did not shift on pickup", "\(q1After.minY - q1Before.minY) pt")
+      ctx.expect(container.main.label == nil, "it has no sticky header covering Page 1")
+      captureWithOverlays("01-loose-drag")
+      try await releaseCleanly(gLoose, on: q1Before)
 
       // 2. Normal workspace (6 favorites, 0 pinned, 5 pages).
       let workTitles = ["Design review", "Launch checklist", "Q4 roadmap", "Customer notes", "Pricing draft"]

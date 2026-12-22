@@ -159,6 +159,8 @@ final class LiveSyncJoinTests: XCTestCase {
     // B's copy of Work (same id, as from an earlier load) with an older title and a page of its own in it.
     let copy = Fixture.workspace("Work (old)", in: b.library, id: work.id)
     let ownPage = Fixture.tab("https://example.com/only-b", title: "Only on B", in: copy)
+    let junk = Fixture.workspace("Junk drawer", in: b.library, id: Workspace.junkDrawerID)
+    Fixture.tab("https://junk.example", title: "Junk page", in: junk)
     let secret = Fixture.workspace("Secret", in: b.library)
     secret.isPrivate = true
     Fixture.tab("https://secret.example", title: "Secret page", in: secret)
@@ -182,7 +184,7 @@ final class LiveSyncJoinTests: XCTestCase {
     XCTAssertEqual(files.count, 1)
     let backup = try DatabaseQueue(path: backups.appendingPathComponent(files[0]).path)
     let titles = try await backup.read { db in try String.fetchAll(db, sql: "SELECT title FROM workspace") }
-    XCTAssertEqual(Set(titles), ["Home", "Side project", "Work (old)"], "B's session before the replace; never the private one")
+    XCTAssertEqual(Set(titles), ["Home", "Side project", "Work (old)", "Junk drawer"], "B's session before the replace; never the private one")
     let pages = try await backup.read { db in try String.fetchAll(db, sql: "SELECT title FROM tab") }
     XCTAssertTrue(pages.contains("Only on B"))
     XCTAssertFalse(pages.contains("Secret page"))
@@ -195,6 +197,7 @@ final class LiveSyncJoinTests: XCTestCase {
     XCTAssertNil(b.library.workspace(withID: home.id))
     XCTAssertNil(b.library.workspace(withID: side.id))
     XCTAssertNil(b.page("Only on B"))
+    XCTAssertNil(b.page("Junk page"))
     XCTAssertTrue(b.library.favorites(in: .shared).isEmpty, "B's applet went")
     XCTAssertTrue(b.library.currentWorkspace === b.library.workspace(withID: work.id), "the account's first workspace shows")
     XCTAssertNotNil(b.library.workspace(withID: secret.id), "the private workspace stays")

@@ -66,8 +66,6 @@ final class PixelModals {
   var env: CommandEnvironment { bar.system.env }
   /// The look being captured ("light", "dark").
   private(set) var look = "light"
-  /// Organize's sheet, captured among the sheets in a build with Dew Agent.
-  static var organizeSheets: (@MainActor (PixelModals) async throws -> Void)?
   private var manifest: [(file: String, name: String)] = []
   /// The fixed pages of "Pixel Two" (unloaded: never shown), by name.
   private(set) var pages: [String: UUID] = [:]
@@ -715,7 +713,6 @@ final class PixelModals {
       await shot(surface, state, settle: 1.0)
     }
     await close()
-    try await Self.organizeSheets?(self)
     // The recent pages switcher (⌃⇥ held): the card shows while Control stays down.
     if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: window) { E2EInput.dispatch(e) }
     if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: window) { E2EInput.dispatch(e) }

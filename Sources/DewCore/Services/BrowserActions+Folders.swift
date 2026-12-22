@@ -467,7 +467,7 @@ extension BrowserActions {
   /// A folder moved to another workspace whole (its menu's "Move to", dropped on a workspace's tile, the Workspaces
   /// sheet): its name, icon, open or closed, pinned or not, its dividers, and its pages in their order with their
   /// subpages, asleep ones staying asleep. It shows at the end of the target's Main (a pinned one at the end of its
-  /// Pinned section). Each page moves as `moveTab` moves it, so a page's rules hold for each (Quick lets go of locks, a
+  /// Pinned section). Each page moves as `moveTab` moves it, so a page's rules hold for each (a
   /// subpage in the split screen stays behind, `inPlace` opens pages again in another profile); the page shown goes
   /// last, so the workspace shows the nearest page outside the folder without waking the others. Pages that name the
   /// folder but aren't in it (the split screen's, closed ones) stay where they are, outside folders. One Undo puts it
@@ -549,7 +549,7 @@ extension BrowserActions {
           source.insertFolder(folder)
         }
       }
-      if folder.isPinned != pinned, !source.isQuick { folder.isPinned = pinned }
+      if folder.isPinned != pinned { folder.isPinned = pinned }
       folder.setAnchor(anchor)
       for (page, membership) in stayed where page.workspace === source && page.parent == nil { page.setMembership(membership) }
     }, cleanup: nil)

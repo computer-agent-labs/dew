@@ -281,7 +281,7 @@ final class HintEngineTests: XCTestCase {
 
   func testAHintWaitsForItsControl() {
     var rig = Rig.settled()
-    rig.send(.signal(.quickOpened))
+    rig.send(.signal(.agentsHubOpened))
     rig.context.stats[.workspaces] = 3
     rig.context.visibleAnchors = []
     rig.send(.signal(.workspaceCreated), after: 3)
@@ -919,16 +919,6 @@ final class HintEngineTests: XCTestCase {
     XCTAssertNil(rig.wake(), "sidebar back open: Focus tip must not fire")
   }
 
-  func testTwoOneOffLookupsOfferQuickWorkspace() {
-    var rig = toured()
-    rig.send(.signal(.quickLookupDone), after: 5)
-    XCTAssertEqual(rig.engine.openChances, [])
-    rig.send(.signal(.quickLookupDone), after: 5)
-    XCTAssertEqual(rig.wake()?.hint, .quick)
-    rig.send(.signal(.quickOpened), after: 5)
-    XCTAssertEqual(rig.engine.ledger.records["quick"]?.retired, .mastered)
-  }
-
   func testSavingAPageOffersShelvesAndOpeningRetiresIt() {
     var rig = toured()
     rig.send(.signal(.pageSavedToShelves), after: 5)
@@ -1339,7 +1329,6 @@ final class HintEngineTests: XCTestCase {
       XCTAssertFalse(body.contains("\u{2014}"))
       XCTAssertFalse(body.contains("+"), "+ is at the sidebar bottom and has its own tip")
     }
-    XCTAssertEqual(HintCatalog.definition(.workspace)?.copy.title, "Your workspaces vs Dew’s")
     for step in TourStep.allCases {
       for cohort in [TourCohort.fresh, .imported] {
         let copy = TourScript.copy(step, cohort: cohort)
@@ -1367,14 +1356,13 @@ final class HintEngineTests: XCTestCase {
         for avail in [AskDewAvailability.ready(panelOpen: false), .aiOff, .unavailable] {
           for row in [true, false] {
             for hasPractice in [true, false] {
-              for awayInQuick in [true, false] {
-                for quickElsewhere in [false, true] {
+              for backButton in [true, false] {
+                for otherWorkspace in [false, true] {
                   let copy = TourScript.copy(step, cohort: cohort, dewAgent: avail == .ready(panelOpen: false), row: row,
                                              dewAgentAvailability: avail, hasPracticePages: hasPractice,
-                                             awayInQuick: awayInQuick, quickInOtherWindow: quickElsewhere,
-                                             otherLocalWorkspace: quickElsewhere)
+                                             backButton: backButton, otherLocalWorkspace: otherWorkspace)
                   XCTAssertLessThanOrEqual(copy.title.count, HintCatalog.titleLimit, copy.title)
-                  for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "", copy.bodyDemo ?? "",
+                  for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "",
                                copy.bodyWithoutKey2 ?? ""] {
                     XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
                   }
@@ -1406,7 +1394,6 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).anchor, .workspaceRow)
-    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true, awayInQuick: true).title, Workspace.quickTitle)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
     XCTAssertFalse(TourScript.sidebarPart(0).body.contains("Playground"), "sidebar runs in the person's real workspace")
@@ -1464,30 +1451,16 @@ final class HintEngineTests: XCTestCase {
     for beat1 in [freshBeat1, importedBeat1] {
       XCTAssertNil(beat1.command)
       XCTAssertEqual(beat1.anchor, .workspaceRow)
-      XCTAssertTrue(beat1.body.contains("{more}"), beat1.body)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(beat1.body).count, TourScript.bodyLimit, beat1.body)
     }
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)
-      XCTAssertNil(hop.command, "no Junk drawer key to press: Q opens Lazy Search; Next takes them there")
+      XCTAssertNil(hop.command, "nothing to press: Next")
       XCTAssertEqual(hop.anchor, .workspaceRow)
-      XCTAssertTrue(hop.body.contains(Workspace.quickTitle), hop.body)
       XCTAssertEqual(hop.body.contains("{more}"), !row, "only column mode names {more} on Beat 2")
       XCTAssertLessThanOrEqual(HintCatalog.plainText(hop.body).count, TourScript.bodyLimit, hop.body)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(hop.bodyWithoutKey).count, TourScript.bodyLimit, hop.bodyWithoutKey)
       XCTAssertFalse(hop.body.contains("+"), "no + button in the top workspace row")
-      let inQuick = TourScript.copy(.workspaces, cohort: .fresh, row: row, awayInQuick: true)
-      XCTAssertEqual(inQuick.title, Workspace.quickTitle)
-      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.quickTitle))
-      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains("links from other apps"), "links land in Junk drawer")
-      // The bottom bar's first button goes back (row on): the card points at it and never sends them up top.
-      for inJunk in [true, false] {
-        let back = TourScript.copy(.workspaces, cohort: .fresh, row: true, awayInQuick: inJunk, backButton: true)
-        for text in [back.text(hasKey: true, away: true), back.text(hasKey: false, away: true)] {
-          XCTAssertFalse(text.contains("up top") || text.contains("up here"), text)
-          XCTAssertLessThanOrEqual(text.count, TourScript.bodyLimit, text)
-        }
-      }
       let tipBody = HintCatalog.workspaceTipBody(row: row)
       XCTAssertTrue(tipBody.contains(row ? "bottom left" : "tile"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(tipBody).count, HintCatalog.bodyLimit, tipBody)
@@ -1575,7 +1548,7 @@ final class HintEngineTests: XCTestCase {
     ledger.totals[HintSignal.foundPageInLazySearch.rawValue] = 1
     ledger.totals[HintSignal.doneByPointer.rawValue] = 1
     ledger.totals[HintSignal.dewAgentAsked.rawValue] = 1
-    ledger.totals[HintSignal.quickOpened.rawValue] = 1
+    ledger.totals[HintSignal.agentsHubOpened.rawValue] = 1
     var rig = Rig(ledger: ledger, nets: true)
     rig.send(.launched(ordinary: true))
     rig.use(65 * 60)
@@ -1607,56 +1580,27 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(doneRig.engine.openChances.contains(.markDone))
   }
 
-  /// A link that launched Dew landed in Junk drawer before the tips listened: held, told when the tips release it after
-  /// their launch, and only once; other signals from before aren't kept.
-  @MainActor
-  func testALinkArrivalBeforeTheTipsListenIsToldWhenTheyDo() {
-    let reporter = HintReporter()
-    reporter.signal(.pageOpened)
-    reporter.signal(.linkArrivedInJunkDrawer)
-    var got: [HintEvent] = []
-    reporter.sink = { got.append($0) }
-    XCTAssertEqual(got, [], "nothing goes out when the listener comes")
-    reporter.releaseHeldLinkArrival()
-    reporter.releaseHeldLinkArrival()
-    XCTAssertEqual(got, [.signal(.linkArrivedInJunkDrawer)])
-  }
-
-  func testLookedLostAndJunkDrawerLinkArrivalDeferredAcrossTourAndQuiet() {
+  func testLookedLostIsDeferredAcrossTourAndQuiet() {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
     rig.send(.signal(.lookedLost), after: 5)
-    rig.send(.signal(.linkArrivedInJunkDrawer), after: 5)
     rig.send(.tourFinish, after: 10)
-    rig.context.visibleAnchors.remove(.quickButton)
     rig.use(3 * 60)
     XCTAssertEqual(rig.engine.openChances, [], "held during post-tour quiet")
     rig.use(3 * 60)
     XCTAssertTrue(rig.engine.openChances.contains(.askDew), "deferred lookedLost opens after quiet")
-    XCTAssertFalse(rig.engine.openChances.contains(.linksInJunkDrawer), "Junk drawer is outside the visible anchors")
-    rig.context.visibleAnchors.insert(.quickButton)
-    rig.send(.activity)
-    XCTAssertTrue(rig.engine.openChances.contains(.linksInJunkDrawer), "deferred link arrival opens when Junk drawer is visible")
 
     var quietRig = Rig()
     quietRig.send(.launched(ordinary: true))
     quietRig.send(.setupFinished(cohort: .fresh, tour: true))
     quietRig.send(.tourFinish, after: 10)
     quietRig.use(60)
-    quietRig.send(.signal(.quickOpened), after: 5)
     quietRig.send(.signal(.lookedLost), after: 5)
-    quietRig.send(.signal(.linkArrivedInJunkDrawer), after: 5)
     quietRig.use(5 * 60)
     XCTAssertTrue(quietRig.engine.openChances.contains(.askDew))
-    XCTAssertTrue(quietRig.engine.openChances.contains(.linksInJunkDrawer))
     quietRig.send(.signal(.helpOpened), after: 2)
     XCTAssertEqual(quietRig.engine.ledger.records["ask-dew"]?.retired, .mastered)
-    XCTAssertNil(quietRig.engine.ledger.records[HintID.linksInJunkDrawer.rawValue]?.retired, "an earlier visit leaves the arrival tip eligible")
-    // Three links landed there: learned.
-    quietRig.send(.signal(.linkArrivedInJunkDrawer), after: 2)
-    quietRig.send(.signal(.linkArrivedInJunkDrawer), after: 2)
-    XCTAssertEqual(quietRig.engine.ledger.records[HintID.linksInJunkDrawer.rawValue]?.retired, .mastered, "three arrivals teach it")
   }
 
   func testSkipReceiptDeduplicatesAskDewNetWhileUnseenReceiptLeavesNetIntact() {
@@ -1800,7 +1744,6 @@ final class HintEngineTests: XCTestCase {
     let expected: [(HintID, [String], [String])] = [
       (.focus, ["f"], ["shift", "command", "f"]),
       (.overview, ["shift", "command", "a"], ["shift", "command", "a"]),
-      (.quick, ["q"], ["control", "q"]),
       (.tidy, ["z"], ["command", "z"]),
       (.recentPages, ["control", "tab"], ["control", "tab"]),
       (.lazyAnywhere, ["command", "option", "n"], ["command", "option", "n"]),

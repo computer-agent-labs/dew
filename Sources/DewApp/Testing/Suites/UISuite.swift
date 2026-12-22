@@ -2088,8 +2088,8 @@ final class UISuites: E2ESuiteProvider {
       addShelvesModalTests(s)
       // Archived Workspaces: virtualized strip cards and rows across scroll, hover, theme/tint switch, and revive (UIArchivedWorkspacesTests.swift)
       addArchivedWorkspacesTests(s)
-      // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
-      addQuickWorkspaceTests(s)
+      // MARK: An unused New Page left behind goes without a trace (UINewPageLeftBehindTests.swift)
+      addNewPageLeftBehindTests(s)
 
       // MARK: New Page row pinned to the bottom of a long list (UISidebarNewPagePinTests.swift)
       addNewPagePinTests(s)
@@ -2171,8 +2171,6 @@ final class UISuites: E2ESuiteProvider {
       addModalClickInsideTests(s)
       // MARK: The list modals on Lazy Search's recipe (UIListModalTests.swift)
       addListModalTests(s)
-      // Esc in the private modals (Organize's quick card): the agents' tests' provider adds them
-      s.addTests(at: "modals")
       // A click on Peek or between its buttons never reaches the layer that closes it (UIClickThroughTests.swift)
       addClickThroughTests(s)
 
@@ -3021,13 +3019,13 @@ extension E2EContext {
   }
 
   /// A workspace's tile in the default sidebar's workspace row (window coordinates): the row opened first, as a person
-  /// opens it, with a click on the workspace title's button, then scrolled with the wheel to the tile (the list shows six
+  /// opens it, with a click on the box at the bottom left (hidden, the title), then scrolled with the wheel to the tile (the list shows six
   /// workspaces, and opens scrolled to the current one).
   func workspaceRowTile(_ d: any E2EShellDriving, _ w: NSWindow, _ workspaceID: String, app: AppState? = nil) async throws -> NSRect {
     let app = try unwrap(app ?? (d as? E2EShellAdapter)?.app, "app state")
     let row = try unwrap(app.workspaceRow, "the workspace row")
     if !row.isInteractive {
-      let toggle = try await visibleControl("workspaceRow.toggle", in: w, "the workspace title's button")
+      let toggle = try await visibleControl(row.opensFromCorner ? "sidebar.allWorkspaces" : "workspaceRow.toggle", in: w, "what opens the workspaces")
       await E2EInput.hover(to: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
       await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
       try await waitUntil("the workspace row opens", timeout: 3) { row.isInteractive }

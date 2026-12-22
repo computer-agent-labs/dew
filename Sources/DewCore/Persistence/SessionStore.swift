@@ -1078,8 +1078,8 @@ public final class SessionStore {
         if r.archivedAt != nil { archived.append(ws) } else { active.append(ws) }
       }
     }
-    // Regular workspaces before Dew's own, which keep their fixed order (Junk drawer, then Agent hub: `specialRank`).
-    active = active.filter { !$0.isSpecial } + active.filter(\.isSpecial).sorted { $0.specialRank < $1.specialRank }
+    // Regular workspaces before Dew's own.
+    active = active.filter { !$0.isSpecial } + active.filter(\.isSpecial)
     let current = active.first { $0.id == prepared.currentWorkspaceID } ?? active.first { !$0.isSpecial } ?? active.first
 
     var prefs: [PagePreference] = []
@@ -1145,51 +1145,63 @@ public final class SessionStore {
     library.settleInterruptedAgentThreads()
     // Outside `withoutRecording`: what it moves is logged, so the move is saved.
     library.restoreShelves(prepared.shelfItems, held: prepared.heldBookmarkIDs)
+    library.legacyExternalLinksPrivateID = adoptFormerInboxes(in: library) ?? prepared.legacyExternalLinksPrivateID
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
+    // After the inboxes: a rule naming one of those is kept only once its workspace is there.
     library.adoptLegacyLinkRules()
-    library.legacyExternalLinksPrivateID = mergeLegacyExternalLinks(in: library) ?? prepared.legacyExternalLinksPrivateID
     return library
   }
 
-  /// External links, saved by a build from before it went into Junk drawer (one inbox, since two were confusing): its
-  /// pages go to the top of Junk drawer, in their order, the same pages (ids, subpages, Side pairs), locks let
-  /// go as Junk drawer's do; a New Page with nothing on it and no subpage goes. Shown when the window was on External
-  /// links: Junk drawer is shown then, with those pages in its panes; otherwise Junk drawer keeps its own. The old
-  /// workspace's row goes in the same save, so a second load finds nothing to do. An incognito one (only a SigmaOS
-  /// import could make one; its pages can't go to Junk drawer) becomes an ordinary incognito workspace under an id of
-  /// its own, with its pages, panes and archive state: returns that id, which windows saved on External links reopen
-  /// on. Recorded, so the moved pages sync with Junk drawer.
+  /// The inboxes earlier builds kept as Dew's own (Junk drawer, always there; External links, before it went into that one)
+  /// become one ordinary workspace of the person's, `Workspace.junkDrawerID`, after their others: the same pages (ids,
+  /// subpages, folders, Side pairs), External links' at the top in their order; a New Page with nothing on it and no subpage
+  /// goes with External links. Shown when the window was on either, with that one's panes. The old rows go in the same save,
+  /// so a second load finds nothing to do. An incognito External links (only a SigmaOS import could make one) becomes an
+  /// ordinary incognito workspace under an id of its own, with its pages, panes and archive state: returns that id, which
+  /// windows saved on External links reopen on. Recorded, so the moves sync.
   @discardableResult
-  static func mergeLegacyExternalLinks(in library: BrowserLibrary) -> UUID? {
-    let all = (library.workspaces + library.archivedWorkspaces).filter(\.isExternalLinks)
+  static func adoptFormerInboxes(in library: BrowserLibrary) -> UUID? {
+    let all = (library.workspaces + library.archivedWorkspaces).filter(\.isFormerInbox)
     let rekeyed = all.first(where: \.isPrivate).map { rekeyLegacyExternalLinks($0, in: library) }
-    let legacy = all.filter { !$0.isPrivate }
-    guard !legacy.isEmpty else { return rekeyed }
-    let quick = library.ensureQuick()
-    for old in legacy {
-      let wasCurrent = library.currentWorkspace === old
+    let former = all.filter { !$0.isPrivate && $0.id == Workspace.formerJunkDrawerID } + all.filter { !$0.isPrivate && $0.id == Workspace.externalLinksID }
+    guard !former.isEmpty else { return rekeyed }
+    // One archived since stays so while there's nothing to put in it.
+    let archived = library.archivedWorkspaces.first { $0.id == Workspace.junkDrawerID }
+    let staysArchived = archived != nil && former.allSatisfy(\.holdsNothing)
+    let junk = staysArchived ? archived! : library.junkDrawerForFormerInbox()
+    for old in former {
+      let wasCurrent = library.currentWorkspace === old, wasJunkDrawer = old.id == Workspace.formerJunkDrawerID
       let shown = (old.primaryTab, old.secondaryTab)
       old.primaryTab = nil
       old.secondaryTab = nil
-      let moving = old.tabs.filter { !$0.isFreshNewPage }
-      for tab in moving where tab.membership != nil && !quick.folders.contains(where: { $0.id == tab.membership?.folderID }) {
+      if wasJunkDrawer {
+        library.adoptedJunkDrawer = true
+        if old.showBadge { junk.showBadge = true }
+        // Its folders and dividers first, the same ones, so its pages keep their places in them.
+        for folder in old.folders {
+          old.removeFolder(folder)
+          junk.insertFolder(folder)
+        }
+      }
+      let moving = wasJunkDrawer && !staysArchived ? old.tabs : old.tabs.filter { !$0.isFreshNewPage }
+      for tab in moving where tab.membership != nil && !junk.folders.contains(where: { $0.id == tab.membership?.folderID }) {
         tab.setMembership(nil)
       }
-      quick.insertIntoTabs(moving, at: 0)
-      if wasCurrent {
-        // External links' panes, empty ones too: Junk drawer's own (a split tied to another page) doesn't show instead.
-        let main = shown.0.flatMap { $0.workspace === quick ? $0 : nil }
-        quick.primaryTab = main
+      junk.insertIntoTabs(moving, at: 0)
+      if wasCurrent || (wasJunkDrawer && junk.primaryTab == nil && junk.secondaryTab == nil) {
+        // Its panes, empty ones too: another's (a split tied to another page) don't show instead.
+        let main = shown.0.flatMap { $0.workspace === junk ? $0 : nil }
+        junk.primaryTab = main
         // A page attached to a main page shows only beside it (as at load).
-        quick.secondaryTab = shown.1.flatMap { side in
-          side.workspace === quick && (quick.attachedMain(of: side).map { $0 === main } ?? true) ? side : nil
+        junk.secondaryTab = shown.1.flatMap { side in
+          side.workspace === junk && (junk.attachedMain(of: side).map { $0 === main } ?? true) ? side : nil
         }
-        library.currentWorkspace = quick
       }
+      if wasCurrent { library.currentWorkspace = staysArchived ? library.regularVisibleWorkspaces.first { !$0.isFormerInbox } : junk }
       for tab in old.tabs { old.removeFromTabs(tab) }
       if library.workspaces.contains(old) { library.removeFromWorkspaces(old) } else { library.removeFromArchivedWorkspaces(old) }
     }
-    FolderLayout.normalize(quick)
+    FolderLayout.normalize(junk)
     return rekeyed
   }
 

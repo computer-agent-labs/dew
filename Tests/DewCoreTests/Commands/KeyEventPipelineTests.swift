@@ -2742,7 +2742,7 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.log.filter { $0.hasPrefix("closeTab") }, minis.map { "closeTab(\($0))" })
   }
 
-  /// ⇧⌘T did nothing while a mini-window had the keyboard (a link from another app, its page in Junk drawer). It reopens
+  /// ⇧⌘T did nothing while a mini-window had the keyboard (a link from another app, its page in a workspace behind it). It reopens
   /// the page closed last there too, in both styles, before the page as in the browser window, also while one of its
   /// fields is typed in, and with the window itself holding the keyboard.
   func testReopenClosedPageKeyWorksInAMiniWindow() {

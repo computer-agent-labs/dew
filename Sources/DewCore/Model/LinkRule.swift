@@ -24,10 +24,9 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
   public var match: Match
   /// As typed (the list shows it so); compared trimmed and lowercased (`key`).
   public var text: String
-  /// External links' id (an earlier build's rule, saved here or sent by an older Mac) reads as Junk drawer's, where
-  /// External links went: the rule opens there, its menu shows Junk drawer, and a save or sync writes
-  /// Junk drawer's id, which older builds know too.
-  public var workspaceID: UUID { didSet { if workspaceID == Workspace.externalLinksID { workspaceID = Self.target(workspaceID) } } }
+  /// An id from an earlier build (its own Junk drawer's, External links') reads as the workspace's now, and a save or sync
+  /// writes that one.
+  public var workspaceID: UUID { didSet { if Workspace.current(workspaceID) != workspaceID { workspaceID = Workspace.current(workspaceID) } } }
   /// Its place in the list (`BrowserLibrary.linkRules`), set by the library.
   public var sortKey: Double = 0
 
@@ -35,13 +34,8 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
     self.id = id
     self.match = match
     self.text = text
-    self.workspaceID = Self.target(workspaceID)
+    self.workspaceID = Workspace.current(workspaceID)
     self.sortKey = sortKey
-  }
-
-  /// Where a rule naming `id` opens: Junk drawer for External links' old id, else `id`.
-  public nonisolated static func target(_ id: UUID) -> UUID {
-    id == Workspace.externalLinksID ? Workspace.quickWorkspaceId : id
   }
 
   private enum CodingKeys: String, CodingKey { case id, match, text, workspaceID, sortKey }
@@ -51,7 +45,7 @@ public struct LinkRule: Identifiable, Hashable, Sendable, Codable {
     id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
     match = (try? c.decodeIfPresent(Match.self, forKey: .match)) ?? .contains
     text = try c.decode(String.self, forKey: .text)
-    workspaceID = Self.target(try c.decode(UUID.self, forKey: .workspaceID))
+    workspaceID = Workspace.current(try c.decode(UUID.self, forKey: .workspaceID))
     sortKey = try c.decodeIfPresent(Double.self, forKey: .sortKey) ?? 0
   }
 

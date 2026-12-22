@@ -37,7 +37,7 @@ extension UISuites {
     /// The part of a tagged view of the sheet that shows (in its list and in the strip), once it does.
     @MainActor func shown(_ ctx: E2EContext, _ id: String, in w: NSWindow, _ what: String) async throws -> NSRect {
       try await ctx.waitUntil("\(what) shows", timeout: 3) { (E2EViewFrames.visibleFrame(id, in: w)?.width ?? 0) > 20 }
-      // Where it stays: the strip may still be scrolling to the card it opens on (Quick's card past this window's own).
+      // Where it stays: the strip may still be scrolling to the card it opens on (a card past this window's own).
       var last = E2EViewFrames.visibleFrame(id, in: w)
       for _ in 0..<20 {
         await ctx.sleep(0.1)
@@ -194,8 +194,8 @@ extension UISuites {
 
       try await ctx.waitUntil("the column's last tile shows", timeout: 3) { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) != nil }
       let tile = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "the All workspaces tile")
-      // Dew's own come last, Quick the first of them: the tile is under them, Quick's included.
-      ctx.expect(app.library.visibleWorkspaces.last?.isSpecial == true, "Dew's own are the last workspaces")
+      // Agent hub comes last: the tile is under it.
+      ctx.expect(app.library.visibleWorkspaces.last?.isSpecial == true, "Agent hub is the last workspace")
       let special = app.library.visibleWorkspaces.last(where: \.isSpecial).flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }
       if let special { ctx.expect(tile.maxY <= special.minY + 0.5, "it is under the special workspaces' tiles", "tile \(tile) last special \(special)") }
       // Its box at rest, then hovered: the lid up and the clutter hopped (`ClutterBoxGlyph`).
@@ -252,7 +252,8 @@ extension UISuites {
       await ctx.sleep(0.2)
       ctx.expectEqual(highlight(), first.ws, "← moved the caret, not the highlight")
 
-      // With the workspace row (no column), the button is in the sidebar's bottom-left corner, under the pages.
+      // With the workspace row (no column), the button is in the sidebar's bottom-left corner, under the pages, and opens the
+      // workspace picker, whose last line opens the sheet.
       env.modals.dismiss()
       app.preferences.enableWorkspaceRow = true
       app.workspaceRowSettingChanged()
@@ -269,6 +270,9 @@ extension UISuites {
       await ctx.sleep(0.8)
       _ = ctx.capture(w, "all-workspaces-corner-hovered")
       await E2EInput.click(at: NSPoint(x: corner.midX, y: corner.midY), in: w)
+      try await ctx.waitUntil("the picker opens", timeout: 3) { app.workspaceRow.isInteractive }
+      ctx.expect(env.modals.modal == nil, "not the sheet")
+      try await E2EWindowHelpers.click(ctx, "workspaceRow.gallery", in: w)
       try await searchHasKeyboard(ctx, env, w)
       app.preferences.enableWorkspaceRow = false
       app.workspaceRowSettingChanged()

@@ -317,6 +317,54 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     }
   }
 
+  /// Junk drawer's shortcut changed on a Mac that has it as a workspace: one that updates later has Q, or the keys the
+  /// person had given Q, for that workspace, and leaves the change made since.
+  func testAMacUpdatingLaterLeavesTheShortcutJunkDrawerWasGivenSince() async throws {
+    let id = WorkspaceCommands.id(Workspace.junkDrawerID)
+    for ownKeys in [false, true] {
+      try await setUp()
+      let name = ownKeys ? "keys of the person's" : "Q"
+      customize(a)
+      a.shortcuts.setShortcuts([Shortcut("j", [.command, .option])], for: .tidyWorkspace)
+      try await a.start()
+      if ownKeys {
+        let row = try XCTUnwrap(server.row(LiveSyncRecords.remap, CommandID.tidyWorkspace.rawValue))
+        server.inject(LiveSyncRecords.remap, "goToQuick", device: "mac-before", create: true, fields: row.fields, at: a.clock * 1000)
+      }
+      b.clock = a.clock + 1000
+      server.beforePush = { throw URLError(.notConnectedToInternet) }
+      try await b.start()
+      server.beforePush = nil
+
+      try await a.round()
+      XCTAssertEqual(a.shortcuts.settings.settings.remappedCommands[id.rawValue], ownKeys ? [Shortcut("j", [.command, .option])] : nil, name)
+      a.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: id)
+      try await noted()
+      try await a.round()
+
+      if !ownKeys {
+        // The launch that finds the earlier build's Junk drawer.
+        var updates = false
+        b.configureLive = { [b] _ in
+          guard updates, let b else { return }
+          b.library.adoptedJunkDrawer = true
+          WorkspaceCommands.keepJunkDrawersKeys(b.library, shortcuts: b.shortcuts)
+          XCTAssertEqual(b.shortcuts.settings.settings.remappedCommands[id.rawValue]?.contains(Shortcut("q")), true)
+        }
+        updates = true
+        try await b.relaunch()
+      }
+      for _ in 0..<2 {
+        try await b.round()
+        try await a.round()
+      }
+      for (mac, which) in [(a!, "A"), (b!, "B")] {
+        XCTAssertEqual(mac.shortcuts.settings.settings.remappedCommands[id.rawValue], [Shortcut("k", [.command, .option])], "\(name), \(which)")
+      }
+      XCTAssertNotEqual(server.row(LiveSyncRecords.remap, "goToQuick").map { $0.deletedAt == nil }, true, name)
+    }
+  }
+
   /// A new profile's defaults never go up, so they never replace what the person set up on another Mac.
   func testAnUntouchedMacSendsNothingAndTakesTheAccountsLater() async throws {
     try await b.start()

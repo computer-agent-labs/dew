@@ -374,6 +374,8 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let marker = "Mlist \(UUID().uuidString.prefix(6))"
       let t = try await ctx.workspace(d, marker, tree: [("home", [])])
+      // The link opens in the workspace in front: another than the target.
+      _ = try await ctx.workspace(d, "List start", tree: [("front", [])])
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
       let target = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "target workspace")
       let id = tab.id.uuidString

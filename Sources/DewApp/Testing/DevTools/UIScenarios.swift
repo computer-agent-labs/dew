@@ -474,7 +474,7 @@ enum UIScenarios {
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit, shelfnameedit, newshelfedit,
       visitnamehere, visitnameleft, visitnameback, hindsightread, hindsightaddress,
-      quickempty, quickemptyrebound, quickemptyunbound, quickemptylive, quickemptynarrowed, quickemptywidened, shelvesemptyunbound,
+      shelvesemptyunbound,
       bookmarksempty, bookmarksemptyunbound,
       sidetipbar, sidetipbardark, sidetipbarnarrow, sidetipnewpage, sidetipnewpagedark, sidetipnewpagewide, sidetipside, sidetipprivate,
       hintcard, hintcarddark, hintrow, hintrowdark, hintlong, hintnarrow, hintmastered, hintclick, hintchecks, hintrealclick, hintentrance, tourdraw,
@@ -1883,61 +1883,12 @@ enum UIScenarios {
           env.modals.present(.shelves)
         }
         try? await Task.sleep(for: .milliseconds(800))
-      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened,
-           .shelvesemptyunbound, .bookmarksempty,
-           .bookmarksemptyunbound:
-        // Sentences that say what to press: with the default
-        // key, a key of the person's own, and none bound. Empty Quick, empty Shelves, and Bookmarks with nothing saved.
+      case .shelvesemptyunbound, .bookmarksempty, .bookmarksemptyunbound:
+        // Sentences that say what to press, with no key bound (and Bookmarks' with its default one): empty Shelves, and
+        // Bookmarks with nothing saved.
         guard let env = app.commandSystem?.env else { return }
+        if self != .bookmarksempty { env.shortcuts.setShortcuts([], for: .savePage) }
         switch self {
-        case .quickemptyrebound: env.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
-        case .quickemptyunbound: env.shortcuts.setShortcuts([], for: .goToQuick)
-        case .shelvesemptyunbound, .bookmarksemptyunbound: env.shortcuts.setShortcuts([], for: .savePage)
-        default: break
-        }
-        switch self {
-        case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened:
-          // The reference sidebar: the workspace row and the Pinned section (Classic sidebar off), where empty Quick
-          // says what it's for (the workspace column has no line there).
-          app.preferences.enableWorkspaceRow = true
-          if self == .quickemptylive {
-            // A narrow sidebar, set before Quick's rows are made: Q's line takes 2 lines there, ⌥⌘K's 3.
-            UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
-            app.layout.leftPanelWidth = 250
-            try? await Task.sleep(for: .milliseconds(500))
-          }
-          // Quick's rows made at one end of the sidebar's widths, then its edge dragged to the other, one width a frame,
-          // and let go there: the line takes its height at each width (`TabListController.tableWidthChanged`).
-          let resize: (from: CGFloat, to: CGFloat)? = switch self {
-          case .quickemptynarrowed: (LayoutState.maxLeftPanelWidth, LayoutState.minLeftPanelWidth)
-          case .quickemptywidened: (LayoutState.minLeftPanelWidth, LayoutState.maxLeftPanelWidth)
-          default: nil
-          }
-          if let resize {
-            UIScenarios.sidebarWidthBefore = app.layout.leftPanelWidth
-            app.layout.leftPanelWidth = resize.from
-            try? await Task.sleep(for: .milliseconds(500))
-          }
-          let quick = app.actions.ensureQuick()
-          app.actions.goToWorkspace(quick)
-          for tab in quick.tabs { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
-          app.refreshDisplayedTabs(immediately: true)
-          try? await Task.sleep(for: .milliseconds(500))
-          if let resize {
-            let step: CGFloat = resize.to > resize.from ? 2 : -2
-            for x in stride(from: resize.from, through: resize.to, by: step) {
-              app.sidebar.liveResizeWidth = x
-              try? await Task.sleep(for: .milliseconds(16))
-            }
-            app.layout.leftPanelWidth = resize.to
-            app.sidebar.liveResizeWidth = nil
-            try? await Task.sleep(for: .milliseconds(500))
-          }
-          if self == .quickemptylive {
-            // Rebound while empty Quick shows: the row grows with the longer line (`TabListController.trackQuickKeys`).
-            env.shortcuts.setShortcuts([Shortcut("k", [.command, .option])], for: .goToQuick)
-            try? await Task.sleep(for: .milliseconds(500))
-          }
         case .shelvesemptyunbound:
           DemoContent.clearShelves(app: app)
           env.modals.present(.shelves)
@@ -2229,9 +2180,6 @@ enum UIScenarios {
         app.workspaceRowSettingChanged()
         app.toasts.clearAll()
         if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
-        // Junk drawer holds loose pages and links from other apps: one page so its icon is lit in the bottom bar.
-        let quick = app.actions.ensureQuick()
-        if quick.tabs.isEmpty { _ = app.actions.createTab(in: quick, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
         DemoContent.seedFavorites(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
         if self == .wsrowmany || self == .wsrowtwo || self == .swipechain {
@@ -3246,18 +3194,9 @@ enum UIScenarios {
         for tab in DemoContent.movedSidePages { tab.displayInSideView = true }
         DemoContent.movedSidePages = []
         DemoContent.clearLongList(app: app)
-      case .quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened,
-           .shelvesemptyunbound, .bookmarksempty,
-           .bookmarksemptyunbound:
+      case .shelvesemptyunbound, .bookmarksempty, .bookmarksemptyunbound:
         app.commandSystem?.env.modals.dismiss()
-        if [.quickempty, .quickemptyrebound, .quickemptyunbound, .quickemptylive, .quickemptynarrowed, .quickemptywidened].contains(self),
-           app.preferences.classicSidebarShown {
-          app.preferences.enableWorkspaceRow = false
-        }
-        app.sidebar.liveResizeWidth = nil
-        if let width = UIScenarios.sidebarWidthBefore { app.layout.leftPanelWidth = width }
-        UIScenarios.sidebarWidthBefore = nil
-        for id in [CommandID.goToQuick, .savePage] { app.commandSystem?.env.shortcuts.resetToDefault(id) }
+        app.commandSystem?.env.shortcuts.resetToDefault(.savePage)
       default:
         break
       }

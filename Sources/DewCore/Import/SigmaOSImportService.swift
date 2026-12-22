@@ -236,37 +236,35 @@ public struct SigmaOSImportService {
     }
 
     let existingTabIDs = Set(library.allTabs.map(\.id) + library.archivedWorkspaces.flatMap(\.tabs).map(\.id) + library.allFavorites.map(\.id))
-    // Where SigmaOS's Shared with me went: Junk drawer, or the id an incognito one got (for the window it was left on).
-    var sharedWithMeWentTo = Workspace.quickWorkspaceId
+    // Where SigmaOS's Shared with me went (for the window it was left on): an incognito one gets an id of its own.
+    var sharedWithMeWentTo = Workspace.junkDrawerID
     // The workspaces this import made, with their extension places (`extensionPlaces` adds the ones already here).
     var extensionPlaces: [SigmaOSExtensionPlaces.Workspace] = []
     for lw in parts.contains(.workspaces) ? snapshot.workspaces : [] {
-      // SigmaOS's Shared with me: its pages go to the top of Junk drawer, where links from other apps land. An
-      // incognito one (it can't go there) comes in as an ordinary incognito workspace, below.
-      if lw.isSharedWithMe, !lw.isPrivate {
-        // Empty and not the one SigmaOS was left on: nothing to bring. Left on it: Junk drawer is made to open on.
-        guard !lw.tabs.isEmpty || snapshot.currentWorkspaceID == lw.id else { continue }
-        let quick = library.ensureQuick()
+      // SigmaOS's Shared with me: a workspace like the others, below, or with one it came in as (or an earlier build's Junk
+      // drawer) here already, its pages go to the top of that.
+      if lw.isSharedWithMe, !lw.isPrivate, let inbox = library.workspace(withID: Workspace.junkDrawerID) {
+        guard !lw.tabs.isEmpty else { continue }
         let pages = Self.tabs(of: lw, skipping: existingTabIDs)
         let kept = pages.all.filter { !$0.isFreshNewPage }
-        quick.insertIntoTabs(kept, at: 0)
+        inbox.insertIntoTabs(kept, at: 0)
         summary.sidePages += kept.filter(\.displayInSideView).count
-        // Its panes only when Junk drawer shows none; a Side page only beside the main page it's attached to.
-        if quick.primaryTab == nil, quick.secondaryTab == nil {
-          let main = lw.primaryTabID.flatMap { pages.byID[$0] }.flatMap { $0.workspace === quick ? $0 : nil }
-          quick.primaryTab = main
-          quick.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }.flatMap { side in
-            side.workspace === quick && (quick.attachedMain(of: side).map { $0 === main } ?? true) ? side : nil
+        // Its panes only when it shows none; a Side page only beside the main page it's attached to.
+        if inbox.primaryTab == nil, inbox.secondaryTab == nil {
+          let main = lw.primaryTabID.flatMap { pages.byID[$0] }.flatMap { $0.workspace === inbox ? $0 : nil }
+          inbox.primaryTab = main
+          inbox.secondaryTab = lw.secondaryTabID.flatMap { pages.byID[$0] }.flatMap { side in
+            side.workspace === inbox && (inbox.attachedMain(of: side).map { $0 === main } ?? true) ? side : nil
           }
         }
         summary.tabs += kept.count
         continue
       }
-      if library.workspace(withID: lw.id) != nil { summary.skippedExisting += 1; continue }
+      // (Not Shared with me, whose id means Junk drawer's workspace here: an incognito one comes in on its own, below.)
+      if !lw.isSharedWithMe, library.workspace(withID: lw.id) != nil { summary.skippedExisting += 1; continue }
       if lw.isSharedWithMe && lw.tabs.isEmpty { continue }
       if Self.dropsUnusedQuickWorkspace(lw, snapshot: snapshot) { continue }
-      // An incognito Shared with me gets an id of its own: External links' old one means Junk drawer now.
-      let ws = Workspace(id: lw.isSharedWithMe ? UUID() : lw.id, title: lw.title, icon: lw.icon)
+      let ws = Workspace(id: !lw.isSharedWithMe ? lw.id : lw.isPrivate ? UUID() : Workspace.junkDrawerID, title: lw.title, icon: lw.icon)
       if lw.isSharedWithMe { sharedWithMeWentTo = ws.id }
       ws.iconURL = lw.iconURL.flatMap(URL.init(string:))
       ws.isPrivate = lw.isPrivate
@@ -335,7 +333,7 @@ public struct SigmaOSImportService {
 
   /// SigmaOS's extension places (`Summary.extensions`): `made`, the workspaces this import made, then each one an
   /// earlier import made that's still here under its SigmaOS id (archived too). Not SigmaOS's Shared with me: its pages
-  /// went to Junk drawer, or, incognito, to a workspace with a new id each time.
+  /// went to a workspace with an id of Dew's, or, incognito, with a new id each time.
   public static func extensionPlaces(_ snapshot: SigmaOSSnapshot, made: [SigmaOSExtensionPlaces.Workspace] = [],
                                      in library: BrowserLibrary) -> SigmaOSExtensionPlaces {
     var workspaces = made

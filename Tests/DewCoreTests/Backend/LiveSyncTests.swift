@@ -344,8 +344,8 @@ final class LiveSyncRecordsTests: XCTestCase {
     }
   }
 
-  /// Junk drawer and its pages sync under its fixed ID. Private workspaces and unused New Pages stay here.
-  func testRecordsLeaveOutPrivateWorkspacesAndFreshPagesButCarryJunkDrawer() {
+  /// Private workspaces and unused New Pages stay here.
+  func testRecordsLeaveOutPrivateWorkspacesAndFreshPages() {
     let library = BrowserLibrary()
     let work = Fixture.workspace("Work", in: library)
     let page = Fixture.tab("https://example.com", title: "Example", in: work)
@@ -355,8 +355,6 @@ final class LiveSyncRecordsTests: XCTestCase {
     secret.isPrivate = true
     let hidden = Fixture.tab("https://secret.example", in: secret)
     library.saveLinkRule(LinkRule(text: "secret.example", workspaceID: secret.id))
-    let quick = library.ensureQuick()
-    let inQuick = Fixture.tab("https://quick.example", title: "Quick page", in: quick)
 
     let records = LiveSyncRecords.all(LiveSyncSources(library: library))
     let ids = Set(records.keys.map(\.string))
@@ -364,9 +362,6 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertTrue(ids.contains("page/\(page.id.uuidString)"))
     for gone in [fresh.id, hidden.id] { XCTAssertFalse(ids.contains("page/\(gone.uuidString)")) }
     XCTAssertFalse(ids.contains("workspace/\(secret.id.uuidString)"))
-    XCTAssertTrue(ids.contains("workspace/\(Workspace.quickWorkspaceId.uuidString)"))
-    let quickPage = LiveRecordKey(LiveSyncRecords.page, inQuick.id.uuidString)
-    XCTAssertEqual(records[quickPage]?["workspace"], .string(quick.id.uuidString))
     XCTAssertEqual(records[LiveRecordKey(LiveSyncRecords.workspace, work.id.uuidString)]?["autoClosing"], .bool(false),
                    "sent under its old name, false, so a Mac on an earlier build stops closing it")
     XCTAssertFalse(records.keys.contains { $0.collection == LiveSyncRecords.rule }, "a private workspace's rule stays here")
@@ -375,18 +370,108 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertNotNil(records[LiveRecordKey(LiveSyncRecords.profile, BrowserProfile.personalID.uuidString)])
   }
 
-  func testAnOlderMacsExternalLinksRuleAppliesToJunkDrawer() {
+  /// This Mac's own Junk drawer from an earlier build goes at load, and its record stays on the server: deleted, an older
+  /// Mac would put it back, over and over.
+  func testAnOlderMacsJunkDrawerRecordIsLeftOnTheServer() {
     let library = BrowserLibrary()
-    let quick = library.ensureQuick()
+    Fixture.tab("https://a.example", in: Fixture.workspace("Junk drawer", in: library, id: Workspace.formerJunkDrawerID))
     let sources = LiveSyncSources(library: library)
-    let id = UUID()
-    let key = LiveRecordKey(LiveSyncRecords.rule, id.uuidString)
-    let fields: LiveFields = ["text": .string("older.example"), "workspace": .string(Workspace.externalLinksID.uuidString)]
+    let old = LiveRecordKey(LiveSyncRecords.workspace, Workspace.formerJunkDrawerID.uuidString)
+    let own = LiveRecordKey(LiveSyncRecords.workspace, Workspace.junkDrawerID.uuidString)
+    _ = library.changeLog.drain()
+    SessionStore.adoptFormerInboxes(in: library)
+    let sent = LiveSyncRecords.records(for: library.changeLog.drain(), in: sources)
+    XCTAssertFalse(sent.keys.contains(old))
+    XCTAssertTrue(sent.keys.contains(own))
 
-    let (result, _) = LiveSyncApplier(sources: sources).apply(LiveApplyPlan(upserts: [key: fields]))
+    var state = LiveSyncState()
+    state.base[old.string] = .init(fields: ["title": .string("Quick")], times: ["title": 1], deletedAt: nil, device: "older")
+    LiveSyncEngine.diffAll(LiveSyncRecords.all(sources), collections: LiveSyncRecords.structure, state: &state, now: 10,
+                           held: LiveSyncRecords.formerInboxRecords)
+    XCTAssertNil(state.pending[old.string])
+    XCTAssertNotNil(state.pending[own.string])
+  }
+
+  func testAnOlderMacsRuleNamingItsInboxAppliesToTheWorkspaceItIsNow() {
+    let library = BrowserLibrary()
+    let junk = Fixture.workspace("Junk drawer", in: library, id: Workspace.junkDrawerID)
+    let sources = LiveSyncSources(library: library)
+    for legacy in [Workspace.externalLinksID, Workspace.formerJunkDrawerID] {
+      let id = UUID()
+      let key = LiveRecordKey(LiveSyncRecords.rule, id.uuidString)
+      let fields: LiveFields = ["text": .string("\(id).example"), "workspace": .string(legacy.uuidString)]
+      let (result, _) = LiveSyncApplier(sources: sources).apply(LiveApplyPlan(upserts: [key: fields]))
+      XCTAssertTrue(result.failed.isEmpty)
+      XCTAssertEqual(library.linkRules.first(where: { $0.id == id })?.workspaceID, junk.id)
+      XCTAssertEqual(LiveSyncRecords.all(sources)[key]?["workspace"], .string(junk.id.uuidString))
+    }
+  }
+
+  /// A Mac on an earlier build keeps sending the Junk drawer it has for itself: its record makes nothing here, not even
+  /// again a workspace the person deleted, and changes and deletes nothing.
+  func testAnOlderMacsOwnJunkDrawerMakesChangesAndDeletesNothing() {
+    let library = BrowserLibrary()
+    let home = Fixture.workspace("Home", in: library)
+    let sources = LiveSyncSources(library: library)
+    let applier = LiveSyncApplier(sources: sources)
+    let old = LiveRecordKey(LiveSyncRecords.workspace, Workspace.formerJunkDrawerID.uuidString)
+    let own = LiveRecordKey(LiveSyncRecords.workspace, Workspace.junkDrawerID.uuidString)
+    let sent = LiveApplyPlan(upserts: [old: ["incognito": .bool(false), "title": .string("Quick"), "icon": .string("⚡️"), "order": .number(0)]])
+    func applyOld(_ why: String, line: UInt = #line) {
+      let (result, summary) = applier.apply(sent)
+      XCTAssertEqual(result.failed, [old], why, line: line)
+      XCTAssertTrue(summary.isEmpty, why, line: line)
+      XCTAssertTrue(summary.republish.isEmpty, "\(why): nothing goes back, or the two Macs would never stop", line: line)
+    }
+    applyOld("with none here")
+    XCTAssertEqual(library.workspaces, [home])
+
+    let junk = Fixture.workspace("Links", in: library, id: Workspace.junkDrawerID)
+    let page = Fixture.tab("https://kept.example", in: junk)
+    let record = LiveSyncRecords.record(for: own, in: sources)
+    applyOld("with one here")
+    _ = applier.apply(LiveApplyPlan(deletes: [old]))
+    XCTAssertEqual(library.workspaces, [home, junk], "the old one's delete isn't this one's")
+    XCTAssertEqual(junk.tabs, [page])
+    XCTAssertEqual(LiveSyncRecords.record(for: own, in: sources), record)
+    XCTAssertNil(LiveSyncRecords.record(for: old, in: sources), "nothing is sent under the old id")
+
+    _ = applier.apply(LiveApplyPlan(deletes: [own]))
+    XCTAssertEqual(library.workspaces, [home])
+    applyOld("deleted here")
+    XCTAssertEqual(library.workspaces, [home], "it stays deleted")
+  }
+
+  /// A page or folder in an older Mac's own Junk drawer goes to the workspace it is now, made when it's missing: no page is
+  /// lost.
+  func testAPageInAnOlderMacsJunkDrawerGoesToTheWorkspaceItIsNow() throws {
+    let library = BrowserLibrary()
+    let home = Fixture.workspace("Home", in: library)
+    let agents = library.ensureAgents()
+    let sources = LiveSyncSources(library: library)
+    let applier = LiveSyncApplier(sources: sources)
+    let former = LiveValue.string(Workspace.formerJunkDrawerID.uuidString)
+    let folder = UUID(), filed = UUID(), later = UUID()
+    let pageKey = LiveRecordKey(LiveSyncRecords.page, filed.uuidString)
+    let (result, _) = applier.apply(LiveApplyPlan(upserts: [
+      LiveRecordKey(LiveSyncRecords.folder, folder.uuidString): ["workspace": former, "name": .string("Later")],
+      pageKey: ["workspace": former, "url": .string("https://filed.example"), "title": .string("Filed"), "folder": .string(folder.uuidString)],
+    ]))
     XCTAssertTrue(result.failed.isEmpty)
-    XCTAssertEqual(library.linkRules.first(where: { $0.id == id })?.workspaceID, quick.id)
-    XCTAssertEqual(LiveSyncRecords.all(sources)[key]?["workspace"], .string(quick.id.uuidString))
+    XCTAssertEqual(library.workspaces.map(\.id), [home.id, Workspace.junkDrawerID, agents.id])
+    let junk = try XCTUnwrap(library.workspace(withID: Workspace.junkDrawerID))
+    XCTAssertEqual(junk.title, Workspace.junkDrawerTitle)
+    XCTAssertEqual(junk.folders.map(\.id), [folder])
+    XCTAssertEqual(junk.tabs.map(\.id), [filed])
+    XCTAssertEqual(junk.tabs.first?.folderID, folder)
+    XCTAssertEqual(LiveSyncRecords.record(for: pageKey, in: sources)?["workspace"], .string(junk.id.uuidString), "sent as in this one")
+
+    junk.title = "Links"
+    _ = applier.apply(LiveApplyPlan(upserts: [LiveRecordKey(LiveSyncRecords.page, later.uuidString):
+                                                ["workspace": former, "url": .string("https://later.example")]]))
+    XCTAssertEqual(library.workspaces.count, 3)
+    XCTAssertEqual(Set(junk.tabs.map(\.id)), [filed, later])
+    XCTAssertEqual(junk.title, "Links", "the person's name for it stays")
   }
 
   /// Another Mac's switches and notification setting are named in the summary: the app re-applies what Chromium holds
@@ -414,12 +499,12 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertFalse(again.notificationSettingChanged, "the same value again changes nothing")
   }
 
-  func testRecordsNamingTheLegacyWorkspaceCannotChangeJunkDrawerPagesOrFolders() throws {
+  func testRecordsNamingExternalLinksCannotChangePagesOrFolders() throws {
     let library = BrowserLibrary()
-    let quick = library.ensureQuick()
+    let junk = Fixture.workspace("Junk drawer", in: library, id: Workspace.junkDrawerID)
     let folder = PageFolder(name: "Reading")
-    quick.insertFolder(folder)
-    let page = Fixture.tab("https://existing.example", title: "Original", in: quick)
+    junk.insertFolder(folder)
+    let page = Fixture.tab("https://existing.example", title: "Original", in: junk)
     page.setMembership(FolderMembership(folderID: folder.id))
     let sources = LiveSyncSources(library: library)
     let applier = LiveSyncApplier(sources: sources)
@@ -438,9 +523,9 @@ final class LiveSyncRecordsTests: XCTestCase {
     ]))
     XCTAssertEqual(result.failed, [workspaceKey, pageKey, folderKey])
     XCTAssertTrue(summary.isEmpty)
-    XCTAssertNil(library.workspace(withID: Workspace.externalLinksID))
-    XCTAssertTrue(quick.tabs.first === page)
-    XCTAssertTrue(quick.folder(withID: folder.id) === folder)
+    XCTAssertEqual(library.workspaces, [junk])
+    XCTAssertTrue(junk.tabs.first === page)
+    XCTAssertTrue(junk.folder(withID: folder.id) === folder)
     let current = LiveSyncRecords.all(sources)
     XCTAssertEqual(current[pageKey], oldPage)
     XCTAssertEqual(current[folderKey], oldFolder)
@@ -467,35 +552,6 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertEqual(Set(a.keys), Set(b.keys))
     XCTAssertEqual(a["overriddenTitle"], .null)
     XCTAssertEqual(b["parent"], .string(root.id.uuidString))
-  }
-
-  /// Quick keeps its legacy wire title ("Quick") and ignores title/icon differences on incoming Quick records so Macs
-  /// on older and newer builds never ping-pong records across the "Junk drawer" rename.
-  func testQuickRecordKeepsLegacyWireTitleAndDoesNotPingPong() throws {
-    let library = BrowserLibrary()
-    let quick = library.ensureQuick()
-    XCTAssertEqual(quick.title, Workspace.quickTitle)
-
-    let key = LiveRecordKey(LiveSyncRecords.workspace, Workspace.quickWorkspaceId.uuidString)
-    let record = try XCTUnwrap(LiveSyncRecords.workspaceRecord(quick, in: library))
-    XCTAssertEqual(record["title"], .string("Quick"))
-
-    let applier = LiveSyncApplier(sources: LiveSyncSources(library: library))
-    var legacy = record
-    legacy["title"] = .string("Quick")
-    let (_, legacySummary) = applier.apply(LiveApplyPlan(upserts: [key: legacy]))
-    XCTAssertTrue(legacySummary.republish.isEmpty, "older build sending Quick title must not republish")
-    XCTAssertEqual(quick.title, Workspace.quickTitle, "local Junk drawer title stays intact")
-
-    var renamed = record
-    renamed["title"] = .string(Workspace.quickTitle)
-    let (_, renamedSummary) = applier.apply(LiveApplyPlan(upserts: [key: renamed]))
-    XCTAssertTrue(renamedSummary.republish.isEmpty, "renamed Quick title must not republish")
-
-    var invalid = record
-    invalid["incognito"] = .bool(true)
-    let (_, invalidSummary) = applier.apply(LiveApplyPlan(upserts: [key: invalid]))
-    XCTAssertTrue(invalidSummary.republish.contains(Workspace.quickWorkspaceId), "non-title Quick mismatch still republishes")
   }
 }
 
@@ -603,6 +659,128 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertEqual(b.library.linkRules.map(\.text), ["github.com"])
     XCTAssertFalse(a.live.state.hasPending)
     XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
+  }
+
+  /// The workspace an earlier build's Junk drawer became is one like any other: its name, icon, place and delete go both ways.
+  func testTheFormerJunkDrawerSyncsAsAnyWorkspace() async throws {
+    let junk = Fixture.workspace("Junk drawer", in: a.library, id: Workspace.junkDrawerID)
+    junk.icon = "⚡️"
+    let work = Fixture.workspace("Work", in: a.library)
+    Fixture.tab("https://example.com/a", title: "A", in: junk)
+    try await a.start()
+    try await b.start()
+    let there = try XCTUnwrap(b.workspace("Junk drawer"))
+    XCTAssertEqual(there.id, junk.id)
+    XCTAssertEqual(there.icon, "⚡️")
+
+    let onB = BrowserActions(library: b.library, preferences: b.preferences, effects: RecordingEffects())
+    onB.editWorkspace(there, title: "Links", icon: "📎")
+    onB.moveWorkspaceDown(there)
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(junk.title, "Links")
+    XCTAssertEqual(junk.icon, "📎")
+    XCTAssertEqual(a.library.workspaces.map(\.id), [work.id, junk.id], "its place")
+
+    onB.deleteWorkspace(there, undoable: false)
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(a.library.workspaces.map(\.id), [work.id])
+    XCTAssertNil(a.page("A"))
+    try await exchange()
+    XCTAssertEqual(b.library.workspaces.map(\.id), [work.id], "and it stays gone")
+  }
+
+  /// B updates after A: the Junk drawer B's earlier build had becomes the workspace A has had since, or deleted since.
+  private func updateB(with pages: [String] = []) async throws {
+    let own = Fixture.workspace("Junk drawer", in: b.library, id: Workspace.formerJunkDrawerID)
+    own.icon = "⚡️"
+    for page in pages { Fixture.tab("https://example.com/\(page)", title: page, in: own) }
+    b.clock += 100
+    try await b.relaunch()
+    for _ in 0..<3 { try await exchange() }
+  }
+
+  func testAMacUpdatingLaterDoesntBringBackAnEmptyJunkDrawerDeletedElsewhere() async throws {
+    for pulled in [true, false] {
+      try await setUp()
+      Fixture.workspace("Work", in: a.library)
+      let junk = Fixture.workspace("Junk drawer", in: a.library, id: Workspace.junkDrawerID)
+      try await a.start()
+      try await b.start()
+      BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects()).deleteWorkspace(junk, undoable: false)
+      try await a.round()
+      // B on its earlier build heard of the delete, or slept through it.
+      if pulled { try await b.round() }
+
+      try await updateB()
+      XCTAssertNil(a.library.workspace(withID: Workspace.junkDrawerID), "heard of it: \(pulled)")
+      XCTAssertNil(b.library.workspace(withID: Workspace.junkDrawerID), "heard of it: \(pulled)")
+      XCTAssertNotNil(server.row("workspace", Workspace.junkDrawerID.uuidString)?.deletedAt)
+      XCTAssertNotNil(b.workspace("Work"))
+    }
+  }
+
+  func testAMacUpdatingLaterKeepsThePagesOfAJunkDrawerDeletedElsewhere() async throws {
+    for pulled in [true, false] {
+      try await setUp()
+      Fixture.workspace("Work", in: a.library)
+      try await a.start()
+      try await b.start()
+      let junk = Fixture.workspace("Junk drawer", in: a.library, id: Workspace.junkDrawerID)
+      try await a.round()
+      if pulled { try await b.round() }
+      BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects()).deleteWorkspace(junk, undoable: false)
+      try await a.round()
+      if pulled { try await b.round() }
+
+      try await updateB(with: ["Mine"])
+      for (mac, name) in [(a!, "A"), (b!, "B")] {
+        XCTAssertEqual(mac.page("Mine")?.workspace?.id, Workspace.junkDrawerID, "\(name), heard of it: \(pulled)")
+      }
+    }
+  }
+
+  func testAMacUpdatingLaterTakesWhatWasDoneToJunkDrawerElsewhere() async throws {
+    let work = Fixture.workspace("Work", in: a.library)
+    try await a.start()
+    try await b.start()
+    let junk = Fixture.workspace("Junk drawer", in: a.library, id: Workspace.junkDrawerID)
+    let onA = BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects())
+    onA.editWorkspace(junk, title: "Links", icon: "📎")
+    onA.moveWorkspaceUp(junk)
+    try await a.round()
+
+    try await updateB(with: ["Mine"])
+    for (mac, name) in [(a!, "A"), (b!, "B")] {
+      let there = try XCTUnwrap(mac.library.workspace(withID: Workspace.junkDrawerID), name)
+      XCTAssertEqual(there.title, "Links", name)
+      XCTAssertEqual(there.icon, "📎", name)
+      XCTAssertEqual(there.tabs.map(\.title), ["Mine"], name)
+      XCTAssertEqual(mac.library.workspaces.map(\.id), [junk.id, work.id], name)
+    }
+  }
+
+  /// A page an older Mac puts in its own Junk drawer brings an archived one back into sight, on every Mac.
+  func testAPageForAnArchivedJunkDrawerBringsItBack() async throws {
+    Fixture.workspace("Work", in: a.library)
+    let junk = Fixture.workspace("Junk drawer", in: a.library, id: Workspace.junkDrawerID)
+    try await a.start()
+    try await b.start()
+    BrowserActions(library: a.library, preferences: a.preferences, effects: RecordingEffects()).archiveWorkspace(junk)
+    try await exchange()
+    XCTAssertTrue(a.library.archivedWorkspaces.contains(junk))
+
+    let page = UUID()
+    server.inject("page", page.uuidString, device: "older", create: true, fields: [
+      "workspace": Workspace.formerJunkDrawerID.uuidString, "url": "https://example.com/late", "title": "Late",
+    ], at: a.clock * 1000 + 500)
+    for _ in 0..<2 { try await exchange() }
+    for (mac, name) in [(a!, "A"), (b!, "B")] {
+      let there = try XCTUnwrap(mac.library.workspaces.first { $0.id == Workspace.junkDrawerID }, name)
+      XCTAssertNil(there.archivedTimestamp, name)
+      XCTAssertEqual(there.tabs.map(\.id), [page], name)
+    }
   }
 
   func testATiedEmptyFolderDropKeepsItsOrderLocal() async throws {

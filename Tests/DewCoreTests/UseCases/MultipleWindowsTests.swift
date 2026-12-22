@@ -120,26 +120,6 @@ final class MultipleWindowsTests: XCTestCase {
     XCTAssertTrue(b.secondaryTab === side)
   }
 
-  func testQuickStaysWhenAnotherWindowComesForward() {
-    let page = actions.openQuick()
-    let quick = library.workspaces.first(where: \.isQuick)
-    XCTAssertNotNil(page)
-    XCTAssertTrue(library.currentWorkspace === quick)
-    actions.goToWorkspace(b)
-    XCTAssertTrue(library.workspaces.contains { $0 === quick }, "Quick is never deleted")
-  }
-
-  /// Q while another window shows Quick: that window comes forward, and no second Quick is made.
-  func testQWithQuickInAnotherWindowBringsThatWindowForward() {
-    let quick = actions.ensureQuick()
-    library.otherWindowsWorkspaces = [b, quick]
-    let page = actions.openQuick()
-    XCTAssertTrue(library.currentWorkspace === quick)
-    XCTAssertTrue(page?.workspace === quick)
-    XCTAssertEqual(library.workspaces.filter(\.isQuick).count, 1)
-    XCTAssertTrue(page?.liveState.quickSource?.workspace === a, "Esc on it goes back to the window Q was pressed in")
-  }
-
   func testASwitchWithinTheWindowStillLeavesTheWorkspace() {
     let page = actions.newPage(openCommandBar: false)!
     actions.goToWorkspace(c)
@@ -172,35 +152,30 @@ final class MultipleWindowsTests: XCTestCase {
   func testDeletingTheWorkspaceFallsBackToOneInThisWindow() {
     actions.deleteWorkspace(a, undoable: false, userInitiated: false)
     XCTAssertTrue(library.currentWorkspace === c, "not B: another window shows it")
+    actions.deleteWorkspace(c, undoable: false, userInitiated: false)
+    XCTAssertEqual(library.currentWorkspace?.title, "Home", "only B left: a fresh one here, and B stays in its window")
+    XCTAssertTrue(library.workspaces.contains(b))
   }
 
   func testANewWindowOpensOnTheFirstWorkspaceNoWindowShows() {
     XCTAssertTrue(library.firstWorkspaceInNoWindow === c)
     library.otherWindowsWorkspaces = [b, c]
     XCTAssertNil(library.firstWorkspaceInNoWindow, "every one is shown: the app makes a new one")
-    actions.ensureQuick()
-    XCTAssertNil(library.firstWorkspaceInNoWindow, "Quick isn't a first free workspace: the app picks it next (`BrowserWindows`)")
-  }
-
-  func testAnEmptyJunkDrawerStaysInTheSidebarAcrossWindows() {
-    let inbox = library.ensureQuick()
-    XCTAssertTrue(library.visibleWorkspaces.contains(inbox), "visible while empty with no window showing it")
-    library.otherWindowsWorkspaces = [b, inbox]
-    XCTAssertFalse(library.visibleWorkspacesInThisWindow.contains(inbox))
-    XCTAssertTrue(library.visibleWorkspaces.contains(inbox))
+    actions.ensureAgents()
+    XCTAssertNil(library.firstWorkspaceInNoWindow, "not Agent hub")
   }
 
   /// A window closing leaves its workspace as a switch away does.
-  func testAWindowLeavingItsWorkspaceDropsFreshPagesButQuickStays() {
-    let quick = actions.ensureQuick()
-    let fresh = actions.newPage(in: quick, openCommandBar: false)!
+  func testAWindowLeavingItsWorkspaceDropsFreshPagesButTheWorkspaceStays() {
+    let empty = Fixture.workspace("Empty", in: library)
+    let fresh = actions.newPage(in: empty, openCommandBar: false)!
     let kept = Fixture.tab("https://kept.example", in: c)
     let freshInC = actions.newPage(in: c, openCommandBar: false)!
     actions.windowDidLeave(c)
     XCTAssertEqual(c.tabs, [kept], "the fresh New Page goes, the real page stays")
     XCTAssertFalse(c.tabs.contains(freshInC))
-    actions.windowDidLeave(quick)
-    XCTAssertTrue(library.workspaces.contains(quick), "Quick stays when emptied")
+    actions.windowDidLeave(empty)
+    XCTAssertTrue(library.workspaces.contains(empty), "it stays when emptied")
     XCTAssertFalse(library.allTabs.contains(fresh))
   }
 

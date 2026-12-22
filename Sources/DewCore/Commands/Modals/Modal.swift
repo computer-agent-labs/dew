@@ -351,9 +351,6 @@ public enum Modal: Equatable {
   /// The group move: the "always open in" rules of the other workspaces on this one's profile, to tick and move here
   /// (`BrowserActions.linkRuleGroups(movableTo:)`).
   case moveLinkRules(workspaceID: UUID)
-  /// Organize, Tidy in Quick: Dew Agent's proposals for Quick's pages (done, a folder, a workspace, a new workspace), to tick
-  /// and apply.
-  case organizeQuick
   /// Help's send sheet: a problem or an idea, and what goes with it.
   case report(ReportRequest)
   /// Help › Your reports: the list, or one report and its thread.
@@ -366,7 +363,7 @@ public enum Modal: Equatable {
          (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
          (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces), (.shelves, .shelves),
-         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.favoritePicker, .favoritePicker), (.organizeQuick, .organizeQuick),
+         (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.favoritePicker, .favoritePicker),
          (.connectApplePasswords, .connectApplePasswords):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
@@ -409,7 +406,6 @@ public enum Modal: Equatable {
     case .workspaceMoveView: return "Workspace move"
     case .pageProfileView: return "Page profile"
     case .moveLinkRules: return "Move link rules"
-    case .organizeQuick: return "Organize \(Workspace.quickTitle)"
     case .modalAlert: return "Modal alert"
     case .changePreferredColorScheme: return "Change preferred color scheme"
     case .changeNotificationSetting: return "Notification settings"

@@ -4,15 +4,8 @@ import Observation
 
 /// Dew's own workspaces' tile icons, drawn like the All workspaces box, with `CGPath`s (the E2E suite names
 /// `SpecialWorkspaceGlyph` and `SpecialWorkspaceGlyphChoice`). The ids name the drawn options:
-/// Quick is E6, Agents E10; E3 (External links', merged into Junk drawer), D4 for Quick and B9, B10, D12 and B12 for
-/// Agents are kept as backups to switch to. Drawn by `SpringGlyph`.
+/// Agents is E10; B9, B10, D12 and B12 are kept as backups to switch to. Drawn by `SpringGlyph`.
 enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
-  /// External links' (merged into Junk drawer): a link flies into an open window and turns into a page there.
-  case e3 = "E3"
-  /// Quick: a magnifier sweeps over a pad of sticky notes; the top note flutters.
-  case e6 = "E6"
-  /// Quick: a magnifier sweeps over a folder of dashes and a stray page hops out.
-  case d4 = "D4"
   /// Agents: a bot with ears and a smile; the ears wiggle as the antenna boings.
   case b9 = "B9"
   /// Agents: a bot whose round eyes turn into happy arcs as its head tilts.
@@ -39,9 +32,6 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
 
   var design: SpringGlyphDesign {
     switch self {
-    case .e3: Self.linkBecomesPage
-    case .e6: Self.lensOverPad
-    case .d4: Self.escapingPage
     case .b9: Self.botWithEars
     case .b10: Self.happyBot
     case .d12: Self.scannerVisor
@@ -57,38 +47,33 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
 
   /// The glyph a workspace's tile draws, if it is one of Dew's own.
   @MainActor static func glyph(for workspace: Workspace) -> SpecialWorkspaceGlyph? {
-    if workspace.isQuick { return SpecialWorkspaceGlyphChoice.shared.quick }
     if workspace.isAgents { return SpecialWorkspaceGlyphChoice.shared.agents }
     return nil
   }
 
   /// How lit a special workspace's glyph is: Agents in the accent icon ink while a chat works or waits
-  /// on the person (under its ✋); Junk drawer holding pages at full strength (primary); empty Junk drawer and idle Agents
-  /// in the quiet color (secondary), which their tile grays further.
+  /// on the person (under its ✋); idle, in the quiet color (secondary), which its tile grays further.
   @MainActor static func ink(for workspace: Workspace, accent: @autoclosure () -> NSColor) -> NSColor {
     let idle = workspace.isGrayedOut && !workspace.agentsNeedYou
     return workspace.isAgents && !idle ? accent() : idle ? .textSecondary : .textPrimary
   }
 }
 
-/// Which glyph Quick and Agents show: the picked one first, then its backups. A backup is switched to with the defaults
-/// `DewQuickGlyph` and `DewAgentsGlyph` (`defaults write com.dewbrowser.macos DewAgentsGlyph B10`, or the launch
+/// Which glyph Agents shows: the picked one first, then its backups. A backup is switched to with the default
+/// `DewAgentsGlyph` (`defaults write com.dewbrowser.macos DewAgentsGlyph B10`, or the launch
 /// argument `-DewAgentsGlyph B10`); the E2E captures switch them in place, and the tiles, reading it in their
 /// observation, draw the new one.
 @MainActor @Observable final class SpecialWorkspaceGlyphChoice {
   static let shared = SpecialWorkspaceGlyphChoice()
   /// The picked glyph, then its backups.
-  static let quickGlyphs: [SpecialWorkspaceGlyph] = [.e6, .d4]
   static let agentsGlyphs: [SpecialWorkspaceGlyph] = [.e10, .b9, .b10, .d12, .b12]
 
-  var quick: SpecialWorkspaceGlyph
   var agents: SpecialWorkspaceGlyph
 
   init(defaults: UserDefaults = .standard) {
     func pick(_ key: String, _ list: [SpecialWorkspaceGlyph]) -> SpecialWorkspaceGlyph {
       defaults.string(forKey: key).flatMap(SpecialWorkspaceGlyph.init(rawValue:)).flatMap { list.contains($0) ? $0 : nil } ?? list[0]
     }
-    quick = pick("DewQuickGlyph", Self.quickGlyphs)
     agents = pick("DewAgentsGlyph", Self.agentsGlyphs)
   }
 }
@@ -102,70 +87,6 @@ private func both(_ s: CGFloat) -> CGSize { CGSize(width: s, height: s) }
 
 // The designed glyphs, number for number.
 extension SpecialWorkspaceGlyph {
-  /// A chain link of two rings on the diagonal, drawn about (0, 0), placed at (`x`, `y`) and scaled by `k`.
-  private static func linkRings(at x: CGFloat, _ y: CGFloat, scale k: CGFloat) -> [(body: CGPath, hole: CGPath)] {
-    let place = CGAffineTransform(scaleX: k, y: k).concatenating(CGAffineTransform(translationX: x, y: y))
-    let ends: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(-2.5, 2.5, -0.7, 0.7), (0.7, -0.7, 2.5, -2.5)]
-    return ends.map { e in (S.applying(S.capsule(e.0, e.1, e.2, e.3, 4.8), place), S.applying(S.capsule(e.0, e.1, e.2, e.3, 1.6), place)) }
-  }
-
-  /// An open window: a frame with a title bar and its three dots; its page area is empty, so what lands there has room.
-  private static func openWindow(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> (body: CGPath, holes: [CGPath]) {
-    (S.rect(x, y, w, h, 3.2),
-     [S.rect(x + 1.5, y + 4.2, w - 3, h - 5.7, 1.8), S.circle(x + 2.9, y + 2.1, 0.7), S.circle(x + 4.9, y + 2.1, 0.7), S.circle(x + 6.9, y + 2.1, 0.7)])
-  }
-
-  /// E3 · Link becomes a page: the link flies into the open window and turns into a page there.
-  static var linkBecomesPage: SpringGlyphDesign {
-    let window = openWindow(2, 6.2, 17.6, 15)
-    let rings = linkRings(at: 19.4, 3.4, scale: 0.62)
-    return SpringGlyphDesign(parts: [
-      Part("window", [window.body], holes: window.holes, motion: M(dy: 0.9), delay: 0.3, duration: 0.3, bounce: 0.55),
-      Part("page", [S.rect(6.4, 12.4, 8.8, 6.6, 1.2)], holes: [S.capsule(8.2, 14.4, 13.4, 14.4, 1.2), S.capsule(8.2, 16.7, 11.4, 16.7, 1.2)],
-           motion: M(pivot: pt(10.8, 15.7), restScale: both(0.3)), delay: 0.34, duration: 0.36, bounce: 0.45, fade: .appear),
-      Part("flight", [], motion: M(dx: -8.6, dy: 12.2, degrees: -200, pivot: pt(19.4, 3.4)), duration: 0.46, bounce: 0),
-      Part("linkA", [rings[0].body], holes: [rings[0].hole], fade: .tail, parent: "flight"),
-      Part("linkB", [rings[1].body], holes: [rings[1].hole], fade: .tail, parent: "flight"),
-    ])
-  }
-
-  private static var sticky: CGPath { S.polygon([pt(5.6, 6.4), pt(17.2, 6.4), pt(17.2, 13.6), pt(12.4, 18.4), pt(5.6, 18.4)]) }
-  private static var curl: CGPath {
-    let p = CGMutablePath()
-    p.move(to: pt(17.2, 13.6))
-    p.addLine(to: pt(12.4, 18.4))
-    p.addLine(to: pt(12.4, 14.8))
-    p.addQuadCurve(to: pt(13.6, 13.6), control: pt(12.4, 13.6))
-    p.closeSubpath()
-    return p
-  }
-
-  /// E6 · Lens over the pad: a magnifier sweeps over a pad of sticky notes and the top note flutters.
-  static var lensOverPad: SpringGlyphDesign {
-    SpringGlyphDesign(parts: [
-      Part("back", [S.centered(12.6, 10.6, 11.6, 11.6, 2.2, rotated: 8)]),
-      Part("front", [sticky], holes: [S.capsule(8, 9.6, 14.4, 9.6, 1.3), S.capsule(8, 12.4, 12.4, 12.4, 1.3)], round: 1.6,
-           motion: M(dy: -1.2, degrees: -8, pivot: pt(5.6, 6.4)), delay: 0.1, bounce: 0.5),
-      Part("curl", [curl], round: 0.8, motion: M(pivot: pt(12.4, 13.6), scale: both(1.3)), delay: 0.16, parent: "front"),
-      Part("lens", [S.circle(16.2, 16.2, 3.8), S.capsule(18.9, 18.9, 21.2, 21.2, 2.1)], holes: [S.circle(16.2, 16.2, 2.2)],
-           motion: M(dx: -4, dy: -4.4, degrees: -12, pivot: pt(16.2, 16.2)), duration: 0.46, bounce: 0.4),
-    ])
-  }
-
-  /// D4 · Escaping page: a magnifier sweeps in and a stray page hops out of a folder that's only dashes.
-  static var escapingPage: SpringGlyphDesign {
-    let ends: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [(3.4, 5, 6.4, 5), (9.4, 7, 11.6, 7), (14.6, 7, 17.4, 7), (3.4, 8.6, 3.4, 11.2),
-                                                         (3.4, 14.2, 3.4, 16.4), (6.4, 17.6, 8.6, 17.6), (17.4, 9.8, 17.4, 11.2)]
-    let dashes = ends.map { e in S.capsule(e.0, e.1, e.2, e.3, 1.4) }
-    return SpringGlyphDesign(parts: [
-      Part("folder", dashes),
-      Part("page", [S.centered(9.6, 11.2, 6.2, 7.6, 1.3)], holes: [S.capsule(8, 10.2, 11.2, 10.2, 1.2)],
-           motion: M(dx: -1.6, dy: -4.4, degrees: -16, pivot: pt(9.6, 11.2)), delay: 0.14, duration: 0.44, bounce: 0.45),
-      Part("lens", [S.circle(14.6, 15, 4.3), S.capsule(17.6, 18, 20.4, 20.8, 2.2)], holes: [S.circle(14.6, 15, 2.6)],
-           motion: M(dx: -2.4, dy: -2, degrees: -10, pivot: pt(14.6, 15)), duration: 0.46, bounce: 0.4),
-    ])
-  }
-
   private static var antenna: [CGPath] { [S.capsule(12, 7.4, 12, 4.8, 1.4), S.circle(12, 3.6, 1.7)] }
 
   /// B9 · Bot with ears: ears and a smile; the ears wiggle up as the antenna boings.

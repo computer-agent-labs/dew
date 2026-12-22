@@ -200,13 +200,6 @@ final class EmptyDropArea: NSView {
     var targeted = false
     var color = NSColor.clear
     var iconColor = NSColor.clear
-    /// Empty Quick's own line (`ShortcutSentences.quickEmpty`), not during a drag (`EmptyAreaCell`). In Quick's list
-    /// Main's area with no page dragged is there only while Quick is empty (`SidebarRowsBuilder`): that's for the rows to
-    /// say, not read here. Q's New Page made Quick non-empty a turn before the list took the area's row away, so the
-    /// frame between, and the row's fade-out drawn from it, had the generic line.
-    var quick = false
-    /// Go to Quick's keys as hints show them (`AppState.glyphs(.goToQuick)`); nil when it has none.
-    var quickKeys: String?
     init() {}
     @MainActor init(_ view: EmptyDropArea) {
       // A preview's rows are read at rest, without the drag.
@@ -214,14 +207,11 @@ final class EmptyDropArea: NSView {
       targeted = drag?.hoveredTarget == .emptyArea(view.section)
       color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
       iconColor = view.section == .side ? view.app.palette.accentAltIcon : view.app.palette.accentIcon
-      let ws = view.workspace ?? view.app.currentWorkspace
-      quick = drag == nil && view.section == .main && ws?.isQuick == true
-      quickKeys = view.app.glyphs(.goToQuick)
     }
   }
   private var shown = Shown()
   /// The words and ink last set (set again only when either changed).
-  private var shownText: (section: TabListSection, quick: Bool, quickKeys: String?, ink: NSColor)?
+  private var shownText: (section: TabListSection, ink: NSColor)?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -258,9 +248,9 @@ final class EmptyDropArea: NSView {
     outline.update(area, in: bounds, color: color, lit: shown.targeted, appearance: appearance)
     hintArea.frame = area
     let ink = color.highlighted(.mild)
-    if shownText?.section != section || shownText?.quick != shown.quick || shownText?.quickKeys != shown.quickKeys || shownText?.ink != ink {
-      shownText = (section, shown.quick, shown.quickKeys, ink)
-      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick, quickKeys: shown.quickKeys), attributes: [
+    if shownText?.section != section || shownText?.ink != ink {
+      shownText = (section, ink)
+      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section), attributes: [
         .font: DewType.font(13, weight: .medium), .foregroundColor: ink,
         // No line-break strategy evening the lines out: a line breaks where it's full.
         .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineBreakStrategy = []; return p }(),
@@ -268,8 +258,8 @@ final class EmptyDropArea: NSView {
     }
     let inner = area.insetBy(dx: 18, dy: 18)
     // A wrapping field keeps 4 pt either side of its text (its cell's inset and the line fragment's padding, measured:
-    // a 210.33 pt line fits from 218.5 pt), and a line a fraction of a point past its width stays on one line (Quick's
-    // first sentence, 210.33 pt in 210 pt): its wrapping width is the inner width + 8.5 (else Quick's "yet."
+    // a 210.33 pt line fits from 218.5 pt), and a line a fraction of a point past its width stays on one line (a
+    // sentence of 210.33 pt in 210 pt): its wrapping width is the inner width + 8.5 (else its last word
     // went to the second line).
     let wrapWidth = max(0, inner.width + 8.5)
     text.preferredMaxLayoutWidth = wrapWidth
@@ -292,7 +282,7 @@ final class EmptyDropArea: NSView {
       glyph.frame = Pixel.centered(size, on: CGPoint(x: area.midX, y: stackTop + (iconHeight - 10) / 2), scale: scale)
     }
     // The whole wrapping width (its lines centered in it): framed at the measured width, the cell wrapped its first line
-    // again a hair narrower (Quick's "yet." went to the second line).
+    // again a hair narrower (a last word went to the second line).
     text.frame = CGRect(x: inner.minX - 4 - 0.25, y: Pixel.round(stackTop + iconHeight, scale: scale), width: wrapWidth,
                         height: ts.height)
   }

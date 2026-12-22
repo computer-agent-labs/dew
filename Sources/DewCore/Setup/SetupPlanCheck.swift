@@ -3,7 +3,7 @@ import Foundation
 /// Checks a setup plan against the scope it was made from and the library as it is now, and turns it into a
 /// `SetupChange`. What setup may never do is refused here, whatever the plan says (a page title asking for it
 /// included): close or unlock a page, rename one the person renamed, move a page to another profile (its sign-ins), touch
-/// a workspace outside the scope (private ones, Dew's own: Junk drawer, Agents), archive one that still has pages, or bring in an
+/// a workspace outside the scope (private ones, Dew's own: Agents), archive one that still has pages, or bring in an
 /// address that isn't one of the person's sites. A broken plan goes back to the planner with the reasons (`Failure`), so the
 /// person never sees it; small things Dew mends itself, and says so (`SetupChange.notes`).
 ///
@@ -223,7 +223,7 @@ public enum SetupPlanCheck {
       var existing: Workspace?
       if let ws = wsPlan.ws, wsPlan.new == nil {
         guard let entry = scope.workspace(ws) else {
-          problems.append("\(ws) isn't a workspace of this setup (private, quick and shared workspaces aren't).")
+          problems.append("\(ws) isn't a workspace of this setup (private ones and Agent hub aren't).")
           continue
         }
         guard library.workspaces.contains(entry.workspace), SetupScope.isIn(entry.workspace) else {

@@ -89,7 +89,7 @@ extension UISuites {
         try await ctx.waitUntil("the original sidebar's row is laid out", timeout: 3) {
           guard let view = row.view, view.window === window, view.superview is Sidebar else { return false }
           let plan = WorkspaceRowSlots.plan(app, width: view.bounds.width)
-          return view.bounds.width > 0 && abs(view.bounds.height - plan.height) < 0.5
+          return view.bounds.width > 0 && abs(view.bounds.height - plan.height - view.pinnedHeight) < 0.5
         }
         row.iconClicked()
         try await ctx.waitUntil("the original row opens", timeout: 4) { row.isInteractive }

@@ -70,12 +70,8 @@ extension CommandTrackSuites {
         if ["com.apple.keylayout.Dvorak-Left", "com.apple.keylayout.Dvorak-Right"].contains(original) {
           ctx.log("\(original): its number row is rearranged, ⌘ + it follows the labels")
         } else {
-          // ⌘1 is the window's first workspace; when that's Quick it goes through Go to Quick (`goToWorkspace(_:)`),
-          // which opens a New Page with Lazy Search there.
-          let quick = env.context.numberedWorkspaceIDs.first == Workspace.quickWorkspaceId
-          let before = Set(d.e2eWorkspaces().flatMap(\.tabs).map(\.id))
-          await expectCommand(one, quick ? .goToQuick : .goToWorkspace(0), "⌘1")
-          if quick { await undoNewPage(before) }
+          // ⌘1 is the window's first workspace.
+          await expectCommand(one, .goToWorkspace(0), "⌘1")
         }
       }
 

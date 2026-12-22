@@ -4,8 +4,7 @@ import Foundation
 /// then as few rows as hold them, the rows only as wide as fills them, so no row is left half empty and the tiles
 /// spread over the panel's width. Three rows at most; past them the workspaces scroll.
 ///
-/// Only the regular workspaces: the special ones (Junk drawer, Agents) sit in the sidebar's bottom bar, between All
-/// workspaces and "+", so nothing is anchored in the row.
+/// Only the regular workspaces: Agent hub is in the picker's footer, under them.
 ///
 /// The tiles sit `edge` in from the panel's sides, top and bottom alike, and at least `gap` apart, with room to breathe
 /// between them. Rows are `gap` apart; across, the columns spread to fill the width.

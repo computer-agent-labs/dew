@@ -484,7 +484,7 @@ extension UISuites {
       ctx.capture(w, "signin-5-moved-page-docked")
     }
 
-    // Guard: a link's mini-window page lives in its workspace (Junk drawer, or a rule's), so keys in it are its page's, with
+    // Guard: a link's mini-window page lives in its workspace (the one in front, or a rule's), so keys in it are its page's, with
     // the page's own field focus, as in a page's mini-window: typing in a field types, and a single key outside one is
     // Dew's. Real keys into the page: Dew in front.
     s.test("devtools dock: in a link's mini-window, typing in a field types; outside one a single key is Dew's",

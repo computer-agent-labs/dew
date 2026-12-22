@@ -799,7 +799,7 @@ extension DewCommands {
     },
     Command(name: "status", usage: "status", summary: "Account, windows, the workspace and page in front, what's open over them.") { dew, _ in try dew.status() },
     Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
-    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | new --temporary (Junk drawer) | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
+    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
             summary: "Lists the workspaces, or makes, opens, renames, archives, brings back or deletes one.") { dew, args in try dew.workspaces(args) },
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | move <page> <ws>", summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title); move sends it to another workspace.") { dew, args in try dew.tabInfo(args) },
@@ -1115,7 +1115,6 @@ extension DewCommands {
         if w.id == app.currentWorkspaceID { flags.append("current") }
         if w.isPrivate { flags.append("private") }
         if w.isSpecial { flags.append("special") }
-        if w.isQuick { flags.append("quick") }
         if w.isAgents { flags.append("agents") }
         // A private workspace: counted, its number kept (`--workspace 3` still names it), never its name or id.
         if Self.holdsPrivatePages, w.isPrivate {
@@ -1132,17 +1131,6 @@ extension DewCommands {
     let rest = Array(args.positionals.dropFirst())
     switch verb.lowercased() {
     case "new", "create":
-      // A temporary workspace asked for is Quick, the one inbox for pages without a home, so scripts that ask for one
-      // keep working. Its name, icon and profile are Dew's; it switches as `go` does (no Lazy Search), unless
-      // --background.
-      if args.has("temporary") {
-        guard !args.has("private") else {
-          throw Failure("\(Workspace.quickTitle) isn't private: use --private alone for a private workspace", code: 2)
-        }
-        let quick = app.actions.ensureQuick()
-        if !args.has("background") { app.goToWorkspace(quick.id, opensNewPage: false) }
-        return Output("pages without a home go in \(Workspace.quickTitle) (\(Self.shortID(quick.id)))", data: ["id": quick.id.uuidString, "quick": true])
-      }
       let title = rest.joined(separator: " ")
       guard let id = app.createWorkspace(title: title.isEmpty ? "New Workspace" : title, icon: args[option: "icon"] ?? "",
                                          isPrivate: args.has("private"), switchTo: !args.has("background"))
@@ -1555,6 +1543,8 @@ extension DewCommands {
     let env = try env
     // Not Go to favorite past "Favorite rows" (`showsCommand`): it's not one of Dew's until the rows come back.
     if env.registry[CommandID(text)] != nil, env.showsCommand(CommandID(text)) { return CommandID(text) }
+    // A workspace's own (`WorkspaceCommands`), made as the workspaces are.
+    if WorkspaceCommands.workspaceID(of: CommandID(text)) != nil, env.definition(CommandID(text)) != nil { return CommandID(text) }
     let lower = text.lowercased()
     if let id = env.registry.ids.first(where: { $0.rawValue.lowercased() == lower && env.showsCommand($0) }) { return id }
     let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") }
@@ -1788,6 +1778,8 @@ extension DewCommands {
 
   func shortcuts(_ args: DewArguments) throws -> Output {
     let env = try env
+    // A workspace just made has its command now (`WorkspaceCommands`), not from the next key pressed.
+    env.followUserCommands()
     let verb = args.positionals.first?.lowercased()
     let rest = Array(args.positionals.dropFirst())
     func keys(_ texts: [String]) throws -> [Shortcut] {
@@ -1800,7 +1792,7 @@ extension DewCommands {
     case "set", "add", "remove":
       guard rest.count >= 2 else { throw Failure("usage: dew shortcuts \(verb!) <command> <keys>", code: 2) }
       let id = try command(rest[0])
-      guard env.registry.remappableOrder.contains(id), env.row(id)?.fixedShortcut == nil else {
+      guard WorkspaceCommands.workspaceID(of: id) != nil || env.registry.remappableOrder.contains(id) && env.row(id)?.fixedShortcut == nil else {
         throw Failure("\(id.rawValue)'s shortcut is fixed (Settings › Shortcuts can't change it either)")
       }
       let given = try keys(Array(rest.dropFirst()))
@@ -1851,7 +1843,8 @@ extension DewCommands {
       let parsed = query.flatMap(DewKeys.parse)
       var rows: [[String]] = []
       var data: [[String: Any]] = []
-      for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) })
+      let workspaces = env.shortcuts.extraRemappableOrder.filter { WorkspaceCommands.workspaceID(of: $0) != nil }
+      for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) }) + workspaces
         where env.showsCommand(id) {
         let shortcuts = env.shortcuts.shortcuts(for: id)
         let title = env.commandTitle(for: id) ?? ""

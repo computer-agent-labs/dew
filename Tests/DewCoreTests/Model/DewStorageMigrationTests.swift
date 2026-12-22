@@ -114,7 +114,7 @@ final class DewStorageMigrationTests: XCTestCase {
     let library = try SessionStore.loadLibrary(from: database)
 
     // Workspaces and pages keep their ids; a shared page is a page, without its sender.
-    XCTAssertEqual(library.workspaces.map(\.id), [home, work, separate, secret, Workspace.quickWorkspaceId])
+    XCTAssertEqual(library.workspaces.map(\.id), [home, work, separate, secret, Workspace.junkDrawerID])
     XCTAssertEqual(library.archivedWorkspaces.map(\.id), [old])
     let h = try XCTUnwrap(library.workspace(withID: home))
     XCTAssertEqual(h.tabs.map(\.id), [homeA, homeB, homeB1, sharedPage])
@@ -158,13 +158,12 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(linear.pinnedURL?.absoluteString, "https://linear.app/team")
     XCTAssertEqual(library.favorites(in: .profile(workProfile))[0].favoriteOrigin?.previousTabID, workA)
 
-    // Rules in order (one without an id gets one, one without a match is "contains"), then a site's "Add to workspace"
-    // and the profile's sites as rules (loading adopts them, as before).
-    XCTAssertEqual(library.linkRules.map(\.text), ["github.com/org", "Figma.com", "notion.so", "news.example", "jira.example"])
-    XCTAssertEqual(library.linkRules.map(\.match), [.exactly, .contains, .contains, .contains, .contains])
+    // Rules in order (one without an id gets one, one without a match is "contains"), then the profile's sites as rules
+    // (loading adopts them, as before). A site that opened in Quick Search, an inbox that's gone, opens as any link does.
+    XCTAssertEqual(library.linkRules.map(\.text), ["github.com/org", "Figma.com", "notion.so", "jira.example"])
+    XCTAssertEqual(library.linkRules.map(\.match), [.exactly, .contains, .contains, .contains])
     XCTAssertEqual(library.linkRules[0].id, rule1)
-    XCTAssertEqual(library.linkRules[3].workspaceID, Workspace.quickWorkspaceId, "Quick Search's open-in value now goes to Junk drawer")
-    XCTAssertEqual(library.linkRules[4].workspaceID, work, "the Work profile's site goes to its workspace")
+    XCTAssertEqual(library.linkRules[3].workspaceID, work, "the Work profile's site goes to its workspace")
     XCTAssertEqual(library.profile(withID: workProfile)?.sites, [])
     XCTAssertEqual(library.linkPreviewMode, .withoutRule)
     // Earlier builds' pins, read by no build now: moved and left where they are (Dew's pins are in `ExtensionSettings`).
@@ -181,7 +180,7 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(d.autoPlay, .always)
     XCTAssertEqual(d.adBlockSetting, .on)
     XCTAssertEqual(d.popOutSetting, .on, "0 was on")
-    XCTAssertEqual(d.openInWorkspace, .junkDrawer)
+    XCTAssertEqual(d.openInWorkspace, .currentWorkspace)
     XCTAssertEqual(library.pagePreferences.compactMap(\.host).sorted(), ["github.com", "news.example"])
     let github = try XCTUnwrap(library.pagePreference(for: URL(string: "https://github.com")!))
     XCTAssertEqual(github.camera, .always)
@@ -192,7 +191,7 @@ final class DewStorageMigrationTests: XCTestCase {
     XCTAssertEqual(github.zoomFactor, 1.25)
     let news = try XCTUnwrap(library.pagePreference(for: URL(string: "https://news.example")!))
     XCTAssertEqual(news.userAgent, "Safari")
-    XCTAssertNil(news.openInWorkspace, "now a rule")
+    XCTAssertNil(news.openInWorkspace)
 
     // This Mac's own state stays in appState; the library's JSON is gone from it.
     let keys = try database.writer.read { db in try String.fetchAll(db, sql: "SELECT key FROM appState ORDER BY key") }
@@ -213,7 +212,7 @@ final class DewStorageMigrationTests: XCTestCase {
       XCTAssertEqual(site.popOuts, "off")
       XCTAssertEqual(site.camera, "always")
       XCTAssertEqual(try SiteRecord.fetchOne(db, key: "")?.popOuts, "on")
-      XCTAssertEqual(try SiteRecord.fetchOne(db, key: "news.example")?.openIn, "sharedWithMe", "Quick Search's value")
+      XCTAssertEqual(try SiteRecord.fetchOne(db, key: "news.example")?.openIn, "current", "Quick Search's value")
     }
   }
 

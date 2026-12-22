@@ -612,8 +612,8 @@ public struct ChangeBatch: Sendable, Equatable {
 /// This Mac's own state, kept in `appState` (the library's settings are in `setting`, `SettingKey`).
 public enum AppStateKey {
   public static let currentWorkspaceId = "currentWorkspaceId"
-  /// The id an incognito External links workspace got when External links went into Junk drawer
-  /// (`SessionStore.mergeLegacyExternalLinks`): a window saved on External links reopens on it.
+  /// The id an incognito External links workspace got when External links went
+  /// (`SessionStore.adoptFormerInboxes`): a window saved on External links reopens on it.
   public static let legacyExternalLinksPrivateId = "legacyExternalLinks.privateWorkspaceId"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
   /// Set once this Mac's data has been put right for the Pinned section (`BrowserActions.repairPinnedSections`).

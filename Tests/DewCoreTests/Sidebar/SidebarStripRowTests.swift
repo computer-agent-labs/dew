@@ -320,7 +320,7 @@ final class SidebarStripRowTests: XCTestCase {
     }
   }
 
-  func testSectionCreateUsesClassicOrderAndQuickRejectsPinning() throws {
+  func testSectionCreateUsesClassicOrder() throws {
     let pinned = PinnedSection.isEnabled
     defer { PinnedSection.isEnabled = pinned }
     let first = tab("first"), lifted = tab("lifted"), last = tab("last")
@@ -336,14 +336,6 @@ final class SidebarStripRowTests: XCTestCase {
     XCTAssertEqual(create.drop(classic, in: ws, actions: actions), .reordered)
     XCTAssertEqual(ws.primaryTabs.map(\.id), [first.id, last.id, lifted.id])
     XCTAssertTrue(first.pinned)
-
-    PinnedSection.isEnabled = true
-    ws = library.ensureQuick()
-    let quickPage = tab("quick")
-    let quick = TabDragSession(draggingTab: quickPage)
-    XCTAssertFalse(StripSectionTarget.pin.accepts(quick, in: ws))
-    XCTAssertEqual(StripSectionTarget.pin.drop(quick, in: ws, actions: actions), .cancelled)
-    XCTAssertFalse(quickPage.pinned)
   }
 
   func testTheEmptySideLabelUsesMainLastFolderWithoutStartingAHold() throws {

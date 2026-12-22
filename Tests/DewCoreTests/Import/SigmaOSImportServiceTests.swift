@@ -135,9 +135,39 @@ final class SigmaOSImportServiceTests: XCTestCase {
                    "no pages to tick: the workspaces part still runs")
   }
 
-  func testSharedWithMePagesGoToTheTopOfJunkDrawerAndRestoreTheCurrentWorkspace() async throws {
+  /// SigmaOS's quick workspaces brought in by the import: ordinary workspaces, but the unused "+" no site names.
+  func testImportedQuickWorkspacesAreOrdinaryButAnUnusedPlusIsSkipped() async throws {
+    func workspace(_ title: String, autoClosing: Bool, private isPrivate: Bool = false, url: String) -> SigmaOSWorkspace {
+      SigmaOSWorkspace(id: UUID(), title: title, icon: "⚡️", iconURL: nil, isPrivate: isPrivate, separateCookies: false,
+                       autoClosing: autoClosing, isArchived: false, archivedTimestamp: nil, showBadge: false,
+                       pinnedExtensionIDs: [], activeExtensionIDs: [], primaryTabID: nil, secondaryTabID: nil, isSharedWithMe: false,
+                       tabs: [SigmaOSTab(id: UUID(), url: url, title: nil, overriddenTitle: nil, faviconURL: nil, displayInSideView: false,
+                                         isShared: false, pinned: false, pinnedURL: nil, collapseChildren: false,
+                                         parentID: nil, list: .primary)])
+    }
+    let used = workspace("Rebel Rhythm", autoClosing: true, url: "https://lisbon.example")
+    let unused = workspace("Ninja Notes", autoClosing: true, url: BrowserTab.newPageURLPrefix)
+    let named = workspace("Figma Fiesta", autoClosing: true, url: BrowserTab.newPageURLPrefix)
+    let secret = workspace("Quiet Quokka", autoClosing: true, private: true, url: "https://secret.example")
+    var snapshot = SigmaOSSnapshot(sourceStoreUUID: "STORE-QUICK", userID: nil, currentWorkspaceID: used.id,
+                                   workspaces: [used, unused, named, secret], history: [], tags: [], pagePreferences: [],
+                                   globalPinnedExtensionIDs: [], globalActiveExtensionIDs: [], stats: SigmaOSImportStats(), warnings: [])
+    snapshot.pagePreferences = [SigmaOSPagePreference(id: nil, host: "figma.com", camera: nil, microphone: nil, location: nil,
+                                                      notifications: nil, autoplay: nil, adBlocker: nil, popOutsEnabled: false,
+                                                      zoomFactor: nil, userAgent: nil, openIn: named.id.uuidString)]
     let library = BrowserLibrary()
-    let quick = library.ensureQuick()
+    _ = try await SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(snapshot)
+    XCTAssertEqual(library.workspace(withID: used.id)?.closesWhenEmpty, false, "used: an ordinary workspace")
+    XCTAssertNil(library.workspace(withID: unused.id), "the unused \"+\" isn't brought in")
+    XCTAssertEqual(library.workspace(withID: named.id)?.closesWhenEmpty, false, "a site opens in it: kept")
+    XCTAssertEqual(library.workspace(withID: secret.id)?.closesWhenEmpty, true, "incognito still closes when emptied")
+  }
+
+  /// SigmaOS's Shared with me goes to the top of the workspace an earlier build's Junk drawer is now, or, with none here,
+  /// comes in as an ordinary workspace of its own under that id, so another import adds to it.
+  func testSharedWithMePagesGoToTheFormerInboxesWorkspaceAndRestoreTheCurrentOne() async throws {
+    let library = BrowserLibrary()
+    let inbox = Fixture.workspace("Junk drawer", in: library, id: Workspace.junkDrawerID)
     var source = snapshot()
     var shared = source.workspaces[0]
     shared.id = SigmaOSWorkspace.sharedWithMeID
@@ -146,25 +176,41 @@ final class SigmaOSImportServiceTests: XCTestCase {
     source.workspaces = [shared]
     source.currentWorkspaceID = shared.id
 
-    let existing = Fixture.tab("https://existing.example", in: quick)
-    quick.primaryTab = existing
+    let existing = Fixture.tab("https://existing.example", in: inbox)
+    inbox.primaryTab = existing
     let duplicate = BrowserTab(id: shared.tabs[2].id, url: URL(string: "https://existing.example/side"))
     duplicate.displayInSideView = true
-    quick.addToTabs(duplicate)
-    quick.secondaryTab = duplicate
+    inbox.addToTabs(duplicate)
+    inbox.secondaryTab = duplicate
 
     let summary = try await SigmaOSImportService(library: library, database: try AppDatabase.inMemory()).apply(source)
     XCTAssertEqual(summary.tabs, 2)
-    XCTAssertEqual(quick.tabs.map(\.id), shared.tabs.prefix(2).map(\.id) + [existing.id, duplicate.id])
-    XCTAssertEqual(quick.tabs.first { $0.id == shared.tabs[1].id }?.parent?.id, shared.tabs[0].id)
-    XCTAssertTrue(quick.primaryTab === existing)
-    XCTAssertTrue(quick.secondaryTab === duplicate)
-    XCTAssertTrue(library.currentWorkspace === quick)
-    XCTAssertNil(library.workspace(withID: shared.id))
+    XCTAssertEqual(inbox.tabs.map(\.id), shared.tabs.prefix(2).map(\.id) + [existing.id, duplicate.id])
+    XCTAssertEqual(inbox.tabs.first { $0.id == shared.tabs[1].id }?.parent?.id, shared.tabs[0].id)
+    XCTAssertTrue(inbox.primaryTab === existing)
+    XCTAssertTrue(inbox.secondaryTab === duplicate)
+    XCTAssertTrue(library.currentWorkspace === inbox)
+    XCTAssertEqual(library.workspaces, [inbox], "no workspace under SigmaOS's id")
+
+    let empty = BrowserLibrary()
+    let service = SigmaOSImportService(library: empty, database: try AppDatabase.inMemory())
+    for _ in 0..<2 {
+      try await service.apply(source)
+      XCTAssertEqual(empty.workspaces.map(\.id), [Workspace.junkDrawerID])
+      let made = try XCTUnwrap(empty.workspaces.first)
+      XCTAssertFalse(made.isSpecial)
+      XCTAssertEqual(made.title, "Shared with me")
+      XCTAssertEqual(made.tabs.map(\.id), shared.tabs.map(\.id))
+      XCTAssertEqual(made.primaryTab?.id, shared.primaryTabID)
+      XCTAssertTrue(empty.currentWorkspace === made)
+    }
   }
 
   func testPrivateSharedWithMeImportsAndBecomesCurrentUnderANewID() async throws {
     let library = BrowserLibrary()
+    // Its old id means Junk drawer's workspace here: having one is no reason to leave it out.
+    let junk = Workspace(id: Workspace.junkDrawerID, title: Workspace.junkDrawerTitle)
+    library.addToWorkspaces(junk)
     var source = snapshot()
     var shared = source.workspaces[0]
     shared.id = SigmaOSWorkspace.sharedWithMeID
@@ -183,7 +229,8 @@ final class SigmaOSImportServiceTests: XCTestCase {
     XCTAssertTrue(imported.tabs.allSatisfy(\.isPrivatePage))
     XCTAssertEqual(imported.primaryTab?.id, shared.primaryTabID)
     XCTAssertEqual(imported.secondaryTab?.id, shared.secondaryTabID)
-    XCTAssertNil(library.workspace(withID: shared.id))
+    XCTAssertFalse(library.workspaces.contains { $0.id == shared.id })
+    XCTAssertTrue(junk.tabs.isEmpty)
   }
 
   // MARK: Extension places

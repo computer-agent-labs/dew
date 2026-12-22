@@ -308,17 +308,16 @@ public final class KeyEventPipeline {
     // switching keeps working when each workspace lands on a New Page. A floating bar's field keeps them all.
     if case .textField(true, let isEmpty) = snapshot.responder,
        flags.contains(.command) || (isEmpty && flags.contains(.control)
-         && env.context.workspaceSwitchLanding == .newPage && env.context.currentWorkspace?.isQuick != true),
+         && env.context.workspaceSwitchLanding == .newPage),
        case .lazySearch(let request)? = env.modals.modal, env.isEmbeddedNewPageSearch(env.modals.modal) {
       let pane: FocusArea = request.modifiers?.contains(.side) == true ? .secondary : .primary
       let typing = KeyboardFocusSnapshot(window: snapshot.window, responder: .webContent(pane), editableFocused: true)
       if let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) {
         let isControlWorkspaceJump = !flags.contains(.command)
-          && (0..<9).contains { match.id == .goToWorkspace($0) }
+          && ((0..<9).contains { match.id == .goToWorkspace($0) } || WorkspaceCommands.workspaceID(of: match.id) != nil)
         if flags.contains(.command) || isControlWorkspaceJump {
           let blocked = Self.fieldEditingKeyCodes.union(Self.fieldPickingKeyCodes).contains(event.keyCode)
           let workspaceStep = isEmpty && env.context.workspaceSwitchLanding == .newPage
-            && env.context.currentWorkspace?.isQuick != true
             && (match.id == .nextWorkspace || match.id == .previousWorkspace)
           if !blocked || workspaceStep {
             if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(match.id)) {

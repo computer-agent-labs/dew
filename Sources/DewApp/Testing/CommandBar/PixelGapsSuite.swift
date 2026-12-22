@@ -97,7 +97,7 @@ final class PixelGaps {
     "promptlocation", "promptnotifications", "promptclipboard", "promptcamoldengine",
     "extsyncadded", "extsyncaddedone", "extuninstalled", "extuninstalledsynced",
     "shelvesempty", "shelves", "shelfpicker", "shelfopenconfirm", "shelfopenedfolder", "shelfrename", "shelfrenameedit",
-    "newshelfedit", "shelvesstarlist", "quickempty", "quickemptylive", "whatsnew", "updateuptodate", "cheatsheet",
+    "newshelfedit", "shelvesstarlist", "whatsnew", "updateuptodate", "cheatsheet",
   ]
 
   let ctx: E2EContext

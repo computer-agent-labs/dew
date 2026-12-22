@@ -211,14 +211,13 @@ final class ShortcutStoreTests: XCTestCase {
                                                                  Shortcut(.leftArrow, [.command, .option]), Shortcut(.pageUp, .control)])
     XCTAssertEqual(store.shortcuts(for: .goBackInActive), [Shortcut("[", .command), Shortcut(.leftArrow, .command)])
     XCTAssertEqual(store.shortcuts(for: .goForwardInActive), [Shortcut("]", .command), Shortcut(.rightArrow, .command)])
-    // Windows, Search from anywhere, Workspaces & Quick.
+    // Windows, Search from anywhere, Workspaces.
     XCTAssertEqual(store.shortcuts(for: .newWindow), [Shortcut("n", .command)])
     XCTAssertEqual(store.shortcuts(for: .newPrivateWindow), [Shortcut("n", [.command, .shift])])
     XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [Shortcut("n", [.command, .option])])
     XCTAssertEqual(store.shortcuts(for: .createWorkspace), [Shortcut("n", [.command, .control]), Shortcut("w")])
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("n", [.command, .control, .shift]), Shortcut("w", .shift), Shortcut("w", .control)])
     XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("n", [.command, .control, .shift]))
-    XCTAssertEqual(store.shortcuts(for: .goToQuick), [Shortcut("q", .control), Shortcut("q")])
     XCTAssertEqual(store.shortcuts(for: .goToPage(0)), [Shortcut("1", .command)])
     XCTAssertEqual(store.shortcuts(for: .goToPage(8)), [Shortcut("9", .command)])
     XCTAssertEqual(store.shortcuts(for: .goToWorkspace(0)), [Shortcut("1", .control)])

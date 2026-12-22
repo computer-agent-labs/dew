@@ -810,12 +810,12 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// A link from another app that waited for setup to end (`AppDelegate.heldSignInLink`): one more page in the workspace
-  /// `openLinkFromOtherApp` would pick (a rule's, else Junk drawer), at the top of its pages, and nothing else: no
-  /// mini-window, not switched to, no window brought forward, no toast, no Junk drawer tip, and a redirect doesn't move
+  /// `openLinkFromOtherApp` would pick (a rule's, else the current one), at the top of its pages, and nothing else: no
+  /// mini-window, not switched to, no window brought forward, no toast, and a redirect doesn't move
   /// it. The same address already open there stays as it is.
   func addLinkFromOtherAppQuietly(_ url: URL) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-    let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+    let target = plan.targetWorkspace ?? app.actions.workspaceForLoosePages()
     guard target.openPage(at: url) == nil else { return }
     // Not the person's doing now: tips hear nothing of it (the tour after setup runs undisturbed).
     let tab = app.actions.hints.automated {
@@ -826,14 +826,14 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// A link from another app (Dew as default browser), or an address picked in ⌥⌘N's bar (Air
   /// Traffic): the rule it follows picks the workspace (`OpenInWorkspaceUseCase.externalLinkPlan`;
-  /// none: the preferred one, Junk drawer by default). A page already open there at that
+  /// none: the preferred one, the current one by default). A page already open there at that
   /// address is shown instead of a copy (another workspace picked for it gets one). It previews in a link's mini-window
   /// ("Keep in <workspace>") unless Settings › Pages & Links says otherwise; then it shows in the main window, with
   /// a toast to change where it went. The mini-window opens on `screen` (⌥⌘N's bar's), else on the display the link was
   /// clicked on (`LinkSourceDisplay`).
   func openLinkFromOtherApp(_ url: URL, screen: NSScreen? = nil) {
     let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-    let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+    let target = plan.targetWorkspace ?? app.actions.workspaceForLoosePages()
     let tab: BrowserTab
     // Check first for a tab pre-created before `MainWindowController` during cold launch (matched by original URL so
     // immediate redirects or rule-driven workspace moves still adopt the exact pre-created tab with zero duplication).
@@ -866,8 +866,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     }
     // Its display, decided once: where the link was opened (a cold launch's, as it arrived), or ⌥⌘N's bar's.
     let screen = plan.closePopOut ? screen : screen ?? launchScreen ?? LinkSourceDisplay.screen
-    // A link that landed in Junk drawer (not one found already open there): its tip says links land there now.
-    if alreadyOpen == nil, tab.workspace?.isQuick == true { app.actions.hints.signal(.linkArrivedInJunkDrawer) }
     if plan.closePopOut {
       // Opening in the main window: lift any cold-launch external-link main-pane hold immediately so this tab shows.
       app.deferMainPaneUntilExternalLink = false

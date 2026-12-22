@@ -28,7 +28,7 @@ enum WorkspaceRowSlots {
     return app.sidebar.workspaceDrag?.projected(regular) ?? regular
   }
 
-  /// The special workspaces this window draws (Junk drawer, Agent hub): the sidebar's bottom bar's, not the row's.
+  /// Dew's own workspaces this window draws (Agent hub): the picker's footer's, not the row's.
   @MainActor static func special(_ app: AppState) -> [Workspace] {
     app.drawnWorkspaces.filter(\.isSpecial)
   }

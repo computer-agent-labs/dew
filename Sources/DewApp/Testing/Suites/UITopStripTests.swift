@@ -252,7 +252,7 @@ extension UISuites {
       // mustn't stay out, held by a drop-down that is gone).
       app.sidebar.stripDropDown = folder.id
       try await ctx.waitUntil("the drop-down holds the strip", timeout: 2) { layout.showingLeftPanelPopover }
-      let other = try ctx.unwrap(app.library.workspaces.first { $0 !== workspace && !$0.isQuick }, "another workspace")
+      let other = try ctx.unwrap(app.library.workspaces.first { $0 !== workspace && !$0.isSpecial }, "another workspace")
       app.pickWorkspace(other)
       try await ctx.waitUntil("the hold goes with the pill", timeout: 3) {
         !layout.showingLeftPanelPopover && app.sidebar.stripDropDown == nil

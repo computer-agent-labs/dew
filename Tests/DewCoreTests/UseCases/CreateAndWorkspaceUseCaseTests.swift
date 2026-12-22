@@ -192,13 +192,12 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
     XCTAssertFalse(CreateWorkspaceUseCase().execute(request(isPrivate: false, closesWhenEmpty: true)).closesWhenEmpty)
   }
 
-  /// A new workspace goes after the person's last one, before Dew's own (Junk drawer, then Agent hub).
+  /// A new workspace goes after the person's last one, before Agent hub.
   func testExecute_aNewWorkspaceGoesBeforeBuiltIns() {
     let first = CreateWorkspaceUseCase().execute(request(title: "A"))
     library.ensureAgents()
-    library.ensureQuick()
     let made = CreateWorkspaceUseCase().execute(request(title: "B"))
-    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.quickTitle, Workspace.agentsTitle])
+    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.agentsTitle])
     XCTAssertTrue(library.workspaces.first === first && library.workspaces[1] === made)
   }
 
@@ -231,7 +230,7 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
 
   func testInsertionIndex_keepsRegularsBeforeSpecialWorkspaces() {
     let a = Fixture.workspace("A", in: library)
-    let special = library.ensureQuick()
+    let special = library.ensureAgents()
     XCTAssertEqual(CreateWorkspaceUseCase.insertionIndex(in: library), 1)
     XCTAssertEqual(library.workspacesArray, [a, special])
   }
@@ -283,7 +282,7 @@ final class MoveWorkspaceUseCaseTests: XCTestCase {
 
   func testMovingUp_ineligibleSpecialWorkspace_isNoOp() {
     workspace("A")
-    let special = library.ensureQuick()
+    let special = library.ensureAgents()
     XCTAssertNil(MoveWorkspaceUseCase.targetIndexMovingUp(special, in: library))
   }
 
@@ -327,10 +326,10 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
 
   func testUnarchive_restoresAtEndOfRegulars_beforeSpecials() {
     let a = workspace("A"); workspace("B")
-    library.ensureQuick()
+    library.ensureAgents()
     WorkspaceArchivalUseCase.archive(a, in: library)
     WorkspaceArchivalUseCase.unarchive(a, in: library)
-    XCTAssertEqual(library.workspacesArray.map(\.title), ["B", "A", Workspace.quickTitle])
+    XCTAssertEqual(library.workspacesArray.map(\.title), ["B", "A", Workspace.agentsTitle])
     XCTAssertTrue(library.archivedWorkspacesArray.isEmpty)
     XCTAssertNil(a.archivedTimestamp)
   }
@@ -362,7 +361,7 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
 
   func testRestoreIndex_clampsWhenTheListShrank() {
     workspace("A")
-    library.ensureQuick()
+    library.ensureAgents()
     XCTAssertEqual(WorkspaceArchivalUseCase.restoreIndex(forOriginalIndex: 3, in: library), 1)
     XCTAssertEqual(WorkspaceArchivalUseCase.restoreIndex(forOriginalIndex: 0, in: library), 0)
   }
@@ -371,25 +370,12 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
     let a = workspace("A"); let b = workspace("B")
     let prefA = PagePreference(host: "a.com"); prefA.openInWorkspace = .workspace(workspaceId: a.id.uuidString)
     let prefB = PagePreference(host: "b.com"); prefB.openInWorkspace = .workspace(workspaceId: b.id.uuidString)
-    let prefJunkDrawer = PagePreference(host: "s.com"); prefJunkDrawer.openInWorkspace = .junkDrawer
-    [prefA, prefB, prefJunkDrawer].forEach(library.addPagePreference)
+    let prefCurrent = PagePreference(host: "s.com"); prefCurrent.openInWorkspace = .currentWorkspace
+    [prefA, prefB, prefCurrent].forEach(library.addPagePreference)
     WorkspaceArchivalUseCase.detachPagePreferences(for: a, in: library)
     XCTAssertNil(prefA.openInWorkspace)
     XCTAssertEqual(prefB.openInWorkspace, .workspace(workspaceId: b.id.uuidString))
-    XCTAssertEqual(prefJunkDrawer.openInWorkspace, .junkDrawer)
-  }
-
-  func testFallbackCurrentWorkspace_isJunkDrawer() {
-    workspace("A")
-    library.ensureAgents()
-    let quick = library.ensureQuick()
-    XCTAssertTrue(WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library) === quick)
-  }
-
-  func testFallbackCurrentWorkspace_nilWithoutJunkDrawer() {
-    workspace("A")
-    library.ensureAgents()
-    XCTAssertNil(WorkspaceArchivalUseCase.fallbackCurrentWorkspace(in: library))
+    XCTAssertEqual(prefCurrent.openInWorkspace, .currentWorkspace)
   }
 }
 

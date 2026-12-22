@@ -396,21 +396,21 @@ extension UISuites {
       try await ctx.waitUntil("one Undo brings it back", timeout: 3) { back() }
       ctx.expect(workspace.primaryTab === a, "and shows the page that was shown")
 
-      // 2. Dragged by its row and held on the workspace's title, the workspace row opens (as for a page); dropped on the
+      // 2. Dragged by its row and held on the box at the bottom left, the workspace row opens (as for a page); dropped on the
       //    other workspace's tile there, which lights, the folder goes there whole.
       try workspaceRowOn(ctx, app)
       let workspaceRow = try ctx.unwrap(app.workspaceRow, "the workspace row")
       try await ctx.waitUntil("the folder's row, the workspace row on", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
       await ctx.sleep(0.3)
       let folderRow = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the folder's row")
-      let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the workspace title's icon")
+      let icon = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box at the bottom left")
       let onIcon = NSPoint(x: icon.midX, y: icon.midY)
       let g = await E2EDragGesture.begin(at: NSPoint(x: folderRow.minX + folderRow.width * 0.6, y: folderRow.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.06)
       try await ctx.waitUntil("the folder's drag started", timeout: 3) { app.sidebar.tabDrag?.draggedFolder === folder }
       await g.move(to: onIcon, duration: 0.35)
       for _ in 0..<60 where !workspaceRow.isInteractive { await g.hover(0.025) }
-      try ctx.require(workspaceRow.isInteractive, "the folder held on the title opens the workspace row")
+      try ctx.require(workspaceRow.isInteractive, "the folder held on the box opens the workspace row")
       let tile = try ctx.unwrap((d as? E2EShellAdapter)?.e2eVisibleWorkspaceTileFrame(workspaceID: there.ws), "the target's tile in the row")
       await g.move(to: NSPoint(x: tile.midX, y: tile.midY), duration: 0.3)
       for _ in 0..<20 where app.sidebar.tabDrag?.hoveredTarget != .workspace(target.id) { await g.hover(0.05) }

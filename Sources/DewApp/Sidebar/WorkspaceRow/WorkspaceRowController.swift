@@ -108,7 +108,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var columnIconFrame: CGRect = .zero
   private var titleFrame: CGRect { stripDrop?.chipFrame ?? cornerFrame ?? columnTitleFrame }
   private var identityFrame: CGRect { stripDrop?.chipFrame ?? cornerFrame ?? columnIdentityFrame }
-  private var nameFrame: CGRect { stripDrop?.chipFrame ?? columnNameFrame }
+  private var nameFrame: CGRect { stripDrop?.chipFrame ?? cornerFrame ?? columnNameFrame }
   var iconFrame: CGRect { stripDrop?.iconFrame ?? cornerFrame ?? columnIconFrame }
 
   /// The sidebar's corner button the row opens up from, in place of the title (`Sidebar`'s All corner); nil while the person
@@ -123,11 +123,13 @@ final class WorkspaceRowController {
 
   func openFromCorner(_ anchor: NSView?) {
     guard anchor !== cornerAnchor || opensFromCorner != (anchor != nil) else { return }
-    if stripDrop == nil, state.isVisible { resetAll() }
+    // An open still waiting for the sidebar (⌘ held as the row is made) isn't on screen: it goes on from the new place.
+    if stripDrop == nil, state.isVisible, pendingOpen == nil { resetAll() }
     cornerAnchor = anchor
     opensFromCorner = anchor != nil
     columnView?.opensUp = opensFromCorner
     refreshRowFrame()
+    startPendingOpen()
   }
 
   /// The sidebar placed the corner: the row's frame follows it.
@@ -1343,7 +1345,8 @@ final class WorkspaceRowController {
     // The pages slide in from the side the fingers came from (the list's own view, `TabListContainerView`).
     app.dragController.tabList?.slideIn(from: step)
     app.actions.goToWorkspace(target)
-    requestSwitchFeedback()
+    // The bottom bar shows where it went. The list opening up from the corner would take the next swipe over it.
+    if !opensFromCorner || state.isVisible { requestSwitchFeedback() }
   }
 
   private static func phase(_ p: NSEvent.Phase) -> WorkspaceSwipeRecognizer.GesturePhase {

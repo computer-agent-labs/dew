@@ -24,9 +24,8 @@ public struct LiveSyncApplySummary: Sendable, Equatable {
   public var historySyncedItemIDs: [Int64: Int64] = [:]
   /// History visits came in or went (the history index updates or reloads).
   public var historyChanged: Bool { historyNeedsReload || !historySyncedItemIDs.isEmpty }
-  /// Workspaces whose record this Mac sends again as it has it (`BrowserLibrary.republish`): Quick, when another Mac
-  /// changed or deleted it (its name, icon, profile and being there are Dew's), and a workspace a Mac on an earlier build
-  /// sent as a quick one (it's an ordinary workspace).
+  /// Workspaces whose record this Mac sends again as it has it (`BrowserLibrary.republish`): one a Mac on an earlier build
+  /// sent as closing when emptied (it's an ordinary workspace).
   public var republish: Set<UUID> = []
 
   public init() {}
@@ -64,6 +63,10 @@ public struct LiveSyncApplier {
   /// One of this Mac's threads archived (a date) or brought back (nil) on another Mac: as it would be here, its run
   /// stopped and pages unloaded, keeping the synced time (the app's `BrowserActions`).
   public var archiveAgentThread: (UUID, Date?) -> Void
+
+  /// The server's deletes before this launch's first exchange is in: one of Junk drawer's workspace leaves it if it holds
+  /// pages, which this Mac may have just moved there from an earlier build's (`LiveSyncService.dropDeletedJunkDrawer`).
+  var keepsJunkDrawersPages = false
 
   public init(sources: LiveSyncSources) {
     self.sources = sources
@@ -145,6 +148,12 @@ public struct LiveSyncApplier {
     mutating func fail(_ key: LiveRecordKey) { result.failed.insert(key) }
     mutating func decline(_ key: LiveRecordKey, _ field: String) { result.declined[key, default: []].insert(field) }
 
+    /// The workspace a page's or folder's record names. An older Mac's own Junk drawer is the ordinary one here, made again
+    /// when it's gone: the page has to be somewhere.
+    func workspace(_ id: UUID) -> Workspace? {
+      id == Workspace.formerJunkDrawerID ? library.junkDrawerForFormerInbox() : library.workspace(withID: id)
+    }
+
     var allWorkspaces: [Workspace] { library.workspaces + library.archivedWorkspaces.filter { !library.workspaces.contains($0) } }
 
     /// A page of a workspace (not a favorite) with this id.
@@ -194,9 +203,10 @@ public struct LiveSyncApplier {
     mutating func workspaces() {
       var gone: [Workspace] = []
       for key in deletes(LiveSyncRecords.workspace) {
-        guard let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), !isKept(ws) else { continue }
-        // Quick is never deleted: this Mac's record goes back, so a Mac where it was deleted gets it again.
-        if ws.isQuick { fail(key); summary.republish.insert(id); continue }
+        // (Not an earlier build's own inbox, whose id another workspace answers to: `Workspace.current(_:)`.)
+        guard let id = UUID(uuidString: key.id), Workspace.current(id) == id, let ws = library.workspace(withID: id),
+              !isKept(ws) else { continue }
+        if applier.keepsJunkDrawersPages, id == Workspace.junkDrawerID, !ws.holdsNothing { continue }
         if !ws.isBuiltIn { gone.append(ws) }
       }
       if !gone.isEmpty {
@@ -212,26 +222,12 @@ public struct LiveSyncApplier {
       }
       var reorder = false
       for (key, f) in upserts(LiveSyncRecords.workspace) {
-        // Agents is this Mac's, the tour's Playground each Mac's, and External links is merged into Junk drawer: a
-        // record under one of their ids (another build's mistake) makes and changes nothing.
-        guard let id = UUID(uuidString: key.id), id != Workspace.externalLinksID, id != Workspace.agentsWorkspaceId,
+        // Agents is this Mac's and the tour's Playground each Mac's, and an earlier build keeps sending the Junk drawer it
+        // has for itself: a record under one of their ids makes and changes nothing. (A page in that Junk drawer comes
+        // with its own record: `inbox`.)
+        guard let id = UUID(uuidString: key.id), Workspace.current(id) == id, id != Workspace.agentsWorkspaceId,
               id != Workspace.playgroundWorkspaceID else {
           fail(key); continue
-        }
-        // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying
-        // otherwise (an incognito one too) gets this Mac's back. `title` is left out of the mismatch check so Macs on
-        // different builds with a renamed built-in title don't ping-pong records. Its order (its place is
-        // `specialRank`'s) is taken as it comes, so two Macs agree and don't send it back and forth.
-        if id == Workspace.quickWorkspaceId {
-          let quick = library.ensureQuick()
-          let before = quick.sortKey
-          defer { if before != quick.sortKey { summary.changed += 1 } }
-          if let order = f["order"]?.number { quick.sortKey = order }
-          let canonical = LiveSyncRecords.workspaceRecord(quick, in: library) ?? [:]
-          if canonical.contains(where: { key, value in
-            key != "title" && (f[key].map { $0 != value } ?? false)
-          }) { summary.republish.insert(id) }
-          continue
         }
         var ws = library.workspace(withID: id)
         // Turned incognito on another Mac: this Mac keeps its copy as it is, unsynced; a new Mac has
@@ -287,7 +283,7 @@ public struct LiveSyncApplier {
           if !library.workspaces.contains(workspace) {
             let key = workspace.sortKey
             let index = library.workspaces.firstIndex { $0.isSpecial || $0.sortKey > key } ?? library.workspaces.count
-            // (Before Dew's own: Junk drawer, then Agent hub, keep their order, `Workspace.specialRank`.)
+            // (Before Agent hub.)
             library.insertIntoWorkspaces(workspace, at: index)
             workspace.sortKey = key
           }
@@ -311,9 +307,9 @@ public struct LiveSyncApplier {
         let existing = allWorkspaces.lazy.compactMap { $0.folder(withID: id) }.first
         // A folder of a workspace kept here (Agents' too) stays where it is, whatever workspace the record names.
         if isKept(existing?.workspace) { fail(key); continue }
-        // One naming External links (merged into Junk drawer) changes nothing, not even where it is now.
+        // One naming External links (gone) changes nothing, not even where it is now.
         if f["workspace"]?.uuid == Workspace.externalLinksID { fail(key); continue }
-        guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? existing?.workspace, !isKept(ws) else { fail(key); continue }
+        guard let ws = (f["workspace"]?.uuid).flatMap(workspace) ?? existing?.workspace, !isKept(ws) else { fail(key); continue }
         let folder = existing ?? PageFolder(id: id)
         if let from = folder.workspace, from !== ws { from.removeFolder(folder) }
         if folder.workspace !== ws { ws.insertFolder(folder) }
@@ -408,10 +404,10 @@ public struct LiveSyncApplier {
         guard let id = UUID(uuidString: key.id) else { fail(key); continue }
         var tab = page(id)
         if isKept(tab?.workspace) { fail(key); continue }
-        // A page record naming External links (a workspace each Mac kept for itself, merged into Junk drawer) changes
-        // nothing, not even a page of that id here: a moved page's record says Junk drawer.
+        // A page record naming External links (a workspace each Mac kept for itself, gone) changes nothing, not even a page
+        // of that id here: a moved page's record says where it is.
         if f["workspace"]?.uuid == Workspace.externalLinksID { fail(key); continue }
-        guard let ws = (f["workspace"]?.uuid).flatMap(library.workspace(withID:)) ?? tab?.workspace,
+        guard let ws = (f["workspace"]?.uuid).flatMap(workspace) ?? tab?.workspace,
               !isKept(ws) else { fail(key); continue }
         if tab == nil {
           // The same id as a favorite here: that favorite's own record says where it goes.

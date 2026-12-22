@@ -6,28 +6,32 @@ import Observation
 @MainActor
 @Observable
 public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
-  /// The External links workspace's id, from older builds (where it was also called "Shared with me"). External
-  /// links went into Junk drawer, so there is one inbox, not two: no workspace has this id any more. Saved data and
-  /// older builds
-  /// still name it, so a page there moves to Junk drawer at load (`SessionStore.mergeLegacyExternalLinks`) and a rule or
-  /// a site row naming it opens in Junk drawer (`BrowserLibrary.resolvedLinkTarget`).
+  /// The External links workspace's id, from older builds (where it was also called "Shared with me"): no workspace has it
+  /// any more, nor the one Junk drawer had while it was Dew's own (`formerJunkDrawerID`). Saved data and older builds still
+  /// name both: a page there moves to `junkDrawerID`'s workspace at load (`SessionStore.adoptFormerInboxes`), and
+  /// whatever names one means that workspace (`current(_:)`).
   public nonisolated static let externalLinksID = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
-  /// Junk drawer (Quick in the code; Q opens it): one inbox for the pages that don't have a home yet, the same id on
-  /// every Mac. A new id, not `EA18D4ED…`, which SigmaOS left on an ordinary workspace when it took Quick out
-  /// (a SigmaOS import keeps that workspace's id). Links from other apps that match no waypoint land here too.
-  public nonisolated static let quickWorkspaceId = UUID(uuidString: "B26731CF-5384-4C99-8ECB-2DCA3EB04A01")!
-  /// Junk drawer's name and icon, the same on every Mac.
-  public nonisolated static let quickTitle = "Junk drawer"
-  public nonisolated static let quickIcon = "⚡️"
+  public nonisolated static let formerJunkDrawerID = UUID(uuidString: "B26731CF-5384-4C99-8ECB-2DCA3EB04A01")!
+  /// What a Junk drawer from an earlier build is now: an ordinary workspace, its person's to rename, reorder, archive and
+  /// delete, with this id on every Mac, so Macs that update apart end up with the same one. Its old id couldn't stay:
+  /// earlier builds put a workspace with that id back whenever it was changed or deleted.
+  public nonisolated static let junkDrawerID = UUID(uuidString: "4E5A4588-B2A9-4A9B-90FE-32748AD23846")!
+  /// The name and icon it starts with.
+  public nonisolated static let junkDrawerTitle = "Junk drawer"
+  public nonisolated static let junkDrawerIcon = "⚡️"
+  /// The id a workspace saved or sent as `id` has now.
+  public nonisolated static func current(_ id: UUID) -> UUID {
+    id == externalLinksID || id == formerJunkDrawerID ? junkDrawerID : id
+  }
   /// The Agent hub workspace: Dew's own,
-  /// always there, where agents' threads live, after Junk drawer. The same id on every Mac, though
+  /// always there, where agents' threads live. The same id on every Mac, though
   /// it stays on this one for now (not synced yet, `LiveSyncRecords.isSynced`).
   public nonisolated static let agentsWorkspaceId = UUID(uuidString: "5D0A4E7B-91C3-4F26-B8E1-3A6C2F9D7B14")!
   /// Its name, and Dew Agent's icon for its icon (the Dew mark, `DewMark.symbol`), until the drawn special icons come. A
   /// launch puts it back when the stored one is any other (`BrowserLibrary.ensureAgents`).
   public nonisolated static let agentsTitle = "Agent hub"
   public nonisolated static let agentsIcon = DewMark.symbol
-  /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like Junk drawer's, so it is known
+  /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id, so it is known
   /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
   /// links go, and Dew puts it away itself when the tour is over.
   public nonisolated static let playgroundWorkspaceID = UUID(uuidString: "CB676635-46D3-4379-8C73-45B80BDE751F")!
@@ -67,7 +71,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   }
   /// Its own Personal colors (`CustomTheme`), shown in a window showing it in place of the app's theme, whatever that
   /// is (`WorkspaceTheme.effective`); nil: the app's theme. Kept while the workspace is incognito, where Ink glass wins,
-  /// for when it isn't any more. Junk drawer, Agent hub and the tour's Playground never have one (`WorkspaceTheme.allows`).
+  /// for when it isn't any more. Agent hub and the tour's Playground never have one (`WorkspaceTheme.allows`).
   public var theme: CustomTheme? = nil { didSet { if oldValue != theme { touch() } } }
   /// An incognito workspace that closes once its last page goes (made by ⇧W and the like; a user edit keeps it). Stored and
   /// synced as `autoClosing`, the name it had when quick workspaces closed too; only an incognito one has it (Quick
@@ -187,7 +191,6 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
       // Its home address was the favorite's (`BrowserActions.unfavorite`): a page that isn't pinned has none.
       if !tab.pinned { tab.pinnedURL = nil }
     }
-    if isQuick { Self.settleIntoQuick(tab) }
     // Invariant: `tab` is in `tabs` iff `tab.workspace === self`, so newly added tabs skip the linear scan.
     if tab.workspace === self, let existing = tabs.firstIndex(of: tab) { tabs.remove(at: existing) }
     if let other = tab.workspace, other !== self { other.removeFromTabs(tab) }
@@ -255,8 +258,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
         tab.favoriteLibrary?.removeFavorite(tab)
         if !tab.pinned { tab.pinnedURL = nil }
       }
-      if isQuick { Self.settleIntoQuick(tab) }
-      if let other = tab.workspace, other !== self {
+        if let other = tab.workspace, other !== self {
         let key = ObjectIdentifier(other)
         if otherWorkspaces[key] == nil {
           otherWorkspaces[key] = (other, [ObjectIdentifier(tab)])
@@ -412,7 +414,6 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   public func insertFolder(_ folder: PageFolder) {
     guard !folders.contains(folder) else { return }
-    if isQuick, folder.isPinned { folder.isPinned = false }
     folder.sortKey = (folders.last?.sortKey ?? 0) + 1
     folders.append(folder)
     folder.workspace = self
@@ -525,35 +526,29 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   // MARK: Derived
 
-  public var isQuick: Bool { id == Workspace.quickWorkspaceId }
   /// The Agents workspace (the hub).
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
   /// Where a person can move pages to: picked from a list (a page's Move to and Move to Folder, the Workspaces sheet's
   /// Move to, Move page), dropped on its tile or card, or named to `dew tab move`. Not Agents, whose pages come with its
   /// threads. `BrowserActions.canMove` still lets pages back in (Undo, a thread's pages).
   public var isMoveTarget: Bool { !isAgents }
-  /// The External links workspace an earlier build saved (`externalLinksID`): its pages go to Junk drawer at load.
-  public var isExternalLinks: Bool { id == Workspace.externalLinksID }
-  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer and Agent hub.
-  public var isSpecial: Bool { isQuick || isAgents }
-  /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the sidebar's bottom bar,
-  /// after the last workspace's button: Junk drawer (1), Agent hub (2).
-  public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : 0 }
+  /// External links or Dew's own Junk drawer, saved by an earlier build (`current(_:)`).
+  public var isFormerInbox: Bool { Workspace.current(id) != id }
+  /// Dew's own workspace, not the person's to rename, archive or reorder, after theirs: Agent hub.
+  public var isSpecial: Bool { isAgents }
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
-  /// One of Dew's own (Junk drawer, Agent hub, the tour's Playground): not the person's to archive, delete or sort. The
+  /// One of Dew's own (Agent hub, the tour's Playground): not the person's to archive, delete or sort. The
   /// Playground sits among the person's workspaces, so it isn't `isSpecial` (those are pinned after them).
   public var isBuiltIn: Bool { isSpecial || isPlayground }
   public var isSelectMode: Bool { !liveState.selection.isEmpty }
+  /// No folders, and no page but New Pages with nothing on them.
+  var holdsNothing: Bool { folders.isEmpty && tabs.allSatisfy(\.isFreshNewPage) }
   public var onlyContainsFreshNewPage: Bool { tabs.isEmpty || (tabs.count == 1 && tabs[0].isFreshNewPage) }
   /// Not private, on a profile other than Personal.
   public var hasOwnDataStore: Bool { !isPrivate && profileID != nil }
 
-  /// Dew's own workspace that's always there, while it holds nothing: its icon is grayed out. Agents
-  /// is grayed while no thread works, whatever pages it holds, and lit while one does.
-  public var isGrayedOut: Bool {
-    if isAgents { return (library?.workingAgentThreadCount ?? 0) == 0 }
-    return isQuick && tabs.isEmpty
-  }
+  /// Agents while no thread works, whatever pages it holds: its icon is grayed out, and lit while one does.
+  public var isGrayedOut: Bool { isAgents && (library?.workingAgentThreadCount ?? 0) == 0 }
   /// Agents, while one of its threads waits on the person: its tile shows ✋, seen from any workspace
   /// drawn apart from the gray (`WorkspaceTileView`, `WorkspaceRowIcon`).
   public var agentsNeedYou: Bool { isAgents && (library?.needsYouAgentThreadCount ?? 0) > 0 }
@@ -760,40 +755,10 @@ public final class WorkspaceLiveState {
   /// The Agents hub only: when a window last stopped showing it (`BrowserActions.windowDidLeave`). Not saved: after a
   /// launch, the first time into the hub counts as back after a while (`AgentHub.wantsNewChat`).
   @ObservationIgnored public var hubLeftAt: Date?
-  /// Quick only: the workspace this window showed before it went to Quick, and the favorite open over it. Closing Quick's
-  /// last page goes back there, as if Quick had closed (`BrowserActions.leaveEmptiedQuick`).
-  @ObservationIgnored public var cameFrom: TabLiveState.QuickSource?
   /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop
   /// doesn't re-render every tile.
   public var isTabDropTarget = false
   public init() {}
-}
-
-extension Workspace {
-  /// Nothing in Quick is pinned (it has no Pinned section): a page
-  /// coming in, by any way (a move, a drop, an unpinned favorite, an Undo, another Mac), lets go of its lock. A move into
-  /// Quick keeps what it had for its Undo (`BrowserActions.moveTab`). Whatever `PinnedSection.isEnabled` is.
-  static func settleIntoQuick(_ tab: BrowserTab) {
-    if tab.pinned { tab.pinned = false }
-    if tab.pinnedURL != nil { tab.pinnedURL = nil }
-  }
-
-  /// Quick's own repair, at load and after another Mac's changes: anything pinned there lets go (a Mac on a build from
-  /// before Quick may send one). Recorded, so the other Macs get it too. True when something changed.
-  @discardableResult
-  public func settleQuick() -> Bool {
-    guard isQuick else { return false }
-    var changed = false
-    for tab in tabs where tab.pinned || tab.pinnedURL != nil {
-      Self.settleIntoQuick(tab)
-      changed = true
-    }
-    for folder in folders where folder.isPinned {
-      folder.isPinned = false
-      changed = true
-    }
-    return changed
-  }
 }
 
 extension String {

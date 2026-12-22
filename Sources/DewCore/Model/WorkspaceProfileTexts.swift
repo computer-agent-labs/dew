@@ -13,6 +13,8 @@ public enum WorkspaceProfileTexts {
   /// Workspace settings › "Incognito": every page has its own cookies, deleted when the page closes.
   public static let incognitoHint =
     "History won't be saved, and cookies will be deleted when you close the page: every page has its own. Your extensions run here too."
+  /// Workspace settings › "Shortcut": the keys that go to the workspace.
+  public static let shortcutHint = "Press it anywhere in Dew to go to this workspace. It works on your other Macs too."
   /// Workspace settings › "Theme": the workspace's own colors (`Workspace.theme`).
   public static let themeHint =
     "Give this workspace colors of its own, whatever the app's theme is. Pages keep the app's light or dark."

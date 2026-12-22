@@ -45,9 +45,9 @@ final class PlaygroundTests: XCTestCase {
   func testThePlaygroundSitsRightAfterHomeWithItsThreePages() {
     let rig = Rig()
     let work = Fixture.workspace("Work", in: rig.library)
-    rig.library.ensureQuick()
+    rig.library.ensureAgents()
     let playground = rig.actions.makePlayground(after: rig.home)
-    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Playground", "Work", Workspace.quickTitle])
+    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Playground", "Work", Workspace.agentsTitle])
     XCTAssertTrue(playground.isPlayground)
     XCTAssertFalse(playground.isSpecial, "among the person's workspaces, not pinned after them")
     XCTAssertEqual(playground.icon, "🛝")
@@ -501,12 +501,12 @@ final class PlaygroundTests: XCTestCase {
   func testWithoutTheWorkspaceTheyCameFromTheFirstOfTheirOwnTakesThePages() {
     let rig = Rig()
     let playground = rig.actions.makePlayground(after: rig.home)
-    rig.library.ensureQuick()
+    rig.library.ensureAgents()
     let mine = Fixture.tab("https://example.com/mine", title: "Mine", in: playground)
     let gone = Workspace(title: "Deleted since")
     rig.actions.putAwayPlayground(home: gone)
     XCTAssertTrue(mine.workspace === rig.home)
-    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", Workspace.quickTitle])
+    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", Workspace.agentsTitle])
   }
 
   /// (The next launch's own put-away, from a Playground restored with the tour over, is E2E `ui/tips: a Playground left

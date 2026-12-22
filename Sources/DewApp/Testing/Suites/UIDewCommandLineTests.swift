@@ -284,31 +284,38 @@ extension UISuites {
       ctx.expectEqual(await dew("settings", "remove", "site-search", "hn").status, 0, "dew settings remove site-search")
       ctx.expectEqual(env.settings.settings.siteSearchShortcuts["hn"], nil, "removed")
 
-      let before = env.shortcuts.shortcuts(for: .goToQuick)
-      ctx.onCleanup { env.shortcuts.setShortcuts(before, for: .goToQuick) }
-      _ = await dew("shortcuts", "set", "goToQuick", "ctrl+opt+shift+9")
-      ctx.expectEqual(env.shortcuts.shortcuts(for: .goToQuick), [Shortcut("9", [.control, .option, .shift])], "dew shortcuts set")
-      _ = await dew("shortcuts", "reset", "goToQuick")
-      ctx.expect(env.shortcuts.isDefault(.goToQuick), "dew shortcuts reset")
+      let keyed = CommandID.createPrivateWorkspace
+      let before = env.shortcuts.shortcuts(for: keyed)
+      ctx.onCleanup { env.shortcuts.setShortcuts(before, for: keyed) }
+      _ = await dew("shortcuts", "set", keyed.rawValue, "ctrl+opt+shift+9")
+      ctx.expectEqual(env.shortcuts.shortcuts(for: keyed), [Shortcut("9", [.control, .option, .shift])], "dew shortcuts set")
+      _ = await dew("shortcuts", "reset", keyed.rawValue)
+      ctx.expect(env.shortcuts.isDefault(keyed), "dew shortcuts reset")
       // ⌘Q and ⌥⌘Q quit before any shortcut runs: refused as in Settings › Shortcuts, the keys unchanged. One saved
       // before (or synced) can still be removed.
       for verb in ["set", "add"] {
         for quit in ["cmd+q", "opt+cmd+q"] {
-          let refused = await dew("shortcuts", verb, "goToQuick", quit)
+          let refused = await dew("shortcuts", verb, keyed.rawValue, quit)
           ctx.expect(refused.status != 0 && refused.stderr.contains("quits Dew"), "dew shortcuts \(verb) \(quit) is refused", refused.stderr)
         }
       }
-      ctx.expect(env.shortcuts.isDefault(.goToQuick), "refused keys leave the command's keys")
-      env.shortcuts.setShortcuts([Shortcut("q", .command)], for: .goToQuick)
-      ctx.expectEqual(await dew("shortcuts", "remove", "goToQuick", "cmd+q").status, 0, "dew shortcuts remove takes a saved ⌘Q off")
-      ctx.expectEqual(env.shortcuts.shortcuts(for: .goToQuick), [], "the saved ⌘Q is gone")
-      _ = await dew("shortcuts", "reset", "goToQuick")
-      // Q's id before Quick was one inbox still names it (an alias wherever an id comes in).
-      _ = await dew("shortcuts", "set", "createEphemeralWorkspace", "ctrl+opt+shift+8")
-      ctx.expectEqual(env.shortcuts.shortcuts(for: .goToQuick), [Shortcut("8", [.control, .option, .shift])],
-                      "dew shortcuts set with the old id lands on goToQuick")
-      _ = await dew("shortcuts", "reset", "createEphemeralWorkspace")
-      ctx.expect(env.shortcuts.isDefault(.goToQuick), "dew shortcuts reset with the old id")
+      ctx.expect(env.shortcuts.isDefault(keyed), "refused keys leave the command's keys")
+      env.shortcuts.setShortcuts([Shortcut("q", .command)], for: keyed)
+      ctx.expectEqual(await dew("shortcuts", "remove", keyed.rawValue, "cmd+q").status, 0, "dew shortcuts remove takes a saved ⌘Q off")
+      ctx.expectEqual(env.shortcuts.shortcuts(for: keyed), [], "the saved ⌘Q is gone")
+      _ = await dew("shortcuts", "reset", keyed.rawValue)
+      // A workspace's own command (`WorkspaceCommands`), by its name in Settings › Shortcuts.
+      let shortcutWorkspace = try ctx.unwrap(app.currentWorkspace, "the workspace in front")
+      let goThere = WorkspaceCommands.id(shortcutWorkspace.id), goTitle = "Go to \(shortcutWorkspace.displayTitle)"
+      ctx.onCleanup { env.shortcuts.resetToDefault(goThere) }
+      let given = await dew("shortcuts", "set", goTitle, "ctrl+opt+shift+8")
+      ctx.expectEqual(given.status, 0, "dew shortcuts set takes a workspace: \(given.stderr)")
+      ctx.expectEqual(env.shortcuts.shortcuts(for: goThere), [Shortcut("8", [.control, .option, .shift])],
+                      "dew shortcuts set gives a workspace keys")
+      let keysListed = await dew("shortcuts", goTitle)
+      ctx.expect(keysListed.stdout.contains(goThere.rawValue), "dew shortcuts lists it", keysListed.stdout + keysListed.stderr)
+      _ = await dew("shortcuts", "reset", goTitle)
+      ctx.expect(env.shortcuts.shortcuts(for: goThere).isEmpty, "dew shortcuts reset takes them away")
 
       let closed = await dew("close", id)
       ctx.expectEqual(closed.status, 0, "dew close")
@@ -316,8 +323,6 @@ extension UISuites {
       ctx.expectEqual(await dew("no-such-command").status, 2, "an unknown command exits 2")
     }
 
-    // A temporary workspace asked for is Quick, the one inbox for pages without a home: nothing is
-    // made, and scripts that ask for one keep working. It switches as `workspaces go` does, without Lazy Search.
     // A page shows a control before it takes clicks: openai.com's shop draws Add to cart grayed out until its cart has
     // loaded, and a click then does nothing while dew says it clicked. A named target is pressed once it's actionable
     // (shown, on, on top, still), found again when the page replaces it, and refused with what stopped it; what Dew Agent's
@@ -435,42 +440,6 @@ extension UISuites {
 
       // 8. What Dew Agent's gate judged is what's pressed, in a build with Dew Agent (`judgedClickChecks`).
       try await Self.judgedClickChecks?(ctx, commands, browser, id, js, put, clicks)
-    }
-
-    s.test("dew cli: workspaces new --temporary answers with Quick and makes nothing", timeout: 60,
-           requires: [.shellDriver, .commandDriver]) { [self] ctx in
-      let (d, _) = try await ctx.shell()
-      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
-      let app = try ctx.unwrap(delegate.appState, "app state")
-      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
-      let (dewArgs, _) = try await dewTool(ctx, delegate)
-      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
-      // Back where the window was, before its workspace goes (a late cleanup): else the window falls back to the one used
-      // last, Quick, and the tests after run there.
-      let previous = app.currentWorkspace
-      ctx.onCleanup { if let previous { app.actions.goToWorkspace(previous) } }
-      let home = try await ctx.workspace(d, "Temporary from dew", tree: [("home", [])])
-      await d.e2eSelectTab(id: home["home"])
-      try await ctx.waitUntil("home in front", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
-      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
-      let before = Set(app.library.workspaces.map(\.id))
-
-      let behind = await dew("workspaces", "new", "Scratch", "--temporary", "--background")
-      try ctx.require(behind.status == 0, "dew workspaces new --temporary --background", behind.stderr)
-      ctx.expectEqual((behind.json as? [String: Any])?["id"] as? String, quick.id.uuidString, "it answers with Quick")
-      ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "no workspace made")
-      ctx.expectEqual(d.e2eCurrentWorkspaceID(), home.ws, "--background stays where it was")
-
-      let refused = await dew("workspaces", "new", "--temporary", "--private")
-      ctx.expect(refused.status == 2, "Quick isn't private: refused", refused.stderr)
-      ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "still none made")
-
-      let shown = await dew("workspaces", "new", "--temporary")
-      try ctx.require(shown.status == 0, "dew workspaces new --temporary", shown.stderr)
-      try await ctx.waitUntil("it goes to Quick", timeout: 3) { app.currentWorkspace === quick }
-      ctx.expect(!commands.e2eIsCommandBarOpen, "as `workspaces go`: no Lazy Search")
-      ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "and still none made")
-      await d.e2eSelectTab(id: home["home"])
     }
 
     s.test("dew cli: batch runs many steps in one call and stops at the first that fails; long output comes in parts",
@@ -1573,6 +1542,9 @@ extension UISuites {
           let row = try ctx.unwrap(app.workspaceRow, "the workspace row")
           row.commandHoldBegan()
           ctx.onCleanup { row.commandHoldEnded(released: false) }
+          if !(await ctx.poll(timeout: 3) { row.isInteractive }) {
+            ctx.log("row: \(row.state) frame \(row.rowFrame) icon \(row.iconFrame) view \(String(describing: row.view?.frame)) in window \(row.view?.window != nil), sidebar \(app.layout.sidebarVisible), settling \(app.edgeReveal.isSettling), swipe \(row.swipe.isActive), modal \(app.isSidebarUnderModal)")
+          }
           try await ctx.waitUntil("\(mode): ⌘ held drops the row", timeout: 3) { row.isInteractive }
           try await ctx.waitUntil("\(mode): the workspace's tile in the row", timeout: 5) {
             Self.axElement(identifier: "workspaceRow.tile.\(t.ws)") != nil

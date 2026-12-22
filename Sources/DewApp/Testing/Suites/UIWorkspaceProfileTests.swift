@@ -441,9 +441,9 @@ extension UISuites {
 
       env.modals.present(.accountPreferences(.profiles))
       ctx.onCleanup { env.modals.dismiss() }
-      // Not Quick or Agents: Dew's own, on Personal for good.
+      // Not Agents: Dew's own, on Personal for good.
       let assignable = library.profileListedWorkspaces
-      ctx.expect(!assignable.contains(where: \.isQuick), "Quick has no profile picker")
+      ctx.expect(!assignable.contains(where: \.isAgents), "Agent hub has no profile picker")
       try await ctx.waitUntil("Preferences › Profiles lists every profile and every workspace's picker", timeout: 5) {
         library.profiles.allSatisfy { E2EViewFrames.frame("preferences.profiles.row.\($0.name)", in: w) != nil }
           && assignable.allSatisfy { E2EViewFrames.frame("profilePicker.\($0.id.uuidString)", in: w) != nil }

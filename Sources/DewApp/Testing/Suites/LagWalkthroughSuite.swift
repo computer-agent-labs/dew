@@ -85,7 +85,7 @@ final class LagWalkthroughSuites: E2ESuiteProvider {
             await ctx.sleep(0.2)
             await filmed("\(tag)-page-key-previous") { await LagInput.press(next, in: w) }
           }
-          // Workspace tiles, in the workspace row the title opens: away to another workspace (not filmed: its pages are the
+          // Workspace tiles, in the workspace row the box at the bottom left opens: away to another workspace (not filmed: its pages are the
           // profile's), back by its tile.
           if let other = app.library.regularVisibleWorkspaces.first(where: { $0.id.uuidString != t.ws && !app.library.isShownInOtherWindow($0) }),
              let away = try? await ctx.workspaceRowTile(d, w, other.id.uuidString, app: app) {

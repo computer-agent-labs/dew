@@ -338,7 +338,7 @@ public final class ShortcutStore {
     popupMapping.entries.filter { DefaultShortcuts.popupOnly.contains($0.id) }
   }
 
-  /// The app commands whose keys work over a Peek (`DefaultShortcuts.overPeekCommands`) that a Peek-only key `shortcut`
+  /// The app commands whose keys work over a Peek (`DefaultShortcuts.overPeekCommands`, and going to a workspace) that a Peek-only key `shortcut`
   /// takes there (`peekMapping` leaves them out), compared as they're dispatched. `.peek` keeps both Peek-only commands
   /// and every command `.miniWindowPeek` lets through, so it alone is checked.
   private func appCommandsTaken(by shortcut: Shortcut) -> [CommandID] {
@@ -352,7 +352,7 @@ public final class ShortcutStore {
   /// before a Peek key takes any: no single key (none or ⇧ only), which stays the Peek's page's (it scrolls, it types).
   private var overPeekEntries: ShortcutMapping {
     var mapping = ShortcutMapping()
-    for entry in appMapping.entries where DefaultShortcuts.overPeekCommands.contains(entry.id) {
+    for entry in appMapping.entries where DefaultShortcuts.overPeekCommands.contains(entry.id) || WorkspaceCommands.workspaceID(of: entry.id) != nil {
       let keys = entry.shortcuts.filter { !$0.isSingleKey }
       if !keys.isEmpty { mapping.set(keys, for: entry.id) }
     }

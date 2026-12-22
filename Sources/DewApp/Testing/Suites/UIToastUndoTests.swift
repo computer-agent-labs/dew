@@ -240,18 +240,20 @@ extension UISuites {
       let b = try ctx.unwrap(UUID(uuidString: t["b"]).flatMap(app.findTab), "page b")
       await d.e2eSelectTab(id: t["c"])
       let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
-      let quick = app.actions.ensureQuick()
+      let other = app.actions.createWorkspace(title: "Reopen elsewhere", icon: "📥", goTo: false)
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: other.id.uuidString) }
+      app.undoStack.removeAll { _ in true }
       app.actions.removeTab(a)
       // In place: the window stays on this workspace.
-      app.actions.moveTab(b, to: quick, inPlace: true)
-      try ctx.require(a.liveState.pendingDeletion && b.workspace === quick, "a is marked as done, then b moved to Quick")
+      app.actions.moveTab(b, to: other, inPlace: true)
+      try ctx.require(a.liveState.pendingDeletion && b.workspace === other, "a is marked as done, then b moved to the other workspace")
       env.run(.reopenClosedPage, keyboardShortcut: true)
       try await ctx.waitUntil("a is back", timeout: 3) {
         !a.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(a) ?? false)
       }
-      ctx.expect(b.workspace === quick, "the move made since stays", "b came back")
+      ctx.expect(b.workspace === other, "the move made since stays", "b came back")
       env.run(.reopenClosedPage, keyboardShortcut: true)
-      ctx.expect(b.workspace === quick, "with no closed page left, it does nothing", "b came back")
+      ctx.expect(b.workspace === other, "with no closed page left, it does nothing", "b came back")
       ctx.expectEqual(app.undoStack.actions.map(\.title), ["Page moved"], "the move is all that is left to undo")
       env.run(.undoLastAction, keyboardShortcut: true)
       try await ctx.waitUntil("Undo takes the move back", timeout: 3) { b.workspace === home }
@@ -259,7 +261,7 @@ extension UISuites {
       // A move whose page Dew closed since has nothing to put back: the same Undo passes over it and brings back the page
       // marked as done before it.
       app.actions.removeTab(a)
-      app.actions.moveTab(b, to: quick, inPlace: true)
+      app.actions.moveTab(b, to: other, inPlace: true)
       app.actions.removeTab(b, userInitiated: false, canUndo: false)
       try ctx.require(a.liveState.pendingDeletion && b.liveState.pendingDeletion, "a is marked as done, then b moved and closed by Dew")
       env.run(.undoLastAction, keyboardShortcut: true)

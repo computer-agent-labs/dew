@@ -585,11 +585,6 @@ extension Commands {
       list.append(CommandDefinition(.goToWorkspace(index)) { inv in
         let numbered = inv.context.numberedWorkspaceIDs
         guard index < numbered.count else { return }
-        // Quick's number is Q: picking Quick opens Lazy Search, as its keyboard shortcut does.
-        if numbered[index] == Workspace.quickWorkspaceId {
-          inv.env.run(.goToQuick)
-          return
-        }
         inv.context.goToWorkspace(numbered[index], opensNewPage: !inv.isAutomated)
       })
     }
@@ -611,11 +606,10 @@ extension Commands {
           switch target {
           case .selection(let ids):
             let allPinned = ids.allSatisfy { inv.context.tab($0)?.isPinned == true }
-            if !allPinned && inv.context.currentWorkspace?.isQuick == true { return }
             inv.context.setTabPinned(ids, pinned: !allPinned)
           case .tab(let id):
             guard let tab = inv.context.tab(id) else { return }
-            if !tab.isPinned && (inv.context.currentWorkspace?.isQuick == true || !tab.canPin) { return }
+            if !tab.isPinned && !tab.canPin { return }
             inv.context.setTabPinned([id], pinned: !tab.isPinned)
           }
         }

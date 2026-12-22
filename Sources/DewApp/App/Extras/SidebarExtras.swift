@@ -23,7 +23,7 @@ protocol SidebarExtras: AnyObject {
   func newHubChat(in app: AppState)
   /// Whether Tidy is there at all (a bar's Tidy button applies: `BarButtons.applies`).
   func tidyIsOn(app: AppState) -> Bool
-  /// What Tidy's broom shows for `workspace` (Organize in Quick); nil: no broom there.
+  /// What Tidy's broom shows for `workspace`; nil: no broom there.
   func tidy(_ workspace: Workspace, app: AppState) -> TidyBroomState?
   /// Whether Tidy is putting `workspace`'s pages in order now.
   func isTidying(_ workspace: Workspace, app: AppState) -> Bool
@@ -37,7 +37,7 @@ protocol SidebarExtras: AnyObject {
 struct TidyBroomState {
   /// Tidying (or organizing) now.
   var tidying: Bool
-  /// There's something to tidy (or organize).
+  /// There's something to tidy.
   var canTidy: Bool
 }
 

@@ -33,7 +33,7 @@ enum WorkspaceIconImage {
     }
   }
 
-  /// An always-there workspace's icon grayed while it's empty (Quick, `Workspace.isGrayedOut`), baked once into the
+  /// An always-there workspace's icon grayed while it's idle (`Workspace.isGrayedOut`), baked once into the
   /// picture: `.saturation(0)` (its colors' saturation blended to none, its shape (alpha) kept) and, on a light theme
   /// (`light`), `.brightness(-0.45)`, darkened toward the "+" beside it (a pale gray vanished there). No filter on the
   /// layer; the caller's layer opacity (`grayedOpacity`) does the rest.

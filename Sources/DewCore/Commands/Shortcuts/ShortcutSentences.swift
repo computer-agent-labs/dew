@@ -4,12 +4,6 @@ import Foundation
 /// (`ShortcutStore.glyphs(for:)`: the mapping, their remaps, single keys off, the keyboard layout) and leaves the keys
 /// out when the command has none, rather than naming a key that does nothing.
 public enum ShortcutSentences {
-  /// Empty Quick's line in the sidebar. `keys`: Go to Quick's.
-  public static func quickEmpty(keys: String?) -> String {
-    guard let keys else { return "Pages that don't have a home yet. Drop one here." }
-    return "Pages that don't have a home yet. Press \(keys), or drop one here."
-  }
-
   /// History by name, with its keys when it has some: "History (⌘Y)". `keys`: History's (`lazySearchHistory`).
   public static func history(keys: String?) -> String {
     keys.map { "History (\($0))" } ?? "History"

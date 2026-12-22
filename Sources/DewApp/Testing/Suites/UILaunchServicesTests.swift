@@ -78,7 +78,7 @@ extension UISuites {
         app.backend = nil
         app.deferMainPaneUntilExternalLink = true
         let url = try ctx.fixture("/theme/blue.html", ["launch": UUID().uuidString])
-        let tab = try ctx.unwrap(app.actions.createTab(in: app.actions.ensureQuick(), url: url), "launch tab")
+        let tab = try ctx.unwrap(app.actions.createTab(in: app.actions.workspaceForLoosePages(), url: url), "launch tab")
         tabs.append(tab)
         tab.liveState.launchLinkOriginalURL = url
         miniWindows.open(tab: tab, app: app, index: 0, external: true, ordersFront: false,

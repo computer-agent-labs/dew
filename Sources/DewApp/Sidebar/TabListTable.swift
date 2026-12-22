@@ -1097,27 +1097,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     trackActiveTab()
-    trackQuickKeys()
-  }
-
-  /// Empty Quick's line names Go to Quick's keys (`EmptyAreaCopy`): a rebind, the mapping or the keyboard layout changing
-  /// them changes no row, so its row takes the new text's height here (2 lines with Q can be 3 with ⌥⌘K in a narrow
-  /// sidebar). Its cell reads the keys in its body and redraws by itself.
-  private func trackQuickKeys() {
-    guard workspace?.isQuick == true else { return }
-    let gen = generation
-    _ = withObservationTracking { app.glyphs(.goToQuick) } onChange: { [weak self] in
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated {
-          guard let self, self.generation == gen, let table = self.table else { return }
-          self.trackQuickKeys()
-          guard let i = (0..<self.numberOfRows(in: table)).first(where: {
-            if case .emptyDropArea(.main)? = self.row($0, in: table)?.kind { return true } else { return false }
-          }) else { return }
-          Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: i)) }
-        }
-      }
-    }
   }
 
   /// A switch's rows wait for the list's layout pass (`setWorkspace`).
@@ -2129,8 +2108,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false)
     case .emptyDropArea(let section):
       let natural = TabListRowMetrics.emptyDropAreaHeight(for: section, width: table.bounds.width,
-                                                          quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true,
-                                                          quickKeys: app.glyphs(.goToQuick), explains: explainsSections)
+                                                          explains: explainsSections)
       return section == .side && !explainsSections ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -2873,7 +2851,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Whether Main currently has a hairline with nothing pinned above it (O(1) from `rows`, matching `SidebarRowsBuilder`).
   private var mainCanRevealPinDrop: Bool {
-    guard !stopped, PinnedSection.isEnabled, let workspace, !workspace.isQuick, !workspace.isSpecial,
+    guard !stopped, PinnedSection.isEnabled, let workspace, !workspace.isSpecial,
           !workspace.liveState.showsSections, !app.sidebar.isDragging else { return false }
     for i in 0..<sideStart {
       switch rows[i].kind {
@@ -3266,7 +3244,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Whether Main's scrolled stuck header should show "Drop here to lock" during an active page drag.
   private var showsDragPinDropInStuckLabel: Bool {
     guard let drag = app.sidebar.tabDrag, PinnedSection.isEnabled,
-          let workspace, !workspace.isQuick, !workspace.isSpecial,
+          let workspace, !workspace.isSpecial,
           !SidebarRowsBuilder.startsAboveHairline(drag) else { return false }
     return true
   }
@@ -3835,11 +3813,9 @@ enum EmptyAreaCopy {
     }
   }
 
-  /// `quick`: empty Quick's line (`ShortcutSentences.quickEmpty`), with Go to Quick's keys when it has some
-  /// (`quickKeys`, `AppState.glyphs(.goToQuick)`). `explains`: the tour's sidebar step's line instead.
-  static func text(for section: TabListSection, quick: Bool = false, quickKeys: String? = nil, explains: Bool = false) -> String {
+  /// `explains`: the tour's sidebar step's line instead.
+  static func text(for section: TabListSection, explains: Bool = false) -> String {
     if explains { return explained(section) }
-    if quick && section == .main { return ShortcutSentences.quickEmpty(keys: quickKeys) }
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"

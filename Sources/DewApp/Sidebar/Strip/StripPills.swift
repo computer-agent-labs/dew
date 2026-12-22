@@ -412,8 +412,8 @@ final class StripPills: NSView {
     s.dragging = drag.isDragging
     s.dropAreas = drag.showsDropAreas
     // The Pinned section takes pages, folders and dividers alike (`TabDropResolver.dropOnPinnedSection`), where the
-    // workspace has one: not Quick, not Agents, not with Classic sidebar.
-    if kind == .strip, drag.showsDropAreas, drag.lifted != nil, PinnedSection.isEnabled, !workspace.isQuick, !workspace.isAgents {
+    // workspace has one: not Agents, not with Classic sidebar.
+    if kind == .strip, drag.showsDropAreas, drag.lifted != nil, PinnedSection.isEnabled, !workspace.isAgents {
       s.draggingPage = true
     }
     // Over a pill's middle the slot stays where it stood, on the side of the Pinned section's line it stood on: the

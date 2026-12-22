@@ -515,10 +515,7 @@ final class AppServices {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
     applyInitialEnginePreferencesIfNeeded()
     let ws = actions.ensureWorkspaceExists()
-    // Quick: always there, nothing in it pinned (a Mac on an earlier build may have sent one).
-    let quick = actions.ensureQuick()
-    if quick.settleQuick() { FolderLayout.normalize(quick) }
-    // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`), its chats and folders saved under
+    // Agents: always there, after the person's, in a build with agents (`AppExtras`), its chats and folders saved under
     // Dew Agent's earlier name renamed.
     if AppExtras.isPresent { actions.ensureAgents(renamingFormerTitles: true) }
     // Agent runs the last quit cut off (or a crash): the private side carries on with them or asks.

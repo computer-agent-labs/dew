@@ -153,8 +153,8 @@ extension UISuites {
       ctx.onCleanup { app.actions.removeTab(tab, canUndo: false) }
       let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
       ctx.env.registerOwnWindow(mini)
-      ctx.expect(tab.workspace === (plan.targetWorkspace ?? app.library.workspaces.first(where: \.isQuick)),
-                 "the page is in the workspace the site's rule names (Junk drawer by default)")
+      ctx.expect(tab.workspace === (plan.targetWorkspace ?? app.actions.workspaceForLoosePages()),
+                 "the page is in the workspace the site's rule names (the one in front by default)")
       ctx.expect((mini.windowController as? MiniWindowController)?.state.external == true, "shown as a link from another app")
 
       // The design: the window's lights, the title pill, then ✓ | Keep in <workspace> | ⌄, all shown.
@@ -180,32 +180,33 @@ extension UISuites {
       ctx.checkTree(d, "after Keep in")
     }
 
-    s.test("mini-window: a link from another app whose page is already open in Junk drawer: Done closes it as its close light does, the page kept where it was and not shown",
+    s.test("mini-window: a link from another app whose page is already open in the workspace links go to: Done closes it as its close light does, the page kept where it was and not shown",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
-      let quick = app.actions.ensureQuick()
       let previous = app.currentWorkspace
+      let inbox = app.actions.createWorkspace(title: "Links land here", icon: "📥", goTo: false)
       let openInWas = app.library.defaultPagePreference.openInWorkspace
       let previewWas = app.library.linkPreviewMode
-      app.library.defaultPagePreference.openInWorkspace = .junkDrawer
+      app.library.defaultPagePreference.openInWorkspace = PagePreference.OpenInWorkspace(workspaceID: inbox.id)
       app.library.linkPreviewMode = .always
       let home = try await ctx.workspace(d, "Already open home", tree: [("stay", [])])
       let homeWS = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == home.ws }, "home workspace")
       let url = try ctx.fixture("/popup/links.html", ["via": "already-open-\(UUID().uuidString.prefix(8))"])
-      let tab = try ctx.unwrap(app.actions.createTab(in: quick, url: url, switchToTab: false), "existing page in Junk drawer")
+      let tab = try ctx.unwrap(app.actions.createTab(in: inbox, url: url, switchToTab: false), "existing page in it")
       let id = tab.id.uuidString
       ctx.onCleanup {
         if app.effects.miniWindows.isOpen(tab) { app.effects.closeMiniWindow(tab) }
         app.actions.removeTab(tab, userInitiated: false, canUndo: false)
+        app.actions.deleteWorkspace(inbox, undoable: false, userInitiated: false)
         app.library.defaultPagePreference.openInWorkspace = openInWas
         app.library.linkPreviewMode = previewWas
         if let previous, app.library.workspaces.contains(previous) { app.actions.goToWorkspace(previous, userInitiated: false) }
       }
       let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-      try ctx.require(plan.targetWorkspace === quick && !plan.closePopOut, "the link routes to Junk drawer in a mini-window")
+      try ctx.require(plan.targetWorkspace === inbox && !plan.closePopOut, "the link goes there, in a mini-window")
 
       try await ctx.step("pointer Done keeps the already-open page where it was, the main window left on its workspace") {
         app.actions.goToWorkspace(homeWS, userInitiated: false)
@@ -214,7 +215,7 @@ extension UISuites {
         try await ctx.waitUntil("the already-open page previews in a link mini-window", timeout: 3) {
           d.e2eMiniWindow(tabID: id) != nil && app.effects.miniWindows.showsAlreadyOpenPage(tab)
         }
-        ctx.expectEqual(quick.tabs.filter { $0.url == url }.count, 1, "no copy made in Junk drawer")
+        ctx.expectEqual(inbox.tabs.filter { $0.url == url }.count, 1, "no copy made there")
         let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
         ctx.env.registerOwnWindow(mini)
         mini.makeKeyAndOrderFront(nil)
@@ -223,8 +224,8 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: mini)
         await E2EInput.click(at: NSPoint(x: done.midX, y: done.midY), in: mini)
         try await ctx.waitUntil("Done closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
-        try await ctx.waitUntil("Done keeps the page in Junk drawer without closing it", timeout: 3) {
-          !tab.liveState.pendingDeletion && tab.workspace === quick && quick.tabs.contains(tab)
+        try await ctx.waitUntil("Done keeps the page in its workspace without closing it", timeout: 3) {
+          !tab.liveState.pendingDeletion && tab.workspace === inbox && inbox.tabs.contains(tab)
         }
         ctx.expect(app.currentWorkspace === homeWS && d.e2eActiveTabID() != id, "Done leaves the main window on its workspace, the page not shown",
                    "\(app.currentWorkspace?.title ?? "none"), active \(d.e2eActiveTabID() ?? "none")")
@@ -241,13 +242,13 @@ extension UISuites {
         ctx.env.registerOwnWindow(mini)
         env.markDone(.tab(tab.id), source: .keyboardShortcut)
         try await ctx.waitUntil("markDone closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
-        try await ctx.waitUntil("markDone keeps the page in Junk drawer without closing it", timeout: 3) {
-          !tab.liveState.pendingDeletion && tab.workspace === quick && quick.tabs.contains(tab)
+        try await ctx.waitUntil("markDone keeps the page in its workspace without closing it", timeout: 3) {
+          !tab.liveState.pendingDeletion && tab.workspace === inbox && inbox.tabs.contains(tab)
         }
         ctx.expect(app.currentWorkspace === homeWS && d.e2eActiveTabID() != id, "markDone leaves the main window on its workspace, the page not shown",
                    "\(app.currentWorkspace?.title ?? "none"), active \(d.e2eActiveTabID() ?? "none")")
       }
-      ctx.checkTree(d, "after already-open Junk drawer preview Done")
+      ctx.checkTree(d, "after already-open link preview Done")
     }
 
     s.test("mini-window: \"Open in\" ⌄ lists the workspaces (the page's first, \"– default\"); picking one moves the page there and shows it",
@@ -258,6 +259,8 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Open in target", tree: [("home", [])])
       let target = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "target workspace")
       target.icon = "📖"   // reported: the list drew emoji cut flat at the top
+      // A link opens in the workspace in front: another than the target.
+      _ = try await ctx.workspace(d, "Open in start", tree: [("front", [])])
       let url = try ctx.fixture("/popup/links.html", ["via": "external-\(UUID().uuidString.prefix(8))"])
       if OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library).closePopOut {
         try ctx.skip("this profile opens links from other apps in the main window")
@@ -270,7 +273,7 @@ extension UISuites {
       ctx.onCleanup { app.actions.removeTab(tab, canUndo: false) }
       let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
       ctx.env.registerOwnWindow(mini)
-      ctx.expect(tab.workspace !== target, "the page starts in its rule's workspace, not the target")
+      ctx.expect(tab.workspace !== target, "the page starts in its rule's workspace or the one in front, not the target")
       mini.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the ⌄ button", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
       let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
@@ -292,7 +295,7 @@ extension UISuites {
       }
       await ctx.sleep(0.3)
       ctx.capture(list, "open-in-workspace-list")
-      // Newly created, the target is last, below the fold (rows are built as they scroll in): the filter brings it up.
+      // Newly created, the target is near the end, below the fold (rows are built as they scroll in): the filter brings it up.
       try await ctx.waitUntil("its filter has the keyboard", timeout: 3) { list.isKeyWindow && list.firstResponder is NSTextView }
       await E2EInput.type(target.displayTitle, in: list)
       let row = try await ctx.visibleControl(rowID, in: list, "target row")

@@ -276,8 +276,8 @@ public extension CommandEnvironment {
 
   /// Done on a mini-window's favorite or pinned page isn't marked as done, nor freed: its window closes as its close
   /// light closes it (the page stays where it is, the person back where they were). Not for a selection: a pinned page
-  /// in it is freed, where it is. Nor a link's preview of a page that was already open where the link went (a page put in
-  /// Junk drawer by hand, perhaps): it isn't the link's to close.
+  /// in it is freed, where it is. Nor a link's preview of a page that was already open where the link went (put there
+  /// by hand, perhaps): it isn't the link's to close.
   private func keepsInMiniWindow(_ id: UUID) -> Bool {
     guard let tab = context.tab(id), tab.isPoppedOut else { return false }
     return tab.isPinned || context.isFavorite(id) || context.previewsAlreadyOpenPage(id)

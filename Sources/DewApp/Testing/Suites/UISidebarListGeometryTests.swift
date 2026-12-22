@@ -91,7 +91,7 @@ extension UISuites {
       let other = try await ctx.workspace(d, "Geometry other", tree: (1...10).map { ("o\($0)", []) })
       await d.e2eSelectWorkspace(id: main.ws)
       try await ctx.waitUntil("the first workspace is current", timeout: 3) { d.e2eCurrentWorkspaceID() == main.ws }
-      // The newest page on top and in front, as in the Junk drawer: the list's third row, under the Clear line and New Page.
+      // The newest page on top and in front: the list's third row, under the Clear line and New Page.
       let firstID = try ctx.unwrap(main.order.first, "its first page")
       await d.e2eSelectTab(id: firstID)
       let ws = try ctx.unwrap(UUID(uuidString: main.ws).flatMap { app.library.workspace(withID: $0) }, "the workspace")

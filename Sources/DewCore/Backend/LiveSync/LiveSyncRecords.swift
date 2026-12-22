@@ -251,7 +251,7 @@ public enum LiveSyncRecords {
       if !holdsPage(tab, in: library) { out[LiveRecordKey(page, tab.id.uuidString)] = .some(pageRecord(tab, in: library)) }
       if let ws = tab.workspace, workspaces.insert(ObjectIdentifier(ws)).inserted { touched.append(ws) }
     }
-    for ws in touched { out[LiveRecordKey(workspace, ws.id.uuidString)] = .some(workspaceRecord(ws, in: library)) }
+    for ws in touched where !ws.isFormerInbox { out[LiveRecordKey(workspace, ws.id.uuidString)] = .some(workspaceRecord(ws, in: library)) }
     for f in drained.folders { out[LiveRecordKey(folder, f.id.uuidString)] = .some(folderRecord(f, in: library)) }
     for d in drained.dividers { out[LiveRecordKey(divider, d.id.uuidString)] = .some(dividerRecord(d, in: library)) }
     // (A page unpinned into a workspace has its page record above: its favorite record goes.)
@@ -330,7 +330,8 @@ public enum LiveSyncRecords {
     let id = UUID(uuidString: key.id)
     let all = library.workspaces + library.archivedWorkspaces
     switch key.collection {
-    case workspace: return id.flatMap(library.workspace(withID:)).flatMap { workspaceRecord($0, in: library) }
+    // Not by an earlier build's id for its own inbox: that record isn't this Mac's (`Workspace.current(_:)`).
+    case workspace: return id.flatMap { Workspace.current($0) == $0 ? library.workspace(withID: $0) : nil }.flatMap { workspaceRecord($0, in: library) }
     case page:
       return id.flatMap { id in all.lazy.compactMap { $0.tabs.first { $0.id == id } }.first }.flatMap { pageRecord($0, in: library) }
     case folder: return id.flatMap { id in all.lazy.compactMap { $0.folder(withID: id) }.first }.flatMap { folderRecord($0, in: library) }
@@ -363,15 +364,15 @@ public enum LiveSyncRecords {
 
   // MARK: Items
 
-  /// The workspaces live sync carries: open, then archived; never private ones, External links (gone), Agents or the tour's
-  /// Playground. Quick is carried: its pages are the person's on every Mac, under its one id. Agents stays on this Mac,
-  /// with its pages and folders: its threads sync as their own records (`agentThread`).
+  /// The workspaces live sync carries: open, then archived; never private ones, an earlier build's own inboxes (gone),
+  /// Agents or the tour's Playground. Agents stays on this Mac, with its pages and folders: its threads sync as their own
+  /// records (`agentThread`).
   public static func syncedWorkspaces(_ library: BrowserLibrary) -> [Workspace] {
     let archived = library.archivedWorkspaces.filter { !library.workspaces.contains($0) }
     return (library.workspaces + archived).filter(isSynced)
   }
 
-  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isExternalLinks && !ws.isAgents && !ws.isPlayground }
+  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isFormerInbox && !ws.isAgents && !ws.isPlayground }
 
   static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
     library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces().contains(ws.id.uuidString)
@@ -381,7 +382,8 @@ public enum LiveSyncRecords {
   /// that, so the other Macs keep their copy unsynced instead of deleting it, and its pages' records go. Nil for one that
   /// isn't (the service sends it only over a record the server has).
   static func incognitoStub(_ key: LiveRecordKey, in library: BrowserLibrary) -> LiveFields? {
-    guard key.collection == workspace, let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), library.contains(ws),
+    guard key.collection == workspace, let id = UUID(uuidString: key.id), Workspace.current(id) == id,
+          let ws = library.workspace(withID: id), library.contains(ws),
           !ws.isBuiltIn, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
     var stub = workspaceFields(ws, in: library).mapValues { _ in LiveValue.null }
     stub["incognito"] = .bool(true)
@@ -399,9 +401,7 @@ public enum LiveSyncRecords {
     let archived = !library.workspaces.contains(ws)
     return [
       "incognito": .bool(false),
-      // Quick keeps its legacy wire title ("Quick") so Macs on older builds don't ping-pong it against the local name
-      // ("Junk drawer", `Workspace.quickTitle`).
-      "title": LiveValue(ws.isQuick ? "Quick" : ws.title),
+      "title": LiveValue(ws.title),
       "icon": LiveValue(ws.icon),
       "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
       "profile": LiveValue(ws.profileID),
@@ -461,6 +461,20 @@ public enum LiveSyncRecords {
   static func holdsFavorite(_ tab: BrowserTab) -> Bool {
     tab.isFavorite && tab.favoriteScope != nil && tab.url != nil && syncedURLString(tab.url) == nil
   }
+
+  /// The workspace an earlier build's Junk drawer is now.
+  nonisolated static let junkDrawer = LiveRecordKey(workspace, Workspace.junkDrawerID.uuidString)
+  /// What the launch that finds an earlier build's Junk drawer makes of it: its workspace and that one's shortcut
+  /// (`WorkspaceCommands.keepJunkDrawersKeys`), under its key before too (`LiveSyncNames.wire`).
+  nonisolated static let madeFromFormerInbox: Set<String> = {
+    let shortcut = LiveRecordKey(remap, WorkspaceCommands.id(Workspace.junkDrawerID).rawValue)
+    return [junkDrawer.string, shortcut.string, LiveSyncNames.wire(shortcut, format: 0).string]
+  }()
+
+  /// The records an older Mac has for its own Junk drawer (and External links): left on the server as they are, for a full
+  /// comparison (`LiveSyncEngine.diffAll`) to leave alone. Deleted from here, that Mac puts its own back each time.
+  static let formerInboxRecords: Set<String> = Set([Workspace.formerJunkDrawerID, Workspace.externalLinksID]
+    .map { LiveRecordKey(workspace, $0.uuidString).string })
 
   /// The records of the pages and favorites `holdsPage` and `holdsFavorite` hold, for a full comparison
   /// (`LiveSyncEngine.diffAll`) to leave alone.

@@ -1722,62 +1722,15 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b"])
   }
 
-  /// Quick stays when a page in it closes and leaves it empty, and the window goes back to where Q
-  /// was pressed (Quick "closes" with its last page).
-  func testQuickStaysWhenEmptied() {
-    let source = library.currentWorkspace
-    _ = actions.openQuick()
-    let quick = library.currentWorkspace!
-    XCTAssertTrue(quick.isQuick)
-    let t = actions.createTab(in: quick, url: URL(string: "https://x.com")!, switchToTab: true)!
-    XCTAssertEqual(quick.tabs, [t], "Q's New Page, left behind, goes")
-    actions.removeTab(t)
-    XCTAssertTrue(quick.tabs.isEmpty)
-    XCTAssertTrue(library.workspaces.contains(quick))
-    XCTAssertTrue(library.currentWorkspace === source)
-  }
-
-  /// Esc after Q (`discardNewPage`) goes back to where Q was pressed, the initial workspace too (it has no access stamp
-  /// yet), with no Undo.
-  func testCancelledQReturnsToItsSourceWithoutAnAccessStamp() {
+  /// A workspace whose last page closes stays, and so does the window in it.
+  func testAnEmptiedWorkspaceStaysWithTheWindowInIt() {
     let other = Fixture.workspace("Other", in: library)
-    other.liveState.lastAccessed = Date()
-    XCTAssertNil(ws.liveState.lastAccessed, "the initial workspace has not been switched to yet")
-    let fresh = actions.openQuick()!
-    let quick = fresh.workspace!
-    XCTAssertTrue(library.currentWorkspace === quick)
-    actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === ws, "canceling Q returns to its source, including the initial workspace")
-    XCTAssertTrue(library.workspaces.contains(quick), "Quick stays")
-    XCTAssertFalse(quick.tabs.contains(fresh))
-    XCTAssertTrue(effects.undoStack.isEmpty, "canceling Q creates no undo entries")
-  }
-
-  /// Q from a favorite, canceled: the favorite is open again over its workspace, not the page under it.
-  func testCancelledQReturnsToTheFavoriteItWasPressedOn() {
-    let a = tab("a")
-    actions.goToTab(a)
-    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: true)!
-    XCTAssertTrue(library.activeFavorite === favorite)
-    let fresh = actions.openQuick()!
-    XCTAssertNil(library.activeFavorite)
-    actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === ws)
-    XCTAssertTrue(library.activeFavorite === favorite)
-    XCTAssertTrue(ws.primaryTab === a, "the page under it is as it was")
-  }
-
-  /// From a page: no favorite opens on the way back.
-  func testCancelledQPressedOnAPageOpensNoFavorite() {
-    let a = tab("a")
-    let favorite = actions.addFavorite(url: URL(string: "https://linear.app")!, open: true)!
-    actions.goToTab(a)
-    XCTAssertNil(library.activeFavorite)
-    let fresh = actions.openQuick()!
-    actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === ws)
-    XCTAssertNil(library.activeFavorite)
-    XCTAssertTrue(favorite.isFavorite)
+    let only = Fixture.tab("https://x.com", in: other)
+    actions.goToTab(only)
+    actions.removeTab(only)
+    XCTAssertTrue(other.tabs.isEmpty)
+    XCTAssertTrue(library.workspaces.contains(other))
+    XCTAssertTrue(library.currentWorkspace === other)
   }
 
   /// ⌥J ×3, a second apart, then ⌘Z: back where the run started, in one step. A pause past the window starts another.

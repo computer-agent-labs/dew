@@ -341,7 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           _ = engine.pumpUntilAccountProfileReady(budgetMs: 25)
           _ = app.actions.ensureWorkspaceExists()
           let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-          let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+          let target = plan.targetWorkspace ?? app.actions.workspaceForLoosePages()
           let existing = target.openPage(at: url).flatMap {
             app.effects.miniWindows.isOpen($0) && !app.effects.miniWindows.isExternal($0) ? nil : $0
           }
@@ -526,7 +526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       } else if firstLaunch, !LaunchAfterShow.sameTurn, !app.requiresSignIn, app.onboarding == nil, let url = firstExternalHTTPURL {
         let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-        let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+        let target = plan.targetWorkspace ?? app.actions.workspaceForLoosePages()
         let existing = target.openPage(at: url).flatMap {
           app.effects.miniWindows.isOpen($0) && !app.effects.miniWindows.isExternal($0) ? nil : $0
         }
@@ -820,7 +820,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
       // pipeline's monitor sees a key before anything could run these.
       later.inTurn("userCommands") { [weak services, weak commands] in
-        if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
+        if let services, let commands {
+          WorkspaceCommands.keepJunkDrawersKeys(services.library, shortcuts: commands.env.shortcuts)
+          UserCommands.follow(services.library, env: commands.env)
+        }
         LaunchMarks.mark("after.userCommandsFollowed")
       }
 

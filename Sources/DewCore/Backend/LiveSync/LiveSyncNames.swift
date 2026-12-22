@@ -72,8 +72,10 @@ public enum LiveSyncNames {
     return out
   }
 
-  /// The pin and favorite commands' ids before, by their id now (`EarlierNames.pinAndFavoriteCommandIDs`).
-  static let commandIDsBefore = Dictionary(EarlierNames.pinAndFavoriteCommandIDs.map { ($0.value, $0.key) }) { first, _ in first }
+  /// The pin and favorite commands' ids before, by their id now (`EarlierNames.pinAndFavoriteCommandIDs`), and Q's
+  /// (`CommandID.aliases`).
+  static let commandIDsBefore = Dictionary(EarlierNames.pinAndFavoriteCommandIDs.map { ($0.value, $0.key) }
+    + [(WorkspaceCommands.id(Workspace.junkDrawerID).rawValue, "goToQuick")]) { first, _ in first }
 
   /// Fast prefix filter for `heldMoves`: whether a `"collection/id"` key string can match a rule in `current(_:)` or
   /// `earlier(_:among:)`. Keep this list in sync whenever a new collection rename or earlier-key rule is added there.
@@ -87,10 +89,8 @@ public enum LiveSyncNames {
   /// The key now of a record under a name from before.
   public static func current(_ key: LiveRecordKey) -> LiveRecordKey {
     if key.collection == EarlierNames.favoriteCollection { return LiveRecordKey(LiveSyncRecords.favorite, key.id) }
-    if key.collection == LiveSyncRecords.remap,
-       let id = EarlierNames.commandIDs[key.id] ?? EarlierNames.now(key.id, in: EarlierNames.commandIDsByDigest) {
-      return LiveRecordKey(LiveSyncRecords.remap, id)
-    }
+    // (Q's own id among them, a workspace's shortcut now: `CommandID.aliases`.)
+    if key.collection == LiveSyncRecords.remap { return LiveRecordKey(LiveSyncRecords.remap, CommandID(key.id).rawValue) }
     if key.collection == LiveSyncRecords.settings, EarlierNames.matches(key.id, EarlierNames.agentID) {
       return LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.dewAgentID)
     }
@@ -105,7 +105,7 @@ public enum LiveSyncNames {
     var out: [LiveRecordKey]
     switch key.collection {
     case LiveSyncRecords.favorite: out = [LiveRecordKey(EarlierNames.favoriteCollection, key.id)]
-    case LiveSyncRecords.remap: out = EarlierNames.commandIDs.filter { $0.value == key.id }.map { LiveRecordKey(LiveSyncRecords.remap, $0.key) }
+    case LiveSyncRecords.remap: out = CommandID.aliases.filter { $0.value == key.id }.map { LiveRecordKey(LiveSyncRecords.remap, $0.key) }
     default: out = []
     }
     guard hasEarlierKeysByDigest(key) else { return out }

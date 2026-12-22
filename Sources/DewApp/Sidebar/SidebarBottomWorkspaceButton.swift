@@ -204,9 +204,9 @@ final class SidebarBottomWorkspaceButton: NSView {
 }
 
 extension HintAnchorID {
-  /// The tip anchor a special workspace's button or tile carries (Junk drawer, the Agents hub), nil for others.
+  /// The tip anchor a special workspace's button or tile carries (the Agents hub), nil for others.
   @MainActor
   static func specialButton(of workspace: Workspace) -> HintAnchorID? {
-    workspace.isQuick ? .quickButton : workspace.isAgents ? .agentsHubButton : nil
+    workspace.isAgents ? .agentsHubButton : nil
   }
 }

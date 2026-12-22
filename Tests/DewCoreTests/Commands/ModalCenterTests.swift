@@ -151,52 +151,6 @@ final class ModalCenterTests: XCTestCase {
     }
   }
 
-  /// Esc on a New Page in an empty Quick: the command layer only discards the page and asks for no workspace switch of
-  /// its own; Quick closing back to where the window came from is `BrowserActions`' (`leaveEmptiedQuick`,
-  /// QuickWorkspaceTests.testEscOnTheOnlyNewPageInQuickClosesQuick).
-  func testCancellingLazySearchInAnEmptyQuickOnlyDiscardsThePage() {
-    context.workspaces[0].isSpecial = true
-    context.workspaces[0].isQuick = true
-    context.tabs.removeAll()
-    let fresh = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions())!
-    env.presentLazySearch()
-    env.modals.clickOut(keyboardShortcut: true)
-    XCTAssertFalse(context.tabs.contains { $0.id == fresh })
-    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
-  }
-
-  /// Lazy Search canceled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last page
-  /// (`leaveEmptyQuick`, a no-op once the prune above has left it), not to the workspace used last.
-  func testCancellingLazySearchOverAnEmptyQuickClosesQuick() {
-    context.workspaces[0].isSpecial = true
-    context.workspaces[0].isQuick = true
-    context.tabs.removeAll()
-    env.presentLazySearch()
-    env.modals.clickOut(keyboardShortcut: true)
-    XCTAssertTrue(context.log.contains("leaveEmptyQuick"))
-    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
-  }
-
-  /// Quick's ⌘ number is Q: Quick with a New Page and Lazy Search; another workspace's number only switches.
-  func testQuicksNumberOpensLazySearchAsQDoes() throws {
-    context.workspaces = Array(context.workspaces.prefix(1))
-    context.workspaces.append(WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
-                                               isSpecial: true, isQuick: true))
-    let quickIndex = try XCTUnwrap(context.numberedWorkspaceIDs.firstIndex(of: Workspace.quickWorkspaceId))
-    env.run(.goToWorkspace(0))
-    XCTAssertFalse(env.modals.modal?.isLazySearch == true, "another workspace's number only switches")
-    XCTAssertTrue(env.opensCommandBar(.goToWorkspace(quickIndex)), "keys typed after it wait for its bar")
-    XCTAssertFalse(env.opensCommandBar(.goToWorkspace(0)))
-    env.run(.goToWorkspace(quickIndex))
-    XCTAssertTrue(context.log.contains("openQuick"))
-    XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId)
-    XCTAssertTrue(env.modals.modal?.isLazySearch == true)
-    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "the New Page's own search, never a bar over the New Page")
-    let shown = env.modals.modalID
-    env.run(.goToWorkspace(quickIndex))
-    XCTAssertEqual(env.modals.modalID, shown, "pressed again: the same search, with what's typed in it")
-  }
-
   /// With "When switching workspaces" set to New page, workspace-switching commands buffer type-ahead for the bar,
   /// except for the current workspace or Agents hub.
   func testOpensCommandBarFollowsWorkspaceSwitchLanding() {
@@ -207,6 +161,7 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertFalse(env.opensCommandBar(.nextWorkspace))
     XCTAssertFalse(env.opensCommandBar(.previousWorkspace))
     XCTAssertFalse(env.opensCommandBar(.goToWorkspace(1)))
+    XCTAssertFalse(env.opensCommandBar(WorkspaceCommands.id(second.id)))
 
     context.workspaceSwitchLanding = .newPage
     XCTAssertTrue(env.opensCommandBar(.nextWorkspace))
@@ -214,49 +169,10 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertFalse(env.opensCommandBar(.goToWorkspace(0)), "already on workspace 0")
     XCTAssertTrue(env.opensCommandBar(.goToWorkspace(1)), "normal destination opens New Page search")
     XCTAssertFalse(env.opensCommandBar(.goToWorkspace(2)), "Agents hub does not open a New Page")
-  }
-
-  /// Q and ⌃Q (and Quick's tile, which runs the same command): Quick's New Page with its own search, as ⌘T's New Page
-  /// has, never the floating bar over it; in Classic too. Esc gives the New Page up and goes back where Q was pressed.
-  func testQShowsTheNewPagesOwnSearchNotABarOverIt() {
-    for mode in [ShortcutMappingMode.modern, .classic] {
-      env.setMappingMode(mode)
-      env.modals.dismiss()
-      env.run(.goToQuick, keyboardShortcut: true)
-      let page = context.primaryTabID
-      XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId, "\(mode)")
-      XCTAssertTrue(page.flatMap { context.tab($0) }?.isFreshNewPage == true, "\(mode): Quick's New Page")
-      XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal), "\(mode): its own search")
-      XCTAssertFalse(env.floatingLazySearchShown, "\(mode): no Lazy Search over the New Page")
-      if case .lazySearch(let request)? = env.modals.modal { XCTAssertEqual(request.newPageID, page, "\(mode)") }
-      env.modals.clickOut(keyboardShortcut: true)
-      XCTAssertNil(env.modals.modal, "\(mode): Esc closes it")
-      XCTAssertTrue(page.map { context.log.contains("closeTab(\($0))") } == true, "\(mode): and gives Quick's New Page up")
-    }
-  }
-
-  /// Quick picked again while its Lazy Search is up over its New Page: the same search stays, with what's typed in it.
-  func testQuickPickedAgainKeepsItsLazySearch() {
-    context.workspaces[0].isSpecial = true
-    context.workspaces[0].isQuick = true
-    _ = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(switchToTab: true))
-    env.presentLazySearch(createLastTab: true)
-    XCTAssertTrue(env.isEmbeddedNewPageSearch(env.modals.modal))
-    let shown = env.modals.modalID
-    env.run(.goToQuick)
-    XCTAssertEqual(env.modals.modalID, shown, "not presented again")
-    XCTAssertFalse(context.log.contains("openQuick"))
-    // A Side search is not Quick's: Quick gets its own (its next address opens in Main).
-    env.presentLazySearch(inSide: true)
-    let side = env.modals.modalID
-    env.run(.goToQuick)
-    XCTAssertNotEqual(env.modals.modalID, side)
-    if case .lazySearch(let request) = env.modals.modal { XCTAssertNil(request.modifiers) } else { XCTFail("Lazy Search") }
-    // Nor is ⌥⌘N's floating one.
-    env.presentQuickSearch()
-    env.run(.goToQuick)
-    XCTAssertTrue(context.log.contains("openQuick"))
-    XCTAssertTrue(env.modals.modal?.isLazySearch == true && env.modals.modal?.isQuickSearch == false)
+    // A workspace's own shortcut (`WorkspaceCommands`), as its number.
+    XCTAssertTrue(env.opensCommandBar(WorkspaceCommands.id(second.id)))
+    XCTAssertFalse(env.opensCommandBar(WorkspaceCommands.id(context.workspaces[0].id)), "already there")
+    XCTAssertFalse(env.opensCommandBar(WorkspaceCommands.id(agents.id)))
   }
 
   func testModalsPresentedFromAMiniWindowShowThere() {

@@ -502,7 +502,7 @@ final class WorkspaceColumn: NSView {
     var hoverDropped: (() -> Void)?
     private var observation: StateObservation?
     private let badge = NumberBadge()
-    /// Junk drawer's and the Agents hub's tips point at their tiles (`.quickButton` on Junk drawer, `.agentsHubButton`):
+    /// The Agents hub's tip points at its tile (`.agentsHubButton`):
     /// the tile itself carries the tour's tag, so a spot the tile's size carries this one.
     private let hintSpot = HintAnchorSpot()
     /// ⌘ held: the number ⌘ and it takes (1…9).
@@ -576,11 +576,11 @@ final class WorkspaceColumn: NSView {
       var agentsNeedYou = false
       var isPrivate = false
       var incognitoIcon = false
-      /// `Workspace.isGrayedOut` while no agent waits on the person: Quick while it's empty, Agents while idle (its icon
+      /// `Workspace.isGrayedOut` while no agent waits on the person: Agents while idle (its icon
       /// without color, at 45 %, 70 % shown or hovered).
       var grayedOut = false
       var workspaceIcon: WorkspaceIcon?
-      /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of `DewQuickGlyph` or
+      /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph.glyph(for:)`, read here so a switch of
       /// `DewAgentsGlyph` draws again), and its ink (`specialWorkspaceGlyphLook`).
       var glyph: SpecialWorkspaceGlyph?
       var glyphInk = NSColor.clear
@@ -678,9 +678,7 @@ final class WorkspaceColumn: NSView {
       // `.dewToolTip([tooltip], side: .trailing)`.
       tip = ToolTip(on: self, app: app, side: .trailing) { [weak self] in
         guard let self else { return [] }
-        // Quick's is Q's (`WorkspaceTileButton.tooltip`).
-        if self.workspace.isQuick { return [DewToolTip(self.workspace.displayTitle, shortcut: self.app.keycaps(.goToQuick))] }
-        return [DewToolTip(self.workspace.displayTitle, shortcut: self.number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
+        return [DewToolTip(self.workspace.displayTitle, shortcut: WorkspaceRowSlots.keycaps(self.app, self.workspace))]
       }
       fill.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
@@ -804,7 +802,7 @@ final class WorkspaceColumn: NSView {
         drawn = last.drawn
       } else {
         // A failed draw isn't kept: the next layout tries again, as every layout did.
-        // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
+        // Always there and idle (Agents): grayed out (`.saturation(0)`, baked into the picture).
         drawn = WorkspaceIconImage.draw(iconShown, loaded: loaded, color: nil, fontSize: 18, weight: .medium,
                                        box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
           .map { grayed ? WorkspaceIconImage.grayed($0, light: !ColorMath.isDark(appearance)) : $0 }
@@ -828,7 +826,6 @@ final class WorkspaceColumn: NSView {
     private enum CornerBadge { case incognito }
 
     /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them).
-    /// Quick has none: it's one inbox, its icon the bolt.
     private var cornerBadge: CornerBadge? {
       shown.isPrivate && !shown.incognitoIcon ? .incognito : nil
     }
@@ -852,7 +849,7 @@ final class WorkspaceColumn: NSView {
       let badgeHovered = badge != nil && settled
       let badgeMotion = wasBadgeHovered == nil || wasBadgeHovered == badgeHovered ? nil : AnimationPolicy.app(.slowSmooth)
       wasBadgeHovered = badgeHovered
-      // Grayed out (Quick, empty): 45 %, a little less (70 %) while shown or hovered (60 / 80 % light), on the same slowSmooth.
+      // Grayed out (Agents, idle): 45 %, a little less (70 %) while shown or hovered (60 / 80 % light), on the same slowSmooth.
       let grayedOpacity = WorkspaceIconImage.grayedOpacity(emphasized: lit, light: !ColorMath.isDark(appearance))
       LayerMotion.set(icon, "opacity", to: shown.grayedOut ? grayedOpacity : 1, animation: litMotion)
       // The icon: shrunk toward its bottom-left while the badge grows, sunk while another window shows the workspace.
@@ -1016,7 +1013,6 @@ final class WorkspaceColumn: NSView {
       let wasPickedUp = pickedUp
       pickedUp = false
       guard !wasPickedUp, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      // Quick's is Q (`AppState.pickWorkspace`).
       app.pickWorkspace(workspace)
     }
     /// VoiceOver's press, or a client's, goes to the workspace (the sidebar's tile and the switcher's).

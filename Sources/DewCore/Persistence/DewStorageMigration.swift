@@ -265,8 +265,8 @@ enum DewStorageMigration {
       guard let host = SiteRecord.key(for: row["host"]), hosts.insert(host).inserted else { continue }
       let adBlock: Int? = row["adBlock"]
       let popOuts: Int? = row["popOuts"]
-      // The "quickSearch" open-in value is "Shared with me" (Junk drawer's stored word now).
-      let openIn: String? = (row["openIn"] as String?).map { $0 == "quickSearch" ? PagePreference.OpenInWorkspace.junkDrawer.stringValue : $0 }
+      // The "quickSearch" open-in value is "Shared with me", an inbox that's gone: the current workspace now.
+      let openIn: String? = (row["openIn"] as String?).map { $0 == "quickSearch" ? PagePreference.OpenInWorkspace.currentWorkspace.stringValue : $0 }
       let zoomFactor: Double? = row["zoomFactor"], userAgent: String? = row["userAgent"]
       try insert(db, into: "site", ["host": host, "camera": permission(row["camera"]), "microphone": permission(row["microphone"]),
                                     "location": permission(row["location"]), "notifications": permission(row["notifications"]),

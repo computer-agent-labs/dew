@@ -114,9 +114,9 @@ enum MotionLengthSidebarChecks {
     let away = NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY)
     await E2EInput.hover(to: away, in: w)
     await ctx.sleep(0.6)
-    let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
+    let icon = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box at the bottom left")
 
-    /// Opens the row by clicking its title button and closes it by clicking again: each drip timed on screen, and where the open row ends.
+    /// Opens the row by clicking the box and closes it by clicking again: each drip timed on screen, and where the open row ends.
     @MainActor func once() async throws -> (open: CFTimeInterval?, close: CFTimeInterval?, end: CGRect?) {
       let open = await dripLength(row, open: { await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w) }, ctx)
       try await ctx.waitUntil("the row is open", timeout: 3) { row.isInteractive }

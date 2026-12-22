@@ -55,9 +55,6 @@ protocol AppChatExtras: AnyObject {
   func isAgentPage(_ tab: BrowserTab, dataDirectory: URL) -> Bool
   /// A thread's chat page's menu items (Archive, Delete Chat…).
   func threadMenuItems(threadID: UUID, app: AppState) -> [DewMenuItem]
-  /// Quick's Organize (Dew Agent's proposals).
-  func canOrganize(_ workspace: Workspace, in app: AppState) -> Bool
-  func organize(_ workspace: Workspace, in app: AppState)
 }
 
 /// Set Up with Dew's preview sheet's model (`ModalPresenter.Modal.setupPreview`).

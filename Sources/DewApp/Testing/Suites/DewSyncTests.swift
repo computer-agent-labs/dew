@@ -302,24 +302,29 @@ final class DewSyncSuites: E2ESuiteProvider {
         ]])
         try await ctx.waitUntil("their close is here", timeout: 10) { !ws.tabs.contains(b) }
 
-        // Quick goes up like any workspace, under its one id; a page another Mac sends into it pinned (a Mac on a build from
-        // before Quick) arrives unpinned. Snoozed there too (a build from before snooze went,
-        // 2026-11-23): an ordinary page here, in the list.
-        ctx.expect(record("workspace", Workspace.quickWorkspaceId) != nil, "Quick is a record")
-        let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
-        let intoQuick = UUID()
+        // A Mac on an earlier build still has a Junk drawer of Dew's own, under its old id: a page there goes in the ordinary
+        // workspace that one is now, made when it's missing, which goes up as any does; its own record makes nothing. Snoozed
+        // there too (a build from before snooze went, 2026-11-23): an ordinary page here, in the list.
+        let intoJunk = UUID()
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
-          ["collection": "page", "id": intoQuick.uuidString, "create": true, "set": set([
-            "workspace": Workspace.quickWorkspaceId.uuidString, "parent": NSNull(), "order": 0, "url": urlB.absoluteString,
-            "title": "Pinned there", "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "pinned": true,
-            "pinnedUrl": urlB.absoluteString, "collapsed": false, "snooze": Date().timeIntervalSince1970 + 3600, "folder": NSNull(),
+          ["collection": "page", "id": intoJunk.uuidString, "create": true, "set": set([
+            "workspace": Workspace.formerJunkDrawerID.uuidString, "parent": NSNull(), "order": 0, "url": urlB.absoluteString,
+            "title": "Put there", "favicon": NSNull(), "overriddenTitle": NSNull(), "side": false, "pinned": false,
+            "pinnedUrl": NSNull(), "collapsed": false, "snooze": Date().timeIntervalSince1970 + 3600, "folder": NSNull(),
             "divider": NSNull()])],
         ]])
-        try await ctx.waitUntil("their page is in Quick", timeout: 10) { quick.tabs.contains { $0.id == intoQuick } }
-        let arrivedInQuick = try ctx.unwrap(quick.tabs.first { $0.id == intoQuick }, "the page in Quick")
-        ctx.onCleanup { app.actions.removingTab(arrivedInQuick, userInitiated: false, canUndo: false) }
-        ctx.expect(!arrivedInQuick.pinned && arrivedInQuick.pinnedURL == nil, "unlocked in Quick")
-        ctx.expect(quick.primaryTabs.contains(arrivedInQuick), "shown in Quick's list though snoozed there")
+        @MainActor func junkDrawer() -> Workspace? { app.library.workspaces.first { $0.id == Workspace.junkDrawerID } }
+        try await ctx.waitUntil("their page is in the ordinary Junk drawer", timeout: 10) { junkDrawer()?.tabs.contains { $0.id == intoJunk } == true }
+        let junk = try ctx.unwrap(junkDrawer(), "Junk drawer")
+        ctx.onCleanup { app.actions.deleteWorkspace(junk, undoable: false, userInitiated: false) }
+        let putThere = try ctx.unwrap(junk.tabs.first { $0.id == intoJunk }, "the page there")
+        ctx.expect(!junk.isSpecial && junk.title == Workspace.junkDrawerTitle, "an ordinary workspace with its name", junk.title ?? "none")
+        ctx.expect(junk.primaryTabs.contains(putThere), "in its list though snoozed there")
+        ctx.expect(!app.library.workspaces.contains { $0.id == Workspace.formerJunkDrawerID }, "none under the old id")
+        try await ctx.waitUntil("it's a record, under its own id", timeout: 10) {
+          records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return record("workspace", Workspace.junkDrawerID) != nil
+        }
 
         // History and settings are records too: a visit here goes up; the other Mac's visit and its Dew Agent Tidy instructions come down.
         let visitURL = try ctx.fixture("/nav/a.html", ["live": "visit"])

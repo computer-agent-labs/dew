@@ -5,10 +5,9 @@ extension Commands {
     [
       CommandDefinition(.pinMainPage, row: { env in
         let tab = env.context.primaryTab
-        // Nothing is pinned in Quick; a page that can't be pinned (a New Page, `PinnedSection.canPin`) grays it out.
-        let inQuick = env.context.currentWorkspace?.isQuick == true
-        return CommandRow(title: "Pin page", subtitle: inQuick ? quickRefusal : tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
-                          disabled: tab == nil || tab?.isPinned == true || tab?.canPin == false || inQuick,
+        // A page that can't be pinned (a New Page, `PinnedSection.canPin`) grays it out.
+        return CommandRow(title: "Pin page", subtitle: tab?.commandSubtitle, icon: .symbol("dew.pin.fill"),
+                          disabled: tab == nil || tab?.isPinned == true || tab?.canPin == false,
                           category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in
@@ -102,11 +101,10 @@ extension Commands {
 
       CommandDefinition(.pinSidePage, row: { env in
         let tab = env.context.secondaryTab
-        let inQuick = env.context.currentWorkspace?.isQuick == true
         // Side pages can't be pinned (`PinnedSection.canPin`): a pair is pinned through its main page.
         let inSide = tab?.canPin == false
-        return CommandRow(title: "Pin side page", subtitle: inQuick ? quickRefusal : inSide ? sideRefusal : tab?.commandSubtitle,
-                          icon: .symbol("dew.pin.fill"), disabled: tab == nil || tab?.isPinned == true || inQuick || inSide,
+        return CommandRow(title: "Pin side page", subtitle: inSide ? sideRefusal : tab?.commandSubtitle,
+                          icon: .symbol("dew.pin.fill"), disabled: tab == nil || tab?.isPinned == true || inSide,
                           shiftOption: true, category: .customization, keywords: "pin pinned unpin tab lock unlock locked", priority: .medium)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in

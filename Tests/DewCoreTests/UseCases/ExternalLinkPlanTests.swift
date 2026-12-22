@@ -5,7 +5,6 @@ import XCTest
 @MainActor
 final class ExternalLinkPlanTests: XCTestCase {
   private var library: BrowserLibrary!
-  private var quick: Workspace!
   private var work: Workspace!
   private var home: Workspace!
 
@@ -13,7 +12,6 @@ final class ExternalLinkPlanTests: XCTestCase {
     library = Fixture.library()
     home = Fixture.workspace("Home", in: library)
     work = Fixture.workspace("Work", in: library)
-    quick = library.ensureQuick()
   }
 
   private func plan(_ url: String) -> OpenInWorkspaceUseCase.Plan {
@@ -25,25 +23,20 @@ final class ExternalLinkPlanTests: XCTestCase {
     library.saveLinkRule(LinkRule(match: match, text: text, workspaceID: ws.id))
   }
 
-  private var junkDrawerValues: [String] {
-    ["sharedWithMe", Workspace.quickWorkspaceId.uuidString, Workspace.externalLinksID.uuidString]
-  }
-
-  func testNoRuleDefaultsToTheMiniWindowInJunkDrawer() throws {
+  func testALinkWithNoRulePreviewsOverTheCurrentWorkspace() throws {
+    library.currentWorkspace = work
     let p = plan("https://example.com/a")
     XCTAssertFalse(p.closePopOut)
-    XCTAssertTrue(p.targetWorkspace === quick)
+    XCTAssertTrue(p.targetWorkspace === work)
     XCTAssertNil(p.rule)
 
-    for stored in junkDrawerValues {
-      let value = try XCTUnwrap(PagePreference.OpenInWorkspace(stringValue: stored))
-      XCTAssertEqual(value.stringValue, stored)
-      library.defaultPagePreference.openInWorkspace = value
-      XCTAssertTrue(plan("https://example.com").targetWorkspace === quick, stored)
-    }
+    // Earlier builds' default, an inbox of their own.
+    library.defaultPagePreference.openInWorkspace = try XCTUnwrap(PagePreference.OpenInWorkspace(stringValue: "sharedWithMe"))
+    XCTAssertTrue(plan("https://example.com").targetWorkspace === work)
   }
 
   func testPreferredWorkspaceAndPreviewMode() {
+    library.currentWorkspace = home
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: work.id.uuidString)
     library.linkPreviewMode = .never
     XCTAssertEqual(library.defaultPagePreference.popOutSetting, .off, "the default row's pop-out setting follows")
@@ -51,16 +44,15 @@ final class ExternalLinkPlanTests: XCTestCase {
     XCTAssertTrue(p.closePopOut, "never: main window")
     XCTAssertTrue(p.targetWorkspace === work)
     library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: UUID().uuidString)
-    XCTAssertTrue(plan("https://example.com").targetWorkspace === quick, "a workspace that's gone falls back to Junk drawer")
+    XCTAssertTrue(plan("https://example.com").targetWorkspace === home, "a workspace that's gone: the current one")
   }
 
   /// "Current workspace": a link that matches no waypoint goes to the workspace the active window shows as it arrives;
-  /// to Junk drawer when that's one "Other links open in" couldn't name, or there's none. A waypoint still wins.
+  /// to the person's used last when that's one "Other links open in" couldn't name, or there's none. A waypoint still wins.
   func testCurrentWorkspaceFollowsTheActiveWindow() throws {
     let value = try XCTUnwrap(PagePreference.OpenInWorkspace(stringValue: "current"))
     XCTAssertEqual(value, .currentWorkspace, "stored and synced as \"current\"")
     XCTAssertEqual(value.stringValue, "current")
-    XCTAssertNil(UUID(uuidString: value.stringValue), "not an id: an older Mac reads a workspace that's gone, so Junk drawer")
     library.defaultPagePreference.openInWorkspace = value
 
     let teamProfile = BrowserProfile(name: "Team", color: .purple)
@@ -71,15 +63,18 @@ final class ExternalLinkPlanTests: XCTestCase {
     incognito.isPrivate = true
     let agents = library.ensureAgents()
     let playground = Fixture.workspace("Playground", in: library, id: Workspace.playgroundWorkspaceID)
+    home.liveState.lastAccessed = Date(timeIntervalSince1970: 1)
+    work.liveState.lastAccessed = Date(timeIntervalSince1970: 2)
+    incognito.liveState.lastAccessed = Date(timeIntervalSince1970: 3)
+    agents.liveState.lastAccessed = Date(timeIntervalSince1970: 4)
     let cases: [(Workspace?, Workspace, String)] = [
       (work, work, "the active window's workspace"),
       (home, home, "it follows a switch"),
       (team, team, "one on another profile: opens there, in its profile"),
-      (quick, quick, "Junk drawer"),
-      (incognito, quick, "incognito: never, Junk drawer"),
-      (agents, quick, "Agents: Junk drawer"),
-      (playground, quick, "the tour's Playground: Junk drawer"),
-      (nil, quick, "no workspace: Junk drawer"),
+      (incognito, work, "incognito: never, the person's used last"),
+      (agents, work, "Agent hub: the person's used last"),
+      (playground, work, "the tour's Playground: the person's used last"),
+      (nil, work, "no workspace: the person's used last"),
     ]
     for (current, expected, why) in cases {
       library.currentWorkspace = current
@@ -91,7 +86,7 @@ final class ExternalLinkPlanTests: XCTestCase {
 
     library.currentWorkspace = work
     WorkspaceArchivalUseCase.archive(work, in: library)
-    XCTAssertTrue(plan("https://example.com").targetWorkspace === quick, "a current workspace that's no longer open: Junk drawer")
+    XCTAssertTrue(plan("https://example.com").targetWorkspace === home, "a current workspace that's no longer open: the one used last of those that are")
     WorkspaceArchivalUseCase.unarchive(work, in: library)
 
     library.currentWorkspace = home
@@ -103,27 +98,25 @@ final class ExternalLinkPlanTests: XCTestCase {
     XCTAssertTrue(plan("https://example.com").targetWorkspace === home)
   }
 
-  func testOtherLinksOpenInOffersOneJunkDrawerChoiceAndSelectsItForEverySavedForm() throws {
+  func testOtherLinksOpenInOffersThePersonsWorkspacesAndSelectsTheOneEverySavedFormMeans() throws {
     let mine = WorkspaceSummary(id: work.id, title: "Work", icon: "💼")
     let homeSummary = WorkspaceSummary(id: home.id, title: "Home", icon: "🏠")
-    let junk = WorkspaceSummary(id: quick.id, title: Workspace.quickTitle, icon: Workspace.quickIcon, isSpecial: true, isQuick: true)
+    let junk = WorkspaceSummary(id: Workspace.junkDrawerID, title: "Links", icon: "📎")
     let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon, isSpecial: true, isAgents: true)
     let incognito = WorkspaceSummary(title: "Incognito", isPrivate: true)
     let playground = WorkspaceSummary(id: Workspace.playgroundWorkspaceID, title: "Playground")
     let all = [mine, incognito, homeSummary, junk, agents, playground]
     let choices = WorkspaceSummary.linkFallbackChoices(all)
-    XCTAssertEqual(choices.map(\.title), ["Current workspace", "Work 💼", "Home 🏠", "\(Workspace.quickTitle) \(Workspace.quickIcon)"])
+    XCTAssertEqual(choices.map(\.title), ["Current workspace", "Work 💼", "Home 🏠", "Links 📎"])
     XCTAssertEqual(choices.map(\.place), [.currentWorkspace, PagePreference.OpenInWorkspace(workspaceID: mine.id),
                                           .workspace(workspaceId: homeSummary.id.uuidString),
-                                          .workspace(workspaceId: Workspace.quickWorkspaceId.uuidString)])
-    for stored in junkDrawerValues {
+                                          .workspace(workspaceId: junk.id.uuidString)])
+    for (stored, choice) in [("current", 0), ("sharedWithMe", 0), (Workspace.formerJunkDrawerID.uuidString, 3),
+                             (Workspace.externalLinksID.uuidString, 3), (junk.id.uuidString, 3)] {
       let value = try XCTUnwrap(PagePreference.OpenInWorkspace(stringValue: stored))
-      XCTAssertEqual(WorkspaceSummary.selectedLinkFallback(value, in: choices), 3, stored)
+      XCTAssertEqual(WorkspaceSummary.selectedLinkFallback(value, in: choices), choice, stored)
     }
-    XCTAssertEqual(WorkspaceSummary.selectedLinkFallback(.currentWorkspace, in: choices), 0, "Current workspace shows as picked")
     XCTAssertEqual(WorkspaceSummary.selectedLinkFallback(.workspace(workspaceId: homeSummary.id.uuidString), in: choices), 2)
-    XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.place, choices.last?.place,
-                   "still offered when its summary is missing")
 
     // A waypoint can keep a rule that already names Agent hub.
     XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.id), [mine.id, homeSummary.id, junk.id])
@@ -131,22 +124,29 @@ final class ExternalLinkPlanTests: XCTestCase {
     XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: mine.id).map(\.id), [mine.id, homeSummary.id, junk.id])
   }
 
-  func testLegacyRuleTargetNormalizesOnCreationDecodingAndEdit() throws {
-    let legacy = Workspace.externalLinksID
-    let made = LinkRule(text: "made.example", workspaceID: legacy)
-    XCTAssertEqual(made.workspaceID, quick.id)
+  /// A rule, or "Other links open in", naming an inbox of an earlier build's goes to the workspace it is now, wherever the
+  /// person is.
+  func testARuleOrDefaultNamingAFormerInboxGoesToTheWorkspaceItIsNow() throws {
+    let junk = Fixture.workspace("Links", in: library, id: Workspace.junkDrawerID)
+    library.currentWorkspace = work
+    for legacy in [Workspace.formerJunkDrawerID, Workspace.externalLinksID] {
+      XCTAssertEqual(LinkRule(text: "made.example", workspaceID: legacy).workspaceID, junk.id)
 
-    let json = Data(#"{"text":"decoded.example","workspaceID":"\#(legacy.uuidString)"}"#.utf8)
-    let decoded = try JSONDecoder().decode(LinkRule.self, from: json)
-    XCTAssertEqual(decoded.workspaceID, quick.id)
-    library.saveLinkRule(decoded)
-    let routed = plan("https://decoded.example")
-    XCTAssertTrue(routed.targetWorkspace === quick)
-    XCTAssertEqual(routed.rule?.id, decoded.id, "the rule matched")
+      let json = Data(#"{"text":"decoded.example","workspaceID":"\#(legacy.uuidString)"}"#.utf8)
+      let decoded = try JSONDecoder().decode(LinkRule.self, from: json)
+      XCTAssertEqual(decoded.workspaceID, junk.id)
+      let saved = library.saveLinkRule(decoded)
+      let routed = plan("https://decoded.example")
+      XCTAssertTrue(routed.targetWorkspace === junk)
+      XCTAssertEqual(routed.rule?.id, saved.id, "the rule matched")
 
-    var edited = LinkRule(text: "edited.example", workspaceID: work.id)
-    edited.workspaceID = legacy
-    XCTAssertEqual(edited.workspaceID, quick.id)
+      var edited = LinkRule(text: "edited.example", workspaceID: work.id)
+      edited.workspaceID = legacy
+      XCTAssertEqual(edited.workspaceID, junk.id)
+
+      library.defaultPagePreference.openInWorkspace = .workspace(workspaceId: legacy.uuidString)
+      XCTAssertTrue(plan("https://example.com").targetWorkspace === junk)
+    }
   }
 
   func testARuleSendsItsLinksToItsWorkspace() {
@@ -198,10 +198,11 @@ final class ExternalLinkPlanTests: XCTestCase {
 
   /// An archived workspace's rules are paused: its links act as if they had none, until it comes back.
   func testArchivingPausesAWorkspacesRules() {
+    library.currentWorkspace = home
     let design = Fixture.workspace("Design", in: library)
     _ = rule("figma.com", to: design)
     WorkspaceArchivalUseCase.archive(design, in: library)
-    XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === quick)
+    XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === home)
     XCTAssertNil(plan("https://figma.com/file/x").rule)
     WorkspaceArchivalUseCase.unarchive(design, in: library)
     XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === design)
@@ -323,14 +324,17 @@ final class LinkRuleActionsTests: XCTestCase {
     XCTAssertEqual(library.linkRules.map(\.text), ["github.com", "figma.com", "dribbble.com"], "back in their places")
   }
 
-  /// A rule may send links to Quick: Quick isn't deleted, and its rule and profile stay as they are.
-  func testARuleNamingQuickKeepsQuickAsItIs() {
-    let quick = actions.ensureQuick()
-    library.saveLinkRule(LinkRule(text: "figma.com", workspaceID: quick.id))
-    XCTAssertNil(quick.profileID, "Personal")
-    actions.deleteWorkspace(quick)
-    XCTAssertTrue(library.contains(quick))
-    XCTAssertEqual(library.linkRules.map(\.text), ["figma.com"])
+  /// With no workspace a link may go to (only an incognito one and Agent hub), a Home is made for it, once.
+  func testALinkWithNowhereToGoGetsAHome() {
+    home.isPrivate = true
+    let agents = actions.ensureAgents()
+    XCTAssertNil(library.loosePagesWorkspace)
+    XCTAssertNil(OpenInWorkspaceUseCase.externalLinkPlan(for: URL(string: "https://example.com"), in: library).targetWorkspace)
+    let made = actions.workspaceForLoosePages()
+    XCTAssertEqual(library.workspaces.map(\.id), [home.id, made.id, agents.id])
+    XCTAssertFalse(made.isPrivate)
+    XCTAssertTrue(library.currentWorkspace === home, "the window stays where it is")
+    XCTAssertTrue(actions.workspaceForLoosePages() === made)
   }
 
   func testArchivingKeepsTheRules() {

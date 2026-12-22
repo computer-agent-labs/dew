@@ -142,8 +142,7 @@ final class BrowserWindows {
     return app
   }
 
-  /// File › New Window, ⌥⌘N: a window on the first workspace no window shows, else on Quick when no window shows it,
-  /// with its New Page's own search open (as Q does), else on a new workspace with its name field open (as W makes
+  /// File › New Window, ⌥⌘N: a window on the first workspace no window shows, else on a new workspace with its name field open (as W makes
   /// one, never a throwaway quick workspace), cascaded from the active window. AppleScript's `make
   /// new window` (`ScriptWindow`) opens it without the command bar or name field (`presentsSearch`), and `private` on a
   /// new private workspace.
@@ -152,22 +151,20 @@ final class BrowserWindows {
     ensureFirstWindow?()
     guard !services.requiresSignIn, services.onboarding == nil else { return nil }
     let free = isPrivate ? nil : library.firstWorkspaceInNoWindow
-    let quick = isPrivate || free != nil ? nil : freeQuick
-    let workspace = free ?? quick ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
-                                                : services.actions.createUntitledWorkspace(goTo: false))
-    // A New Page on Quick or a private
-    // workspace is there in the window's first frame (its row, the top bar, the page and its search), made before the
+    let workspace = free ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
+                                       : services.actions.createUntitledWorkspace(goTo: false))
+    // A private workspace's New Page is there in the window's first frame (its row, the top bar, the page and its search), made before the
     // window is ordered in.
-    let makesNewPage = free == nil && (quick != nil || isPrivate)
+    let makesNewPage = isPrivate
     let app = openWindow(showing: workspace, frame: cascadedFrame(),
                          beforeShow: makesNewPage ? { app in if app.isActiveWindow { app.newPage(inSide: false) } } : nil)
     if isPrivate { app.privateWindowWorkspaceID = workspace.id }
     guard free == nil, app.isActiveWindow else { return app }
-    if quick == nil, !isPrivate {
+    if !isPrivate {
       if presentsSearch { app.startEditingWorkspace(workspace.id, attribute: .title) }
       return app
     }
-    // Its New Page's own search, as Q's (never a Lazy Search over the New Page).
+    // Its New Page's own search (never a Lazy Search over the New Page).
     if presentsSearch { services.commandSystem?.env.presentLazySearch(createLastTab: true) }
     return app
   }
@@ -177,11 +174,6 @@ final class BrowserWindows {
   private var layoutSource: AppState? {
     if let active, !active.isClosed { return active }
     return lastClosed ?? active
-  }
-
-  /// Quick when no window shows it (one window shows a workspace at a time).
-  private var freeQuick: Workspace? {
-    library.workspaces.first { $0.isQuick && $0 !== library.currentWorkspace && !library.isShownInOtherWindow($0) }
   }
 
   /// The active window's frame moved down and right, like a document window's cascade.
@@ -425,7 +417,7 @@ final class BrowserWindows {
   }
 
   /// A window whose workspace was archived or deleted (from another window, by cloud sync…) shows the first workspace
-  /// no window shows, else Quick when no window shows it, else it closes (no throwaway workspace is
+  /// no window shows, else it closes (no throwaway workspace is
   /// made for it); in another window than the active one (whose favorite the actions keep), a favorite that left its set
   /// closes.
   private func validateWindows() {
@@ -437,7 +429,7 @@ final class BrowserWindows {
         changed = true
       }
       if let workspace = app.currentWorkspace, !library.workspaces.contains(workspace) {
-        guard let replacement = library.firstWorkspaceInNoWindow ?? freeQuick else {
+        guard let replacement = library.firstWorkspaceInNoWindow else {
           // Its last window stays (with a workspace of its own, made as W makes one): only another one closes.
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)

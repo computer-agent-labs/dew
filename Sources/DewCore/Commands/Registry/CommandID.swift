@@ -12,16 +12,15 @@ public struct CommandID: RawRepresentable, Hashable, Sendable, Codable, Expressi
   public var description: String { rawValue }
 
   /// Ids a command had before, read as its id now wherever one comes in (a saved or synced remap, a Mac on an earlier
-  /// build, `dew shortcuts`, a script): Q made a quick workspace of its own each time, and goes to the one Quick now;
-  /// and the older ids (`EarlierNames.commandIDs`, and by digest `EarlierNames.commandIDsByDigest`).
-  static let aliases: [String: String] = ["createEphemeralWorkspace": "goToQuick"].merging(EarlierNames.commandIDs) { current, _ in current }
+  /// build, `dew shortcuts`, a script): Q went to Dew's own Junk drawer, an ordinary workspace now with a shortcut of its
+  /// own (`WorkspaceCommands`), and before that made a workspace each time; and the older ids (`EarlierNames.commandIDs`, and by digest `EarlierNames.commandIDsByDigest`).
+  private static let goToJunkDrawer = WorkspaceCommands.prefix + Workspace.junkDrawerID.uuidString
+  static let aliases: [String: String] = ["createEphemeralWorkspace": goToJunkDrawer, "goToQuick": goToJunkDrawer].merging(EarlierNames.commandIDs) { current, _ in current }
 }
 
 public extension CommandID {
   // MARK: Workspaces
   static let createWorkspace: CommandID = "createWorkspace"
-  /// Q: Quick, the one inbox, with a New Page and the command bar.
-  static let goToQuick: CommandID = "goToQuick"
   static let editWorkspaceTitle: CommandID = "editWorkspaceTitle"
   static let editWorkspaceIcon: CommandID = "editWorkspaceIcon"
   static let editWorkspaceSettings: CommandID = "editWorkspaceSettings"
@@ -334,6 +333,6 @@ public extension CommandID {
   /// Commands that open the command bar: keys typed right after their shortcut are meant for its field.
   static let opensCommandBar: Set<CommandID> = [
     .newPage, .newPageInSide, .lazySearch, .lazySearchInSide, .lazySearchHistory, .lazySearchCommands,
-    .editMainPageLink, .editSidePageLink, .editActivePageLink, .goToQuick, .createPrivateWorkspace,
+    .editMainPageLink, .editSidePageLink, .editActivePageLink, .createPrivateWorkspace,
   ]
 }

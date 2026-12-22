@@ -19,7 +19,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
         if row.startStallLog() { ctx.onCleanup { row.stopStallLog() } }
         // Fewer than 6 workspaces (a test Mac's demo profile, not a real-profile snapshot): seeded with fixture pages, so
         // main and a change compare on one host. Absolute numbers then aren't a real profile's.
-        let have = app.library.visibleWorkspacesInThisWindow.count
+        let have = WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace).count
         if have < 6 {
           let url = try ctx.fixture("/theme/none.html")
           for k in 0..<(6 - have) {
@@ -28,7 +28,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
           }
           ctx.log("seeded \(6 - have) workspaces of 3 fixture pages (had \(have))")
         }
-        let list = app.library.visibleWorkspacesInThisWindow
+        let list = WorkspaceRing.workspaces(in: app.library, showing: app.currentWorkspace)
         guard list.count >= 6 else { try ctx.skip("needs 6 workspaces in this window (has \(list.count))") }
         #if DEBUG
         ctx.log("build: Debug")
@@ -132,7 +132,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
             await ctx.sleep(0.5)
           }
         }
-        ctx.log("visited: \(app.library.visibleWorkspacesInThisWindow.firstIndex { $0 === app.currentWorkspace } ?? -1) of \(list.count)")
+        ctx.log("visited: \(list.firstIndex { $0 === app.currentWorkspace } ?? -1) of \(list.count)")
       }
     }]
   }

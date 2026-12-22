@@ -139,7 +139,7 @@ extension UISuites {
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let site = AirTraffic(ctx: ctx, app: app)
-      let inbox = app.actions.ensureQuick()
+      let inbox = app.actions.workspaceForLoosePages()
       let before = app.effects.miniWindows.externalTabs.count
 
       let first = try ctx.fixture("/nav/a.html", ["via": "first-\(site.tag)"])
@@ -178,7 +178,7 @@ extension UISuites {
       try await ctx.step("closing the second leaves the first open; its page stays where its Keep said") {
         app.effects.closeMiniWindow(b)
         try await ctx.waitUntil("the second one's window closes", timeout: 3) { d.e2eMiniWindow(tabID: b.id.uuidString) == nil }
-        ctx.expect(b.workspace === inbox && !b.liveState.pendingDeletion, "its page is kept in Junk drawer")
+        ctx.expect(b.workspace === inbox && !b.liveState.pendingDeletion, "its page is kept in the workspace")
         ctx.expect(app.effects.miniWindows.isExternal(a), "the first one's mini-window is still open")
       }
 
@@ -232,7 +232,8 @@ extension UISuites {
 
       let plain = try ctx.fixture("/nav/c.html", ["via": "no-rule-\(site.tag)"])
       delegate.open(plain)
-      _ = try await site.preview(d, plain, in: app.actions.ensureQuick())
+      // The current workspace: the one the rule's link just brought in front.
+      _ = try await site.preview(d, plain, in: rulesWS)
     }
 
     s.test("air traffic: a click in a link's mini-window to a site with a rule moves the page to that rule's workspace (Keep follows), the mini-window stays; an archived workspace's rule is paused until it's back",
@@ -244,7 +245,7 @@ extension UISuites {
       let site = AirTraffic(ctx: ctx, app: app)
       let (rulesWS, _) = try await site.ruleWorkspace(d)
       app.library.saveLinkRule(LinkRule(text: AirTraffic.site, workspaceID: rulesWS.id))
-      let inbox = app.actions.ensureQuick()
+      let inbox = app.actions.workspaceForLoosePages()
 
       // A link without a rule, then a click on to the site.
       let plain = try ctx.fixture("/nav/a.html", ["via": "keep-\(site.tag)"])
@@ -281,15 +282,21 @@ extension UISuites {
       _ = try await site.preview(d, back, in: rulesWS)
     }
 
-    s.test("air traffic: Waypoints' footer: Other links open in names Junk drawer, not Agents; its mini-window row picks Never, which Pages & Links shows and links follow; an unmatched link lands in Junk drawer; Current workspace sends it to the window's workspace",
+    s.test("air traffic: Waypoints' footer: Other links open in starts on Current workspace and lists no Agents; its mini-window row picks Never, which Pages & Links shows and links follow; an unmatched link lands in the workspace picked there; Current workspace sends it to the window's workspace, from Agent hub to the one used last",
            timeout: 60, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let site = AirTraffic(ctx: ctx, app: app)
-      _ = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace (Dew's own, after Junk drawer)")
-      app.library.defaultPagePreference.openInWorkspace = .junkDrawer
+      let agents = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace (Dew's own)")
+      let start = try ctx.unwrap(app.library.loosePagesWorkspace, "the workspace in front")
+      // One that isn't in front, to pick for other links.
+      let inbox = app.actions.createWorkspace(title: "Inbox \(site.tag)", icon: "📥", goTo: false)
+      ctx.onCleanup { [ctx] in
+        for tab in inbox.tabs { if let window = d.e2eMiniWindow(tabID: tab.id.uuidString) { ctx.env.registerOwnWindow(window) } }
+        await d.e2eDeleteWorkspace(id: inbox.id.uuidString)
+      }
       DefaultBrowser.statusOverride = .dew
       ctx.onCleanup { DefaultBrowser.statusOverride = nil }
       env.modals.present(.accountPreferences(.pagesAndLinks))
@@ -297,13 +304,9 @@ extension UISuites {
       try await site.openWaypoints(w)
 
       let fallback = try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in")
-      ctx.expect(fallback.titleOfSelectedItem?.hasPrefix(Workspace.quickTitle) == true, "links that match no waypoint: Junk drawer, not Agent hub",
-                 fallback.titleOfSelectedItem)
+      ctx.expectEqual(fallback.titleOfSelectedItem, WorkspaceSummary.currentWorkspaceLinkFallbackTitle, "links that match no waypoint: the current workspace")
       let fallbackTitles = site.titles(of: fallback)
-      ctx.expect(fallbackTitles.filter { $0.hasPrefix(Workspace.quickTitle) }.count == 1,
-                 "Other links open in lists Junk drawer once", "\(fallbackTitles)")
-      ctx.expect(fallbackTitles.last?.hasPrefix(Workspace.quickTitle) == true,
-                 "Junk drawer is last (the default) in Other links open in", "\(fallbackTitles)")
+      let inboxTitle = try ctx.unwrap(fallbackTitles.first { $0.hasPrefix("Inbox \(site.tag)") }, "a workspace of the person's in the menu")
       ctx.expect(!fallbackTitles.contains { $0.hasPrefix(Workspace.agentsTitle) },
                  "Agent hub is not offered in Other links open in", "\(fallbackTitles)")
       ctx.expectEqual(fallbackTitles.first, WorkspaceSummary.currentWorkspaceLinkFallbackTitle, "Current workspace comes first")
@@ -323,24 +326,27 @@ extension UISuites {
       let page = try await site.popUp("preferences.picker.Preview links in the mini-window first", in: w, "Pages & Links' mini-window row")
       try await ctx.waitUntil("Pages & Links shows Never too", timeout: 3) { page.titleOfSelectedItem == LinkPreviewMode.never.title }
       let link = try site.url("/nav/a.html", "never")
-      let quick = app.actions.ensureQuick()
       let neverPlan = OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library)
       ctx.expect(neverPlan.closePopOut, "a link from another app skips the mini-window")
-      ctx.expect(neverPlan.targetWorkspace === quick, "unmatched link's plan targets Junk drawer")
+      ctx.expect(neverPlan.targetWorkspace === start, "unmatched link's plan targets the workspace in front")
 
-      try await ctx.step("a link matching no waypoint lands in Junk drawer") {
+      try await ctx.step("a workspace picked there: a link matching no waypoint lands in it") {
+        try await site.openWaypoints(w)
+        try site.pick(inboxTitle, in: try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in"))
+        try await ctx.waitUntil("saved", timeout: 3) { app.library.defaultPagePreference.openInWorkspace?.workspaceID == inbox.id }
         env.modals.dismiss()
         app.library.linkPreviewMode = .always
         let unmatched = try ctx.fixture("/nav/a.html", ["via": "unmatched-\(site.tag)"])
         let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: unmatched, in: app.library)
-        ctx.expect(plan.rule == nil && plan.targetWorkspace === quick && !plan.closePopOut,
-                   "unmatched link plans for Junk drawer in a mini-window")
+        ctx.expect(plan.rule == nil && plan.targetWorkspace === inbox && !plan.closePopOut,
+                   "unmatched link plans for the picked workspace in a mini-window")
         delegate.open(unmatched)
-        let landed = try await site.preview(d, unmatched, in: quick)
-        ctx.expect(landed.workspace === quick && quick.tabs.contains(landed), "the unmatched link landed in Junk drawer")
+        let landed = try await site.preview(d, unmatched, in: inbox)
+        ctx.expect(landed.workspace === inbox && inbox.tabs.contains(landed), "the unmatched link landed in the picked workspace")
+        ctx.expect(app.currentWorkspace === start, "the window stays where it was")
         if let mini = d.e2eMiniWindow(tabID: landed.id.uuidString) {
           await ctx.sleep(0.5)
-          _ = ctx.capture(mini, "link-mini-window-junk-drawer")
+          _ = ctx.capture(mini, "link-mini-window-picked-workspace")
         }
       }
 
@@ -348,7 +354,7 @@ extension UISuites {
         let reading = app.actions.createWorkspace(title: "Reading \(site.tag)", icon: "📚", goTo: true)
         ctx.onCleanup { [app, ctx] in
           for tab in reading.tabs { if let window = d.e2eMiniWindow(tabID: tab.id.uuidString) { ctx.env.registerOwnWindow(window) } }
-          if app.library.currentWorkspace === reading { app.actions.goToWorkspace(quick, userInitiated: false) }
+          if app.library.currentWorkspace === reading { app.actions.goToWorkspace(start, userInitiated: false) }
           await d.e2eDeleteWorkspace(id: reading.id.uuidString)
         }
         try await ctx.waitUntil("the window shows the new workspace", timeout: 3) { app.library.currentWorkspace === reading }
@@ -376,6 +382,10 @@ extension UISuites {
           await ctx.sleep(0.5)
           _ = ctx.capture(mini, "link-mini-window-current-workspace")
         }
+        app.actions.goToWorkspace(agents, userInitiated: false)
+        ctx.expect(OpenInWorkspaceUseCase.externalLinkPlan(for: link, in: app.library).targetWorkspace === reading,
+                   "Agent hub in front: the person's workspace used last")
+        app.actions.goToWorkspace(reading, userInitiated: false)
 
         // Two windows on two workspaces: the one made key last decides. Made key as a click does it
         // (`windowDidBecomeKey` → `BrowserWindows.activate`), behind the first window, so no foreground is needed.
@@ -419,6 +429,8 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let site = AirTraffic(ctx: ctx, app: app)
       let agents = try ctx.unwrap(app.library.workspaces.first(where: \.isAgents), "the Agents workspace")
+      let own = app.actions.createWorkspace(title: "Moved here \(site.tag)", icon: "📥", goTo: false)
+      ctx.onCleanup { app.actions.deleteWorkspace(own, undoable: false, userInitiated: false) }
       let agentsTitle = IconText.titleWithIcon(try ctx.unwrap(env.context.workspaces.first { $0.id == agents.id }, "Agents' summary"))
       // Links reach Dew, so the sheet isn't grayed out and its fields take typing.
       DefaultBrowser.statusOverride = .dew
@@ -432,7 +444,7 @@ extension UISuites {
       let new = try await site.popUp("preferences.linkRules.new.workspace", in: w, "the new waypoint's workspace menu")
       let offered = site.titles(of: new)
       ctx.expect(!offered.contains(agentsTitle), "a new waypoint isn't offered Agent hub", "\(offered)")
-      ctx.expect(offered.contains { $0.hasPrefix(Workspace.quickTitle) }, "Junk drawer still is", "\(offered)")
+      ctx.expect(offered.contains { $0.hasPrefix("Moved here \(site.tag)") }, "a workspace of the person's is", "\(offered)")
       let old = try await site.popUp("preferences.linkRules.workspace.\(AirTraffic.site)", in: w, "the saved rule's workspace menu")
       ctx.expectEqual(old.titleOfSelectedItem, agentsTitle, "the rule from before shows Agents")
       _ = ctx.capture(w, "waypoints-no-agents")
@@ -444,14 +456,14 @@ extension UISuites {
       // no menu.
       (w.firstResponder as? NSTextView)?.selectAll(nil)
       await E2EInput.type("\(AirTraffic.site)/moved", in: w)
-      let junk = try ctx.unwrap(site.titles(of: old).first { $0.hasPrefix(Workspace.quickTitle) }, "Junk drawer in the rule's menu")
-      try site.pick(junk, in: old)
-      try await ctx.waitUntil("the rule went to Junk drawer", timeout: 3) {
-        app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == Workspace.quickWorkspaceId }
+      let ownTitle = try ctx.unwrap(site.titles(of: old).first { $0.hasPrefix("Moved here \(site.tag)") }, "the workspace in the rule's menu")
+      try site.pick(ownTitle, in: old)
+      try await ctx.waitUntil("the rule went to that workspace", timeout: 3) {
+        app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == own.id }
       }
       await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("its typed text was kept, still in Junk drawer", timeout: 3) {
-        app.library.linkRules.contains { $0.text == "\(AirTraffic.site)/moved" && $0.workspaceID == Workspace.quickWorkspaceId }
+      try await ctx.waitUntil("its typed text was kept, still in that workspace", timeout: 3) {
+        app.library.linkRules.contains { $0.text == "\(AirTraffic.site)/moved" && $0.workspaceID == own.id }
       }
       ctx.expect(!app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == agents.id }, "nothing went back to Agents",
                  "\(app.library.linkRules.map { "\($0.text) → \($0.workspaceID)" })")
@@ -465,12 +477,12 @@ extension UISuites {
       let site = AirTraffic(ctx: ctx, app: app)
       let (other, profile) = try await site.ruleWorkspace(d)
       if let front = app.currentWorkspace { ctx.onCleanup { [app] in app.actions.goToWorkspace(front) } }
-      let quick = app.actions.ensureQuick()
+      let start = app.actions.workspaceForLoosePages()
       let url = try site.url("/nav/a.html", "reopen")
       delegate.open(url)
-      let page = try await site.preview(d, url, in: quick)
+      let page = try await site.preview(d, url, in: start)
       let home = app.runtime.expectedProfile(for: page)
-      try await ctx.waitUntil("the page loaded in Junk drawer's profile", timeout: 10) {
+      try await ctx.waitUntil("the page loaded in its workspace's profile", timeout: 10) {
         app.runtime.browser(for: page)?.profile == home && page.liveState.loadState == .loaded(nil)
       }
       let first = try ctx.unwrap(app.runtime.browser(for: page), "the page's browser")
@@ -494,11 +506,11 @@ extension UISuites {
       await ctx.sleep(0.4)   // its slide in settles
       _ = ctx.capture(w, "open-in-other-profile-toast")
 
-      // Its Undo: back in Junk drawer, in a new browser in the profile it came from, its cookies there.
+      // Its Undo: back in the workspace it came from, in a new browser in the profile it came from, its cookies there.
       try ctx.unwrap(toast.action, "the toast's Undo").perform()
       app.toasts.dismiss(id: toast.id)
-      try await ctx.waitUntil("back in Junk drawer, in its old profile, loaded", timeout: 10) {
-        page.workspace === quick && app.runtime.browser(for: page).map { $0 !== moved && $0.profile == home } == true
+      try await ctx.waitUntil("back where it was, in its old profile, loaded", timeout: 10) {
+        page.workspace === start && app.runtime.browser(for: page).map { $0 !== moved && $0.profile == home } == true
           && page.liveState.loadState == .loaded(nil)
       }
       let back = try await ctx.unwrap(app.runtime.browser(for: page), "the page's browser after Undo").evaluateJavaScript("document.cookie") ?? ""
@@ -515,7 +527,7 @@ extension UISuites {
       if let front = app.currentWorkspace { ctx.onCleanup { [app] in app.actions.goToWorkspace(front) } }
       let url = try site.url("/nav/a.html", "agents")
       delegate.open(url)
-      let page = try await site.preview(d, url, in: app.actions.ensureQuick())
+      let page = try await site.preview(d, url, in: app.actions.workspaceForLoosePages())
       app.effects.openInWorkspace(page, agents, remember: true)
       try await ctx.waitUntil("the page went to Agents", timeout: 5) { page.workspace === agents }
       ctx.expect(!app.library.linkRules.contains { $0.text == AirTraffic.site }, "no waypoint to Agents was saved",
@@ -597,7 +609,7 @@ private struct AirTraffic {
     let openIn = app.library.defaultPagePreference.openInWorkspace
     let rules = app.library.linkRules
     app.library.linkPreviewMode = .always
-    app.library.defaultPagePreference.openInWorkspace = .junkDrawer
+    app.library.defaultPagePreference.openInWorkspace = .currentWorkspace
     // A rule of the profile's for the site: taken out meanwhile.
     for rule in rules where rule.text == Self.site { app.library.removeLinkRule(id: rule.id) }
     ctx.onCleanup { [app] in
@@ -634,8 +646,8 @@ private struct AirTraffic {
     }
     let page = try ctx.unwrap(app.effects.miniWindows.externalTabs.first { $0.url == url }, "the link's page")
     if let window = d.e2eMiniWindow(tabID: page.id.uuidString) { ctx.env.registerOwnWindow(window) }
-    // The rule's workspace goes with its pages; Junk drawer stays.
-    if workspace.isQuick { ctx.onCleanup { [app] in app.actions.removeTab(page, canUndo: false) } }
+    // A workspace the test made goes with its pages; one that was there before keeps none of them.
+    ctx.onCleanup { [app] in if page.workspace != nil, !page.liveState.pendingDeletion { app.actions.removeTab(page, canUndo: false) } }
     return page
   }
 }

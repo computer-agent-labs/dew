@@ -841,12 +841,11 @@ final class TabRuntimeTests: XCTestCase {
                    + imageOpenItems + ["", "Set as Workspace Icon"], "a linked image: the link's items first")
     XCTAssertTrue(thumbnail[3].isSeparator)
 
-    // Quick's icon is Dew's (`editWorkspace` leaves it): no item that would do nothing.
-    let quick = actions.ensureQuick()
-    let quickPage = actions.createTab(in: quick, url: URL(string: "https://q.com")!, switchToTab: false)!
-    runtime.ensureBrowser(for: quickPage)
-    XCTAssertEqual(runtime.contextMenuActions(for: quickPage, context: image("https://i.com/p.png")).map(\.title), imageOpenItems,
-                   "no Set as Workspace Icon in Quick")
+    // Agent hub's icon is Dew's (`editWorkspace` leaves it): no item that would do nothing.
+    let inHub = Fixture.tab("https://q.com", in: actions.ensureAgents())
+    runtime.ensureBrowser(for: inHub)
+    XCTAssertEqual(runtime.contextMenuActions(for: inHub, context: image("https://i.com/p.png")).map(\.title), imageOpenItems,
+                   "no Set as Workspace Icon in Agent hub")
   }
 
   func testOnlyAWebImageOnAPageThatIsntPrivateIsSentOut() {
@@ -1959,7 +1958,7 @@ final class TabRuntimeTests: XCTestCase {
 
   /// An extension's tab (`chrome.tabs.create`) while the Agents hub is current never lands in the hub, which holds
   /// agents' chats and their pages: it goes to the ordinary workspace used last, switched to unless opened in the
-  /// background, else Quick, where pages without a home go.
+  /// background, else where pages without a home go.
   func testUnparentedBrowserNeverLandsInTheAgentsHub() throws {
     let other = actions.createWorkspace(title: "B", icon: "b", goTo: false)
     ws.liveState.lastAccessed = Date(timeIntervalSince1970: 1)
@@ -1979,13 +1978,12 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.browser(for: back) === behind)
     XCTAssertTrue(library.currentWorkspace === hub, "in the background: the hub stays current")
 
-    // No ordinary workspace on the shared profile: Quick.
+    // No ordinary workspace on the shared profile: where pages without a home go.
     ws.profileID = UUID()
     other.profileID = UUID()
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext3.example")!)
-    let quick = try XCTUnwrap(library.workspaces.first(where: \.isQuick))
-    XCTAssertTrue(quick.tabs.contains { $0.url?.host() == "ext3.example" })
-    XCTAssertFalse(hub.tabs.contains { $0.url?.host() == "ext3.example" })
+    let homeless = try XCTUnwrap(library.allTabs.first { $0.url?.host() == "ext3.example" })
+    XCTAssertEqual(homeless.workspace?.isBuiltIn, false, "never in the hub")
   }
 
   func testUnparentedBrowserShowsOverTheSignInPopup() async {
@@ -4398,14 +4396,13 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(engine.browsers[orphan.id], "it's closed")
     XCTAssertEqual(runtime.ensureBrowser(for: privatePage)?.profile, .incognito(id: privatePage.id.uuidString))
 
-    // No normal workspace on the shared profile: Quick, where pages without a home go.
+    // No normal workspace on the shared profile: where pages without a home go.
     actions.goToWorkspace(priv)
     ws.profileID = UUID()
     let homeless = engine.simulateUnparentedBrowser(url: URL(string: "https://ext4.example")!, profile: .shared)
-    let quick = try XCTUnwrap(library.workspaces.first(where: \.isQuick))
-    let inQuick = try XCTUnwrap(quick.tabs.first { $0.url?.host() == "ext4.example" })
-    XCTAssertTrue(runtime.browser(for: inQuick) === homeless)
-    XCTAssertFalse(priv.tabs.contains { $0.url?.host() == "ext4.example" })
+    let loose = try XCTUnwrap(library.allTabs.first { $0.url?.host() == "ext4.example" })
+    XCTAssertTrue(runtime.browser(for: loose) === homeless)
+    XCTAssertEqual(loose.workspace?.isPrivate, false)
 
     // In a normal workspace it's kept there, as before.
     ws.profileID = nil

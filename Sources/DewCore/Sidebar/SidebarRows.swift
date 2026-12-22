@@ -244,7 +244,7 @@ public enum SidebarRowsBuilder {
     let isEmpty = !hasMain && !base.hasSecondaryTabs
     // The tour's sidebar step: the parts alone, empty, each as its drop area with a line saying what it's for
     // (`WorkspaceLiveState.showsSections`). The pages are still there, and back in the list when the step is over.
-    if base.showsSections, !dragging, base.workspace?.isQuick != true {
+    if base.showsSections, !dragging {
       return [.init(kind: .pinDropArea(taken: false)), .init(kind: .actions), .init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)),
               .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
     }
@@ -259,7 +259,7 @@ public enum SidebarRowsBuilder {
     rows += main.pinned
     // (Not for a New Page, which can't be pinned: `PinnedSection.canPin`.)
     let swapsActionsForPin = drag.map {
-      !startsAboveHairline($0) && base.workspace?.isQuick != true && !(base.workspace?.isSpecial ?? false)
+      !startsAboveHairline($0) && !(base.workspace?.isSpecial ?? false)
         && PinnedSection.canPin($0)
     } ?? false
     if !isEmpty {
@@ -268,15 +268,13 @@ public enum SidebarRowsBuilder {
         rows.append(.init(kind: .pinDropArea(taken: false)))
       } else {
         // Nothing pinned yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
-        if drag == nil, revealPinDropArea, main.pinned.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+        if drag == nil, revealPinDropArea, main.pinned.isEmpty, !(base.workspace?.isSpecial ?? false) {
           rows.append(.init(kind: .pinDropArea(taken: false)))
         }
         rows.append(.init(kind: .actions))
       }
     }
     rows.append(.init(kind: .createPage(.main)))
-    // Quick with nothing in it says what it's for, under its New Page button, and takes a page dropped there.
-    if isEmpty && !dragging && base.workspace?.isQuick == true { rows.append(.init(kind: .emptyDropArea(.main))) }
     // No page under the hairline but the dragged ones, shown elsewhere: Main's drop area stands for them.
     if main.rest.isEmpty && dragging { rows.append(.init(kind: .emptyDropArea(.main))) }
     rows += main.rest
@@ -351,7 +349,7 @@ public enum SidebarRowsBuilder {
     let dragging = drag != nil
     // The tour's sidebar step (`WorkspaceLiveState.showsSections`), as with the Pinned section but without it: Main's
     // New Page button and drop area, then Side's label and drop area.
-    if base.showsSections, !dragging, base.workspace?.isQuick != true {
+    if base.showsSections, !dragging {
       return [.init(kind: .createPage(.main)), .init(kind: .emptyDropArea(.main)), .init(kind: .header(.side)), .init(kind: .emptyDropArea(.side))]
     }
     var rows: [SidebarRow] = []

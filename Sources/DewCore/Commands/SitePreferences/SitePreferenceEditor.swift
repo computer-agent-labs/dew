@@ -576,7 +576,7 @@ public final class SitePreferenceEditor {
 
   public var openIn: PagePreference.OpenInWorkspace {
     _ = revision
-    return preference.openInWorkspace ?? defaultPreference.openInWorkspace ?? .junkDrawer
+    return preference.openInWorkspace ?? defaultPreference.openInWorkspace ?? .currentWorkspace
   }
 
   /// "Reset" is enabled when the row differs from what it would inherit.

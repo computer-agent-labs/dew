@@ -462,7 +462,6 @@ extension AppState: CommandContext {
 
   var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }
   func newFolder() {
-    // Folders in Junk drawer too (Organize makes them there).
     guard let ws = currentWorkspace else { return }
     switch actions.newFolder(in: ws) {
     case .folder(let folder)?:
@@ -571,19 +570,6 @@ extension AppState: CommandContext {
   }
 
   @discardableResult
-  func openQuick() -> UUID? {
-    let id = actions.openQuick()?.id
-    // As ⌘T's: the New Page and the command bar's frame go out first, the page left behind after it.
-    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
-    return id
-  }
-
-  func leaveEmptyQuick() {
-    guard let quick = currentWorkspace, quick.isQuick else { return }
-    actions.leaveEmptiedQuick(quick)
-  }
-
-  @discardableResult
   func createPrivateWorkspace() -> UUID? { actions.createPrivateWorkspace().id }
 
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute) {
@@ -598,15 +584,8 @@ extension AppState: CommandContext {
     library.workspace(withID: workspaceID).map { actions.goToWorkspace($0, opensNewPage: opensNewPage) }
   }
 
-  /// A workspace picked by hand (its tile in the sidebar, the bottom bar or the workspace row): Quick opens as Q does, a
-  /// New Page with Lazy Search over it, as its keyboard shortcut does; any other workspace is gone to.
-  func pickWorkspace(_ workspace: Workspace) {
-    if workspace.isQuick, let env = commandSystem?.env {
-      env.run(.goToQuick)
-    } else {
-      actions.goToWorkspace(workspace)
-    }
-  }
+  /// A workspace picked by hand (its tile in the sidebar, the bottom bar or the workspace row).
+  func pickWorkspace(_ workspace: Workspace) { actions.goToWorkspace(workspace) }
   func goToNextWorkspace() { actions.goToNextWorkspace() }
   func goToNextWorkspace(opensNewPage: Bool) { actions.goToNextWorkspace(opensNewPage: opensNewPage) }
   func goToPreviousWorkspace() { actions.goToPreviousWorkspace() }
@@ -1636,7 +1615,7 @@ extension AppState: CommandContext {
     var summary = WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
                                    isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
                                    archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
-                                   profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents,
+                                   profileID: ws.profileID, isAgents: ws.isAgents,
                                    glyph: SpecialWorkspaceGlyph.glyph(for: ws)?.rawValue)
     summary.hasOwnTheme = ws.theme != nil
     return summary

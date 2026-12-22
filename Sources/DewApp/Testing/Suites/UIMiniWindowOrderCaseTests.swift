@@ -533,7 +533,7 @@ extension UISuites {
       var kept: BrowserTab?
       if label == alreadyOpen {
         let plan = OpenInWorkspaceUseCase.externalLinkPlan(for: url, in: app.library)
-        let target = plan.targetWorkspace ?? app.actions.ensureQuick()
+        let target = plan.targetWorkspace ?? app.actions.workspaceForLoosePages()
         kept = try ctx.unwrap(app.actions.createTab(in: target, url: url, switchToTab: false), "\(label): the page already open")
       }
       let (mini, tab) = try await openMini(label, url) { try UISuites.launchServicesOpen(["-a", dew, url.absoluteString]) }
@@ -609,7 +609,7 @@ extension UISuites {
       ctx.log("\(label) before: \(order().joined(separator: " > "))")
       switch label {
       case pinnedFreed:
-        // As a link reusing a pinned page shows it here (`pinTabs` refuses a link's page in Quick): the lock itself.
+        // As a link reusing a pinned page shows it here: the lock itself.
         // Its keys close the mini-window as its close light does (`closeGoesBack`); a command frees it.
         tab.pinned = true
         try ctx.require(tab.pinned, "\(label): the page is pinned")

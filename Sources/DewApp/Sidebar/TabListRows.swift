@@ -13,7 +13,7 @@ struct RowContent {
     case sectionLabel(TabListSection, atTop: Bool)
     case createPage(TabListSection?, hidesForDrag: Bool = false)
     case divider(PageDivider, PageFolder, card: SidebarRow.CardEdges?)
-    /// `workspace`: the list's (`EmptyDropArea.workspace`: whether it's Quick's own line).
+    /// `workspace`: the list's (`EmptyDropArea.workspace`).
     case emptyDropArea(TabListSection, workspace: Workspace?)
     case folderDropArea(PageFolder, card: SidebarRow.CardEdges)
     /// A section's anchored unit stuck or pinned on its part's edge (`makeAnchoredCopy`).
@@ -482,8 +482,7 @@ final class AnchoredCopy: NSView {
 /// `TabListController`; shared E2E suites read it by this name.
 enum EmptyTabsDropAreaView {
   @MainActor
-  static func height(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false,
-                     quickKeys: String? = nil) -> CGFloat {
-    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon, quick: quick, quickKeys: quickKeys)
+  static func height(for section: TabListSection, width: CGFloat, icon: Bool = false) -> CGFloat {
+    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon)
   }
 }

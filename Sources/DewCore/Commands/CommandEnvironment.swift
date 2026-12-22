@@ -511,16 +511,13 @@ public final class CommandEnvironment {
   // MARK: Lazy Search
 
   /// `command` opens the command bar, so keys typed right after its shortcut are meant for its field: the commands that
-  /// always do (`CommandID.opensCommandBar`), the ⌘ number that is Quick's (it is Q, `goToWorkspace(_:)`), and workspace
-  /// switches when "When switching workspaces" is New page.
+  /// always do (`CommandID.opensCommandBar`), and workspace switches when "When switching workspaces" is New page.
   public func opensCommandBar(_ command: CommandID) -> Bool {
     if CommandID.opensCommandBar.contains(command) { return true }
-    let numbered = context.numberedWorkspaceIDs.prefix(9)
-    if let index = numbered.firstIndex(of: Workspace.quickWorkspaceId), command == .goToWorkspace(index) { return true }
     guard context.workspaceSwitchLanding == .newPage else { return false }
     if command == .nextWorkspace || command == .previousWorkspace { return true }
-    if let index = (0..<9).first(where: { command == .goToWorkspace($0) }), index < numbered.count {
-      let target = numbered[index]
+    let numbered = context.numberedWorkspaceIDs.prefix(9)
+    if let target = WorkspaceCommands.workspaceID(of: command) ?? numbered.indices.first(where: { command == .goToWorkspace($0) }).map({ numbered[$0] }) {
       return target != context.currentWorkspaceID && target != Workspace.agentsWorkspaceId
         && target != Workspace.playgroundWorkspaceID
     }
@@ -600,14 +597,14 @@ public final class CommandEnvironment {
     }
   }
 
-  /// The New Page in this pane can be given up for something to go back to: Quick's way back, a workspace that
+  /// The New Page in this pane can be given up for something to go back to: a workspace that
   /// closes when empty, another page of the pane, or, for the Side Page's, the main pane's page (its Esc closes
   /// the split and the keyboard goes back there). A sole ordinary New Page has nowhere to go, and one that stays
   /// (`CommandContext.keepsEmptyPage`) is only closed, never given up.
   public func embeddedNewPageCanGoBack(inSide: Bool) -> Bool {
     guard let page = (inSide ? context.secondaryTabID : context.primaryTabID).flatMap({ context.tab($0) }), page.isFreshNewPage,
           !context.keepsEmptyPage(page.id), let workspace = context.currentWorkspace else { return false }
-    if workspace.isQuick || workspace.closesWhenEmpty { return true }
+    if workspace.closesWhenEmpty { return true }
     if inSide, context.primaryTabID != nil { return true }
     return context.tabs(inWorkspace: workspace.id).contains { $0.id != page.id && $0.isInSideView == inSide && !$0.isPendingDeletion }
   }
@@ -907,10 +904,6 @@ extension CommandEnvironment: ModalCenterDelegate {
     for tabID in going { context.discardNewPage(tabID) }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
-    } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {
-      // Lazy Search canceled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
-      // page.
-      context.leaveEmptyQuick()
     }
   }
 

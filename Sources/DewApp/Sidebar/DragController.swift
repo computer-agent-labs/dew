@@ -431,9 +431,9 @@ final class DragController {
           haptic = true
         }
       case .actions, .pinDropArea:
-        let canPinHere = (app.currentWorkspace.map { !$0.isQuick && !$0.isSpecial } ?? false) && PinnedSection.canPin(session)
+        let canPinHere = (app.currentWorkspace.map { !$0.isSpecial } ?? false) && PinnedSection.canPin(session)
         if !canPinHere {
-          // Junk drawer / special workspaces have no Pinned section, and a New Page can't be pinned: brushing the
+          // Agent hub has no Pinned section, and a New Page can't be pinned: brushing the
           // hairline keeps the page at Top of Main instead of snapping its placeholder back to its home index.
           if let ws = app.currentWorkspace, session.hoveredTarget != .createPage(.main) {
             session.enterCreatePage(section: .main, in: ws)

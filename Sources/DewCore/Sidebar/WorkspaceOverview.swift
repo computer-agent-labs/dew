@@ -13,7 +13,7 @@ import Foundation
 public enum WorkspaceOverview {
   // MARK: Which workspaces, which pages
 
-  /// The workspaces with a card, in the sidebar's order: the open ones. Junk drawer has one, as a card like any other.
+  /// The workspaces with a card, in the sidebar's order: the open ones.
   public static func workspaces(in library: BrowserLibrary) -> [Workspace] {
     library.workspaces
   }
@@ -225,7 +225,6 @@ public enum WorkspaceOverview {
     if source === target { return .sameWorkspace }
     if !target.isMoveTarget { return .notATarget }
     if (tab.isPrivatePage || library.agentThreadSourceIsPrivate(tab)) != target.isPrivate { return .incognitoBoundary }
-    // Junk drawer takes pages (those without a home yet).
     return .allowed
   }
 

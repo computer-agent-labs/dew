@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// The Agents workspace, the hub: one fixed workspace, Dew's own, after Junk drawer; its name, icon, profile and place
+/// The Agents workspace, the hub: one fixed workspace, Dew's own, after the person's; its name, icon, profile and place
 /// are Dew's; grayed while no thread works, ✋ while one needs the person; on this Mac only.
 @MainActor
 final class AgentsWorkspaceTests: XCTestCase {
@@ -23,11 +23,10 @@ final class AgentsWorkspaceTests: XCTestCase {
     return thread
   }
 
-  // MARK: One hub, the last of Dew's own
+  // MARK: One hub, after the person's workspaces
 
-  func testEnsureAgentsMakesOneHubAfterJunkDrawer() {
+  func testEnsureAgentsMakesOneHubAfterThePersonsWorkspaces() {
     let agents = actions.ensureAgents()
-    let quick = actions.ensureQuick()
     XCTAssertTrue(actions.ensureAgents() === agents)
     XCTAssertTrue(library.ensureAgents() === agents)
     XCTAssertEqual(library.workspaces.filter(\.isAgents).count, 1)
@@ -37,7 +36,7 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertEqual(agents.icon, DewMark.symbol, "Dew Agent's icon, the Dew mark")
     XCTAssertEqual(SidebarGlyph.resolve(agents.icon ?? ""), .mark)
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
-    XCTAssertEqual(library.workspaces.map(\.id), [home.id, work.id, quick.id, agents.id])
+    XCTAssertEqual(library.workspaces.map(\.id), [home.id, work.id, agents.id])
     XCTAssertTrue(agents.isSpecial)
     XCTAssertTrue(library.visibleWorkspaces.contains(agents), "in the sidebar, empty and in no window")
     XCTAssertFalse(library.regularVisibleWorkspaces.contains(agents))
@@ -72,7 +71,7 @@ final class AgentsWorkspaceTests: XCTestCase {
     XCTAssertEqual(library.workspaces.filter(\.isAgents).count, 1)
   }
 
-  /// Rename, icon, profile, incognito, archive, delete and moving it are refused, as for Quick.
+  /// Rename, icon, profile, incognito, archive, delete and moving it are refused.
   func testTheHubRefusesWhatsDews() {
     let agents = actions.ensureAgents()
     let profile = actions.createProfile(name: "Work")

@@ -69,9 +69,9 @@ extension DewSettings {
 
   // MARK: Workspaces for links
 
-  /// The workspaces links can open in: the person's own, and Junk drawer (known even before it's made).
+  /// The workspaces links can open in: the person's own.
   private static func linkWorkspaces(_ env: CommandEnvironment) -> [(id: UUID, title: String)] {
-    env.context.workspaces.filter { !$0.isBuiltIn && !$0.isPrivate }.map { ($0.id, $0.title) } + [(Workspace.quickWorkspaceId, Workspace.quickTitle)]
+    env.context.workspaces.filter { !$0.isBuiltIn && !$0.isPrivate }.map { ($0.id, $0.title) }
   }
 
   /// "Other links open in"'s first choice. A workspace of that name shows with its id.
@@ -80,7 +80,7 @@ extension DewSettings {
   /// A workspace as a setting's value: its name, with the start of its id when another choice has the same name.
   private static func word(_ id: UUID, env: CommandEnvironment) -> String {
     let all = linkWorkspaces(env)
-    let title = all.first { $0.id == id }?.title ?? env.context.archivedWorkspaces.first { $0.id == id }?.title ?? Workspace.quickTitle
+    let title = all.first { $0.id == id }?.title ?? env.context.archivedWorkspaces.first { $0.id == id }?.title ?? String(id.uuidString.prefix(8).lowercased())
     let shared = title.caseInsensitiveCompare(currentWorkspaceWord) == .orderedSame
       || all.filter { $0.title.caseInsensitiveCompare(title) == .orderedSame }.count > 1
     return shared ? "\(title) (\(id.uuidString.prefix(8).lowercased()))" : title
@@ -113,7 +113,7 @@ extension DewSettings {
       check: { item, value in
         let exact = item.lowercased().hasPrefix(exactly)
         let rule = LinkRule(match: exact ? .exactly : .contains, text: exact ? String(item.dropFirst(exactly.count)) : item,
-                            workspaceID: Workspace.quickWorkspaceId)
+                            workspaceID: UUID())
         guard !rule.isEmpty else { throw DewSettingError.invalidItem(key: key, item: item, reason: "It needs a site or an address, such as github.com.") }
         return ((exact ? exactly : "") + rule.comparedText, value)
       },
@@ -138,11 +138,12 @@ extension DewSettings {
     let current = PagePreference.OpenInWorkspace.currentWorkspace
     let currentWord = currentWorkspaceWord
     var setting = DewSetting(key, section: "Pages & Links", title: "Other links open in", kind: .text,
-                             keywords: "mini-window miniwindow keep in button junk drawer current workspace links from other apps unmatched default workspace",
+                             keywords: "mini-window miniwindow keep in button current workspace links from other apps unmatched default workspace",
                              get: { env in
-                               guard let sites = env.sitePreferences else { return Workspace.quickTitle }
-                               let openIn = SitePreferenceEditor(host: nil, store: sites.store).openIn
-                               return openIn == current ? currentWord : word(openIn.workspaceID ?? Workspace.quickWorkspaceId, env: env)
+                               guard let sites = env.sitePreferences else { return currentWord }
+                               // One that's gone is the current workspace, as a link has it (`OpenInWorkspaceUseCase`).
+                               let id = SitePreferenceEditor(host: nil, store: sites.store).openIn.workspaceID
+                               return linkWorkspaces(env).first { $0.id == id }.map { word($0.id, env: env) } ?? currentWord
                              },
                              set: { env, value in
                                guard let sites = env.sitePreferences else { return }
@@ -154,7 +155,7 @@ extension DewSettings {
       value.caseInsensitiveCompare(currentWord) == .orderedSame ? currentWord : word(try workspace(value, key: key, env: env), env: env)
     }
     setting.unavailable = { $0.sitePreferences == nil ? "link settings aren't available here." : nil }
-    setting.reportWords = [currentWord: "current-workspace", Workspace.quickTitle: "junk-drawer"]
+    setting.reportWords = [currentWord: "current-workspace"]
     return setting
   }
 

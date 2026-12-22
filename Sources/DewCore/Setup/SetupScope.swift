@@ -4,7 +4,7 @@ import Foundation
 /// the full change. The part of the library setup may change, with the short ids a plan names things by
 /// (`SetupPlan`), read once when a setup starts.
 ///
-/// In: every open workspace but private (incognito) ones, Dew's own (Junk drawer, Agents, the Playground) and the "+"
+/// In: every open workspace but private (incognito) ones, Dew's own (Agents, the Playground) and the "+"
 /// placeholder; their Main pages (not in the split screen, not New Pages), each with its subpages; their
 /// folders; the favorite sets they show; the link rules. The planner sees every page in, and the plan can place any of
 /// them.

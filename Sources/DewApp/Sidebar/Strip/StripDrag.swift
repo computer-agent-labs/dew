@@ -176,7 +176,7 @@ final class StripDrag {
   /// The strip's row's view, the drag's space: a release the pill missed is placed in it (`watchRelease`).
   @ObservationIgnored weak var space: NSView?
   /// What's lifted can be pinned by the Pin drop area, as the column's "Drop here to lock" shows for it: a page, a Side
-  /// page or a folder not above the hairline already (`SidebarRowsBuilder.startsAboveHairline`), not in Quick.
+  /// page or a folder not above the hairline already (`SidebarRowsBuilder.startsAboveHairline`).
   private(set) var pinnable = false
   /// Over the favorites' well, or the pin target at the pills' start (`favoritesTarget`, `pinTarget`): let go, the page
   /// becomes a favorite, or is pinned, as the column's drop areas do (`Favorites.DropArea`, `PinDropArea`).
@@ -1390,11 +1390,11 @@ final class StripDrag {
     return !SidebarRowsBuilder.startsAboveHairline(session)
   }
 
-  /// The workspace has a Pinned section a drop can go to: not Quick (nothing is pinned there), not Agents (a thread's
+  /// The workspace has a Pinned section a drop can go to: not Agents (a thread's
   /// pages are its folder's), and not with Classic sidebar (no section).
   private static func pinsInPlace(_ app: AppState) -> Bool {
     guard let workspace = app.currentWorkspace else { return false }
-    return PinnedSection.isEnabled && !workspace.isQuick && !workspace.isAgents
+    return PinnedSection.isEnabled && !workspace.isAgents
       && (!workspace.tabs.isEmpty || !workspace.folders.isEmpty)
   }
 

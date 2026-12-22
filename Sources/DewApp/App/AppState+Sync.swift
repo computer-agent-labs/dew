@@ -116,9 +116,6 @@ extension AppState {
 
   /// After the other Mac's changes: every window shows what's there now.
   func finishLiveSync(_ summary: LiveSyncApplySummary) {
-    // Quick may have come from the other Mac with a pinned page (an earlier build): it lets go, and the other
-    // Mac is told (recorded).
-    actions.ensureQuick().settleQuick()
     // Agents isn't synced: put back as Dew has it, whatever came in, its chats and folders under Dew Agent's name.
     actions.ensureAgents(renamingFormerTitles: true)
     library.republish(summary.republish)
