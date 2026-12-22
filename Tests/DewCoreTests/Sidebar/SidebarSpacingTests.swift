@@ -15,6 +15,7 @@ final class SidebarSpacingTests: XCTestCase {
     XCTAssertLessThan(SidebarSpacing.default.rowPitch, SidebarSpacing.spacious.rowPitch, "Default is denser than Spacious")
     XCTAssertLessThan(SidebarSpacing.default.pillHeight, SidebarSpacing.spacious.pillHeight)
     XCTAssertEqual(SidebarSpacing.spacious.rowPitch, Metrics.tabRowPitch, "Spacious keeps the pre-change pitch")
+    XCTAssertLessThan(SidebarSpacing.default.blockGap, SidebarSpacing.spacious.blockGap, "Spacious opens the top blocks")
 
     for spacing in SidebarSpacing.allCases {
       XCTAssertGreaterThanOrEqual(spacing.pillGap, 6, "\(spacing): ≥6 pt between pills for ≥4 pt clear after key-foot")
@@ -23,43 +24,48 @@ final class SidebarSpacingTests: XCTestCase {
       XCTAssertEqual(spacing.rowPitch, spacing.pillHeight + spacing.pillGap, "\(spacing)")
 
       // Tidy/Clear actions bar sits at exact 1.0× rowPitch center-to-center across pinned pages, New Page, and pages,
-      // and Title → Hairline keeps the exact same 1.0× rowPitch center-to-center.
+      // and directly under the title its middle is where a first page's is.
       let actionsRoomBelow = spacing.actionsToFirstPage - spacing.pillInset
       XCTAssertEqual(actionsRoomBelow + 22 + actionsRoomBelow, spacing.rowPitch,
                      "\(spacing): Tidy/Clear row matches 1.0× rowPitch")
-      XCTAssertEqual(spacing.titleHeight / 2 + spacing.titleToActions + 11, spacing.rowPitch,
-                     "\(spacing): Title center → Hairline matches 1.0× rowPitch")
+      XCTAssertEqual(spacing.titleToActions + 11, spacing.titleToFirstPage + spacing.pillHeight / 2,
+                     "\(spacing): Title → Hairline keeps the first page's place under the title")
 
-      // Section headers stay on whole even points, never overflow their 15 pt label box, keep generous ≥11 pt clearance
-      // above a selected pill, and group clearly closer to their own section than to the previous section.
-      let labelLineHeight: CGFloat = 15
+      // What's seen sits in its row: an icon 15 pt tall in the middle of its pill, a label's first letter 3 to 12 pt into
+      // its 15 pt line box (Main's) or 2.5 to 12.5 (Side's, round), the title's glyphs 16 pt tall in the middle of its pill.
+      let iconInRow = spacing.pillInset + (spacing.pillHeight - 15) / 2
+      let rowGap = spacing.rowPitch - 15
+      let titleBelow = spacing.titleGlyphInset
+
+      // Under the workspace title, the same gap as between the blocks at the top, whatever comes first.
+      XCTAssertEqual(titleBelow + spacing.titleToFirstPage - spacing.pillInset + iconInRow, spacing.blockGap,
+                     "\(spacing): title→first page is the block gap")
+      XCTAssertEqual(titleBelow + spacing.titleToActions + (22 - 15) / 2.0, spacing.blockGap, "\(spacing): title→Tidy/Clear is the block gap")
+      XCTAssertEqual(titleBelow + spacing.titleToMainHeader + spacing.sectionHeaderLabelTop(atTop: true) + 3, spacing.blockGap,
+                     "\(spacing): title→Main is the block gap")
       for atTop in [true, false] {
         let h = spacing.sectionHeaderHeight(atTop: atTop)
         XCTAssertEqual(h, h.rounded(), "\(spacing) atTop=\(atTop): whole point height")
-        let labelBottom = h - (spacing.sectionHeaderLabelTop(atTop: atTop) + labelLineHeight)
-        XCTAssertGreaterThanOrEqual(labelBottom + spacing.pillInset, 11,
-                                    "\(spacing) atTop=\(atTop): ≥11 pt from label box to selected pill top")
+        let underLabel = h - spacing.sectionHeaderLabelTop(atTop: atTop) - (atTop ? 12 : 12.5)
+        XCTAssertEqual(underLabel + iconInRow, rowGap, "\(spacing) atTop=\(atTop): label→first page is a row's gap")
+        XCTAssertEqual(underLabel + spacing.actionsTopRoomAfterHeader + (22 - 15) / 2.0, rowGap,
+                       "\(spacing) atTop=\(atTop): label→Tidy/Clear is a row's gap")
       }
-      let topLabelBottom = spacing.sectionHeaderHeight(atTop: true) - (spacing.sectionHeaderLabelTop(atTop: true) + labelLineHeight)
-      let nonTopLabelBottom = spacing.sectionHeaderHeight(atTop: false) - (spacing.sectionHeaderLabelTop(atTop: false) + labelLineHeight)
-      XCTAssertEqual(topLabelBottom, nonTopLabelBottom, "\(spacing): Main and Side share label→first-row clearance")
+      XCTAssertEqual(iconInRow + spacing.sectionHeaderLabelTop(atTop: false) + 2.5, 2 * spacing.blockGap,
+                     "\(spacing): twice the block gap above Side")
+      XCTAssertLessThan(spacing.blockGap, rowGap, "\(spacing): the title nearer its list than one row to the next")
+      XCTAssertGreaterThan(2 * spacing.blockGap, rowGap, "\(spacing): a new section further than one row to the next")
 
-      let aboveMidSection = spacing.pillInset + spacing.sectionHeaderLabelTop(atTop: false)
-      let belowSection = nonTopLabelBottom + spacing.pillInset
-      XCTAssertGreaterThanOrEqual(aboveMidSection, belowSection + 8, "\(spacing): strong Gestalt grouping above Side")
+      // One gap between the blocks at the top, from edge to edge: the tiles to the workspace title's glyphs.
+      XCTAssertEqual(spacing.favoritesToTitle + spacing.titleGlyphInset, spacing.blockGap, "\(spacing): Favorites→title is the block gap")
+      XCTAssertGreaterThanOrEqual(spacing.blockGap, 2 * FavoriteGrid.rowSpacing,
+                                  "\(spacing): the block gap clearly wider than the grid's own row gap")
+      XCTAssertEqual(spacing.controlsToNavigation, spacing.blockGap, "\(spacing): controls→navigation is the block gap")
+      XCTAssertGreaterThan(spacing.titleToFirstPage, 0, "\(spacing): the title's hover fill clear of a selected pill")
 
-      // Workspace title sits clearly closer to its own pages/Main header than to the Favorites grid above.
-      XCTAssertGreaterThan(spacing.favoritesToTitle, spacing.titleToFirstPage + 12,
-                           "\(spacing): Favorites→title clearly wider than title→first page")
-      XCTAssertGreaterThan(spacing.favoritesToTitle, spacing.titleToMainHeader + spacing.sectionHeaderLabelTop(atTop: true) + 8,
-                           "\(spacing): Favorites→title clearly wider than title→Main")
-
-      // Open folder pill → card top keeps 6 pt (~4 pt clear after hover shadow); card exit provides ≥12 pt outer margin
-      // so the card's solid edge behaves like a plain row's visual exit into siblings, Tidy/Clear, and Side.
-      XCTAssertEqual(spacing.pillInset + spacing.cardOuterTop, spacing.pillGap,
-                     "\(spacing): hovered folder pill→card matches 6 pt inter-pill clearance")
-      XCTAssertGreaterThanOrEqual(spacing.cardOuterBottom, 12,
-                                  "\(spacing): strong folder-card exit clearance")
+      // A folder's card is as near its folder as one pill is to the next, and a row's gap from the icon under it.
+      XCTAssertEqual(spacing.pillInset + spacing.cardOuterTop, spacing.pillGap, "\(spacing): folder pill→card")
+      XCTAssertEqual(spacing.cardOuterBottom + iconInRow, rowGap, "\(spacing): card→next row is a row's gap")
     }
   }
 

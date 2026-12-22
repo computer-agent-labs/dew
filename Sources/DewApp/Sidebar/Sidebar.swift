@@ -436,7 +436,7 @@ final class Sidebar: NSView {
 
   /// SidebarView's `titleToActions`: room from the title's pill bottom to the 22 pt Tidy/Clear bar.
   static var titleToActions: CGFloat { DewSidebarSpacing.current.titleToActions }
-  /// SidebarView's `titleToFirstPage`: room from the title's pill bottom to a first pinned page's pill top (1.0× pitch center to center).
+  /// SidebarView's `titleToFirstPage`: room from the title's pill bottom to a first pinned page's pill top.
   static var titleToFirstPage: CGFloat { DewSidebarSpacing.current.titleToFirstPage }
   /// SidebarView's `favoritesToTitle` and `actionsToFirstPage`: the gaps Tips' line from the workspaces crosses the sidebar
   /// in (`HintPresenter.clearHeight`).
@@ -445,6 +445,36 @@ final class Sidebar: NSView {
   /// SidebarView's `rowTopExtra`: with the workspace row on, the column 3 pt lower under the top bar (the buttons about
   /// half as far from the pinned pages as the title is).
   static let rowTopExtra: CGFloat = 3
+  /// The header row's buttons end this far above the column's top: `Metrics.appMargin` under the top bar's row, and Ask
+  /// Dew's key (its foot included) 2 pt inside that row.
+  static let headerButtonsToColumn: CGFloat = Metrics.appMargin + 2
+  /// With the address in the sidebar: the header row's stoplights and buttons end this far above the column's `top`
+  /// with the workspace row on (`rowTopExtra` less with it off), and Ask Dew's key starts 4 pt into the navigation row
+  /// and ends 2 pt before its bottom.
+  static let controlsAboveTop: CGFloat = 19
+  static let askDewKeyTop: CGFloat = 4
+  static let askDewKeyBottom: CGFloat = 2
+
+  /// The visible edge above the page column's first part (the address field, or the header row's buttons with the
+  /// address on top), this far above the column's top.
+  static func chromeAbove(addressInSidebar: Bool) -> CGFloat {
+    addressInSidebar ? Metrics.appMargin : headerButtonsToColumn + 1 + rowTopExtra
+  }
+
+  /// With the workspace row on, how far under its own top the page column's first part starts: `blockGap` from the edge
+  /// above (the address field in the sidebar, or the header row's buttons with the address on top) to the favorites'
+  /// tiles or, with none, to the workspace title's glyphs. Taking the favorites away never moves the title nearer the
+  /// chrome than the grid was.
+  static func columnLead(showsFavorites: Bool, addressInSidebar: Bool) -> CGFloat {
+    let spacing = DewSidebarSpacing.current
+    return spacing.blockGap - (showsFavorites ? 0 : spacing.titleGlyphInset) - chromeAbove(addressInSidebar: addressInSidebar)
+  }
+
+  /// How far above its own top the column starts (0 or less): with the address on top and no favorites the title's pill
+  /// reaches over it, and the column's views take clicks only inside it. The same with favorites, so it never moves.
+  static func columnLift(addressInSidebar: Bool) -> CGFloat {
+    min(0, columnLead(showsFavorites: false, addressInSidebar: addressInSidebar))
+  }
 
   /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. From the model, so it
   /// doesn't change when a drag brings Main's label.
@@ -1332,8 +1362,12 @@ final class Sidebar: NSView {
     if let addressBar {
       let nav = addressBar.sidebarNavigation
       if nav.superview === self {
-        nav.frame = CGRect(x: left, y: top, width: columnWidth, height: Metrics.topBarRowHeight)
-        top = nav.frame.maxY + Metrics.appMargin
+        // `controlsToNavigation` from the header row's stoplights to Ask Dew's key (one chrome block), and `blockGap`
+        // from the key to the field.
+        let spacing = DewSidebarSpacing.current
+        let navY = c.minY + 1 + Self.rowTopExtra - Self.controlsAboveTop + spacing.controlsToNavigation - Self.askDewKeyTop
+        nav.frame = CGRect(x: left, y: navY, width: columnWidth, height: Metrics.topBarRowHeight)
+        top = nav.frame.maxY - Self.askDewKeyBottom + spacing.blockGap
       }
       addressBar.wantsLayer = true
       addressBar.layer?.cornerRadius = Metrics.appCornerRadius
@@ -1342,6 +1376,8 @@ final class Sidebar: NSView {
       top += fieldHeight + Metrics.appMargin
     }
     var y: CGFloat = top
+    let addressInSidebar = addressBar != nil
+    swipeView?.addressInSidebar = addressInSidebar
     // The workspace row on: the column's views are in the swipe view, which is the column above the player card
     // (`WorkspaceSwipeCarousel` around `TabColumnView`); their frames are from its corner. The row over it at its frame.
     var o = CGPoint.zero
@@ -1350,7 +1386,8 @@ final class Sidebar: NSView {
       // The row over the column ends where it does (a short window: its rows scroll inside), above the player card too:
       // the card, added later, draws over the row, so lines under it would be out of reach.
       app.workspaceRow.columnEnd = end
-      let frame = CGRect(x: left, y: y, width: columnWidth, height: max(0, end - y))
+      let start = y + Self.columnLift(addressInSidebar: addressInSidebar)
+      let frame = CGRect(x: left, y: start, width: columnWidth, height: max(0, end - start))
       // Moved (docked ↔ floating): the title reports again, so the controller's row frame follows (it adds this origin).
       if swipeView.frame.origin != frame.origin { rowTitle?.needsLayout = true }
       swipeView.frame = frame
@@ -1370,7 +1407,8 @@ final class Sidebar: NSView {
       favorites.isHidden = false
       favoritesTab.isHidden = true
       favoritesTab.syncDropFrame(visible: false)
-      y += row ? 0 : (Metrics.workspaceTileSize - FavoriteGrid.tileHeight) / 2
+      y += row ? Self.columnLead(showsFavorites: true, addressInSidebar: addressInSidebar)
+        : (Metrics.workspaceTileSize - FavoriteGrid.tileHeight) / 2
       let grid = Favorites.height(width: columnWidth, count: shown.favoriteCount, limit: shown.favoriteLimit)
       // The reveal: the rows past the grid's up to the rows the raise reached, all their places empty; no more than the
       // column has room for, keeping the workspace's title and two page rows under it (the list never scrolls under it).
@@ -1385,14 +1423,18 @@ final class Sidebar: NSView {
       y += h + Self.favoritesToTitle
     } else {
       favorites.isHidden = true
-      if !row { y += (Metrics.workspaceTileSize - RowSize.title) / 2 }
+      y += row ? Self.columnLead(showsFavorites: false, addressInSidebar: addressInSidebar)
+        : (Metrics.workspaceTileSize - RowSize.title) / 2
       let showTab = shown.showsFavoritesTab && hasWorkspace
       favoritesTab.isHidden = !showTab
       if showTab {
-        // Centered cleanly in the breathing room between Ask Dew (y=38) and workspace title glyphs, 0 pt shift
-        // (uses the base spacing title height so larger Text sizes don't push the pill downward).
+        // Centered in the room between the edge above (the header's buttons or the address field) and the workspace
+        // title's glyphs (uses the base spacing title height so larger Text sizes don't push the pill downward).
         let tabH = FavoritesPill.height
-        favoritesTab.frame = CGRect(x: left - o.x, y: y - o.y + DewSidebarSpacing.current.titleHeight / 2 - 29,
+        let titleBase = DewSidebarSpacing.current.titleHeight
+        let edge = top - Self.chromeAbove(addressInSidebar: addressInSidebar)
+        let tabY = row ? edge + ((DewSidebarSpacing.current.blockGap - tabH) / 2).rounded() : y + titleBase / 2 - 29
+        favoritesTab.frame = CGRect(x: left - o.x, y: tabY - o.y,
                                     width: columnWidth, height: tabH)
         favoritesTab.needsLayout = true
       }
@@ -1415,9 +1457,9 @@ final class Sidebar: NSView {
     updateCard?.isHidden = !lists
     actionsRow.isHidden = pinnedSection || !lists
     if pinnedSection {
-      y += shown.titleToList
+      y += Pixel.round(shown.titleToList, scale: window?.backingScaleFactor ?? 2)
     } else {
-      y += Self.titleToActions
+      y += Pixel.round(Self.titleToActions, scale: window?.backingScaleFactor ?? 2)
       let actionsHeight = TabListRowMetrics.actionsHeight
       LayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: actionsHeight), animation: layoutMotion)
       // `actionsToFirstPage` (8 pt) under the 22 pt row, less the first row's 2 pt above its pill (it was 4: the list sat

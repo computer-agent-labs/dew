@@ -367,7 +367,7 @@ final class DividerRow: NSView {
     let content = CGRect(x: row.minX + Metrics.tabPadding, y: row.midY - boxHeight / 2, width: max(0, row.width - 2 * Metrics.tabPadding),
                          height: boxHeight)
     // The icon in its 25 pt column.
-    let side = RowSize.favicon
+    let side = RowSize.folderIcon
     icon.frame = CGRect(x: content.minX + (RowSize.iconSlot - side) / 2, y: content.midY - side / 2, width: side, height: side)
     icon.show(icon: shown.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
     icon.alphaValue = dragged ? 0 : (shown.selectMode ? 0.35 : 1)

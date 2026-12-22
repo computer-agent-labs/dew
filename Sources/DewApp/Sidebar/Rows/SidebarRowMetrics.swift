@@ -17,10 +17,16 @@ enum RowSize {
   static var pillInset: CGFloat { gap / 2 }
   /// Inner vertical padding for icon slots and hover action plates inside a pill (3 pt in Default, 4 pt in Spacious).
   static var pillPadding: CGFloat { DewSidebarSpacing.current.pillVerticalPadding }
-  /// The workspace title's row in the list (32 in Default, 36 in Spacious, fitting the 30 pt workspace bubble).
+  /// The workspace title's row in the list (28 in Default, 32 in Spacious).
   static var title: CGFloat { DewType.height(DewSidebarSpacing.current.titleHeight) }
   /// A favicon beside a row's title (15 at Default, 17 at Largest).
   static var favicon: CGFloat { DewType.icon(Metrics.faviconSize) }  // text-size: the live favicon, from the base
+  /// A folder's icon's box: its drawing is 2 pt shorter, as tall as a favicon.
+  static var folderIcon: CGFloat { favicon + 2 }
+  /// The Tidy bar's broom: its drawing fills 21.8 of its 24 units, so it's as tall as a favicon at Default
+  /// (with its ink's middle in the bar's when its box is a quarter point up, `broomRise`).
+  static let broom: CGFloat = 16.5
+  static let broomRise: CGFloat = 0.25
   /// How much the favicon grew (0 at Default): icon slots and indents grow by it.
   static var iconGrowth: CGFloat { favicon - Metrics.faviconSize }  // text-size: the growth over the base
   /// The icon slot (25 at Default): grows with the favicon, keeping its 5 pt either side.
@@ -34,8 +40,99 @@ enum RowSize {
   /// The sidebar title stands out from page favicons while sharing their column.
   static var workspaceTitleIcon: CGFloat { DewType.icon(21) }
   static var workspaceTitleSymbol: CGFloat { DewType.icon(16.5) }
+  /// What's seen of the title's icon is this tall, whatever kind it is (16 at Default, `WorkspaceIconImage.title`).
+  static var workspaceTitleInk: CGFloat { DewType.icon(SidebarSpacing.titleIconHeight) }
   /// Scale the width limit with the symbol, including its padding. Otherwise a 28 pt laptop gets fitted back down.
   static var workspaceTitleGlyphWidth: CGFloat { DewType.icon(28) }
+}
+
+/// A row's leading symbol (New Page's plus, the pin on the Tidy and Clear line, a folder's own icon), drawn as tall as a
+/// page's favicon whatever the symbol, so the gap from row to row is the same beside any of them.
+@MainActor
+enum RowGlyph {
+  static func place(_ name: String, weight: NSFont.Weight, color: NSColor, in layer: CALayer, height: CGFloat = RowSize.favicon,
+                    center: CGPoint, appearance: NSAppearance, scale: CGFloat) {
+    guard let fit = SymbolImages.fitted(name, pointSize: height, weight: weight, in: CGSize(width: height + 4, height: height),
+                                        color: color, appearance: appearance, scale: scale) else { return }
+    fit.rendered.apply(to: layer)
+    let size = fit.rendered.size
+    layer.frame = Pixel.origin(CGRect(x: center.x - fit.ink.midX, y: center.y - fit.ink.midY, width: size.width, height: size.height),
+                               scale: scale)
+  }
+
+  private struct EmojiKey: Hashable {
+    var emoji: String
+    var height: CGFloat
+    var scale: CGFloat
+  }
+
+  /// Each placed emoji's ink middle in its picture (points from the top left, y down).
+  private static var emojiMiddles: [EmojiKey: CGPoint] = [:]
+
+  private static func drawn(_ emoji: String, fontSize: CGFloat, height: CGFloat, appearance: NSAppearance, scale: CGFloat) -> IconGlyph.Drawn? {
+    IconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: fontSize, size: height, height: height), cache: nil, offline: true,
+                   appearance: appearance, scale: scale)
+  }
+
+  /// The font size an emoji is seen `height` tall at.
+  static func emojiFontSize(_ emoji: String, height: CGFloat = RowSize.favicon, appearance: NSAppearance, scale: CGFloat) -> CGFloat {
+    InkFit.fontSize("emoji \(emoji)", from: height, height: height, maxWidth: height + 4, scale: scale) {
+      drawn(emoji, fontSize: $0, height: height, appearance: appearance, scale: $1)?.image
+    }
+  }
+
+  /// An emoji the same way (a folder's own, a report's): as tall as a favicon and centered by what's seen of it.
+  static func place(emoji: String, in layer: CALayer, height: CGFloat = RowSize.favicon, center: CGPoint, appearance: NSAppearance,
+                    scale: CGFloat) {
+    let fontSize = emojiFontSize(emoji, height: height, appearance: appearance, scale: scale)
+    guard let shown = drawn(emoji, fontSize: fontSize, height: height, appearance: appearance, scale: scale) else { return }
+    let key = EmojiKey(emoji: emoji, height: height, scale: scale)
+    let middle = emojiMiddles[key] ?? IconGlyph.inkPixels(shown.image).map { CGPoint(x: $0.midX / scale, y: $0.midY / scale) }
+      ?? CGPoint(x: shown.frame.width / 2, y: shown.frame.height / 2)
+    emojiMiddles[key] = middle
+    shown.apply(to: layer)
+    layer.contentsScale = scale
+    layer.frame = Pixel.origin(CGRect(x: center.x - middle.x, y: center.y - middle.y, width: shown.frame.width, height: shown.frame.height),
+                               scale: scale)
+  }
+}
+
+/// The font size at which an icon is seen at a given height. One font size draws a star, a bolt and an emoji at different
+/// heights, and icons that share a column then sit at different distances from what's above and below them.
+@MainActor
+enum InkFit {
+  private struct Key: Hashable {
+    var name: String
+    var start: CGFloat
+    var height: CGFloat
+    var maxWidth: CGFloat
+    var scale: CGFloat
+  }
+
+  private static var sizes: [Key: CGFloat] = [:]
+
+  /// The size, in quarter points, at which `draw(size, scale)`'s ink is `height` tall, never taller. `start` itself when it's
+  /// within half a point already. A flat icon grows only until its ink is `maxWidth` wide, and by a quarter at most, so it
+  /// stays shorter. Measured at 2x or more, once per `name`, size and scale.
+  static func fontSize(_ name: String, from start: CGFloat, height: CGFloat, maxWidth: CGFloat, scale: CGFloat,
+                       draw: (_ fontSize: CGFloat, _ scale: CGFloat) -> CGImage?) -> CGFloat {
+    let key = Key(name: name, start: start, height: height, maxWidth: maxWidth, scale: scale)
+    if let known = sizes[key] { return known }
+    let probe = max(scale, 2)
+    func ink(_ size: CGFloat) -> CGSize? {
+      draw(size, probe).flatMap { IconGlyph.inkPixels($0) }.map { CGSize(width: $0.width / probe, height: $0.height / probe) }
+    }
+    guard start > 0, let first = ink(start), first.height > 0, first.width > 0 else { return start }
+    var size = start
+    if first.height > height || first.height < height - 0.5 {
+      var k = height / first.height
+      if k > 1 { k = max(1, min(k, maxWidth / first.width, 1.25)) }
+      size = max(1, (start * k * 4).rounded(.down) / 4)
+      while size > 1, let now = ink(size), now.height > height { size -= 0.25 }
+    }
+    sizes[key] = size
+    return size
+  }
 }
 
 /// Folder rows (`PageFolder`): the pages only on an indented, tinted card. Everything sits on two icon lines: a folder's
@@ -52,7 +149,7 @@ enum FolderMetrics {
   static var cardEdgePadding: CGFloat { cardInset - RowSize.pillInset }  // text-size: the gap, fixed
   /// Outer breathing room above a carved card's top edge (open folder pill → card = `pillInset + cardOuterTop = 6 pt`).
   static var cardOuterTop: CGFloat { DewSidebarSpacing.current.cardOuterTop }
-  /// Outer breathing room below a carved card's bottom edge (card → next sibling pill = `cardOuterBottom + pillInset = 15 / 17 pt`).
+  /// Outer breathing room below a carved card's bottom edge: a row's gap to the next row's icon.
   static var cardOuterBottom: CGFloat { DewSidebarSpacing.current.cardOuterBottom }
   /// A divider's row: the full page-row pitch, so dividers share the exact vertical rhythm of pages inside a folder card.
   static var dividerRowHeight: CGFloat { RowSize.pitch }
@@ -65,8 +162,9 @@ extension SidebarRow.CardEdges {
   var outerBottom: CGFloat { bottom && tinted ? FolderMetrics.cardOuterBottom : 0 }
   /// Total room added above the card's first inner row (`outerTop + cardEdgePadding`); none without its tint.
   var paddingTop: CGFloat { top && tinted ? FolderMetrics.cardOuterTop + FolderMetrics.cardEdgePadding : 0 }
-  /// Total room added below the card's last inner row (`outerBottom + cardEdgePadding`).
-  var paddingBottom: CGFloat { bottom && tinted ? FolderMetrics.cardOuterBottom + FolderMetrics.cardEdgePadding : 0 }
+  /// Total room added below the card's last inner row (`outerBottom + cardEdgePadding`), in whole points: the rows under
+  /// it stay on whole points, and the half point goes inside the card.
+  var paddingBottom: CGFloat { bottom && tinted ? (FolderMetrics.cardOuterBottom + FolderMetrics.cardEdgePadding).rounded(.up) : 0 }
 }
 
 /// The list's empty space (below the pages, the New Page row, a section's label): "New Page", "New Folder" (an empty
@@ -116,7 +214,7 @@ enum TabListRowMetrics {
   static var actionsRoomBelow: CGFloat { DewSidebarSpacing.current.actionsToFirstPage - RowSize.pillInset }  // text-size: the gap, fixed
   /// Room above the Tidy and Clear 22 pt actions bar: none as row 0 under the workspace title (`Sidebar.titleToActions`
   /// supplies it), `actionsTopRoomAfterHeader` directly under "Main" (no pinned pages), and `actionsRoomBelow` under
-  /// pinned pages or a pinned folder card (the card's `cardOuterBottom` already matches a plain row's visual exit).
+  /// pinned pages or a pinned folder card.
   static func actionsTopRoom(atTop: Bool, followsHeader: Bool = false) -> CGFloat {
     if followsHeader { return DewSidebarSpacing.current.actionsTopRoomAfterHeader }
     if atTop { return 0 }

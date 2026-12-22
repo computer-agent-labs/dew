@@ -1252,7 +1252,8 @@ extension UISuites {
     }
 
     // Found: a folder's emoji icon (🏛) was cut flat at the top: a 16 pt emoji is bigger than the
-    // 17 pt box it was laid out in. On screen its ink is as big as the same emoji's drawn with room around it.
+    // 17 pt box it was laid out in. On screen its ink is as big as the same emoji's drawn with room around it, and as tall
+    // as a page's favicon, so the row is as far from the next as a page's is.
     s.test("folders: an emoji folder icon is drawn whole, not cut at the top", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
@@ -1278,7 +1279,8 @@ extension UISuites {
           let area = CGRect(x: box.minX - 6, y: w.frame.height - box.maxY - 6, width: box.width + 12, height: box.height + 12)
           let background = try ctx.unwrap(E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: area.minX + 1, y: area.minY + 1), scale: scale),
                                            "the row's background")
-          let whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: Metrics.faviconSize + 1, background: background),
+          let whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: RowGlyph.emojiFontSize(emoji, appearance: w.effectiveAppearance, scale: scale),
+                                                            background: background),
                                      "\(emoji)'s ink drawn with room")
           return (Self.inkSize(image, area: area, scale: scale, background: background), whole)
         }
@@ -1296,6 +1298,13 @@ extension UISuites {
         }
         ctx.capture(w, "folder-emoji-icon-\(emoji)")
         ctx.expect(same(real, whole), "\(emoji) on screen no smaller than drawn whole", "on screen \(real), whole \(whole)")
+        // Its height from the drawing's own alpha: against the day's backdrop a dark emoji's edge doesn't stand out.
+        let drawing = CALayer()
+        RowGlyph.place(emoji: emoji, in: drawing, center: .zero, appearance: w.effectiveAppearance, scale: 2)
+        let picture = try ctx.unwrap(drawing.contents.map { $0 as! CGImage }, "\(emoji)'s drawing")
+        let tall = try ctx.unwrap(IconGlyph.inkPixels(picture), "\(emoji)'s ink").height / 2
+        ctx.expect(tall <= RowSize.favicon && tall >= RowSize.favicon - 0.5, "\(emoji) is as tall as a page's favicon",
+                   "\(tall) against \(RowSize.favicon)")
         // Opted in: the screen's picture of the window (a screen region, gated) has the same ink, tried like the loop above.
         if let why = E2EBackground.enabled ? "background mode" : E2ECapture.screenCaptureSkipReason {
           ctx.log("\(emoji): no comparison with the screen's picture: \(why)")

@@ -2815,7 +2815,7 @@ final class TabRow: NSView {
         ViewAnchors.untag(caretButton)
       }
     }
-    // The grip's two ⋯ turned upright in text disabled, or the report's emoji (13 pt).
+    // The grip's two ⋯ turned upright in text disabled, or the report's emoji (as tall as a favicon).
     let scale = window?.backingScaleFactor ?? 2
     var image: SymbolImages.Rendered?
     if grip {
@@ -2837,13 +2837,9 @@ final class TabRow: NSView {
       slotGlyph.bounds = CGRect(x: 0, y: 0, width: w, height: h * 2)
       slotGlyph.position = CGPoint(x: slot.midX, y: slot.midY)
       slotGlyph.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2))
-    } else if let emoji, let drawn = IconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: DewType.icon(13), size: RowSize.favicon, height: RowSize.favicon),
-                                                         cache: nil, offline: true,
-                                                         appearance: appearance, scale: scale) {
+    } else if let emoji {
       slotGlyph.setAffineTransform(.identity)
-      drawn.apply(to: slotGlyph)
-      slotGlyph.contentsScale = scale
-      slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - RowSize.favicon / 2, dy: slot.midY - RowSize.favicon / 2)
+      RowGlyph.place(emoji: emoji, in: slotGlyph, center: CGPoint(x: slot.midX, y: slot.midY), appearance: appearance, scale: scale)
     }
     let faceShown = selectShows || caretShows || showsBack || grip || emoji != nil || folder
     if !renaming { favicon.isHidden = faceShown }

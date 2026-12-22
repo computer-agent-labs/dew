@@ -401,7 +401,8 @@ extension UISuites {
         return (offsets().main - before.main, offsets().side - before.side)
       }
 
-      let long = try await ctx.workspace(d, "SideLabelZone", tree: (1...40).map { ("\($0)", []) })
+      // Enough Main pages that holding on the Side label never reaches Main's end, where the label is the Side section's top.
+      let long = try await ctx.workspace(d, "SideLabelZone", tree: (1...52).map { ("\($0)", []) })
       try await ctx.waitUntil("every page has a row", timeout: 3) {
         long.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }

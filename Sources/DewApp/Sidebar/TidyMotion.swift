@@ -179,7 +179,7 @@ final class TidyBroom {
   let layer = StillLayer()
   private let swoosh = StillLayer()
   private let body = StillLayer()
-  static let glyph: CGFloat = 15
+  private var side: CGFloat = 15
 
   init() {
     for l in [layer, swoosh, body] { l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()] }
@@ -197,6 +197,7 @@ final class TidyBroom {
 
   func show(frame: CGRect, ink: (NSImage) -> CGImage?) {
     layer.frame = frame
+    side = frame.width
     let box = CGRect(origin: .zero, size: frame.size)
     swoosh.frame = box
     if let image = DewImage.nsImage(named: DewSymbol.tidyBroomSwoosh.rawValue) { swoosh.contents = ink(image) }
@@ -212,7 +213,7 @@ final class TidyBroom {
   func start() {
     guard layer.isHidden else { return }
     layer.isHidden = false
-    let unit = Self.glyph / 24
+    let unit = side / 24
     let rest = Self.swooshPoint(1)
     let period = 1.1, fps = 60.0
     let count = Int(period * fps) + 1

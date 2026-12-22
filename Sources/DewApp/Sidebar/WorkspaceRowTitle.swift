@@ -480,9 +480,7 @@ final class WorkspaceRowTitle: NSView {
     if let workspaceIcon = shown.icon {
       let key = IconKey(icon: workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
       if drawnIcon?.key != key,
-         let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil,
-                                            fontSize: RowSize.workspaceTitleSymbol, weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: RowSize.workspaceTitleGlyphWidth, appearance: appearance, scale: scale) {
+         let drawn = WorkspaceIconImage.title(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn, Self.inkMiddle(drawn))
         drawn.apply(to: icon)
         icon.contentsScale = scale

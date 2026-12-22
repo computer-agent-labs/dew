@@ -435,8 +435,8 @@ final class FolderRow: NSView {
       let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
       LayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
     }
-    // The icon at the favicons' size + 2, centered on whole pixels (it was a pixel high).
-    let side = RowSize.favicon + 2
+    // The icon in its box (`RowSize.folderIcon`), centered on whole pixels (it was a pixel high).
+    let side = RowSize.folderIcon
     icon.frame = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: column.midX, y: column.midY),
                                    scale: window?.backingScaleFactor ?? 2)
     if let laidOutLandings, shown.landings > laidOutLandings, FolderDropIn.plays(app) {
@@ -729,7 +729,7 @@ final class FolderRow: NSView {
   }
 }
 
-/// A folder's or divider's icon (`FolderItemIcon`): an emoji a point under the box, the default folder drawn open or
+/// A folder's or divider's icon (`FolderItemIcon`): an emoji two points under the box, the default folder drawn open or
 /// closed (`FolderOutline`, stroked 1.3 pt, round) in the tint, else its SF Symbol two points under the box, medium.
 @MainActor
 final class FolderIcon: NSView {
@@ -764,13 +764,9 @@ final class FolderIcon: NSView {
     content.frame = bounds
     if let icon, IconTextKind.isSingleEmoji(icon) {
       outline.isHidden = true
-      if let drawn = IconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: size - 1, size: size, height: size),
-                                        cache: nil, offline: true, appearance: appearance, scale: scale) {
-        glyph.isHidden = false
-        drawn.apply(to: glyph)
-        glyph.contentsScale = scale
-        glyph.frame = drawn.frame
-      }
+      glyph.isHidden = false
+      RowGlyph.place(emoji: icon, in: glyph, height: size - 2, center: CGPoint(x: bounds.midX, y: bounds.midY), appearance: appearance,
+                     scale: scale)
     } else if icon == nil && fallback == PageFolder.defaultSymbol {
       glyph.isHidden = true
       outline.isHidden = false
@@ -779,21 +775,19 @@ final class FolderIcon: NSView {
       outline.strokeColor = ink.cgColor(in: appearance)
     } else {
       outline.isHidden = true
-      if let image = SymbolImages.image(icon ?? fallback, pointSize: size - 2, weight: .medium, color: ink, appearance: appearance, scale: scale) {
-        glyph.isHidden = false
-        image.apply(to: glyph)
-        glyph.bounds = CGRect(origin: .zero, size: image.size)
-        glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      }
+      glyph.isHidden = false
+      RowGlyph.place(icon ?? fallback, weight: .medium, color: ink, in: glyph, height: size - 2,
+                     center: CGPoint(x: bounds.midX, y: bounds.midY), appearance: appearance, scale: scale)
     }
   }
 
-  /// `FolderOutline`: in a 17.3 × 13.7 box scaled to fit, y down.
+  /// `FolderOutline`: a 17.3 × 13.7 drawing, y down, as wide as `rect` and 2 pt less tall, its 1.3 pt line included: a
+  /// row's folder is as tall as a page's favicon (`RowSize.folderIcon`).
   static func folderPath(open: Bool, in rect: CGRect) -> CGPath {
     let box = CGSize(width: 17.3, height: 13.7)
-    let s = min(rect.width / box.width, rect.height / box.height)
-    let ox = rect.midX - box.width * s / 2, oy = rect.midY - box.height * s / 2
-    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
+    let sx = rect.width / box.width, sy = (rect.height - 2 - 1.3) / 11.5
+    let ox = rect.midX - box.width * sx / 2, oy = rect.midY - box.height * sy / 2
+    func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * sx, y: oy + y * sy) }
     let path = CGMutablePath()
     if open {
       path.move(to: p(0.7, 11.8))

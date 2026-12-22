@@ -25,6 +25,10 @@ final class WorkspaceSwipeView: NSView {
   /// The neighbors' previews, by workspace, at their offset from the current one (−2…2; 0 is the current workspace's,
   /// hidden behind the real column unless it stands in for it, `cover`).
   private var previews: [UUID: WorkspaceColumnPreview] = [:]
+  /// The address field is in the sidebar over the column: the previews start as far under it as the column does.
+  var addressInSidebar = false {
+    didSet { if addressInSidebar != oldValue { for preview in previews.values { preview.addressInSidebar = addressInSidebar } } }
+  }
   private var offsets: [UUID: Int] = [:]
   /// While the window is live-resized (a drag of its edge, or setup's growth into the browser, which AppKit animates as
   /// one), the previews keep their size: a new height rebuilds a preview's rows, and on each frame of the motion that was
@@ -226,6 +230,7 @@ final class WorkspaceSwipeView: NSView {
     let started = CACurrentMediaTime()
     SwitchCost.count("preview.build")
     let preview = WorkspaceColumnPreview(app: app, workspace: workspace, size: bounds.size)
+    preview.addressInSidebar = addressInSidebar
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let slot = Slot(preview)
@@ -312,15 +317,29 @@ final class WorkspaceSwipeView: NSView {
   /// without that preview, or with no line laid out in it). The previews' views take no anchors (`previewIdentifier`).
   func debugPreviewLineHasPin(at k: Int) -> Bool? {
     guard let id = offsets.first(where: { $0.value == k })?.key, let preview = previews[id] else { return nil }
-    func lines(_ view: NSView) -> [WorkspaceColumnPreview.ActionsPreview] {
-      view.subviews.flatMap { sub -> [WorkspaceColumnPreview.ActionsPreview] in
-        guard !sub.isHidden else { return [] }
-        return (sub as? WorkspaceColumnPreview.ActionsPreview).map { [$0] } ?? lines(sub)
-      }
-    }
     preview.layoutSubtreeIfNeeded()
-    let found = lines(preview)
+    let found = Self.shown(WorkspaceColumnPreview.ActionsPreview.self, in: preview)
     return found.isEmpty ? nil : found.contains(where: \.startsWithPinForTesting)
+  }
+
+  private static func shown<V: NSView>(_ kind: V.Type, in view: NSView) -> [V] {
+    view.subviews.flatMap { sub -> [V] in
+      guard !sub.isHidden else { return [] }
+      return (sub as? V).map { [$0] } ?? shown(kind, in: sub)
+    }
+  }
+
+  /// Test only: how far down the column the title and the Tidy and Clear line are, in the real column and in the current
+  /// workspace's parked preview, which takes its place in a swipe; nil without that preview.
+  func debugPlaces() -> [(part: String, live: CGFloat?, preview: CGFloat?)]? {
+    guard let id = offsets.first(where: { $0.value == 0 })?.key, let preview = previews[id] else { return nil }
+    live.layoutSubtreeIfNeeded()
+    preview.layoutSubtreeIfNeeded()
+    func top<V: NSView>(_ kind: V.Type, in column: NSView) -> CGFloat? {
+      Self.shown(kind, in: column).map { $0.convert($0.bounds, to: column).minY }.min()
+    }
+    return [("title", top(WorkspaceRowTitle.self, in: live), top(WorkspaceColumnPreview.TitlePreview.self, in: preview)),
+            ("line", top(WorkspaceActions.self, in: live), top(WorkspaceColumnPreview.ActionsPreview.self, in: preview))]
   }
 
   /// Test only: the size the preview `k` columns from the current one has its rows for; nil without that preview.
@@ -640,6 +659,8 @@ final class WorkspaceColumnPreview: NSView {
   var size: CGSize { didSet { if size != oldValue { refreshSoon() } } }
   private var refreshQueued = false
   private var favorites: PreviewFavorites?
+  /// The address field is in the sidebar over this column (`Sidebar.columnLead`).
+  var addressInSidebar = false { didSet { if addressInSidebar != oldValue { needsLayout = true } } }
   private let title = TitlePreview()
   private let actions = ActionsPreview()
   private var rows: [NSView] = []
@@ -844,9 +865,8 @@ final class WorkspaceColumnPreview: NSView {
       // The line drawn only (`WorkspaceActionsPreview`); "Drop here to lock" and an empty drop area (Junk drawer's, empty)
       // as the list's; a folder's drop area clear (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
-      let actionsTop = index == 0 || (index == 1 && { if case .header(.main) = built[0].kind { return true } else { return false } }())
       if case .actions = row.kind {
-        view = ActionsPreviewRow(info: shown.actions, atTop: actionsTop)
+        view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
       } else if case .pinDropArea(taken: false) = row.kind {
         // "Drop here to lock" as the list draws it (`PreviewRow`). The rows read here have no drag and no hover reveal, so
         // it isn't among them at rest (it shows only on hover or during a drag).
@@ -944,8 +964,10 @@ final class WorkspaceColumnPreview: NSView {
     super.layout()
     guard workspace != nil else { return }
     let width = bounds.width
-    var y: CGFloat = 0
-    // The favorites, 23 pt above the title (the row on: no tile to center on).
+    // As the column starts (`Sidebar.columnLead`), then the favorites, `favoritesToTitle` above the title (the row on: no
+    // tile to center on), from the swipe view's own top (`Sidebar.columnLift`).
+    var y = Sidebar.columnLead(showsFavorites: favorites != nil, addressInSidebar: addressInSidebar)
+      - Sidebar.columnLift(addressInSidebar: addressInSidebar)
     if let favorites {
       let h = favorites.height(width: width)
       favorites.frame = CGRect(x: 0, y: y, width: width, height: h)
@@ -956,9 +978,9 @@ final class WorkspaceColumnPreview: NSView {
     // With Classic sidebar on, as the column has it: 10 pt to the fixed line, in its row's height at the top (22 + 6);
     // otherwise the list draws its own line and the title keeps `titleToList` from the list.
     if shown.pinnedSection {
-      y += shown.titleToList
+      y += Pixel.round(shown.titleToList, scale: window?.backingScaleFactor ?? 2)
     } else {
-      y += Sidebar.titleToActions
+      y += Pixel.round(Sidebar.titleToActions, scale: window?.backingScaleFactor ?? 2)
       actions.frame = CGRect(x: 0, y: y, width: width, height: TabListRowMetrics.actionsHeight)
       y += TabListRowMetrics.actionsRowHeight(atTop: true)
     }
@@ -1196,9 +1218,7 @@ final class WorkspaceColumnPreview: NSView {
       // The hat's and the icon's ink on the name's middle line, as the title's (design rule S6).
       let line = WorkspaceRowTitle.middleLine(of: name)
       if let hatInkMid { hat.frame.origin.y = line - hatInkMid }
-      if let drawn = WorkspaceIconImage.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: RowSize.workspaceTitleSymbol,
-                                            weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: RowSize.workspaceTitleGlyphWidth, appearance: appearance, scale: scale) {
+      if let drawn = WorkspaceIconImage.title(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)
         icon.contentsScale = scale
@@ -1207,7 +1227,7 @@ final class WorkspaceColumnPreview: NSView {
         var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: top)
         // A symbol: its own frame centered in the column (`SidebarIconView(ignoreSizeForIcons:)`).
         if let x = drawn.ownWidthMinX(centeredOn: column.midX) { place.origin.x = x }
-        icon.frame = place
+        icon.frame = Pixel.origin(place, scale: scale)
       }
     }
   }
@@ -1313,10 +1333,11 @@ final class WorkspaceColumnPreview: NSView {
       broom.isHidden = !showsTidy
       if showsTidy {
         let box = CGRect(x: clearBox.minX - 4 - 26, y: 0, width: 26, height: bounds.height)
-        broom.frame = CGRect(x: box.midX - 7.5, y: box.midY - 7.5, width: 15, height: 15)
+        let side = Pixel.round(RowSize.broom, scale: scale)
+        broom.frame = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: box.midX, y: box.midY - RowSize.broomRise), scale: scale)
         // AppKit's raster of the SVG, tinted, the 45 % on the picture's own layer.
         if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue),
-           let tinted = WorkspaceRowTile.tint(image, ink, pointSize: 15, appearance: appearance, scale: scale) {
+           let tinted = WorkspaceRowTile.tint(image, ink, pointSize: side, appearance: appearance, scale: scale) {
           broom.contents = tinted.image
           broom.contentsScale = scale
           broom.opacity = canTidy ? 1 : 0.45
@@ -1327,15 +1348,12 @@ final class WorkspaceColumnPreview: NSView {
       // buttons. Its edges on whole window pixels: at 1x the half point rounds to nothing and the
       // preview shows no line (unrounded it drew a faint line over two pixel rows), at 2x one pixel.
       var start = Metrics.tabContentInset - 7 + 7
-      // With pinned pages above it, the pin first (`PinLineMark`: 11 pt medium, primary at 65 %, centered in a favicon's
+      // With pinned pages above it, the pin first (`PinLineMark`: as tall as a favicon, primary at 65 %, centered in its
       // box 7 pt in), the line 6 pt after it.
       pin.isHidden = !info.pagesAbove
-      if info.pagesAbove,
-         let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: ink, appearance: appearance,
-                                       scale: scale) {
-        image.apply(to: pin)
-        pin.bounds = CGRect(origin: .zero, size: image.size)
-        pin.position = CGPoint(x: start + RowSize.favicon / 2, y: bounds.midY)
+      if info.pagesAbove {
+        RowGlyph.place("dew.pin.fill", weight: .medium, color: ink, in: pin,
+                       center: CGPoint(x: start + RowSize.favicon / 2, y: bounds.midY), appearance: appearance, scale: scale)
         start += RowSize.favicon + 6
       }
       hairline.backgroundColor = NSColor.line.cgColor(in: appearance)

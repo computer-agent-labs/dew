@@ -56,11 +56,8 @@ final class PinLineMark: NSView {
     let launchTally = LaunchTally.begin()
     defer { LaunchTally.end("lockLineMark.layout", launchTally) }
     super.layout()
-    guard let image = SymbolImages.image("dew.pin.fill", pointSize: RowSize.symbol(11), weight: .medium, color: ink, appearance: effectiveAppearance,
-                                        scale: window?.backingScaleFactor ?? 2) else { return }
-    image.apply(to: glyph)
-    glyph.bounds = CGRect(origin: .zero, size: image.size)
-    glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    RowGlyph.place("dew.pin.fill", weight: .medium, color: ink, in: glyph, center: CGPoint(x: bounds.midX, y: bounds.midY),
+                   appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
   override func viewDidChangeEffectiveAppearance() {

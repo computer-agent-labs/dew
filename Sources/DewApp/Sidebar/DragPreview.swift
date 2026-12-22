@@ -253,7 +253,8 @@ final class TabDragPreview: NSView {
     favicon.frame = CGRect(x: 5 + (RowSize.iconSlot - side) / 2, y: (card.height - side) / 2, width: side, height: side)
     let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? shown.accentIcon : nil
     if let folderIcon {
-      rowFolderIcon.frame = favicon.frame
+      let folderSide = RowSize.folderIcon
+      rowFolderIcon.frame = favicon.frame.insetBy(dx: (side - folderSide) / 2, dy: (side - folderSide) / 2)
       rowFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)
     }
     let ts = title.intrinsicContentSize

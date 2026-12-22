@@ -185,7 +185,7 @@ final class SectionLabel: NSView {
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset - 1 - 2
     let blockTop = max(0, bounds.height - TabListRowMetrics.dividerHeight(atTop: atTop))
-    let top = blockTop + TabListRowMetrics.sectionLabelTop(atTop: atTop)
+    let top = Pixel.round(blockTop + TabListRowMetrics.sectionLabelTop(atTop: atTop), scale: window?.backingScaleFactor ?? 2)
     label.frame = CGRect(x: x, y: top, width: min(s.width, max(0, bounds.width - x - Metrics.tabContentInset)), height: s.height)
     // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`). It shows
     // only while its area has the focus: drawn then, and left as it was while it fades out (the leaving icon keeps its
@@ -234,7 +234,7 @@ final class SectionLabel: NSView {
 }
 
 /// "New Page" / "New Side Page" (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in AppKit): a pill-tall row 2 pt
-/// in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary, at 80 % until hovered;
+/// in from top and bottom, ＋ (as tall as a favicon, in its column) then the name in secondary, at 80 % until hovered;
 /// hovered, the ＋ takes the accent (accentAlt in Side) and the row its color at 10 % (r10); 0.2 s ease between. Its
 /// keys in a tooltip on its right. With the Pinned section (Classic sidebar off) it's always there, reads "New Main Page"
 /// next to a Side section, stays while a page is dragged and is lit when it's the drop's target with no slot to show;
@@ -442,12 +442,9 @@ final class CreatePageRow: NSView, HoversUnderModal {
     let iconColor: NSColor = on ? (inSide ? shown.accentAltIcon : shown.accentIcon) : .textSecondary
     let title = self.title
     let scale = window?.backingScaleFactor ?? 2
-    if let image = SymbolImages.image("plus", pointSize: RowSize.symbol(15), weight: .medium, color: iconColor, appearance: appearance,
-                                     scale: scale) {
-      image.apply(to: plus)
-      // Centered on whole pixels (it was a pixel high), where a page's favicon is.
-      plus.frame = Pixel.centered(image.size, on: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), scale: scale)
-    }
+    // Where a page's favicon is, as tall.
+    RowGlyph.place("plus", weight: .regular, color: iconColor, in: plus,
+                   center: CGPoint(x: Metrics.tabContentInset + RowSize.favicon / 2, y: pill.midY), appearance: appearance, scale: scale)
     if label.stringValue != title { label.stringValue = title }
     label.textColor = .textSecondary
     let s = label.intrinsicContentSize

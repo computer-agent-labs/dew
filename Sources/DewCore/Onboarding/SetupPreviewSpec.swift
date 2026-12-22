@@ -160,7 +160,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   /// With the workspace row, how much lower the sidebar's parts are than with the column: the favorites no longer center on
   /// the first tile (`TabColumnView`), and the column sits `rowTopExtra` lower under the top bar; measured against the app
   /// (`pixel-preview-parity`).
-  public static let rowDrop: CGFloat = 4
+  public static let rowDrop: CGFloat = 6
 
   /// The page list as the app lays it out at its Default spacing (`SidebarSpacing.default`): 30 pt pills, 36 pt apart.
   public static let rowPitch: CGFloat = SidebarSpacing.default.rowPitch

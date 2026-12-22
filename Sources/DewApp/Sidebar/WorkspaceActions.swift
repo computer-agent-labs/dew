@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The workspace's actions row under its title (Rows/WorkspaceActionsRow.swift, in AppKit): 22 pt, a hairline (0.5 pt,
-/// primary at 14 %) from 7 pt in to 8 pt before the buttons, then Tidy's broom (a 15 pt glyph in a 26 pt box, primary at
+/// primary at 14 %) from 7 pt in to 8 pt before the buttons, then Tidy's broom (as tall as a favicon, in a 26 pt box, primary at
 /// 65 %, 90 % hovered over a primary 8 % chip) and Clear (12 pt medium, primary at 65 %, raspberry hovered over a
 /// raspberry 12 % chip), 4 pt apart, 7 pt corners; disabled at 45 %. Hovers ease over 0.15 s. Hovering Clear previews
 /// what it closes (`hoveringCleanUp`).
@@ -57,6 +57,7 @@ final class WorkspaceActions: NSView {
     hairline.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(hairline)
     layer?.addSublayer(wave.layer)
+    broom.broomSide = RowSize.broom
     addSubview(broom)
     addSubview(clear)
     addSubview(pinMark)
@@ -507,6 +508,8 @@ final class WorkspaceActions: NSView {
 
   /// The broom or Clear: a chip that fills while hovered.
   final class ChipButton: NSView, HoversUnderModal {
+    /// The broom's drawing's side: 15 pt in the strip, `RowSize.broom` on the sidebar's line.
+    var broomSide: CGFloat = 15 { didSet { if broomSide != oldValue { needsLayout = true } } }
     /// The first click into a window that isn't key (or with Dew behind) presses it.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// `icon`: one of the person's own buttons (or a bar's built-in moved here), drawn as the broom is.
@@ -623,10 +626,13 @@ final class WorkspaceActions: NSView {
         // color: the action's themed ground supplies its hover level.
         chip.backgroundColor = (hovering ? ThemeLevels.of(ground).background3Glass : .clear).cgColor(in: appearance)
         // On whole pixels (at 5.5, 3.5 pt the broom was blurred).
-        let box = Pixel.centered(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        let scale = window?.backingScaleFactor ?? 2
+        let side = Pixel.round(broomSide, scale: scale)
+        let rise = broomSide == RowSize.broom ? RowSize.broomRise : 0
+        let box = Pixel.centered(CGSize(width: side, height: side), on: CGPoint(x: bounds.midX, y: bounds.midY - rise), scale: scale)
         glyph.isHidden = sweeping
         if sweeping {
-          sweep.show(frame: box) { [weak self] image in self?.tinted(image, .textPrimary, size: 15) }
+          sweep.show(frame: box) { [weak self] image in self?.tinted(image, .textPrimary, size: side) }
           sweep.start()
         } else {
           sweep.stop()
@@ -639,7 +645,7 @@ final class WorkspaceActions: NSView {
           let opacity: Float = isEnabled ? 1 : 0.5 * 0.45
           // AppKit's raster of the SVG, tinted.
           if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
-            glyph.contents = tinted(image, ink, size: 15)
+            glyph.contents = tinted(image, ink, size: side)
             glyph.opacity = opacity
           }
         }

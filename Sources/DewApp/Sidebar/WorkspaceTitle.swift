@@ -231,12 +231,9 @@ final class WorkspaceTitle: NSView {
       hatSize = drawn.size
     }
     // Omit the icon when it would repeat the incognito hat.
-    let box = RowSize.workspaceTitleIcon
     let drawn = shown.icon.flatMap { icon in
       !(shown.isPrivate && shown.incognitoIcon)
-        ? WorkspaceIconImage.draw(icon, glyph: shown.glyph, loaded: shown.loadedIcon, color: nil, fontSize: RowSize.workspaceTitleSymbol,
-                                  weight: .regular, box: box, imageCornerRadius: 4, maxGlyphWidth: RowSize.workspaceTitleGlyphWidth,
-                                  appearance: appearance, scale: scale) : nil
+        ? WorkspaceIconImage.title(icon, glyph: shown.glyph, loaded: shown.loadedIcon, appearance: appearance, scale: scale) : nil
     }
     icon.isHidden = drawn == nil
     icon.contents = drawn?.image

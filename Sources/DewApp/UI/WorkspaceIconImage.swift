@@ -126,6 +126,34 @@ enum WorkspaceIconImage {
     }
   }
 
+  /// The icon beside the workspace's name in the sidebar, in its box (`RowSize.workspaceTitleIcon`): what's seen of it is
+  /// `RowSize.workspaceTitleInk` tall whatever kind it is, so the title is as far from the favorites above it and the
+  /// pages under it in every workspace. (A picture filled the whole box and an emoji stood taller than a symbol.) Only an
+  /// icon too flat for its column is shorter.
+  static func title(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph?, loaded: NSImage?, appearance: NSAppearance,
+                    scale: CGFloat) -> Drawn? {
+    let box = RowSize.workspaceTitleIcon, height = RowSize.workspaceTitleInk
+    let name: String
+    switch icon {
+    case .symbolOrEmoji(let s): name = s
+    case .image(_, let fallback), .favicon(_, let fallback):
+      if special == nil, loaded != nil {
+        let inset = (box - height) / 2
+        return draw(icon, loaded: loaded, color: nil, fontSize: height, weight: .regular, box: height, imageCornerRadius: 3, maxGlyphWidth: nil,
+                    appearance: appearance, scale: scale)
+          .map { Drawn(image: $0.image, frame: $0.frame.offsetBy(dx: inset, dy: inset), scale: $0.scale) }
+      }
+      name = fallback
+    }
+    func drawn(_ fontSize: CGFloat, _ scale: CGFloat) -> Drawn? {
+      draw(icon, glyph: special, loaded: nil, color: nil, fontSize: fontSize, weight: .regular, box: box, imageCornerRadius: nil,
+           maxGlyphWidth: RowSize.workspaceTitleGlyphWidth, appearance: appearance, scale: scale)
+    }
+    let fontSize = InkFit.fontSize(special.map { "glyph \($0.rawValue)" } ?? "title \(name)", from: RowSize.workspaceTitleSymbol, height: height,
+                                   maxWidth: box + 1, scale: scale) { drawn($0, $1)?.image }
+    return drawn(fontSize, scale)
+  }
+
   /// For callers not yet handed the image (their files' owners move them to `draw(_:loaded:…)`): reads the loader here.
   static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight,
                    box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {

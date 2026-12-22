@@ -14,6 +14,12 @@ final class PixelSidebarSpacingSuites: E2ESuiteProvider {
       s.test("spacing matrix: standard, hover, folders, split", timeout: 360, requires: needs) { ctx in
         try await PixelSidebarSpacing.run(ctx)
       }
+      s.test("layout matrix: placements, address, favorites, pins", timeout: 1800, requires: needs) { ctx in
+        try await PixelSidebarSpacing.runLayouts(ctx)
+      }
+      s.test("title icons: a picture, an emoji and a symbol are seen as tall as each other", timeout: 240, requires: needs) { ctx in
+        try await PixelSidebarSpacing.runTitleIcons(ctx)
+      }
     }]
   }
 }
@@ -68,7 +74,10 @@ private enum PixelSidebarSpacing {
     let title = E2EViewFrames.frame("sidebar.workspaceTitle", in: w)
     let newPage = E2EViewFrames.frame("sidebar.newPage", in: w)
     let applets = E2EViewFrames.frame("applets", in: w)
+    let askDew = E2EViewFrames.frame("topbar.dewAgent", in: w)
+    let address = E2EViewFrames.frame("sidebar.address.titleBar", in: w)
     ctx.log("[\(label)] title=\(String(describing: title)) applets=\(String(describing: applets)) newPage=\(String(describing: newPage))")
+    ctx.log("[\(label)] askDew=\(String(describing: askDew)) address=\(String(describing: address))")
     for (name, tab) in tabs {
       let row = d.e2eSidebarRowFrame(tabID: tab.id.uuidString)
       ctx.log("[\(label)] row \(name)=\(String(describing: row))")
@@ -276,6 +285,7 @@ private enum PixelSidebarSpacing {
     await E2EInput.hover(to: away, in: w)
     await ctx.sleep(0.9)
 
+    await expectPreviewInPlace(ctx, app, "split-unpinned")
     logFrames(ctx, d, w, label: "split-unpinned", tabs: [("se1", se1), ("se2", se2), ("ses1", ses1)])
     for scheme in schemes {
       app.colorScheme = scheme
@@ -288,12 +298,14 @@ private enum PixelSidebarSpacing {
 
     app.sidebarSpacing = .spacious
     await ctx.sleep(0.6)
-    for (ws, label, select) in [(work, "spacious-standard", spec), (research, "spacious-folders", overview), (builder, "spacious-split", mPinned)] {
+    for (ws, label, select) in [(work, "spacious-standard", spec), (research, "spacious-folders", overview), (builder, "spacious-split", mPinned),
+                                (splitEmpty, "spacious-split-unpinned", se1)] {
       await d.e2eSelectWorkspace(id: ws.id.uuidString)
       try await ctx.waitUntil("\(label) current", timeout: 3) { app.currentWorkspace === ws }
       await d.e2eSelectTab(id: select.id.uuidString)
       await E2EInput.hover(to: away, in: w)
       await ctx.sleep(0.7)
+      await expectPreviewInPlace(ctx, app, label)
       for scheme in schemes {
         app.colorScheme = scheme
         await ctx.sleep(0.7)
@@ -416,6 +428,255 @@ private enum PixelSidebarSpacing {
         }
       }
       env.modals.dismiss()
+    }
+  }
+
+  /// The sidebar in each of its six layouts (left or right with the address on top or in the sidebar, then the top and
+  /// bottom strips), each with no favorites, one row and two rows of them, with no pinned pages, pinned pages, and a
+  /// pinned page selected, at both Sidebar spacing stops, in light and dark.
+  /// Files: `layouts/<default|spacious>/<layout>/fav<0|1|2>-<nopins|pins|pinsel>/<scheme>.png`.
+  static func runLayouts(_ ctx: E2EContext) async throws {
+    if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    try workspaceRowOn(ctx, app)
+
+    let previousScheme = app.preferences.colorScheme
+    let previousSpacing = app.sidebarSpacing
+    let previousSize = w.contentView?.bounds.size ?? contentSize
+    let previousWidth = app.layout.leftPanelWidth
+    let previousShown = app.layout.sidebarVisible
+    let previousFloating = app.layout.leftPanelFloatingEnabled
+    let previousPlacement = app.sidebarPlacement
+    let previousAddress = app.sidebarAddressSelected
+    let start = app.currentWorkspace
+    ctx.onCleanup {
+      if app.focus.focusMode { app.setFocusMode(false) }
+      app.sidebarPlacement = previousPlacement
+      app.setBoolPreference(.addressBarInSidebar, previousAddress)
+      app.sidebarSpacing = previousSpacing
+      app.colorScheme = previousScheme
+      app.layout.leftPanelWidth = previousWidth
+      app.setLeftPanel(showing: previousShown, floating: previousFloating)
+      w.setContentSize(previousSize)
+      if let start { app.actions.goToWorkspace(start) }
+    }
+
+    try await PixelScreen.moveToTwoX(w, ctx)
+    app.sidebarSpacing = .default
+    w.setContentSize(contentSize)
+    app.colorScheme = .dark
+    await ctx.sleep(0.6)
+    let content = try ctx.unwrap(w.contentView, "content view")
+    let away = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+
+    let work = app.actions.createWorkspace(title: "Work", icon: "briefcase.fill", goTo: false)
+    ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: work.id.uuidString) }
+    await d.e2eSelectWorkspace(id: work.id.uuidString)
+    try await ctx.waitUntil("Work current", timeout: 3) { app.currentWorkspace === work }
+
+    let pin1 = try await makeTab(ctx, d, app, ws: work, name: "Inbox")
+    let pin2 = try await makeTab(ctx, d, app, ws: work, name: "Linear")
+    let spec = try await makeTab(ctx, d, app, ws: work, name: "Product spec")
+    let review = try await makeTab(ctx, d, app, ws: work, name: "Design review")
+    let sub = try await makeTab(ctx, d, app, ws: work, name: "Spacing notes", parent: review)
+    let standup = try await makeTab(ctx, d, app, ws: work, name: "Weekly standup")
+    let keep = Set([pin1, pin2, spec, review, sub, standup].map(\.id))
+    for extra in work.tabs where !keep.contains(extra.id) { await d.e2eCloseTab(id: extra.id.uuidString) }
+    await d.e2eSelectTab(id: spec.id.uuidString)
+    _ = try? await ctx.readyBrowser(d, w, spec.id.uuidString, fixtureReady: false)
+
+    // Six favorites fill two rows of three at this width; the first three are one row.
+    // The profile's own favorites step aside for the run and come back after it, in their order.
+    let scope = try ctx.unwrap(work.editableFavoriteScope, "Work's favorites set")
+    let theirs = app.library.favorites(in: scope)
+    for tab in theirs { app.library.removeFavorite(tab) }
+    let favNames = ["Mail", "Docs", "Calendar", "Notes", "Music", "Chat"]
+    let favs = try favNames.map { BrowserTab(url: try ctx.fixture("/tab", ["n": $0]), title: $0) }
+    ctx.onCleanup {
+      for fav in favs where fav.isFavorite { app.library.removeFavorite(fav) }
+      for tab in theirs { app.library.insertFavorite(tab, in: scope) }
+    }
+
+    @MainActor func setFavorites(_ count: Int) {
+      for fav in favs where fav.isFavorite { app.library.removeFavorite(fav) }
+      for fav in favs.prefix(count) { app.library.insertFavorite(fav, in: scope) }
+    }
+    @MainActor func setPins(_ on: Bool) {
+      for tab in [pin1, pin2] where tab.pinned != on { app.actions.togglePin(tab, notify: false) }
+    }
+
+    let layouts: [(String, SidebarPlacement, Bool)] = [
+      ("left-top", .left, false), ("left-sidebar", .left, true),
+      ("right-top", .right, false), ("right-sidebar", .right, true),
+      ("top", .top, false), ("bottom", .bottom, false),
+    ]
+    for spacing in [SidebarSpacing.default, .spacious] {
+      app.sidebarSpacing = spacing
+      for (name, placement, addressInSidebar) in layouts {
+        if app.focus.focusMode { app.setFocusMode(false) }
+        app.sidebarPlacement = placement
+        app.setBoolPreference(.addressBarInSidebar, addressInSidebar)
+        app.setLeftPanel(showing: true, floating: false)
+        if !placement.isHorizontal { app.layout.leftPanelWidth = sidebarWidth }
+        await d.e2eSelectTab(id: spec.id.uuidString)
+        await E2EInput.hover(to: away, in: w)
+        await ctx.sleep(0.9)
+        if !placement.isHorizontal {
+          let ok = await ctx.poll(timeout: 4) { app.showsSidebarAddress == addressInSidebar }
+          ctx.log("[\(name)] address in sidebar \(app.showsSidebarAddress) (wanted \(addressInSidebar), settled \(ok))")
+        }
+        let bounds = content.bounds
+        let rect: NSRect
+        switch placement {
+        case .left: rect = NSRect(x: 0, y: 0, width: sidebarWidth + 16, height: bounds.height)
+        case .right: rect = NSRect(x: bounds.width - sidebarWidth - 16, y: 0, width: sidebarWidth + 16, height: bounds.height)
+        case .top, .bottom: rect = bounds
+        }
+        for favRows in 0...2 {
+          setFavorites(favRows * 3)
+          // Pinned pages off, on with another page selected, and on with the first pinned page selected.
+          for (pins, label, selected) in [(false, "nopins", spec), (true, "pins", spec), (true, "pinsel", pin1)] {
+            setPins(pins)
+            await d.e2eSelectTab(id: selected.id.uuidString)
+            await E2EInput.hover(to: away, in: w)
+            await ctx.sleep(0.7)
+            let state = "layouts/\(spacing.rawValue)/\(name)/fav\(favRows)-\(label)"
+            logFrames(ctx, d, w, label: state, tabs: [("inbox", pin1), ("spec", spec)])
+            if !placement.isHorizontal { await expectPreviewInPlace(ctx, app, state) }
+            for scheme in schemes {
+              app.colorScheme = scheme
+              await ctx.sleep(0.6)
+              shoot(ctx, w, state, scheme.rawValue, rect: rect)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// The preview a swipe slides in has the title and the Tidy and Clear line where the column has them: nothing jumps as
+  /// one takes the other's place.
+  static func expectPreviewInPlace(_ ctx: E2EContext, _ app: AppState, _ label: String) async {
+    _ = await ctx.poll(timeout: 3) { app.workspaceRow.swipe.view?.previewsSettledForTesting == true && app.workspaceRow.swipe.view?.debugPlaces() != nil }
+    let places = app.workspaceRow.swipe.view?.debugPlaces()
+    ctx.expect(places != nil, "[\(label)] a parked preview")
+    for place in places ?? [] {
+      let apart = place.live.flatMap { live in place.preview.map { abs($0 - live) } }
+      ctx.expect(apart.map { $0 < 0.51 } ?? false, "[\(label)] the preview's \(place.part) is where the column's is",
+                 "preview \(String(describing: place.preview)), column \(String(describing: place.live))")
+    }
+  }
+
+  /// A drawn title icon's ink, in points.
+  static func inkSize(_ drawn: WorkspaceIconImage.Drawn?) -> CGSize? {
+    drawn.flatMap { d in IconGlyph.inkPixels(d.image).map { CGSize(width: $0.width / d.scale, height: $0.height / d.scale) } }
+  }
+
+  /// Every kind of workspace icon in the title, and folders with an emoji and a symbol under it, at both spacings: the
+  /// title's icon is `SidebarSpacing.titleIconHeight` tall (less only when it's too flat for its column), so the gaps above
+  /// and below it don't depend on the workspace.
+  static func runTitleIcons(_ ctx: E2EContext) async throws {
+    if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    try workspaceRowOn(ctx, app)
+    let previousScheme = app.colorScheme
+    let previousSpacing = app.sidebarSpacing
+    let previousSize = w.contentView?.bounds.size ?? contentSize
+    let previousWidth = app.layout.leftPanelWidth
+    let previousShown = app.layout.sidebarVisible
+    let previousFloating = app.layout.leftPanelFloatingEnabled
+    let previousAddress = app.sidebarAddressSelected
+    let start = app.currentWorkspace
+    let picture = FileManager.default.temporaryDirectory.appendingPathComponent("dew-title-icon-\(UUID().uuidString).png")
+    ctx.onCleanup {
+      app.sidebarSpacing = previousSpacing
+      app.colorScheme = previousScheme
+      app.setBoolPreference(.addressBarInSidebar, previousAddress)
+      app.layout.leftPanelWidth = previousWidth
+      app.setLeftPanel(showing: previousShown, floating: previousFloating)
+      w.setContentSize(previousSize)
+      if let start { app.actions.goToWorkspace(start) }
+      try? FileManager.default.removeItem(at: picture)
+    }
+    try await PixelScreen.moveToTwoX(w, ctx)
+    w.setContentSize(contentSize)
+    app.colorScheme = .dark
+    app.setBoolPreference(.addressBarInSidebar, true)
+    app.setLeftPanel(showing: true, floating: false)
+    app.layout.leftPanelWidth = sidebarWidth
+
+    // Dew's own glyphs, as drawn: no workspace of a person's shows them.
+    let scale: CGFloat = 2
+    let tall = SidebarSpacing.titleIconHeight
+    for glyph in SpecialWorkspaceGlyph.allCases {
+      let ink = try ctx.unwrap(inkSize(WorkspaceIconImage.title(.symbolOrEmoji("star.fill"), glyph: glyph, loaded: nil,
+                                                               appearance: w.effectiveAppearance, scale: scale)), "\(glyph.rawValue)'s ink")
+      ctx.log("title icon glyph \(glyph.rawValue): \(ink.width) x \(ink.height)")
+      ctx.expect(ink.height <= tall && (ink.height >= tall - 1 || ink.width >= 20), "\(glyph.rawValue) is a title icon's height", "\(ink)")
+    }
+
+    // A full-bleed picture, as a site's or a person's own icon is.
+    let side = 64
+    let bitmap = try ctx.unwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), "a bitmap")
+    bitmap.setFillColor(CGColor(red: 1, green: 0.85, blue: 0.7, alpha: 1))  // color: a test picture
+    bitmap.fill(CGRect(x: 0, y: 0, width: side, height: side))
+    let png = try ctx.unwrap(bitmap.makeImage().flatMap { E2ECapture.pngData($0) }, "a picture")
+    try png.write(to: picture)
+
+    let kinds = [("picture", "star.fill"), ("emoji", "🥷"), ("emoji-round", "🍊"), ("letter", "C"), ("tall", "bolt.fill"),
+                 ("page", "doc.fill"), ("wide", "laptopcomputer"), ("briefcase", "briefcase.fill")]
+    var made: [(name: String, ws: Workspace)] = []
+    for (name, icon) in kinds {
+      let ws = app.actions.createWorkspace(title: "Work", icon: icon, goTo: false)
+      if name == "picture" { ws.iconURL = picture }
+      made.append((name, ws))
+    }
+    ctx.onLateCleanup { for (_, ws) in made { await d.e2eDeleteWorkspace(id: ws.id.uuidString) } }
+    let favs = try ["Mail", "Docs", "Calendar"].map { BrowserTab(url: try ctx.fixture("/tab", ["n": $0]), title: $0) }
+    let away = NSPoint(x: contentSize.width - 60, y: contentSize.height / 2)
+
+    for (name, ws) in made {
+      await d.e2eSelectWorkspace(id: ws.id.uuidString)
+      try await ctx.waitUntil("\(name) current", timeout: 3) { app.currentWorkspace === ws }
+      if name == made[0].name, let scope = ws.editableFavoriteScope {
+        let theirs = app.library.favorites(in: scope)
+        for tab in theirs { app.library.removeFavorite(tab) }
+        for fav in favs { app.library.insertFavorite(fav, in: scope) }
+        ctx.onCleanup {
+          for fav in favs where fav.isFavorite { app.library.removeFavorite(fav) }
+          for tab in theirs { app.library.insertFavorite(tab, in: scope) }
+        }
+      }
+      let first = try await makeTab(ctx, d, app, ws: ws, name: "Inbox")
+      let inFolder = try await makeTab(ctx, d, app, ws: ws, name: "Notes")
+      let inOther = try await makeTab(ctx, d, app, ws: ws, name: "Drafts")
+      let last = try await makeTab(ctx, d, app, ws: ws, name: "Linear")
+      let keep = Set([first, inFolder, inOther, last].map(\.id))
+      for extra in ws.tabs where !keep.contains(extra.id) { await d.e2eCloseTab(id: extra.id.uuidString) }
+      app.actions.togglePin(first, notify: false)
+      for (page, title, icon) in [(inFolder, "Fruit", "🍊"), (inOther, "Stars", "star.fill")] {
+        guard let folder = app.actions.createFolder(in: ws, name: title, pinned: false) else { continue }
+        app.actions.move([page], into: folder)
+        app.actions.setIcon(icon, for: folder)
+        folder.isCollapsed = true
+      }
+      await d.e2eSelectTab(id: last.id.uuidString)
+      if name == "picture" {
+        try await ctx.waitUntil("the picture loads", timeout: 5) { WorkspaceIconImage.loadedImage(ws.workspaceIcon) != nil }
+      }
+      let ink = try ctx.unwrap(inkSize(WorkspaceIconImage.title(ws.workspaceIcon, glyph: nil, loaded: WorkspaceIconImage.loadedImage(ws.workspaceIcon),
+                                                               appearance: w.effectiveAppearance, scale: scale)), "\(name)'s ink")
+      ctx.log("title icon \(name): \(ink.width) x \(ink.height)")
+      ctx.expect(ink.height <= tall && (ink.height >= tall - 1 || ink.width >= 20), "\(name) is a title icon's height", "\(ink)")
+      for spacing in SidebarSpacing.allCases {
+        app.sidebarSpacing = spacing
+        await E2EInput.hover(to: away, in: w)
+        await ctx.sleep(0.8)
+        shoot(ctx, w, "title-icons/\(spacing.rawValue)", name)
+      }
     }
   }
 

@@ -758,6 +758,8 @@ final class Favorites: NSView {
 @MainActor
 final class FavoritesPill: NSView {
   static let height: CGFloat = 20
+  /// The pill: at least 1 pt clear of the edge above and of the title's glyphs, in the gap between them.
+  static var pillHeight: CGFloat { min(18, DewSidebarSpacing.current.blockGap - 2) }
   private let app: AppState
   private let pillMorph = DropPillWithLines()
   private let glyph = StillLayer()
@@ -835,7 +837,7 @@ final class FavoritesPill: NSView {
     let glyphW = image.map { $0.size.width + 5 } ?? 0
     let textW = ceil(ts.width) - 4
     let pillRect = pillMorph.update(
-      in: bounds, centerY: bounds.midY, pillWidth: glyphW + textW + 22, pillHeight: 18,
+      in: bounds, centerY: bounds.midY, pillWidth: glyphW + textW + 22, pillHeight: Self.pillHeight,
       expanded: false, expandedRect: bounds, inset: Metrics.tabContentInset - 4,
       color: color, appearance: appearance, animate: false
     )
