@@ -1642,7 +1642,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     let all = WebKitFieldScripts.pageScripts(controller.userScripts, replacing: fieldScripts, with: scripts)
     fieldScripts = scripts
     controller.removeAllUserScripts()
-    for script in all { controller.addUserScript(script) }
+    for script in WebKitFieldScripts.toAdd(all, kept: controller.userScripts) { controller.addUserScript(script) }
   }
 
   /// A login or address script's message (`[name, body]`): passed on when it fits its frame's token

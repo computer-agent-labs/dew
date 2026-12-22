@@ -50,12 +50,20 @@ public enum WebKitFieldScripts {
     return out
   }
 
-  /// A page's user scripts once Dew's go from `previous` to `scripts`: Dew's first, then every other script (WebKit's
-  /// extension controller's, DevTools'), in its order. WebKit runs a document's scripts in that order, so an extension's
-  /// page-world wrapper (of `navigator.credentials`, say) is always outside Dew's passkey script, as on a Chromium
-  /// page, however late Dew's change comes.
+  /// A page's user scripts once Dew's go from `previous` to `scripts`: Dew's first, then every other script (DevTools'),
+  /// in its order. WebKit runs a document's scripts in that order, so one added after the page was made stays outside
+  /// Dew's however late Dew's change comes. An extension's content scripts (WebKit's extension controller's) aren't
+  /// among what goes back: `removeAllUserScripts` never takes them out (`toAdd`), so after a change they stay where they
+  /// were, ahead of Dew's new scripts, and run before them.
   public static func pageScripts<S: AnyObject>(_ current: [S], replacing previous: [S], with scripts: [S]) -> [S] {
     scripts + current.filter { script in !previous.contains { $0 === script } }
+  }
+
+  /// What to add after `removeAllUserScripts` for the page to have `scripts`: what that call left (`kept`, WebKit's
+  /// extension controller's content scripts, which it never takes out) stays where it is and isn't added again, or the
+  /// page would list it twice.
+  public static func toAdd<S: AnyObject>(_ scripts: [S], kept: [S]) -> [S] {
+    scripts.filter { script in !kept.contains { $0 === script } }
   }
 
   /// `script` (with its prelude and the bridge) as one program for Dew's world: run in a frame whose document is

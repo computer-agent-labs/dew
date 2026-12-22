@@ -131,8 +131,9 @@ final class WebKitFieldScriptsTests: XCTestCase {
     XCTAssertEqual(WebKitFieldScripts.scripts(for: [chromiumOnly]), [])
   }
 
-  /// A page's other scripts stay when Dew's change, and Dew's run first however late the change comes: a page-world
-  /// script an extension added after the page was made (a wrapper of `navigator.credentials`) stays outside Dew's.
+  /// A page's other scripts that `removeAllUserScripts` takes out (DevTools') stay when Dew's change, and Dew's run first
+  /// however late the change comes: one added after the page was made stays outside Dew's. (An extension's content
+  /// scripts are never taken out: the test below.)
   func testDewsScriptsRunFirstWhenTheyChangeOnAPageWithOthers() async throws {
     let configuration = WKWebViewConfiguration()
     let controller = configuration.userContentController
@@ -156,6 +157,58 @@ final class WebKitFieldScriptsTests: XCTestCase {
     try await until { self.waiter.done }
     let order = try await page("window.order") as? [String]
     XCTAssertEqual(order, ["dew-2a", "dew-2b", "extension"])
+  }
+
+  /// A real extension's content script (WebKit's extension controller's), which `removeAllUserScripts` never takes out:
+  /// once in the page however often Dew's scripts change, and it runs once per document, before Dew's changed ones.
+  func testAnExtensionsContentScriptStaysOnceWhenDewsScriptsChange() async throws {
+    guard #available(macOS 15.4, *) else { throw XCTSkip("WebKit runs extensions from macOS 15.4") }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-extension-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try """
+      {"manifest_version": 3, "name": "Content script", "version": "1",
+       "content_scripts": [{"matches": ["<all_urls>"], "js": ["cs.js"], "run_at": "document_start"}]}
+      """.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+    try "document.documentElement.dataset.runs = String(Number(document.documentElement.dataset.runs || 0) + 1)"
+      .write(to: folder.appendingPathComponent("cs.js"), atomically: true, encoding: .utf8)
+    let context = WKWebExtensionContext(for: try await WKWebExtension(resourceBaseURL: folder))
+    context.setPermissionStatus(.grantedExplicitly, for: WKWebExtension.MatchPattern.allURLs())
+    let extensions = WKWebExtensionController()
+    try extensions.load(context)
+    defer { try? extensions.unload(context) }
+    let configuration = WKWebViewConfiguration()
+    configuration.webExtensionController = extensions
+    let controller = configuration.userContentController
+    webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
+    try await until { !controller.userScripts.isEmpty }
+    // `userScripts` follows the controller's later changes: each read here is copied (`map`).
+    let fromExtension = controller.userScripts.map { $0 }
+    func set(_ previous: [WKUserScript], _ scripts: [WKUserScript]) {
+      let all = WebKitFieldScripts.pageScripts(controller.userScripts, replacing: previous, with: scripts)
+      controller.removeAllUserScripts()
+      for script in WebKitFieldScripts.toAdd(all, kept: controller.userScripts) { controller.addUserScript(script) }
+    }
+    let dew = (0..<3).map { _ in
+      WKUserScript(source: "document.documentElement.dataset.before = document.documentElement.dataset.runs || 'none'",
+                   injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world)
+    }
+    set([], [dew[0]])
+    set([dew[0]], [dew[1]])
+    set([dew[1]], [dew[2]])
+    let scripts = controller.userScripts.map { $0 }
+    XCTAssertEqual(scripts.filter { script in fromExtension.contains { $0 === script } }.count, fromExtension.count,
+                   "the extension's script once")
+    XCTAssertEqual(scripts.count, fromExtension.count + 1,
+                   "and Dew's last one: \(scripts.map { $0.source.prefix(12) }) from the extension \(fromExtension.map { $0.source.prefix(12) })")
+    waiter = LoadWaiter()
+    webView.navigationDelegate = waiter
+    webView.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: URL(string: "https://login.example.com/"))
+    try await until { self.waiter.done }
+    let runs = try await page("document.documentElement.dataset.runs") as? String
+    XCTAssertEqual(runs, "1", "it runs once")
+    let before = try await page("document.documentElement.dataset.before") as? String
+    XCTAssertEqual(before, "1", "before Dew's")
   }
 
   /// Each way the scripts can be built (`FieldsClick`) stays one function expression, so its hooks are kept.

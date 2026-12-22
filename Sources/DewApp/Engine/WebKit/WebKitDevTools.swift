@@ -303,14 +303,14 @@ final class WebKitDevTools {
   }
 
   /// WebKit can't take one user script out: they all go, and the rest (Dew's own, bindings, other added ones) come back
-  /// in their order.
+  /// in their order, but for the extensions' content scripts, which WebKit keeps (`WebKitFieldScripts.toAdd`).
   private func removeNewDocumentScript(_ id: String) {
     guard let controller = webView?.configuration.userContentController,
           let index = newDocumentScripts.firstIndex(where: { $0.id == id }) else { return }
     let removed = newDocumentScripts.remove(at: index).script
     let rest = controller.userScripts.filter { $0 !== removed }
     controller.removeAllUserScripts()
-    for script in rest { controller.addUserScript(script) }
+    for script in WebKitFieldScripts.toAdd(rest, kept: controller.userScripts) { controller.addUserScript(script) }
   }
 
   // MARK: Layout and pictures
