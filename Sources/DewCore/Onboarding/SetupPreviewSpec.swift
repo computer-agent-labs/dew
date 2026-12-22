@@ -2,7 +2,8 @@ import Foundation
 
 /// What the app preview on the sign-in and setup card shows (the app's window, rebuilt at its real sizes and scaled to
 /// fit): the example profile (the sign-in's), or the user's own library once an import landed or they started fresh, and
-/// what a setup step marks on it (rings and badges, a toast, Lazy Search or macOS's prompt over the page, the look's tint).
+/// what a setup step marks on it (tags naming where things land, a toast, Lazy Search or macOS's prompt over the page, the
+/// look's tint).
 public struct SetupPreviewSpec: Equatable, Sendable {
   /// An icon in the preview.
   public enum Icon: Hashable, Sendable {
@@ -29,13 +30,23 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     case adDemo
   }
 
-  /// An accent ring around a part of the app a step sets up, with a badge matching its row on the left.
+  /// A part of the app a step sets up (What comes over: where a kind lands), tagged with where it lands in Dew.
   public enum Highlight: Hashable, Sendable {
     /// `count`: the workspace tiles it holds (not the rail's "+").
     case favorites, workspaces(count: Int), pinned(rows: Int), folder(at: Int, pages: Int)
 
-    /// The row's symbol, on the badge.
-    public var badge: String {
+    /// Where it lands in Dew, on its tag.
+    public var place: String {
+      switch self {
+      case .favorites: "Favorites"
+      case .workspaces: "Workspaces"
+      case .pinned: "Pinned pages"
+      case .folder: "Folders"
+      }
+    }
+
+    /// Its row's symbol, on its tag.
+    public var symbol: String {
       switch self {
       case .favorites: return "star.fill"
       case .workspaces: return "square.stack.3d.up.fill"
@@ -63,34 +74,16 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
     private var columnRect: CGRect {
       switch self {
-      // Its top a little under the toolbar's icons, so its badge clears them.
+      // Its top a little under the toolbar's icons.
       case .favorites: return CGRect(x: 58, y: 42, width: 254, height: 99)
       case let .workspaces(count):
         let tiles = CGFloat(max(1, count))
         return CGRect(x: 4, y: 42, width: 48, height: tiles * 38 + (tiles - 1) * 6 + 10)
-      // 4 pt clear of the pills and the folder's card on the right, 5 pt short of the page; the folder's ring hugs its card.
+      // 4 pt clear of the pills and the folder's card on the right, 5 pt short of the page; the folder's hugs its card.
       case let .pinned(rows): return CGRect(x: 56, y: 198, width: 255, height: CGFloat(rows) * 40 - 2)
       case let .folder(at, pages): return CGRect(x: 56, y: 206 + CGFloat(at) * 40, width: 255, height: 40 + CGFloat(pages) * 40 + 2)
       }
     }
-
-    /// The badge's center, on its own ring's line: the favorites' on the top edge, the workspaces' hanging from the rail's
-    /// foot (in the "+"'s place), the rest on their left edge, level with the ring's middle. With the workspace row the
-    /// sidebar reaches the window's edge, so the badges other than the favorites' sit on the ring's right edge instead.
-    public var badgeCenter: CGPoint { badgeCenter(row: false) }
-
-    public func badgeCenter(row: Bool, lineRoom: CGFloat = 0) -> CGPoint {
-      let rect = rect(row: row, lineRoom: lineRoom)
-      switch self {
-      case .favorites: return CGPoint(x: rect.midX, y: rect.minY)
-      case _ where row: return CGPoint(x: rect.maxX, y: rect.midY)
-      case .workspaces: return CGPoint(x: rect.midX, y: rect.maxY + 13)
-      default: return CGPoint(x: rect.minX - 8, y: rect.midY)
-      }
-    }
-
-    /// The badge's diameter, in the window's points.
-    public static let badgeSize: CGFloat = 27
   }
 
   /// Over the page.
@@ -118,10 +111,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var items: [Item]
   public var page: Page
   public var highlights: [Highlight] = []
-  /// Each ring gets its badge.
-  public var badges = false
-  /// The rings and badges in green (it landed), keeping their symbols.
-  public var checkBadges = false
+  /// The tags in green with a check: it landed.
+  public var landed = false
   /// Empty favorite places show a "+" in their well (a free spot, waiting for a pick).
   public var dashedEmpty = false
   /// The favorite place an app tile dragged over the preview lands in (Pick your apps): its app drawn there faded, the
@@ -358,7 +349,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
   // MARK: What a step marks
 
-  /// Rings (with badges) around where `targets` land in this spec: the workspaces, the favorites, the pinned pages at the
+  /// Where `targets` land in this spec (tagged): the workspaces, the favorites, the pinned pages at the
   /// top of the list, the first folder.
   public func highlights(for targets: Set<SetupImportTarget>) -> [Highlight] {
     var out: [Highlight] = []
@@ -372,6 +363,34 @@ public struct SetupPreviewSpec: Equatable, Sendable {
        case .folder(_, _, let pages) = items[index] {
       // Rows above it are pages (a folder above would sit higher): its place in rows.
       out.append(.folder(at: index, pages: pages.count))
+    }
+    return out
+  }
+
+  /// The app with only what `targets` brings (What comes over: an unticked kind leaves the picture): the favorites'
+  /// places empty, one workspace, no pinned pages, no folder (its selected page stays, loose, so the page shown keeps
+  /// its row); with nothing of the sidebar, an indented page is a plain one.
+  public func keeping(_ targets: Set<SetupImportTarget>) -> SetupPreviewSpec {
+    var out = self
+    if !targets.contains(.favorites) { out.favorites = favorites.map { _ -> Icon? in nil } }
+    if !targets.contains(.workspaces) { out.workspaces = Array(workspaces.prefix(1)) }
+    if !targets.contains(.pinnedPages) {
+      out.items = out.items.filter { if case .page(_, _, true, _, _) = $0 { return false } else { return true } }
+    }
+    if !targets.contains(.folders) {
+      out.items = out.items.flatMap { item -> [Item] in
+        guard case .folder(_, _, let pages) = item else { return [item] }
+        return pages.compactMap { page in
+          if case let .page(icon, title, pinned, true, _) = page { return .page(icon: icon, title: title, pinned: pinned, selected: true) }
+          return nil
+        }
+      }
+    }
+    if targets.isEmpty {
+      out.items = out.items.map { item in
+        if case let .page(icon, title, pinned, selected, true) = item { return .page(icon: icon, title: title, pinned: pinned, selected: selected) }
+        return item
+      }
     }
     return out
   }

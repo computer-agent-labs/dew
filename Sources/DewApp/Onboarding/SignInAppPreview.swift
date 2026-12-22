@@ -311,7 +311,7 @@ enum PreviewShadow {
 /// of three, `FavoriteGrid`; an empty place a carved well, or a "+" waiting for a pick), the workspace's title and pages
 /// (folders among them, on their carved cards), the page card (its top bar and the site's picture, or Dew's new page,
 /// nothing on it), then what a step marks on it: Lazy Search over the window, a glass toast ("Imported from Arc"), the
-/// rings and their badges, macOS's default-browser prompt; while the real prompt is up, the window blurred under the
+/// tags, macOS's default-browser prompt; while the real prompt is up, the window blurred under the
 /// note to answer it.
 ///
 /// Drawn from its top left at `scale`; its frame is the owner's (the setup's look tiles clip it). Light or dark as its
@@ -1001,11 +1001,10 @@ final class PreviewWindow: NSView {
       }
       d.ink("ws.\(i).icon", PreviewWorkspaceIcon.drawn(icon, size: 21, color: t.icon, d: d), in: g, center: middle)
     }
-    // The rail's "+" makes room for the workspaces' badge when they're marked.
+    // The rail's "+".
     let plus = d.group("ws.plus", in: root, frame: CGRect(x: wsX, y: 47 + bandOffset + CGFloat(spec.workspaces.count) * pitch, width: tile, height: tile))
     targets.append((part: .workspacePlus, layer: plus))
-    d.ink("ws.plus.glyph", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: plus, center: middle,
-          opacity: spec.badges && spec.highlights.contains(where: \.isWorkspaces) ? 0 : 1)
+    d.ink("ws.plus.glyph", d.symbol("plus", size: 15, weight: .medium, color: t.muted), in: plus, center: middle)
   }
 
   /// The workspace row's foot of the sidebar (`sidebarFoot`, as `SidebarView`'s): All workspaces' box (closed, 25 pt, the
@@ -1432,31 +1431,15 @@ final class PreviewWindow: NSView {
     d.layers.color(white, "backgroundColor", d.cg(NSColor.white.withAlphaComponent(spec.pageVeil)))   // color: the example page's own white
   }
 
-  /// The rings around what the step sets up, each with its badge touching it (`Highlight.badgeCenter`): green once it
-  /// landed, keeping its symbol (SignInAppPreview.swift's `highlights` and `PreviewHighlightRing`).
+  /// What the step sets up, each with its tag beside it naming where it lands (`PreviewHighlightTag`), over a scrim on
+  /// the page: green with checks once it landed.
   private func highlights(_ d: PreviewDraw, _ t: PreviewTheme) {
     let root = marks.content
+    if !spec.highlights.isEmpty { PreviewHighlightTag.scrim(over: pageRect, in: root, d: d) }
     for (i, highlight) in spec.highlights.enumerated() {
       let lineRoom = spec.lineRoom(for: highlight)
       let rect = highlight.rect(row: row, lineRoom: lineRoom).offsetBy(dx: highlight.isWorkspaces && !row ? wsX - 11 : sx, dy: bandOffset)
-      PreviewHighlightRing.draw("ring.\(i)", in: root, frame: rect, cornerRadius: highlight.isWorkspaces ? 12 : 14,
-                                    done: spec.checkBadges, d: d)
-      guard spec.badges else { continue }
-      let center = highlight.badgeCenter(row: row, lineRoom: lineRoom).applying(.init(translationX: highlight.isWorkspaces && !row ? wsX - 11 : sx, y: bandOffset))
-      let size = SetupPreviewSpec.Highlight.badgeSize
-      let local = CGRect(x: 0, y: 0, width: size, height: size)
-      let circle = CGPath(ellipseIn: local, transform: nil)
-      let badge = d.shape("badge.\(i)", in: root, frame: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size),
-                          path: circle, fill: spec.checkBadges ? NSColor.success : SetupColors.accent)
-      badge.shadowPath = circle
-      badge.shadowColor = NSColor.black.cgColor
-      badge.shadowOpacity = 0.2
-      badge.shadowRadius = 3
-      badge.shadowOffset = CGSize(width: 0, height: PreviewShadow.down)
-      d.shape("badge.\(i).edge", in: badge, frame: local, path: CGPath(ellipseIn: local.insetBy(dx: 1, dy: 1), transform: nil), fill: nil,
-              stroke: NSColor.white.withAlphaComponent(0.9), lineWidth: 2)   // color: the badge's cut ring over the page
-      d.ink("badge.\(i).glyph", d.symbol(highlight.badge, size: 13.5, weight: .heavy, color: spec.checkBadges ? NSColor.onSuccess : NSColor.staticBackground),
-            in: badge, center: CGPoint(x: size / 2, y: size / 2))
+      PreviewHighlightTag.draw("tag.\(i)", highlight, beside: rect, pageX: pageRect.minX, in: root, done: spec.landed, d: d, t: t)
     }
   }
 
@@ -1842,21 +1825,51 @@ enum PreviewStroke {
   }
 }
 
-/// The ring around what a setup step sets up (SignInAppPreview.swift's `PreviewHighlightRing`): a soft glow (its color
-/// at 30 %, r6) and a solid 1.5 pt line inside the shape, the brand's mandarin (green once it landed).
+/// The tag beside what a setup step sets up (SignInAppPreview.swift's `PreviewHighlightTag`): over the page, which a scrim
+/// quiets (white 35 % in light, black 35 % in dark), 22 pt from its left edge, level with the part's middle (a folder's
+/// header row), a 36 pt capsule on the page's paper (white 97 % in light, 18 % in dark) with a hairline edge and a soft
+/// shadow, the part's symbol in mandarin and where it lands in Dew (17 semibold), 14 pt in; a solid 2 pt mandarin line
+/// from the part's edge to the tag. Green with a check once it landed.
 @MainActor
-enum PreviewHighlightRing {
+enum PreviewHighlightTag {
   static let doneColor = NSColor.successMark
 
-  static func draw(_ key: String, in parent: CALayer, frame: CGRect, cornerRadius: CGFloat = 14, done: Bool = false, d: PreviewDraw) {
+  static func scrim(over page: CGRect, in parent: CALayer, d: PreviewDraw) {
+    let local = CGRect(origin: .zero, size: page.size)
+    d.shape("tag.scrim", in: parent, frame: page, path: Shapes.continuous(local, radius: 10),
+            // color: the scrim that quiets the preview's page under the tag
+            fill: d.dark ? NSColor.black.withAlphaComponent(0.35) : NSColor.white.withAlphaComponent(0.35))
+  }
+
+  static func draw(_ key: String, _ highlight: SetupPreviewSpec.Highlight, beside part: CGRect, pageX: CGFloat, in parent: CALayer,
+                   done: Bool, d: PreviewDraw, t: PreviewTheme) {
     let color = done ? doneColor : SetupColors.accent
-    let local = CGRect(origin: .zero, size: frame.size)
-    let ring = d.shape(key, in: parent, frame: frame, path: Shapes.continuous(local.insetBy(dx: 0.75, dy: 0.75), radius: max(0, cornerRadius - 0.75)),
-                       fill: nil, stroke: color, lineWidth: 1.5)
-    d.layers.color(ring, "shadowColor", d.cg(color))
-    ring.shadowOpacity = 0.3
-    ring.shadowRadius = 6
-    ring.shadowOffset = .zero
+    let glyph = d.symbol(done ? "checkmark" : highlight.symbol, size: 15, weight: .bold, color: color)
+    let words = d.text(highlight.place, size: 17, weight: .semibold, color: t.text)
+    let height: CGFloat = 36, inset: CGFloat = 14, gap: CGFloat = 8
+    let glyphWidth = glyph?.size.width ?? 0, wordsWidth = words?.size.width ?? 0
+    let width = inset + glyphWidth + gap + wordsWidth + inset
+    let y: CGFloat = { if case .folder = highlight { return part.minY + 20 } else { return part.midY } }()
+    let tag = CGRect(x: pageX + 22, y: (y - height / 2).rounded(), width: width, height: height)
+    let length = max(0, tag.minX - part.maxX)
+    let line = CGMutablePath()
+    line.move(to: CGPoint(x: 0, y: 1))
+    line.addLine(to: CGPoint(x: length, y: 1))
+    d.shape(key + ".line", in: parent, frame: CGRect(x: part.maxX, y: y - 1, width: length, height: 2), path: line, fill: nil,
+            stroke: color, lineWidth: 2)
+    let local = CGRect(origin: .zero, size: tag.size)
+    let capsule = Shapes.continuous(local, radius: height / 2)
+    // color: the tag is drawn on the preview's own page paper and hairline, not the theme's
+    let body = d.shape(key, in: parent, frame: tag, path: capsule, fill: d.dark ? NSColor(white: 0.18, alpha: 1) : NSColor(white: 0.97, alpha: 1),
+                       // color: the tag's hairline on the page paper
+                       stroke: d.dark ? NSColor.white.withAlphaComponent(0.12) : NSColor.black.withAlphaComponent(0.08), lineWidth: 1)
+    body.shadowPath = capsule
+    body.shadowColor = NSColor.black.cgColor
+    body.shadowOpacity = 0.16
+    body.shadowRadius = 4
+    body.shadowOffset = CGSize(width: 0, height: 2 * PreviewShadow.down)
+    d.ink(key + ".glyph", glyph, in: body, center: CGPoint(x: inset + glyphWidth / 2, y: height / 2))
+    d.ink(key + ".words", words, in: body, center: CGPoint(x: inset + glyphWidth + gap + wordsWidth / 2, y: height / 2))
   }
 }
 

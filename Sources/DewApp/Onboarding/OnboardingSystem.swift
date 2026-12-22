@@ -265,9 +265,20 @@ final class OnboardingSystem {
     return true
   }
 
-  /// Past the account ask, signed in or not: Later's jump to the default browser (sync left alone), or on from Sync with
-  /// its choice.
-  private func goOnPastAccountAsk() {
+  /// A step's own reason for an account with none here (the agents step's plan, `SetupAgentsStep.accountAsk`): the
+  /// sign-in card asks for one with its line; signed in or Not now, the step hears it (`accountAskEnded`) and setup stays
+  /// where it is.
+  func askForAccountForStep() {
+    app?.services.setupAsksSignIn = true
+  }
+
+  /// Past the account ask, signed in or not: the step that asked hears it; else Later's jump to the default browser (sync
+  /// left alone), or on from Sync with its choice.
+  private func goOnPastAccountAsk(signedIn: Bool) {
+    if let agents, agents.accountAsk != nil {
+      agents.accountAskEnded(signedIn: signedIn)
+      return
+    }
     if laterAsked {
       laterAsked = false
       model.go(to: .defaultBrowser)
@@ -827,7 +838,7 @@ final class OnboardingSystem {
         if app.onboarding === self, app.services.setupAsksSignIn, let account = app.backend?.account, account.isSignedIn,
            account.signInStep != .askForName {
           app.services.setupAsksSignIn = false
-          self.goOnPastAccountAsk()
+          self.goOnPastAccountAsk(signedIn: true)
         }
         self.followSignIn(app)
       }
@@ -1077,12 +1088,15 @@ final class OnboardingSystem {
   /// Leaving Sync asks for an account: none here, and AI or Sync on. Both off: setup goes on without one.
   var asksForAccount: Bool { needsAccount && (aiOn || syncOn) }
 
-  /// "Not now" on the sign-in card Sync (or Later, which passes it) asked for: AI and Sync off, and on with the setup.
+  /// "Not now" on the sign-in card Sync (or Later, which passes it) asked for: AI and Sync off, and on with the setup. Asked
+  /// for a step's own reason: the step hears it, and nothing else changes.
   func declineAccount() {
-    setAI(false)
-    syncChoice = false
+    if agents?.accountAsk == nil {
+      setAI(false)
+      syncChoice = false
+    }
     app?.services.setupAsksSignIn = false
-    goOnPastAccountAsk()
+    goOnPastAccountAsk(signedIn: false)
   }
 
   /// The ad blocker isn't off (Dew's own, or an extension).

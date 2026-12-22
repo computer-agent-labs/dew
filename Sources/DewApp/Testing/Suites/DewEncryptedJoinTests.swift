@@ -373,6 +373,7 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
           app.defaults.removeObject(forKey: SyncService.Keys.cookiesChosen)
         }
         var carries = true
+        var firstShort = true
 
         /// The short setup in the window's card, on the default browser's page, with sync on as the account's routing
         /// turns it on (`syncLibraryOnNewMac`).
@@ -392,6 +393,11 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
           try await ctx.waitUntil("waiting for the key: its step after the default browser's", timeout: 30, poll: 0.3) {
             await live.syncNow()
             return live.needsHistoryKey && setup.model.path == [.defaultBrowser, .joinSync, .welcome]
+          }
+          // The short setup's first page, its three steps' dots, once.
+          if firstShort {
+            firstShort = false
+            await shoot("encrypted-join-setup-default")
           }
           try await click("setup.notNow", "Not now")
           _ = try await ctx.visibleControl("setup.page.joinSync", in: w, "the wait's step")

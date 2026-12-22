@@ -588,6 +588,7 @@ final class SignInCard: NSView, NSTextFieldDelegate {
   /// Setup's Sync (or Later, which passes it) asked for an account (`AppServices.setupAsksSignIn`): what needs it, in one line.
   private var setupAsk: String? {
     guard app.services.setupAsksSignIn, let setup = app.onboarding else { return nil }
+    if let line = setup.agents?.accountAsk { return line }
     let what = setup.aiOn && setup.syncOn ? "AI and Sync need" : setup.aiOn ? "AI needs" : "Sync needs"
     return "\(what) a Dew account, or pick Not now to turn \(setup.aiOn && setup.syncOn ? "them" : "it") off."
   }
@@ -1342,9 +1343,11 @@ final class SignInWelcomeTitle: NSView, ListRow {
   }
 }
 
-/// A card button (`SignInCardButtonStyle`): 14 pt medium, 12 × 10 pt in, r9, full width; Google and secondary white at
-/// 75 % (10 % dark) with a 10 % edge, Apple black (white dark), primary the mandarin; pressed 82 % and 98.5 %; 50 %
-/// while it can't be pressed.
+/// A card button: 14 pt medium, 12 × 10 pt in, full width, on the app's raised key (`ModalKeyFace`, design rules K7 and
+/// G14). Each face keeps its own brand: Google white with Google's ink (#1F1F1F) in light and dark, and no line round it:
+/// the key's foot is its edge (design rule G14, never an all-round edge). Apple black (white dark), primary the mandarin,
+/// secondary the quiet key's gray, a level up from the card (no tint taken from it). Hovered, the face a step up;
+/// pressed, the key goes flat, with no fade or shrink; 50 % while it can't be pressed.
 @MainActor
 final class SignInButton: NSView, ListRow {
   /// Enabled to VoiceOver as it's enabled to a click: a button that can't be pressed reads disabled.
@@ -1359,7 +1362,9 @@ final class SignInButton: NSView, ListRow {
   private let image: NSImage?
   private let symbol: String?
   private let action: () -> Void
-  private let edge = StillShapeLayer()
+  private let face = ModalKeyFace()
+  private var hovered = false { didSet { if hovered != oldValue { needsLayout = true } } }
+  private var tracking: NSTrackingArea?
   var isEnabledButton = true { didSet { needsLayout = true; if isEnabledButton != oldValue { Pointer.refresh(self) } } }
   private var pressed = false
   /// How far the sign-in intro has brought it in (`signInReveal(.button(…))`), composed with its own press and fade.
@@ -1374,11 +1379,7 @@ final class SignInButton: NSView, ListRow {
     self.action = action
     super.init(frame: .zero)
     wantsLayer = true
-    layer?.cornerRadius = 9
-    layer?.cornerCurve = .continuous
-    edge.fillColor = nil
-    edge.lineWidth = 1
-    layer?.addSublayer(edge)
+    addSubview(face)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
     DewType.track(label, 14, weight: .medium)
@@ -1403,31 +1404,46 @@ final class SignInButton: NSView, ListRow {
 
   func height(width: CGFloat) -> CGFloat { ceil(label.intrinsicContentSize.height) + 20 }
 
+  /// Google's own button colors (its sign-in branding, light theme): the face and its words.
+  // color: Google's sign-in branding: its button's white face
+  static let googleFace = NSColor.white
+  // color: Google's sign-in branding: its button's words, #1F1F1F
+  static let googleInk = NSColor(srgbRed: 0x1F / 255, green: 0x1F / 255, blue: 0x1F / 255, alpha: 1)
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
+    let lit = hovered && isEnabledButton
     let fill: NSColor
     let ink: NSColor
     switch kind {
+    case .google:
+      fill = lit ? Self.googleFace.highlighted(.low) : Self.googleFace
+      ink = Self.googleInk
     case .apple:
       // color: Apple's sign-in button, its brand's black and white
-      fill = dark ? .white : .black
+      let base: NSColor = dark ? .white : .black
+      fill = lit ? base.highlighted(.medium) : base
       // color: Apple's sign-in button's words, its brand's white or black
       ink = dark ? .black : .white
     case .primary:
-      fill = SignInCard.accent
+      let colors = ActionColors.colors(for: .mainAction, background: .staticBackground, accent: SignInCard.accent,
+                                       onAccent: SignInCard.onAccent)
+      fill = lit ? colors.hovered : colors.fill
       ink = SignInCard.onAccent
-    default:
+    case .secondary:
+      // The quiet key's own gray, a level up from the card's neutral glass (design rules K7, C2 and C8).
+      let colors = ActionColors.colors(for: .cancelAction, background: .staticBackground, accent: SignInCard.accent,
+                                       onAccent: SignInCard.onAccent)
+      fill = lit ? colors.hovered : colors.fill
       // color: no theme here: sign-in uses neutral glass by design rule C8
-      fill = .background2Glass // color: no theme here: sign-in uses neutral glass by design rule C8
       ink = .textPrimary
     }
-    layer?.backgroundColor = fill.cgColor(in: appearance)
-    edge.isHidden = kind == .apple || kind == .primary
-    edge.frame = bounds
-    edge.path = Shapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 8.5)
-    edge.strokeColor = NSColor.line.cgColor(in: appearance)
+    face.frame = bounds
+    face.fill = fill
+    face.neutral = kind != .primary
+    face.pressed = pressed
     label.textColor = ink
     let ls = label.intrinsicContentSize
     var glyphWidth: CGFloat = 0
@@ -1451,15 +1467,15 @@ final class SignInButton: NSView, ListRow {
     applyMotion()
   }
 
-  /// Its fade (disabled 50 %, pressed 82 %) and press (98.5 %) inside the intro's reveal (faded, scaled about its
-  /// middle, moved, blurred: `signInReveal`).
+  /// Its fade (disabled 50 %) and its key's press (flat) inside the intro's reveal (faded, scaled about its middle, moved,
+  /// blurred: `signInReveal`).
   private func applyMotion() {
-    alphaValue = (isEnabledButton ? (pressed ? 0.82 : 1) : 0.5) * CGFloat(introReveal.opacity)
+    alphaValue = (isEnabledButton ? 1 : 0.5) * CGFloat(introReveal.opacity)
+    face.pressed = pressed
     guard let layer else { return }
-    let s: CGFloat = pressed ? 0.985 : 1
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.transform = SignInReveal.transform(scale: s * CGFloat(introReveal.scale), dx: CGFloat(introReveal.dx), dy: CGFloat(introReveal.dy), of: layer)
+    layer.transform = SignInReveal.transform(scale: CGFloat(introReveal.scale), dx: CGFloat(introReveal.dx), dy: CGFloat(introReveal.dy), of: layer)
     CATransaction.commit()
     if introReveal.blur > 0.01 {
       if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
@@ -1473,6 +1489,20 @@ final class SignInButton: NSView, ListRow {
     pressed = on
     applyMotion()
   }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — tracks the hover for the key's hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the key's hover look
+  override func mouseEntered(with event: NSEvent) { hovered = true }
+  // Pointer action: none — the key's hover look
+  override func mouseExited(with event: NSEvent) { hovered = false }
 
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { if isEnabledButton { press(true) } }
@@ -1547,7 +1577,8 @@ final class SignInField: NSView {
   override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
 }
 
-/// A field with its arrow (`SignInFieldRow`): the field, 8 pt, the mandarin arrow (40 × 38, r9; 50 % while it can't go).
+/// A field with its arrow (`SignInFieldRow`): the field, 8 pt, the arrow on the mandarin main key (40 × 38; flat while
+/// pressed; 50 % while it can't go).
 @MainActor
 final class SignInFieldRow: NSView, ListRow {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
@@ -1567,6 +1598,8 @@ final class SignInFieldRow: NSView, ListRow {
   /// The arrow takes the first click into a window that isn't key, as the row does (`StandardButton`'s note); the
   /// field's well doesn't: the click that makes the window key doesn't focus it (the first-click spec's tap areas).
   private let arrowBox: NSView = FirstMouseFromSuperview()
+  /// The arrow's raised key (`ModalKeyFace`): the main action's, as the card's other keys.
+  private let face = ModalKeyFace()
   private var pressed = false
 
   init(field: SignInField, buttonID: String, disabled: Bool, submit: @escaping () -> Void) {
@@ -1576,9 +1609,8 @@ final class SignInFieldRow: NSView, ListRow {
     super.init(frame: .zero)
     addSubview(field)
     arrowBox.wantsLayer = true
-    arrowBox.layer?.cornerRadius = 9
-    arrowBox.layer?.cornerCurve = .continuous
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    arrowBox.addSubview(face)
     arrowBox.layer?.addSublayer(glyph)
     arrowBox.setAccessibilityRole(.button)
     arrowBox.setAccessibilityElement(true)
@@ -1602,8 +1634,10 @@ final class SignInFieldRow: NSView, ListRow {
     let fh = fieldView.height
     fieldView.frame = CGRect(x: 0, y: (bounds.height - fh) / 2, width: bounds.width - 8 - 40, height: fh)
     arrowBox.frame = CGRect(x: bounds.width - 40, y: (bounds.height - 38) / 2, width: 40, height: 38)
-    arrowBox.layer?.backgroundColor = SignInCard.accent.cgColor(in: appearance)
-    arrowBox.alphaValue = disabled ? 0.5 : (pressed ? 0.82 : 1)
+    face.frame = arrowBox.bounds
+    face.fill = SignInCard.accent
+    face.pressed = pressed
+    arrowBox.alphaValue = disabled ? 0.5 : 1
     if let g = SymbolImages.image("arrow.right", pointSize: 14, weight: .semibold, color: SignInCard.onAccent, appearance: appearance,
                                  scale: window?.backingScaleFactor ?? 2) {
       g.apply(to: glyph)
@@ -1615,7 +1649,6 @@ final class SignInFieldRow: NSView, ListRow {
   override func mouseDown(with event: NSEvent) {
     guard !disabled, arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
     pressed = true
-    arrowBox.layer?.transform = PeekSpring.transform(scale: CGSize(width: 0.97, height: 0.97), of: arrowBox.layer!, size: arrowBox.bounds.size)
     needsLayout = true
   }
 
@@ -1623,7 +1656,6 @@ final class SignInFieldRow: NSView, ListRow {
   override func mouseUp(with event: NSEvent) {
     guard pressed else { return }
     pressed = false
-    arrowBox.layer?.transform = CATransform3DIdentity
     needsLayout = true
     if arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) { submit() }
   }

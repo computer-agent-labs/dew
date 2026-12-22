@@ -28,7 +28,7 @@ final class PasswordsColumn: SetupPageColumn {
     let primary = SetupPrimaryButton(title: "Continue") { [weak system] in
       Task { await system?.model.next() }
     }
-    super.init(app: app, system: system, title: "Your passwords", subtitle: "Choose who fills them in.", primary: primary)
+    super.init(app: app, system: system, title: "Your passwords", subtitle: "", primary: primary)
     passwords.action = { [weak self] in
       guard let self else { return }
       self.managerMenu.toggle(id: "setup.passwordsMenu", choices: Self.passwordChoices(self.system), under: self.passwords)

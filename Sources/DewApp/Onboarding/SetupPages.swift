@@ -28,18 +28,18 @@ extension OnboardingSystem {
       case .pick, .profiles:
         break
       case .what, .importing:
+        // Only what's ticked, each tagged with where it lands: an unticked kind leaves the picture.
         let targets = Set(importRows.filter(isOn).compactMap(\.target))
+        spec = spec.keeping(targets)
         spec.highlights = spec.highlights(for: targets)
-        spec.badges = true
       case .done:
-        // The same rings and badges, turned green for rows that brought data.
+        // The same tags, turned green for rows that brought data.
         let landed = importRows.filter {
           BrowserImportSummary.rowResult(summary: importFlow?.summary, types: $0.types, count: $0.count,
                                          sourceName: selectedSourceName).outcome.isLit
         }
         spec.highlights = spec.highlights(for: Set(landed.compactMap(\.target)))
-        spec.badges = !landed.isEmpty
-        spec.checkBadges = true
+        spec.landed = true
       }
     case .apps:
       // The favorites there before setup, then the picks as they'll land.
@@ -244,6 +244,12 @@ final class SetupView: NSView {
     let new = makeColumn()
     columnKey = key
     column = new
+    if card.wide != (new is SetupWideColumn) {
+      // The old one leaving first, so the slot's new width doesn't lay it out again as it fades.
+      if let leaving = old as? SetupLeavable { leaving.isLeaving = true }
+      card.wide = new is SetupWideColumn
+      card.layoutSubtreeIfNeeded()
+    }
     card.columnSlot.addSubview(new)
     new.frame = card.columnSlot.bounds
     new.layoutSubtreeIfNeeded()
@@ -984,8 +990,8 @@ fileprivate final class SetupImportProfileItem: SetupButton {
 // MARK: - Import: what comes over, bringing it over, all moved in
 
 /// What comes over, then All moved in (SetupPages.swift's `ImportWhatColumn`): the browser's kinds as ticked rows (25 pt,
-/// 10 pt in, a hairline between them 37 pt in) in a well, each with its badge (where it lands in the picture) or a plain
-/// symbol, its name (and Dew's word for it), its count and a tick; while the import runs, a spinner on the kind being read
+/// 10 pt in, a hairline between them 37 pt in) in a well, each with its outline symbol, its name (and Dew's word for it,
+/// unless it's the same), its count and a tick; while the import runs, a spinner on the kind being read
 /// and a green check on the ones read, the main action filling with the progress; done, what landed lit and green, the
 /// rest dimmed. Under the list, one callout: the heads-up for the first prompt, the wait for a switch in System Settings,
 /// what went wrong and what to do (never silent), or that the browser kept everything. A browser's profiles have their
@@ -1150,7 +1156,8 @@ private final class ImportWhatColumn: SetupPageColumn {
       }
       let lit = moving ? control != nil : (result?.outcome.isLit ?? on)
       // Done: what landed (whole or partial) is lit, the rest (failed, left out) dimmed; green badge only when whole.
-      return RowState(id: row.id, symbol: row.symbol, badge: result?.outcome.showsDoneBadge ?? (!moving && row.target != nil),
+      // Landed whole: its green badge; else the outline symbol, as every row (the picture's tags carry the accent).
+      return RowState(id: row.id, symbol: row.symbol, badge: result?.outcome.showsDoneBadge ?? false,
                       done: done, title: moving ? (row.landsAs ?? row.title) : row.title,
                       landsAs: moving ? nil : row.landsAs, trailingText: text, trailingMono: mono, control: control, lit: lit, on: on)
     }
@@ -1302,9 +1309,9 @@ private final class SetupImportList: SetupBox {
   }
 }
 
-/// One kind in What comes over (`ImportWhatColumn.row`): a disc where the row has its badge in the picture (green once it
-/// landed), a plain outline symbol otherwise (14 pt medium gray, 18 wide); 9 pt; its name (12.5 pt semibold) with Dew's
-/// word after an arrow (9 pt bold, tertiary), or, done, Dew's word alone; then its count (11.5 pt, even digits, gray) and
+/// One kind in What comes over (`ImportWhatColumn.row`): its outline symbol (14 pt medium gray, 18 wide), or a green disc
+/// once it landed whole; 9 pt; its name (12.5 pt semibold) with Dew's word after an arrow (9 pt bold, tertiary) when
+/// that's another word, or, done, Dew's word alone; then its count (11.5 pt, even digits, gray) and
 /// the tick (or the spinner, or a green check) in a 14 pt box; done, what happened instead. Dimmed to 55 % unless it's on
 /// (done: unless it landed). A plain button: it takes clicks only while the kinds can be picked.
 @MainActor
@@ -1334,8 +1341,10 @@ fileprivate final class SetupImportItem: SetupButton {
       landsLabel = nil
     } else {
       titleLabel = SetupText.line(state.title, size: 12.5, weight: .semibold)
-      arrow = state.landsAs.map { _ in SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .textTertiary) }
-      landsLabel = state.landsAs.map { SetupText.line($0, size: 12.5, color: .textSecondary) }
+      // No arrow to the same name ("Favorites → Favorites").
+      let lands = state.landsAs == state.title ? nil : state.landsAs
+      arrow = lands.map { _ in SetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .textTertiary) }
+      landsLabel = lands.map { SetupText.line($0, size: 12.5, color: .textSecondary) }
     }
     trailingLabel = state.trailingText.map {
       SetupText.line($0, size: 11.5, design: state.trailingMono ? .monospacedDigit : .default, color: .textSecondary)
@@ -1944,8 +1953,9 @@ private final class SetupLookTile: SetupButton {
 // MARK: - Default browser
 
 /// Make it the default: the current default browser (its icon at 80 pt, its name) → Dew, on the same neutral glass as
-/// the other steps' lists, stretching down to the callout (macOS will ask you to confirm; or, declined, where to pick
-/// it later). Already the default: Dew alone with a green check, and Continue.
+/// the other steps' lists, stretching down to the switch (or, declined, to the callout saying where to pick it later;
+/// no explainer before macOS asks: its own prompt says it). Already the default: Dew alone with a green check, and
+/// Continue.
 @MainActor
 private final class DefaultBrowserColumn: SetupPageColumn {
   private var contentKey: String?
@@ -2031,8 +2041,6 @@ private final class SetupDefaultBrowserContent: SetupBox, SetupFlexible {
     if declined && !already {
       callout = SetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",
                                        detail: "Try again, or pick it later in System Settings › Desktop & Dock.")
-    } else if !already {
-      callout = SetupPromptCallout(icon: "cursorarrow", title: "Your Mac will ask you to confirm", detail: "Then click **Use “Dew”**.")
     } else {
       callout = nil
     }

@@ -161,16 +161,34 @@ final class SetupPreviewSpecTests: XCTestCase {
     XCTAssertEqual(SetupPreviewSpec.bundledFavicon(for: URL(string: "https://www.theverge.com/tech")), "verge")
   }
 
-  func testRingsHoldTheirPartsAndBadgesTouchThem() {
+  func testTagsMarkTheirParts() {
     let rail = SetupPreviewSpec.Highlight.workspaces(count: 3)
     XCTAssertEqual(rail.rect.height, 3 * 38 + 2 * 6 + 10, "the three spaces only, not the rail's +")
-    XCTAssertEqual(rail.badgeCenter.y, rail.rect.maxY + 13, "hanging from the rail's foot")
-    let favorites = SetupPreviewSpec.Highlight.favorites
-    XCTAssertEqual(favorites.badgeCenter, CGPoint(x: favorites.rect.midX, y: favorites.rect.minY), "on the applets' top edge")
-    let pinned = SetupPreviewSpec.Highlight.pinned(rows: 3)
-    XCTAssertEqual(pinned.badgeCenter, CGPoint(x: pinned.rect.minX - 8, y: pinned.rect.midY), "on its left edge, at its middle")
     let folder = SetupPreviewSpec.Highlight.folder(at: 3, pages: 2)
-    XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's ring hugs its card")
+    XCTAssertEqual(folder.rect.height, 40 + 2 * 40 + 2, "the folder's part hugs its card")
+    XCTAssertEqual([SetupPreviewSpec.Highlight.favorites, rail, .pinned(rows: 3), folder].map(\.place),
+                   ["Favorites", "Workspaces", "Pinned pages", "Folders"], "each tag names where it lands in Dew")
+  }
+
+  /// What comes over: an unticked kind leaves the picture, so the picture shows only what comes over.
+  func testTheExampleKeepsOnlyWhatsTicked() throws {
+    let example = SetupPreviewSpec.example
+    XCTAssertEqual(example.keeping([.workspaces, .favorites, .pinnedPages, .folders]), example, "everything ticked: as it is")
+
+    let noFolders = example.keeping([.workspaces, .favorites, .pinnedPages])
+    XCTAssertFalse(noFolders.items.contains { if case .folder = $0 { return true } else { return false } }, "the folder goes")
+    let selected = noFolders.items.compactMap { item -> String? in
+      if case let .page(_, title, _, true, _) = item { return title } else { return nil }
+    }
+    XCTAssertEqual(selected.count, 1, "the folder's selected page stays, loose: the page shown keeps its row")
+
+    let nothing = example.keeping([])
+    XCTAssertEqual(nothing.favorites, Array(repeating: nil, count: example.favorites.count), "the favorites' places empty")
+    XCTAssertEqual(nothing.workspaces, Array(example.workspaces.prefix(1)), "one workspace")
+    XCTAssertFalse(nothing.items.contains { if case .page(_, _, true, _, _) = $0 { return true } else { return false } }, "no pinned pages")
+    XCTAssertFalse(nothing.items.contains { if case .page(_, _, _, _, true) = $0 { return true } else { return false } },
+                   "nothing of the sidebar: no page stays indented")
+    XCTAssertTrue(nothing.highlights(for: []).isEmpty, "nothing tagged")
   }
 
   /// Browse in peace: the sidebar's selected row is the article on the page, just above New Page.

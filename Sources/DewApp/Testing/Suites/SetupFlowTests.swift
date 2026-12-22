@@ -236,7 +236,7 @@ extension DewAccountSuites {
       let bring = try await ctx.visibleControl("setup.primary", in: w, "Bring it over")
       ctx.expect(abs(bring.midY - continueFrame.midY) < 1, "the main action keeps its place from step to step",
                  "Continue at y \(continueFrame.midY), Bring it over at y \(bring.midY)")
-      ctx.expect(setup.previewSpec.badges && !setup.previewSpec.highlights.isEmpty, "the preview marks where each row lands")
+      ctx.expect(!setup.previewSpec.highlights.isEmpty && !setup.previewSpec.landed, "the preview tags where each row lands")
       ctx.capture(w, "setup-import-what")
       await E2EInput.click(at: NSPoint(x: bring.midX, y: bring.midY), in: w)
       try await ctx.waitUntil("all moved in", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
@@ -250,8 +250,8 @@ extension DewAccountSuites {
       // Pick your apps comes only when no favorites came over and the profile has none (a real profile may be full).
       let showsApps = favorites == 0 && favoritesBefore == 0
       ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: showsApps), "Pick your apps comes only when no applets came over")
-      ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
-                 "the preview shows the user's library, its rings and badges green")
+      ctx.expect(setup.previewSpec.landed && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
+                 "the preview shows the user's library, its tags green")
       ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
       // Its extension installs behind the page, which counts it in.
       let installer = try ctx.unwrap(flow.installer, "its extensions installing")
@@ -278,7 +278,7 @@ extension DewAccountSuites {
       ctx.expect(extensions.unpackedRecord.entries.allSatisfy { extensions.model.info($0.id) == nil }, "none loaded")
       ctx.expect(flow.folderCount == 2, "counted for their page", "\(flow.folderCount)")
       ctx.capture(w, "setup-import-done")
-      // A new account's sidebar (Classic sidebar off): the preview has the workspace row, its rings and badges in reach.
+      // A new account's sidebar (Classic sidebar off): the preview has the workspace row, its tags in reach.
       try await Self.withWorkspaceRow(app) {
         ctx.expect(setup.previewSpec.workspaceRow, "the preview draws the workspace row")
         ctx.capture(w, "setup-import-done-row")

@@ -430,13 +430,13 @@ final class SetupSymbol: SetupDecor {
 }
 
 /// A button the setup draws itself: pressed while held with the pointer on it, acting on release. `press` is its
-/// pressed look: `signIn` (82 %, 0.97; 50 % when off), `action`, the card's main action (85 %, 0.985), `quiet` (60 %;
-/// 40 % when off), or `plain` (none).
+/// pressed look: `signIn` (82 %, 0.97; 50 % when off), `action` (85 %, 0.985), `key`, a raised action key that goes flat
+/// itself (`ModalKeyFace`; no fade, no shrink), `quiet` (60 %; 40 % when off), or `plain` (none).
 @MainActor
 class SetupButton: SetupBox {
   /// Takes the first click into a window that isn't key (`StandardButton`'s note).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  enum Press { case signIn, action, quiet, plain }
+  enum Press { case signIn, action, key, quiet, plain }
 
   let press: Press
   var action: () -> Void
@@ -526,7 +526,7 @@ class SetupButton: SetupBox {
     case .quiet:
       alpha = isEnabledButton ? (isPressed ? 0.6 : 1) : 0.4
       s = 1
-    case .plain:
+    case .key, .plain:
       alpha = 1
       s = 1
     }
@@ -970,13 +970,15 @@ private final class SetupBackButton: SetupButton {
 
 // MARK: - Title and actions
 
-/// A step's title (display 32 bold, one line, never cut) and the line under it (13.5 pt gray, 2 pt between lines), 8 pt
-/// apart. An empty line isn't drawn and keeps no room: no explainer line under a step's title unless it's needed.
+/// A step's title (display 32 bold, one line, never cut) and the line under it (13.5 pt in the label color, `**bold**`
+/// runs bold, 2 pt between lines), 8 pt apart. An empty line isn't drawn and keeps no room: no explainer line under a step's title unless it's needed.
 @MainActor
 final class SetupTitle: SetupBox {
   // text-size: a step's hero title (display 32), fixed at every size.
   private let titleLabel = SetupText.line("", font: DewFont.display(32, weight: .bold))
-  private let subtitleLabel = SetupText.wrapping("", size: 13.5, color: .textSecondary)
+  /// The line under the title, in the words' own color (as the title's), its `**bold**` runs bold: one level on every
+  /// step, so a line never reads as a footnote.
+  private let subtitleLabel = SetupText.wrapping("", size: 13.5, color: .textPrimary)
   private(set) var title: String
   private(set) var subtitle: String
 
@@ -1005,7 +1007,18 @@ final class SetupTitle: SetupBox {
   private func apply() {
     titleLabel.stringValue = title
     titleLabel.setAccessibilityLabel(title)
-    SetupText.set(subtitleLabel, subtitle, size: 13.5, color: .textSecondary, lineSpacing: 2)
+    // Made again on a Text size change, as a spaced line is (`SetupText.set`).
+    DewType.untrack(subtitleLabel)
+    let text = subtitle, label = subtitleLabel
+    let fill: @MainActor () -> Void = { [weak label] in
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineSpacing = 2
+      let line = NSMutableAttributedString(attributedString: SetupText.markdown(text, size: 13.5, color: .textPrimary))
+      line.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: line.length))
+      label?.attributedStringValue = line
+    }
+    fill()
+    DewType.observe(label, fill)
   }
 
   override func height(width: CGFloat) -> CGFloat {
@@ -1025,9 +1038,10 @@ final class SetupTitle: SetupBox {
   }
 }
 
-/// The step's main action (SetupPieces.swift's `SetupPrimaryButton` in `SignInCardButtonStyle(.action)`): flat mandarin,
-/// full width, 40 pt, r9, no shadow (no glow under action buttons), its title 14 pt semibold in the paper/ink that sits
-/// on the accent, an optional symbol 7 pt after it (12 pt bold); Return presses it. While something runs, its progress
+/// The step's main action (SetupPieces.swift's `SetupPrimaryButton`): the app's main action key (design rule K7,
+/// `ActionButtonStyle(.mainAction)` on the raised key, G14: `ModalKeyFace`) in the brand's mandarin, full width, 40 pt,
+/// r8, a step lighter hovered, flat while pressed; its title 13 pt semibold in the paper/ink that sits on the accent, an
+/// optional symbol 7 pt after it (12 pt bold); Return presses it. While something runs, its progress
 /// fills it from the left in white at 22 % (ease-out 0.3 s), and it takes no clicks. `disabled` (the agents page while
 /// they're still being found): at 55 %, no clicks, no Return.
 @MainActor
@@ -1045,12 +1059,17 @@ final class SetupPrimaryButton: SetupButton {
     }
   }
   let id: String
-  private let fill = SetupLayers.quiet(StillLayer())
+  /// Hidden and still answering Return: a step whose main action lives on its content (the plans page's "Continue with
+  /// Free", on its card) keeps Return on the step's own action without a second button showing it.
+  var answersReturnWhileHidden = false
   private let progressClip = SetupLayers.quiet(StillLayer())
   private let progressBar = SetupLayers.quiet(StillLayer())
-  private let label = SetupText.line("", size: 14, weight: .semibold)
+  private let label = SetupText.line("", size: 13, weight: .semibold)
   private let glyph = SetupLayers.quiet(StillLayer())
   private var monitor: Any?
+  private let face = ModalKeyFace()
+  private var hovered = false { didSet { if hovered != oldValue { needsLayout = true } } }
+  private var tracking: NSTrackingArea?
 
   init(title: String, icon: String? = nil, progress: Double? = nil, disabled: Bool = false, id: String = "setup.primary",
        action: @escaping () -> Void) {
@@ -1058,17 +1077,15 @@ final class SetupPrimaryButton: SetupButton {
     self.icon = icon
     self.progress = progress
     self.id = id
-    super.init(press: .action, action: action)
+    super.init(press: .key, action: action)
     // (Its observer doesn't run in its own init.)
     self.disabled = disabled
     alphaValue = disabled ? 0.55 : 1
     setAccessibilityEnabled(!disabled)
     guardsRepeatClick = true
-    fill.cornerCurve = .continuous
-    fill.cornerRadius = 9
-    layer?.addSublayer(fill)
+    addSubview(face)
     progressClip.cornerCurve = .continuous
-    progressClip.cornerRadius = 9
+    progressClip.cornerRadius = 8
     progressClip.masksToBounds = true
     progressBar.backgroundColor = NSColor.white.withAlphaComponent(0.22).cgColor   // color: white on the accent, the progress's wash
     progressClip.addSublayer(progressBar)
@@ -1121,12 +1138,32 @@ final class SetupPrimaryButton: SetupButton {
     }
   }
 
+  override func applyPress() {
+    super.applyPress()
+    face.pressed = isPressed
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — tracks the hover for the key's hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the key's hover look
+  override func mouseEntered(with event: NSEvent) { hovered = true }
+  // Pointer action: none — the key's hover look
+  override func mouseExited(with event: NSEvent) { hovered = false }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let accent = SetupColors.accent.cgColor(in: appearance)
-    fill.frame = bounds
-    fill.backgroundColor = accent
+    let colors = ActionColors.colors(for: .mainAction, background: .staticBackground, accent: SetupColors.accent,
+                                     onAccent: SetupColors.onAccent)
+    face.frame = bounds
+    face.fill = hovered && allowsHits && !disabled ? colors.hovered : colors.fill
     progressClip.frame = bounds
     placeBar(animation: nil)
     let ink = SetupColors.onAccent
@@ -1165,9 +1202,11 @@ final class SetupPrimaryButton: SetupButton {
     }
   }
 
-  /// On screen in a column that isn't fading out.
+  /// On screen in a column that isn't fading out (itself hidden too, with `answersReturnWhileHidden`), with no sheet
+  /// over the card (`SetupSheet`).
   private var answersReturn: Bool {
-    guard window != nil, !isHiddenOrHasHiddenAncestor else { return false }
+    let hidden = answersReturnWhileHidden ? superview?.isHiddenOrHasHiddenAncestor ?? true : isHiddenOrHasHiddenAncestor
+    guard window != nil, !hidden, SetupSheet.shown?.window !== window else { return false }
     var view = superview
     while let current = view {
       if let leavable = current as? SetupLeavable, leavable.isLeaving { return false }
@@ -1178,24 +1217,33 @@ final class SetupPrimaryButton: SetupButton {
 }
 
 /// A quiet action under the main one ("Start fresh", "Not now"; `SetupSecondaryButton` in `SignInCardButtonStyle(.quiet)`):
-/// 13 pt medium gray, full width, 30 pt; pressed 60 %.
+/// 13 pt medium gray, full width, 30 pt; pressed 60 %. `chosen`: what was picked through it, before its words: its mark
+/// (16 pt) and its name, 13 pt medium in the label color, 6 pt apart, then a gray "·" and the words (Your AI's
+/// "Gemini CLI selected · More options").
 @MainActor
 final class SetupSecondaryButton: SetupButton {
   let title: String
   let id: String
   private let label: NSTextField
+  private let chosenMark: SetupAppIcon?
+  private let chosenLabel: NSTextField?
+  private let dot: NSTextField?
 
   /// `disabled`: `.disabled(…)`, the quiet style's off look (40 %), no clicks ("Stopping…" while an import stops).
-  init(title: String, id: String = "setup.secondary", disabled: Bool = false, action: @escaping () -> Void) {
+  init(title: String, id: String = "setup.secondary", disabled: Bool = false, chosen: (mark: NSImage?, name: String)? = nil,
+       action: @escaping () -> Void) {
     self.title = title
     self.id = id
     label = SetupText.line(title, size: 13, weight: .medium, color: .textSecondary)
+    chosenMark = chosen.map { SetupAppIcon(image: $0.mark, size: 16, fallback: "terminal") }
+    chosenLabel = chosen.map { SetupText.line($0.name, size: 13, weight: .medium, color: .textPrimary) }
+    dot = chosen == nil ? nil : SetupText.line("·", size: 13, weight: .medium, color: .textSecondary)
     super.init(press: .quiet, action: action)
     guardsRepeatClick = true
     isEnabledButton = !disabled
     setAccessibilityEnabled(!disabled)
-    addSubview(label)
-    setAccessibilityLabel(title)
+    for view in [chosenMark, chosenLabel, dot, label] as [NSView?] { if let view { addSubview(view) } }
+    setAccessibilityLabel([chosen?.name, title].compactMap { $0 }.joined(separator: ", "))
     ViewAnchors.tag(self, id)
   }
 
@@ -1208,8 +1256,24 @@ final class SetupSecondaryButton: SetupButton {
     super.layout()
     label.textColor = .textSecondary
     let s = SetupText.size(label)
-    let w = min(s.width, bounds.width)
-    SetupText.place(label, x: (bounds.width - w) / 2, y: (bounds.height - s.height) / 2, width: w)
+    guard let chosenMark, let chosenLabel, let dot else {
+      let w = min(s.width, bounds.width)
+      SetupText.place(label, x: (bounds.width - w) / 2, y: (bounds.height - s.height) / 2, width: w)
+      return
+    }
+    chosenLabel.textColor = .textPrimary
+    dot.textColor = .textSecondary
+    let cs = SetupText.size(chosenLabel), ds = SetupText.size(dot)
+    let mark: CGFloat = 16
+    let total = mark + 6 + cs.width + 6 + ds.width + 6 + s.width
+    var x = max(0, (bounds.width - total) / 2)
+    chosenMark.frame = CGRect(x: x, y: (bounds.height - mark) / 2, width: mark, height: mark)
+    x += mark + 6
+    SetupText.place(chosenLabel, x: x, y: (bounds.height - cs.height) / 2, width: cs.width)
+    x += cs.width + 6
+    SetupText.place(dot, x: x, y: (bounds.height - ds.height) / 2, width: ds.width)
+    x += ds.width + 6
+    SetupText.place(label, x: x, y: (bounds.height - s.height) / 2, width: min(s.width, max(0, bounds.width - x)))
   }
 }
 
@@ -1315,6 +1379,8 @@ final class SetupCard: SetupBox {
   private let glass: PanelGlass
   private let frost = SetupNeutralFrost()
   var cornerRadius: CGFloat { didSet { needsLayout = true } }
+  /// A step that fills the whole card (`SetupWideColumn`): its column takes the card, the right side only fades out.
+  var wide = false { didSet { if wide != oldValue { needsLayout = true } } }
 
   init(app: AppState, cornerRadius: CGFloat) {
     self.cornerRadius = cornerRadius
@@ -1338,10 +1404,174 @@ final class SetupCard: SetupBox {
     frost.cornerRadius = cornerRadius
     frost.frame = bounds
     let columnWidth = SetupMetrics.columnWidth + 68
-    columnSlot.frame = CGRect(x: 0, y: 0, width: columnWidth, height: bounds.height)
+    columnSlot.frame = CGRect(x: 0, y: 0, width: wide ? bounds.width : columnWidth, height: bounds.height)
     rightSlot.frame = CGRect(x: columnWidth + 20, y: 20, width: max(0, bounds.width - columnWidth - 40), height: max(0, bounds.height - 40))
+    sheet?.frame = bounds
+  }
+
+  /// A wide step's column takes the clicks over the whole card, the right side's leaving picture included; a sheet
+  /// over the card takes them all.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if let sheet { return sheet.hitTest(convert(point, from: superview)) }
+    if wide, let hit = columnSlot.hitTest(convert(point, from: superview)) { return hit }
+    return super.hitTest(point)
+  }
+
+  /// The sheet over the card now (`present`), if any.
+  private(set) weak var sheet: SetupSheet?
+
+  /// `sheet` over the whole card, fading in (design rule K8); one at a time: a second one replaces the first.
+  func present(_ sheet: SetupSheet) {
+    self.sheet?.dismiss()
+    self.sheet = sheet
+    sheet.frame = bounds
+    sheet.autoresizingMask = [.width, .height]
+    addSubview(sheet)
+    sheet.fadeIn()
+  }
+
+  /// The card holding `view`, if it's in one.
+  static func holding(_ view: NSView) -> SetupCard? {
+    sequence(first: view, next: { $0.superview }).first { $0 is SetupCard } as? SetupCard
   }
 }
+
+/// A sheet over the whole setup card (design rule K8, `SetupCard.present`): the card dimmed under it (black 16 % in
+/// light, 36 % in dark), the sheet centered at its width on the panel's glass (`PanelGlass` at r18 with its rim 1 pt in,
+/// the card's paper inside it, the floating panel's shadow), 24 pt in: its title (display 20 bold) with the one close
+/// button on its line (K25), its line 6 pt under it (13.5 in the words' own color, `**bold**` runs bold, as a step's
+/// line), then its content 18 pt under that. The ✕, Esc and a click on the dimmed card close it; while it shows, the
+/// step's main action doesn't answer Return. It fades in and out on the app's quick snap.
+@MainActor
+final class SetupSheet: SetupBox {
+  static let padding: CGFloat = 24
+  static let cornerRadius: CGFloat = 18
+  /// The sheet up in a window now, which keeps Return off the step under it.
+  private(set) static weak var shown: SetupSheet?
+
+  let width: CGFloat
+  let content: NSView & ListRow
+  /// After it closed, by any of its ways.
+  var onClose: (() -> Void)?
+  private let dim = SetupLayers.quiet(StillLayer())
+  private let panelShadow = CardShadow(style: .glassPanel)
+  private let glass: PanelGlass
+  private let titleLabel: NSTextField
+  private let lineLabel: NSTextField
+  private let line: String
+  private let close: DewCloseButton
+  private var monitor: Any?
+  private var closing = false
+  private var panel: CGRect = .zero
+
+  init(app: AppState, id: String, title: String, line: String, width: CGFloat = 420, content: NSView & ListRow) {
+    self.width = width
+    self.content = content
+    self.line = line
+    glass = PanelGlass(app: app)
+    // text-size: a sheet's title (display 20), as a step's title is fixed.
+    titleLabel = SetupText.line(title, font: DewFont.display(20, weight: .bold))
+    lineLabel = SetupText.wrapping("", size: 13.5, color: .textPrimary)
+    close = DewCloseButton(identifier: "\(id).close")
+    super.init(frame: .zero)
+    layer?.addSublayer(dim)
+    addSubview(panelShadow)
+    glass.cornerRadius = Self.cornerRadius
+    glass.rimInset = 1
+    glass.fillColor = .staticBackground
+    addSubview(glass)
+    addSubview(titleLabel)
+    addSubview(lineLabel)
+    addSubview(content)
+    addSubview(close)
+    close.action = { [weak self] in self?.dismiss() }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel(title)
+    ViewAnchors.tag(self, id)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard window != nil else { return }
+    Self.shown = self
+    // Esc closes it; Return is its content's while the keyboard is in it (a form's), never the step's under it.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window, !self.closing else { return event }
+      switch event.keyCode {
+      case 53: self.dismiss(); return nil
+      case 36, 76: return (event.window?.firstResponder as? NSView)?.isDescendant(of: self.content) == true ? event : nil
+      default: return event
+      }
+    }
+  }
+
+  override func removeFromSuperview() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    if Self.shown === self { Self.shown = nil }
+    super.removeFromSuperview()
+  }
+
+  /// A click on the dimmed card closes it; on the sheet itself, nothing.
+  // Pointer action: none — a click outside a sheet closes it, as its ✕ and Esc do (design rule K8)
+  override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    if !panel.contains(point) { dismiss() }
+  }
+
+  func fadeIn() { SetupTransition.insert(self, animation: .fastSnap) }
+
+  /// Closes it: fades out, then goes, and tells `onClose`.
+  func dismiss() {
+    guard !closing else { return }
+    closing = true
+    if Self.shown === self { Self.shown = nil }
+    SetupTransition.remove(self, animation: .fastSnap)
+    onClose?()
+  }
+
+  override func layout() {
+    super.layout()
+    let dark = isDark
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    dim.frame = bounds
+    // color: the scrim that quiets the card under a sheet
+    dim.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.36 : 0.16).cgColor
+    CATransaction.commit()
+    let pad = Self.padding
+    let inner = width - 2 * pad
+    lineLabel.attributedStringValue = SetupText.markdown(line, size: 13.5, color: .textPrimary)
+    lineLabel.isHidden = line.isEmpty
+    let titleSize = SetupText.size(titleLabel)
+    let lineHeight = line.isEmpty ? 0 : SetupText.height(lineLabel, width: inner)
+    let contentHeight = content.height(width: inner)
+    let height = pad + titleSize.height + (line.isEmpty ? 0 : 6 + lineHeight) + 18 + contentHeight + pad
+    panel = CGRect(x: ((bounds.width - width) / 2).rounded(), y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
+    panelShadow.frame = bounds
+    panelShadow.show([CardShadow.Card(rect: panel, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)], animation: nil)
+    glass.frame = panel
+    let side = DewCloseButton.side
+    close.frame = CGRect(x: panel.maxX - pad + 6 - side, y: panel.minY + pad + (titleSize.height - side) / 2, width: side, height: side)
+    SetupText.place(titleLabel, x: panel.minX + pad, y: panel.minY + pad, width: min(titleSize.width, inner - side - 8))
+    var y = panel.minY + pad + titleSize.height
+    if !line.isEmpty {
+      SetupText.place(lineLabel, x: panel.minX + pad, y: y + 6, width: inner, height: lineHeight)
+      y += 6 + lineHeight
+    }
+    content.frame = CGRect(x: panel.minX + pad, y: y + 18, width: inner, height: contentHeight)
+  }
+}
+
+/// A step's column that fills the whole card (`SetupCard.wide`), with nothing on the right.
+@MainActor
+protocol SetupWideColumn: NSView {}
 
 /// Which glass the setup and sign-in cards have (SetupPieces.swift's `SetupGlassLook`): neutral while onboarding and
 /// signing in, as the intro is, rather than the desktop's color; or the desktop's color through it with
@@ -1382,7 +1612,8 @@ final class SetupNeutralFrost: SetupDecor {
 final class SetupSlot: SetupBox {
   override func layout() {
     super.layout()
-    for view in subviews { view.frame = bounds }
+    // One fading out keeps its frame: a wide column leaving a narrowed slot isn't laid out again in it.
+    for view in subviews where !((view as? SetupLeavable)?.isLeaving ?? false) { view.frame = bounds }
   }
 }
 

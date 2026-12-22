@@ -38,6 +38,11 @@ protocol SetupAgentsStep: AnyObject {
   func passwordsRows(manager: String) -> SetupRows?
   /// What the walkthrough's last card offers once setup ends, or nil for nothing.
   func finaleOffer() -> TourOffer?
+  /// Why it asked setup's sign-in card for an account (`OnboardingSystem.askForAccountForStep()`), in one line for the
+  /// card, or nil when it didn't.
+  var accountAsk: String? { get }
+  /// The account it asked for: signed in (`true`), or Not now on the card.
+  func accountAskEnded(signedIn: Bool)
 }
 
 /// A picture setup's right side shows in place of the app. Two are the same picture when their keys are.
