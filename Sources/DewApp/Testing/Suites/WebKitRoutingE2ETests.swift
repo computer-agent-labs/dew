@@ -2749,7 +2749,16 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       // A timing bar, so its own suite: the hosts run a suite named for perf alone, never beside other runs or in
       // background mode, whose costs would be the test's and not the matcher's.
       s.summary = "The WebKit routing matcher's speed: p99 of a lookup on 10,000 URLs, against the shipped list and 500 more rules."
-      s.test("the matcher: p99 under 10 µs on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
+      // The bar is 10 µs in an optimized build (ReleaseE2E: p99 1.3-1.5 µs on an M1). A Debug build (-Onone, what most
+      // runs use) walks the host byte by byte about 5x slower: a 200-byte host (the long URLs below, a sixth of them)
+      // takes 6-11 µs on every lookup, so the p99 is that steady cost, not noise, and sat right at 10 µs. Debug's bar
+      // is 15 µs: the slowest Debug p99 measured on the test Macs was 11 µs (most are 6-9), and a lookup made three
+      // times slower measures 21-23 µs. A second check doesn't depend on the machine: 500 more rules mustn't make a
+      // lookup slower (it is a few hash probes, whatever the list's size), so the bigger list's p99 must stay under
+      // twice the shipped list's.
+      s.test("the matcher: p99 under 10 µs (15 in Debug) on 10,000 URLs, the shipped list and 500 more rules", timeout: 120, requires: [.realEngine]) { ctx in
+        let optimized = !_isDebugAssertConfiguration()
+        let limit = optimized ? 10 : 15
         var rules = DRMRouteList.rules
         for i in 0..<500 {
           rules.append(DRMRouteRule(host: "svc\(i).example\(i % 7).tv", match: .suffix, pathPrefix: i % 3 == 0 ? "/watch/" : nil, service: "S\(i)"))
@@ -2769,27 +2778,42 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           default: urls.append(URL(string: "https://svc\(i % 500).example\(i % 7).tv/watch/\(i)")!)
           }
         }
-        for (name, matcher) in [("shipped", DRMRouteMatcher.shipped), ("shipped+500", big)] {
-          var ns: [UInt64] = []
-          ns.reserveCapacity(urls.count)
-          var hits = 0
-          for _ in 0..<2 {  // the first round warms the caches
+        let lists = [("shipped", DRMRouteMatcher.shipped), ("shipped+500", big)]
+        // A round of each list warms the caches, then three of each are timed, the lists taking turns, so a stall or a
+        // move to a slower core lands on both rather than on one list's rounds. Each figure is the median round's, so
+        // one round a burst of other work lands in doesn't decide it.
+        var rounds = [[(p50: Double, p95: Double, p99: Double, max: Double)]](repeating: [], count: lists.count)
+        var hits = [Int](repeating: 0, count: lists.count)
+        var ns: [UInt64] = []
+        ns.reserveCapacity(urls.count)
+        for round in 0..<4 {
+          for (i, (_, matcher)) in lists.enumerated() {
             ns.removeAll(keepingCapacity: true)
-            hits = 0
+            hits[i] = 0
             for url in urls {
               let t0 = DispatchTime.now().uptimeNanoseconds
-              if matcher.match(url) != nil { hits += 1 }
+              if matcher.match(url) != nil { hits[i] += 1 }
               ns.append(DispatchTime.now().uptimeNanoseconds - t0)
             }
+            guard round > 0 else { continue }
+            ns.sort()
+            func p(_ q: Double) -> Double { Double(ns[min(ns.count - 1, Int(Double(ns.count) * q))]) / 1000 }
+            rounds[i].append((p(0.5), p(0.95), p(0.99), Double(ns.last!) / 1000))
           }
-          ns.sort()
-          func p(_ q: Double) -> Double { Double(ns[min(ns.count - 1, Int(Double(ns.count) * q))]) / 1000 }
-          ctx.log("matcher \(name): \(urls.count) lookups, \(hits) hits, p50 \(p(0.5)) µs, p95 \(p(0.95)) µs, p99 \(p(0.99)) µs, max \(Double(ns.last!) / 1000) µs")
-          ctx.metric("webkit_routing.matcher_\(name)_p50_us", p(0.5), unit: "us")
-          ctx.metric("webkit_routing.matcher_\(name)_p95_us", p(0.95), unit: "us")
-          ctx.metric("webkit_routing.matcher_\(name)_p99_us", p(0.99), unit: "us")
-          ctx.expect(p(0.99) < 10, "\(name): p99 < 10 µs", "\(p(0.99)) µs")
         }
+        var p99s: [String: Double] = [:]
+        for (i, (name, _)) in lists.enumerated() {
+          func median(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
+          let (p50, p95, p99) = (median(rounds[i].map(\.p50)), median(rounds[i].map(\.p95)), median(rounds[i].map(\.p99)))
+          p99s[name] = p99
+          ctx.log("matcher \(name) (\(optimized ? "optimized" : "Debug")): \(urls.count) lookups, \(hits[i]) hits, p50 \(p50) µs, p95 \(p95) µs, p99 \(p99) µs (rounds \(rounds[i].map(\.p99))), max \(rounds[i].map(\.max).max()!) µs")
+          ctx.metric("webkit_routing.matcher_\(name)_p50_us", p50, unit: "us")
+          ctx.metric("webkit_routing.matcher_\(name)_p95_us", p95, unit: "us")
+          ctx.metric("webkit_routing.matcher_\(name)_p99_us", p99, unit: "us")
+          ctx.expect(p99 < Double(limit), "\(name): p99 < \(limit) µs", "\(p99) µs")
+        }
+        let (small, large) = (p99s["shipped"]!, p99s["shipped+500"]!)
+        ctx.expect(large < 2 * small, "500 more rules don't slow a lookup: p99 under twice the shipped list's", "\(large) µs against \(small) µs")
       }
     }]
   }
