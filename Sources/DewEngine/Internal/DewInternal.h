@@ -334,7 +334,7 @@ void InstallHttpsFirstHook();
 bool SecurityWarningsAskEmbedderSupported();
 // Registers the hook (no-op without the patch). After CefInitialize, on the UI thread.
 void InstallSecurityWarningHook();
-// Chromium patch 0105 (docs/engine-cef-patches/pending/0105-safety-tip-asks-embedder.patch, after 0104): a site whose
+// Chromium patch 0105 (docs/engine-cef-patches/0105-safety-tip-asks-embedder.patch, after 0104): a site whose
 // name only looks like a well-known site's tells Dew when its safety tip would show, and Chrome shows no bubble while
 // Dew has its hook; Dew shows its own hint, whose buttons are Chrome's own. Without the patch, nothing shows.
 bool SafetyTipAsksEmbedderSupported();

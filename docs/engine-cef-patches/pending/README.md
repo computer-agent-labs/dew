@@ -20,75 +20,13 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-- `0032-extension-prompts-in-embedder.patch` (an update of the top-level 0032, version 3, `dew_extension_prompts_v3`): Chrome's ask to reload the page after a click on an extension whose site access is withheld (On click, or only some sites), when what the extension waits to run there needs a reload (a webRequest listener, a content script at `document_start`), goes to the app as a prompt of kind "reload" with the page's browser id and the extensions' names. `ReloadPageDialogController::TriggerShow` asks instead of showing its dialog; a yes reloads the page as the dialog's Reload; the controller withdraws its prompt when it goes (each click makes a new one, and its page closing ends it). One file in Chromium beside 0032's own. Without v3 the dialog has no toolbar to show from and never shows, so the app shows nothing for such a click; the app's E2E `ui/extension reload ask: …` reports ENV there.
-- `0105-safety-tip-asks-embedder.patch` (on top of 0104, which is in the release engine now): Chrome's safety tip, the
-  bubble it shows for a site that looks a little like another (two letters swapped, one letter off a site the person
-  uses, a site's name at the end of another's), asks the embedder. Where `SafetyTipWebContentsObserver` would show the
-  bubble, it calls the hook set with `dew_set_safety_tip_hook_v1` (browser id, the page's committed URL, the site Chrome
-  suggests) and shows none; like the bubble, it comes again each time the page becomes visible until the tip is
-  dismissed. A check that answers after the page moved on to another site calls nothing.
-  `dew_safety_tip_command_v1(browser id, url, command)` runs the bubble's own actions while the page still has that tip:
-  0 opens the suggested site in the page's place, 1 dismisses it (the site is let through until the browser quits, the
-  same per-profile list as the lookalike warning's Continue to site). One file in Chromium plus CEF's exports. Without
-  the exports the app shows nothing for such a site, and 0104 keeps the bubble off.
-- `0106-pasteboard-observation-after-shutdown.patch`: a backport of Chromium r1729925 (crbug.com/578117959), one file
-  (`base/mac/pasteboard_changed_observation.mm`). Chromium's clipboard monitor replaces `-[_CFPasteboardCache
-  setChangeCount:]` for good, and the replacement looked up the main thread's task runner each time. At quit Dew keeps
-  AppKit's run loop turning after `CefShutdown`, which destroys that runner, until the app terminates: any pasteboard
-  change then (AppKit's keyboard-layout check as Dew hides, or another app copying) hit the lookup's CHECK and Dew
-  crashed on its way out. The patch keeps the runner from registration, so a change after shutdown posts to a runner
-  that drops it. No export and nothing for the app to fall back on: releases keep the crash at quit until an official
-  engine is built with this patch. Test: `QUIT_URLS=file://…/Tests/Fixtures/engine/clipboard-change.html
-  QUIT_ENV=DEW_ENGINE_TEST_PASTEBOARD_AFTER_SHUTDOWN=1 Tests/Fixtures/engine/run-quit-test.sh`: the page listens for
-  `clipboardchange`, which installs Chromium's replacement, and the engine changes a private pasteboard after
-  `CefShutdown`, logging "pasteboard quit test: PASS" once through (it crashes without the patch).
-- `0110-chrome-159-critical-fixes.patch`: backports of the critical security fixes Chrome 159 lists that Chromium
-  158.0.8127.108 lacks (28 of 29; the 29th, CVE-2026-147937, undoes a WebAudio change 158 never had). CEF has no 159, so
-  they come here until the engine moves to 160. They are one patch because they leave together: **drop it when the
-  engine's Chromium has them all**, which 160.0.8195.45 does (160.0.8195.19 lacks nine). No exports, nothing for the app
-  to look up. Each is the upstream change without its tests and its Android-only files (Dew's engine builds neither).
-  Where one isn't upstream's change as it is:
-  - Network (CVE-2026-153268) is two changes. 158 guards a socket group while its connect jobs are destroyed; upstream
-    dropped that guard when HTTP/2 sessions began to drain later (392365495), and the fix builds on that. Taking the fix
-    alone would drop the guard with nothing in its place. With both, `transport_client_socket_pool.{cc,h}` are
-    159.0.8154.113's exactly.
-  - SVG leaves out a paint update beside the changed line, which 158 doesn't have. WebAppInstalls adds only the shipped
-    target's dependency. ShapeDetection adds its build dependency on a line of its own, so no build file loses a line.
-  - Dawn and ANGLE are repositories of their own under `third_party/`. Most of their fixes work around bugs in the
-    graphics drivers of other platforms; they are here because their code can be part of a Mac build. The matrix layout
-    fix (CVE-2026-153324) and the ANGLE varying limit (CVE-2026-147933) leave 158's own list entries as they are; the
-    limit renames a compile option, so `gles2_cmd_decoder.cc` takes the new name, as 159 does. The texture fix
-    (CVE-2026-147913) brings `ScopedTextureGL`, which 158 lacks.
-  - ShapeDetection adds a feature that is on by default (`BarcodeDetectorDownscaleOversizedImages`), and FileAPI changes
-    a file in `../r1-storage-paths.txt`, so the engine that takes this needs the updater run (R1).
+Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
 
-  | Fixes | Upstream (159 branch; CVE-2026-147933 is from main) |
-  |---|---|
-  | CVE-2026-147970 (Buffer overflow in ShapeDetection) | 5bae65ace, 45581f6b2 |
-  | CVE-2026-153117 (Use after free in WebAppInstalls) | a663dc33f |
-  | CVE-2026-153315 (Use after free in Paint) | 7a296207a |
-  | CVE-2026-153124 (Use after free in Layout) | 60d155d54 |
-  | CVE-2026-153260 (Use after free in Core) | d52610937 |
-  | CVE-2026-153119 (Use after free in Navigation) | 9309aa081 |
-  | CVE-2026-153100 (Use after free in BFCache); CVE-2026-153285 (Use after free in Navigation) | f8fda1260 |
-  | CVE-2026-153281 (Use after free in Navigation) | 196d0cd4e |
-  | CVE-2026-153102 (Use after free in Contextual Tasks) | 1adfd4db1 |
-  | CVE-2026-153268 (Use after free in Network) | 392365495, 1bccae4f3 |
-  | CVE-2026-153172 (Use after free in Navigation); CVE-2026-153280 (Use after free in BFCache); CVE-2026-153284 (Use after free in SiteIsolation) | 298cd3833 |
-  | CVE-2026-153270 (Use after free in SVG) | 2452f0ec7 |
-  | CVE-2026-153115 (Use after free in Views) | 687f0b363 |
-  | CVE-2026-155242 (Use after free in FileAPI) | b5abc3894 |
-  | CVE-2026-148045 (Buffer overflow in Dawn) | Dawn 454671a27 |
-  | CVE-2026-147989 (Use of uninitialized variable in Dawn) | Dawn 8630c3c62 |
-  | CVE-2026-153299 (Use after free in Tint) | Dawn 3af55eba7 |
-  | CVE-2026-153227 (Expired pointer dereference in Tint) | Dawn a5b538e6d |
-  | CVE-2026-153207 (Use after free in Tint) | Dawn 4a7467e9a |
-  | CVE-2026-153241 (Buffer overflow in Tint) | Dawn 3f639dde0 |
-  | CVE-2026-153226 (Buffer overflow in Dawn) | Dawn f06e27eee |
-  | CVE-2026-153324 (Type confusion in Tint) | Dawn f6868f7c2 |
-  | CVE-2026-153134 (Use after free in Tint) | Dawn 0628d9c29 |
-  | CVE-2026-147933 (Buffer overflow in ANGLE) | ANGLE a9dc0a6e1, cce5cf747 |
-  | CVE-2026-147913 (Use after free in ANGLE) | ANGLE 0f0b90f0b |
+On 2026-12-22: 0032's update (Chrome's ask to reload a page for an extension goes to the app,
+`dew_extension_prompts_v3`), 0105 (Chrome's safety tip asks the embedder, `dew_set_safety_tip_hook_v1`), 0106 (no crash
+at quit when the pasteboard changes after the engine shuts down) and 0110 (28 critical security fixes Chrome 159 lists)
+moved to the top level, with the official 158 engine that holds them (`4C4C44F2-5555-3144-A19E-0AF9FB583804`, and
+`4C4C44E8-5555-3144-A1E2-9F3F851551C7` for Intel); their stories are in `../README.md`.
 
 On 2026-12-20: 0077 (one extension, Chromium's, for pages in another engine: `dew_extension_bridge_*_v1`,
 `dew_extension_storage_v1`, `dew_extension_state_v1`), 0101 (0077's stand-ins share one renderer process,

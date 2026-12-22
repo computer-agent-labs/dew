@@ -412,7 +412,7 @@ feature default, nor touches os_crypt, the cookie store's code, or profile stora
   Dew quit (a workspace's only page, the store page, closed while its extension downloaded). New export
   `dew_extension_prompts_v2`, read as `DewEngineShowsNothingAfterInstalls()`; without it the app keeps dropping Chrome's
   post-install New Tab page (the app's post-install tab rule). Two files added to the original patch, no BUILD
-  change, nothing stored. Release engines have it from `4C4C447A` on.
+  change, nothing stored. Release engines have it from `4C4C447A` on; a later update is below.
 - `0064-dew-pages-are-normal-windows.patch` (extensions are told Dew's pages are normal windows). CEF
   makes every Views-hosted browser TYPE_POPUP, so Chrome's extension APIs called each Dew page a "popup" window.
   Behind `--dew-pages-are-normal-windows` (the engine passes it), `cef::BrowserDelegate::ReportsNormalWindowToExtensions()`
@@ -838,3 +838,84 @@ calls, and for data 0101 only takes access away.
   don't proceed opens the suggested site in its place. While the hook is set the safety tip observer finishes its
   check without the bubble. Without the exports each warning is the app's plain error card over Chrome's page.
   Release engines have it from `4C4C4496` on.
+
+0032's update, 0105, 0106 and 0110 joined the 158 release engine (2026-12-22): engine
+`4C4C44F2-5555-3144-A19E-0AF9FB583804`
+(`cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_codecs_patched_official`), and for Intel
+`4C4C44E8-5555-3144-A1E2-9F3F851551C7` (`…_macosx64_codecs_patched_official`), the same CEF and Chromium as `4C4C4496`
+and `4C4C446F`, built `--official` with all 86 patches applied in name order: 82 of `4C4C4496`'s 83 unchanged, 0032's
+update in place of its old version, and the three new ones. They change no feature default on a Mac and touch neither
+os_crypt, the cookie store's code nor saved passwords. One file is under `r1-storage-paths.txt`:
+`storage/browser/blob/mojo_blob_reader.cc` (0110), which only reads blobs out to a page.
+
+- `0032-extension-prompts-in-embedder.patch` (updated from `4C4C447A`: the ask to reload a page). After a click on an
+  extension whose site access is withheld (On click, or only some sites), when what the extension waits to run there
+  needs a reload (a webRequest listener, a content script at `document_start`), Chrome's ask goes to the app as a prompt
+  of kind "reload" with the page's browser id and the extensions' names. `ReloadPageDialogController::TriggerShow` asks
+  instead of showing its dialog; a yes reloads the page as the dialog's Reload; the controller withdraws its prompt when
+  it goes (each click makes a new one, and its page closing ends it). One file and its header added to the patch. New
+  export `dew_extension_prompts_v3`; without it the dialog has no toolbar to show from and never shows, so the app shows
+  nothing for such a click. Release engines have the update from `4C4C44F2` on.
+- `0105-safety-tip-asks-embedder.patch` (on top of 0104: Chrome's safety tip, the bubble it shows for a site that looks a
+  little like another, asks the embedder). Where `SafetyTipWebContentsObserver` would show the bubble, it calls the hook
+  set with `dew_set_safety_tip_hook_v1` (browser id, the page's committed URL, the site Chrome suggests) and shows none;
+  like the bubble, it comes again each time the page becomes visible until the tip is dismissed. A check that answers
+  after the page moved on to another site calls nothing. `dew_safety_tip_command_v1(browser id, url, command)` runs the
+  bubble's own actions while the page still has that tip: 0 opens the suggested site in the page's place, 1 dismisses it
+  (the site is let through until the browser quits, the same per-profile list as the lookalike warning's Continue to
+  site). One file in Chromium and its header, plus CEF's exports. Without the exports the app shows nothing for such a
+  site, and 0104 keeps the bubble off. Release engines have it from `4C4C44F2` on.
+- `0106-pasteboard-observation-after-shutdown.patch` (a backport of Chromium r1729925, crbug.com/578117959: no crash at
+  quit when the pasteboard changes after `CefShutdown`). One file, `base/mac/pasteboard_changed_observation.mm`.
+  Chromium's clipboard monitor replaces `-[_CFPasteboardCache setChangeCount:]` for good, and the replacement looked up
+  the main thread's task runner each time, which `CefShutdown` destroys while Dew keeps AppKit's run loop turning. The
+  patch keeps the runner from registration, so a later change posts to a runner that drops it. No export. Test:
+  `QUIT_URLS=file://…/Tests/Fixtures/engine/clipboard-change.html QUIT_ENV=DEW_ENGINE_TEST_PASTEBOARD_AFTER_SHUTDOWN=1
+  Tests/Fixtures/engine/run-quit-test.sh` logs "pasteboard quit test: PASS". Drop it when the engine's Chromium has the
+  change. Release engines have it from `4C4C44F2` on.
+- `0110-chrome-159-critical-fixes.patch` (the critical security fixes Chrome 159 lists that Chromium 158.0.8127.108
+  lacks: 28 of 29; the 29th, CVE-2026-147937, undoes a WebAudio change 158 never had). CEF has no 159, so they are
+  backported until the engine moves to 160. They are one patch because they leave together: **drop it when the engine's
+  Chromium has them all**, which 160.0.8195.45 does (160.0.8195.19 lacks nine). No exports. Each is the upstream change
+  without its tests and its Android-only files. Where one isn't upstream's change as it is:
+  - Network (CVE-2026-153268) is two changes: the fix, and the one it builds on (392365495, HTTP/2 sessions drain
+    later). The fix alone would drop 158's guard on a socket group with nothing in its place. With both,
+    `transport_client_socket_pool.{cc,h}` are 159.0.8154.113's exactly.
+  - SVG leaves out a paint update beside the changed line, which 158 doesn't have. WebAppInstalls adds only the shipped
+    target's dependency. ShapeDetection adds its build dependency on a line of its own, so no build file loses a line.
+  - The matrix layout fix (CVE-2026-153324) and the ANGLE varying limit (CVE-2026-147933) leave 158's own list entries as
+    they are; the limit renames a compile option, so `gles2_cmd_decoder.cc` takes the new name, as 159 does. The texture
+    fix (CVE-2026-147913) brings `ScopedTextureGL`, which 158 lacks.
+  - Three of its files aren't compiled in a Mac engine: `barcode_detection_impl_chrome.cc`, and Dawn's OpenGL
+    `PhysicalDeviceGL.cpp` and `ShaderModuleGL.cpp`. ShapeDetection's `BarcodeDetectorDownscaleOversizedImages` is off
+    on a Mac, as upstream has it.
+
+  Release engines have it from `4C4C44F2` on.
+
+  | Fixes | Upstream (159 branch; CVE-2026-147933 is from main) |
+  |---|---|
+  | CVE-2026-147970 (Buffer overflow in ShapeDetection) | 5bae65ace, 45581f6b2 |
+  | CVE-2026-153117 (Use after free in WebAppInstalls) | a663dc33f |
+  | CVE-2026-153315 (Use after free in Paint) | 7a296207a |
+  | CVE-2026-153124 (Use after free in Layout) | 60d155d54 |
+  | CVE-2026-153260 (Use after free in Core) | d52610937 |
+  | CVE-2026-153119 (Use after free in Navigation) | 9309aa081 |
+  | CVE-2026-153100 (Use after free in BFCache); CVE-2026-153285 (Use after free in Navigation) | f8fda1260 |
+  | CVE-2026-153281 (Use after free in Navigation) | 196d0cd4e |
+  | CVE-2026-153102 (Use after free in Contextual Tasks) | 1adfd4db1 |
+  | CVE-2026-153268 (Use after free in Network) | 392365495, 1bccae4f3 |
+  | CVE-2026-153172 (Use after free in Navigation); CVE-2026-153280 (Use after free in BFCache); CVE-2026-153284 (Use after free in SiteIsolation) | 298cd3833 |
+  | CVE-2026-153270 (Use after free in SVG) | 2452f0ec7 |
+  | CVE-2026-153115 (Use after free in Views) | 687f0b363 |
+  | CVE-2026-155242 (Use after free in FileAPI) | b5abc3894 |
+  | CVE-2026-148045 (Buffer overflow in Dawn) | Dawn 454671a27 |
+  | CVE-2026-147989 (Use of uninitialized variable in Dawn) | Dawn 8630c3c62 |
+  | CVE-2026-153299 (Use after free in Tint) | Dawn 3af55eba7 |
+  | CVE-2026-153227 (Expired pointer dereference in Tint) | Dawn a5b538e6d |
+  | CVE-2026-153207 (Use after free in Tint) | Dawn 4a7467e9a |
+  | CVE-2026-153241 (Buffer overflow in Tint) | Dawn 3f639dde0 |
+  | CVE-2026-153226 (Buffer overflow in Dawn) | Dawn f06e27eee |
+  | CVE-2026-153324 (Type confusion in Tint) | Dawn f6868f7c2 |
+  | CVE-2026-153134 (Use after free in Tint) | Dawn 0628d9c29 |
+  | CVE-2026-147933 (Buffer overflow in ANGLE) | ANGLE a9dc0a6e1, cce5cf747 |
+  | CVE-2026-147913 (Use after free in ANGLE) | ANGLE 0f0b90f0b |
