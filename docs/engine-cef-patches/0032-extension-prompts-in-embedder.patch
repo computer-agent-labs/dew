@@ -13,10 +13,10 @@ index ae57e3c..bb49f97 100644
      "libcef/browser/context.cc",
 diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc
 new file mode 100644
-index 0000000..c409c12
+index 0000000..3a78b8f
 --- /dev/null
 +++ b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.cc
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,268 @@
 +// Dew: Chrome's extension confirmations asked by the embedder (patch
 +// 0032).
 +//
@@ -37,6 +37,11 @@ index 0000000..c409c12
 +// had no tab and crashed), and nothing after the install
 +// (ExtensionInstallUIDesktop::OnInstallSuccess): no window, New Tab page or
 +// "added" bubble. The app shows its own result.
++//
++// Version 3 (dew_extension_prompts_v3): Chrome's ask to reload the page after
++// a click on an extension whose site access is withheld, when what it waits
++// to run there needs a reload (reload_page_dialog_controller.cc), goes to the
++// app as kind "reload". Without the handler, Chrome's dialog shows.
 +//
 +// A prompt stays here until its answer is delivered: an answer is posted, and
 +// delivered only if the prompt is still here then. Withdrawing a prompt, or its
@@ -270,6 +275,15 @@ index 0000000..c409c12
 +extern "C" __attribute__((visibility("default"))) int
 +dew_extension_prompts_v2() {
 +  return 2;
++}
++
++// Version 3: Chrome's ask to reload a page so that what an extension waits to
++// run there can run (ReloadPageDialogController, after a click on an
++// extension whose site access is withheld) goes to the app too, as kind
++// "reload": a yes reloads the page, as the dialog's Reload.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_prompts_v3() {
++  return 3;
 +}
 diff --git a/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h b/cef/libcef/browser/chrome/extensions/dew_extension_prompts.h
 new file mode 100644
@@ -678,3 +692,117 @@ index a31c608..dbfb58c 100644
  void ExtensionUninstallDialogImpl::DialogAccepted() {
    CHECK(dialog_model_, base::NotFatalUntil::M162);
    const bool checkbox_is_checked =
+diff --git a/chrome/browser/ui/extensions/reload_page_dialog_controller.cc b/chrome/browser/ui/extensions/reload_page_dialog_controller.cc
+index 1009281..c73c870 100644
+--- a/chrome/browser/ui/extensions/reload_page_dialog_controller.cc
++++ b/chrome/browser/ui/extensions/reload_page_dialog_controller.cc
+@@ -31,6 +31,11 @@
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider.h"
+ 
++#if BUILDFLAG(ENABLE_CEF)
++#include "base/values.h"
++#include "cef/libcef/browser/chrome/extensions/dew_extension_prompts.h"
++#endif
++
+ #if BUILDFLAG(IS_ANDROID)
+ #include "components/messages/android/message_dispatcher_bridge.h"
+ #include "components/messages/android/message_enums.h"
+@@ -81,6 +86,13 @@ ReloadPageDialogController::ReloadPageDialogController(
+     : web_contents_(web_contents), browser_context_(browser_context) {}
+ 
+ ReloadPageDialogController::~ReloadPageDialogController() {
++#if BUILDFLAG(ENABLE_CEF)
++  // Replaced by the next ask for this page (ExtensionActionRunner makes a new
++  // controller each time), or its page went: the app's prompt goes.
++  if (dew_asked_) {
++    cef::DewWithdrawExtensionPrompt(dew_prompt_id_);
++  }
++#endif
+ #if BUILDFLAG(IS_ANDROID)
+   if (message_ && message_->is_in_queue()) {
+     messages::MessageDispatcherBridge::Get()->DismissMessage(
+@@ -100,6 +112,35 @@ void ReloadPageDialogController::TriggerShow(
+     return;
+   }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew: the app asks instead of this dialog (patch 0032), for the page it is
++  // about: Chrome's ask to reload so that what the extensions wait to run on
++  // this page can run. Dew shows its own icons and words.
++  if (cef::DewHasExtensionPromptHandler() && !extensions.empty()) {
++    base::DictValue question;
++    question.Set("kind", "reload");
++    if (extensions.size() == 1) {
++      question.Set("extensionId", extensions[0]->id());
++      question.Set("name", extensions[0]->name());
++    }
++    base::ListValue names;
++    for (const Extension* extension : extensions) {
++      names.Append(extension->name());
++    }
++    question.Set("permissions", std::move(names));
++    if (dew_asked_) {
++      cef::DewWithdrawExtensionPrompt(dew_prompt_id_);
++    }
++    dew_asked_ = true;
++    dew_prompt_id_ = cef::DewAskExtensionPrompt(
++        browser_context_.get(), web_contents_.get(), std::move(question),
++        cef::DewWhenProfileGoes::kDrop,
++        base::BindOnce(&ReloadPageDialogController::DewAnswered,
++                       weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+   if (!base::FeatureList::IsEnabled(
+           extensions_features::kExtensionsMenuAccessControl)) {
+     for (const Extension* extension : extensions) {
+@@ -256,4 +297,18 @@ void ReloadPageDialogController::OnAcceptSelected() {
+   web_contents_->GetController().Reload(content::ReloadType::NORMAL, false);
+ }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++void ReloadPageDialogController::DewAnswered(int answer) {
++  if (!dew_asked_) {
++    return;
++  }
++  dew_asked_ = false;
++  dew_prompt_id_ = 0;
++  // Reload, as the dialog's OK; anything else, as its Cancel: nothing.
++  if (answer == cef::kDewExtensionPromptAccept) {
++    OnAcceptSelected();
++  }
++}
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+ }  // namespace extensions
+diff --git a/chrome/browser/ui/extensions/reload_page_dialog_controller.h b/chrome/browser/ui/extensions/reload_page_dialog_controller.h
+index dc41513..8cbc37b 100644
+--- a/chrome/browser/ui/extensions/reload_page_dialog_controller.h
++++ b/chrome/browser/ui/extensions/reload_page_dialog_controller.h
+@@ -12,6 +12,7 @@
+ #include "base/functional/callback_forward.h"
+ #include "base/memory/weak_ptr.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/extension_id.h"
+ #include "ui/base/interaction/element_identifier.h"
+@@ -77,6 +78,16 @@ class ReloadPageDialogController {
+   // Reloads the active page once the dialog is accepted.
+   void OnAcceptSelected();
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // Dew (patch 0032): the app's answer to the prompt it was asked instead of
++  // this dialog: reload (1) or not (anything else).
++  void DewAnswered(int answer);
++
++  // The app was asked and its answer hasn't come; its prompt's id.
++  bool dew_asked_ = false;
++  int dew_prompt_id_ = 0;
++#endif  // BUILDFLAG(ENABLE_CEF)
++
+   raw_ptr<content::WebContents> web_contents_;
+   raw_ptr<content::BrowserContext> browser_context_;
+ 
