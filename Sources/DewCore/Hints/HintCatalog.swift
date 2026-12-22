@@ -392,9 +392,9 @@ public enum HintCatalog {
       mastery: [.doneByKey], masteryCount: 2, command: .doneMainPage,
       copy: HintCopy(icon: "checkmark", title: "Mark pages done faster",
                      body: "Finished with a page? Press {keys} to mark it done.")),
-    // The bar's workspaces, and the box that lists them all.
+    // The bar's workspaces, and the picker that lists them all.
     HintDefinition(
-      id: .workspace, priority: 5, style: .card, anchor: .allWorkspacesButton, on: [.workspaceSwitched, .workspaceCreated],
+      id: .workspace, priority: 5, style: .card, anchor: .workspaceRow, on: [.workspaceSwitched, .workspaceCreated],
       trigger: .flag(.regularWorkspace),
       mastery: [.agentsHubOpened], byUse: 60 * 60,
       netNeeds: .flag(.regularWorkspace), repeatsStep: .workspaces,
@@ -492,11 +492,29 @@ public enum HintCatalog {
     body: "Finished with a page? Mark it done with {keys}, or right-click it and choose Mark as done.",
     bodyWithoutKey: "Finished with a page? Right-click it and choose Mark as done to clear it from your list.")
 
-  /// The `.workspace` tip's words: with the workspace row, or (`row` false) the workspace column.
-  public static func workspaceTipBody(row: Bool) -> String {
-    row
-      ? "Swipe on the sidebar to move between them. The box at the bottom left shows them all."
-      : "Each tile is one of your workspaces. Click one to switch."
+  /// The `.workspace` tip's words: with the workspace picker (from the bottom-left box, or the workspace name when the
+  /// box is hidden), or (`row` false) the workspace column.
+  public static func workspaceTipBody(row: Bool, fromCorner: Bool = true) -> String {
+    guard row else { return "Each tile is one of your workspaces. Click one to switch." }
+    return fromCorner
+      ? "Swipe on the sidebar or use the bar below. Click the box at the bottom left to see them all."
+      : "Swipe on the sidebar or use the bar below. Click your workspace name to see them all."
+  }
+
+  /// The `.overview` tip's no-shortcut body across workspace picker and column layouts.
+  public static func overviewTipBodyWithoutKey(row: Bool, fromCorner: Bool = true) -> String {
+    guard row else { return "Spot any open page across all your workspaces in one view. Click All workspaces." }
+    return fromCorner
+      ? "See the pages of every workspace at once. Click the box at the bottom left, then Show gallery view."
+      : "See the pages of every workspace at once. Click your workspace name, then Show gallery view."
+  }
+
+  /// The `.agentsHub` tip's body across workspace picker and column layouts.
+  public static func agentsHubTipBody(row: Bool, fromCorner: Bool = true) -> String {
+    guard row else { return "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click Agent hub in the sidebar." }
+    return fromCorner
+      ? "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the box below and pick it."
+      : "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click your workspace name and pick it."
   }
 }
 
@@ -512,8 +530,8 @@ public enum TourStep: String, Codable, Sendable, CaseIterable {
   case lazySearch
   /// Mark a practice page done.
   case done
-  /// Open the workspace row from the workspace's name: it shows that hovering or clicking the name opens the row, shows
-  /// the row open, then says how to move between workspaces. Only with the workspace row (Classic sidebar off).
+  /// Open the workspace picker (from the bottom-left box, or the workspace's name when hidden), then show how to move
+  /// between workspaces. Only with the workspace picker (Classic sidebar off).
   case workspaceRow
   /// Go to another workspace and come back: the steps after it are in the Playground too. With the workspace row its
   /// card comes with the row open.
@@ -632,7 +650,8 @@ public enum TourScript {
   }
 
   /// `dewAgent`: Ask Dew is on (Settings › AI); off, the tour has no Dew Agent step and its last card doesn't name it.
-  /// `row`: the workspaces are a row that opens from the workspace's name (Classic sidebar off), not a column.
+  /// `row`: the workspace picker is on (Classic sidebar off), not the workspace column. `fromCorner`: the picker opens
+  /// from the box at the bottom left (true by default), rather than from the workspace name when that box is hidden.
   /// The words say what each thing is for, then what to do.
   /// The sidebar step one part at a time: part `index` of `TourStep.sidebarParts`, top to bottom, each ringing its own
   /// drop area. The areas keep their usual words ("Drop here to pin"); the card says what the part is for. `pinned`:
@@ -655,8 +674,15 @@ public enum TourScript {
     return all.filter { pinned || $0.2 != .sidebarPinned }
   }
 
-  public static func workspaceList(row: Bool) -> TourCopy {
-    let body = row ? "Click the box at the bottom left to see this list anytime." : "Pick a workspace here to switch projects."
+  public static func workspaceList(row: Bool, fromCorner: Bool = true) -> TourCopy {
+    let body: String
+    if row {
+      body = fromCorner
+        ? "Keep each project in its own workspace. Switch in the bar below, or click the box at the bottom left to see them all."
+        : "Keep each project in its own workspace. Switch in the bar below, or click your workspace name to see them all."
+    } else {
+      body = "Keep each project in its own workspace. Pick a workspace here to switch."
+    }
     return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body, command: nil, anchor: .workspaceRow)
   }
 
@@ -665,7 +691,8 @@ public enum TourScript {
   /// onboarding's setup that ran during the tour, as its card shows it. `setupWaits`: the person chose to see that
   /// setup later: the last card says where it is.
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
-                          rowOpen: Bool = true, setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
+                          rowOpen: Bool = true, fromCorner: Bool = true, setup: SetupCounts? = nil,
+                          dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, backButton: Bool = false, otherLocalWorkspace: Bool = false,
                           newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false,
                           list: Bool = false, doneButton: Bool = true) -> TourCopy {
@@ -703,9 +730,16 @@ public enum TourScript {
                       bodyWithoutControl: "\(what) Click its {done}.",
                       command: .doneMainPage, anchor: .practiceDoneButton)
     case .workspaceRow:
-      let body = cohort == .imported
-        ? "Your spaces came over as workspaces, one per project. Click the name to see them all, and click {more} on one to edit it."
-        : "Give each project its own workspace. Click the name to see them all, and click {more} on one to edit it."
+      let body: String
+      if fromCorner {
+        body = cohort == .imported
+          ? "Your spaces came over as workspaces, one per project. Click the box at the bottom left to see them all, or switch in the bar beside it."
+          : "Give each project its own workspace. Click the box at the bottom left to see them all, or switch in the bar beside it."
+      } else {
+        body = cohort == .imported
+          ? "Your spaces came over as workspaces, one per project. Click your workspace name to see them all, or {more} to edit it."
+          : "Give each project its own workspace. Click your workspace name to see them all, or {more} to edit it."
+      }
       return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:
@@ -720,16 +754,26 @@ public enum TourScript {
                  command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
       }
       if row && !rowOpen {
+        if fromCorner {
+          return card(cohort == .imported
+            ? "Your spaces came over as workspaces. Click the box at the bottom left to see them all."
+            : "Keep each project in its own workspace. Click the box at the bottom left to see them all.")
+        }
         return card(cohort == .imported
-          ? "Your spaces came over as workspaces. Click the box at the bottom left to see them all."
-          : "Keep each project in its own workspace. Click the box at the bottom left to see them all.")
+          ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."
+          : "Keep each project in its own workspace. Click your workspace name to see them all, or {more} to edit it.")
       }
-      // `list`: the row shows its workspaces as a list, each by its name (`WorkspaceRowLayout`).
-      let own = row
-        ? (list ? "Here are your workspaces by name. Click one to switch." : "Switch between your workspaces here.")
-        : "Your workspaces live here ({more} edits)."
-      // (The list's words already say to click one to switch.)
-      return card("\(own) \(otherLocalWorkspace && !list ? "Switch workspaces or click Next." : "Click Next.")")
+      // `list`: the picker shows its workspaces as a list, each by its name (`WorkspaceRowLayout`).
+      if row {
+        if list {
+          return card("Here are your workspaces by name. Click one to switch, or click Next.")
+        }
+        return card(otherLocalWorkspace
+          ? "Switch between your workspaces here, or click Next."
+          : "Switch between your workspaces here. Click Next.")
+      }
+      let next = otherLocalWorkspace ? "Switch workspaces or click Next." : "Click Next."
+      return card("Your workspaces live here ({more} edits). \(next)")
     case .split:
       return TourCopy(subtitle: "", title: "Two things at once",
                       body: "See two pages side by side. Press {keys}, or drag this page to the right side.",

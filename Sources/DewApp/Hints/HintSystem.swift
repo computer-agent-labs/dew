@@ -999,10 +999,21 @@ final class HintSystem {
     }
     if hint == .workspace {
       let row = targetApp.map(rowIsOn) ?? true
-      return (copy.title, HintCatalog.workspaceTipBody(row: row), [])
+      let fromCorner = targetApp.map(opensFromCorner) ?? true
+      return (copy.title, HintCatalog.workspaceTipBody(row: row, fromCorner: fromCorner), [])
+    }
+    if hint == .agentsHub {
+      let row = targetApp.map(rowIsOn) ?? true
+      let fromCorner = targetApp.map(opensFromCorner) ?? true
+      return (copy.title, HintCatalog.agentsHubTipBody(row: row, fromCorner: fromCorner), [])
     }
     // Mark pages done with ✓ hidden from page rows: the row's menu, not a ✓ that isn't there.
     var copy = copy
+    if hint == .overview {
+      let row = targetApp.map(rowIsOn) ?? true
+      let fromCorner = targetApp.map(opensFromCorner) ?? true
+      copy.bodyWithoutKey = HintCatalog.overviewTipBodyWithoutKey(row: row, fromCorner: fromCorner)
+    }
     if hint == .markDone, let targetApp, !PageRowLayout(targetApp.preferences.buttonLayout).shows(.pageDone) {
       copy = HintCatalog.markDoneWithoutButton
     }
@@ -1134,8 +1145,12 @@ final class HintSystem {
   /// to sit beside, or nothing to say without a key its command hasn't got. (UI scenarios build theirs here too.)
   func cardModel(_ hint: HintID, command: CommandID? = nil, token: Int, window: Int) -> HintCardModel? {
     let targetApp = services?.windows.open.first { $0.window?.windowNumber == window } ?? keyApp
-    guard let definition = HintCatalog.definition(hint, in: engine.catalog), let anchor = definition.anchor,
+    guard let definition = HintCatalog.definition(hint, in: engine.catalog), var anchor = definition.anchor,
           let wording = words(definition.copy, command: command ?? definition.command, hint: hint, app: targetApp) else { return nil }
+    if hint == .agentsHub, let targetApp, !rowIsOn(targetApp), let win = targetApp.window,
+       HintAnchors.visibleFrame(.agentsHubButton, in: win) != nil {
+      anchor = .agentsHubButton
+    }
     return HintCardModel(token: token, hint: hint, icon: HintCatalog.sanitizedIcon(definition.copy.icon), title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
                          keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false)
@@ -1500,22 +1515,41 @@ final class HintSystem {
     return row.phase == .open || row.phase == .opening
   }
 
-  /// The Workspaces step's card names ⋯ in `window` (with the workspace column): shows without the pointer, lit.
+  /// The Workspaces step's card names ⋯ in `window`: shows without the pointer, lit, only when the current copy names
+  /// `{more}` (column mode, or row mode with the corner box hidden before the picker opens).
   func tourShowsWorkspaceMenu(inWindow window: Int?) -> Bool {
     guard let card = tourCard, card.step == .workspaceRow || card.step == .workspaces, !card.hidden, !(tour?.hopped ?? false) else { return false }
     guard card.windowNumber == window else { return false }
-    return card.step == .workspaceRow || services?.windows.open.first { $0.window?.windowNumber == window }.map(rowIsOn) != true
+    guard let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }) else { return false }
+    guard rowIsOn(app) else { return true }
+    guard !opensFromCorner(app) else { return false }
+    return card.step == .workspaceRow || !workspaceRowShowsOpen(app)
   }
 
-  /// Visual cue on the closed workspace title in `window` during the Workspaces step:
-  /// - Beat 1 (header closed): keeps the hover highlight and downward chevron up so the circled header matches its real
-  ///   hover state; clicking "Show me" plays a brief click-press dip and opens the row.
+  /// Visual cue on the closed workspace title in `window` during the Workspaces step when the corner box is hidden
+  /// (`!opensFromCorner`): keeps the hover highlight and downward chevron up on Beat 1, and plays a click-press dip on
+  /// "Show me" before the picker opens.
   func tourWorkspaceTitleCue(inWindow window: Int?) -> WorkspaceTitleCue? {
-    guard let window else { return nil }
-    if let active = tourWorkspaceTitleCue, active.windowNumber == window { return active.cue }
-    guard let card = tourCard, card.step == .workspaces,
+    let active = tourWorkspaceTitleCue
+    let card = tourCard
+    guard let window, let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }),
+          rowIsOn(app), !opensFromCorner(app) else { return nil }
+    if let active, active.windowNumber == window { return active.cue }
+    guard let card, card.step == .workspaces,
           !card.hidden, !(tour?.hopped ?? false), card.windowNumber == window else { return nil }
-    guard let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }), rowIsOn(app) else { return nil }
+    return workspaceRowShowsOpen(app) ? nil : .hoverChevron
+  }
+
+  /// Visual cue on the bottom-left Workspaces box in `window` during Beat 1 of the Workspaces step (`opensFromCorner`):
+  /// lights the box and lifts its lid on Beat 1, and plays a brief press bounce on "Show me" right before the picker opens.
+  func tourCornerPickerCue(inWindow window: Int?) -> WorkspaceTitleCue? {
+    let active = tourWorkspaceTitleCue
+    let card = tourCard
+    guard let window, let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }),
+          rowIsOn(app), opensFromCorner(app) else { return nil }
+    if let active, active.windowNumber == window { return active.cue }
+    guard let card, card.step == .workspaces,
+          !card.hidden, !(tour?.hopped ?? false), card.windowNumber == window else { return nil }
     return workspaceRowShowsOpen(app) ? nil : .hoverChevron
   }
 
@@ -1579,8 +1613,9 @@ final class HintSystem {
     if tourWorkspaceTitleCue != nil { tourWorkspaceTitleCue = nil }
   }
 
-  /// Plays a brief click-press beat on the already-highlighted closed workspace header and opens the workspace row
-  /// (invoked by Beat 1's "Show me"; skips straight to `pinOpen()` under Reduce Motion or non-animated runs).
+  /// Plays a brief click-press beat on the highlighted workspace picker control (bottom-left box, or workspace title when
+  /// the box is hidden) and opens the picker (invoked by Beat 1's "Show me"; skips straight to `pinOpen()` under Reduce
+  /// Motion or non-animated runs).
   private func openWorkspaceRowForTour(in app: AppState) {
     guard workspaceOpenTask == nil else { return }
     guard rowIsOn(app), let row = app.workspaceRow, row.phase == .hidden || row.phase == .closing else { return }
@@ -1727,7 +1762,7 @@ final class HintSystem {
       if !tourAskedFor { return send(.tourStepDone(.workspaces, performed: false)) }
       guard let app = tour.app, app === keyApp else { return }
       // Beat 1 (row mode, switcher not yet open): ignore repeats mid-press/mid-drop so a double-tap cannot skip Beat 2,
-      // and otherwise demonstrate clicking the highlighted workspace name to open the row.
+      // and otherwise demonstrate clicking the highlighted picker control to open the list.
       if rowIsOn(app), !tour.hopped {
         if workspaceOpenTask != nil || app.workspaceRow.phase == .opening { return }
         if app.workspaceRow.phase != .open {
@@ -2155,7 +2190,8 @@ final class HintSystem {
     let ws = tour.app?.shownWorkspace
     return ["\(ws?.tabs.count ?? -1)", ws?.id.uuidString ?? "", ws?.primaryTab?.id.uuidString ?? "",
             "\(ws?.liveState.selection.count ?? 0)", "\(tour.app.map(Self.showsDewAgent) ?? false)", "\(askDewOn)",
-            "\(tour.app.map(rowIsOn) ?? false)", "\(tour.app?.workspaceRow?.phase ?? .hidden)",
+            "\(tour.app.map(rowIsOn) ?? false)", "\(tour.app.map(opensFromCorner) ?? false)",
+            "\(tour.app?.workspaceRow?.phase ?? .hidden)",
             "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.workspaceRow?.isInteractive ?? false)",
             "\(tour.app?.layout.showLeftPanel ?? false)",
             "\(tour.app?.layout.leftPanelFloatingEnabled ?? false)",
@@ -2430,7 +2466,7 @@ final class HintSystem {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, pinned: PinnedSection.isEnabled)
     } else if step == .workspaces && !tourAskedFor {
-      copy = TourScript.workspaceList(row: app.map(rowIsOn) == true)
+      copy = TourScript.workspaceList(row: app.map(rowIsOn) == true, fromCorner: app.map(opensFromCorner) ?? true)
     } else {
       // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
       // with something in it.
@@ -2440,9 +2476,10 @@ final class HintSystem {
       let hasPractice = services?.actions.hasAnyPracticePages ?? false
       let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
       let rowOn = app.map(rowIsOn) ?? false
+      let fromCorner = app.map(opensFromCorner) ?? true
       let rowOpen = workspaceRowShowsOpen(app)
-      copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
-                             dewAgentAvailability: avail, hasPracticePages: hasPractice,
+      copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, fromCorner: fromCorner,
+                             setup: setup, dewAgentAvailability: avail, hasPracticePages: hasPractice,
                              backButton: step == .workspaces && tourBackButton(app),
                              otherLocalWorkspace: otherLocal, newChat: newChat,
                              setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater,
@@ -2704,8 +2741,11 @@ final class HintSystem {
     return true
   }
 
-  /// The workspaces are a row that opens from the workspace's name in this window (Classic sidebar off).
+  /// The workspace picker is on in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
+
+  /// The workspace picker opens from the bottom-left box in `app` (rather than the workspace title when the box is hidden).
+  private func opensFromCorner(_ app: AppState) -> Bool { app.workspaceRow?.opensFromCorner == true }
 
   /// The bottom bar shows the tour's starting workspace in `app` (the row on, hopped away from it): the Workspaces step
   /// rings it there as the way back.

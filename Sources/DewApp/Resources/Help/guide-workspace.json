@@ -14,6 +14,6 @@
       "until": "workspace.named"
     }
   ],
-  "done": "Switch workspaces from the workspace's name above its pages, or their icons on the sidebar's edge.",
+  "done": "Switch workspaces from the bar at the bottom of the sidebar, or click the box at the bottom left to see them all.",
   "doItForMe": "Make a workspace"
 }

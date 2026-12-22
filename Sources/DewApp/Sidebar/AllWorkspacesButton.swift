@@ -58,6 +58,8 @@ final class AllWorkspacesButton: NSView {
     var needsYou = false
     var accentIcon: NSColor = .clear
     var background: NSColor = .clear
+    /// Beat 1 highlight / "Show me" press cue while the walkthrough points at this box.
+    var tourCue: HintSystem.WorkspaceTitleCue?
   }
   private var shown = Shown()
 
@@ -98,28 +100,34 @@ final class AllWorkspacesButton: NSView {
   override var isFlipped: Bool { true }
 
   private func refresh() {
+    let wasPressed = shown.tourCue == .clickPress
     shown = read()
+    let isPressed = shown.tourCue == .clickPress
+    if wasPressed != isPressed {
+      if isPressed { press.down(self) } else { press.up(self) }
+    }
     setAccessibilityLabel(shown.needsYou ? "\(label), an agent needs you" : label)
     HintAnchors.tag(pickerSpot, .workspaceRow, when: shown.standsForPicker)
     needsLayout = true
   }
 
   private func read() -> Shown {
-    // Lit in the window the sheet is up in (the key one), not in every window's sidebar.
-    // Both read whichever it opens, so its observation follows either.
+    // Read every input regardless of `opensPicker` so `StateObservation` keeps watching when the mode flips.
     let picker = app.workspaceRow.isVisible
     let sheet = app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview
+    let cue = app.hints?.tourCornerPickerCue(inWindow: app.window?.windowNumber)
     return Shown(isOpen: opensPicker ? picker : sheet, standsForPicker: opensPicker && !app.workspaceRow.isInteractive,
                  dragging: app.sidebar.isDragging, frameHighlight: app.palette.frameHighlight,
                  needsYou: opensPicker && !picker && app.library.needsYouAgentThreadCount > 0 && app.currentWorkspace?.isAgents != true,
-                 accentIcon: app.palette.accentIcon, background: app.palette.background)
+                 accentIcon: app.palette.accentIcon, background: app.palette.background,
+                 tourCue: opensPicker ? cue : nil)
   }
 
   override func layout() {
     super.layout()
     pickerSpot.frame = bounds
     let appearance = effectiveAppearance
-    let lit = (hovering && !shown.dragging) || shown.isOpen
+    let lit = (hovering && !shown.dragging) || shown.isOpen || shown.tourCue != nil
     Shapes.fill(chip, bounds, radius: compact ? SidebarCornerButton.radius : 10)
     chip.backgroundColor = shown.frameHighlight.cgColor(in: appearance)
     chip.opacity = lit ? 1 : 0
@@ -131,7 +139,7 @@ final class AllWorkspacesButton: NSView {
     glyph.layer.opacity = lit ? 1 : 0.5
     placeHand(appearance)
     hoverIntent.setHovering(hovering && !shown.dragging && window != nil && !isHiddenOrHasHiddenAncestor)
-    glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen)
+    glyph.set(open: (hoverIntent.isActive && hovering && !shown.dragging) || shown.isOpen || shown.tourCue != nil)
   }
 
   /// The box's square as the picker's button: 18 pt tall, its ink's middle on the cell's (the drawing sits low in its
@@ -179,6 +187,7 @@ final class AllWorkspacesButton: NSView {
     super.viewDidHide()
     hovering = false
     hoverIntent.reset()
+    if press.isPressed { press.up(self) }
   }
 
   override func viewDidMoveToWindow() {
@@ -186,6 +195,7 @@ final class AllWorkspacesButton: NSView {
     if window == nil {
       hovering = false
       hoverIntent.reset()
+      if press.isPressed { press.up(self) }
     }
   }
 

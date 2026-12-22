@@ -627,7 +627,8 @@ final class HintPresenter {
     let inSidebar = frame.maxX <= page.minX + 4
     // Top-bar and bottom-bar buttons take a card under (or over) them, its tip dead on the button; sidebar rows and
     // actions (Tidy and Clear too) a card to their right, past the sidebar's edge, so it never covers the sidebar's rows.
-    let verticalAnchor = id == .dewAgentButton || id == .allWorkspacesButton
+    let cornerWorkspaceRow = id == .workspaceRow && Self.opensFromCornerClosed(in: window)
+    let verticalAnchor = id == .dewAgentButton || id == .allWorkspacesButton || cornerWorkspaceRow
       || id == .focusModeButton || id == .sidebarCreateButton || id == .agentsHubButton
     let preferredSide: HintCardLayout.Preference = verticalAnchor ? .vertical : .trailing
     // Every card beside the sidebar stands the same clean gap past its edge.
@@ -682,9 +683,15 @@ final class HintPresenter {
     return bands.first { $0 >= rail.minY + 16 && $0 <= rail.maxY - 16 }
   }
 
-  /// The workspaces are a row that opens from the workspace's name in this window.
+  /// The workspace picker is on in this window (Classic sidebar off).
   private static func rowIsOn(in window: NSWindow) -> Bool {
     (NSApp.delegate as? AppDelegate)?.services?.windows.open.first { $0.window === window }?.workspaceRow.isOn == true
+  }
+
+  /// The workspace picker opens from the bottom-left box and is closed in `window`.
+  private static func opensFromCornerClosed(in window: NSWindow) -> Bool {
+    guard let row = (NSApp.delegate as? AppDelegate)?.services?.windows.open.first(where: { $0.window === window })?.workspaceRow else { return false }
+    return row.isOn && row.opensFromCorner && !row.isInteractive
   }
 
   /// The control's frame from the window's top left, when enough of it is in sight to point at.

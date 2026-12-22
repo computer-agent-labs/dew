@@ -1323,11 +1323,26 @@ final class HintEngineTests: XCTestCase {
       }
     }
     for row in [true, false] {
-      let body = HintCatalog.workspaceTipBody(row: row)
-      XCTAssertLessThanOrEqual(body.count, HintCatalog.bodyLimit)
-      XCTAssertLessThanOrEqual(sentenceCount(body), 2)
-      XCTAssertFalse(body.contains("\u{2014}"))
-      XCTAssertFalse(body.contains("+"), "+ is at the sidebar bottom and has its own tip")
+      for fromCorner in [true, false] {
+        let body = HintCatalog.workspaceTipBody(row: row, fromCorner: fromCorner)
+        XCTAssertLessThanOrEqual(body.count, HintCatalog.bodyLimit, body)
+        XCTAssertLessThanOrEqual(sentenceCount(body), 2, body)
+        XCTAssertFalse(body.contains("\u{2014}"))
+        XCTAssertFalse(body.contains("+"), "+ is at the sidebar bottom and has its own tip")
+        let overview = HintCatalog.overviewTipBodyWithoutKey(row: row, fromCorner: fromCorner)
+        XCTAssertLessThanOrEqual(overview.count, HintCatalog.bodyLimit, overview)
+        XCTAssertLessThanOrEqual(sentenceCount(overview), 2, overview)
+        XCTAssertFalse(overview.contains("\u{2014}"))
+        let agents = HintCatalog.agentsHubTipBody(row: row, fromCorner: fromCorner)
+        XCTAssertLessThanOrEqual(agents.count, HintCatalog.bodyLimit, agents)
+        XCTAssertLessThanOrEqual(sentenceCount(agents), 2, agents)
+        XCTAssertFalse(agents.contains("\u{2014}"))
+        let list = TourScript.workspaceList(row: row, fromCorner: fromCorner)
+        XCTAssertEqual(list.anchor, .workspaceRow)
+        XCTAssertLessThanOrEqual(list.title.count, HintCatalog.titleLimit, list.title)
+        XCTAssertLessThanOrEqual(list.body.count, TourScript.bodyLimit, list.body)
+        XCTAssertFalse(list.body.contains("\u{2014}"))
+      }
     }
     for step in TourStep.allCases {
       for cohort in [TourCohort.fresh, .imported] {
@@ -1355,16 +1370,18 @@ final class HintEngineTests: XCTestCase {
       for cohort in [TourCohort.fresh, .imported] {
         for avail in [AskDewAvailability.ready(panelOpen: false), .aiOff, .unavailable] {
           for row in [true, false] {
-            for hasPractice in [true, false] {
-              for backButton in [true, false] {
-                for otherWorkspace in [false, true] {
-                  let copy = TourScript.copy(step, cohort: cohort, dewAgent: avail == .ready(panelOpen: false), row: row,
-                                             dewAgentAvailability: avail, hasPracticePages: hasPractice,
-                                             backButton: backButton, otherLocalWorkspace: otherWorkspace)
-                  XCTAssertLessThanOrEqual(copy.title.count, HintCatalog.titleLimit, copy.title)
-                  for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "",
-                               copy.bodyWithoutKey2 ?? ""] {
-                    XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
+            for fromCorner in [true, false] {
+              for hasPractice in [true, false] {
+                for backButton in [true, false] {
+                  for otherWorkspace in [false, true] {
+                    let copy = TourScript.copy(step, cohort: cohort, dewAgent: avail == .ready(panelOpen: false), row: row,
+                                               fromCorner: fromCorner, dewAgentAvailability: avail, hasPracticePages: hasPractice,
+                                               backButton: backButton, otherLocalWorkspace: otherWorkspace)
+                    XCTAssertLessThanOrEqual(copy.title.count, HintCatalog.titleLimit, copy.title)
+                    for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "",
+                                 copy.bodyWithoutKey2 ?? ""] {
+                      XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
+                    }
                   }
                 }
               }
@@ -1397,7 +1414,12 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
     XCTAssertFalse(TourScript.sidebarPart(0).body.contains("Playground"), "sidebar runs in the person's real workspace")
-    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.contains("{more}"), "the workspace's settings are named, by their icon")
+    XCTAssertFalse(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: true).body.contains("{more}"),
+                   "bottom-left picker box has no {more} button")
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: true).body.contains("box at the bottom left"))
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: false).body.contains("{more}"),
+                  "hidden box falls back to workspace name and {more}")
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: false).body.contains("workspace name"))
     let parts = (0..<TourStep.sidebarParts(pinned: true)).map { TourScript.sidebarPart($0) }
     XCTAssertEqual(parts.map(\.anchor), [.sidebarPinned, .sidebarPages, .sidebarSide], "not the applets: setup teaches them")
     XCTAssertEqual((0..<TourStep.sidebarParts(pinned: false)).map { TourScript.sidebarPart($0, pinned: false).anchor }, [.sidebarPages, .sidebarSide])
@@ -1445,14 +1467,23 @@ final class HintEngineTests: XCTestCase {
     XCTAssertLessThanOrEqual(mostNewChat.body.count, TourScript.bodyLimit, mostNewChat.body)
     XCTAssertEqual(SetupCounts(pages: 0, bookmarks: 7_200).text, "your 5,000 of 7,200 bookmarks", "more than a setup reads: says so")
     XCTAssertEqual(SetupCounts(pages: 1, bookmarks: 0).text, "your 1 page")
-    let freshBeat1 = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: false)
-    let importedBeat1 = TourScript.copy(.workspaces, cohort: .imported, row: true, rowOpen: false)
-    XCTAssertNotEqual(freshBeat1.body, importedBeat1.body, "fresh and imported Beat 1 copy tailor the intro")
-    for beat1 in [freshBeat1, importedBeat1] {
-      XCTAssertNil(beat1.command)
-      XCTAssertEqual(beat1.anchor, .workspaceRow)
-      XCTAssertLessThanOrEqual(HintCatalog.plainText(beat1.body).count, TourScript.bodyLimit, beat1.body)
+    for fromCorner in [true, false] {
+      let freshBeat1 = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: false, fromCorner: fromCorner)
+      let importedBeat1 = TourScript.copy(.workspaces, cohort: .imported, row: true, rowOpen: false, fromCorner: fromCorner)
+      XCTAssertNotEqual(freshBeat1.body, importedBeat1.body, "fresh and imported Beat 1 copy tailor the intro")
+      for beat1 in [freshBeat1, importedBeat1] {
+        XCTAssertNil(beat1.command)
+        XCTAssertEqual(beat1.anchor, .workspaceRow)
+        XCTAssertTrue(beat1.body.contains(fromCorner ? "box at the bottom left" : "workspace name"), beat1.body)
+        XCTAssertEqual(beat1.body.contains("{more}"), !fromCorner, beat1.body)
+        XCTAssertLessThanOrEqual(HintCatalog.plainText(beat1.body).count, TourScript.bodyLimit, beat1.body)
+      }
+      let firstRun = TourScript.workspaceList(row: true, fromCorner: fromCorner)
+      XCTAssertTrue(firstRun.body.contains(fromCorner ? "box at the bottom left" : "workspace name"), firstRun.body)
+      XCTAssertTrue(firstRun.body.contains("bar below"), firstRun.body)
     }
+    XCTAssertTrue(TourScript.workspaceList(row: false).body.contains("Pick a workspace here"))
+    XCTAssertEqual(HintCatalog.definition(.workspace)?.anchor, .workspaceRow, "follows corner box, workspace name, or column")
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)
       XCTAssertNil(hop.command, "nothing to press: Next")
@@ -1464,7 +1495,16 @@ final class HintEngineTests: XCTestCase {
       let tipBody = HintCatalog.workspaceTipBody(row: row)
       XCTAssertTrue(tipBody.contains(row ? "bottom left" : "tile"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(tipBody).count, HintCatalog.bodyLimit, tipBody)
+      XCTAssertTrue(HintCatalog.overviewTipBodyWithoutKey(row: row).contains(row ? "Show gallery view" : "All workspaces"))
+      XCTAssertTrue(HintCatalog.agentsHubTipBody(row: row).contains(row ? "box below" : "Agent hub"))
     }
+    XCTAssertTrue(HintCatalog.workspaceTipBody(row: true, fromCorner: false).contains("workspace name"))
+    XCTAssertTrue(HintCatalog.overviewTipBodyWithoutKey(row: true, fromCorner: false).contains("workspace name"))
+    XCTAssertTrue(HintCatalog.agentsHubTipBody(row: true, fromCorner: false).contains("workspace name"))
+    let listBeat2 = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: true, list: true)
+    XCTAssertTrue(listBeat2.body.contains("Here are your workspaces by name") && listBeat2.body.contains("Click one to switch, or click Next."))
+    let gridBeat2 = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: true, otherLocalWorkspace: true, list: false)
+    XCTAssertEqual(gridBeat2.body, "Switch between your workspaces here, or click Next.")
     XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag this page to the right side"), "the words")
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
     XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
