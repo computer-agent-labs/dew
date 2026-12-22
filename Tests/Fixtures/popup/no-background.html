@@ -12,6 +12,67 @@
 </head>
 <body style="margin: 0; font: 15px/1.4 -apple-system, system-ui, sans-serif">
 <h1 style="margin: 240px 0 0 320px">No background</h1>
-<script>F.report('page', 'no-background'); F.ready();</script>
+<script>
+  // `?header=1`: a dark bar across the top, as a site's header, over the rest of the page painting nothing; with
+  // `&footer=1`, a long page ending in a full-width band of the same color; with `&footer=short`, that band at the
+  // window's bottom from the start (a short page). `?app=1`: a dark app filling the window, its root and body still
+  // painting nothing; `?app=2`: the same in two shades, a lighter header over darker content. `?hero=1`: a dark hero as
+  // tall as the window over a long page that paints nothing below it; `?hero=before`: the same painted by its
+  // `::before`; `?hero=canvas`: the same drawn in a canvas (which styles can't read); `?hero=bar`: a dark hero 60% of the
+  // window tall with a fixed bar of its color along the window's bottom.
+  const q = new URLSearchParams(location.search);
+  if (q.get('header') === '1') {
+    const bar = document.createElement('div');
+    bar.style.cssText = 'position: absolute; top: 0; left: 0; right: 0; height: 120px; background: rgb(0, 59, 149)';
+    document.body.prepend(bar);
+    const foot = document.createElement('div');
+    if (q.get('footer') === '1') foot.style.cssText = 'margin-top: 2400px; height: 240px; background: rgb(0, 59, 149)';
+    if (q.get('footer') === 'short') {
+      foot.style.cssText = 'position: fixed; left: 0; right: 0; bottom: 0; height: 160px; background: rgb(0, 59, 149)';
+    }
+    if (q.get('footer')) document.body.append(foot);
+  }
+  if (q.get('app') === '1' || q.get('app') === '2') {
+    const app = document.createElement('div');
+    app.style.cssText = 'position: fixed; inset: 0; z-index: -1; background: ' + (q.get('app') === '2' ? 'rgb(18, 18, 18)' : 'rgb(24, 24, 28)');
+    document.body.style.color = 'rgb(230, 230, 230)';
+    document.body.prepend(app);
+    if (q.get('app') === '2') {
+      const head = document.createElement('div');
+      head.style.cssText = 'position: absolute; top: 0; left: 0; right: 0; height: 120px; background: rgb(32, 33, 36)';
+      document.body.prepend(head);
+    }
+  }
+  if (q.get('hero')) {
+    const hero = document.createElement(q.get('hero') === 'canvas' ? 'canvas' : 'div');
+    hero.style.cssText = 'display: block; width: 100%; height: 100vh';
+    if (q.get('hero') === '1' || q.get('hero') === 'bar') hero.style.background = 'rgb(20, 24, 32)';
+    if (q.get('hero') === 'bar') {
+      hero.style.height = '60vh';
+      const bar = document.createElement('div');
+      bar.style.cssText = 'position: fixed; left: 0; right: 0; bottom: 0; height: 60px; background: rgb(20, 24, 32)';
+      document.body.append(bar);
+    }
+    if (q.get('hero') === 'before') {
+      const sheet = document.createElement('style');
+      sheet.textContent = '.hero { position: relative } .hero::before { content: ""; position: absolute; inset: 0; background: rgb(20, 24, 32) }';
+      document.head.append(sheet);
+      hero.className = 'hero';
+    }
+    if (q.get('hero') === 'canvas') {
+      hero.width = innerWidth;
+      hero.height = innerHeight;
+      const g = hero.getContext('2d');
+      g.fillStyle = 'rgb(20, 24, 32)';
+      g.fillRect(0, 0, hero.width, hero.height);
+    }
+    const rest = document.createElement('div');
+    rest.style.cssText = 'height: 2400px';
+    document.body.prepend(hero);
+    document.body.append(rest);
+  }
+  F.report('page', 'no-background');
+  F.ready();
+</script>
 </body>
 </html>

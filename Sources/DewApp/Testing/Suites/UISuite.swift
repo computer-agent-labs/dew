@@ -1000,6 +1000,72 @@ final class UISuites: E2ESuiteProvider {
         }
       }
 
+      // Behind a page that paints no background of its own is the page base, also once the top bar has measured a dark
+      // header at the page's top: the header's color stood in for the page's and showed behind the whole page, its text
+      // dark on it. So too scrolled down to a band of the header's color at the page's end, on a short page with a
+      // footer of that color, and scrolled past a dark hero as tall as the window, painted by itself, by its ::before
+      // or in a canvas, or a shorter one over a fixed bar of its color. A dark app filling the window over a root and
+      // body that paint nothing keeps its content's color behind it (what a strip it grows by shows until Chromium
+      // paints it), in one shade or with a lighter header.
+      s.test("links: under a dark header, a page that paints no background is white behind it, in Light and Dark, scrolled to a band of the header's color, with a footer of it, or past a dark hero; a dark app filling the window keeps its color there, in two shades too",
+             timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let was = NSApp.appearance
+        ctx.onCleanup { NSApp.appearance = was }
+        let white = E2ECapture.Pixel(hex: "#ffffff")
+        @MainActor func backing(_ b: any BrowserHandle) -> E2ECapture.Pixel? {
+          guard let cg = b.view.layer?.backgroundColor, let c = NSColor(cgColor: cg)?.usingColorSpace(.sRGB) else { return nil }
+          return E2ECapture.Pixel(r: Int((c.redComponent * 255).rounded()), g: Int((c.greenComponent * 255).rounded()),
+                                  b: Int((c.blueComponent * 255).rounded()))
+        }
+        @MainActor func text(_ p: E2ECapture.Pixel?) -> String { p.map(String.init(describing:)) ?? "none" }
+        // (what, appearance, page, the app's color behind it; nil: the page base)
+        let rows: [(String, NSAppearance.Name, [String: String], String?)] = [
+          ("a dark header, Light", .aqua, ["header": "1"], nil),
+          ("a dark header, Dark", .darkAqua, ["header": "1"], nil),
+          ("a dark header, scrolled to a band of its color", .aqua, ["header": "1", "footer": "1"], nil),
+          ("a dark header and footer of one color on a short page", .aqua, ["header": "1", "footer": "short"], nil),
+          ("a dark hero as tall as the window, scrolled past it", .aqua, ["hero": "1"], nil),
+          ("a dark hero painted by its ::before, scrolled past it", .aqua, ["hero": "before"], nil),
+          ("a dark hero drawn in a canvas, scrolled past it", .aqua, ["hero": "canvas"], nil),
+          ("a dark hero over a fixed bar of its color, scrolled past it", .aqua, ["hero": "bar"], nil),
+          ("a dark app filling the window, Dark", .darkAqua, ["app": "1"], "#18181c"),
+          ("a dark app in two shades, Dark", .darkAqua, ["app": "2"], "#121212"),
+        ]
+        for (what, look, query, color) in rows {
+          let base = color == nil
+          let want = color.map { E2ECapture.Pixel(hex: $0) } ?? white
+          NSApp.appearance = NSAppearance(named: look)
+          let t = try await ctx.workspace(d, "Header \(what)", tree: [("p", [])],
+                                          urls: [try ctx.fixture("/popup/no-background.html", query)])
+          try await ctx.clickRow(d, w, t["p"])
+          let b = try await ctx.readyBrowser(d, w, t["p"])
+          // The top bar measured the page's top (the header's color), and the page reported its default canvas.
+          try await ctx.waitUntil("the page's top measured (\(what))", timeout: 10) { b.state.topEdgeSampled && !b.state.topEdgeIsProvisional }
+          if query["footer"] == "1" {
+            // To the end, where the band fills the window's bottom, and settled there (the page reports again).
+            _ = try await ctx.js(b, "(scrollTo(0, document.documentElement.scrollHeight), true)")
+            _ = try await ctx.waitForJS(b, "innerHeight + scrollY >= document.documentElement.scrollHeight - 2", timeout: 5)
+            await ctx.sleep(1)
+          }
+          if query["hero"] != nil {
+            // Past the hero, where the page paints nothing, and settled there.
+            _ = try await ctx.js(b, "(scrollTo(0, innerHeight + 600), true)")
+            _ = try await ctx.waitForJS(b, "scrollY >= innerHeight + 590", timeout: 5)
+            await ctx.sleep(1)
+          }
+          await ctx.sleep(0.5)
+          // Within a few shades: the two-shade app's header (#202124) isn't its content's color.
+          ctx.expect(backing(b)?.close(to: want, tolerance: 4) ?? false, "\(what): behind the page is \(base ? "the page base" : "the app's content color")",
+                     text(backing(b)))
+          if base {
+            // On screen, left in the page, above the band's height: the page base, not the header's color.
+            let shown = E2ECapture.pixel(in: b.view, at: NSPoint(x: 24, y: query["footer"] != nil || query["hero"] != nil ? b.view.bounds.height / 2 : 24))
+            ctx.expect(shown?.close(to: white) ?? false, "\(what): white on screen where the page paints nothing", text(shown))
+          }
+        }
+      }
+
       // A forum writes a link typed as "site.test\" as http://www.site.test%5C, which Chromium (Chrome too) opens as
       // about:blank#blocked; Dew's page script repairs it as it's clicked (`BrokenLinkRepair`).
       s.test("links: a link broken by junk after the site's name (a forum's %5C) opens the site, not about:blank#blocked",
