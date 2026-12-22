@@ -701,16 +701,15 @@ public enum TourScript {
     return all.filter { pinned || $0.2 != .sidebarPinned }
   }
 
-  public static func workspaceList(row: Bool, fromCorner: Bool = true) -> TourCopy {
-    let body: String
-    if row {
-      body = fromCorner
-        ? "Keep each project in its own workspace. Switch in the bar below, or click the box at the bottom left to see them all."
-        : "Keep each project in its own workspace. Switch in the bar below, or click your workspace name to see them all."
-    } else {
-      body = "Keep each project in its own workspace. Pick a workspace here to switch."
-    }
-    return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body, command: nil, anchor: .workspaceRow)
+  /// The first run's Workspaces step. `bar`: the workspaces are in the sidebar's bottom bar, which it circles whole; else
+  /// (the workspace column, or a strip across the window with its picker opened) it points at the workspaces themselves.
+  public static func workspaceList(bar: Bool, fromCorner: Bool = true) -> TourCopy {
+    let what = "Keep each project in its own workspace."
+    let switching = "Click any workspace icon in the row to switch to it."
+    let body = !bar ? "\(what) Pick a workspace here to switch."
+      : fromCorner ? "\(what) Click the {box} icon to see them all. \(switching)"
+      : "\(what) \(switching) To see them all, click the workspace name at the top."
+    return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body, command: nil, anchor: bar ? .workspaceBar : .workspaceRow)
   }
 
   /// `doneButton`: page rows show their ✓ (the person didn't hide it); without it the Done step asks for the row's menu.
@@ -760,8 +759,8 @@ public enum TourScript {
       let body: String
       if fromCorner {
         body = cohort == .imported
-          ? "Your spaces came over as workspaces, one per project. Click the box at the bottom left to see them all, or switch in the bar beside it."
-          : "Give each project its own workspace. Click the box at the bottom left to see them all, or switch in the bar beside it."
+          ? "Your spaces came over as workspaces, one per project. Click the {box} icon to see them all, or an icon beside it to switch."
+          : "Give each project its own workspace. Click the {box} icon to see them all, or an icon beside it to switch."
       } else {
         body = cohort == .imported
           ? "Your spaces came over as workspaces, one per project. Click your workspace name to see them all, or {more} to edit it."
@@ -783,8 +782,8 @@ public enum TourScript {
       if row && !rowOpen {
         if fromCorner {
           return card(cohort == .imported
-            ? "Your spaces came over as workspaces. Click the box at the bottom left to see them all."
-            : "Keep each project in its own workspace. Click the box at the bottom left to see them all.")
+            ? "Your spaces came over as workspaces. Click the {box} icon to see them all."
+            : "Keep each project in its own workspace. Click the {box} icon to see them all.")
         }
         return card(cohort == .imported
           ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."

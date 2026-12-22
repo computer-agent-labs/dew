@@ -1424,8 +1424,8 @@ final class HintEngineTests: XCTestCase {
         XCTAssertLessThanOrEqual(agents.count, HintCatalog.bodyLimit, agents)
         XCTAssertLessThanOrEqual(sentenceCount(agents), 2, agents)
         XCTAssertFalse(agents.contains("\u{2014}"))
-        let list = TourScript.workspaceList(row: row, fromCorner: fromCorner)
-        XCTAssertEqual(list.anchor, .workspaceRow)
+        let list = TourScript.workspaceList(bar: row, fromCorner: fromCorner)
+        XCTAssertEqual(list.anchor, row ? .workspaceBar : .workspaceRow)
         XCTAssertLessThanOrEqual(list.title.count, HintCatalog.titleLimit, list.title)
         XCTAssertLessThanOrEqual(list.body.count, TourScript.bodyLimit, list.body)
         XCTAssertFalse(list.body.contains("\u{2014}"))
@@ -1503,7 +1503,7 @@ final class HintEngineTests: XCTestCase {
     XCTAssertFalse(TourScript.sidebarPart(0).body.contains("Playground"), "sidebar runs in the person's real workspace")
     XCTAssertFalse(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: true).body.contains("{more}"),
                    "bottom-left picker box has no {more} button")
-    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: true).body.contains("box at the bottom left"))
+    XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: true).body.contains("{box}"))
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: false).body.contains("{more}"),
                   "hidden box falls back to workspace name and {more}")
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh, fromCorner: false).body.contains("workspace name"))
@@ -1561,15 +1561,16 @@ final class HintEngineTests: XCTestCase {
       for beat1 in [freshBeat1, importedBeat1] {
         XCTAssertNil(beat1.command)
         XCTAssertEqual(beat1.anchor, .workspaceRow)
-        XCTAssertTrue(beat1.body.contains(fromCorner ? "box at the bottom left" : "workspace name"), beat1.body)
+        XCTAssertTrue(beat1.body.contains(fromCorner ? "{box}" : "workspace name"), beat1.body)
         XCTAssertEqual(beat1.body.contains("{more}"), !fromCorner, beat1.body)
         XCTAssertLessThanOrEqual(HintCatalog.plainText(beat1.body).count, TourScript.bodyLimit, beat1.body)
       }
-      let firstRun = TourScript.workspaceList(row: true, fromCorner: fromCorner)
-      XCTAssertTrue(firstRun.body.contains(fromCorner ? "box at the bottom left" : "workspace name"), firstRun.body)
-      XCTAssertTrue(firstRun.body.contains("bar below"), firstRun.body)
+      let firstRun = TourScript.workspaceList(bar: true, fromCorner: fromCorner)
+      XCTAssertEqual(firstRun.anchor, .workspaceBar, "the whole bar, not only what opens the picker")
+      XCTAssertTrue(firstRun.body.contains(fromCorner ? "{box}" : "workspace name"), firstRun.body)
     }
-    XCTAssertTrue(TourScript.workspaceList(row: false).body.contains("Pick a workspace here"))
+    XCTAssertTrue(TourScript.workspaceList(bar: false).body.contains("Pick a workspace here"))
+    XCTAssertEqual(TourScript.workspaceList(bar: false).anchor, .workspaceRow)
     XCTAssertEqual(HintCatalog.definition(.workspace)?.anchor, .workspaceRow, "follows corner box, workspace name, or column")
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)

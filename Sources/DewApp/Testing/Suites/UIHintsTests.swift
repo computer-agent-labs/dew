@@ -831,6 +831,7 @@ extension UISuites {
         await ctx.sleep(1.2)
         ctx.expect(hints.card?.hint != .workspacesMoved && cardPanel(w) == nil, "\(placed.rawValue): no card with no bar to circle")
         ctx.expect(hints.ledger.records["workspaces-moved"]?.retired == nil, "\(placed.rawValue): it's still to come")
+        ctx.capture(w, "moved-\(placed.rawValue)-no-card")
       }
       app.sidebarPlacement = .left
       await ctx.sleep(0.6)
@@ -1800,7 +1801,7 @@ extension UISuites {
         try await wait(ctx, hints, "Workspaces card on screen") { onCard(w, "tour.card.skip") != nil }
         if expectsDropDown {
           // Beat 1: the picker starts closed, and the card rings the box at the bottom left that opens it.
-          ctx.expect(spoken.contains("Click the box at the bottom left to see them all"), "Beat 1 asks to click the box", spoken)
+          ctx.expect(spoken.contains("Click the Workspaces icon to see them all"), "Beat 1 asks to click the box", spoken)
           ctx.expect(!app.workspaceRow.isVisible, "Beat 1 starts with the picker closed")
           let box = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box")
           let ringed = try ctx.unwrap(HintAnchors.visibleFrame(.workspaceRow, in: w), "the card's control")
@@ -1909,6 +1910,92 @@ extension UISuites {
         app.rightPanel.showing = false
         app.refreshDisplayedTabs(immediately: true)
       }
+    }
+
+    // The first run's Workspaces step: the whole bottom bar circled, its workspaces in sight and the picker closed over
+    // them, with the sidebar on either side. Opening the picker leaves the card be; picking a workspace is doing it.
+    s.test("tips: a new person's Workspaces step circles the bottom bar with the picker closed, and picking a workspace there goes on",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      try workspaceRowOn(ctx, app)
+      let side = app.sidebarPlacement, saved = app.preferences.colorScheme, appearance = NSApp.appearance
+      ctx.onCleanup {
+        app.sidebarPlacement = side
+        app.preferences.colorScheme = saved
+        NSApp.appearance = appearance
+        app.updatePalette()
+        if app.workspaceRow.isPinned { app.workspaceRow.dismiss() }
+      }
+      for name in ["Trip", "Studio", "Reading"] {
+        _ = try await ctx.workspace(d, name, tree: [("page \(name)", [])], urls: [try ctx.fixture("/tab", ["n": name])])
+      }
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      // (A strip across the window has no bottom bar: the picker opens there and the card points at it.)
+      for (placed, scheme) in [(SidebarPlacement.top, ColorSchemeSetting.light), (.bottom, .light), (.right, .dark), (.left, .light)] {
+        let name = "\(placed.rawValue), \(scheme.rawValue)", strip = placed.isHorizontal
+        NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        app.sidebarPlacement = placed
+        await ctx.sleep(0.6)
+        ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "\(name): the walkthrough starts")
+        var looked = false
+        for _ in 0..<8 where hints.tourStep != .workspaces {
+          let (step, card) = (hints.tourStep, hints.tourCard)
+          if strip {
+            // (Its first card points at the sidebar's column, which a strip hasn't: stepped past here.)
+            try await wait(ctx, hints, "\(name): the walkthrough is on a step") { hints.tourCard != nil }
+            if !looked {
+              looked = true
+              await ctx.sleep(4)
+              ctx.capture(w, "first-card-\(placed.rawValue)-hidden-\(hints.tourCard?.hidden == true)")
+            }
+          } else {
+            try await wait(ctx, hints, "\(name): the card before it") { hints.tourCard?.hidden == false }
+          }
+          hints.tourShowMe()
+          _ = await ctx.poll(timeout: 4) { hints.tourStep != step || hints.tourCard != card }
+        }
+        try await wait(ctx, hints, "\(name): the Workspaces card", timeout: 8) {
+          hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false && onCard(w, "tour.card.skip") != nil
+        }
+        await ctx.sleep(1.8)
+        let card = try ctx.unwrap(hints.tourCard, "\(name): the card")
+        ctx.expectEqual(app.workspaceRow.isVisible, strip, "\(name): the picker is \(strip ? "open" : "closed")")
+        ctx.expectEqual(card.anchor, strip ? .workspaceRow : .workspaceBar, "\(name): what it points at")
+        ctx.expect(card.bodyParts.contains(.icon("box")) == !strip, "\(name): its words show the box's icon only with a box", cardWords(card.bodyParts))
+        if !strip {
+          let bar = try ctx.unwrap(HintAnchors.visibleFrame(.workspaceBar, in: w), "\(name): the bottom bar")
+          let ring = try ctx.unwrap(HintPresenter.lastShown?.placement?.target, "\(name): its circle")
+          ctx.expect(abs(ring.width - bar.width) <= 8 && abs(ring.midX - bar.midX) <= 1, "\(name): the circle is round the whole bar",
+                     "circle \(ring), bar \(bar)")
+        }
+        keepWithCard(ctx, w, "first-run-\(placed.rawValue)-\(scheme.rawValue)")
+        if placed != .left {
+          hints.send(.tourSkip)
+          try await wait(ctx, hints, "\(name): that walkthrough is over") { !hints.isTourRunning && cardPanel(w) == nil }
+          TipsE2E.leaveLanding(app)
+          if app.currentWorkspace !== home { app.actions.goToWorkspace(home) }
+        }
+      }
+      let box = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box")
+      await E2EInput.click(at: NSPoint(x: box.midX, y: box.midY), in: w)
+      try await wait(ctx, hints, "the picker opens and the card stays on the bar", timeout: 4) {
+        app.workspaceRow.isInteractive && hints.tourCard?.hidden == false && hints.tourCard?.anchor == .workspaceBar
+      }
+      await ctx.sleep(0.8)
+      keepWithCard(ctx, w, "first-run-opened")
+      let start = try ctx.unwrap(app.currentWorkspace, "where it starts")
+      let other = try ctx.unwrap(WorkspaceRing.around(start, in: app.library)[1], "the workspace after it")
+      let icon = try await ctx.visibleControl("sidebar.bottomWorkspace.\(other.id.uuidString)", in: w, "its icon in the bar")
+      await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+      try await wait(ctx, hints, "the switch is the step done", timeout: 6) { app.currentWorkspace === other && hints.tourStep != .workspaces }
+      ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "and counts as theirs")
+      try await ctx.waitUntil("the picker closes as the step ends", timeout: 3) { !app.workspaceRow.isVisible }
+      hints.send(.tourSkip)
+      try await wait(ctx, hints, "over") { !hints.isTourRunning }
+      TipsE2E.leaveLanding(app)
     }
 
     s.test("tips: ending a walkthrough in a page-less workspace leaves a New Page with its search open",
@@ -2807,7 +2894,7 @@ extension UISuites {
             try await clickOnCard(ctx, hints, w, "tour.card.hopBack", film: film.video)
           }
         case .workspaces:
-          if app.workspaceRow.isOn && !app.workspaceRow.isVisible
+          if app.workspaceRow.isOn && !app.workspaceRow.isVisible && hints.tourCard?.usesNextButton != true
               && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
             await filmCard(ctx, film, app, hints, w, next: "Show me (open workspace row)")
             try await showMe("showMe-openRow", moments: [0.15, 0.5, 1.0, 1.6])
@@ -3105,7 +3192,7 @@ extension UISuites {
       try await wait(ctx, hints, "Hop's Beat 2: the card at rest on the open row", timeout: 6) {
         hints.tourCard?.rowOpen == true && atRest(.workspaceRow)
       }
-      let beat1 = "Click the box at the bottom left", beat2 = hopRowWords()
+      let beat1 = "icon to see them all", beat2 = hopRowWords()
       ctx.expect(words().contains(beat2), "Hop's Beat 2: its words", words())
       let heardBefore = HintPresenter.announced.count
       try await closeWithKey("Hop's Beat 2: the sidebar closed with its key")

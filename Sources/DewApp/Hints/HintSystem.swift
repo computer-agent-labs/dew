@@ -1521,6 +1521,12 @@ final class HintSystem {
     return row.phase == .open || row.phase == .opening
   }
 
+  /// The first run's Workspaces step circles the sidebar's bottom bar, the picker closed until the person opens it. (Not in
+  /// the full tour from Help, which opens the picker; nor with a strip across the window, which has no bottom bar.)
+  private func tourCirclesBar(_ app: AppState) -> Bool {
+    !tourAskedFor && rowIsOn(app) && !app.layout.sidebarPlacement.isHorizontal
+  }
+
   /// The Workspaces step's card names ⋯ in `window`: shows without the pointer, lit, only when the current copy names
   /// `{more}` (column mode, or row mode with the corner box hidden before the picker opens).
   func tourShowsWorkspaceMenu(inWindow window: Int?) -> Bool {
@@ -1528,7 +1534,7 @@ final class HintSystem {
     guard card.windowNumber == window else { return false }
     guard let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }) else { return false }
     guard rowIsOn(app) else { return true }
-    guard !opensFromCorner(app) else { return false }
+    guard !opensFromCorner(app), !tourCirclesBar(app) else { return false }
     return card.step == .workspaceRow || !workspaceRowShowsOpen(app)
   }
 
@@ -1548,11 +1554,12 @@ final class HintSystem {
 
   /// Visual cue on the bottom-left Workspaces box in `window` during Beat 1 of the Workspaces step (`opensFromCorner`):
   /// lights the box and lifts its lid on Beat 1, and plays a brief press bounce on "Show me" right before the picker opens.
+  /// (Not with the whole bar circled: the lit box stuck out of the circle's end.)
   func tourCornerPickerCue(inWindow window: Int?) -> WorkspaceTitleCue? {
     let active = tourWorkspaceTitleCue
     let card = tourCard
     guard let window, let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }),
-          rowIsOn(app), opensFromCorner(app) else { return nil }
+          rowIsOn(app), opensFromCorner(app), !tourCirclesBar(app) else { return nil }
     if let active, active.windowNumber == window { return active.cue }
     guard let card, card.step == .workspaces,
           !card.hidden, !(tour?.hopped ?? false), card.windowNumber == window else { return nil }
@@ -2347,7 +2354,8 @@ final class HintSystem {
           run.showedSidebar = true
           showSidebarForTour(in: app)
         }
-        if !tourAskedFor, rowIsOn(app) { app.workspaceRow?.pinOpen() }
+        // The bottom bar shows the workspaces, the picker closed over it; a strip across the window has only the picker.
+        if !tourAskedFor, rowIsOn(app), !tourCirclesBar(app) { app.workspaceRow?.pinOpen() }
       case .askDew:
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
           run.leftOut = (run.leftOut ?? []).union([.askDew])
@@ -2473,7 +2481,7 @@ final class HintSystem {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, pinned: PinnedSection.isEnabled)
     } else if step == .workspaces && !tourAskedFor {
-      copy = TourScript.workspaceList(row: app.map(rowIsOn) == true, fromCorner: app.map(opensFromCorner) ?? true)
+      copy = TourScript.workspaceList(bar: app.map(tourCirclesBar) == true, fromCorner: app.map(opensFromCorner) ?? true)
     } else {
       // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
       // with something in it.
@@ -2854,7 +2862,7 @@ final class HintSystem {
       hidden = true
     }
     if covered { cancelWorkspaceOpenDemo() }
-    let waitingForRowOpen = run.step == .workspaces && !run.hopped && run.result == nil && rowIsOn(app)
+    let waitingForRowOpen = run.step == .workspaces && !run.hopped && run.result == nil && rowIsOn(app) && !tourCirclesBar(app)
       && app.workspaceRow?.phase == .opening
     if waitingForRowOpen {
       // Hold quietly only while the row is actively opening until `.open` claims `.workspaceRow`.
@@ -2894,6 +2902,9 @@ final class HintSystem {
       return pinned ? .playgroundPageRow : anchor
     case .homeWorkspaceTile:
       return HintAnchors.visibleFrame(.homeWorkspaceTile, in: window) == nil ? .workspaceRow : anchor
+    case .workspaceBar:
+      // Everything taken off the bar: what opens the picker.
+      return HintAnchors.visibleFrame(.workspaceBar, in: window) == nil ? .workspaceRow : anchor
     default:
       return anchor
     }
@@ -2951,7 +2962,8 @@ final class HintSystem {
     let stepIndex = position == 0 ? 0 : step == .sidebar ? position + part : position + (afterSidebar ? parts - 1 : 0)
     // (Asking for the sidebar back, it's no beat: the row's own closing isn't another card for VoiceOver.)
     let needsSidebar = shownApp.map { asksForSidebar(step, in: $0) } ?? false
-    let rowOpen = step == .workspaces && !away && !needsSidebar && workspaceRowShowsOpen(shownApp)
+    // (Circling the bottom bar, it's the same card with the picker open over it or not.)
+    let rowOpen = step == .workspaces && !away && !needsSidebar && shownApp.map(tourCirclesBar) != true && workspaceRowShowsOpen(shownApp)
     // Its button says Next: switching is theirs to try, not shown.
     let usesNext = step == .workspaces && !away && !needsSidebar && (!tourAskedFor || rowOpen || shownApp.map(rowIsOn) != true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
