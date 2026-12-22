@@ -864,6 +864,8 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let (_, scopePage) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/scope.html", query: ["n": "scope"])
         ctx.expectEqual(scopePage.pageEngine, .webkit, "the scope page: WebKit")
         try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewScopeProbe === 'yes'", timeout: 20)
+        // WebKit has no requestIdleCallback: a content script gets one, as in Chromium.
+        try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewIdle === 'ran'", timeout: 5)
         await ctx.sleep(1.5)
         // The other site: the fixture server by another name (the extension's access is to 127.0.0.1, any port).
         var elsewhere = try ctx.unwrap(URLComponents(url: try ctx.unwrap(ctx.fixtures, "fixtures").url("/extension-matrix/scope-target.html", ["n": "scope-target"], alt: true),
