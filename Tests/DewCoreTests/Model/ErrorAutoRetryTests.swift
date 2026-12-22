@@ -264,7 +264,7 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     return tab
   }
 
-  func testTheCardStaysThroughTheTriesAndGoesWhenTheServerIsBack() throws {
+  func testTheCardStaysThroughTheTriesAndGoesWhenTheServerIsBack() async throws {
     var commits = 0
     runtime.onDocumentLoadStarted = { _, _ in commits += 1 }
     let tab = try failingTab()
@@ -282,6 +282,8 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     scheduler.advance(by: .seconds(30))
     XCTAssertEqual(mock.retryCount, 3)
     XCTAssertEqual(commits, 1, "the page committed")
+    XCTAssertNotNil(tab.liveState.loadState.error, "the card stays until the page drew under it")
+    await pageDrewUnderCard(tab)
     XCTAssertEqual(tab.liveState.loadState, .loaded(nil), "the card went")
     XCTAssertFalse(runtime.errorRetry.tracks(tab.id))
     XCTAssertEqual(scheduler.pendingCount, 0)
@@ -331,7 +333,7 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     XCTAssertEqual(mock.retryCount, 1)
   }
 
-  func testTheConnectionComingBackTriesAtOnce() throws {
+  func testTheConnectionComingBackTriesAtOnce() async throws {
     let tab = try failingTab()
     let mock = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
     runtime.errorRetry.setOnline(false)
@@ -340,7 +342,14 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     engine.unreachableHosts = []
     runtime.errorRetry.setOnline(true)
     XCTAssertEqual(mock.retryCount, 1)
+    await pageDrewUnderCard(tab)
     XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
+  }
+
+  /// The pane puts the page's view under its held card (`TabRuntime.errorHoldShown`) and the page answers that it drew.
+  private func pageDrewUnderCard(_ tab: BrowserTab) async {
+    runtime.errorHoldShown(tab)
+    for _ in 0..<20 { await Task.yield() }
   }
 
   func testClosingThePageForgetsIt() throws {

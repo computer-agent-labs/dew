@@ -778,11 +778,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public var engineSwitchDrawReply: (@MainActor () async throws -> String?)?
   /// A controlled reply to a comeback's wait for two frames (`PageComebacks.twoFrames`).
   public var comebackDrawReply: (@MainActor () async throws -> String?)?
+  /// A controlled reply to a held error card's draw check (`TabRuntime.drawnSomething`).
+  public var errorCardDrawReply: (@MainActor () async throws -> String?)?
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
     if script == TabRuntime.drawnAfterContent, let engineSwitchDrawReply { return try await engineSwitchDrawReply() }
     if script == PageComebacks.twoFrames, let comebackDrawReply { return try await comebackDrawReply() }
+    if script == TabRuntime.drawnSomething, let errorCardDrawReply { return try await errorCardDrawReply() }
     if scriptBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile
@@ -794,9 +797,11 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       while Date() < busyUntil {}
     }
     if let scriptResult, let result = scriptResult(script) { return result }
-    // A comeback's wait for two frames (`PageComebacks.twoFrames`), an engine switch's (`TabRuntime.drawnAfterContent`):
-    // drawn, unless the page has no document.
-    if script == PageComebacks.twoFrames || script == TabRuntime.drawnAfterContent { return state.isDiscarded || isClosed ? nil : "1" }
+    // A comeback's wait for two frames (`PageComebacks.twoFrames`), an engine switch's (`TabRuntime.drawnAfterContent`), a
+    // held error card's (`TabRuntime.drawnSomething`): drawn, unless the page has no document.
+    if script == PageComebacks.twoFrames || script == TabRuntime.drawnAfterContent || script == TabRuntime.drawnSomething {
+      return state.isDiscarded || isClosed ? nil : "1"
+    }
     if script.contains("document.title") { return "\"\(state.title)\"" }
     if script.contains("location.href") { return "\"\(state.url?.absoluteString ?? "")\"" }
     return nil
@@ -908,10 +913,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.isLoading = stillLoading
     notify([.loading, .content])
   }
-  /// A main-frame navigation to `url` began and nothing has committed yet: the last load's error goes, as WebKit's
-  /// `didStartProvisionalNavigation` clears it (a certificate warning's page then stays under it until a page commits).
+  /// A main-frame navigation to `url` began and nothing has committed yet: the last load's error stays until a page
+  /// commits or the load fails too, as both engines keep it (`keepsErrorUntilCommit`).
   public func simulateNavigationStart(to url: URL) {
-    state.lastError = nil
     state.isLoading = true
     state.navigationPendingSince = Date()
     state.pendingNavigationURL = url

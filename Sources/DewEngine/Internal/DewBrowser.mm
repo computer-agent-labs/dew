@@ -4932,7 +4932,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   url = WithStandIn(url);
   _url = url;
   _chromeMadeFirstPage = NO;
-  [self clearError];
+  // The error stays (its card with it) until this load's document commits or it fails too (`keepsErrorUntilCommit`).
   [self endDiscard];
   // Before createWithURL: has built the CefBrowserView (e.g. deferred creation, async profile init, or afterCommit),
   // feed the URL straight into CefBrowserView::CreateBrowserView instead of loading about:blank and issuing a second nav.
@@ -4996,8 +4996,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)goBack {
   DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
-  [self clearError];
-  [self endDiscard];
+  [self endDiscard];  // an error stays until the step's document commits (`keepsErrorUntilCommit`)
   if (_cefBrowser) {
     _cefBrowser->GoBack();
   }
@@ -5005,8 +5004,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)goForward {
   DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
-  [self clearError];
-  [self endDiscard];
+  [self endDiscard];  // an error stays until the step's document commits (`keepsErrorUntilCommit`)
   if (_cefBrowser) {
     _cefBrowser->GoForward();
   }
@@ -5043,8 +5041,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
                        return;
                      }
                      NSString* params = [NSString stringWithFormat:@"{\"entryId\":%@}", entries[target][@"id"]];
-                     [s clearError];
-                     [s endDiscard];
+                     [s endDiscard];  // an error stays until the step's document commits (`keepsErrorUntilCommit`)
                      [s executeDevToolsMethod:@"Page.navigateToHistoryEntry"
                                    paramsJSON:params
                                    completion:^(NSString*, NSString*){
@@ -5877,15 +5874,8 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
   DewPumpNoteFastLoadBurst();  // a navigation starts: fast burst + busy bound (DewPumpBound.h)
-  // A certificate warning stays through its reload (Dew's warning, at its address), until a document commits or the next
-  // failure replaces it, as `retryFailedLoad` keeps an error card: cleared, Chromium's error page would show meanwhile
-  // with the old page's address. An insecure site's warning (`failedHttpsFirst`) stays the same way: the reload tries
-  // the site's secure address again; and a security warning's (`failedSecurityWarning`): Chromium turns the reload into
-  // its address again, and warns again.
-  if (!(_errorCode <= -200 && _errorCode >= -299) && !_failedHttpsFirst &&
-      _failedSecurityWarning == DewSecurityWarningNone) {
-    [self clearError];
-  }
+  // An error stays through the reload (`keepsErrorUntilCommit`): Chromium reloads its error page's failed address, and a
+  // certificate or security warning's reload warns again.
   [self endDiscard];
   if (_isCrashed) {
     _isCrashed = NO;
@@ -5902,8 +5892,8 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
 }
 
 - (void)retryFailedLoad {
-  // No `clearError`: the error card stays until a document commits (`onLoadStartMainFrame`) or the next failure
-  // replaces the error (`onLoadError`). Chrome's own retry reloads the main frame the same way.
+  // The error card stays until a document commits (`keepsErrorUntilCommit`). Chrome's own retry reloads the main frame
+  // the same way.
   if (_errorCode == 0 || _isCrashed || _discarded || !_cefBrowser) {
     return;
   }
@@ -6167,6 +6157,12 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
+/// keepsErrorUntilCommit: a load error stays through the loads that follow it (a reload, Try Again, the card's own
+/// retries, a navigation away, Back) until one commits a document of its own (`onLoadStartMainFrame`; never Chromium's
+/// error page) or fails too (`onLoadError` replaces it). Dew's error card is drawn from it in the page's place: cleared
+/// as a load starts, the page under the card would show until that load's document came, Chromium's own error page or
+/// the page before it, with nothing of the next page yet. A load that ends with neither (stopped, or turned into a
+/// download) leaves the card.
 - (void)clearError {
   if (_errorCode != 0) {
     _errorCode = 0;
@@ -6207,9 +6203,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
     _passedCertificateError = NO;
   }
   DewStateFields f = DewStateFieldURL;
-  if (_errorCode != 0 && _failedURL && ![_failedURL isEqual:url]) {
-    [self clearError];
-  }
+  // Another address on its way (a navigation's, before it commits) leaves an error as it is (`keepsErrorUntilCommit`).
   // The hint was for the site's name: an address on another host has none until Chromium says so again (patch 0105).
   if (_safetyTipURL && ![url.host isEqualToString:_safetyTipURL.host]) {
     _safetyTipURL = nil;
@@ -6519,9 +6513,9 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
   [self endDiscard];
   _awaitingDocument = NO;
-  // A document committed: an error shown for this page is over. Chromium's own retry of an error page (auto-reload) and
-  // any later load of the failed address commit without Dew asking, and `onAddressChange` clears only for another
-  // address. CEF never reports an error page's commit here (`OnLoadError` alone); chrome-error:// is never taken for one.
+  // A document committed: an error shown for this page is over (`keepsErrorUntilCommit`), whatever load it came from:
+  // Dew's, a link's, Chromium's own retry of an error page (auto-reload). CEF never reports an error page's commit here
+  // (`OnLoadError` alone); chrome-error:// is never taken for one.
   if (![documentURL.scheme.lowercaseString isEqualToString:@"chrome-error"]) {
     [self clearError];
   }

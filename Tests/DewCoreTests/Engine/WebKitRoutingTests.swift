@@ -75,26 +75,6 @@ final class WebKitRoutingTests: XCTestCase {
 
   // MARK: Off, and where pages open
 
-  /// A WebKit page's try of its failed load keeps its card only while it's that try that starts (`WebKitFailedLoadRetry`):
-  /// a try that never starts (canceled, handed to another app, saved, replaced) can't keep the card over the next page.
-  func testAWebKitTryKeepsItsCardOnlyForTheLoadItStarts() {
-    let down = URL(string: "http://127.0.0.1:3000/a")!, other = URL(string: "https://example.com/")!
-    var retry = WebKitFailedLoadRetry()
-    retry.trying(down)
-    retry.decided(down)
-    XCTAssertTrue(retry.started(), "the try's own load: its error stays")
-    XCTAssertFalse(retry.started(), "the next load isn't the try")
-
-    retry.trying(down)
-    retry.decided(down)   // canceled by the policy, handed to another app or saved: it never starts
-    retry.decided(other)  // a link, Back, another load
-    XCTAssertFalse(retry.started(), "a try that never started keeps nothing over the next page")
-
-    retry.trying(down)
-    retry.ended()         // committed or failed
-    XCTAssertFalse(retry.started())
-  }
-
   /// Dew's page scripts reach the WebKit engine whether it's made before or after they're set (it takes the ones it runs).
   func testPageScriptsReachWebKitWhetherItIsMadeBeforeOrAfter() {
     let first = [PasswordsPageScript.userScript], second = [PasswordsPageScript.userScript, AutofillPageScript.userScript]
@@ -550,7 +530,9 @@ final class WebKitRoutingTests: XCTestCase {
     p.simulateLoadError(code: -202, url: site)
     p.simulateNavigationStart(to: site)
     p.stopLoading()
-    XCTAssertNil(runtime.errorCard(shownBy: p), "Back over it (no load): the page under it is shown again")
+    XCTAssertNotNil(runtime.errorCard(shownBy: p), "stopped before a page committed: the card stays")
+    p.goBack()
+    XCTAssertNil(runtime.errorCard(shownBy: p), "Back over it: the page before it committed")
 
     // A pop-up's (a Peek's alike) is its own.
     let host = PopupHost()

@@ -107,7 +107,7 @@ extension UISuites {
       ctx.expect(app.runtime.browser(for: tab)?.state.lastError == nil, "no error behind it")
     }
 
-    s.test("error card: in the main window the card stays while the server is down; Try again loads the page; an agent gets the card, its Try Again dew reload; dew back on a first load opened from another page goes back to it",
+    s.test("error card: in the main window the card stays while the server is down; Try again loads the page, the card staying until its content is in; an agent gets the card, its Try Again dew reload; dew back on a first load opened from another page goes back to it",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -132,12 +132,38 @@ extension UISuites {
       ctx.expect(logs.status == 0, "dew console under Dew's error card", logs.stderr)
       let up = await f.setComeback(up: true)
       ctx.expect(up, "the server is back")
+      // Recorded only when asked for (`DEW_E2E_RECORD_VIDEO=1` in `DEW_E2E_APP_ENV`, for a before/after pair).
+      let frames = ctx.artifactDirectory.appendingPathComponent("error-card-retry")
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: w.contentView?.bounds ?? .zero, fps: 60, seconds: 10) : nil
+      ctx.onCleanup { _ = try? await recorder?.finish(to: frames) }
+      // From the Try Again on, every 8 ms: the card stays until the page has something to show in its place (its main
+      // content in, or its load done), with no frame of the page under it (Chromium's error page) or of none between.
+      let handOver = Task { @MainActor () -> (content: Bool, loading: Bool, document: String?, under: Bool)? in
+        let start = E2EInput.now
+        var under = false  // the page's view in the window, under the card, on the last sample with the card
+        while E2EInput.now - start < 10 {
+          if ErrorCardE2E.shown(in: w) == nil {
+            ctx.log("the card went: load state \(tab.liveState.loadState)")
+            return (tab.liveState.mainContentLoadedAt != nil, tab.liveState.loadState.isLoading,
+                    app.runtime.browser(for: tab)?.state.documentURL?.lastPathComponent, under)
+          }
+          under = app.runtime.browser(for: tab)?.view.window != nil
+          await ctx.sleep(0.008)
+        }
+        return nil
+      }
       // The card's Try Again, as an agent's dew reload.
       let reloaded = await dew(["reload", "--tab", tab.id.uuidString])
       ctx.expect(reloaded.status == 0, "dew reload: the card's Try Again", reloaded.stderr)
       try await ctx.waitUntil("Try again loaded the page and the card went", timeout: 10) {
         tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B"
       }
+      let went = await handOver.value
+      ctx.log("the card went with: \(went.map { "content in \($0.content), loading \($0.loading), document \($0.document ?? "none"), the page under it before \($0.under)" } ?? "it never went")")
+      ctx.expect(went.map { ($0.content || !$0.loading) && $0.document == "b.html" } == true,
+                 "the card went once the page's own document had its main content in", String(describing: went))
+      ctx.expect(went?.under == true, "the page drew under the card before it went (its view in the window)")
+      ctx.capture(w, "error-card-retried")
       // A page opened from it whose first load fails: the card's Back closes it for its opener (no history of its own),
       // and so does an agent's dew back.
       await f.setComeback(up: false)
@@ -157,7 +183,7 @@ extension UISuites {
       ctx.expectEqual(app.mainPaneTab?.id, tab.id, "its opener is the page in front again")
     }
 
-    s.test("error card: a link Dew can't open shows its card at once on each load and reload, fully drawn: no grow, slide or fade in",
+    s.test("error card: a link Dew can't open shows its card at once on its load, fully drawn: no grow, slide or fade in; a reload that fails again keeps it up throughout, and a link away until the next page's content is in",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -167,55 +193,89 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, id)
       let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
       ctx.onCleanup { tab.liveState.loadState = .loaded(nil) }
-      @MainActor func card() -> ErrorPage? {
-        var view = ConnectionSpec.view("content.errorPage.action", in: w)
-        while let v = view, !(v is ErrorPage) { view = v.superview }
-        return view as? ErrorPage
-      }
+      @MainActor func card() -> ErrorPage? { ErrorCardE2E.shown(in: w) }
       // Recorded only when asked for (`DEW_E2E_RECORD_VIDEO=1` in `DEW_E2E_APP_ENV`, for a before/after pair).
       let frames = ctx.artifactDirectory.appendingPathComponent("error-card-reload")
       let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: w.contentView?.bounds ?? .zero, fps: 60, seconds: 10) : nil
       if E2EVideoRecorder.isRequested && recorder == nil { ctx.log("no video: window capture unavailable") }
       ctx.onCleanup { _ = try? await recorder?.finish(to: frames) }
-      /// Watches each new card for 0.6 s from when it shows, every 8 ms (a grow-in crosses the card in about 0.1 s),
-      /// returning the samples where something between its button and the card was scaled, moved, faded or animating,
-      /// as the screen draws it (the presentation layers).
-      @MainActor func watchNewCard(after old: ErrorPage?, _ what: String) async throws -> [String] {
-        try await ctx.waitUntil("\(what): a new card", timeout: 10) { card().map { $0 !== old } ?? false }
+      /// Watches the card every 8 ms, for 0.6 s after `done` (a grow-in crosses the card in about 0.1 s), returning the
+      /// samples with no card, the samples where something between its button and the card was scaled, moved, faded or
+      /// animating, as the screen draws it (the presentation layers).
+      @MainActor func watchCard(until done: () -> Bool = { true }) async -> (missing: [String], off: [String]) {
         let start = E2EInput.now
+        var doneAt: Double?
+        var missing: [String] = []
         var off: [String] = []
-        while E2EInput.now - start < 0.6 {
-          if let page = card(), var view = ConnectionSpec.view("content.errorPage.action", in: w) {
-            while true {
-              if let layer = view.layer {
-                let shown = layer.presentation() ?? layer
-                let moving = (layer.animationKeys() ?? []).filter { $0.contains("transform") || $0.contains("opacity") }
-                if shown.opacity < 0.99 || !CATransform3DIsIdentity(shown.transform) || !moving.isEmpty {
-                  let at = String(format: "%.3f s", E2EInput.now - start)
-                  off.append("\(at) \(type(of: view)): opacity \(shown.opacity), scale \(shown.transform.m11), \(moving)")
-                }
+        while E2EInput.now - start < 10 {
+          let at = String(format: "%.3f s", E2EInput.now - start)
+          if doneAt == nil, done() { doneAt = E2EInput.now }
+          if let doneAt, E2EInput.now - doneAt >= 0.6 { break }
+          guard let page = card(), var view = ConnectionSpec.view("content.errorPage.action", in: w) else {
+            missing.append("\(at): \(tab.liveState.loadState)")
+            await ctx.sleep(0.008)
+            continue
+          }
+          while true {
+            if let layer = view.layer {
+              let shown = layer.presentation() ?? layer
+              let moving = (layer.animationKeys() ?? []).filter { $0.contains("transform") || $0.contains("opacity") }
+              if shown.opacity < 0.99 || !CATransform3DIsIdentity(shown.transform) || !moving.isEmpty {
+                off.append("\(at) \(type(of: view)): opacity \(shown.opacity), scale \(shown.transform.m11), \(moving)")
               }
-              if view === page { break }
-              guard let up = view.superview else { break }
-              view = up
             }
+            if view === page { break }
+            guard let up = view.superview else { break }
+            view = up
           }
           await ctx.sleep(0.008)
         }
-        return off
+        return (missing, off)
       }
 
       app.runtime.navigate(tab, to: try ctx.unwrap(URL(string: "nosuchapp://x"), "the link"))
-      let loaded = try await watchNewCard(after: nil, "the load")
+      try await ctx.waitUntil("the load's card", timeout: 10) { card() != nil }
+      let (_, loaded) = await watchCard()
       let code = tab.liveState.loadState.error?.code
       ctx.expect([ErrorPageContent.NetError.unknownURLScheme, ErrorPageContent.NetError.disallowedURLScheme].contains(code ?? 0),
                  "a scheme Dew can't open", "\(code.map(String.init) ?? "no error")")
       ctx.expect(loaded.isEmpty, "the load's card shows at once, fully drawn", loaded.prefix(5).joined(separator: "; "))
-      let first = card()
+      // The reload fails again: the card stays through it, from the moment it's asked for to the failure's card, with
+      // no frame of the page under it (Chromium's own error page) or of none.
+      let browser = try ctx.unwrap(app.runtime.browser(for: tab), "the page's browser")
+      let failures = browser.state.loadFailureCount
+      let error = tab.liveState.loadState.error
       app.runtime.reload(tab, byPerson: true)
-      let reloaded = try await watchNewCard(after: first, "the reload")
+      let (gone, reloaded) = await watchCard { browser.state.loadFailureCount > failures }
+      ctx.expect(browser.state.loadFailureCount > failures, "the reload failed again", "\(browser.state.loadFailureCount) failures")
+      ctx.expect(gone.isEmpty, "the card stays through the reload, on every sample", gone.prefix(5).joined(separator: "; "))
+      ctx.expect(tab.liveState.loadState.error == error, "the reload's card is the same error at the same address",
+                 "\(String(describing: tab.liveState.loadState.error))")
       ctx.expect(reloaded.isEmpty, "the reload's card shows at once, fully drawn", reloaded.prefix(5).joined(separator: "; "))
       ctx.capture(w, "error-card-reloaded")
+      // A link away from it: the card stays until the next page has something to show (its main content in), every 8 ms.
+      app.runtime.navigate(tab, to: try ctx.fixture("/nav/b.html"))
+      var went: (content: Bool, loading: Bool, document: String?)?
+      var under = false  // the page's view in the window, under the card, on the last sample with the card
+      var held = false
+      let start = E2EInput.now
+      while went == nil, E2EInput.now - start < 10 {
+        if card() == nil {
+          ctx.log("leaving: the card went, load state \(tab.liveState.loadState)")
+          went = (tab.liveState.mainContentLoadedAt != nil, tab.liveState.loadState.isLoading, browser.state.documentURL?.lastPathComponent)
+        } else {
+          under = browser.view.window != nil
+          if tab.liveState.loadErrorHeld != held {
+            held = tab.liveState.loadErrorHeld
+            ctx.log("leaving: held \(held) at \(String(format: "%.3f s", E2EInput.now - start)), view in \(String(describing: browser.view.superview.map { type(of: $0) })), window \(browser.view.window != nil), hidden \(browser.view.isHiddenOrHasHiddenAncestor)")
+          }
+          await ctx.sleep(0.008)
+        }
+      }
+      ctx.log("leaving: the card went with \(String(describing: went)), the page under it before: \(under), view in \(String(describing: browser.view.superview.map { type(of: $0) }))")
+      ctx.expect(went.map { ($0.content || !$0.loading) && $0.document == "b.html" } == true,
+                 "leaving it, the card went once the next page's main content was in", String(describing: went))
+      ctx.expect(under, "the next page drew under the card before it went (its view in the window)")
     }
     s.test("error card: with no internet it offers Catch the Raccoon: the game's raccoon, which plays its moves once (none under Reduce Motion), and the main button with no Try Again; Return opens the game on its own page over Main's whole page area; real keys and clicks play it offline, and it keeps only its best score and sound",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
@@ -1219,5 +1279,19 @@ extension RaccoonE2E {
     card.frame = NSRect(origin: .zero, size: size)
     card.autoresizingMask = [.width, .height]
     return card
+  }
+}
+
+/// The error card in `window`, as it shows (not hidden, with a size): its view itself, whichever buttons it has.
+@MainActor enum ErrorCardE2E {
+  static func shown(in window: NSWindow) -> ErrorPage? {
+    func find(_ view: NSView) -> ErrorPage? {
+      if let page = view as? ErrorPage {
+        return page.isHiddenOrHasHiddenAncestor || page.alphaValue < 0.01 || page.bounds.isEmpty ? nil : page
+      }
+      for sub in view.subviews { if let found = find(sub) { return found } }
+      return nil
+    }
+    return window.contentView.flatMap(find)
   }
 }

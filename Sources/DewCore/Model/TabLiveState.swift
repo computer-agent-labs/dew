@@ -106,6 +106,10 @@ public final class TabLiveState {
   /// (`PaneToolbarTint`, `PaneContent`, `PageHoverCardController`, the agent picker) don't re-render on every iframe
   /// loading <-> loaded flip.
   public private(set) var loadError: LoadError?
+  /// The load error shown (`loadError`) is held over a document that has taken the failed one's place, until it has drawn
+  /// something it can show (`TabRuntime.apply`): the card stays, and the page's view goes back under it, so the page draws
+  /// there and shows drawn when the card goes. Written only when it changes.
+  public var loadErrorHeld = false
   /// `loadState == .notLoaded`, stored and written only when it changes (`updateLoadDisplay`): sidebar rows and
   /// `SidebarRowFeed` don't wake on every iframe loading <-> loaded flip.
   public private(set) var isNotLoaded = true

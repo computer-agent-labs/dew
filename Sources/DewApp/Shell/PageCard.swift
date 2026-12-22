@@ -268,6 +268,8 @@ final class PageCard: NSView {
     var engineFullscreenWindow = false
     var pendingDeletion = false
     var error: LoadError?
+    /// The error's card is held over the next document (`TabLiveState.loadErrorHeld`): the page's view is under it.
+    var errorHeld = false
     var startedFirstLoad = true
     var hasTrouble = false
     var hasComeback = false
@@ -606,6 +608,7 @@ final class PageCard: NSView {
     p.engineFullscreenWindow = live.inEngineFullscreenWindow
     p.pendingDeletion = live.pendingDeletion
     p.error = live.loadError
+    p.errorHeld = live.loadErrorHeld
     p.startedFirstLoad = live.startedFirstLoad
     p.hasTrouble = live.trouble != nil
     p.hasComeback = live.comeback != nil
@@ -995,6 +998,7 @@ final class PageCard: NSView {
     r.add(tab.liveState.inFullscreenWindow)
     r.add(tab.liveState.inEngineFullscreenWindow)
     r.add(tab.liveState.loadError)
+    r.add(tab.liveState.loadErrorHeld)
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
     r.add(tab.liveState.trouble == nil)
@@ -1684,7 +1688,14 @@ final class PageCard: NSView {
       showLookalikeHint(nil)
       hideAgentPick()
       showEngineFullscreenCard(nil)
-      attach.release(frame: contentInClip)
+      // Held over the next document: its view goes under the card, so it draws there before the card goes (out of the
+      // window it draws nothing, and its first frame back would be the page before it or none).
+      if page.errorHeld {
+        attach.update(tab, runtime: app.runtime, owned: true, frame: contentInClip, containerSize: bounds.size)
+        app.runtime.errorHoldShown(tab)
+      } else {
+        attach.release(frame: contentInClip)
+      }
       return
     } else if let old = errorPage {
       old.view.removeFromSuperview()

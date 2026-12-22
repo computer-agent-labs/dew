@@ -207,6 +207,7 @@ final class MiniWindowRoot: NSView {
     r.add(tab.liveState.trouble)
     r.add(tab.liveState.currentSlowPage != nil)
     r.add(shownError)
+    r.add(tab.liveState.loadErrorHeld)
     r.add(state.showsTip)
     r.add(state.offersSearchTip)
     r.add(tab.liveState.miniWindowOnScreen)
@@ -384,7 +385,9 @@ final class MiniWindowRoot: NSView {
   /// Dew's error card for the page's failure (made here, never in a layout pass): over "Still waiting…", under the
   /// trouble card, the page's view out of the window meanwhile.
   private func updateErrorPage() {
-    host.pageCovered = shownError != nil
+    // Held over the next document, the page's view is back under the card, to draw there before it goes (`loadErrorHeld`).
+    host.pageCovered = shownError != nil && !tab.liveState.loadErrorHeld
+    if tab.liveState.loadErrorHeld { app.runtime.errorHoldShown(tab) }  // its view goes in at the host's next layout
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()
       errorPage = nil

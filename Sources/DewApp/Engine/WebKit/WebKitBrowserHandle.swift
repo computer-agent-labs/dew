@@ -71,7 +71,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   private var dialogs: [WebKitJSDialog] = []
   /// The page's questions waiting for an answer (`WebKitPrompts.swift`): each answered no when the page closes.
   var waitingPrompts: [UUID: @MainActor () -> Void] = [:]
-  /// Main-frame loads started: an answer about one load (a certificate error's) is for that load only.
+  /// Main-frame loads started, and certificate warnings left: an answer about one load (a certificate error's) is for
+  /// that load only.
   private(set) var loadGeneration = 0
   /// The page's notification questions on Dew's card: answered dismissed when the page closes.
   private var notificationQuestions: [WebKitNotificationPermissionRequest] = []
@@ -419,9 +420,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     if state.isDiscarded { reloadIfDiscarded(); return }
     if let url = certificateWarningURL { repeatWarningLoad(url, item: warningHistoryItem); return }
     guard let url = state.lastError?.failedURL ?? state.url else { return }
-    // The card stays until the try commits or fails, as Chromium's (`ErrorAutoRetry`: no flashing card, and the try's
-    // failure counts, so the next gap is longer).
-    if state.lastError != nil { failedLoadRetry.trying(url) }
+    // The card stays until the try commits or fails, as every load's does (`didStartProvisionalNavigation`), as
+    // Chromium's (`ErrorAutoRetry`: no flashing card, and the try's failure counts, so the next gap is longer).
     load(url)
   }
   func continueToInsecureSite(_ url: URL) {
@@ -2024,8 +2024,6 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
 
   /// A load of the warning's own entry again (reload, Continue anyway): the warning stays until it commits or fails.
   private var repeatsWarningLoad = false
-  /// A try of the failed load under way (`retryFailedLoad`): its start keeps the error, so the card stays.
-  private var failedLoadRetry = WebKitFailedLoadRetry()
 
   /// The warning's load again: its history entry (reloaded when it's the current one), or its address as a new
   /// navigation.
@@ -2109,6 +2107,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
     warningHistoryItem = nil
     uncoverPageUnderWarning()
     if webView.isLoading { webView.stopLoading() }
+    // Its load is gone: a certificate answer still to come for it (its reload's) doesn't show the warning again.
+    loadGeneration &+= 1
     var s = state
     s.lastError = nil
     s.isLoading = webView.isLoading
@@ -2123,19 +2123,20 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle, AnnotatedPageReading {
   /// `blocked`: the error to show instead of `error`'s (the insecure-site warning's).
   private func failed(_ error: Error, keepsWarning: Bool = false, as blocked: LoadError? = nil) {
     provisional = false
-    failedLoadRetry.ended()
     pendingHistoryItem = nil
-    if !keepsWarning {
+    let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL ?? state.url
+    let loadError = blocked ?? Self.loadError(error, url: url, isPost: pendingIsPost)
+    // A load stopped or turned into a download leaves the card shown as it was, a warning's with it.
+    if !keepsWarning, loadError != nil || state.lastError == nil {
       certificateWarningURL = nil
       warningHistoryItem = nil
       uncoverPageUnderWarning()
     }
-    let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL ?? state.url
     var s = state
     s.isLoading = webView.isLoading
     s.navigationPendingSince = nil
     s.pendingNavigationURL = nil
-    if let loadError = blocked ?? Self.loadError(error, url: url, isPost: pendingIsPost) {
+    if let loadError {
       s.lastError = loadError
       s.loadFailureCount += 1
       set(s, [.loading, .content])
@@ -2222,9 +2223,6 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     guard let url = navigationAction.request.url, let delegate else { return .allow }
     if Self.isSideButtonLink(navigationAction) { return .cancel }
     if navigationAction.targetFrame?.isMainFrame == true {
-      // Another address than the try's: the try is over (it may never have started). WebKit's https try of the try's
-      // own http address isn't another.
-      if !isHttpsTry(url) { failedLoadRetry.decided(url) }
       // The page's beforeunload runs after this decision, for this navigation.
       leavingForReload = navigationAction.navigationType == .reload
       switch navigationAction.navigationType {
@@ -2346,17 +2344,10 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isLoading = true
     s.navigationPendingSince = s.navigationPendingSince ?? Date()
     s.pendingNavigationURL = webView.url
-    // The last load's error card goes as the next load starts, as on a Chromium page (`clearError`), a certificate
-    // warning's with it, unless the load is of the warning's own address (reload, Continue anyway): the warning stays
-    // until it commits or fails, since the page under it isn't the one shown. A try of the failed load
-    // (`retryFailedLoad`) keeps its card the same way.
-    // (The page under a warning left this way stays hidden until the next page commits.)
-    let isRetry = failedLoadRetry.started()
-    if !repeatsWarningLoad && !isRetry {
-      s.lastError = nil
-      certificateWarningURL = nil
-      warningHistoryItem = nil
-    }
+    // The last load's error card stays until this load commits (`didCommit`) or fails too (`failed`), as on a Chromium
+    // page (`keepsErrorUntilCommit`): cleared now, the page left under the card would show until the next one came. A
+    // certificate warning's state stays with it, so its address, Back, Reload and Continue keep working over it while a
+    // load away is under way, and after one that's stopped or becomes a download.
     repeatsWarningLoad = false
     set(s, [.loading, .content])
   }
@@ -2380,7 +2371,6 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     warningHistoryItem = nil
     pendingHistoryItem = nil
     httpsUpgrade = nil
-    failedLoadRetry.ended()
     uncoverPageUnderWarning()
     s.url = webView.url
     s.documentURL = webView.url

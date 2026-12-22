@@ -795,8 +795,9 @@ public final class TabRuntime {
 
   /// The error card `browser` (a page's, a Peek's or a pop-up's) shows now, as agents meet it (`AgentErrorCard`): its
   /// load error while Dew shows a card for it (any but ERR_ABORTED, `AgentErrorCard.shows`), or, once a navigation away
-  /// from it has started, the same card `leaving` until the next page's document starts; `loading` while it loads again
-  /// (Continue anyway, Try Again, a reload, the card's own retries: the error stays until a page commits), once it was
+  /// from it to another address has started, the same card `leaving` until the next page's document starts; `loading`
+  /// while it loads again (Continue anyway, Try Again, a reload, the card's own retries: the error stays until a page
+  /// commits, `keepsErrorUntilCommit`), once it was
   /// seen with the browser done loading (not the failed load still finishing). Keyed on the browser's state alone, so
   /// it's the same check for both engines: WebKit keeps the site from before the card running under it (hidden) until a
   /// page commits, and Chromium's committed error page is Chromium's, not Dew's card. Nil otherwise.
@@ -804,6 +805,10 @@ public final class TabRuntime {
     let state = browser.state
     let id = registeredID(of: browser)
     if let error = state.lastError, AgentErrorCard.shows(error) {
+      // A navigation to another address: the engine keeps the error until its page commits (`keepsErrorUntilCommit`).
+      if state.isLoading, let next = state.pendingNavigationURL, next != error.failedURL {
+        return AgentErrorCard(error: error, leaving: true)
+      }
       let seenIdle = errorCardsSeen[id].map { $0.error == error && $0.idle } ?? false
       return AgentErrorCard(error: error, loading: state.isLoading && seenIdle)
     }
@@ -1373,6 +1378,7 @@ public final class TabRuntime {
     // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
     // matches neither the page made again nor a switch after it. A tab that never switched has none and gets none.
     if let serial = engineSwitchSerials[tab.id] { engineSwitchSerials[tab.id] = serial &+ 1 }
+    errorHolds[tab.id] = nil
     guard let handle = browsers.removeValue(forKey: tab.id) else { return }
     if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.forget(tab, browser: handle) }
     let wasVisible = visibleTabIDs.contains(tab.id), wasInPictureInPicture = tab.liveState.isInPictureInPicture
@@ -1843,10 +1849,11 @@ public final class TabRuntime {
   }
   /// The error card's Try Again. A WebKit page's failed load loads the address that failed again (`retryFailedLoad`):
   /// WebKit commits nothing for it, so after a failed link a reload loads the page left under the card. Everything else
-  /// reloads as `reload` does: a Chromium page's error is committed at the failed address, so its reload retries that
-  /// (and drops the card at once; WebKit's retry keeps it until the try commits or fails); a crashed or stuck page, or one
-  /// in another cookie jar; and a failed form submit (POST), which the retry would load as a GET without its form, as
-  /// `ErrorAutoRetry` never retries one: the reload shows the form again.
+  /// reloads as `reload` does: a Chromium page's error is committed at the failed address, so its reload retries that;
+  /// a crashed or stuck page, or one in another cookie jar; and a failed form submit (POST), which the retry would load
+  /// as a GET without its form, as `ErrorAutoRetry` never retries one: the reload shows the form again. Either way the
+  /// card stays until the page has something else to show: the try's failure keeps it, and a page that loads takes its
+  /// place once it has drawn something it can show (`keepsErrorUntilCommit`, and `apply`'s hold).
   public func tryAgain(_ tab: BrowserTab) {
     guard let b = browsers[tab.id], b.pageEngine == .webkit, let error = b.state.lastError, !error.isPost,
           tab.liveState.trouble == nil, !tab.liveState.isCrashed, hangSpells[tab.id] == nil,
@@ -3863,6 +3870,90 @@ public final class TabRuntime {
     }
   }
 
+  /// A load error's card held over the document after it (`apply`): the hold's own token (the commit reaches `apply`
+  /// before the document generation moves); whether a document drew (the hold is over); whether the page's view is under
+  /// the card (`errorHoldShown`), whether it was asked if it drew, and the document whose answer failed; whether its limit
+  /// is set; and whether a load ran under it whose end is still to come through (`apply`'s `wasLoading`).
+  private struct ErrorHold {
+    var token: Int
+    var drawn = false
+    var shown = false
+    var asked = false
+    var failedDocument: Int?
+    var limited = false
+    var loading: Bool
+  }
+  private var errorHolds: [UUID: ErrorHold] = [:]
+  private var errorHoldTokens = 0
+  /// Ends a held error card at its cap or limit (tests set a `ManualScheduler`).
+  var errorHoldScheduler: any ShellScheduler = ClockScheduler()
+  /// The longest a held card stays over the document after it, from its commit: a page that draws nothing it can show
+  /// (its DOMContentLoaded held up by a slow script, or never coming, and no contentful paint) shows then anyway.
+  static let errorHoldCap: Duration = .milliseconds(1500)
+  /// The longest a held card waits for its page to draw once the page's main content is in or its load ended: a page
+  /// that draws no frame (hidden, or its script stuck) still shows.
+  static let errorHoldDrawLimit: Duration = .milliseconds(500)
+
+  private func startErrorHold(_ tab: BrowserTab, loading: Bool) {
+    errorHoldTokens &+= 1
+    let token = errorHoldTokens
+    errorHolds[tab.id] = ErrorHold(token: token, loading: loading)
+    errorHoldScheduler.schedule(after: Self.errorHoldCap) { [weak self, weak tab] in self?.endErrorHold(tab, token: token) }
+  }
+
+  /// The page's view is under its held error card (`loadErrorHeld`, in a pane or a mini-window): the card goes once the
+  /// page has drawn something there (`drawnSomething`), so the first frame without the card is the page, drawn. Asked from
+  /// when the view is there: drawn out of the window, it would show its last frame or none.
+  public func errorHoldShown(_ tab: BrowserTab) {
+    guard errorHolds[tab.id]?.drawn == false else { return }
+    errorHolds[tab.id]?.shown = true
+    askErrorHoldDrawn(tab)
+  }
+
+  /// Asks the held card's page whether it drew. Only a yes from the document asked ends the hold, as the engine switch's
+  /// check: a document that went first (a redirect from its script before DOMContentLoaded, its context gone) or a page
+  /// without script answers nothing, and the next document is asked in turn, the cap and limit meanwhile.
+  private func askErrorHoldDrawn(_ tab: BrowserTab) {
+    let document = tab.liveState.documentGeneration
+    guard let hold = errorHolds[tab.id], hold.shown, !hold.drawn, !hold.asked, hold.failedDocument != document,
+          let browser = browsers[tab.id] else { return }
+    errorHolds[tab.id]?.asked = true
+    Task { @MainActor [weak self, weak tab, weak browser] in
+      let answer = await DeveloperMode.$bypassesNoDewGate.withValue(true) { try? await browser?.evaluateJavaScript(Self.drawnSomething) }
+      guard let self, let tab, self.errorHolds[tab.id]?.token == hold.token, self.errorHolds[tab.id]?.drawn == false else { return }
+      if answer == "1", tab.liveState.documentGeneration == document {
+        self.endErrorHold(tab, token: hold.token)
+        return
+      }
+      self.errorHolds[tab.id]?.asked = false
+      if answer != "1" { self.errorHolds[tab.id]?.failedDocument = document }
+      self.askErrorHoldDrawn(tab)  // a document already after it
+    }
+  }
+
+  private func limitErrorHold(_ tab: BrowserTab) {
+    guard let hold = errorHolds[tab.id], !hold.limited else { return }
+    errorHolds[tab.id]?.limited = true
+    errorHoldScheduler.schedule(after: Self.errorHoldDrawLimit) { [weak self, weak tab] in self?.endErrorHold(tab, token: hold.token) }
+  }
+
+  private func endErrorHold(_ tab: BrowserTab?, token: Int) {
+    guard let tab, errorHolds[tab.id]?.token == token, errorHolds[tab.id]?.drawn == false, let browser = browsers[tab.id] else { return }
+    errorHolds[tab.id]?.drawn = true
+    apply(browser.state, to: tab, changed: .loading)
+  }
+
+  /// Resolves once the document has something to show and two frames drew after it: its HTML parsed (DOMContentLoaded),
+  /// or its first contentful paint if that comes first (a script holding up DOMContentLoaded).
+  static let drawnSomething = """
+    new Promise(r => { let done = false; const drawn = () => { if (done) return; done = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => r(1))); };
+      if (document.readyState !== 'loading') return drawn();
+      addEventListener('DOMContentLoaded', drawn, { once: true });
+      try { new PerformanceObserver(l => { if (l.getEntries().some(e => e.name === 'first-contentful-paint')) drawn(); })
+        .observe({ type: 'paint', buffered: true }); } catch (e) {} })
+    """
+
   /// Resolves once the document's HTML is parsed (its own background known) and two frames drew after it.
   static let drawnAfterContent = """
     new Promise(r => { const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => r(1)));
@@ -4012,8 +4103,21 @@ public final class TabRuntime {
     if changed.contains(.discard), live.isDiscarded != state.isDiscarded { live.isDiscarded = state.isDiscarded }
     if changed.contains(.loading), state.isDiscarded {
       if live.loadState != .notLoaded { live.loadState = .notLoaded }  // no document: no load ended, nothing recorded
-    } else if changed.contains(.loading) {
-      let wasLoading = live.loadState.isLoading
+      if live.loadErrorHeld { live.loadErrorHeld = false }
+    } else if changed.contains(.loading) || changed.contains(.content) && state.isLoading && live.loadState.error != nil {
+      // (A content change ends a load error's hold, below.)
+      // Its error card stays until the page has something else to show: the engine keeps the error until a document of
+      // the load after it commits (`keepsErrorUntilCommit`), and the card stays over that document until it has drawn
+      // something under the card (`errorHolds`), the page's view there meanwhile (`loadErrorHeld`). A load that ends with
+      // no content lets it go. Before, the page would be blank or still the one before.
+      let held = state.lastError == nil && live.loadState.error != nil && (state.isLoading || state.mainContentLoadedAt != nil)
+      let hold = errorHolds[tab.id]
+      if !held { errorHolds[tab.id] = nil } else if hold == nil { startErrorHold(tab, loading: state.isLoading) }
+      let holdsError = held && errorHolds[tab.id]?.drawn == false
+      // A load that ran under the held card (its load state the error's) ends as a load when the card goes: its end was
+      // held with it.
+      let wasLoading = live.loadState.isLoading || !holdsError && hold?.loading == true
+      if !holdsError, hold != nil { errorHolds[tab.id]?.loading = false }
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if wasLoading, !state.isLoading { endReloadingCover(of: tab, state: state) }
       if wasLoading, !state.isLoading, visibleTabIDs.contains(tab.id),
@@ -4028,8 +4132,13 @@ public final class TabRuntime {
         // A frame loading when the page after was due held it back, or a page dropped while it loaded: ask again.
         schedulePageAfterClosing()
       }
+      if holdsError, state.mainContentLoadedAt != nil || !state.isLoading { limitErrorHold(tab) }
+      if holdsError { askErrorHoldDrawn(tab) }  // a document after a failed answer
+      if live.loadErrorHeld != holdsError { live.loadErrorHeld = holdsError }
       if let error = state.lastError, error.code != -3 {
         live.setLoadState(.loaded(error))
+      } else if holdsError {
+        // (The card stays: its load state is the error's.)
       } else if state.isLoading {
         live.setLoadState(.loading(state.progress))
         if !live.startedFirstLoad, state.progress > 0.1 || state.mainContentLoadedAt != nil {

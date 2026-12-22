@@ -83,6 +83,16 @@ final class TabRuntimeTests: XCTestCase {
 
   private func nextTurn() async { await Task.yield(); try? await Task.sleep(for: .milliseconds(2)) }
 
+  /// A held error card's cap and limit end when the test moves this scheduler past them.
+  private func errorHoldScheduler() -> ManualScheduler {
+    let scheduler = ManualScheduler()
+    runtime.errorHoldScheduler = scheduler
+    return scheduler
+  }
+
+  /// Lets a held error card's draw check answer and end what it ends, with no real wait.
+  private func drainDrawCheck() async { for _ in 0..<20 { await Task.yield() } }
+
   /// The band's holds end when the test moves this scheduler past their deadline.
   private func holdScheduler() -> ManualScheduler {
     let scheduler = ManualScheduler()
@@ -1541,9 +1551,104 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(host.dialogs.count, 1)
   }
 
-  func testErrorsBecomeLoadState() {
+  func testErrorsBecomeLoadState() async {
+    let hold = errorHoldScheduler()
     let tab = openTab("https://error.test/-105")
     XCTAssertEqual(tab.liveState.loadState.error?.code, -105)
+    // The card stays until the page has something else to show: over the next document until it has drawn, the page's
+    // view under the card meanwhile.
+    var draw: CheckedContinuation<String?, Never>?
+    mock(tab).errorCardDrawReply = { await withCheckedContinuation { draw = $0 } }
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    mock(tab).load(URL(string: "https://b.test")!)
+    XCTAssertNil(mock(tab).state.lastError, "committed")
+    XCTAssertTrue(tab.liveState.loadErrorHeld, "the page draws under it meanwhile")
+    runtime.errorHoldShown(tab)  // the pane put its view under the card
+    mock(tab).simulateMainContent()
+    await drainDrawCheck()
+    XCTAssertEqual(tab.liveState.loadState.error?.code, -105, "its main content is in but not drawn yet: the card stays")
+    draw?.resume(returning: "1")
+    await drainDrawCheck()
+    XCTAssertNil(tab.liveState.loadState.error, "drawn: the page shows")
+    XCTAssertFalse(tab.liveState.loadErrorHeld)
+    XCTAssertTrue(tab.liveState.loadState.isLoading)
+    hold.advance(by: TabRuntime.errorHoldCap)  // the cap and limit of a hold that's over do nothing
+    XCTAssertNil(tab.liveState.loadState.error)
+  }
+
+  /// A held card whose page never says it drew still goes: at its cap from the commit, when nothing came that it can show
+  /// (its DOMContentLoaded held up, loading for ever), and at its limit once the main content is in.
+  func testAHeldCardGoesAtItsCapOrItsLimitWhenThePageNeverSaysItDrew() async {
+    let hold = errorHoldScheduler()
+    let tab = openTab("https://error.test/-105")
+    var draws: [CheckedContinuation<String?, Never>] = []
+    mock(tab).errorCardDrawReply = { await withCheckedContinuation { draws.append($0) } }
+    defer { draws.forEach { $0.resume(returning: nil) } }
+    mock(tab).load(URL(string: "https://nocontent.test")!)
+    runtime.errorHoldShown(tab)
+    await drainDrawCheck()
+    hold.advance(by: TabRuntime.errorHoldCap - .milliseconds(1))
+    XCTAssertEqual(tab.liveState.loadState.error?.code, -105)
+    hold.advance(by: .milliseconds(1))
+    XCTAssertNil(tab.liveState.loadState.error, "at its cap: the page shows")
+    XCTAssertFalse(tab.liveState.loadErrorHeld)
+    XCTAssertTrue(tab.liveState.loadState.isLoading)
+
+    mock(tab).simulateLoadError(code: -105, url: URL(string: "https://error.test/-105")!)
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    mock(tab).load(URL(string: "https://b.test")!)
+    runtime.errorHoldShown(tab)
+    await drainDrawCheck()
+    hold.advance(by: .milliseconds(100))
+    mock(tab).simulateMainContent()
+    hold.advance(by: TabRuntime.errorHoldDrawLimit - .milliseconds(1))
+    XCTAssertEqual(tab.liveState.loadState.error?.code, -105, "its main content is in, not drawn yet")
+    hold.advance(by: .milliseconds(1))
+    XCTAssertNil(tab.liveState.loadState.error, "at its limit: the page shows")
+  }
+
+  /// A draw check with no answer (the document went before it drew: a redirect from its script) leaves the card up, and
+  /// the next document is asked in turn.
+  func testAHeldCardStaysThroughADrawCheckThatFailsAndAsksTheNextDocument() async {
+    _ = errorHoldScheduler()
+    let tab = openTab("https://error.test/-105")
+    mock(tab).errorCardDrawReply = { throw CancellationError() }
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    mock(tab).load(URL(string: "https://b.test/")!)
+    runtime.errorHoldShown(tab)
+    await drainDrawCheck()
+    XCTAssertEqual(tab.liveState.loadState.error?.code, -105, "no answer: the card stays")
+    XCTAssertTrue(tab.liveState.loadErrorHeld)
+    mock(tab).errorCardDrawReply = { "1" }
+    mock(tab).load(URL(string: "https://b.test/home")!)  // the redirect's document commits
+    await drainDrawCheck()
+    XCTAssertNil(tab.liveState.loadState.error, "the next document drew: the page shows")
+  }
+
+  /// A load that ends while the card is held over it ends as a load when the card goes: its end-of-load work runs then
+  /// (a link from another app is over once its first page has loaded).
+  func testALoadThatEndsUnderAHeldCardEndsAsALoadWhenTheCardGoes() async {
+    _ = errorHoldScheduler()
+    let tab = openTab("https://error.test/-105")
+    tab.liveState.openingFromExternalLink = true
+    var draw: CheckedContinuation<String?, Never>?
+    mock(tab).errorCardDrawReply = { await withCheckedContinuation { draw = $0 } }
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    mock(tab).load(URL(string: "https://b.test")!)
+    runtime.errorHoldShown(tab)
+    mock(tab).simulateMainContent()
+    mock(tab).simulateLoading(false, progress: 1)
+    await drainDrawCheck()
+    XCTAssertEqual(tab.liveState.loadState.error?.code, -105, "loaded, not drawn yet")
+    XCTAssertTrue(tab.liveState.openingFromExternalLink)
+    draw?.resume(returning: "1")
+    await drainDrawCheck()
+    XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
+    XCTAssertFalse(tab.liveState.openingFromExternalLink, "its first page loaded")
   }
 
   func testBackOnOpenedTabReturnsToOpener() async {
