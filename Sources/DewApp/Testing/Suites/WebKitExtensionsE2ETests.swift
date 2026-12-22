@@ -572,7 +572,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the change sent to its relay", timeout: 60, poll: 0.05) { lines().dropFirst(mark).contains { $0.contains("sent a state") } }
         // Its background gone (its process ended) while that state's answer is due.
         let context = try ctx.unwrap(host.context(for: id), "its WebKit context")
-        let backgroundView = NSSelectorFromString("_backgroundWebView"), kill = NSSelectorFromString("_killWebContentProcess")
+        let backgroundView = NSSelectorFromString("_backgroundWebView"), kill = NSSelectorFromString("_killWebContentProcessAndResetState")
         guard context.responds(to: backgroundView), let view = context.perform(backgroundView)?.takeUnretainedValue() as? WKWebView,
               view.responds(to: kill) else { try ctx.skip("this WebKit gives no look at an extension's background") }
         let dueAtKill = (host.relayAnswerHistory[id]?.count ?? 0) == answersBefore
@@ -739,7 +739,7 @@ final class WebKitExtensionsE2ESuites: E2ESuiteProvider {
         ctx.expect(lines().dropFirst(mark).contains { $0.contains("refused: a relay is connected") }, "refused as a second port", lines().suffix(5).joined(separator: "; "))
         // The relay gone (its background's process ended): before Dew starts it again, the page asks first.
         let context = try ctx.unwrap(host.context(for: id), "its WebKit context")
-        let backgroundView = NSSelectorFromString("_backgroundWebView"), kill = NSSelectorFromString("_killWebContentProcess")
+        let backgroundView = NSSelectorFromString("_backgroundWebView"), kill = NSSelectorFromString("_killWebContentProcessAndResetState")
         guard context.responds(to: backgroundView), let view = context.perform(backgroundView)?.takeUnretainedValue() as? WKWebView,
               view.responds(to: kill) else { try ctx.skip("this WebKit gives no look at an extension's background") }
         let killMark = lines().count
