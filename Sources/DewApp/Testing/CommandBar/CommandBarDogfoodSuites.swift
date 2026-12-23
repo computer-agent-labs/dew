@@ -65,7 +65,7 @@ extension CommandTrackSuites {
         let model = try await typeInBar("tab\(typedHost)")
         ctx.expect(!model.flatOptions.contains { if case .goTo = $0.action { return true } else { return false } }, "no Go to row")
         guard case .search = model.flatOptions.first?.action else { try ctx.fail("Search is the first row") }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "search row settled", in: w)
         ctx.capture(w, "search-row")
         // The bar stays open: the next steps type over it.
       }
@@ -82,14 +82,14 @@ extension CommandTrackSuites {
         let model = try await typeInBar("site:reddit.com")
         ctx.expect(!model.flatOptions.contains { if case .goTo = $0.action { return true } else { return false } }, "no Go to row")
         if case .search = model.flatOptions.first?.action {} else { ctx.expect(false, "Search is the first row") }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "word colon row settled", in: w)
         ctx.capture(w, "word-colon-searches")
       }
 
       try await ctx.step("an address with a space after it: Go to first") {
         let model = try await typeInBar("example.com ")
         if case .goTo = model.flatOptions.first?.action {} else { ctx.expect(false, "Go to is the first row") }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "address space row settled", in: w)
         ctx.capture(w, "address-space-goes-to")
       }
 
@@ -99,7 +99,7 @@ extension CommandTrackSuites {
         ctx.expectEqual(tab.url?.absoluteString, "http://\(host)", "the address, with http://")
         try await ctx.waitUntil("the error card", timeout: 15) { tab.liveState.loadState.error != nil }
         ctx.expectEqual(tab.liveState.loadState.error?.code, -105, "the name didn't resolve")
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "error card settled", in: w)
         ctx.capture(w, "go-to-unresolved-host")
       }
     }
@@ -115,14 +115,14 @@ extension CommandTrackSuites {
       model.filter = .command
       try await ctx.waitUntil("the command list", timeout: 5) { model.flatOptions.count >= 20 }
       ctx.log("\(model.flatOptions.count) rows")
-      await ctx.sleep(1)
+      try await UISuites().windowAtRest(ctx, "command list settled", in: w)
       ctx.capture(w, "command-bar-list-clipped")
       // ⌫ back to the empty bar: its first row is highlighted, not the commands' fifth.
       model.highlightedIndex = 4
       model.stepBack()
       try await ctx.waitUntil("the empty bar", timeout: 3) { model.filter == nil }
       ctx.expectEqual(model.highlightedIndex, 0, "the first row")
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "empty bar settled", in: w)
       ctx.capture(w, "back-from-commands-highlight")
       system.env.modals.dismiss()
       try await ctx.waitUntil("Lazy Search closed", timeout: 3) { system.currentLazySearchModel == nil }

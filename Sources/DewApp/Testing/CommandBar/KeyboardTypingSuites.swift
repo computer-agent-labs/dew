@@ -136,8 +136,10 @@ extension CommandTrackSuites {
           // keyboard focus back to the page: typed keys then ran Dew shortcuts on the page (seen with a
           // password manager's popup; the earlier background-mode passes never had a key window, so no refocus happened).
           // The popover holds the sidebar open: the same settling must leave the focus in it.
-          await ctx.sleep(0.5)
-          ctx.expect((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false, "\(label): keeps the keyboard focus once the window settles",
+          let lostFocus = await ctx.poll(timeout: 0.5) {
+            !((w.firstResponder as? NSView)?.isDescendant(of: popup.view) ?? false)
+          }
+          ctx.expect(!lostFocus, "\(label): keeps the keyboard focus once the window settles",
                      w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil")
           try await ctx.waitUntil("engine reports the popup's field focused", timeout: 5) { popup.state.isEditableFocused }
           let snapshot = system.resolver.snapshot(for: w)
@@ -164,8 +166,8 @@ extension CommandTrackSuites {
             input.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
             if input.hasMarkedText() {
               await E2EInput.press(.escape, in: w)
-              await ctx.sleep(0.3)
-              ctx.expect(extensions.popup?.handle === popup, "popover: Esc during a composition leaves it open")
+              let closed = await ctx.poll(timeout: 0.3) { extensions.popup?.handle !== popup }
+              ctx.expect(!closed, "popover: Esc during a composition leaves it open")
               input.unmarkText()
             } else {
               ctx.log("popover: no marked text after setMarkedText; the Esc-during-composition check was skipped")
@@ -277,8 +279,9 @@ extension CommandTrackSuites {
       try await ctx.step("Esc: its page's first; the popover closes when the page passes on it") {
         let popup = try await openPopup(cancel: "['Escape']")
         await E2EInput.press(.escape, in: w)
-        await ctx.sleep(0.5)
-        ctx.expect(extensions.popup?.handle === popup, "an Esc the page took leaves the popover open")
+        try await ctx.waitForJS(popup, "JSON.stringify(window.__keys) === '[\"Escape\"]'", timeout: 3)
+        let closed = await ctx.poll(timeout: 0.5) { extensions.popup?.handle !== popup }
+        ctx.expect(!closed, "an Esc the page took leaves the popover open")
         let keys = (try? await ctx.js(popup, "JSON.stringify(window.__keys)").string) ?? "?"
         ctx.expectEqual(keys, "[\"Escape\"]", "the page saw that Esc")
         await E2EInput.press(.escape, in: w)
@@ -299,7 +302,7 @@ extension CommandTrackSuites {
         ctx.expect(extensions.popup?.handle === popup, "the popover stayed open")
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the address editor", timeout: 3) { system.env.modals.modal == nil }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { extensions.popup?.handle !== popup }
         ctx.expect(extensions.popup?.handle === popup, "the popover stayed open after that Esc")
         // The address editor gives the keyboard back to the page under the popover too: the next Esc is the popover's.
         ctx.expectEqual(system.resolver.snapshot(for: w).responder, .webContent(.primary), "the page has the keyboard after the address editor closed")
@@ -312,11 +315,11 @@ extension CommandTrackSuites {
         let popup = try await openPopup(cancel: "[]")
         await E2EInput.press("f", modifiers: .command, in: w)
         try await ctx.waitUntil("the find field has the keyboard", timeout: 3) { system.resolver.snapshot(for: w).responder == .findField }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { extensions.popup?.handle !== popup }
         ctx.expect(extensions.popup?.handle === popup, "the popover stayed open")
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the find bar", timeout: 3) { system.resolver.snapshot(for: w).responder != .findField }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { extensions.popup?.handle !== popup }
         ctx.expect(extensions.popup?.handle === popup, "the popover stayed open after that Esc")
         // The find bar gives the keyboard back to the page under the popover as it closes: the next Esc is the popover's.
         ctx.expectEqual(system.resolver.snapshot(for: w).responder, .webContent(.primary), "the page has the keyboard after the find bar closed")
@@ -348,7 +351,11 @@ extension CommandTrackSuites {
         let lastCommand = system.env.lastExecutedCommandID
         let menuBefore = system.monitor.menuKeyEquivalents
         await E2EInput.press("w", modifiers: .command, in: w)
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) {
+          d.e2eWorkspaces().flatMap(\.tabs).count != tabs ||
+            system.env.lastExecutedCommandID != lastCommand ||
+            extensions.popup?.handle !== popup
+        }
         ctx.expectEqual(d.e2eWorkspaces().flatMap(\.tabs).count, tabs, "no page was closed")
         ctx.expect(system.env.lastExecutedCommandID == lastCommand, "no Dew command ran", system.env.lastExecutedCommandID?.rawValue ?? "nil")
         ctx.expect(extensions.popup?.handle === popup, "the centered popup stayed open")
@@ -447,7 +454,7 @@ extension CommandTrackSuites {
           app.colorScheme = scheme
           nextDay()
           app.toasts.dismiss(id: "pageKeptShortcut")
-          await ctx.sleep(0.3)
+          try await UISuites().waitAppearance(ctx, in: w, dark: scheme == .dark)
           await E2EInput.press("k", modifiers: [.command, .shift], in: w)
           await E2EInput.press("k", modifiers: [.command, .shift], in: w)
           try await ctx.waitUntil("the toast", timeout: 3) { toast("⇧⌘K") != nil }
@@ -458,7 +465,7 @@ extension CommandTrackSuites {
           ctx.expect(system.env.modals.modal == nil, "the page kept it: no command bar")
           let keys = try await ctx.js(b, "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' && e.combo === 'meta+shift+k' }).length")
           ctx.expect((keys.int ?? 0) >= 2, "the page got both ⇧⌘K", "\(keys)")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "page-kept-shortcut toast at rest", in: w)
           ctx.capture(w, "page-kept-shortcut-\(scheme.rawValue)")
         }
       }
@@ -474,7 +481,7 @@ extension CommandTrackSuites {
         ctx.expectEqual(toast("⌘K")?.title, "127.0.0.1 is using ⌘K", "the site and the key")
         ctx.expectEqual(toast("⌘K")?.keysLabel, expectsHold ? "Hold" : nil, "the override key's chip, in a field too")
         ctx.expect(system.env.modals.modal == nil, "the page kept it: no command bar")
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "page-kept-shortcut field toast at rest", in: w)
         ctx.capture(w, "page-kept-shortcut-field")
         _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
         system.env.setShortcutPreference(.preferWebsite)
@@ -510,8 +517,8 @@ extension CommandTrackSuites {
       try await ctx.step("Always the website: ⌘K reaches the site, not canceled, and Command line doesn't open over it") {
         await E2EInput.press("k", modifiers: .command, in: w)
         try await ctx.waitForJS(b, "\(pageGot("meta+k")) >= 1", timeout: 3)
-        // The page's answer (not handled) comes back to Dew right after: give it time to have run anything.
-        await ctx.sleep(0.6)
+        // The page's answer (not handled) comes back to Dew right after: soak past any delayed command-bar open.
+        _ = await ctx.poll(timeout: 0.6) { system.env.modals.modal != nil }
         ctx.expect(system.env.modals.modal == nil, "no Command line", "\(String(describing: system.env.modals.modal))")
         ctx.capture(w, "site-cmdk-website-first-cmdk")
       }
@@ -521,7 +528,7 @@ extension CommandTrackSuites {
         let before = try await ctx.js(b, pageGot("meta+k")).int ?? 0
         await E2EInput.press("k", modifiers: .command, in: w)
         try await ctx.waitForJS(b, "\(pageGot("meta+k")) >= \(before + 1)", timeout: 3)
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { system.env.modals.modal != nil }
         ctx.expect(system.env.modals.modal == nil, "no Command line", "\(String(describing: system.env.modals.modal))")
         _ = try await ctx.js(b, "(document.activeElement.blur(), true)")
       }
@@ -530,7 +537,7 @@ extension CommandTrackSuites {
         await E2EInput.press("k", modifiers: [.command, .shift], in: w)
         try await ctx.waitForJS(b, "\(pageGot("meta+shift+k")) >= 1", timeout: 3)
         try await ctx.waitUntil("Command line", timeout: 3) { commandLineShown() }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "Command line at rest", in: w)
         ctx.capture(w, "site-cmdk-website-first-shift-cmdk")
         system.env.modals.dismiss()
         try await ctx.waitUntil("closed", timeout: 3) { system.env.modals.modal == nil }
@@ -649,7 +656,7 @@ extension CommandTrackSuites {
         await E2EInput.press("s", modifiers: .command, in: w)
         try await ctx.waitForJS(kb, "(window.__result.keyLog || []).some(function (e) { return e.type === 'keydown' && e.combo === 'meta+s' && e.consumed })",
                                 timeout: 3)
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { library.isShelved(keeperURL) || system.env.modals.modal != nil }
         ctx.expect(!library.isShelved(keeperURL), "not saved: the page kept ⌘S")
         ctx.expect(system.env.modals.modal == nil, "no picker either")
       }
@@ -718,6 +725,7 @@ extension CommandTrackSuites {
         let source = CGEventSource(stateID: .hidSystemState)
         for down in [true, false] {
           E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down))
+          // Real HID key hold spacing between keyDown and keyUp.
           await ctx.sleep(0.04)
         }
       }
@@ -809,7 +817,11 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("field left", timeout: 3) { !b.state.isEditableFocused }
         let zoom = b.state.zoomLevel
         await E2EInput.press("=", modifiers: .command, in: w)
-        await ctx.sleep(0.4)
+        try await ctx.waitUntil("the page got ⌘L and ⌘=", timeout: 3) {
+          let keys = (try? await pageKeys()) ?? []
+          return keys.contains("meta+l") && keys.contains("meta+=")
+        }
+        _ = await ctx.poll(timeout: 0.4) { system.env.modals.modal != nil || b.state.zoomLevel != zoom }
         let keys = try await pageKeys()
         ctx.expect(keys.contains("meta+l") && keys.contains("meta+="), "the page got ⌘L and ⌘=", keys.joined(separator: " "))
         ctx.expect(system.env.modals.modal == nil, "no Lazy Search")
@@ -885,7 +897,7 @@ extension CommandTrackSuites {
       for state in states {
         if system.env.settings.settings.shortcutMappingMode != state.mode { system.env.setMappingMode(state.mode) }
         system.env.settings.settings.enableSingleKeyShortcuts = state.singleKeys
-        await ctx.sleep(0.6)  // the outline's spring
+        try await UISuites().windowAtRest(ctx, "typing ring \(state.name) at rest", in: w)
         ctx.expectEqual(app.showsTypingIndicator, state.shows, "\(state.name): ring and typing icon \(state.shows ? "shown" : "hidden")")
         ctx.expect(b.state.isEditableFocused, "\(state.name): the field is still focused (tracking unchanged)")
         ctx.capture(w, "typing-ring-\(state.name)")
@@ -905,14 +917,21 @@ extension CommandTrackSuites {
       let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
       guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
-      await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)  // past the person's last input
+      // Real-timer wait past PeekCardEdgesView.lookSpringAfterInput so prior input does not trigger a spring.
+      await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)
       let before = PeekCardEdgesView.lookSpringsStarted
       let pulsesBefore = TypingHaloView.pulsesStarted
       let ring = TypingLook.current == .ring
       ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "the outline at rest (1 pt) before the focus")
       try await ctx.focusField("plain", in: b, window: w)  // by script: no key or click
       try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("typing state follows script-focused field", timeout: 3) {
+        app.isEditableFocused && PeekCardEdgesView.lastOutlineWidth == (ring ? 2 : 1)
+      }
+      _ = await ctx.poll(timeout: 0.3) {
+        PeekCardEdgesView.lookSpringsStarted != before || TypingHaloView.pulsesStarted != pulsesBefore
+      }
+      try await UISuites().windowAtRest(ctx, "typing ring script focus at rest", in: w)
       ctx.expect(app.isEditableFocused, "the typing state follows the script-focused field")
       // The ring (`DEW_TYPING_LOOK=ring`) at once; the halo and none keep the outline at rest.
       ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, ring ? 2 : 1, "the outline \(ring ? "in its typing look (2 pt) at once" : "kept at rest (1 pt): no ring")")
@@ -941,19 +960,25 @@ extension CommandTrackSuites {
       let pulsesBefore = TypingHaloView.pulsesStarted
       await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
       try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
-      await ctx.sleep(0.3)
       let reduceMotion = Motion.reduceMotion
       switch TypingLook.current {
       case .ring:
+        try await ctx.waitUntil("the person's click into a field eases the ring in", timeout: 3) { PeekCardEdgesView.lookSpringsStarted > clicked }
         ctx.expect(PeekCardEdgesView.lookSpringsStarted > clicked, "the person's click into a field eases the ring in")
       case .halo:
+        if !reduceMotion {
+          try await ctx.waitUntil("the person's click into a field plays a halo pulse", timeout: 3) { TypingHaloView.pulsesStarted > pulsesBefore }
+        }
+        _ = await ctx.poll(timeout: 0.3) {
+          PeekCardEdgesView.lookSpringsStarted != clicked || PeekCardEdgesView.lastOutlineWidth != 1
+        }
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1,
                         "the person's click into a field plays \(reduceMotion ? "no pulse (Reduce Motion)" : "one halo pulse")")
         ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "no ring: the outline stays at rest")
         ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - clicked, 0, "no ring spring")
         // Typing on: no second pulse, nothing held.
         await E2EInput.type("abc", in: w)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { TypingHaloView.pulsesStarted - pulsesBefore != (reduceMotion ? 0 : 1) }
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "typing on pulses no more")
         // Switching tabs right after a key (⌃Tab, ⌘1…) to a page whose field has the focus, and back: no pulse (the
         // field's own focus didn't change).
@@ -964,12 +989,14 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("the other page displayed", timeout: 10) { ctx.isDisplayed(d, w, otherID) }
         await d.e2eSelectTab(id: tabID)
         try await ctx.waitUntil("back on the typing page", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { TypingHaloView.pulsesStarted - pulsesBefore != (reduceMotion ? 0 : 1) }
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "switching tabs and back pulses no more")
         // A page that blurs and refocuses its field as the person types: no new pulse.
         await E2EInput.type("e", in: w)
-        _ = try await ctx.js(b, "(() => { const e = document.querySelector('#custom'); e.blur(); setTimeout(() => e.focus(), 100); return true; })()")
-        await ctx.sleep(0.6)
+        _ = try await ctx.js(b, "(() => { const e = document.querySelector('#custom'); window.__refocused = false; e.blur(); setTimeout(() => { e.focus(); window.__refocused = true; }, 100); return true; })()")
+        try await ctx.waitForJS(b, "window.__refocused === true", timeout: 3)
+        try await ctx.waitUntil("the page took its field's focus back", timeout: 3) { b.state.isEditableFocused }
+        _ = await ctx.poll(timeout: 0.4) { TypingHaloView.pulsesStarted - pulsesBefore != (reduceMotion ? 0 : 1) }
         ctx.expect(b.state.isEditableFocused, "the page took its field's focus back")
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, reduceMotion ? 0 : 1, "the page's own blur and refocus pulses no more")
         // Reduce Motion (Motion's test stand-in for the system's setting): the person's click plays no pulse, and without
@@ -979,11 +1006,12 @@ extension CommandTrackSuites {
         @MainActor func clickBackIn(_ what: String) async throws -> Int {
           _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
           try await ctx.waitUntil("the field lost the focus (\(what))", timeout: 4) { !b.state.isEditableFocused }
+          // Real-timer wait past TypingHalo.refocusQuiet so clicking back in can pulse again.
           await ctx.sleep(TypingHalo.refocusQuiet + 0.2)
           let before = TypingHaloView.pulsesStarted
           await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
           try await ctx.waitUntil("the clicked field has the focus again (\(what))", timeout: 4) { b.state.isEditableFocused }
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { TypingHaloView.pulsesStarted - before > 1 }
           return TypingHaloView.pulsesStarted - before
         }
         Motion.reduceMotionOverride = true
@@ -994,6 +1022,9 @@ extension CommandTrackSuites {
         let backIn = try await clickBackIn("back in")
         ctx.expectEqual(backIn, reduceMotion ? 0 : 1, "back in after leaving the field: one pulse")
       case .none:
+        _ = await ctx.poll(timeout: 0.3) {
+          TypingHaloView.pulsesStarted != pulsesBefore || PeekCardEdgesView.lastOutlineWidth != 1
+        }
         ctx.expectEqual(TypingHaloView.pulsesStarted - pulsesBefore, 0, "no pulse with DEW_TYPING_LOOK=none")
         ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "no ring with DEW_TYPING_LOOK=none")
       }
@@ -1038,6 +1069,7 @@ extension CommandTrackSuites {
       let mainCard = geo.mainCard
       let sideCard = try ctx.unwrap(geo.sideCard, "the side card")
       ctx.expect(sideCard.minX > mainCard.maxX, "the side card is right of the main card (\(mainCard), \(sideCard))")
+      // Real-timer wait past PeekCardEdgesView.lookSpringAfterInput so the prior tab open does not trigger a spring.
       await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)
       let rest = try ctx.unwrap(E2ECapture.windowImage(w), "the window before the click")
       let held = root.convertTime(CACurrentMediaTime(), from: nil)
@@ -1048,6 +1080,7 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("the side page's field has the focus", timeout: 4) { side.liveState.isEditableFocused }
       root.timeOffset = held + 0.065
       CATransaction.flush()
+      // Let the window server composite the frozen pulse frame (root.speed == 0).
       await ctx.sleep(0.1)
       let peak = try ctx.unwrap(E2ECapture.windowImage(w), "the window at the pulse's peak")
       root.speed = 1; root.timeOffset = 0; root.beginTime = 0
@@ -1105,6 +1138,7 @@ extension CommandTrackSuites {
         NSApp.appearance = NSAppearance(named: appearanceName)
         _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
         try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
+        // Real-timer wait past PeekCardEdgesView.lookSpringAfterInput before capturing the rest frame.
         await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
         ctx.capture(w, "typing-\(look)-\(name)-0-rest")
         let pulses = TypingHaloView.pulsesStarted
@@ -1128,6 +1162,7 @@ extension CommandTrackSuites {
           }
           root.timeOffset = held + Double(frame) * 0.015
           CATransaction.flush()
+          // Frame-by-frame clip compositing flush while root.speed == 0.
           await ctx.sleep(0.05)
           ctx.capture(w, String(format: "typing-%@-%@-1-clip-%02d-%03dms", look, name, frame, frame * 15))
         }
@@ -1138,7 +1173,7 @@ extension CommandTrackSuites {
         root.beginTime = 0
         // motion: resumes the window's held clock where the clip left it; not an animation's length
         root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - reached
-        await ctx.sleep(0.8)
+        try await UISuites().windowAtRest(ctx, "typing look settled (\(name))", in: w)
         ctx.capture(w, "typing-\(look)-\(name)-2-typing")
         ctx.log("\(look) \(name): \(TypingHaloView.pulsesStarted - pulses) halo pulse(s), \(PeekCardEdgesView.lookSpringsStarted - springs) ring spring(s)")
         let pulsed = TypingHaloView.pulsesStarted - pulses
@@ -1190,6 +1225,7 @@ extension CommandTrackSuites {
         NSApp.appearance = NSAppearance(named: appearanceName)
         _ = try await ctx.js(b, "(document.querySelectorAll('input').forEach(e => e.value = ''), document.activeElement && document.activeElement.blur(), true)")
         try await ctx.waitUntil("no field focused (\(name))", timeout: 4) { !b.state.isEditableFocused }
+        // Real-timer wait past PeekCardEdgesView.lookSpringAfterInput before starting the sentence clip.
         await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.5)
         let field = try await ctx.windowPoint(for: "#custom", handle: b)
         // Back in at the field's right end, so the caret goes after the sentence (a click puts it where it lands).
@@ -1220,6 +1256,7 @@ extension CommandTrackSuites {
           }
           root.timeOffset = held + Double(frame) * 0.03
           CATransaction.flush()
+          // Frame-by-frame clip compositing flush while root.speed == 0.
           await ctx.sleep(0.03)
           frame1x(String(format: "sentence-%@-%@-%03d-%05dms", look, name, frame, frame * 30))
         }
@@ -1255,8 +1292,14 @@ extension CommandTrackSuites {
       /// its page leaves the pane.
       @MainActor func escape(_ what: String, in window: NSWindow) async throws {
         for _ in 0..<3 where c.e2eIsCommandBarOpen {
+          let hadText = !c.e2eCommandBarText.isEmpty
           await E2EInput.press(.escape, in: window)
-          await ctx.sleep(0.15)
+          if hadText {
+            _ = await ctx.poll(timeout: 1) { !c.e2eIsCommandBarOpen || c.e2eCommandBarText.isEmpty }
+          } else {
+            _ = await ctx.poll(timeout: 0.3) { !c.e2eIsCommandBarOpen }
+            if c.e2eIsCommandBarOpen, system.env.isEmbeddedNewPageSearch(system.env.modals.modal) { break }
+          }
         }
         if c.e2eIsCommandBarOpen, system.env.isEmbeddedNewPageSearch(system.env.modals.modal) {
           ctx.expectEqual(c.e2eCommandBarText, "", "\(what): Esc empties the New Page's own search it keeps")
@@ -1296,14 +1339,17 @@ extension CommandTrackSuites {
         if fromPage {
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "page at rest", in: w)
         }
         let delay: Double? = [0, 0.04, nil, nil][round / 2 % 4]
         let typed = "https://e2e-\(round).test/first-letter"
         landed = []
         if let delay {
           await E2EInput.press("t", modifiers: .command, in: w)
-          await ctx.sleep(delay)
+          if delay > 0 {
+            // Intentional typing-cadence gap (40 ms) between ⌘T release and typing.
+            await ctx.sleep(delay)
+          }
           await E2EInput.type(typed, in: w)
         } else {
           for event in Self.keyEvents("t", modifiers: .command, in: w) + typed.flatMap({ Self.keyEvents($0, in: w) }) {
@@ -1335,7 +1381,7 @@ extension CommandTrackSuites {
         case .unattributable(let why): notAttributable.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(why)")
         }
         try await escape("Esc closes the command bar", in: w)
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "after Esc", in: w)
       }
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
       ctx.expect(notDirect.isEmpty, "⌘T's handler focused the field: typed keys went straight in", notDirect.joined(separator: " | "))
@@ -1370,6 +1416,7 @@ extension CommandTrackSuites {
         for _ in 0..<6 where verdict == nil {
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          // Real-timer wait past the 100 ms rapid-switch debounce window so goToTab(first) takes the next-turn path.
           await ctx.sleep(0.3)
           app.actions.goToTab(first)  // shown on the next turn
           try await ctx.waitUntil("the first switch shown", timeout: 1) { app.displayedPrimaryTab === first }
@@ -1396,7 +1443,7 @@ extension CommandTrackSuites {
           if opened {
             try await escape("Esc closes the command bar", in: w)
           }
-          await ctx.sleep(0.2)
+          try await UISuites().windowAtRest(ctx, "after debounce round", in: w)
         }
         if let verdict {
           ctx.expect(verdict.shownBefore, "⌘K's bar opened over the page shown before; the switch waited for its refresh",
@@ -1414,12 +1461,16 @@ extension CommandTrackSuites {
           let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "page at rest", in: w)
           for event in Self.keyEvents("l", modifiers: .command, in: w) + "abc".flatMap({ Self.keyEvents($0, in: w) }) {
             E2EInput.dispatch(event)
           }
           try await ctx.waitUntil("the bar has what was typed", timeout: 3) { c.e2eCommandBarText == "abc" }
-          await ctx.sleep(0.4)
+          _ = await ctx.poll(timeout: 0.4) {
+            let editor = w.firstResponder as? NSTextView
+            let caretOK = editor.map { $0.selectedRange().location == 3 && NSMaxRange($0.selectedRange()) == ($0.string as NSString).length } == true
+            return c.e2eCommandBarText != "abc" || !caretOK
+          }
           let editor = w.firstResponder as? NSTextView
           ctx.expectEqual(c.e2eCommandBarText, "abc", "nothing reselected or rewrote it later")
           // An inline completion (a real profile's history) may follow it, selected to the end.
@@ -1443,7 +1494,10 @@ extension CommandTrackSuites {
             + Self.keyEvents(.escape, in: w) {
             E2EInput.dispatch(event)
           }
-          await ctx.sleep(1)
+          _ = await ctx.poll(timeout: 1) {
+            if c.e2eIsCommandBarOpen { return true }
+            return (try? await ctx.js(b, "window.__fieldValue('plain')").string) != ""
+          }
           ctx.expect(!c.e2eIsCommandBarOpen, "no command bar")
           let value = try await ctx.js(b, "window.__fieldValue('plain')")
           ctx.expectEqual(value.string, "", "the page's field got none of them")
@@ -1464,7 +1518,9 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("⌘T's bar has what was typed after it", timeout: 3) { c.e2eCommandBarText == "abc" }
         let opening = system.monitor.lastCommandBarOpening
         ctx.expect(opening?.focusedInHandler == true && opening?.heldForField == 0, "⌘T's handler focused its field at once")
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) {
+          c.e2eCommandBarText != "abc" || system.env.modals.modalID != opening?.session
+        }
         ctx.expectEqual(c.e2eCommandBarText, "abc", "nothing else reached it (the x typed for ⌘L's bar went with it)")
         ctx.expect(system.env.modals.modalID == opening?.session, "the older ⌘L didn't open a bar over it")
         _ = try await ctx.js(b, "(document.removeEventListener('keydown', window.__keepCmdL, true), true)")
@@ -1519,7 +1575,7 @@ extension CommandTrackSuites {
         if c.e2eIsCommandBarOpen {
           try await escape("Esc closes the new window's bar", in: w2)
         }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "second window at rest", in: w2)
         for event in Self.keyEvents("t", modifiers: .command, in: w2) + "abc".flatMap({ Self.keyEvents($0, in: w2) }) {
           E2EInput.dispatch(event)
         }
@@ -1555,13 +1611,16 @@ extension CommandTrackSuites {
         if fromPage {
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "page at rest", in: w)
         }
         let delay: Double? = [0, 0.04, nil][round % 3]
         let typed = "https://e2e-own-\(round).test/x"
         if let delay {
           await E2EInput.press("t", modifiers: .command, in: w)
-          await ctx.sleep(delay)
+          if delay > 0 {
+            // Intentional typing-cadence gap (40 ms) between ⌘T release and typing.
+            await ctx.sleep(delay)
+          }
           await E2EInput.type(typed, in: w)
         } else {
           for event in Self.keyEvents("t", modifiers: .command, in: w) + typed.flatMap({ Self.keyEvents($0, in: w) }) {
@@ -1589,11 +1648,16 @@ extension CommandTrackSuites {
         }
         // Esc clears the text, then gives the New Page up for the page before it.
         for _ in 0..<3 where c.e2eIsCommandBarOpen {
+          let hadText = !c.e2eCommandBarText.isEmpty
           await E2EInput.press(.escape, in: w)
-          await ctx.sleep(0.15)
+          if hadText {
+            _ = await ctx.poll(timeout: 1) { !c.e2eIsCommandBarOpen || c.e2eCommandBarText.isEmpty }
+          } else {
+            _ = await ctx.poll(timeout: 0.3) { !c.e2eIsCommandBarOpen }
+          }
         }
         try await ctx.waitUntil("Esc gives the New Page up", timeout: 3) { !c.e2eIsCommandBarOpen }
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "after New Page Esc", in: w)
       }
       ctx.expect(inPage.isEmpty, "⌘T opened the New Page's own search, not the floating bar", inPage.joined(separator: " | "))
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
@@ -1640,7 +1704,7 @@ extension CommandTrackSuites {
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("\(what): Esc closes it", timeout: 3) { !c.e2eIsCommandBarOpen }
         ctx.expect(app.focusedTab?.id.uuidString == pageID, "\(what): the page is still there")
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "\(what): after Esc", in: w)
       }
 
       /// ⌘T: a New Page with its own search; Esc steps back to the page.
@@ -1650,11 +1714,16 @@ extension CommandTrackSuites {
         ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && app.focusedTab?.isNewPage == true,
                    "\(what): ⌘T opens a New Page with its own search", env.modals.modal?.screenName ?? "none")
         for _ in 0..<3 where c.e2eIsCommandBarOpen {
+          let hadText = !c.e2eCommandBarText.isEmpty
           await E2EInput.press(.escape, in: w)
-          await ctx.sleep(0.15)
+          if hadText {
+            _ = await ctx.poll(timeout: 1) { !c.e2eIsCommandBarOpen || c.e2eCommandBarText.isEmpty }
+          } else {
+            _ = await ctx.poll(timeout: 0.3) { !c.e2eIsCommandBarOpen }
+          }
         }
         try await ctx.waitUntil("\(what): Esc gives the New Page up", timeout: 3) { app.focusedTab?.id.uuidString == pageID }
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "\(what): after New Page Esc", in: w)
       }
 
       /// With the caret in the New Page's own field (the page's own keys, as a page's field passes them on): the quick
@@ -1665,7 +1734,9 @@ extension CommandTrackSuites {
         await E2EInput.press("t", modifiers: .command, in: w)
         try await ctx.waitUntil("\(what): the New Page's own search", timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) }
         let newPage = app.focusedTab?.id
-        await ctx.sleep(0.3)
+        try await ctx.waitUntil("\(what): field focused", timeout: 3) {
+          (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        }
         await E2EInput.type("git", in: w)
         let typed = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
         ctx.expect(typed, "\(what): typed into the New Page's own field", c.e2eCommandBarText)
@@ -1677,28 +1748,37 @@ extension CommandTrackSuites {
           await E2EInput.press(quick.0, modifiers: quick.1, in: w)
           let back = await ctx.poll(timeout: 3) { env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown }
           ctx.expect(back && c.e2eCommandBarText == "", "\(what): again, its own search back, cleared as it left", c.e2eCommandBarText)
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("\(what): field focused again", timeout: 3) {
+            (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+          }
           await E2EInput.type("git", in: w)
           let retyped = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
           ctx.expect(retyped, "\(what): typed into it again", c.e2eCommandBarText)
         } else {
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) {
+            !env.isEmbeddedNewPageSearch(env.modals.modal) || env.floatingLazySearchShown || app.focusedTab?.id != newPage
+          }
           ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && !env.floatingLazySearchShown && app.focusedTab?.id == newPage,
                      "\(what): the quick search's key in the New Page's field stays there, no bar over it", env.modals.modal?.screenName ?? "none")
           await E2EInput.type("s", in: w)
           let kept = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "gits" }
           ctx.expect(kept, "\(what): its words and caret kept (typing goes on after them)", c.e2eCommandBarText)
         }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "\(what): before ⌘L", in: w)
         await E2EInput.press("l", modifiers: .command, in: w)
-        await ctx.sleep(0.3)
+        try await ctx.waitUntil("\(what): ⌘L selects field text", timeout: 3) {
+          env.isEmbeddedNewPageSearch(env.modals.modal) &&
+            (w.firstResponder as? NSTextView).map { $0.selectedRange().length == ($0.string as NSString).length } == true
+        }
         ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && app.focusedTab?.id == newPage,
                    "\(what): ⌘L in the field: the New Page's field is its address field", env.modals.modal?.screenName ?? "none")
         await E2EInput.type("hub", in: w)
         let replaced = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "hub" }
         ctx.expect(replaced, "\(what): ⌘L selected the field's text (typing replaced it)", c.e2eCommandBarText)
         await E2EInput.press("t", modifiers: .command, in: w)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) {
+          !env.isEmbeddedNewPageSearch(env.modals.modal) || app.focusedTab?.id != newPage || c.e2eCommandBarText != "hub"
+        }
         ctx.expect(env.isEmbeddedNewPageSearch(env.modals.modal) && app.focusedTab?.id == newPage && c.e2eCommandBarText == "hub",
                    "\(what): ⌘T in the field with text: the New Page and its words stay", c.e2eCommandBarText)
         await E2EInput.press("w", modifiers: .command, in: w)
@@ -1707,12 +1787,12 @@ extension CommandTrackSuites {
                    "\(app.focusedTab?.url?.absoluteString ?? "none"), \(env.modals.modal?.screenName ?? "none")")
         await d.e2eSelectTab(id: pageID)
         try await ctx.waitUntil("\(what): page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "\(what): page at rest", in: w)
       }
 
       for mode in [ShortcutMappingMode.classic, .modern] {
         env.setMappingMode(mode)
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "\(mode): mapping mode settled", in: w)
         await d.e2eSelectTab(id: pageID)
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
         let quick: (Character, NSEvent.ModifierFlags) = ("j", .command)
@@ -1723,20 +1803,22 @@ extension CommandTrackSuites {
                         "\(mode): Reopen closed page's key, Chrome's ⇧⌘T")
         // Over the loaded page, the page not typing.
         w.makeFirstResponder(nil)
-        await ctx.sleep(0.2)
+        try await ctx.waitUntil("first responder cleared", timeout: 2) { w.firstResponder === w || w.firstResponder == nil }
         await E2EInput.press(quick.0, modifiers: quick.1, in: w)
         try await expectQuickSearch("\(mode) \(name) over the page")
         // Pressed again with the bar's field typing: it closes, the page as it was.
         await E2EInput.press(quick.0, modifiers: quick.1, in: w)
         try await ctx.waitUntil("\(mode) \(name): a bar opens", timeout: 3) { c.e2eIsCommandBarOpen }
-        await ctx.sleep(0.3)
+        try await ctx.waitUntil("\(mode) \(name): bar field focused", timeout: 3) {
+          (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        }
         await E2EInput.press(quick.0, modifiers: quick.1, in: w)
         try await ctx.waitUntil("\(mode) \(name) again: the bar closes", timeout: 3) { !c.e2eIsCommandBarOpen }
         ctx.expect(app.focusedTab?.id.uuidString == pageID, "\(mode) \(name) again: the page is still there")
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "\(mode) \(name): bar closed", in: w)
         // While a field of the page has the keyboard.
         _ = try await ctx.waitForJS(b, "(() => { const f = document.querySelector('input, textarea') || document.body.appendChild(document.createElement('input')); f.focus(); return document.activeElement === f })()", timeout: 5)
-        await ctx.sleep(0.3)
+        try await ctx.waitUntil("page field focused", timeout: 3) { b.state.isEditableFocused }
         await E2EInput.press(quick.0, modifiers: quick.1, in: w)
         try await expectQuickSearch("\(mode) \(name) while the page's field is typed in")
         try await expectNewPage("\(mode)")
@@ -1745,7 +1827,7 @@ extension CommandTrackSuites {
           // Space types into a page's field: the page's field let go of first.
           _ = try await ctx.waitForJS(b, "(document.activeElement && document.activeElement.blur(), true)", timeout: 5)
           w.makeFirstResponder(nil)
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("page field blurred", timeout: 3) { !b.state.isEditableFocused }
           await E2EInput.press(.space, in: w)
           try await expectQuickSearch("Modern Space over the page")
         }
@@ -1790,7 +1872,9 @@ extension CommandTrackSuites {
       await E2EInput.press("t", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘T: the New Page's own search", timeout: 3) { ownSearch(for: app.focusedTab?.id) }
       let firstNewPage = app.focusedTab?.id
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("New Page field focused", timeout: 3) {
+        (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
       await E2EInput.type("abc", in: w)
       _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "abc" }
       await d.e2eSelectTab(id: pageID)
@@ -1805,8 +1889,13 @@ extension CommandTrackSuites {
       ctx.expect(typedThere, "and its field takes the keys", c.e2eCommandBarText)
       ctx.log("first New Page \(firstNewPage?.uuidString ?? "-"), now \(app.focusedTab?.id.uuidString ?? "-")")
       for _ in 0..<3 where c.e2eIsCommandBarOpen {
+        let hadText = !c.e2eCommandBarText.isEmpty
         await E2EInput.press(.escape, in: w)
-        await ctx.sleep(0.15)
+        if hadText {
+          _ = await ctx.poll(timeout: 1) { !c.e2eIsCommandBarOpen || c.e2eCommandBarText.isEmpty }
+        } else {
+          _ = await ctx.poll(timeout: 0.3) { !c.e2eIsCommandBarOpen }
+        }
       }
       try await ctx.waitUntil("back on the page", timeout: 3) { app.focusedTab?.id.uuidString == pageID }
 
@@ -1819,16 +1908,18 @@ extension CommandTrackSuites {
       _ = try await ctx.waitForJS(sideBrowser, "document.readyState === 'complete'", timeout: 10)
       _ = try await ctx.js(sideBrowser, "(window.__escapes = 0, document.addEventListener('keydown', e => { if (e.key === 'Escape') window.__escapes++ }, true), true)")
       _ = app.setKeyboardFocus(.primary)
-      await ctx.sleep(0.2)
+      try await UISuites().windowAtRest(ctx, "primary focused", in: w)
       await E2EInput.press("t", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘T in main: the New Page's own search", timeout: 3) { ownSearch(for: app.currentWorkspace?.primaryTab?.id) }
       let mainNewPage = app.currentWorkspace?.primaryTab
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("main New Page field focused", timeout: 3) {
+        (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
       await E2EInput.type("git", in: w)
       _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "git" }
       ctx.expect(app.setKeyboardFocus(.secondary), "the keyboard to the Side Page's page")
       _ = try await ctx.waitForJS(sideBrowser, "(() => { const f = document.querySelector('input, textarea') || document.body.appendChild(document.createElement('input')); f.focus(); return document.activeElement === f })()", timeout: 5)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("side field focused", timeout: 3) { sideBrowser.state.isEditableFocused }
       await E2EInput.press(.escape, in: w)
       let reached = await ctx.poll(timeout: 2) { ((try? await ctx.js(sideBrowser, "window.__escapes"))?.double ?? 0) >= 1 }
       ctx.expect(reached, "Esc in the Side Page's page reaches that page")
@@ -1841,19 +1932,20 @@ extension CommandTrackSuites {
       let quick = await ctx.poll(timeout: 2) { env.floatingLazySearchShown }
       ctx.expect(quick, "⌘J in the Side Page's page: the quick search", env.modals.modal?.screenName ?? "none")
       env.modals.dismiss()
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("quick search dismissed", timeout: 3) { env.modals.modal == nil }
 
       // 3. Parked: a New Side Page's search takes the session; a click on main's parked field brings main's back (its
       // words), and nothing is picked or given up.
       await d.e2eCloseTab(id: side.id.uuidString)
-      await ctx.sleep(0.3)
+      try await ctx.waitUntil("side tab closed", timeout: 3) { app.currentWorkspace?.secondaryTab !== side }
       _ = app.setKeyboardFocus(.primary)
       if !ownSearch(for: mainNewPage?.id) { env.restoreEmbeddedNewPageSearch() }
       try await ctx.waitUntil("main's own search", timeout: 3) { ownSearch(for: mainNewPage?.id) }
       env.newPageCommand(inSide: true)
       try await ctx.waitUntil("a New Side Page's own search", timeout: 3) { ownSearch(for: app.currentWorkspace?.secondaryTab?.id) }
       let sideNewPage = app.currentWorkspace?.secondaryTab
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("parked search mounted", timeout: 3) { host(inSide: false)?.search != nil }
+      try await UISuites().windowAtRest(ctx, "parked search at rest", in: w)
       let parked = try ctx.unwrap(host(inSide: false), "main's New Page")
       let field = try ctx.unwrap(parked.search, "main's parked field")
       let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
@@ -1869,13 +1961,16 @@ extension CommandTrackSuites {
       for letter in ["e", "a", "o", "s"] where rowsShown < 7 {
         await E2EInput.press("a", modifiers: .command, in: w)
         await E2EInput.type(letter, in: w)
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 2) {
+          parked.search?.model.searchText == letter && (parked.search?.model.flatOptions.count ?? 0) >= 7
+        }
         rowsShown = parked.search?.model.flatOptions.count ?? 0
       }
       ctx.expect(rowsShown >= 7, "7 or more rows in main's search (\(rowsShown))")
       env.newPageCommand(inSide: true)
       try await ctx.waitUntil("the Side New Page's search again: main's parked", timeout: 3) { ownSearch(for: sideNewPage?.id) }
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("parked rows laid out", timeout: 3) { parked.cardFrames.rows != nil }
+      try await UISuites().windowAtRest(ctx, "parked rows at rest", in: w)
       @MainActor func list(in view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView, let doc = scroll.documentView, doc.frame.height > scroll.contentView.bounds.height + 1,
            !scroll.isHiddenOrHasHiddenAncestor { return scroll }
@@ -1887,7 +1982,7 @@ extension CommandTrackSuites {
         let center = parked.convert(NSPoint(x: rows.midX, y: rows.midY), to: nil)
         for _ in 0..<6 {
           E2EInput.scroll(dy: -40, at: center, in: w)
-          await ctx.sleep(0.1)
+          if await ctx.poll(timeout: 0.1, interval: 0.02, { abs(scroller.contentView.bounds.origin.y - before) > 4 }) { break }
         }
         let scrolled = await ctx.poll(timeout: 2) { abs(scroller.contentView.bounds.origin.y - before) > 4 }
         ctx.expect(scrolled, "the wheel over the parked rows scrolls them", "\(before) → \(scroller.contentView.bounds.origin.y)")
@@ -1906,15 +2001,17 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
       let mainPage = app.currentWorkspace?.primaryTab
       _ = app.setKeyboardFocus(.primary)
-      await ctx.sleep(0.3)
+      try await UISuites().windowAtRest(ctx, "primary focused", in: w)
       env.newPageCommand(inSide: true)
       try await ctx.waitUntil("a New Side Page's own search beside the page", timeout: 3) { ownSearch(for: app.currentWorkspace?.secondaryTab?.id) }
       let sideBeside = app.currentWorkspace?.secondaryTab
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("side New Page field focused", timeout: 3) {
+        (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
       await E2EInput.type("doc", in: w)
       _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "doc" }
       await E2EInput.press("l", modifiers: .command, in: w)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { !ownSearch(for: sideBeside?.id) || c.e2eCommandBarText != "doc" }
       ctx.expect(ownSearch(for: sideBeside?.id) && c.e2eCommandBarText == "doc", "Side ⌘L: the Side New Page's own field, its words",
                  "\(env.modals.modal?.screenName ?? "none"): \(c.e2eCommandBarText)")
       await E2EInput.press("w", modifiers: .command, in: w)
@@ -1928,7 +2025,9 @@ extension CommandTrackSuites {
       env.newPageCommand(inSide: true)
       try await ctx.waitUntil("a New Side Page's own search", timeout: 3) { ownSearch(for: app.currentWorkspace?.secondaryTab?.id) }
       let sideToHide = app.currentWorkspace?.secondaryTab
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("side New Page field focused", timeout: 3) {
+        (w.firstResponder as? NSTextView).map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+      }
       await E2EInput.type("x", in: w)
       _ = await ctx.poll(timeout: 2) { c.e2eCommandBarText == "x" }
       app.toggleSplitScreen()
@@ -2024,7 +2123,9 @@ extension CommandTrackSuites {
           env.run(marker)
           await E2EInput.press(key, modifiers: .command, in: w)
           try await ctx.waitForJS(b, "window.__probe().caret === '\(expected):\(expected)'", timeout: 3)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) {
+            env.lastExecutedCommandID != marker || app.layout.showLeftPanel != left || d.e2eCurrentWorkspaceID() != tree.ws
+          }
           ctx.expectEqual(env.lastExecutedCommandID, marker, "#\(field) \(name): Dew ran nothing after the page")
           ctx.expectEqual(app.layout.showLeftPanel, left, "#\(field) \(name): the sidebar stayed")
           ctx.expectEqual(d.e2eCurrentWorkspaceID(), tree.ws, "#\(field) \(name): the workspace stayed")
@@ -2045,7 +2146,7 @@ extension CommandTrackSuites {
     async throws -> (frames: [(card: E2EScreenSampler.Sample, corner: E2EScreenSampler.Sample)], passes: [CommitPass]) {
     await d.e2eSelectTab(id: pageID)
     try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-    await ctx.sleep(0.4)
+    try await UISuites().windowAtRest(ctx, "red page at rest", in: w)
     let pageFrame = b.view.convert(b.view.bounds, to: nil)
     let corner = NSRect(x: pageFrame.minX + 20, y: pageFrame.minY + 20, width: 40, height: 40)
     // Left of the card (822 pt wide around its field), so the glass never covers it.
@@ -2067,7 +2168,10 @@ extension CommandTrackSuites {
     try await ctx.firstCapture(sampler, settle: 0.1)
     for event in keyEvents("t", modifiers: .command, in: w) { E2EInput.dispatch(event) }
     let opened = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
-    if opened { await ctx.sleep(0.4) }
+    if opened {
+      _ = await ctx.poll(timeout: 2) { system.monitor.lastCommandBarOpening?.commitPoint != nil }
+      try await UISuites().windowAtRest(ctx, "command bar on screen", in: w)
+    }
     for observer in observers { CFRunLoopObserverInvalidate(observer) }
     let samples = sampler.stop()
     try ctx.require(opened, "the bar is open")
@@ -2140,8 +2244,8 @@ extension CommandTrackSuites {
     let p = CGPoint(x: s.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - s.y)
     for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
       E2ERealInput.post(CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: p, mouseButton: .left))
+      // Real HID event spacing between mouseMoved, leftMouseDown, and leftMouseUp.
       try? await Task.sleep(nanoseconds: 90_000_000)
     }
-    try? await Task.sleep(nanoseconds: 150_000_000)
   }
 }

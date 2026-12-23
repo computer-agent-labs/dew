@@ -48,7 +48,7 @@ extension CommandTrackSuites {
       let pages = ws.tabs.count
       let content = try ctx.unwrap(w.contentView, "content view")
       let whole = content.convert(content.bounds, to: nil)
-      await ctx.sleep(0.8)
+      try await UISuites().windowAtRest(ctx, "initial page and sidebar settled", in: w)
 
       var closes: [Close] = []
       var stills: [Bool: (open: E2ERegion, closed: E2ERegion)] = [:]
@@ -60,7 +60,7 @@ extension CommandTrackSuites {
       @MainActor func press(_ events: [NSEvent]) async {
         for (i, e) in events.enumerated() {
           E2EInput.dispatch(e, via: .post)
-          if e.type == .keyDown && i + 1 < events.count { await ctx.sleep(0.03) }
+          if e.type == .keyDown && i + 1 < events.count { await ctx.sleep(0.03) }   // intentional 30 ms key hold so press/release aren't coalesced
         }
       }
       // A first round to settle, then 3 each way: what's checked is a count of row layouts (the same every closing),
@@ -74,18 +74,18 @@ extension CommandTrackSuites {
             // with this arm's reads (otherwise the rows keep the other arm's).
             await d.e2eSelectWorkspace(id: away.ws)
             try await ctx.waitUntil("\(arm): away", timeout: 5) { app.currentWorkspace?.id.uuidString == away.ws }
-            await ctx.sleep(0.4)
+            try await UISuites().windowAtRest(ctx, "\(arm): away workspace settled", in: w)
             await d.e2eSelectWorkspace(id: t.ws)
             try await ctx.waitUntil("\(arm): back on the first page", timeout: 5) { app.currentWorkspace === ws && ctx.isDisplayed(d, w, p0) }
-            await ctx.sleep(0.6)
+            try await UISuites().windowAtRest(ctx, "\(arm): back workspace settled", in: w)
           }
           await press(Self.keyEvents("t", modifiers: .command, in: w))
           try await ctx.waitUntil("\(arm): ⌘T's bar and its New Page", timeout: 3) {
             c.e2eIsCommandBarOpen && ws.primaryTab?.isFreshNewPage == true && ws.tabs.count == pages + 1
           }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "\(arm): ⌘T bar settled", in: w)
           let axElements = Self.readAccessibilityTree()
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "\(arm): window settled after AX read", in: w)
           var openStill: E2ERegion?
           if round == 1 { openStill = try region("close-rows-\(arm)-bar-up") }
 
@@ -122,7 +122,8 @@ extension CommandTrackSuites {
             ctx.capture(w, "close-rows-\(arm)-\(round)-not-closed")
           }
           try ctx.require(closed, "\(arm): Esc closed the bar, the New Page gone, the page back")
-          await ctx.sleep(0.6)
+          try await ctx.waitUntil("\(arm): closing commit recorded", timeout: 3) { box.commitEnd != nil }
+          try await UISuites().windowAtRest(ctx, "\(arm): window settled after close", in: w)
           for o in observers { CFRunLoopObserverInvalidate(o) }
           let frames = sampler?.stop() ?? []
           var first: Double?

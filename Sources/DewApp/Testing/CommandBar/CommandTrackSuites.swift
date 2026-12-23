@@ -88,7 +88,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
               u.value = 'e2e-user'; p.value = 'e2e-pass-1'; document.getElementById('login').requestSubmit(); return true; })()
             """)
           try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "Save password modal settled", in: w)
           ctx.capture(w, "passwords-save-modal")
           if ctx.canUseRealInput(w) {
             await E2EInput.press(.returnKey, in: w)
@@ -128,7 +128,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("suggestions visible", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.credentials.map(\.username), ["e2e-user"], "the site's saved login is offered")
-          await ctx.sleep(0.5)
+          try await ctx.waitUntil("suggestions drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+          try await UISuites().windowAtRest(ctx, "password suggestions settled", in: w)
           ctx.capture(w, "passwords-suggestions")
         }
 
@@ -164,20 +165,24 @@ final class CommandTrackSuites: E2ESuiteProvider {
             ctx.onCleanup { passwords.controller.onRowAction = original }
             let hit = w.contentView?.superview?.hitTest(point).map { NSStringFromClass(type(of: $0)) } ?? "nil"
             await E2EInput.click(at: point, in: w)
-            await ctx.sleep(0.3)
+            _ = await ctx.poll(timeout: 2) { !actions.isEmpty }
             ctx.log("row click at \(point) (hit \(hit.prefix(40))): row actions \(actions)")
           } else {
             passwords.controller.selectRow(tabID: tab, index: 0)
           }
-          await ctx.sleep(0.5)
-          let pageState = (try? await ctx.js(browser, "({api: !!window.__dewPasswords, u: document.getElementById('u').value, p: document.getElementById('p').value.length})").brief()) ?? "?"
-          ctx.log("after choosing: page \(pageState), script messages \(received.suffix(8))")
-          let filled = try await ctx.waitForJS(browser,
-            "document.getElementById('u').value === 'e2e-user' && document.getElementById('p').value === 'e2e-pass-1' && window.__result['input.p']",
-            timeout: 10)
+          let filled: JSONValue
+          do {
+            filled = try await ctx.waitForJS(browser,
+              "document.getElementById('u').value === 'e2e-user' && document.getElementById('p').value === 'e2e-pass-1' && window.__result['input.p']",
+              timeout: 10)
+          } catch {
+            let pageState = (try? await ctx.js(browser, "({api: !!window.__dewPasswords, u: document.getElementById('u').value, p: document.getElementById('p').value.length})").brief()) ?? "?"
+            ctx.log("after choosing: page \(pageState), script messages \(received.suffix(8))")
+            throw error
+          }
           ctx.expect(filled.truthy, "username + password filled; the page saw input events")
           try await ctx.waitUntil("list hidden after the fill", timeout: 5) { passwords.controller.suggestions[tab]?.visible != true }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "passwords filled settled", in: w)
           ctx.capture(w, "passwords-filled")
         }
 
@@ -186,10 +191,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let point = try await ctx.pagePoint("#p", in: browser)
           let hit = w.contentView?.superview?.hitTest(point).map { NSStringFromClass(type(of: $0)) } ?? "nil"
           await E2EInput.click(at: point, in: w)
-          await ctx.sleep(0.3)
-          let focus = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus(), empty: document.getElementById('p').value === ''})").brief()) ?? "?"
-          ctx.log("refocus at \(point), hit \(hit): \(focus); active manager \(passwords.controller.isActive); suggestion exists \(passwords.controller.suggestions[tab] != nil); visible \(passwords.controller.suggestions[tab]?.visible == true); responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"); messages \(received.suffix(8))")
-          try await ctx.waitUntil("suggestions visible again", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          let refocused = await ctx.poll(timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          if !refocused {
+            let focus = (try? await ctx.js(browser, "({active: document.activeElement && document.activeElement.id, hasFocus: document.hasFocus(), empty: document.getElementById('p').value === ''})").brief()) ?? "?"
+            ctx.log("refocus at \(point), hit \(hit): \(focus); active manager \(passwords.controller.isActive); suggestion exists \(passwords.controller.suggestions[tab] != nil); visible \(passwords.controller.suggestions[tab]?.visible == true); responder \(w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nil"); messages \(received.suffix(8))")
+          }
+          try await ctx.waitUntil("suggestions visible again", timeout: 2) { passwords.controller.suggestions[tab]?.visible == true }
           await E2EInput.press(.returnKey, in: w)
           try await ctx.waitForJS(browser, "document.getElementById('p').value === 'e2e-pass-1'", timeout: 10)
         }
@@ -242,8 +249,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("busy page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
         let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
         try await ctx.waitForJS(browser, "window.__ready === true && !!window.__draw", timeout: 15)
-        await ctx.sleep(0.5)
-        ctx.expect(!passwords.controller.tabsWithLoginFields.contains(tab), "no sign-in yet: no key button")
+        let earlySignIn = await ctx.poll(timeout: 0.5) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        ctx.expect(!earlySignIn, "no sign-in yet: no key button")
         _ = try await ctx.js(browser, "(window.__draw(), true)")
         try await ctx.waitUntil("the late sign-in lights the key button", timeout: 5) { passwords.controller.tabsWithLoginFields.contains(tab) }
         ctx.expect(passwords.showsKeyButton(tabID: tab), "title-bar key button shown")
@@ -271,8 +278,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let page = try await ctx.nativeFormSignalPage(["case": "late"])
         let idle = try await ctx.js(page.browser, "window.__dewFields.stats()")
         ctx.expect(idle["built"].bool == false, "no page-wide observer on a page without a password box", idle.brief())
-        await ctx.sleep(0.5)
-        ctx.expect(!page.saw("fields"), "no sign-in yet: no fields message")
+        let earlyFields = await ctx.poll(timeout: 0.5) { page.saw("fields") }
+        ctx.expect(!earlyFields, "no sign-in yet: no fields message")
         _ = try await ctx.js(page.browser, "(window.__draw(), true)")
         try await ctx.waitUntil("the late sign-in lights the key button", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
         ctx.expect(page.passwords.showsKeyButton(tabID: page.tab), "title-bar key button shown")
@@ -281,8 +288,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       s.test("passwords (0026 native signal): a password box added into an existing form after load", timeout: 60, requires: web) { ctx in
         let page = try await ctx.nativeFormSignalPage(["case": "add"])
-        await ctx.sleep(0.5)
-        ctx.expect(!page.saw("fields"), "a username alone lights nothing")
+        let earlyFields = await ctx.poll(timeout: 0.5) { page.saw("fields") }
+        ctx.expect(!earlyFields, "a username alone lights nothing")
         _ = try await ctx.js(page.browser, "(window.__addPassword(), true)")
         try await ctx.waitUntil("the added password box lights the key button", timeout: 5) { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
       }
@@ -291,8 +298,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
              timeout: 90, requires: web) { ctx in
         // The flip on a quiet page: no other change follows, so only the narrow `type` observer (K1) can find it.
         let flip = try await ctx.nativeFormSignalPage(["case": "flip", "quiet": "1"])
-        await ctx.sleep(0.5)
-        ctx.expect(!flip.saw("fields"), "a text box isn't a sign-in")
+        let earlyFlip = await ctx.poll(timeout: 0.5) { flip.saw("fields") }
+        ctx.expect(!earlyFlip, "a text box isn't a sign-in")
         _ = try await ctx.js(flip.browser, "(window.__flip(), true)")
         try await ctx.waitUntil("the flipped box lights the key button", timeout: 5) { flip.passwords.controller.tabsWithLoginFields.contains(flip.tab) }
 
@@ -374,8 +381,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
               return !!(w && w.__ready === true && typeof w.dew === 'object' && w.__dewFields && w.__dewFields.stats().native); })()
             """, timeout: 10)
         }
-        await ctx.sleep(0.5)
-        ctx.expect(!frame.saw("fields"), "no sign-in yet")
+        let earlyFrame = await ctx.poll(timeout: 0.5) { frame.saw("fields") }
+        ctx.expect(!earlyFrame, "no sign-in yet")
         _ = try await ctx.js(frame.browser, "(window.__drawInFrame(), true)")
         try await ctx.waitUntil("the sub-frame's sign-in is reported from the sub-frame", timeout: 5) { frame.saw("fields", mainFrame: false) }
         try await ctx.waitUntil("and lights the key button", timeout: 5) { frame.passwords.controller.tabsWithLoginFields.contains(frame.tab) }
@@ -462,7 +469,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         for step in quietSteps {
           _ = try await ctx.js(page.browser, step)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { ((try? await page.engineWakes(ctx)) ?? 0) != 0 }
           let after = try await page.engineWakes(ctx)
           ctx.expect(after == 0, "no wake after \(step)", "\(after) wakes")
         }
@@ -554,11 +561,22 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("keyboard-only typing in focused zero-JS subframe arms on keydown") {
           let focusedKd = try await ctx.js(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; var el = w && w.document.getElementById('kd'); if (el) el.focus(); return !!(w && w.document.activeElement === el); })()")
           ctx.expect(focusedKd.bool == true, "keydown subframe input focused without pointer input")
-          if let view = ctx.pageView(in: browser.view), w.firstResponder !== view { w.makeFirstResponder(view) }
-          await ctx.sleep(0.15)
+          if let view = ctx.pageView(in: browser.view), w.firstResponder !== view {
+            w.makeFirstResponder(view)
+            try await ctx.waitUntil("page view is first responder", timeout: 2) { w.firstResponder === view }
+          }
           if zeroJS {
-            let unarmedBefore = try await ctx.js(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; return !!(w && typeof w.__dewFields === 'undefined' && typeof w.__dewPasswords === 'undefined' && typeof w.__dewAutofill === 'undefined'); })()")
-            ctx.expect(unarmedBefore.bool == true, "keydown subframe stays zero-JS after focus without pointer input")
+            var jsError: Error?
+            let armedBeforeKey = await ctx.poll(timeout: 0.15) {
+              do {
+                return try await ctx.js(browser, "(function(){ var w = document.getElementById('keydown-sf').contentWindow; return !!(w && (typeof w.__dewFields !== 'undefined' || typeof w.__dewPasswords !== 'undefined' || typeof w.__dewAutofill !== 'undefined')); })()").bool == true
+              } catch {
+                jsError = error
+                return true
+              }
+            }
+            if let jsError { throw jsError }
+            ctx.expect(!armedBeforeKey, "keydown subframe stays zero-JS after focus without pointer input")
           }
           await ctx.typeKeys("a", in: w)
           if zeroJS {
@@ -642,12 +660,16 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let page = try await ctx.nativeFormSignalPage(["case": "loose", "quiet": "1"])
         try await page.settled(ctx)
         ctx.log(narrow ? "0026 v2 narrow: expecting the loss" : "0026 v1: expecting the box found with no interaction")
+        let wakesBefore = try await page.engineWakes(ctx)
         _ = try await ctx.js(page.browser, "(window.__addLooseBox(), true)")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { ((try? await page.engineWakes(ctx)) ?? 0) > wakesBefore }
         _ = try await ctx.js(page.browser, "(window.__flipLoose(), true)")
         let found = { page.passwords.controller.tabsWithLoginFields.contains(page.tab) }
         if narrow {
-          await ctx.sleep(1.5)
+          _ = await ctx.poll(timeout: 1.5) {
+            if found() || page.saw("fields") { return true }
+            return ((try? await page.engineWakes(ctx)) ?? 0) != 0
+          }
           let wakes = try await page.engineWakes(ctx)
           ctx.expect(wakes == 0, "v2: no wake for a form-less box with no hint, so K1 never watched it", "\(wakes) wakes")
           ctx.expect(!found() && !page.saw("fields"), "v2's loss: the password box isn't found while nobody clicks it")
@@ -675,15 +697,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
         _ = try await ctx.js(page.browser, "(window.__drawLooseCard(), true)")
         let announced = { (autofill.controller.cardFrames[page.tab] ?? [:]).values.contains { $0.types.contains("cc-number") } }
         if narrow {
-          await ctx.sleep(1.5)  // well past the 400 ms scan a wake would start
+          _ = await ctx.poll(timeout: 1.5) { // well past the 400 ms scan a wake would start
+            if announced() { return true }
+            return ((try? await page.engineWakes(ctx)) ?? 0) != 0
+          }
           let wakes = try await page.engineWakes(ctx)
           ctx.expect(wakes == 0, "v2: no wake for card boxes with no form and no hint", "\(wakes) wakes")
           ctx.expect(!announced(), "v2's loss: the card boxes aren't announced")
           // A person's click (posted to the window: Chrome's rule, a field the page focuses opens nothing) still offers the card.
           try await clickInPage(ctx, page.browser, page.window, "document.getElementById('cn')")
           try await ctx.waitUntil("v2: the clicked card number offers the saved card", timeout: 5) { autofill.controller.suggestions[page.tab]?.visible == true }
-          await ctx.sleep(0.6)  // past the 400 ms scan, had the click started one
-          ctx.expect(!announced(), "v2: and the frame is still not announced (only a scan announces, and none runs in this document)")
+          let announcedAfterClick = await ctx.poll(timeout: 0.6) { announced() } // past the 400 ms scan, had the click started one
+          ctx.expect(!announcedAfterClick, "v2: and the frame is still not announced (only a scan announces, and none runs in this document)")
         } else {
           try await ctx.waitUntil("v1: the card boxes are announced with no interaction", timeout: 5) { announced() }
         }
@@ -713,7 +738,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("Save password modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "savePassword" }
         ctx.expectEqual(system.env.modals.showingInMiniWindowTabID, tab.id, "shown in the mini-window")
         ctx.expect(!CommandModalLayer.showsContent(system.env.modals), "not in the main window")
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "mini-window Save password modal settled", in: mini)
         ctx.capture(mini, "mini-window-save-password")
         await E2EInput.press(.returnKey, in: mini)
         try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
@@ -739,7 +764,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         // Under automation nothing installs (`installsDefaultExtensions`): the pick waits, as it does while its install runs.
         extensions.setDefaultPasswordManager(bitwarden)
-        await ctx.sleep(1)
+        try await ctx.waitUntil("waiting for its install", timeout: 3) { extensions.model.pendingDefaults[.passwordManager] == bitwarden }
+        _ = await ctx.poll(timeout: 1) {
+          system.env.context.webStoreTabID(for: bitwarden) != nil
+            || extensions.currentPasswordManager != ExtensionDefaults.builtIn
+            || !passwords.controller.isActive
+        }
         ctx.expect(system.env.context.webStoreTabID(for: bitwarden) == nil, "no store page: Dew installs it in the background")
         ctx.expectEqual(extensions.currentPasswordManager, ExtensionDefaults.builtIn, "still Dew Keychain while it isn't installed")
         ctx.expect(passwords.controller.isActive, "Dew Keychain still fills and saves")
@@ -765,7 +795,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
         _ = try await ctx.js(browser, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
         try await ctx.waitUntil("suggestions up for the mini-window's page", timeout: 5) { passwords.controller.suggestions[tab.id]?.visible == true }
         ctx.expectEqual(passwords.controller.suggestions[tab.id]?.credentials.map(\.username), ["e2e-mini-list"], "the site's saved login")
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("mini-window suggestions drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: mini) != nil }
+        try await UISuites().windowAtRest(ctx, "mini-window suggestions settled", in: mini)
         ctx.capture(mini, "mini-window-login-list")
         passwords.controller.selectRow(tabID: tab.id, index: 0)
         let filled = try await ctx.waitForJS(browser,
@@ -809,7 +840,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         let list = E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w)
         ctx.log("field \(field), list \(String(describing: list))")
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "late-style login list settled", in: w)
         ctx.capture(w, "late-style-login-list")
         ctx.expect(hangs, "the list hangs 2 pt under the field it moved with, at its left", "field \(field), list \(String(describing: list))")
       }
@@ -851,11 +882,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("a click in its password field lists the saved login under it, over the pop-up") {
           // Drawn in its card first, for the capture.
           _ = await ctx.poll(timeout: 5) { !popup.state.awaitsFirstDraw && !popup.state.isLoading }
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "sign-in pop-up settled", in: w)
           _ = try await ctx.js(popup, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
           try await ctx.waitUntil("suggestions up in the pop-up", timeout: 5) { passwords.controller.suggestions[page]?.visible == true }
           ctx.expectEqual(passwords.controller.suggestions[page]?.credentials.map(\.username), ["e2e-popup"], "the site's saved login")
-          await ctx.sleep(0.6)
+          try await ctx.waitUntil("pop-up suggestions drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+          try await UISuites().windowAtRest(ctx, "pop-up suggestions settled", in: w)
           ctx.capture(w, "popup-login-list")
         }
 
@@ -864,7 +896,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let filled = try await ctx.waitForJS(popup,
             "document.getElementById('u').value === 'e2e-popup' && document.getElementById('p').value === 'e2e-popup-pass'", timeout: 10)
           ctx.expect(filled.truthy, "the pick fills the pop-up's username and password")
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("pop-up list hidden", timeout: 3) { passwords.controller.suggestions[page]?.visible != true }
+          try await UISuites().windowAtRest(ctx, "pop-up filled settled", in: w)
           ctx.capture(w, "popup-login-filled")
         }
 
@@ -879,7 +912,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           ctx.expect(passwords.popupPageID(of: popup) == nil, "the pop-up's page is gone")
           ctx.expect(passwords.pendingSave(tabID: tab.id) != nil, "the save is the opener's to answer")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "pop-up Save password modal settled", in: w)
           ctx.capture(w, "popup-save-prompt")
           system.env.modals.dismiss()
           passwords.dismissSave(host: host, username: "e2e-popup")  // Not now
@@ -956,7 +989,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         _ = await ctx.poll(timeout: 5) { !p.state.awaitsFirstDraw && !p.state.isLoading }
         // Shown to the engine: the Peek's page is hidden while it slides in, and a click then goes nowhere.
         try await ctx.waitForJS(p, "document.visibilityState === 'visible'", timeout: 5)
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "Peek settled", in: w)
         // The person's click in the password field (trusted mouse events, as DevTools sends them): what puts the focus
         // there, and what the page's field watcher waits for before it loads the password script.
         let at = try await ctx.js(p, "(function(){ var r = document.getElementById('p').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()")
@@ -975,7 +1008,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
         try await ctx.waitUntil("↓ moved the highlight", timeout: 5) { passwords.controller.suggestions[page]?.selectedIndex == 1 }
         ctx.expect(E2EViewFrames.frame("passwords.suggestions", in: w) != nil, "the list is still on screen")
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "Peek login list settled", in: w)
         ctx.capture(w, "peek-login-list")
       }
 
@@ -1027,11 +1060,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let tabID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html"), workspaceID: ws, parentID: nil, select: true)
           let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
           try await signIn(ctx, d, system, passwords, tab, as: "e2e-gone-done")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "Save password modal settled", in: w)
           ctx.capture(w, "save-prompt-asks")
           await d.e2eCloseTab(id: tabID)
           try await expectPromptGone(ctx, system, passwords, tab, "marked done")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "Save password gone settled", in: w)
           ctx.capture(w, "save-prompt-gone-after-done")
         }
 
@@ -1249,7 +1282,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           // Patch 0064 calls Dew's pages normal windows; the panel's own window isn't a page and stays a popup.
           let own = try await call(panel.handle, "chrome.windows.getAll({populate: true}).then(ws => ws.filter(w => (w.tabs || []).some(t => t.url === location.href)).map(w => w.type))")
           ctx.expect(own.array?.map(\.string) == ["popup"], "the panel's own window is a popup to extensions", own.brief())
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "extension side panel settled", in: w)
           ctx.capture(w, "extension-side-panel")
         }
 
@@ -1277,7 +1310,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(own.url.query()?.contains("own=a") ?? false, "its path for the page", own.url.absoluteString)
           let current = try await call(own.handle, "window.__current()")
           ctx.expectEqual(current["id"].int, a.tabID, "its current tab is its page")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "page-specific side panel settled", in: w)
           ctx.capture(w, "extension-side-panel-page")
 
           await d.e2eSelectTab(id: b.id)
@@ -1313,8 +1346,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           await d.e2eSelectTab(id: b.id)
           await d.e2eSelectTab(id: a.id)
-          await ctx.sleep(0.5)
-          ctx.expect(panels.shown == nil && !app.rightPanel.isShowingOrOpening, "it doesn't come back with its page")
+          let cameBack = await ctx.poll(timeout: 0.5) { panels.shown != nil || app.rightPanel.isShowingOrOpening }
+          ctx.expect(!cameBack, "it doesn't come back with its page")
           let reopened = try await showOwnPanelOfA("after closing the right panel")
           ctx.expect(reopened !== own, "a new panel (the old one closed)")
           ctx.expect(try await closedEvents(reopened) > before, "onClosed for page a's own panel")
@@ -1329,8 +1362,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           await d.e2eSelectTab(id: b.id)
           await d.e2eSelectTab(id: a.id)
-          await ctx.sleep(0.5)
-          ctx.expect(panels.shown == nil && app.rightPanel.sideViewType == .downloadManager, "downloads stay")
+          let replaced = await ctx.poll(timeout: 0.5) { panels.shown != nil || app.rightPanel.sideViewType != .downloadManager }
+          ctx.expect(!replaced, "downloads stay")
           app.rightPanel.showing = false
           let reopened = try await showOwnPanelOfA("after downloads")
           ctx.expect(try await closedEvents(reopened) > before, "onClosed for page a's own panel")
@@ -1354,8 +1387,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
             throw error
           }
           await d.e2eSelectTab(id: b.id)
-          await ctx.sleep(0.5)
-          ctx.expect(panels.shown == nil, "the default panel went with it")
+          let defaultCameBack = await ctx.poll(timeout: 0.5) { panels.shown != nil }
+          ctx.expect(!defaultCameBack, "the default panel went with it")
         }
 
         try await ctx.step("its icon and name on the side card's band; the side page button closes it, the right panel back as it was (closed)") {
@@ -1369,7 +1402,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
                   let button = E2EViewFrames.frame("topbar.splitScreen", in: w) else { return false }
             return title.maxX <= button.minX && abs(title.midY - button.midY) <= 4
           }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "extension side panel band settled", in: w)
           ctx.capture(w, "extension-side-panel-band")
           if ctx.canUseRealInput(w), let frame = E2EViewFrames.frame("topbar.splitScreen", in: w) {
             await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
@@ -1433,7 +1466,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.field, .username, "offered on the username")
           ctx.expectEqual(suggestion.credentials.map(\.username), [username], "the site's saved login is offered")
-          await ctx.sleep(0.5)
+          try await ctx.waitUntil("suggestions drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+          try await UISuites().windowAtRest(ctx, "two-step suggestions settled", in: w)
           ctx.capture(w, "passwords-two-step-first-step")
           passwords.controller.selectRow(tabID: tab, index: 0)
           try await ctx.waitForJS(browser, "document.getElementById('identifierId').value === '\(username)'", timeout: 10)
@@ -1447,8 +1481,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitForJS(browser, "!!window.__dewFields && !!document.querySelector('[name=password2]')", timeout: 15)
           for name in ["fullname", "email", "password", "password2"] {
             _ = try await ctx.js(browser, "(function(){ var e = document.querySelector('[name=\(name)]'); e.focus(); e.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
-            await ctx.sleep(0.3)
-            ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "no saved logins offered on \(name)")
+            let offered = await ctx.poll(timeout: 0.3) { passwords.controller.suggestions[tab]?.visible == true }
+            ctx.expect(!offered, "no saved logins offered on \(name)")
           }
           _ = try await ctx.js(browser, """
             (function () { var f = document.forms[0];
@@ -1459,7 +1493,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let pending = try ctx.unwrap(passwords.controller.pendingSaves[tab], "pending save")
           ctx.expectEqual(pending.username, "e2e-signup@example.com", "the email is the username, not the name")
           ctx.expectEqual(pending.password, "N3w!e2e-pass", "the new password")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "signup Save password modal settled", in: w)
           ctx.capture(w, "passwords-signup-save")
           passwords.controller.dismissSave(tabID: tab)
         }
@@ -1520,7 +1554,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
               ctx.log("after the pick: \(page)")
             }
             ctx.expect(filled?.truthy == true, "both boxes filled, and the page's state has both")
-            await ctx.sleep(0.3)
+            try await UISuites().windowAtRest(ctx, "redraw \(mode) filled settled", in: w)
             ctx.capture(w, "passwords-redraw-\(mode)-filled")
           }
         }
@@ -1588,7 +1622,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           system.env.autofillSection = .addresses
           passwords.keyButtonAction(tabID: tab)
           try await ctx.waitUntil("Settings", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "Settings › Passwords settled", in: w)
           ctx.capture(w, "passwords-no-logins-key-button")
           ctx.expectEqual(system.env.autofillSection, .passwords, "on Passwords")
           system.env.modals.dismiss()
@@ -1604,7 +1638,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.credentials.map(\.username), ["e2e-here"], "the site's login")
           ctx.expect(suggestion.showsImportRow, "the import row, until the first import")
-          await ctx.sleep(0.5)
+          try await ctx.waitUntil("suggestions drawn", timeout: 3) { E2EViewFrames.frame(SuggestionsOverlay.passwordsProbeID, in: w) != nil }
+          try await UISuites().windowAtRest(ctx, "site logins suggestions settled", in: w)
           ctx.capture(w, "passwords-site-logins-field")
         }
       }
@@ -1662,7 +1697,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(lockSentence(), PasswordsLock.touchIDText("passwords"), "the line offers Touch ID")
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet", "\(touchID.sheetReasons)")
           ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "still locked")
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "Touch ID lock settled", in: w)
           ctx.capture(w, "passwords-lock-touch-id")
         }
 
@@ -1704,9 +1739,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(touchID.sheetReasons.isEmpty, "no sheet until Unlock", "\(touchID.sheetReasons)")
           // Dew back in front doesn't bring the glyph back while the lock shows: Touch ID gave up.
           NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { touchID.started != 3 }
           ctx.expectEqual(touchID.started, 3, "no new wait while Touch ID has given up")
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "Touch ID failed lock settled", in: w)
           ctx.capture(w, "passwords-lock-touch-id-failed")
         }
 
@@ -1715,8 +1750,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let unlock = try await ctx.visibleControl("passwords.lock.unlock", in: w, "Unlock")
           await E2EInput.click(at: NSPoint(x: unlock.midX, y: unlock.midY), in: w)
           try await ctx.waitUntil("the sheet asked", timeout: 5) { touchID.sheetReasons.count == 1 }
-          await ctx.sleep(0.3)
-          ctx.expect(!passwords.managerUnlocked && !shown("passwords.row"), "a canceled sheet keeps the lock")
+          let unlockedAfterCancel = await ctx.poll(timeout: 0.3) { passwords.managerUnlocked || shown("passwords.row") }
+          ctx.expect(!unlockedAfterCancel, "a canceled sheet keeps the lock")
           touchID.passwordAnswer = true
           await E2EInput.click(at: NSPoint(x: unlock.midX, y: unlock.midY), in: w)
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row", timeout: 5)
@@ -1842,14 +1877,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let popup = try ctx.unwrap(UIPasswordAppCardSuites.popUp(in: w.contentView, id: "preferences.picker.passwords.fillUnlock"), "its picker")
           ctx.expectEqual(popup.titleOfSelectedItem, "After 15 minutes", "the default")
           _ = try await ctx.visibleControl("passwords.row", in: w, "the saved login's row (the lists' own unlock)", timeout: 5)
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "Settings fill unlock settled", in: w)
           ctx.capture(w, "settings-passwords-fill-unlock")
           await UIPasswordAppCardSuites.captureOpenMenu(ctx, popup, "settings-passwords-fill-unlock-menu")
           try await closeSettings()
           touchID.available = true
           try await openSettings()
-          await ctx.sleep(0.5)
-          ctx.expect(!shown("preferences.passwords.fillUnlock"), "not offered where Touch ID answers")
+          let offeredWithTouchID = await ctx.poll(timeout: 0.5) { shown("preferences.passwords.fillUnlock") }
+          ctx.expect(!offeredWithTouchID, "not offered where Touch ID answers")
           try await closeSettings()
           touchID.available = false
         }
@@ -2006,7 +2041,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("not pinned yet: model + no icon in the title pill", timeout: 5) {
             !model.isPinned(probe.id, in: workspace) && !pinnedIconShown()
           }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "extensions manager settled", in: w)
           ctx.capture(w, "extensions-manager")
         }
 
@@ -2024,16 +2059,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
         /// popover moves with the icon it hangs from.
         @MainActor func clickSettled(_ id: String, _ fallback: () -> Void) async throws {
           guard ctx.canUseRealInput(w) else { fallback(); return }
-          var last = E2EViewFrames.frame(id, in: w)
-          for _ in 0..<25 {
-            await ctx.sleep(0.04)
-            let now = E2EViewFrames.frame(id, in: w)
-            if now == last { break }
-            last = now
+          let settled = try await ctx.waitUntilSteady("\(id) on screen", timeout: 1.5, interval: 0.04, consecutiveReads: 2) {
+            E2EViewFrames.frame(id, in: w)
           }
-          let settled = try ctx.unwrap(last, "\(id) on screen")
           await E2EInput.hover(to: NSPoint(x: settled.midX, y: settled.midY), in: w)
-          await ctx.sleep(0.1)
+          try await UISuites().windowAtRest(ctx, "\(id) hover settled", in: w)
           try await click(id, fallback)
         }
         /// The pinned icon in the title pill, clicked as a person does.
@@ -2054,7 +2084,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
               ctx.capture(w, "extensions-manager-pinned")
             }
           }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "pinned icon settled", in: w)
           ctx.capture(w, "extensions-pinned-icon")
         }
 
@@ -2081,7 +2111,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(r["cur"].array?.first?["id"].int, pageTabID, "popup's active tab is the page's tab (same id as the content script's sender.tab.id)")
           if pageTabID != browser.id.rawValue { ctx.log("note: extension tab id \(String(describing: pageTabID)) ≠ BrowserID \(browser.id.rawValue) in the Dew window") }
           ctx.expect(r["cur"].array?.first?["url"].string?.contains("/extension/page.html") ?? false, "active tab url", r.brief())
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "extension popover settled", in: w)
           ctx.capture(w, "extensions-popover")
         }
 
@@ -2139,7 +2169,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
               extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing
             }
             ctx.expect(extensions.popup?.handle === handle, "the same page moved, not reopened (round \(round))")
-            await ctx.sleep(0.6)
+            try await ctx.waitUntil("side card landed (round \(round))", timeout: 3) { sideHost.landed }
+            try await UISuites().windowAtRest(ctx, "docked popup settled (round \(round))", in: w)
             try await waitForPage(handle, in: "extension.side.page", "its page shows in the right panel (round \(round))")
             if round == 1 {
               let docked = try await ctx.js(handle, "document.getElementById('q').value")
@@ -2188,9 +2219,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
               popoverHangsFromIcon() && !app.rightPanel.showing
             }
             ctx.expect(extensions.popup?.handle === handle, "still the same page (round \(round))")
-            await ctx.sleep(0.6)
-            ctx.capture(w, "extensions-popover-back-to-icon-\(round)")
             try await waitForPage(handle, in: "extension.popover", "its page shows in the popover again (round \(round))")
+            try await UISuites().windowAtRest(ctx, "popover back to icon settled (round \(round))", in: w)
+            ctx.capture(w, "extensions-popover-back-to-icon-\(round)")
           }
           let back = try await ctx.js(handle, "document.getElementById('q').value")
           ctx.expectEqual(back.string, "kept", "what was typed still stays")
@@ -2213,7 +2244,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           try await ctx.waitUntil("its window is a card over the page", timeout: 10) { card() != nil }
           try await ctx.waitUntil("the popover closed, not left over the card", timeout: 5) { extensions.popup == nil }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "extension popup card settled", in: w)
           ctx.capture(w, "extensions-popup-window-card")
           if let opened = card() {
             app.runtime.closePopup(opened)
@@ -2250,7 +2281,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
             extensions.sidePopupExtensionID == probe.id && second.rightPanel.showing && showsPopupView(second)
           }
           let sideHost2 = try ctx.unwrap(w2.contentView.flatMap { RightPanelFrames.sideCardHost(in: $0) }, "its side card's host")
-          await ctx.sleep(0.6)
+          try await ctx.waitUntil("second window side card landed", timeout: 3) { sideHost2.landed }
+          try await UISuites().windowAtRest(ctx, "second window side card settled", in: w2)
           let firstSideView = app.rightPanel.sideViewType
           extensions.movePopup(to: .anchored)
           try await ctx.waitUntil("its panel slid shut", timeout: 3) { sideHost2.phase == .hidden }
@@ -2277,7 +2309,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             return card.maxY <= puzzle.minY && puzzle.minY - card.maxY < 24 && card.minX <= puzzle.midX && puzzle.midX <= card.maxX
           }
           ctx.expect(!model.isPinned(probe.id, in: workspace), "opening it didn't pin it")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "unpinned popover settled", in: w)
           ctx.capture(w, "extensions-popover-unpinned")
           if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { extensions.closePopup(refocusPage: true) }
           try await ctx.waitUntil("Esc closes the popover, still no icon", timeout: 5) { extensions.popup == nil && !pinnedIconShown() }
@@ -2315,7 +2347,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           try await ctx.waitUntil("profile counted", timeout: 10) { !flow.scanning && flow.scan != nil }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "import confirm settled", in: w)
           ctx.capture(w, "import-confirm")
           ctx.expectEqual(flow.profiles.map(\.name), ["Personal"], "profile name from Local State")
           ctx.expectEqual(flow.kind(of: .history)?.count, 2, "pages of history counted before importing")
@@ -2335,7 +2367,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(installer.items.map(\.state), [.added], "added")
           ctx.expectEqual(store.installed, [FixtureChromeHome.extensionID], "one store install")
           ctx.expect(!system.env.context.tabs.contains { $0.url?.host == "chromewebstore.google.com" }, "no store page opened")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "import extensions added settled", in: w)
           ctx.capture(w, "import-extensions-added")
           importer.finishImport(flow)
         }
@@ -2355,7 +2387,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             ctx.expect(current == "Bookmarks bar" || current == "Chrome window 1", "on a workspace the import brought", current ?? "none")
           }
           await d.e2eSelectWorkspace(id: favorites.id)
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "imported workspace settled", in: w)
           ctx.capture(w, "import-favorites-workspace")
         }
 
@@ -2372,7 +2404,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let before = NSApp.appearance
           for dark in [false, true] {
             NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            await ctx.sleep(0.8)
+            try await UISuites().waitAppearance(ctx, in: w, dark: dark)
+            try await UISuites().windowAtRest(ctx, "import icons \(dark ? "dark" : "light") settled", in: w)
             ctx.capture(w, "import-icons-\(dark ? "dark" : "light")")
           }
           NSApp.appearance = before
@@ -2399,7 +2432,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(app.library.isShelved(URL(string: "https://tracker.example.com/")!), "the Work folder's page on its shelf")
           system.env.run(.showShelves)
           try await ctx.waitUntil("Shelves", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "shelves" }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "Shelves settled", in: w)
           ctx.capture(w, "import-shelves")
           system.env.modals.dismiss()
         }
@@ -2476,7 +2509,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           ctx.expectEqual(flow.kind(of: .extensions)?.count, 3, "its three extension folders counted")
           ctx.expectEqual(flow.kind(of: .extensions)?.subtitle, "Added from the Chrome Web Store, on and pinned where they were.", "its line")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "SigmaOS extensions confirm settled", in: w)
           ctx.capture(w, "import-sigmaos-extensions-confirm")
           flow.selectedTypes = [.session, .extensions]   // no logins / passwords: they'd ask
           ctx.expect(flow.upcomingPrompts.isEmpty, "nothing asked ahead", "\(flow.upcomingPrompts)")
@@ -2490,7 +2523,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(store.installedWith[helper]?.contains("Fixture Helper") == true, "with the copy's manifest")
           ctx.expect(flow.promptLog.isEmpty, "no macOS prompt", "\(flow.promptLog)")
           ctx.expect(!system.env.context.tabs.contains { $0.url?.host == "chromewebstore.google.com" }, "no store page opened")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "SigmaOS extensions added settled", in: w)
           ctx.capture(w, "import-sigmaos-extensions-added")
           importer.finishImport(flow)
         }
@@ -2503,7 +2536,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await d.e2eSelectWorkspace(id: work.uuidString)
           let pinnedIconID = "extension.pinned.\(work.uuidString).\(probe.id)"
           _ = try await ctx.visibleControl(pinnedIconID, in: w, "its pinned icon in the title pill", timeout: 5)
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "SigmaOS pinned icon settled", in: w)
           ctx.capture(w, "import-sigmaos-extension-pinned")
         }
       }
@@ -2563,7 +2596,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let installer = try ctx.unwrap(flow.installer, "the store's installing")
           try await ctx.waitUntil("the store's added", timeout: 10) { installer.isFinished }
           _ = try await ctx.visibleControl("import.extensions.folders", in: w, "2 extensions from folders · Review")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "import review row settled", in: w)
           ctx.expect(model.info(tool.id) == nil, "nothing loaded from a folder")
           ctx.capture(w, "import-extensions-review-row")
           let row = try await ctx.visibleControl("import.extensions.folders", in: w, "the Review row")
@@ -2579,12 +2612,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(offer.items.allSatisfy { $0.state == .offered }, "not added")
           ctx.expectEqual(ExtensionPermissionMessages.summary(offer.items[0].lines), "All example.com sites", "its one line")
           ctx.expect(app.currentWorkspace?.primaryTab?.liveState.hasBrowser == false, "never loaded in the engine")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "unpacked extensions page settled", in: w)
           ctx.capture(w, "unpacked-page")
           let expand = try await ctx.visibleControl("unpacked.expand.\(tool.id)", in: w, "Fixture Dev Tool's details")
           await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
           _ = try await ctx.visibleControl("unpacked.details.\(tool.id)", in: w, "Chrome's lines and its folder")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "unpacked extensions expanded settled", in: w)
           ctx.capture(w, "unpacked-page-expanded")
           await E2EInput.click(at: NSPoint(x: expand.midX, y: expand.midY), in: w)
         }
@@ -2598,7 +2631,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(model.scope(of: tool.id, in: nil), .global, "on in every workspace")
           ctx.expect(model.newlyInstalledID != tool.id, "no \"New extension!\" for it")
           ctx.expect(extensions.unpackedRecord.entries.first { $0.id == tool.id }?.addedByDew == true, "remembered as Dew's to remove")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "unpacked extension added settled", in: w)
           ctx.capture(w, "unpacked-page-added")
         }
 
@@ -2609,7 +2642,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("its reason", timeout: 10) { offer.items.last?.state == .failed("Its folder isn't there any more") }
           ctx.expect(model.info(gone.id) == nil, "not in Dew")
           _ = try await ctx.visibleControl("unpacked.failed.\(gone.id)", in: w, "the reason in its row")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "unpacked extension failed settled", in: w)
           ctx.capture(w, "unpacked-page-failed")
         }
 
@@ -2617,7 +2650,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           if !(app.rightPanel.showing && app.rightPanel.sideViewType == .extensions) { system.env.context.toggleSideView(.extensions) }
           _ = try await ctx.visibleControl("extensions.unpacked", in: w, "From folders on your Mac · 1", timeout: 5)
           ctx.expectEqual(extensions.unpackedToAdd, 1, "one left to add")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "extensions manager unpacked row settled", in: w)
           ctx.capture(w, "extensions-manager-unpacked")
           system.env.context.toggleSideView(.extensions)
         }
@@ -2682,7 +2715,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "import confirm settled", in: w)
           ctx.capture(w, "import-what-comes-over")
           importer.goBack(flow)
           try await ctx.waitUntil("back to browser picker", timeout: 3) { flow.stage == .chooseBrowser }
@@ -2715,7 +2748,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           flow.browsers = [ImportBrowserOption(browser: .safari, isInstalled: true, hasData: true, isDefault: false)]
           try await ctx.waitUntil("the file row", timeout: 5) { E2EViewFrames.frame("import.row.bookmarksFile", in: w) != nil }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "bookmarks file row settled", in: w)
           return flow
         }
         let shelf = "E2E file shelf \(UUID().uuidString.prefix(6))"
@@ -2754,8 +2787,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
             importer.presentImport(types: types)
             try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
             try await ctx.waitUntil("the list", timeout: 5) { E2EViewFrames.frame("import.list", in: w) != nil || E2EViewFrames.frame("import.empty", in: w) != nil }
-            await ctx.sleep(0.6)
-            ctx.expect(E2EViewFrames.frame("import.row.bookmarksFile", in: w) == nil, "no Bookmarks file row in \(name)")
+            try await UISuites().windowAtRest(ctx, "import list settled", in: w)
+            let rowAppeared = await ctx.poll(timeout: 0.3) { E2EViewFrames.frame("import.row.bookmarksFile", in: w) != nil }
+            ctx.expect(!rowAppeared, "no Bookmarks file row in \(name)")
           }
         }
 
@@ -2816,23 +2850,24 @@ final class CommandTrackSuites: E2ESuiteProvider {
           flow.browsers = browsers.map { ImportBrowserOption(browser: $0, isInstalled: true, hasData: true, isDefault: false) }
           flow.browser = browsers.first
           try await ctx.waitUntil("the list", timeout: 5) { E2EViewFrames.frame("import.list", in: w) != nil }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "import browser list settled", in: w)
         }
-        @MainActor func resize(_ height: CGFloat) async {
+        @MainActor func resize(_ height: CGFloat) async throws {
           w.setFrame(NSRect(x: frame.minX, y: frame.maxY - height, width: max(frame.width, 1000), height: height), display: true)
-          await ctx.sleep(0.6)
+          try await ctx.waitUntil("window height \(Int(height))", timeout: 3) { abs(w.frame.height - height) < 1 }
+          try await UISuites().windowAtRest(ctx, "window resize settled", in: w)
         }
 
         // Window coordinates grow upward: a frame's minY is its bottom.
         for height: CGFloat in [800, 440] {
           try await ctx.step("every browser in a \(Int(height)) pt window: More browsers expands, list scrolls inside the fixed-height sheet to last row") {
-            await resize(height)
+            try await resize(height)
             try await show(ImportBrowser.allCases)
             let collapsedSheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the collapsed card")
             let more = try await ctx.visibleControl("import.moreBrowsers", in: w, "More browsers row")
             await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
             try await ctx.waitUntil("expanded", timeout: 3) { E2EViewFrames.frame("import.moreBrowsers", in: w) == nil }
-            await ctx.sleep(0.5)
+            try await UISuites().windowAtRest(ctx, "More browsers expanded", in: w)
             let content = try ctx.unwrap(w.contentView?.bounds.height, "the window's height")
             let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
             let title = try ctx.unwrap(E2EViewFrames.frame("import.title", in: w), "the title")
@@ -2849,14 +2884,21 @@ final class CommandTrackSuites: E2ESuiteProvider {
             ctx.expect(rows.height > list.height + 20, "the rows are taller than the list (\(Int(rows.height)) in \(Int(list.height)) pt): it scrolls")
             ctx.capture(w, "import-chooser-\(Int(height))-top")
 
-            for _ in 0..<24 {
-              E2EInput.scroll(dy: -120, at: NSPoint(x: list.midX, y: list.midY), in: w)
-              await ctx.sleep(0.08)
-            }
-            await ctx.sleep(0.5)
             // The row that ends the full list, in the sheet's order (`SetupImport.sources`: Safari after those with data).
             let flow = try ctx.unwrap(importer.currentFlow, "import flow")
             let last = "import.row.\(try ctx.unwrap(SetupImport.sources(flow).last, "a last source").browser.rawValue)"
+            @MainActor func lastRowFullyVisible() -> Bool {
+              guard let lastFrame = E2EViewFrames.frame(last, in: w),
+                    let lastVisible = E2EViewFrames.visibleFrame(last, in: w) else { return false }
+              return abs(lastVisible.height - lastFrame.height) < 1
+            }
+            for _ in 0..<24 where !lastRowFullyVisible() {
+              E2EInput.scroll(dy: -120, at: NSPoint(x: list.midX, y: list.midY), in: w)
+              _ = await ctx.poll(timeout: 0.08, interval: 0.02) { lastRowFullyVisible() }
+            }
+            _ = try await ctx.waitUntilSteady("import list scroll settled", timeout: 2, interval: 0.05, consecutiveReads: 3) {
+              E2EViewFrames.frame(last, in: w)
+            }
             let lastFrame = try ctx.unwrap(E2EViewFrames.frame(last, in: w), "the last row")
             let lastVisible = E2EViewFrames.visibleFrame(last, in: w)
             ctx.expect(lastVisible.map { abs($0.height - lastFrame.height) < 1 } ?? false,
@@ -2871,7 +2913,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
         // The sheet's whole 568 pt needs a window of 808 pt or more under the top bar (54 pt): 820.
         try await ctx.step("two browsers in an 820 pt window: the list holds its rows without scrolling while the sheet keeps its fixed height") {
-          await resize(820)
+          try await resize(820)
           try await show([.safari, .chrome])
           let sheet = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "the card")
           let list = try ctx.unwrap(E2EViewFrames.frame("import.list", in: w), "the list")
@@ -2882,7 +2924,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
 
         try await ctx.step("sheet height stays constant across Pick, Profiles, What comes over, and All moved in") {
-          await resize(820)
+          try await resize(820)
           try await show([.chrome, .arc])
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           let pickHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "pick sheet").height
@@ -2893,15 +2935,15 @@ final class CommandTrackSuites: E2ESuiteProvider {
           flow.profile = flow.profiles.first
           flow.stage = .profiles
           try await ctx.waitUntil("profiles stage", timeout: 3) { E2EViewFrames.frame("import.profiles", in: w) != nil }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "profiles stage settled", in: w)
           let profilesHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "profiles sheet").height
           flow.stage = .confirm
           try await ctx.waitUntil("confirm stage", timeout: 3) { E2EViewFrames.frame("import.items", in: w) != nil }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "confirm stage settled", in: w)
           let confirmHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "confirm sheet").height
           flow.stage = .finished
           try await ctx.waitUntil("finished stage", timeout: 3) { E2EViewFrames.frame("import.stage.done", in: w) != nil }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "finished stage settled", in: w)
           let doneHeight = try ctx.unwrap(E2EViewFrames.frame("import.sheet", in: w), "done sheet").height
           ctx.expect(abs(pickHeight - SyncBrowserModalView.preferredHeight) < 1,
                      "pick sheet is \(Int(SyncBrowserModalView.preferredHeight)) pt (\(Int(pickHeight)) pt)")
@@ -2938,7 +2980,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning }
           flow.selectedTypes = [.history, .cookies, .passwords]
           ctx.expectEqual(flow.upcomingPrompts, [.keychain], "the heads-up warns of the Keychain prompt")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "Keychain heads-up settled", in: w)
           ctx.capture(w, "import-keychain-heads-up")
           importer.startImport(flow)
           try await ctx.waitUntil("declined, said so", timeout: 20) { flow.problem != nil && flow.stage != .importing }
@@ -2954,7 +2996,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(flow.promptLog, [.keychain], "prompt log")
           ctx.expectEqual(flow.summary?.historyItems, 2, "history imported anyway")
           ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "the import stays open (not a silent end)")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "Keychain declined settled", in: w)
           ctx.capture(w, "import-keychain-declined")
         }
         try await ctx.step("Try again: asks once more, brings cookies and passwords") {
@@ -2967,7 +3009,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(summary.declined.isEmpty, "nothing left out", "\(summary.declined)")
           importer.finishImport(flow)
           try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
-          await ctx.sleep(0.4)
+          _ = await ctx.poll(timeout: 3) { E2EViewFrames.frame("toast.browserImport.done", in: w) != nil }
+          try await UISuites().windowAtRest(ctx, "retried import toast settled", in: w)
           ctx.capture(w, "import-keychain-retried-toast")
         }
         try await ctx.step("decline again, Continue without: Done closes and the toast says what stayed out") {
@@ -3013,7 +3056,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             }
             return layerOpacity > 0.99
           }
-          await ctx.sleep(0.2)
+          try await UISuites().windowAtRest(ctx, "continue-without toast settled", in: w)
           ctx.capture(w, "import-continue-without-toast")
         }
       }
@@ -3032,17 +3075,18 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalAuthorize = importer.authorizeFolder
         var opened: [URL] = []
         var asked: [(folder: URL, prompt: ImportFolderPanel.Prompt)] = []
+        var resumeAuthorize: CheckedContinuation<Bool, Never>?
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.treatsFixtureHomeAsProtected = true
         importer.openSystemSettings = { opened.append($0) }
         // The user closes the panel without Authorize.
         importer.authorizeFolder = { folder, prompt in
           asked.append((folder, prompt))
-          await ctx.sleep(0.8)
-          return false
+          return await withCheckedContinuation { resumeAuthorize = $0 }
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
         ctx.onCleanup {
+          if let pending = resumeAuthorize { resumeAuthorize = nil; pending.resume(returning: false) }
           try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
           importer.dismiss()
           importer.locator = originalLocator
@@ -3059,22 +3103,25 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(flow.scan == nil && !flow.scanning, "no scan of a kept folder before the user goes on")
           flow.selectedTypes = [.history, .bookmarks]
           ctx.expectEqual(flow.upcomingPrompts, [.browserData], "heads-up")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "Chrome heads-up settled", in: w)
           ctx.capture(w, "import-chrome-heads-up")
           return flow
         }
         try await ctx.step("Import: turned down → the panel on Chrome's folder, not System Settings; closed, it says so") {
           importer.startImport(flow)
-          try await ctx.waitUntil("the panel is up", timeout: 10) { flow.access == .authorizingFolder }
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("the panel is up", timeout: 10) { flow.access == .authorizingFolder && resumeAuthorize != nil }
+          try await UISuites().windowAtRest(ctx, "Chrome authorizing folder settled", in: w)
           ctx.capture(w, "import-chrome-authorizing-folder")
+          let finishAuthorize = resumeAuthorize
+          resumeAuthorize = nil
+          finishAuthorize?.resume(returning: false)
           try await ctx.waitUntil("stopped", timeout: 5) { flow.problem != nil }
           ctx.expectEqual(flow.problem?.kind, .folderNotAuthorized, "says the folder wasn't authorized")
           ctx.expectEqual(flow.problem?.settingsPermission, .browserData, "offers Files & Folders instead")
           ctx.expectEqual(asked.map(\.folder.path), [chrome.path], "one panel, on Chrome's data folder")
           ctx.expectEqual(asked.first?.prompt.line, "Click **Authorize** to import from Google Chrome", "the guide's line")
           ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "Chrome folder-not-authorized settled", in: w)
           ctx.capture(w, "import-chrome-folder-not-authorized")
         }
         try await ctx.step("Open System Settings: Files & Folders opens, the flow waits") {
@@ -3083,12 +3130,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(opened.count, 1, "System Settings opened once")
           ctx.expect(opened.last?.absoluteString.contains("Privacy_FilesAndFolders") == true, "on Files & Folders", "\(opened)")
           ctx.expectEqual(flow.promptLog, [.browserData], "one browser-data step")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "Chrome waiting for Files & Folders settled", in: w)
           ctx.capture(w, "import-chrome-waiting-files-and-folders")
           // The click on the window that brings Dew back must not close the import waiting for the switch.
           system.env.modals.clickOut(keyboardShortcut: false)
-          await ctx.sleep(0.2)
-          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "a backdrop click keeps the waiting import")
+          let dismissed = await ctx.poll(timeout: 0.2) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
+          ctx.expect(!dismissed, "a backdrop click keeps the waiting import")
         }
         try await ctx.step("switch on, Dew back in front: the import goes on by itself") {
           try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
@@ -3139,7 +3186,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         // Authorize: macOS then lets Dew read the folder (every profile in it).
         importer.authorizeFolder = { folder, _ in
           asked += 1
-          await ctx.sleep(0.5)
+          await Task.yield()
           try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
           return true
         }
@@ -3184,7 +3231,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
         // A pick that isn't the person's (Setup's of the default browser) lists nothing, even with the folder readable.
         importer.select(.chrome, in: again, checksAccess: false)
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) { again.access != .needsBrowserData || again.scan != nil || again.scanning }
         ctx.expectEqual(again.access, .needsBrowserData, "not listed: still waits for the go-on")
         ctx.expect(again.scan == nil && !again.scanning, "not counted")
       }
@@ -3214,7 +3261,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         // Authorize: macOS then lets Dew read that folder (and only that one).
         importer.authorizeFolder = { folder, _ in
           asked.append(folder)
-          await ctx.sleep(0.4)
+          await Task.yield()
           try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
           return true
         }
@@ -3247,7 +3294,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
             await importer.continueFromChooseBrowser(flow)
             try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
-            await ctx.sleep(0.4)
+            try await UISuites().windowAtRest(ctx, "\(browser.displayName) refused confirm settled", in: w)
             ctx.capture(w, "import-\(browser.rawValue)-refused-confirm")
             ctx.expectEqual(flow.access, .denied, "the pick found the folder turned down, not empty")
             ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the folder's heads-up, as for Chrome")
@@ -3291,16 +3338,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
             // The panel on the file's folder, Authorize (the stub's chmod opens the folder; the file's own lock stays, as
             // a grant can't change a file's permissions), the read again, still turned down: the message.
             try await ctx.waitUntil("stopped", timeout: 20) { !asked.isEmpty && flow.problem != nil && flow.stage == .confirm && flow.access == .denied }
-            for _ in 0..<15 {
-              await ctx.sleep(0.1)
-              ctx.expect(flow.stage == .confirm && flow.problem != nil, "stays stopped", "\(flow.stage)")
-            }
+            let restarted = await ctx.poll(timeout: 1.5, interval: 0.1) { flow.stage != .confirm || flow.problem == nil }
+            ctx.expect(!restarted, "stays stopped", "\(flow.stage)")
             ctx.expectEqual(asked.map(\.standardizedFileURL.path), [arcApp.standardizedFileURL.path], "one panel, on the file's folder")
             ctx.expect(reads.count <= 2, "read twice at most (before and after the panel), not again by itself", "\(reads.count) reads")
             ctx.expectEqual(flow.problem?.kind, .browserDataDenied, "the \"Dew needs …'s folder\" stop")
             ctx.expectEqual(flow.access, .denied, "Try again or Files & Folders from here")
             ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
-            await ctx.sleep(0.3)
+            try await UISuites().windowAtRest(ctx, "Arc file-refused stopped settled", in: w)
             ctx.capture(w, "import-arc-file-refused-stopped-\(afterCount ? "read" : "count")")
             importer.dismiss()
             try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
@@ -3369,7 +3414,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expectEqual(opened.count, 0, "System Settings not opened")
         ctx.expectEqual(asked, 0, "no folder panel")
         ctx.expectEqual(flow.problem?.kind, .nothingFound, "it says there's nothing to import")
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "Chrome no-data settled", in: w)
         ctx.capture(w, "import-chrome-no-data")
       }
 
@@ -3437,19 +3482,22 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let originalAuthorize = importer.authorizeFolder
         var opened: [URL] = []
         var asked: [(folder: URL, prompt: ImportFolderPanel.Prompt)] = []
-        // The user's answer in the panel: nil closes it; true chooses Authorize, and macOS then lets Dew in.
+        // The user's answer in the panel: nil holds the panel open for capture then closes it; true chooses Authorize, and macOS lets Dew in.
         var answer: Bool? = nil
+        var resumeAuthorize: CheckedContinuation<Bool, Never>?
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.openSystemSettings = { opened.append($0) }
         importer.authorizeFolder = { folder, prompt in
           asked.append((folder, prompt))
-          await ctx.sleep(0.8)
-          guard let answer else { return false }
+          guard let answer else {
+            return await withCheckedContinuation { resumeAuthorize = $0 }
+          }
           if answer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
           return answer
         }
         try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
         ctx.onCleanup {
+          if let pending = resumeAuthorize { resumeAuthorize = nil; pending.resume(returning: false) }
           try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safari.path)
           importer.dismiss()
           importer.locator = originalLocator
@@ -3464,9 +3512,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(flow.access, .needsFullDiskAccess, "detected without a prompt")
           flow.selectedTypes = [.bookmarks]
           importer.startImport(flow)
-          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
-          await ctx.sleep(0.4)
+          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder && resumeAuthorize != nil }
+          try await UISuites().windowAtRest(ctx, "Safari authorizing folder settled", in: w)
           ctx.capture(w, "import-safari-authorizing-folder")
+          let finishAuthorize = resumeAuthorize
+          resumeAuthorize = nil
+          finishAuthorize?.resume(returning: false)
           try await ctx.waitUntil("stopped", timeout: 5) { flow.problem != nil }
           ctx.expectEqual(flow.problem?.kind, .folderNotAuthorized, "says the folder wasn't authorized")
           ctx.expectEqual(flow.problem?.settingsPermission, .fullDiskAccess, "offers Full Disk Access instead")
@@ -3474,7 +3525,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(asked.first?.prompt.line.contains("bookmarks") == true, "the panel says what's in the folder", asked.first?.prompt.line ?? "")
           ctx.expect(asked.first?.prompt.step == nil, "one folder: no step")
           ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "Safari folder-not-authorized settled", in: w)
           ctx.capture(w, "import-safari-folder-not-authorized")
         }
         try await ctx.step("Try again, Authorize: it imports, no System Settings") {
@@ -3514,19 +3565,27 @@ final class CommandTrackSuites: E2ESuiteProvider {
         var cancelled = 0
         // The user's answer per folder: Authorize opens it (macOS lets Dew in); a folder not listed is closed unanswered.
         var authorizes: Set<String> = []
-        var delay = 0.2
+        var holdPanel = false
+        var resumeAuthorize: CheckedContinuation<Bool, Never>?
+        var authorizeReturned = 0
         importer.locator = BrowserImportLocator(homeDirectory: home)
         importer.openSystemSettings = { opened.append($0) }
         importer.cancelFolderPanel = { cancelled += 1 }
         importer.authorizeFolder = { folder, prompt in
           asked.append((folder, prompt))
-          await ctx.sleep(delay)
+          if holdPanel {
+            let ok = await withCheckedContinuation { resumeAuthorize = $0 }
+            authorizeReturned += 1
+            if ok { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+            return ok
+          }
           guard authorizes.contains(folder.path) else { return false }
           try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
           return true
         }
         for folder in [safari, container] { try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
         ctx.onCleanup {
+          if let pending = resumeAuthorize { resumeAuthorize = nil; pending.resume(returning: false) }
           for folder in [safari, container] { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
           importer.dismiss()
           importer.locator = originalLocator
@@ -3540,15 +3599,20 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           flow.selectedTypes = [.bookmarks]
-          delay = 1.0
+          holdPanel = true
           authorizes = [safari.path]
           importer.startImport(flow)
-          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
+          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder && resumeAuthorize != nil }
           importer.chooseOtherBrowser(flow)
           ctx.expectEqual(cancelled, 1, "the panel was closed")
           ctx.expect(flow.access != .authorizingFolder, "no longer waiting on the panel", "\(flow.access)")
-          await ctx.sleep(1.4)
-          ctx.expect(flow.summary == nil && flow.stage != .importing, "nothing imported behind the browser list", "\(flow.stage)")
+          let returnsBefore = authorizeReturned
+          let lateAuthorize = resumeAuthorize
+          resumeAuthorize = nil
+          lateAuthorize?.resume(returning: true)
+          try await ctx.waitUntil("late Authorize delivered", timeout: 3) { authorizeReturned > returnsBefore }
+          let startedLate = await ctx.poll(timeout: 0.4) { flow.summary != nil || flow.stage == .importing }
+          ctx.expect(!startedLate, "nothing imported behind the browser list", "\(flow.stage)")
           ctx.expectEqual(asked.count, 1, "one panel")
           importer.dismiss()
           try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
@@ -3561,21 +3625,26 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let flow = try ctx.unwrap(importer.currentFlow, "import flow")
           flow.selectedTypes = [.bookmarks]
           importer.startImport(flow)
-          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder }
+          try await ctx.waitUntil("the panel is up", timeout: 5) { flow.access == .authorizingFolder && resumeAuthorize != nil }
           system.env.modals.present(.favoritePicker)
           // What the import view's onDisappear calls (on a test Mac it didn't run after the swap, nor after a plain
           // dismiss, so the spec doesn't rely on it).
           importer.importViewDidClose(flow)
           try await ctx.waitUntil("the panel was closed", timeout: 5) { cancelled == 1 }
           ctx.expect(flow.access != .authorizingFolder, "no longer waiting on the panel", "\(flow.access)")
-          await ctx.sleep(1.4)
-          ctx.expect(flow.summary == nil && flow.stage != .importing, "nothing imported behind the other modal", "\(flow.stage)")
+          let returnsBefore = authorizeReturned
+          let lateAuthorize = resumeAuthorize
+          resumeAuthorize = nil
+          lateAuthorize?.resume(returning: true)
+          try await ctx.waitUntil("late Authorize delivered", timeout: 3) { authorizeReturned > returnsBefore }
+          let startedLate = await ctx.poll(timeout: 0.4) { flow.summary != nil || flow.stage == .importing }
+          ctx.expect(!startedLate, "nothing imported behind the other modal", "\(flow.stage)")
           system.env.modals.dismiss()
           try? fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: safari.path)
         }
         try await ctx.step("Authorize on ~/Library/Safari, close the container's panel: Continue without imports the bookmarks") {
           asked = []
-          delay = 0.2
+          holdPanel = false
           authorizes = [safari.path]
           importer.presentImport(browser: .safari)
           try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
@@ -3639,11 +3708,11 @@ final class CommandTrackSuites: E2ESuiteProvider {
           try await ctx.waitUntil("waiting", timeout: 5) { flow.access == .waitingForFullDiskAccess }
           ctx.expectEqual(asked.map(\.path), [safari.path], "the folder's panel came first")
           ctx.expect(opened.last?.absoluteString.contains("Privacy_AllFiles") == true, "Full Disk Access pane", "\(opened)")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "Safari Full Disk Access wait settled", in: w)
           ctx.capture(w, "import-safari-waiting-full-disk-access")
           system.env.modals.clickOut(keyboardShortcut: false)
-          await ctx.sleep(0.2)
-          ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "a backdrop click keeps the waiting import")
+          let dismissed = await ctx.poll(timeout: 0.2) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
+          ctx.expect(!dismissed, "a backdrop click keeps the waiting import")
           try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: safari.path)
           try await ctx.waitUntil("picked up and imported", timeout: 15) { flow.stage == .finished }
           ctx.expectEqual(flow.summary?.bookmarks, 1, "the bookmark")
@@ -3675,7 +3744,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(flow.problem?.kind, .cancelled, "kind")
           ctx.expectEqual(flow.problem?.message, "Import canceled. Nothing was imported.", "message")
           ctx.expectEqual(E2EDrivers.commands?.e2ePresentedModalID, "syncBrowserView", "shown in the import")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "import canceled settled", in: w)
           // lint: spelling-ok an E2E capture or suite name, which baselines and briefs look up
           ctx.capture(w, "import-cancelled")
         }
@@ -3734,7 +3803,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(storePages(ids[4]).count, 1, "the store unreachable: its page, as before")
           ctx.expect(storePages(ids[2]).isEmpty && storePages(ids[3]).isEmpty, "no page for the others")
           ctx.expectEqual(extensions.pendingPrompt == nil, true, "nothing asked while All moved in is up")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "import extensions list settled", in: w)
           ctx.capture(w, "import-extensions-list")
         }
         try await ctx.step("Done: Dew's prompt asks about the one asking for more; Allow installs it") {
@@ -3746,7 +3815,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expectEqual(request.lines, more, "listing what's new, in Chrome's words")
           _ = try await ctx.visibleControl("extension.requestPrompt", in: w, "the prompt", timeout: 5)
           ctx.capture(w, "import-extensions-asks-for-more")
-          await ctx.sleep(0.6) // the prompt ignores a yes right as it shows
+          // Intentional real-timer wait: ExtensionsSystem.answerExtensionPrompt ignores Allow within max(0.5, NSEvent.doubleClickInterval).
+          await ctx.sleep(max(0.5, NSEvent.doubleClickInterval) + 0.1)
           extensions.answerExtensionPrompt(allow: true)
           try await ctx.waitUntil("installed with the current version", timeout: 10) { installer.isFinished }
           ctx.expectEqual(installer.items[3].state, .added, "added")
@@ -3787,8 +3857,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           importer.resumeExtensionInstalls()
           ctx.expect(importer.resumedInstaller == nil, "not resumed")
           ctx.expect(PendingExtensionInstalls.load(from: importer.defaults) == nil, "the record is dropped")
-          await ctx.sleep(0.6)
-          ctx.expect(store.installed.isEmpty, "nothing installed", "\(store.installed)")
+          let installedAny = await ctx.poll(timeout: 0.6) { !store.installed.isEmpty }
+          ctx.expect(!installedAny, "nothing installed", "\(store.installed)")
         }
         try await ctx.step("this account's, a week old: dropped") {
           let old = record(account: importer.accountKey, date: Date().addingTimeInterval(-8 * 86_400))
@@ -3804,8 +3874,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let installer = try ctx.unwrap(importer.resumedInstaller, "resumed")
           ctx.expectEqual(installer.items.map(\.landsOn), [true, false], "on, and off as in the other browser")
           try await ctx.waitUntil("both tried", timeout: 10) { installer.isFinished }
-          await ctx.sleep(1.5)
-          ctx.expect(!app.toasts.visibleToasts.contains { $0.id == "browserImport.extensions" }, "no toast over the setup")
+          let toastDuringSetup = await ctx.poll(timeout: 1.5) { app.toasts.visibleToasts.contains { $0.id == "browserImport.extensions" } }
+          ctx.expect(!toastDuringSetup, "no toast over the setup")
           importer.setupIsShowing = { false }
           try await ctx.waitUntil("the toast once the setup is done", timeout: 5) {
             app.toasts.visibleToasts.contains { $0.id == "browserImport.extensions" }
@@ -3843,7 +3913,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
             let flow = try ctx.unwrap(importer.currentFlow, "import flow")
             try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
             ctx.expectEqual(flow.scan?.summary, browser == .arc ? "1 space · 2 pinned · 2 favorites" : "1 space · 2 pinned · 2 essentials", "summary")
-            await ctx.sleep(0.3)
+            try await UISuites().windowAtRest(ctx, "\(browser.displayName) import confirm settled", in: w)
             ctx.capture(w, "import-\(browser.rawValue)-confirm")
             flow.selectedTypes = [.session]
             importer.startImport(flow)
@@ -3861,7 +3931,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
                        "\(workspace.folders.map(\.name))")
             ctx.expectEqual(workspace.tabs.filter(\.displayInSideView).count, 1, "the split's second page to the side")
             await d.e2eSelectWorkspace(id: workspace.id.uuidString)
-            await ctx.sleep(0.8)
+            try await UISuites().windowAtRest(ctx, "\(browser.displayName) imported sidebar settled", in: w)
             ctx.capture(w, "import-\(browser.rawValue)-sidebar")
           }
         }
@@ -3889,7 +3959,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
         let url = try ctx.fixture("/passwords/login.html")
         let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
-        await ctx.sleep(0.5)
+        if let browser = d.e2eBrowser(tabID: tabID) {
+          _ = try? await ctx.waitForJS(browser, "window.__ready === true", timeout: 5)
+        }
+        try await UISuites().windowAtRest(ctx, "page settled", in: w)
 
         try await ctx.step("Space opens the command bar") {
           if ctx.canUseRealInput(w), let bounds = w.contentView?.bounds {
@@ -3900,7 +3973,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           }
           try await ctx.waitUntil("command bar open", timeout: 3) { c.e2eIsCommandBarOpen }
           try await ctx.waitUntil("default sections shown", timeout: 5) { !c.e2eCommandBarResults().isEmpty }
-          await ctx.sleep(1)
+          try await UISuites().windowAtRest(ctx, "command bar open settled", in: w)
           ctx.capture(w, "command-bar-open")
         }
 
@@ -3912,10 +3985,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
             system.currentLazySearchModel?.searchText = query
           }
           try await ctx.waitUntil("results for the query", timeout: 3) { c.e2eCommandBarText == query && !c.e2eCommandBarResults().isEmpty }
-          await ctx.sleep(2)   // favicons from the network, then their accent colors
           try await ctx.waitUntil("history rows match the query", timeout: 5) {
             c.e2eCommandBarResults().contains { $0.title.lowercased().contains("github") }
           }
+          // Bounded wait for GitHub's favicon (network or disk cache) and its Magic accent color before capture.
+          _ = await ctx.poll(timeout: 2) {
+            FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: nil, pageURL: URL(string: "https://github.com/"), isPrivate: false) != nil
+          }
+          try await UISuites().windowAtRest(ctx, "command bar typed settled", in: w)
           ctx.capture(w, "command-bar-typed")
         }
 
@@ -3945,7 +4022,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
           let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
           model.searchText = name
           model.highlightedIndex = try ctx.unwrap(model.flatOptions.firstIndex { $0.id.hasSuffix("tab:\(source.id.uuidString)") }, "the page's row")
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("the bar's field focused", timeout: 3) {
+            w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+          }
+          try await UISuites().windowAtRest(ctx, "Lazy Search settled", in: w)
           if ctx.canUseRealInput(w) {
             await E2EInput.press(.returnKey, modifiers: command ? .command : [], in: w)
           } else {
@@ -3953,9 +4033,6 @@ final class CommandTrackSuites: E2ESuiteProvider {
             // plain ⏎ goes to the window, whose first responder is the bar's field (its ⌘⏎ branch reads
             // `NSApp.currentEvent`, which a key handed to the window isn't).
             ctx.log("app not frontmost: ⏎ handed to the window, ⌘ through the keyboard monitor")
-            try await ctx.waitUntil("the bar's field focused", timeout: 3) {
-              w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
-            }
             if command, let e = E2EInput.flagsChanged(.command, keyCode: UInt16(kVK_Command), in: w) { E2EInput.dispatch(e) }
             try await ctx.waitUntil("⌘ held", timeout: 2) { system.env.keyboard.currentModifiers.contains(.command) == command }
             if let e = E2EInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w) { w.sendEvent(e) }

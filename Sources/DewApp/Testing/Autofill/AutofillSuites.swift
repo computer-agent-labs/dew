@@ -55,7 +55,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let pending = try ctx.unwrap(autofill.controller.pendingSaves[tab], "pending save")
           ctx.expect(!pending.isUpdate, "a new address")
           ctx.expectEqual(pending.address.region, "Illinois", "the state select's text")
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "Save address modal at rest", in: w)
           ctx.capture(w, "autofill-save-address")
           autofill.confirmSave(tabID: tab)
           system.env.modals.dismiss()
@@ -71,14 +71,14 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitForJS(browser, "!window.__beforeReload && window.__ready === true && document.getElementById('name').value === ''", timeout: 15)
           // The page focusing the field by itself opens nothing; the person's click does.
           _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.focus(); n.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); return true; })()")
-          await ctx.sleep(1.5)
-          ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "no list for a field the page focused itself")
+          let autoOpened = await ctx.poll(timeout: 1.5) { autofill.controller.suggestions[tab]?.visible == true }
+          ctx.expect(!autoOpened, "no list for a field the page focused itself")
           try await clickInPage(ctx, browser, w, "document.getElementById('name')")
           try await ctx.waitUntil("suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.field, "name", "the focused field")
           ctx.expectEqual(suggestion.addresses.map(\.fullName), ["Jane Appleseed"], "the saved address is offered")
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "suggestions at rest", in: w)
           ctx.capture(w, "autofill-suggestions")
         }
 
@@ -96,7 +96,10 @@ final class AutofillSuites: E2ESuiteProvider {
           } else {
             _ = try await ctx.js(browser, forged)
           }
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            if (autofill.controller.suggestions[tab]?.selectedIndex ?? -1) >= 0 { return true }
+            return (try? await ctx.js(browser, "document.getElementById('name').value !== ''").truthy) == true
+          }
           let untouched = try await ctx.js(browser, "document.getElementById('name').value === ''")
           ctx.expect(untouched.truthy, "the page's own key messages fill nothing")
           ctx.expectEqual(autofill.controller.suggestions[tab]?.selectedIndex, -1, "nothing highlighted at first")
@@ -111,7 +114,10 @@ final class AutofillSuites: E2ESuiteProvider {
             _ = try await browser.devToolsMethod("Input.dispatchKeyEvent", params: ["type": "keyUp", "modifiers": 0, "key": key, "code": code,
                                                                                      "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode])
           }
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            if (autofill.controller.suggestions[tab]?.selectedIndex ?? -1) >= 0 { return true }
+            return (try? await ctx.js(browser, "document.getElementById('name').value !== '' || document.getElementById('email').value !== ''").truthy) == true
+          }
           let stillEmpty = try await ctx.js(browser, "document.getElementById('name').value === '' && document.getElementById('email').value === ''")
           ctx.expect(stillEmpty.truthy, "an agent's ↓ ⏎ (DevTools keys) fill nothing")
           ctx.expect(autofill.controller.suggestions[tab]?.selectedIndex ?? -1 < 0, "and highlight nothing")
@@ -119,7 +125,7 @@ final class AutofillSuites: E2ESuiteProvider {
             // The page's own Enter may have submitted the form and taken the focus: the person clicks the field again.
             try await clickInPage(ctx, browser, w, "document.getElementById('name')")
             try await ctx.waitUntil("suggestions visible again", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
-            await ctx.sleep(0.6)
+            try await UISuites().windowAtRest(ctx, "suggestions at rest", in: w)
           }
           // A key press after the engine: the page's delegate, as the engine calls it for the person's presses.
           @MainActor func press(_ keyCode: UInt16, _ characters: String) -> Bool {
@@ -130,6 +136,7 @@ final class AutofillSuites: E2ESuiteProvider {
           }
           ctx.expect(press(125, String(UnicodeScalar(UInt16(NSDownArrowFunctionKey))!)), "↓ is the list's")
           ctx.expectEqual(autofill.controller.suggestions[tab]?.selectedIndex, 0, "↓ highlights the first row")
+          try await waitUntilAutofillAccepts(ctx, autofill, tab: tab)
           ctx.expect(press(36, "\r"), "⏎ is the list's")
           let filled = try await ctx.waitForJS(browser, """
             (function () { var v = function (id) { return document.getElementById(id).value; };
@@ -138,24 +145,24 @@ final class AutofillSuites: E2ESuiteProvider {
             """, timeout: 10)
           ctx.expect(filled.truthy, "every field filled, selects included; the page saw input events")
           try await ctx.waitUntil("list hidden after the fill", timeout: 5) { autofill.controller.suggestions[tab]?.visible != true }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "filled form at rest", in: w)
           ctx.capture(w, "autofill-filled")
         }
 
         try await ctx.step("submitting what was filled asks nothing; a new phone asks to update; Not now isn't asked again") {
           _ = try await ctx.js(browser, "(document.getElementById('ship').requestSubmit(), true)")
-          await ctx.sleep(0.8)
+          _ = await ctx.poll(timeout: 0.8) { E2EDrivers.commands?.e2ePresentedModalID != nil }
           ctx.expect(E2EDrivers.commands?.e2ePresentedModalID == nil, "the saved address, unchanged: no prompt")
           _ = try await ctx.js(browser, "(document.getElementById('tel').value = '+1 217 555 0199', document.getElementById('ship').requestSubmit(), true)")
           try await ctx.waitUntil("Update address modal", timeout: 10) { E2EDrivers.commands?.e2ePresentedModalID == "saveAddress" }
           ctx.expect(autofill.controller.pendingSaves[tab]?.isUpdate == true, "an update of the saved one")
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "Update address modal at rest", in: w)
           ctx.capture(w, "autofill-update-address")
           autofill.dismissSave(tabID: tab)
           system.env.modals.dismiss()
           try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
           _ = try await ctx.js(browser, "(document.getElementById('go').click(), true)")
-          await ctx.sleep(0.8)
+          _ = await ctx.poll(timeout: 0.8) { E2EDrivers.commands?.e2ePresentedModalID != nil }
           ctx.expect(E2EDrivers.commands?.e2ePresentedModalID == nil, "declined in this tab: not asked again")
           ctx.expectEqual(autofill.controller.allAddresses().first?.phone, "+1 217 555 0100", "Not now changed nothing")
         }
@@ -164,12 +171,12 @@ final class AutofillSuites: E2ESuiteProvider {
           system.env.autofillSection = .addresses
           system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
           try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "Settings addresses at rest", in: w)
           ctx.capture(w, "autofill-settings-addresses")
           let row = try await ctx.visibleControl("autofill.address.row.0", in: w, "the saved address's row")
           await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
           try await ctx.waitUntil("the address's card", timeout: 5) { E2EViewFrames.frame("autofill.address.detail", in: w) != nil }
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "Settings address detail at rest", in: w)
           ctx.capture(w, "autofill-settings-address-detail")
           // Outside delete mode the fields scroll under where "This can't be undone." shows: it takes none of their clicks.
           let content = try ctx.unwrap(w.contentView, "the window's content")
@@ -211,7 +218,7 @@ final class AutofillSuites: E2ESuiteProvider {
                      "logins stay Dew's")
           _ = try await ctx.js(browser, "(function(){ var n = document.getElementById('name'); n.value = ''; n.blur(); return true; })()")
           try await clickInPage(ctx, browser, w, "document.getElementById('name')")
-          await ctx.sleep(0.8)
+          _ = await ctx.poll(timeout: 0.8) { autofill.controller.suggestions[tab]?.visible == true }
           ctx.expect(autofill.controller.suggestions[tab]?.visible != true, "no list while off")
           context.setBoolPreference(.fillCardsAndAddresses, true)
           _ = try await ctx.js(browser, "(function(){ document.getElementById('name').blur(); return true; })()")
@@ -243,7 +250,9 @@ final class AutofillSuites: E2ESuiteProvider {
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
         try await ctx.waitUntil("the window is key", timeout: 5) { w.isKeyWindow && NSApp.isActive }
-        await ctx.sleep(1.5)
+        try await ctx.waitUntil("Settings open", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "accountPreferences" }
+        try await UISuites().waitAppearance(ctx, in: w, dark: false)
+        try await UISuites().windowAtRest(ctx, "Settings at rest", in: w)
         ctx.capture(w, "passwords-autofill-settings")
       }
 
@@ -275,7 +284,7 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.step("click the name field → the list → ⎋ → Tab pressed for real into the street field → its list") {
           try await clickInPage(ctx, browser, w, "document.getElementById('name')")
           try await ctx.waitUntil("suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "suggestions at rest", in: w)
           await E2EInput.press(.escape, in: w)
           try await ctx.waitUntil("⎋ closed the list", timeout: 5) { autofill.controller.suggestions[tab]?.visible != true }
           await E2EInput.press(.tab, in: w)
@@ -290,9 +299,10 @@ final class AutofillSuites: E2ESuiteProvider {
           _ = try await ctx.js(browser, "(window.__keys = [], document.addEventListener('keydown', function (e) { window.__keys.push(e.key); }, true), true)")
           try await clickInPage(ctx, browser, w, "document.getElementById('name')")
           try await ctx.waitUntil("suggestions visible", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "suggestions at rest", in: w)
           await E2EInput.press(.downArrow, in: w)
           try await ctx.waitUntil("↓ reached the list", timeout: 5) { autofill.controller.suggestions[tab]?.selectedIndex == 0 }
+          try await waitUntilAutofillAccepts(ctx, autofill, tab: tab)
           await E2EInput.press(.returnKey, in: w)
           let filled = try await ctx.waitForJS(browser, """
             (function () { var v = function (id) { return document.getElementById(id).value; };
@@ -340,7 +350,7 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the address is pending too", timeout: 5) { autofill.controller.pendingSaves[tab] != nil }
         autofill.answerCardPrompt(tabID: tab, save: true, nickname: "")
         try await ctx.waitUntil("then Save address modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "saveAddress" }
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "Save address modal at rest", in: w)
         ctx.capture(w, "autofill-checkout-address-after-card")
         autofill.answerAddressPrompt(tabID: tab, save: true)
         try await ctx.waitUntil("modal closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
@@ -360,7 +370,7 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.waitUntil("closed without an answer", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
         ctx.expect(autofill.controller.pendingCardSaves[tab] == nil && autofill.controller.pendingSaves[tab] == nil,
                    "Esc drops the card and the address")
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { E2EDrivers.commands?.e2ePresentedModalID != nil }
         ctx.expect(E2EDrivers.commands?.e2ePresentedModalID == nil, "no Save address? after it")
 
         // And a third, with Settings opened over "Save card?": the same as Esc, nothing left to come back later.
@@ -418,7 +428,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let pending = try ctx.unwrap(autofill.controller.pendingCardSaves[tab], "pending card save")
           ctx.expectEqual(pending.card.displayName, "Visa •••• 4242", "brand and last four")
           ctx.expectEqual(pending.card.expiry, "04/28", "the expiry selects")
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "Save card modal at rest", in: w)
           ctx.capture(w, "autofill-save-card")
           autofill.confirmCardSave(tabID: tab, nickname: "Personal")
           system.env.modals.dismiss()
@@ -439,11 +449,12 @@ final class AutofillSuites: E2ESuiteProvider {
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expectEqual(suggestion.kind, .card, "a card list")
           ctx.expectEqual(suggestion.cards.map(\.displayName), ["Visa •••• 4242"], "the saved card")
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "card suggestions at rest", in: w)
           ctx.capture(w, "autofill-card-suggestions")
         }
 
         try await ctx.step("choose it → Touch ID → number, name and expiry filled; the security code stays empty and focused") {
+          try await waitUntilAutofillAccepts(ctx, autofill, tab: tab)
           autofill.controller.selectRow(tabID: tab, index: 0)
           let filled = try await ctx.waitForJS(browser, """
             (function () { var v = function (id) { return document.getElementById(id).value; };
@@ -453,21 +464,21 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expectEqual(authenticator.count, 1, "one Touch ID prompt for the fill")
           let active = try await ctx.js(browser, "document.activeElement && document.activeElement.id")
           ctx.expectEqual(active.string, "cvc", "the security code has the focus")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "card filled at rest", in: w)
           ctx.capture(w, "autofill-card-filled")
         }
 
         try await ctx.step("View cards modal, Add a card, Settings › Cards and Passwords on one unlock") {
           system.env.modals.present(.viewCardCredentials(action: .copy), keyboardShortcut: false)
           try await ctx.waitUntil("cards modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "viewCardCredentials" }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "View cards modal at rest", in: w)
           ctx.capture(w, "autofill-view-cards")
           system.env.modals.dismiss()
           try await ctx.waitUntil("closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
 
           system.env.modals.present(.addNewCreditCard, keyboardShortcut: false)
           try await ctx.waitUntil("add card modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "addNewCreditCard" }
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "Add card modal at rest", in: w)
           ctx.capture(w, "autofill-add-card")
           system.env.modals.dismiss()
           try await ctx.waitUntil("closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == nil }
@@ -507,7 +518,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let row = try await ctx.visibleControl("autofill.card.row.0", in: w, "the saved card's row")
           await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
           try await ctx.waitUntil("the card's details", timeout: 5) { E2EViewFrames.frame("autofill.card.detail", in: w) != nil }
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "Settings card detail at rest", in: w)
           ctx.capture(w, "autofill-settings-cards")
           system.env.modals.dismiss()
           system.env.autofillSection = .passwords
@@ -556,8 +567,9 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("card suggestions in the provider's frame", timeout: 10) { autofill.controller.suggestions[tab]?.visible == true }
           let suggestion = try ctx.unwrap(autofill.controller.suggestions[tab], "suggestion")
           ctx.expect(!suggestion.isMainFrame, "the list is for the provider's frame")
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "card frame suggestions at rest", in: w)
           ctx.capture(w, "autofill-card-frame-suggestions")
+          try await waitUntilAutofillAccepts(ctx, autofill, tab: tab)
           autofill.controller.selectRow(tabID: tab, index: 0)
           try await ctx.waitForJS(browser, "document.getElementById('holder').value === 'Jane Appleseed' && document.getElementById('exp').value === '04/28'",
                                   timeout: 10)
@@ -567,7 +579,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let third = try await ctx.js(browser, "window.__frameValues.third.num + '|' + window.__frameValues.third.cvc")
           ctx.expectEqual(provider.string, "4242424242424242|", "the provider's frame: the number, no security code")
           ctx.expectEqual(third.string, "|", "the third origin's frame: nothing")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "card frame filled at rest", in: w)
           ctx.capture(w, "autofill-card-frame-filled")
         }
       }
@@ -623,14 +635,14 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.step("↓ to the fifth login scrolls the rows part-way; a still pointer 4 pt under the panel's top takes the row cut there, once") {
           passwords.controller.highlight(tabID: tab, index: 4)
           try await ctx.waitUntil("the rows scrolled part-way", timeout: 3) { offset() > 20 }
-          await ctx.sleep(0.4)
+          try await ctx.waitUntilSteady("scroll offset settled", timeout: 3) { offset() }
           let before = offset()
           // The rows sit 8 pt down the scroll, which starts at the panel's top edge: the row under a point 4 pt down.
           let under = Int((before + 4 - 8) / SuggestionList.RowView.height)
           let point = list.convert(NSPoint(x: list.bounds.midX, y: 4), to: nil)
           await E2EInput.hover(to: point, in: w)
           try await ctx.waitUntil("the pointer takes the row cut at the top (\(under))", timeout: 3) { highlighted() == under }
-          await ctx.sleep(1.2)
+          _ = await ctx.poll(timeout: 1.2) { offset() != before || highlighted() != under }
           ctx.expectEqual(offset(), before, "the rows stay where they are under a still pointer")
           ctx.expectEqual(highlighted(), under, "the highlight stays on the row under the pointer")
         }
@@ -686,7 +698,10 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
         @MainActor func open() async throws {
           _ = try await ctx.js(browser, "(function(){ ['u', 'p'].forEach(function (id) { var f = document.getElementById(id); f.value = ''; f.blur(); }); return true; })()")
-          await ctx.sleep(0.4)
+          try await ctx.waitUntil("logins list hidden", timeout: 3) {
+            passwords.controller.suggestions[tab]?.visible != true && !browser.state.isEditableFocused
+          }
+          try await UISuites().windowAtRest(ctx, "login page at rest", in: w)
           try await clickInPage(ctx, browser, w, "document.getElementById('p')")
           try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
         }
@@ -704,7 +719,7 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.step("no Touch ID on this Mac: ⏎ on the highlighted row, as before; no wait") {
           touchID.available = false
           try await open()
-          await ctx.sleep(0.9)
+          _ = await ctx.poll(timeout: 0.9) { ListTouchIDProbe.glyphRow(in: w) != nil || touchID.started > 0 }
           ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil && touchID.started == 0, "⏎, no glyph, no wait")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-login-before", always: true)
           passwords.controller.hide(tabID: tab)
@@ -721,7 +736,10 @@ final class AutofillSuites: E2ESuiteProvider {
           }
           try ListTouchIDProbe.checkFits(ctx, in: w)
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-login-after", always: true)
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            if !touchID.sheetReasons.isEmpty { return true }
+            return (try? await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value").string) != ""
+          }
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "no touch, no fill")
           ctx.expect(touchID.sheetReasons.isEmpty, "nothing asked")
@@ -742,14 +760,12 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expect(starting.matches(live), "as the wait starts, the glyph still draws what the live one drew", "\(starting) vs \(live)")
           // Until the live view has painted, its copy stands in for it; then the live view alone: never both at once
           // (two translucent glyphs read redder).
-          var both = 0, samples = 0
-          let until = Date().addingTimeInterval(0.8)
-          while Date() < until {
-            if ListTouchIDProbe.glyphView(in: w)?.showsTwoPictures == true { both += 1 }
+          var samples = 0
+          let sawBoth = await ctx.poll(timeout: 0.8, interval: 0.02) {
             samples += 1
-            await ctx.sleep(0.02)
+            return ListTouchIDProbe.glyphView(in: w)?.showsTwoPictures == true
           }
-          ctx.expectEqual(both, 0, "never the copy and the live glyph at once (\(samples) looks)")
+          ctx.expect(!sawBoth, "never the copy and the live glyph at once (\(samples) looks)")
           touchID.touch(recognized: true)
           let bob = await filled("e2e-bob")
           ctx.expect(bob, "bob's login filled")
@@ -775,7 +791,9 @@ final class AutofillSuites: E2ESuiteProvider {
           passwords.controller.hide(tabID: tab)
           try await ctx.waitUntil("the wait ended", timeout: 3) { !wait.isWaiting }
           touchID.touch(recognized: true)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) {
+            (try? await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value").string) != ""
+          }
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "a touch after Esc fills nothing")
         }
@@ -790,7 +808,7 @@ final class AutofillSuites: E2ESuiteProvider {
           ctx.expect(passwords.controller.suggestions[tab]?.visible != true, "the list went")
           let unfilled = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(unfilled.string, "", "nothing filled before the touch")
-          await ctx.sleep(0.4)
+          try await waitCardPainted(ctx, touchID, in: w, "fill-card-login")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-login", always: true)
           touchID.touch(recognized: true)
           let ann = await filled("e2e-ann")
@@ -821,7 +839,10 @@ final class AutofillSuites: E2ESuiteProvider {
           app.cards.topList.dismiss()
           try await ctx.waitUntil("the card and its wait went", timeout: 5) { app.cards.top == nil && !wait.isWaiting }
           touchID.touch(recognized: true)
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            if touchID.sheetReasons.count != sheets { return true }
+            return (try? await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value").string) != ""
+          }
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "nothing filled")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no prompt")
@@ -838,7 +859,7 @@ final class AutofillSuites: E2ESuiteProvider {
           // events are sent to the field as the window would.
           _ = try await ctx.js(browser, "(document.getElementById('p').dispatchEvent(new FocusEvent('focusout', {relatedTarget: null})), true)")
           try await ctx.waitUntil("the list closes with the field's focus", timeout: 3) { passwords.controller.suggestions[tab]?.visible != true }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "list closed after focusout", in: w)
           let again = touchID.started
           _ = try await ctx.js(browser, "(document.getElementById('p').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
           try await ctx.waitUntil("the list opens again, no click", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
@@ -857,7 +878,9 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("the card goes with its page", timeout: 5) { !fillCardShows() }
           try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
           touchID.touch(recognized: true)
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            (try? await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value").string) != ""
+          }
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "nothing filled on the new page")
         }
@@ -866,6 +889,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let started = touchID.started
           try await open()
           try await waiting(row: 0, after: started)
+          // Real-timer wait past PasswordsController.focusInputWindow (1 s) so the earlier click no longer counts.
           await ctx.sleep(1.3)
           let moved = touchID.started
           // A background run's page isn't focused, so a script's focus() fires no focus event: send the one it would.
@@ -873,7 +897,9 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("the list on the field the page focused", timeout: 5) {
             passwords.controller.suggestions[tab]?.visible == true && passwords.controller.suggestions[tab]?.field == .username
           }
-          await ctx.sleep(1.0)
+          _ = await ctx.poll(timeout: 1.0) {
+            ListTouchIDProbe.glyphRow(in: w) != nil || (touchID.started > moved && touchID.current?.isWaiting == true)
+          }
           ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil, "⏎, no glyph")
           ctx.expect(touchID.started == moved || touchID.current?.isWaiting != true, "no wait for it")
           passwords.controller.hide(tabID: tab)
@@ -885,12 +911,13 @@ final class AutofillSuites: E2ESuiteProvider {
           browser.reload(ignoringCache: false)
           try await ctx.waitForJS(browser, "!window.__beforeReload && window.__ready === true", timeout: 15)
           try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+          // Real-timer wait past PasswordsController.focusInputWindow (1 s) so the previous step's click no longer counts.
           await ctx.sleep(1.3)
           // A background run's page isn't focused, so a script's focus() fires no focus event: send the one it would.
           // The password field, autofocused: its list hangs under it, clear of the username field the person then clicks.
           _ = try await ctx.js(browser, "(function(){ var p = document.getElementById('p'); p.focus(); p.dispatchEvent(new FocusEvent('focusin', {bubbles: true})); return true; })()")
           try await ctx.waitUntil("the list on the autofocused field", timeout: 5) { passwords.controller.suggestions[tab]?.visible == true }
-          await ctx.sleep(0.9)
+          _ = await ctx.poll(timeout: 0.9) { ListTouchIDProbe.glyphRow(in: w) != nil }
           ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil, "autofocus: no glyph")
           let started = touchID.started
           try await clickInPage(ctx, browser, w, "document.getElementById('u')")
@@ -924,7 +951,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let ask = FillAsk.code(login, reason: "fill your one-time code")
           ctx.expect(passwords.presentFillAsk(ask, tab), "shown over the page")
           try await cardWaits(after: started)
-          await ctx.sleep(0.4)
+          try await waitCardPainted(ctx, touchID, in: w, "fill-card-code")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-code", always: true)
           app.cards.topList.dismiss()
           let answer = await ask.answer()
@@ -944,7 +971,7 @@ final class AutofillSuites: E2ESuiteProvider {
           touchID.touch(recognized: false)
           try await ctx.waitUntil("⏎ back: no glyph", timeout: 3) { ListTouchIDProbe.glyphRow(in: w) == nil }
           passwords.controller.highlight(tabID: tab, index: 1)
-          await ctx.sleep(0.9)
+          _ = await ctx.poll(timeout: 0.9) { ListTouchIDProbe.glyphRow(in: w) != nil || touchID.current?.isWaiting == true }
           ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil && touchID.current?.isWaiting != true, "not again in this list")
           let empty = try await ctx.js(browser, "document.getElementById('u').value + document.getElementById('p').value")
           ctx.expectEqual(empty.string, "", "nothing filled")
@@ -962,11 +989,11 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("payment page displayed", timeout: 10) { ctx.isDisplayed(d, w, payID) }
           let page = try ctx.unwrap(d.e2eBrowser(tabID: payID), "page browser")
           try await ctx.waitForJS(page, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "payment page at rest", in: w)
           // A cards' list opened anew (Touch ID is read once per list).
           @MainActor func openCards() async throws {
             _ = try await ctx.js(page, "(document.getElementById('num').blur(), true)")
-            await ctx.sleep(0.4)
+            try await ctx.waitUntil("cards list hidden", timeout: 3) { autofill.controller.suggestions[pay]?.visible != true }
             var shown = false
             for attempt in 1...2 where !shown {
               try await clickInPage(ctx, page, w, "document.getElementById('num')")
@@ -978,16 +1005,16 @@ final class AutofillSuites: E2ESuiteProvider {
           // As before (no Touch ID in Dew): ⏎ on the highlighted card.
           touchID.available = false
           try await openCards()
-          await ctx.sleep(0.9)
+          _ = await ctx.poll(timeout: 0.9) { ListTouchIDProbe.glyphRow(in: w) != nil }
           ctx.expect(ListTouchIDProbe.glyphRow(in: w) == nil, "nothing highlighted: no glyph")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "list-touchid-card-before", always: true) {
             autofill.controller.highlight(tabID: pay, index: 0)
-            await ctx.sleep(0.3)
+            try await UISuites().windowAtRest(ctx, "highlighted card at rest", in: w)
           }
           autofill.controller.hide(tabID: pay)
           touchID.available = true
           try await openCards()
-          await ctx.sleep(0.6)
+          try await UISuites().windowAtRest(ctx, "cards list at rest", in: w)
           let started = touchID.started
           autofill.controller.highlight(tabID: pay, index: 0)
           try await waiting(row: 0, after: started)
@@ -1004,7 +1031,7 @@ final class AutofillSuites: E2ESuiteProvider {
 
           // ⏎ on the card: Dew's card asks; a touch fills it, no macOS prompt.
           _ = try await ctx.js(page, "(function(){ ['num', 'holder', 'cvc'].forEach(function (id) { var f = document.getElementById(id); f.value = ''; f.blur(); }); return true; })()")
-          await ctx.sleep(0.6)
+          try await ctx.waitUntil("cards list hidden", timeout: 3) { autofill.controller.suggestions[pay]?.visible != true }
           var again = false
           for _ in 1...2 where !again {
             try await clickInPage(ctx, page, w, "document.getElementById('num')")
@@ -1012,11 +1039,12 @@ final class AutofillSuites: E2ESuiteProvider {
           }
           try await ctx.waitUntil("the cards' list again", timeout: 5) { autofill.controller.suggestions[pay]?.visible == true }
           autofill.controller.highlight(tabID: pay, index: 0)
-          await ctx.sleep(0.6)
+          try await ctx.waitUntil("card highlighted", timeout: 3) { autofill.controller.suggestions[pay]?.selectedIndex == 0 }
+          try await waitUntilAutofillAccepts(ctx, autofill, tab: pay)
           let picked = touchID.started
           autofill.controller.selectRow(tabID: pay, index: 0)
           try await cardWaits(after: picked)
-          await ctx.sleep(0.4)
+          try await waitCardPainted(ctx, touchID, in: w, "fill-card-card")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-card", always: true)
           touchID.touch(recognized: true)
           let refilled = try await ctx.waitForJS(page, "document.getElementById('num').value === '4242424242424242'", timeout: 10)
@@ -1141,14 +1169,17 @@ final class AutofillSuites: E2ESuiteProvider {
           await E2EInput.press(.returnKey, in: w)
           var samples: [String] = []
           var together: [String] = []
-          for i in 0..<40 {
+          _ = await ctx.poll(timeout: 2.0, interval: 0.05) {
             let list = passwords.controller.suggestions[tab]?.visible == true
             let listGlyph = ListTouchIDProbe.glyphRow(in: w) != nil
             let card = fillCardShows()
-            let line = "\(i * 50) ms: list \(list), list glyph \(listGlyph), card \(card), waits \(touchID.started)"
+            let line = "\(samples.count * 50) ms: list \(list), list glyph \(listGlyph), card \(card), waits \(touchID.started)"
             samples.append(line)
-            if card && (list || listGlyph) { together.append(line) }
-            await ctx.sleep(0.05)
+            if card && (list || listGlyph) {
+              together.append(line)
+              return true
+            }
+            return false
           }
           ctx.log(samples.joined(separator: "\n"))
           ctx.log("page: " + ((try? await ctx.js(browser, "window.__ev.join(' ')").string) ?? "?"))
@@ -1164,7 +1195,7 @@ final class AutofillSuites: E2ESuiteProvider {
         try await ctx.step("with the card up, the field's focus leaves and comes back (Dew back in front): the list stays closed") {
           let waits = touchID.started
           _ = try await ctx.js(browser, "(document.getElementById('u').dispatchEvent(new FocusEvent('focusout', {relatedTarget: null})), true)")
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "after focusout under card", in: w)
           _ = try await ctx.js(browser, "(document.getElementById('u').dispatchEvent(new FocusEvent('focusin', {bubbles: true})), true)")
           let opened = await ctx.poll(timeout: 1.5) {
             passwords.controller.suggestions[tab]?.visible == true || ListTouchIDProbe.glyphRow(in: w) != nil
@@ -1194,11 +1225,12 @@ final class AutofillSuites: E2ESuiteProvider {
           let sheets = touchID.sheetReasons.count
           touchID.wrongFinger()
           touchID.touch(recognized: false)
+          // Mid-shake check (DewShake runs ~0.35 s): verify the glyph stays mounted through its shake.
           await ctx.sleep(0.15)
           ctx.expect(wait.view.window != nil && shakes(wait.liveLayer), "the glyph stays through its shake")
           // Then the strip is one "Use Password" row, no glyph; nothing opens until the person picks it (⏎).
           try await ctx.waitUntil("the Use Password row", timeout: 5) { ScriptedTouchIDAuthenticator.showsPasswordRow(in: w) }
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) { touchID.sheetReasons.count != sheets }
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "nothing opens by itself")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "fill-card-gave-up", always: true)
           await E2EInput.press(.returnKey, in: w)
@@ -1267,7 +1299,7 @@ final class AutofillSuites: E2ESuiteProvider {
             return w.contentView.flatMap(find)
           }
           try await ctx.waitUntil("the list placed", timeout: 5) { (list()?.frame.height ?? 0) > 0 }
-          await ctx.sleep(0.4)
+          try await UISuites().windowAtRest(ctx, "list modal at rest", in: w)
           func rows(_ view: NSView) -> [ModalSearchList.Row] {
             (view as? ModalSearchList.Row).map { [$0] } ?? view.subviews.flatMap(rows)
           }
@@ -1293,7 +1325,10 @@ final class AutofillSuites: E2ESuiteProvider {
         }
         @MainActor func clearLogin() async throws {
           _ = try await ctx.js(browser, "(function(){ ['u', 'p'].forEach(function (id) { var f = document.getElementById(id); f.value = ''; f.blur(); }); return true; })()")
-          await ctx.sleep(0.4)
+          try await ctx.waitUntil("logins list hidden", timeout: 3) {
+            passwords.controller.suggestions[tab]?.visible != true && !browser.state.isEditableFocused
+          }
+          try await UISuites().windowAtRest(ctx, "login page at rest", in: w)
         }
 
         try await ctx.step("More Passwords' pick: Dew's card over the page, no fill before the touch; a touch fills, no macOS prompt") {
@@ -1324,7 +1359,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let ask = try await cardWaits(after: started)
           ctx.expect(ask.copies && ask.title == "Copy your password for \(host)" && ask.line == "As e2e-ann.", "the copy card", "\(ask.title) / \(ask.line)")
           ctx.expectEqual(copied(), nil, "nothing on the clipboard yet")
-          await ctx.sleep(0.4)
+          try await waitCardPainted(ctx, touchID, in: w, "copy-card-password")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "copy-card-password", always: true)
           touchID.touch(recognized: true)
           try await ctx.waitUntil("the password copied", timeout: 5) { copied() == "e2e-pass-ann" }
@@ -1343,7 +1378,7 @@ final class AutofillSuites: E2ESuiteProvider {
           app.cards.topList.dismiss()
           try await ctx.waitUntil("the card and its wait went", timeout: 5) { app.cards.top == nil && !wait.isWaiting }
           touchID.touch(recognized: true)
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) { copied() != nil || touchID.sheetReasons.count != sheets }
           ctx.expectEqual(copied(), nil, "nothing copied")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "no prompt")
         }
@@ -1363,7 +1398,9 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("back: the row still", timeout: 10) {
             ctx.isDisplayed(d, w, tabID) && ScriptedTouchIDAuthenticator.showsPasswordRow(in: w)
           }
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            touchID.started != waits || touchID.current?.isWaiting == true || touchID.sheetReasons.count != sheets
+          }
           ctx.expectEqual(touchID.started, waits, "no new wait under the row")
           ctx.expect(touchID.current?.isWaiting != true, "nothing waiting")
           ctx.expectEqual(touchID.sheetReasons.count, sheets, "nothing opened by itself")
@@ -1411,7 +1448,7 @@ final class AutofillSuites: E2ESuiteProvider {
           try await ctx.waitUntil("payment page displayed", timeout: 10) { ctx.isDisplayed(d, w, payID) }
           let page = try ctx.unwrap(d.e2eBrowser(tabID: payID), "page browser")
           try await ctx.waitForJS(page, "window.__ready === true && !!window.__dewAutofill", timeout: 15)
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "payment page at rest", in: w)
           NSPasteboard.general.clearContents()
           let sheets = touchID.sheetReasons.count
           var started = touchID.started
@@ -1419,7 +1456,7 @@ final class AutofillSuites: E2ESuiteProvider {
           let ask = try await cardWaits(after: started)
           ctx.expect(ask.copies && ask.title == "Copy your card number", "the copy card", ask.title)
           ctx.expectEqual(copied(), nil, "nothing on the clipboard yet")
-          await ctx.sleep(0.4)
+          try await waitCardPainted(ctx, touchID, in: w, "copy-card-number")
           try await E2EWindowHelpers.captureBothAppearances(ctx, w, "copy-card-number", always: true)
           touchID.touch(recognized: true)
           try await ctx.waitUntil("the number copied", timeout: 5) { copied() == "4242424242424242" }
@@ -1457,6 +1494,24 @@ func clickInPage(_ ctx: E2EContext, _ browser: any BrowserHandle, _ window: NSWi
   let view = browser.view
   let p = view.convert(NSPoint(x: x * zoom, y: view.isFlipped ? y * zoom : view.bounds.height - y * zoom), to: nil)
   await E2EInput.click(at: p, in: window)
+}
+
+/// Waits past `AutofillController.acceptDelay` (Chromium's 500 ms early-click guard) so a row pick is accepted.
+@MainActor
+private func waitUntilAutofillAccepts(_ ctx: E2EContext, _ autofill: AutofillSystem, tab: UUID) async throws {
+  try await ctx.waitUntil("autofill list past acceptDelay", timeout: 5) {
+    guard let suggestion = autofill.controller.suggestions[tab], suggestion.visible else { return false }
+    return autofill.controller.now().timeIntervalSince(suggestion.shownAt) >= autofill.controller.acceptDelay
+  }
+}
+
+/// Waits until the scripted Touch ID card glyph has painted its image and the window has settled.
+@MainActor
+private func waitCardPainted(_ ctx: E2EContext, _ touchID: ScriptedTouchIDAuthenticator, in window: NSWindow, _ label: String) async throws {
+  try await ctx.waitUntil("\(label) glyph painted", timeout: 3) {
+    touchID.current.map { UISuites.firstDescendant(of: NSImageView.self, in: $0.view)?.image != nil } == true
+  }
+  try await UISuites().windowAtRest(ctx, "\(label) at rest", in: window)
 }
 
 /// Allows, and counts the prompts (the cards test checks every card fill asks).

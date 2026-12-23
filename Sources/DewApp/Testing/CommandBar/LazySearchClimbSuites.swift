@@ -39,30 +39,30 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           try await ctx.waitUntil("two pages to switch between", timeout: 10) { ordered().count >= 2 }
         }
         for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-          NSApp.appearance = NSAppearance(named: look)
           env.modals.dismiss()
-          await ctx.sleep(0.5)
+          try await bar.setAppearance(look)
           if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           // Revealed `RecentPagesSwitcher.revealDelay` after it opens; posted events reach it on the queue's next turns.
           try await ctx.waitUntil("holding Control shows the switcher", timeout: 2) { env.recentPages.isVisible }
+          try await bar.settle("switcher visible")
           ctx.capture(w, "switcher-\(name)")
           if let e = E2EInput.keyEvent(.keyDown, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyUp, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
-          // Posted events: give the queue a moment before checking.
-          await ctx.sleep(0.2)
-          ctx.expect(!env.recentPages.isOpen, "Escape cancels before Control is released")
+          try await ctx.waitUntil("Escape cancels before Control is released", timeout: 2) { !env.recentPages.isOpen }
           let order = ordered()
           let expected = order.count > 1 ? order[1].id : order.first?.id
           if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
-          await ctx.sleep(0.2)
-          ctx.expect(!env.recentPages.isVisible && !env.recentPages.isOpen, "a quick tap never reveals the card")
-          ctx.expect(env.context.activeTabID == expected, "Control release picks the previous page")
+          try await ctx.waitUntil("Control release picks the previous page", timeout: 2) { env.context.activeTabID == expected }
+          let revealed = await ctx.poll(timeout: RecentPagesSwitcher.revealDelay + 0.05) {
+            env.recentPages.isVisible || env.recentPages.isOpen
+          }
+          ctx.expect(!revealed, "a quick tap never reveals the card")
         }
       }
 
@@ -74,8 +74,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         let before = NSApp.appearance
         let agentsBefore = env.lazySearchAgents
         ctx.onCleanup { NSApp.appearance = before; env.lazySearchAgents = agentsBefore; env.recentPages.cancel() }
-        NSApp.appearance = NSAppearance(named: .darkAqua)
-        await ctx.sleep(1.2)
+        try await bar.setAppearance(.darkAqua)
         var frame = 0
         @MainActor func shot(_ flow: String) { frame += 1; ctx.capture(w, String(format: "flow-%@-%02d", flow, frame)) }
         @MainActor func typeSlowly(_ text: String, _ flow: String, every: Int = 1) async throws {
@@ -83,44 +82,44 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           for (i, c) in text.enumerated() {
             typed.append(c)
             try await bar.type(typed)
-            if (i + 1) % every == 0 || i == text.count - 1 { await ctx.sleep(0.25); shot(flow) }
+            if (i + 1) % every == 0 || i == text.count - 1 { try await bar.settle(); shot(flow) }
           }
         }
         try await bar.open()
         let snapshot = try ctx.unwrap(bar.model?.snapshot, "the bar's snapshot")
         let otherTab = snapshot.tabs.first { $0.workspaceID != snapshot.currentWorkspaceID && !$0.title.isEmpty }
-        bar.close()
+        try await bar.closeAndWait()
 
         try await ctx.step("site search") {
           frame = 0
-          try await bar.open(); await ctx.sleep(0.6); shot("sitesearch")
+          try await bar.open(); try await bar.settle(); shot("sitesearch")
           try await typeSlowly("yt", "sitesearch")
-          _ = bar.model?.handleTab(); await ctx.sleep(0.4); shot("sitesearch")
+          _ = bar.model?.handleTab(); try await bar.settle(); shot("sitesearch")
           try await typeSlowly("lofi beats", "sitesearch", every: 3)
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
         }
         try await ctx.step("find a mode by its name") {
           frame = 0
-          try await bar.open(); await ctx.sleep(0.4)
+          try await bar.open(); try await bar.settle()
           try await typeSlowly("wikipedia", "modename", every: 3)
           if let model = bar.model, let i = model.flatOptions.firstIndex(where: { if case .enterMode = $0.action { return true }; return false }) {
-            model.highlightedIndex = i; await ctx.sleep(0.3); shot("modename")
-            _ = model.handleTab(); await ctx.sleep(0.4); shot("modename")
+            model.highlightedIndex = i; try await bar.settle(); shot("modename")
+            _ = model.handleTab(); try await bar.settle(); shot("modename")
             try await typeSlowly("ada lovelace", "modename", every: 4)
           }
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
         }
         try await ctx.step("ask dew") {
           frame = 0
-          try await bar.open(); await ctx.sleep(0.4)
+          try await bar.open(); try await bar.settle()
           try await typeSlowly("what does this page say about pricing", "ask", every: 6)
-          bar.model?.highlightedIndex = 1; await ctx.sleep(0.4); shot("ask")
-          bar.close(); await ctx.sleep(0.3)
+          bar.model?.highlightedIndex = 1; try await bar.settle(); shot("ask")
+          try await bar.closeAndWait()
           try await bar.open()
           try await typeSlowly("ask", "ask")
-          _ = bar.model?.handleTab(); await ctx.sleep(0.4); shot("ask")
+          _ = bar.model?.handleTab(); try await bar.settle(); shot("ask")
           try await typeSlowly("is this worth reading", "ask", every: 5)
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
         }
         try await ctx.step("agents") {
           frame = 0
@@ -132,47 +131,47 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
              LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
              LazySearchAgent(id: "a6", name: "Muse", status: "active 1 hour ago", tabID: nil, isAsking: false, isWorking: false)]
           }
-          try await bar.open(); await ctx.sleep(0.6); shot("agents")
+          try await bar.open(); try await bar.settle(); shot("agents")
           try await typeSlowly("agents", "agents", every: 2)
-          _ = bar.model?.handleTab(); await ctx.sleep(0.5); shot("agents")
-          bar.model?.highlightedIndex = 1; await ctx.sleep(0.3); shot("agents")
-          bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.3); shot("agents")
+          _ = bar.model?.handleTab(); try await bar.settle(); shot("agents")
+          bar.model?.highlightedIndex = 1; try await bar.settle(); shot("agents")
+          bar.model?.manualUseSecondaryAction = true; try await bar.settle(); shot("agents")
           bar.model?.manualUseSecondaryAction = false
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
           env.lazySearchAgents = agentsBefore
         }
         if let word = LazySearchClimbBar.switchWord(snapshot) {
           try await ctx.step("switch to an open page first") {
             frame = 0
-            try await bar.open(); await ctx.sleep(0.4)
+            try await bar.open(); try await bar.settle()
             try await typeSlowly(word, "switch")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
           }
         }
         if let app = LazySearchClimbBar.appWithPlaces(snapshot) {
           try await ctx.step("an app's places") {
             frame = 0
-            try await bar.open(); await ctx.sleep(0.4)
+            try await bar.open(); try await bar.settle()
             try await typeSlowly(String(app.name.lowercased().prefix(4)), "app")
             if let model = bar.model, let i = model.flatOptions.firstIndex(where: { $0.action == .enterMode(.filter(.app(id: app.id, name: app.name))) }) {
-              model.highlightedIndex = i; await ctx.sleep(0.3); shot("app")
+              model.highlightedIndex = i; try await bar.settle(); shot("app")
             }
-            bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); await ctx.sleep(0.7); shot("app")
+            bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); try await bar.settle(); shot("app")
             if let place = bar.model?.appPlaces(app.id).dropFirst(2).first {
               try await typeSlowly(String(place.name.lowercased().prefix(4)), "app")
             }
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
           }
         }
         try await ctx.step("commands") {
           frame = 0
-          try await bar.open(); await ctx.sleep(0.5); shot("commands")
-          _ = bar.model?.handleTab(); await ctx.sleep(0.5); shot("commands")
+          try await bar.open(); try await bar.settle(); shot("commands")
+          _ = bar.model?.handleTab(); try await bar.settle(); shot("commands")
           try await typeSlowly("tid", "commands")
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
           try await bar.open()
           try await typeSlowly("/ spl", "commands")
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
         }
         try await ctx.step("remove a suggestion") {
           frame = 0
@@ -184,16 +183,16 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
             }
             return nil
           }()
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
           if let word {
             try await bar.open()
             try await typeSlowly(word, "remove", every: 3)
             if let model = bar.model, let i = model.flatOptions.firstIndex(where: \.isRemovablePage) {
-              model.highlightedIndex = i; await ctx.sleep(0.4); shot("remove")
-              model.removePage(model.flatOptions[i]); await ctx.sleep(0.6); shot("remove")
-              await ctx.sleep(0.8); shot("remove")
+              model.highlightedIndex = i; try await bar.settle(); shot("remove")
+              model.removePage(model.flatOptions[i]); try await bar.settle(); shot("remove")
+              try await bar.settle(); shot("remove")
             }
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
           }
         }
         try await ctx.step("paste and go") {
@@ -201,24 +200,41 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString("https://www.theverge.com/tech", forType: .string)
           env.copySeen = nil
-          try await bar.open(); await ctx.sleep(0.7); shot("paste")
-          bar.model?.togglePin(.side); await ctx.sleep(0.4); shot("paste")
+          try await bar.open(); try await bar.settle(); shot("paste")
+          bar.model?.togglePin(.side); try await bar.settle(); shot("paste")
           bar.model?.togglePin(.side)
-          bar.close(); await ctx.sleep(0.3)
+          try await bar.closeAndWait()
           env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
         }
         try await ctx.step("recent pages switcher") {
           frame = 0
-          env.modals.dismiss(); await ctx.sleep(0.4)
+          try await bar.closeAndWait()
+          let hasSwitcherPages = RecentPagesSwitcher.ordered(
+            tabs: env.context.tabs,
+            favorites: env.context.favoriteIDs.compactMap(env.context.tab),
+            workspaces: env.context.workspaces,
+            currentWorkspaceID: env.context.currentWorkspaceID,
+            activeTabID: env.context.activeTabID
+          ).count >= 2
           if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
-          for _ in 0..<3 {
+          defer {
+            if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
+          }
+          for step in 0..<3 {
+            let prev = env.recentPages.highlightedIndex
             if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
             if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
-            await ctx.sleep(0.35); shot("switcher")
+            if hasSwitcherPages {
+              if step == 0 {
+                try await ctx.waitUntil("switcher visible", timeout: 2) { env.recentPages.isVisible }
+              } else if env.recentPages.pages.count > 1 {
+                try await ctx.waitUntil("switcher moved", timeout: 2) { env.recentPages.highlightedIndex != prev }
+              }
+            }
+            try await bar.settle("switcher settled"); shot("switcher")
           }
           if let e = E2EInput.keyEvent(.keyDown, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
           if let e = E2EInput.keyEvent(.keyUp, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
-          if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
         }
       }
 
@@ -232,46 +248,47 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         ctx.onCleanup { NSApp.appearance = before; LazySearchRow.forceHover = false }
         try await bar.open()
         let site = bar.topSites(1).first.map { String($0.prefix(3)) } ?? "goo"
-        bar.close()
+        try await bar.closeAndWait()
         for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-          NSApp.appearance = NSAppearance(named: look)
-          await ctx.sleep(1.5)
+          try await bar.setAppearance(look)
           try await ctx.step("hints, \(name)") {
             let tag = "hints-B1-\(name)"
             LazySearchRow.forceHover = false
-            try await bar.open(); try await bar.type(site); await ctx.sleep(0.8)
+            try await bar.open(); try await bar.type(site); try await bar.settle()
             ctx.capture(w, "\(tag)-typing")
-            bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.5)
+            bar.model?.manualUseSecondaryAction = true; try await bar.settle()
             ctx.capture(w, "\(tag)-command")
             bar.model?.manualUseSecondaryAction = false
             // ⌥ held: its key down and tinted in the Replace chip.
             if let e = E2EInput.flagsChanged(.option, keyCode: 58, in: w) { E2EInput.dispatch(e) }
-            await ctx.sleep(0.5)
+            try await ctx.waitUntil("option held", timeout: 2) { bar.system.env.keyboard.currentModifiers.contains(.option) }
+            try await bar.settle()
             ctx.capture(w, "\(tag)-option")
             if let e = E2EInput.flagsChanged([], keyCode: 58, in: w) { E2EInput.dispatch(e) }
-            await ctx.sleep(0.3)
-            bar.model?.togglePin(.side); await ctx.sleep(0.5)
+            try await ctx.waitUntil("option released", timeout: 2) { !bar.system.env.keyboard.currentModifiers.contains(.option) }
+            try await bar.settle()
+            bar.model?.togglePin(.side); try await bar.settle()
             ctx.capture(w, "\(tag)-locked")
             bar.model?.togglePin(.side)
             // A search: nothing to duplicate, so no "Duplicate ⌘⏎".
-            try await bar.type("weather tomorrow"); await ctx.sleep(0.6)
+            try await bar.type("weather tomorrow"); try await bar.settle()
             ctx.capture(w, "\(tag)-search")
             // An open page of another workspace: "Duplicate ⌘⏎" on its row, ⌘ held presses its key in.
             if let snapshot = bar.model?.snapshot, let word = LazySearchClimbBar.switchWord(snapshot) {
-              try await bar.type(word); await ctx.sleep(0.4)
+              try await bar.type(word); try await bar.settle()
               // Under the top rows (Search, Ask Dew): the open page's row, highlighted.
               if let model = bar.model, let page = model.flatOptions.firstIndex(where: { $0.secondaryAction == .duplicate }) {
                 model.highlightedIndex = page
               }
-              await ctx.sleep(0.3)
+              try await bar.settle()
               ctx.capture(w, "\(tag)-duplicate")
-              bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.5)
+              bar.model?.manualUseSecondaryAction = true; try await bar.settle()
               ctx.capture(w, "\(tag)-duplicate-command")
               bar.model?.manualUseSecondaryAction = false
             }
             // "yt": "⇥ Search YouTube" at the end of the field; Tab, and the bar presses in, springs back, and a halo of
             // YouTube's color ripples out round it.
-            try await bar.type("yt"); await ctx.sleep(0.7)
+            try await bar.type("yt"); try await bar.settle()
             ctx.capture(w, "\(tag)-tab-hint")
             // Frames of the bar off the main thread (it runs the animation), about 60 a second for 1.4 s.
             let frames = LazySearchClimbBar.recordBar(window: w, seconds: 1.4)
@@ -282,14 +299,14 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
                 _ = ctx.attach(png, name: "\(tag)-site-f\(String(format: "%03d", i))-\(frame.ms)ms.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
               }
             }
-            await ctx.sleep(0.3)
+            try await bar.settle()
             ctx.capture(w, "\(tag)-site-settled")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
             LazySearchRow.forceHover = true
-            try await bar.open(); try await bar.type(site); await ctx.sleep(0.8)
+            try await bar.open(); try await bar.type(site); try await bar.settle()
             ctx.capture(w, "\(tag)-pointer")
             LazySearchRow.forceHover = false
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
           }
         }
       }
@@ -305,7 +322,7 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         let snapshot = try ctx.unwrap(bar.model?.snapshot, "the bar's snapshot")
         let workspace = snapshot.visibleWorkspaces.first { $0.id != snapshot.currentWorkspaceID && $0.title.count >= 3 }
         let otherTab = snapshot.tabs.first { $0.workspaceID != snapshot.currentWorkspaceID && !$0.title.isEmpty }
-        bar.close()
+        try await bar.closeAndWait()
         // Two agents as `AgentPresence` lists them: one asking on a page of another workspace, one at work here.
         let agents = [
           LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true, logo: "agent-claude"),
@@ -318,100 +335,98 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
         // An open page of another workspace, by the first word of its title (switching to it comes first).
         let switchWord = LazySearchClimbBar.switchWord(snapshot)
         for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-          NSApp.appearance = NSAppearance(named: look)
-          // The window and the bar redraw in the new appearance (0.4 s caught some light shots still dark).
-          await ctx.sleep(1.5)
+          try await bar.setAppearance(look)
           let tag = name
           try await ctx.step("states, \(tag)") {
             bar.system.env.lazySearchAgents = agentsBefore
-            try await bar.open(); await ctx.sleep(1.0); ctx.capture(w, "\(tag)-01-empty")
-            try await bar.type(site); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-02-site")
-            try await bar.type("weather tomorrow"); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-03-search")
-            try await bar.type("pin"); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-04-command")
-            try await bar.type("the"); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-05-many")
-            try await bar.type("zqxj vkq"); await ctx.sleep(0.4); ctx.capture(w, "\(tag)-06-no-results")
-            try await bar.type("what does this page say about pricing"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-11-ask")
-            try await bar.type("summ"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-12-ai-command")
+            try await bar.open(); try await bar.settle(); ctx.capture(w, "\(tag)-01-empty")
+            try await bar.type(site); try await bar.settle(); ctx.capture(w, "\(tag)-02-site")
+            try await bar.type("weather tomorrow"); try await bar.settle(); ctx.capture(w, "\(tag)-03-search")
+            try await bar.type("pin"); try await bar.settle(); ctx.capture(w, "\(tag)-04-command")
+            try await bar.type("the"); try await bar.settle(); ctx.capture(w, "\(tag)-05-many")
+            try await bar.type("zqxj vkq"); try await bar.settle(); ctx.capture(w, "\(tag)-06-no-results")
+            try await bar.type("what does this page say about pricing"); try await bar.settle(); ctx.capture(w, "\(tag)-11-ask")
+            try await bar.type("summ"); try await bar.settle(); ctx.capture(w, "\(tag)-12-ai-command")
             if let workspace {
-              try await bar.type(String(workspace.title.lowercased().prefix(4))); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-13-workspace")
+              try await bar.type(String(workspace.title.lowercased().prefix(4))); try await bar.settle(); ctx.capture(w, "\(tag)-13-workspace")
             }
             try await bar.type("")
             // Tab on the empty bar: every command.
-            _ = bar.model?.handleTab(); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-07-tab")
-            bar.close(); await ctx.sleep(0.3)
+            _ = bar.model?.handleTab(); try await bar.settle(); ctx.capture(w, "\(tag)-07-tab")
+            try await bar.closeAndWait()
             try await bar.open()
-            try await bar.type("/ tid"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-14-slash")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.type("/ tid"); try await bar.settle(); ctx.capture(w, "\(tag)-14-slash")
+            try await bar.closeAndWait()
             try await bar.open()
-            bar.model?.filter = .history; await ctx.sleep(0.8); ctx.capture(w, "\(tag)-08-history")
-            bar.close(); await ctx.sleep(0.3)
+            bar.model?.filter = .history; try await bar.settle(); ctx.capture(w, "\(tag)-08-history")
+            try await bar.closeAndWait()
             try await bar.open()
             try await bar.type("yt"); _ = bar.model?.handleTab()
-            try await bar.type("lofi beats"); await ctx.sleep(0.4); ctx.capture(w, "\(tag)-10-site-search")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.type("lofi beats"); try await bar.settle(); ctx.capture(w, "\(tag)-10-site-search")
+            try await bar.closeAndWait()
             try await bar.open()
-            try await bar.type("#"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-15-tags")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.type("#"); try await bar.settle(); ctx.capture(w, "\(tag)-15-tags")
+            try await bar.closeAndWait()
             try await bar.open()
-            try await bar.type(site); bar.model?.togglePin(.here); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-16-replace-locked")
+            try await bar.type(site); bar.model?.togglePin(.here); try await bar.settle(); ctx.capture(w, "\(tag)-16-replace-locked")
             bar.model?.togglePin(.here)
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
             // Agents: the empty bar with one asking and one at work, then one typed by name.
             bar.system.env.lazySearchAgents = { agents }
-            try await bar.open(); await ctx.sleep(0.8); ctx.capture(w, "\(tag)-17-agents")
-            try await bar.type("cla"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-18-agent-typed")
+            try await bar.open(); try await bar.settle(); ctx.capture(w, "\(tag)-17-agents")
+            try await bar.type("cla"); try await bar.settle(); ctx.capture(w, "\(tag)-18-agent-typed")
             try await bar.open()
-            bar.model?.enterMode(.filter(.agents)); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-21-agents-mode")
+            bar.model?.enterMode(.filter(.agents)); try await bar.settle(); ctx.capture(w, "\(tag)-21-agents-mode")
             // One agent's scope: Tab on Claude Code's row, then a reply typed.
             if let model = bar.model, let i = model.flatOptions.firstIndex(where: { $0.agentID == "a1" }) {
               model.highlightedIndex = i
-              _ = model.handleTab(); await ctx.sleep(0.5)
-              try await bar.type("the blue one"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-27-agent-scope")
+              _ = model.handleTab(); try await bar.settle()
+              try await bar.type("the blue one"); try await bar.settle(); ctx.capture(w, "\(tag)-27-agent-scope")
             }
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
             // An app's scope: Slack when the profile has been there, else the app with the most places.
             let scoped = LazySearchClimbBar.appWithPlaces(snapshot)
             if let app = scoped {
               try await bar.open()
-              try await bar.type(String(app.name.lowercased().prefix(3))); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-28-app-row")
-              bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); await ctx.sleep(0.8); ctx.capture(w, "\(tag)-29-app-scope")
+              try await bar.type(String(app.name.lowercased().prefix(3))); try await bar.settle(); ctx.capture(w, "\(tag)-28-app-row")
+              bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); try await bar.settle(); ctx.capture(w, "\(tag)-29-app-scope")
               if let second = bar.model?.appPlaces(app.id).dropFirst().first {
-                try await bar.type(String(second.name.lowercased().prefix(3))); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-30-app-scope-typed")
+                try await bar.type(String(second.name.lowercased().prefix(3))); try await bar.settle(); ctx.capture(w, "\(tag)-30-app-scope-typed")
               }
             }
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
             bar.system.env.lazySearchAgents = agentsBefore
             if let switchWord {
-              try await bar.type(switchWord); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-19-switch-first")
+              try await bar.type(switchWord); try await bar.settle(); ctx.capture(w, "\(tag)-19-switch-first")
             }
-            try await bar.type("youtube"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-20-mode-row")
-            try await bar.type("agents"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-24-agents-keyword")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.type("youtube"); try await bar.settle(); ctx.capture(w, "\(tag)-20-mode-row")
+            try await bar.type("agents"); try await bar.settle(); ctx.capture(w, "\(tag)-24-agents-keyword")
+            try await bar.closeAndWait()
             try await bar.open()
-            bar.model?.enterMode(.filter(.askDew)); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-22-ask-mode")
-            try await bar.type("is this worth reading"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-23-ask-mode-typed")
-            bar.close(); await ctx.sleep(0.3)
+            bar.model?.enterMode(.filter(.askDew)); try await bar.settle(); ctx.capture(w, "\(tag)-22-ask-mode")
+            try await bar.type("is this worth reading"); try await bar.settle(); ctx.capture(w, "\(tag)-23-ask-mode-typed")
+            try await bar.closeAndWait()
             // A page from history highlighted: its ✕.
             for (_, word) in bar.distinctivePages(12) {
               try await bar.type(word)
               guard let model = bar.model, let index = model.flatOptions.firstIndex(where: \.isRemovablePage) else { continue }
               model.highlightedIndex = index
-              await ctx.sleep(0.5); ctx.capture(w, "\(tag)-25-remove-x")
+              try await bar.settle(); ctx.capture(w, "\(tag)-25-remove-x")
               break
             }
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.closeAndWait()
             // Paste and Go: something just copied.
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("https://www.theverge.com/tech", forType: .string)
             bar.system.env.copySeen = nil
-            try await bar.open(); await ctx.sleep(0.8); ctx.capture(w, "\(tag)-26-paste-and-go")
-            bar.close(); await ctx.sleep(0.3)
+            try await bar.open(); try await bar.settle(); ctx.capture(w, "\(tag)-26-paste-and-go")
+            try await bar.closeAndWait()
             bar.system.env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
             if let tabID = bar.system.env.context.primaryTabID {
               bar.system.env.editTabURL(tabID)
               try await ctx.waitUntil("the bar edits the address", timeout: 3) { bar.system.currentLazySearchModel != nil }
-              await ctx.sleep(0.5); ctx.capture(w, "\(tag)-09-edit-address")
-              bar.close(); await ctx.sleep(0.3)
+              try await bar.settle(); ctx.capture(w, "\(tag)-09-edit-address")
+              try await bar.closeAndWait()
             }
           }
         }
@@ -607,6 +622,29 @@ final class LazySearchClimbBar {
     system.env.modals.dismiss()
   }
 
+  func settle(_ label: String = "bar at rest") async throws {
+    try await UISuites().windowAtRest(ctx, label, in: window)
+  }
+
+  /// Applies an app-level appearance and waits for the palette's system appearance input and window layers to settle.
+  /// Works even when a Magic-themed page overrides `window.appearance` independently of `NSApp.appearance`.
+  func setAppearance(_ look: NSAppearance.Name) async throws {
+    let dark = look == .darkAqua
+    NSApp.appearance = NSAppearance(named: look)
+    if let app = (NSApp.delegate as? AppDelegate)?.appState {
+      try await ctx.waitUntil("palette received \(dark ? "dark" : "light") appearance", timeout: 3) {
+        app.palette.systemIsDark == dark
+      }
+    }
+    try await settle("appearance settled (\(dark ? "dark" : "light"))")
+  }
+
+  func closeAndWait() async throws {
+    close()
+    try await ctx.waitUntil("Lazy Search closed", timeout: 3) { self.model == nil }
+    try await settle("bar closed")
+  }
+
   /// Replaces what's typed with `text`, one key at a time; records each key's time until the bar has it.
   func type(_ text: String) async throws {
     try await open()
@@ -632,7 +670,6 @@ final class LazySearchClimbBar {
         ctx.log("the bar didn't take a key (it has \(model.searchText.count) characters)")
       }
     }
-    await ctx.sleep(0.03)
   }
 
   func rows(limit: Int = 30) -> [LazySearchClimbReport.Row] {

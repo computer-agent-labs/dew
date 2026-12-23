@@ -23,7 +23,7 @@ extension CommandTrackSuites {
                        : "the list's height is worked out from its rows; the card draws its own shadow")
       let pageID = await d.e2eCreateTab(url: try ctx.fixture("/nav/a.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "page settled", in: w)
       defer { system.env.modals.dismiss() }
 
       system.run(.lazySearch)
@@ -32,7 +32,7 @@ extension CommandTrackSuites {
         w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
       }
       let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "Lazy Search open and settled", in: w)
 
       var keys: [Key] = []
       let text = "openthenewsreadermode"
@@ -40,7 +40,7 @@ extension CommandTrackSuites {
         let host0 = (CommandModalHostingView.layouts, CommandModalHostingView.layoutMs)
         let root0 = (SidebarCellCounters.rootLayouts, SidebarCellCounters.rootLayoutMs)
         await E2EInput.press(character, in: w)
-        await ctx.sleep(0.1)
+        await ctx.sleep(0.1)   // intentional 10 keys/s typing cadence for per-key layout metrics
         keys.append(Key(hostLayouts: CommandModalHostingView.layouts - host0.0, hostMs: CommandModalHostingView.layoutMs - host0.1,
                         rootLayouts: SidebarCellCounters.rootLayouts - root0.0, rootMs: SidebarCellCounters.rootLayoutMs - root0.1))
       }
@@ -55,7 +55,10 @@ extension CommandTrackSuites {
       ctx.metric("lazysearch_typing.root_layout_ms_per_key", samples: keys.map(\.rootMs))
 
       // The results settled: the list and the shadow fit them.
-      await ctx.sleep(1.0)
+      _ = try await ctx.waitUntilSteady("results settled", timeout: 5, interval: 0.05, consecutiveReads: 3) {
+        model.flatOptions.map(\.id)
+      }
+      try await UISuites().windowAtRest(ctx, "Lazy Search card settled", in: w)
       system.modalHostingView?.layoutSubtreeIfNeeded()
       let headers = LazySearchView.showsHeaders(model.filter)
       let cap = LazySearchView.snappedMaxHeight(model.sections, headers: headers).height

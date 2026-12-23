@@ -32,7 +32,7 @@ extension CommandTrackSuites {
       await c.e2eSeedHistory(count: 300)
       let pageID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
       try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "initial page settled", in: w)
       let keeps = !CommandModalLayer.rebuildsCommandBar
       ctx.log(keeps ? "the card is kept between openings" : "the card is made afresh at each opening (switch on)")
 
@@ -62,7 +62,7 @@ extension CommandTrackSuites {
       @MainActor func selectPage() async throws {
         await d.e2eSelectTab(id: pageID)
         try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "selected page settled", in: w)
       }
 
       /// Opens the bar its way from the page; `typing` goes with the opening key, in one go.
@@ -140,11 +140,12 @@ extension CommandTrackSuites {
       /// Reads what VoiceOver reads in `rect` until `done` holds of it (some elements are made at the first read, and
       /// the tree can trail the screen), for at most 3 s; the last read.
       @MainActor func readsSettled(in rect: NSRect, until done: ([String]) -> Bool) async -> [String] {
-        let deadline = Date().addingTimeInterval(3)
         var lines = reads(axElements(), in: rect)
-        while !done(lines), Date() < deadline {
-          await ctx.sleep(0.2)
-          lines = reads(axElements(), in: rect)
+        if !done(lines) {
+          _ = await ctx.poll(timeout: 3, interval: 0.05) {
+            lines = reads(axElements(), in: rect)
+            return done(lines)
+          }
         }
         return lines
       }
@@ -194,7 +195,7 @@ extension CommandTrackSuites {
       @MainActor func close(_ opener: String) async throws {
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("\(opener): Esc closes the bar", timeout: 3) { !c.e2eIsCommandBarOpen }
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "\(opener): closed bar settled", in: w)
       }
 
       // ⌘L opens with the page's address in the field, selected: it must come back the same, and selected.
@@ -202,9 +203,11 @@ extension CommandTrackSuites {
       // The command bar's layer goes into the window at its first opening (`MainWindowController.ensureCommandLayer`):
       // put it there now, empty, so the reading before any opening has the layer's own host as the readings after it do.
       (w.windowController as? MainWindowController)?.app.ensureOverlayLayer?(.command)
-      await ctx.sleep(0.3)
+      try await UISuites().windowAtRest(ctx, "command layer settled", in: w)
       _ = axElements()
-      await ctx.sleep(0.3)
+      _ = try await ctx.waitUntilSteady("accessibility tree settled", timeout: 3, interval: 0.05, consecutiveReads: 2) {
+        axElements().map(\.line)
+      }
       beforeAnyOpening = axElements()
 
       // Not ⌘T: its bar is the New Page's own search, drawn in the New Page's card, not this one (its own tests).
@@ -235,9 +238,9 @@ extension CommandTrackSuites {
             return Date().timeIntervalSince(rowsSince) >= 0.4
           }
           let steps = min(12, rows.count - 1)
-          for _ in 0..<steps {
+          for step in stride(from: 1, through: steps, by: 1) {
             await E2EInput.press(.downArrow, in: w)
-            await ctx.sleep(0.05)
+            _ = await ctx.poll(timeout: 0.5) { system.currentLazySearchModel?.highlightedIndex == step }
           }
           let walked = await ctx.poll(timeout: 3) { system.currentLazySearchModel?.highlightedIndex == steps }
           let after = c.e2eCommandBarResults().map(\.id)

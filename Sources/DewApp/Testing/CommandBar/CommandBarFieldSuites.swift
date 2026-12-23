@@ -31,7 +31,10 @@ extension CommandTrackSuites {
         if let caret { editor.setSelectedRange(NSRange(location: caret, length: 0)) }
         let expected = SlowSuggestions.suggestions(for: text)
         try await ctx.waitUntil("suggestions for \"\(text)\"", timeout: 5) { model.searchSuggestions == expected }
-        await ctx.sleep(0.3)
+        let expectedCaret = caret ?? (text as NSString).length
+        _ = await ctx.poll(timeout: 0.3) {
+          field.stringValue != text || model.searchText != text || editor.selectedRange().location != expectedCaret
+        }
       }
 
       try await ctx.step("caret moved back: the text after it stays") {
@@ -144,7 +147,7 @@ extension CommandTrackSuites {
         let recorder = recording && record ? E2EVideoRecorder(window: w, rect: region, fps: 30, seconds: 10) : nil
         let frames = ctx.artifactDirectory.appendingPathComponent("typing-\(E2EContext.slug(label))")
         ctx.onCleanup { _ = try? await recorder?.finish(to: frames) }
-        if recorder != nil { await ctx.sleep(0.4) }
+        if recorder != nil { await ctx.sleep(0.4) }   // intentional video recording lead-in
 
         let keys = NSApp.isActive && w.isKeyWindow ? "real keys, the app in front" : "into the field editor, the app behind"
         var typed = ""
@@ -179,7 +182,7 @@ extension CommandTrackSuites {
           }
           let until = ProcessInfo.processInfo.systemUptime + gap
           while ProcessInfo.processInfo.systemUptime < until {
-            await ctx.sleep(0.008)
+            await ctx.sleep(0.008)   // intentional typing-cadence gap so SiteSuggestions races with hesitant typing
             look("")
           }
         }
@@ -204,10 +207,9 @@ extension CommandTrackSuites {
           return model.searchSuggestions == SiteSuggestions.suggestions(for: typed)
         }
         if !settled { problems.append("the suggestions for \"\(typed)\" never came (the bar asked for \"\(model.searchText)\")") }
-        let until = ProcessInfo.processInfo.systemUptime + 0.6
-        while ProcessInfo.processInfo.systemUptime < until {
-          await ctx.sleep(0.008)
+        _ = await ctx.poll(timeout: 0.6, interval: 0.008) {
           look("")
+          return false
         }
         if forwardDelete, field.stringValue != typed { problems.append("the completion came back after fn-⌫: \"\(field.stringValue)\"") }
         ctx.log("\(label) (\(keys)):\n  " + timeline.joined(separator: "\n  "))
@@ -282,7 +284,7 @@ extension CommandTrackSuites {
         ctx.expectEqual(model.flatOptions.first?.id, "Search|query", "Search leads")
         ctx.expectEqual(model.flatOptions.first?.title, "tes", "Search row stays \"tes\"")
         ctx.expectEqual(model.ghostText.completion, "", "no ghost completion on Search row")
-        await ctx.sleep(0.2)
+        try await UISuites().windowAtRest(ctx, "suggestion rows settled", in: w)
         ctx.capture(w, "lazy-search-suggestions-tes")
       }
 
@@ -290,7 +292,7 @@ extension CommandTrackSuites {
         let firstSuggestion = try ctx.unwrap(model.flatOptions.firstIndex { $0.isSearchSuggestion && $0.title == "test" }, "test row")
         model.highlightedIndex = firstSuggestion
         ctx.expectEqual(model.ghostText.completion, "t", "gray suffix for highlighted suggestion")
-        await ctx.sleep(0.15)
+        try await UISuites().windowAtRest(ctx, "highlighted suggestion settled", in: w)
         ctx.capture(w, "lazy-search-suggestions-highlighted")
         editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
         try await ctx.waitUntil("Tab filled \"test\"", timeout: 3) { model.searchText == "test" && field.stringValue == "test" }
@@ -303,7 +305,7 @@ extension CommandTrackSuites {
           model.flatOptions.filter(\.isSearchSuggestion).map(\.title) == ["recipe", "recipe finder"]
         }
         ctx.expectEqual(model.flatOptions.first?.title, "reciepe", "Search row keeps typed text")
-        await ctx.sleep(0.15)
+        try await UISuites().windowAtRest(ctx, "typo suggestion rows settled", in: w)
         ctx.capture(w, "lazy-search-suggestions-typo")
       }
 
@@ -315,7 +317,7 @@ extension CommandTrackSuites {
 
 private struct SuggestionRowsFixture: SearchSuggestionsFetching {
   func suggestions(for query: String) async throws -> [String] {
-    try await Task.sleep(nanoseconds: 100_000_000)
+    try await Task.sleep(nanoseconds: 100_000_000)   // simulated network latency for async suggestions
     switch query.lowercased() {
     case "tes": return ["tes", "test", "tesla", "tesla stock"]
     case "reciepe": return ["recipe", "recipe finder", "recipes"]
@@ -333,7 +335,7 @@ private struct SiteSuggestions: SearchSuggestionsFetching {
   }
 
   func suggestions(for query: String) async throws -> [String] {
-    try await Task.sleep(nanoseconds: 250_000_000)
+    try await Task.sleep(nanoseconds: 250_000_000)   // simulated network latency for async suggestions
     return Self.suggestions(for: query)
   }
 }
@@ -343,7 +345,7 @@ private struct SlowSuggestions: SearchSuggestionsFetching {
   static func suggestions(for query: String) -> [String] { ["\(query) news"] }
 
   func suggestions(for query: String) async throws -> [String] {
-    try await Task.sleep(nanoseconds: 300_000_000)
+    try await Task.sleep(nanoseconds: 300_000_000)   // simulated network latency for async suggestions
     return Self.suggestions(for: query)
   }
 }

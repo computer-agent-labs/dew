@@ -115,7 +115,7 @@ extension CommandTrackSuites {
       ctx.expectEqual(prompt.username, "basic-user", "the username sent")
       ctx.expectEqual(prompt.password, "basic-pass", "the password the server took")
       ctx.expect(!prompt.editing, "a new login, not an update")
-      await ctx.sleep(0.4)
+      try await UISuites().windowAtRest(ctx, "save password modal settled", in: w)
       ctx.capture(w, prefix + "basic-auth-save-offer")
       passwords.confirmSave(host: prompt.host, originalUsername: prompt.username, username: prompt.username, password: prompt.password)
       system.env.modals.dismiss()
@@ -161,9 +161,11 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("Touch ID waits on the highlighted row", timeout: 10) {
           touchID.started > started && touchID.current?.isWaiting == true
         }
+        try await ctx.waitUntil("stand-in glyph painted", timeout: 3) {
+          touchID.current.flatMap { UISuites.firstDescendant(of: NSImageView.self, in: $0.view)?.image } != nil
+        }
       }
-      // The stand-in paints its glyph a moment after the wait starts.
-      await ctx.sleep(0.6)
+      try await UISuites().windowAtRest(ctx, "HTTP auth card settled", in: w)
       let modal = try ctx.unwrap(card(), "the card")
       ctx.expect(modal.username.value.isEmpty && modal.password.value.isEmpty, "nothing filled before the person's yes")
       return modal
@@ -219,8 +221,10 @@ extension CommandTrackSuites {
       // The list's last row, in Dew's order: whichever login that is, with its saved password.
       let login = question.logins[2]
       let saved = try ctx.unwrap(try? passwords.controller.store.password(host: login.host, username: login.username), "its password")
-      // As the list's touch: the stand-in paints its glyph a moment after the wait starts.
-      await ctx.sleep(0.6)
+      // Wait for the stand-in glyph to finish painting before touching it.
+      try await ctx.waitUntil("stand-in glyph painted", timeout: 3) {
+        touchID.current.flatMap { UISuites.firstDescendant(of: NSImageView.self, in: $0.view)?.image } != nil
+      }
       touchID.touch(recognized: true)
       do {
         try await ctx.waitUntil("filled with the clicked login", timeout: 10) {
@@ -259,16 +263,20 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("Touch ID waits on the picked row", timeout: 10) {
           touchID.started > started && touchID.current?.isWaiting == true
         }
-        await ctx.sleep(0.6)
+        try await ctx.waitUntil("stand-in glyph painted", timeout: 3) {
+          touchID.current.flatMap { UISuites.firstDescendant(of: NSImageView.self, in: $0.view)?.image } != nil
+        }
       }
+      try await UISuites().windowAtRest(ctx, "picked login row settled", in: w)
       ctx.capture(w, prefix + "basic-auth-list-two-logins")
       touchID.touch(recognized: true)
       try await ctx.waitUntil("filled with the picked login", timeout: 10) {
         modal.username.value == "basic-user" && modal.password.value == "basic-pass"
       }
       ctx.expect(modal.list?.isHidden == true, "the list closed with the fill")
-      await ctx.sleep(0.4)
-      ctx.expect(card() === modal, "a touch fills only: the card waits for Log In")
+      let dismissed = await ctx.poll(timeout: 0.4) { card() !== modal }
+      ctx.expect(!dismissed && card() === modal, "a touch fills only: the card waits for Log In")
+      try await UISuites().windowAtRest(ctx, "filled HTTP auth card settled", in: w)
       ctx.capture(w, prefix + "basic-auth-filled")
       modal.respond(true)
       try await ctx.waitUntil("signed in with the saved login", timeout: 15) { signedIn(on: other) }
