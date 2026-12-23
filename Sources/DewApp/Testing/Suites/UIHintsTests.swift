@@ -1385,9 +1385,27 @@ extension UISuites {
                         height: whole.height - room.top - room.bottom)
       let gotIt = inWindow(try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: panel), "Got it! on the card"))
       let pageRect = browser.view.convert(browser.view.bounds, to: nil)
-      // The page right under the card, clear of its tip and its clear room.
-      let below = NSPoint(x: card.midX, y: card.minY - 24)
-      ctx.expect(pageRect.contains(below), "the page lies under the card", "page \(pageRect), card \(card)")
+      // The page right under the card, clear of its tip and its clear room: the middle of a cell there, read from the page,
+      // since a fixed distance under the card can land in the grid's 2 px gap between rows, where nothing lights.
+      let under = NSPoint(x: card.midX, y: card.minY - 24)
+      ctx.expect(pageRect.contains(under), "the page lies under the card", "page \(pageRect), card \(card)")
+      let view = browser.view
+      let inView = view.convert(under, from: nil)
+      let viewport = try await ctx.js(browser, "[innerWidth, innerHeight]").array?.compactMap(\.double) ?? []
+      let css = viewport.count == 2 && view.bounds.width > 0 ? CGFloat(viewport[0]) / view.bounds.width : 1
+      let client = CGPoint(x: inView.x * css, y: (view.isFlipped ? inView.y : view.bounds.height - inView.y) * css)
+      // The first cell in the column nearest the point (the point may fall in the 2 px gap between two columns) whose
+      // middle is at or past it (further from the card).
+      let middle = try await ctx.js(browser, """
+        (() => { const x = \(client.x), y = \(client.y);
+          const off = r => x < r.left ? r.left - x : x >= r.right ? x - r.right : 0;
+          const r = [...document.querySelectorAll('.cell')].map(c => c.getBoundingClientRect())
+            .filter(r => (r.top + r.bottom) / 2 >= y).sort((a, b) => off(a) - off(b) || a.top - b.top)[0];
+          return r ? [(r.left + r.right) / 2, (r.top + r.bottom) / 2] : null; })()
+        """).array?.compactMap(\.double) ?? []
+      let cellMiddle = try ctx.unwrap(middle.count == 2 ? CGPoint(x: middle[0] / css, y: middle[1] / css) : nil, "a cell under the card")
+      let below = view.convert(NSPoint(x: cellMiddle.x, y: view.isFlipped ? cellMiddle.y : view.bounds.height - cellMiddle.y), to: nil)
+      ctx.expect(pageRect.contains(below) && below.y < card.minY, "the cell lies under the card", "cell \(below), card \(card)")
       ctx.log("card \(card), Got it! \(gotIt), page \(pageRect)")
 
       // On the page by the card: the page has the pointer (its moves, a lit cell, its crosshair).
@@ -1418,7 +1436,7 @@ extension UISuites {
       await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.minY + card.height * 0.5))
       ctx.expectEqual(HintChecks.buttonHover["main"], false, "Got it! goes out once the pointer leaves it")
 
-      // Back on the page: it has the pointer again (stay on `below`'s row so we don't land on a 2 px grid gap).
+      // Back on the page: it has the pointer again (staying in `below`'s cell, clear of the grid's gaps).
       await hid(to: below)
       await hid(to: NSPoint(x: below.x + 12, y: below.y))
       let back = await page()
