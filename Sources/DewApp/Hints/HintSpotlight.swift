@@ -93,18 +93,20 @@ struct HandCircle {
   private static let tilt: CGFloat = -0.012
 
   /// - Parameter hug: a big block (the open workspace list): a squarer oval close round it, not a round one that runs
-  ///   over the title above it and out of the sidebar.
+  ///   over the title above it and out of the sidebar. In a strip by the window's top or bottom edge there's no room past
+  ///   its corners: squarer still (not round the name alone), and closer, clear of the window's buttons beside it.
   init(around rect: CGRect, within bounds: CGRect, hug: Bool = false) {
     let (w, h) = (rect.width / 2, rect.height / 2)
     let wide = rect.width > rect.height * 2.2
-    roundness = hug ? 6 : wide ? 2.6 : 2
-    var rx = hug ? w + 16 : wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
+    let inStrip = hug && (rect.minY < bounds.minY + 16 || rect.maxY > bounds.maxY - 16)
+    roundness = inStrip ? (rect.height > 60 ? 11 : 5) : hug ? 6 : wide ? 2.6 : 2
+    var rx = inStrip ? w + 6 : hug ? w + 16 : wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
     let margin = 3 + Self.width / 2 + rx * Self.eggSize
     var midX = rect.midX
     let overLeft = (bounds.minX + margin) - (midX - rx), overRight = (midX + rx) - (bounds.maxX - margin)
     // Its fuller end is the one by the edge: fuller to the left there, it stopped short of the control's right end and ran
     // out past its left one.
-    egg = overRight > 0 && overLeft <= 0 ? -Self.eggSize : Self.eggSize
+    egg = (overRight > 0 || inStrip) && overLeft <= 0 ? -Self.eggSize : Self.eggSize
     if overLeft > 0 { rx -= overLeft / 2; midX += overLeft / 2 }
     if overRight > 0 { rx -= overRight / 2; midX -= overRight / 2 }
     var ry = hug ? h + 10 : wide ? h + max(8, rect.height * 0.3) : h + max(6, rect.height * 0.2)
@@ -293,7 +295,7 @@ final class HintSpotlightView: NSView {
                              appearance: appearance, keepsProgress: keepsProgress)
         } else if let line = placement.line, let target = placement.target {
           // The open workspace list is a tall block: the circle hugs it.
-          let hug: Bool = { if case .tour(let model) = content { return model.anchor == .workspaceRow && model.rowOpen && WorkspaceRowLayout.shared.isList }; return false }()
+          let hug: Bool = { if case .tour(let model) = content { return model.anchor == .workspaceName || model.anchor == .workspaceRow && model.rowOpen && WorkspaceRowLayout.shared.isList }; return false }()
           buildConnector(line: line, target: target, color: color, appearance: appearance, dark: dark, hug: hug, keepsProgress: keepsProgress)
         }
       }

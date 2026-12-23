@@ -1571,6 +1571,10 @@ final class HintEngineTests: XCTestCase {
     }
     XCTAssertTrue(TourScript.workspaceList(bar: false).body.contains("Pick a workspace here"))
     XCTAssertEqual(TourScript.workspaceList(bar: false).anchor, .workspaceRow)
+    // A strip with its picker closed: the name opens it, and has no ⋯ beside it.
+    XCTAssertTrue(TourScript.workspaceList(bar: false, open: false).body.contains("Click your workspace name"))
+    let onStrip = TourScript.copy(.workspaces, cohort: .fresh, row: true, rowOpen: false, fromCorner: false, moreButton: false)
+    XCTAssertTrue(onStrip.body.hasSuffix("Click your workspace name to see them all."), onStrip.body)
     XCTAssertEqual(HintCatalog.definition(.workspace)?.anchor, .workspaceRow, "follows corner box, workspace name, or column")
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)
@@ -1581,10 +1585,10 @@ final class HintEngineTests: XCTestCase {
       XCTAssertLessThanOrEqual(HintCatalog.plainText(hop.bodyWithoutKey).count, TourScript.bodyLimit, hop.bodyWithoutKey)
       XCTAssertFalse(hop.body.contains("+"), "no + button in the top workspace row")
       let tipBody = HintCatalog.workspaceTipBody(row: row)
-      XCTAssertTrue(tipBody.contains(row ? "bottom left" : "tile"), tipBody)
+      XCTAssertTrue(tipBody.contains(row ? "{box}" : "tile"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalog.plainText(tipBody).count, HintCatalog.bodyLimit, tipBody)
       XCTAssertTrue(HintCatalog.overviewTipBodyWithoutKey(row: row).contains(row ? "Show gallery view" : "All workspaces"))
-      XCTAssertTrue(HintCatalog.agentsHubTipBody(row: row).contains(row ? "box below" : "Agent hub"))
+      XCTAssertTrue(HintCatalog.agentsHubTipBody(row: row).contains(row ? "{box}" : "Agent hub"))
     }
     XCTAssertTrue(HintCatalog.workspaceTipBody(row: true, fromCorner: false).contains("workspace name"))
     XCTAssertTrue(HintCatalog.overviewTipBodyWithoutKey(row: true, fromCorner: false).contains("workspace name"))

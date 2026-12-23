@@ -224,6 +224,8 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case allWorkspacesButton
   /// The sidebar's bottom bar, corner to corner: the picker's box, the workspaces around the current one and the "+".
   case workspaceBar
+  /// The workspace's name in a strip across the window: a click opens the picker from it. The walkthrough's only.
+  case workspaceName
   /// The Focus mode button in the top bar.
   case focusModeButton
   /// The bottom-right "+" Create menu button in the sidebar.

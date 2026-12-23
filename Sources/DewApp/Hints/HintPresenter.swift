@@ -665,7 +665,7 @@ final class HintPresenter {
       fallthrough
     case .line:
       return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id, frame: frame), bounds: bounds, page: page,
-                                  prefers: id == .dewAgentButton || id == .sidebarToggle || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
+                                  prefers: id == .dewAgentButton || id == .sidebarToggle || id == .workspaceName || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
                                   line: HintLook.connector(tour: content.isMarked) == .line,
                                   enter: content.isMarked ? m.tourTitleLine : m.titleLine,
                                   meet: id == .workspaceRow ? Self.clearHeight(beside: frame, in: window)
@@ -719,7 +719,7 @@ final class HintPresenter {
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
-    case .allWorkspacesButton, .workspaceBar, .sidebarCreateButton, .agentsHubButton: 24
+    case .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton, .agentsHubButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
     case .sidebarPinned: 30
@@ -747,7 +747,7 @@ final class HintPresenter {
     case .sidebarParts, .nowPlayingCard: 12
     case .sidebarPinned, .sidebarPages, .sidebarSide, .newPageButton: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
-    case .allWorkspacesButton, .workspaceBar, .sidebarCreateButton, .agentsHubButton: 10
+    case .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton, .agentsHubButton: 10
     case .dewAgentSetupPrompt: 13.5
     case .dewAgentNewChat: 8
     case .dewAgentSetupPlan: 10

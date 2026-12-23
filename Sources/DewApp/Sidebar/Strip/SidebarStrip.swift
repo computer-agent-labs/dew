@@ -1865,6 +1865,7 @@ final class StripWorkspaceChip: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.popUpButton)
     ViewAnchors.anchor(self, "strip.workspace")
+    HintAnchors.tag(self, .workspaceName)
     Pointer.button(self) { true }
     // A new Text size: the name measured again.
     DewType.observe(self) { [weak self] in self?.needsLayout = true }

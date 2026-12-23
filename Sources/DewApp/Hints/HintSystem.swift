@@ -1517,7 +1517,7 @@ final class HintSystem {
   /// Includes `.opening` so Beat 1's card holds quietly with `waiting = true` until `.open` lands, while a canceled
   /// opening or later close (`.closing` / `.hidden`) cleanly restores Beat 1.
   private func workspaceRowShowsOpen(_ app: AppState?) -> Bool {
-    guard let app, rowIsOn(app), let row = app.workspaceRow else { return true }
+    guard let app, hasPicker(app), let row = app.workspaceRow else { return true }
     return row.phase == .open || row.phase == .opening
   }
 
@@ -2208,7 +2208,7 @@ final class HintSystem {
             "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.workspaceRow?.isInteractive ?? false)",
             "\(tourBackButton(tour.app))",
             "\(tour.app?.layout.showLeftPanel ?? false)",
-            "\(tour.app?.layout.leftPanelFloatingEnabled ?? false)",
+            "\(tour.app?.layout.leftPanelFloatingEnabled ?? false)", "\(tour.app?.layout.sidebarPlacement.isHorizontal ?? false)",
             "\(services.commandSystem?.env.modals.modal != nil)", "\(tour.app?.isAnyModalShowing ?? false)",
             "\(tour.app?.showsThemePicker ?? false)", "\(services.preferences.enableNudges)",
             "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
@@ -2256,6 +2256,10 @@ final class HintSystem {
       return
     }
 
+    // The sidebar step's parts are its column's: a strip across the window has none, so it's left out there, also when the
+    // sidebar is moved to one with the step's card up.
+    let onStrip = app.layout.sidebarPlacement.isHorizontal
+    if onStrip, run.step == .sidebar { run.prepared = false }
     if !run.prepared {
       guard tourMayPrepare(app) else {
         tour = run
@@ -2291,7 +2295,7 @@ final class HintSystem {
         tour = run
         return send(.tourStepDone(run.step, performed: false))
       case .sidebar:
-        guard let stage, run.leftOut?.contains(.sidebar) != true else {
+        guard let stage, !onStrip, run.leftOut?.contains(.sidebar) != true else {
           run.leftOut = (run.leftOut ?? []).union([.sidebar])
           tour = run
           return send(.tourStepDone(.sidebar, performed: false))
@@ -2481,7 +2485,8 @@ final class HintSystem {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, pinned: PinnedSection.isEnabled)
     } else if step == .workspaces && !tourAskedFor {
-      copy = TourScript.workspaceList(bar: app.map(tourCirclesBar) == true, fromCorner: app.map(opensFromCorner) ?? true)
+      copy = TourScript.workspaceList(bar: app.map(tourCirclesBar) == true, fromCorner: app.map(opensFromCorner) ?? true,
+                                      open: workspaceRowShowsOpen(app))
     } else {
       // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
       // with something in it.
@@ -2490,7 +2495,8 @@ final class HintSystem {
       let avail = askDewAvailability(in: app ?? keyApp)
       let hasPractice = services?.actions.hasAnyPracticePages ?? false
       let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
-      let rowOn = app.map(rowIsOn) ?? false
+      let onStrip = app?.layout.sidebarPlacement.isHorizontal == true
+      let rowOn = app.map(hasPicker) ?? false
       let fromCorner = app.map(opensFromCorner) ?? true
       let rowOpen = workspaceRowShowsOpen(app)
       copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, fromCorner: fromCorner,
@@ -2498,7 +2504,7 @@ final class HintSystem {
                              backButton: step == .workspaces && tourBackButton(app),
                              otherLocalWorkspace: otherLocal, newChat: newChat,
                              setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater,
-                             list: rowOn && WorkspaceRowLayout.shared.isList,
+                             list: rowOn && WorkspaceRowLayout.shared.isList, moreButton: !onStrip,
                              doneButton: app.map { PageRowLayout($0.preferences.buttonLayout).shows(.pageDone) } ?? true)
     }
     return app.map { asksForSidebar(step, in: $0) } == true ? TourScript.openSidebar(copy) : copy
@@ -2759,13 +2765,23 @@ final class HintSystem {
   /// The workspace picker is on in this window (Classic sidebar off).
   private func rowIsOn(_ app: AppState) -> Bool { app.workspaceRow?.isOn == true }
 
-  /// The workspace picker opens from the bottom-left box in `app` (rather than the workspace title when the box is hidden).
-  private func opensFromCorner(_ app: AppState) -> Bool { app.workspaceRow?.opensFromCorner == true }
+  /// `app`'s window has the picker: the setting is on, or the strip floats, which shows the workspace's name either way
+  /// (docked with the Classic sidebar, the workspaces are in the column beside it).
+  private func hasPicker(_ app: AppState) -> Bool {
+    rowIsOn(app) || app.layout.sidebarPlacement.isHorizontal && app.layout.leftPanelFloatingEnabled
+  }
+
+  /// The workspace picker opens from the bottom-left box in `app` (rather than the workspace title when the box is hidden,
+  /// or on a strip across the window).
+  private func opensFromCorner(_ app: AppState) -> Bool {
+    app.workspaceRow?.opensFromCorner == true && !app.layout.sidebarPlacement.isHorizontal
+  }
 
   /// The bottom bar shows the tour's starting workspace in `app` (the row on, hopped away from it): the Workspaces step
   /// rings it there as the way back.
   private func tourBackButton(_ app: AppState?) -> Bool {
-    guard let app, rowIsOn(app), let stage = currentStageWorkspace(for: app), app.currentWorkspace !== stage else { return false }
+    guard let app, rowIsOn(app), !app.layout.sidebarPlacement.isHorizontal, let stage = currentStageWorkspace(for: app),
+          app.currentWorkspace !== stage else { return false }
     return app.workspaceRow?.inBottomBar.contains(stage.id) == true
   }
 
@@ -2901,10 +2917,14 @@ final class HintSystem {
       let pinned = app?.currentWorkspace?.tabs.first { $0.id == page }?.pinned == true
       return pinned ? .playgroundPageRow : anchor
     case .homeWorkspaceTile:
-      return HintAnchors.visibleFrame(.homeWorkspaceTile, in: window) == nil ? .workspaceRow : anchor
+      return HintAnchors.visibleFrame(.homeWorkspaceTile, in: window) == nil ? tourAnchor(.workspaceRow, in: window) : anchor
+    case .workspaceRow:
+      // A strip with its picker closed: the workspace's name, which opens it.
+      return HintAnchors.visibleFrame(.workspaceRow, in: window) == nil && app?.layout.sidebarPlacement.isHorizontal == true
+        ? .workspaceName : anchor
     case .workspaceBar:
       // Everything taken off the bar: what opens the picker.
-      return HintAnchors.visibleFrame(.workspaceBar, in: window) == nil ? .workspaceRow : anchor
+      return HintAnchors.visibleFrame(.workspaceBar, in: window) == nil ? tourAnchor(.workspaceRow, in: window) : anchor
     default:
       return anchor
     }

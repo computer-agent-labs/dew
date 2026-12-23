@@ -52,6 +52,8 @@ final class WorkspaceRowView: NSView {
   /// The tiles (faded in after the material).
   private let content = Flipped()
   private var footer: (view: NSView, height: CGFloat)?
+  /// What Tips point at in the open row's place (set before `install`): the strip's holds the workspace's name too.
+  var hintSpot: NSView?
   /// The sidebar's picker ends with it; the strip's has its own footer.
   private var pinned: WorkspacePickerFooter?
   var pinnedHeight: CGFloat { pinned?.height ?? 0 }
@@ -194,9 +196,9 @@ final class WorkspaceRowView: NSView {
     // Tips point at the open row (WorkspaceRowPlacement's `.hintAnchor(.workspaceRow, when: controller.isInteractive)`).
     hintObservation = StateObservation(value: { [weak self] in self?.controller?.isInteractive ?? false }, changed: { [weak self] _ in
       guard let self else { return }
-      HintAnchors.tag(self, .workspaceRow, when: self.controller?.isInteractive ?? false)
+      HintAnchors.tag(self.hintSpot ?? self, .workspaceRow, when: self.controller?.isInteractive ?? false)
     })
-    HintAnchors.tag(self, .workspaceRow, when: controller.isInteractive)
+    HintAnchors.tag(hintSpot ?? self, .workspaceRow, when: controller.isInteractive)
     if footer == nil {
       let made = WorkspacePickerFooter(app: app)
       made.heightChanged = { [weak self, weak made] in

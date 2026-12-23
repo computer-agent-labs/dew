@@ -250,7 +250,7 @@ public enum HintCatalog {
       netNeeds: .all([.stat(.workspaces, atLeast: 3), .flag(.regularWorkspace)]),
       copy: HintCopy(icon: "dew.clutterBox", title: "See every workspace",
                      body: "Spot any open page across all your workspaces in one view. Press {keys}.",
-                     bodyWithoutKey: "See the pages of every workspace at once. Click the box at the bottom left, then Show gallery view.")),
+                     bodyWithoutKey: "See the pages of every workspace at once. Click the {box} icon, then Show gallery view.")),
     // The page list no longer fits the sidebar: a folder when one site has three loose pages or more.
     HintDefinition(
       id: .folder, priority: 4, style: .card, anchor: .folderTarget, on: [.pageOpened],
@@ -281,7 +281,7 @@ public enum HintCatalog {
       mastery: [.agentsHubOpened], byUse: 90 * 60,
       netNeeds: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
       copy: HintCopy(icon: "terminal", title: "Open \(Workspace.agentsTitle)",
-                     body: "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the box below and pick it.")),
+                     body: "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the {box} icon and pick it.")),
     // Inside Agents hub A: anchored beside + New chat.
     HintDefinition(
       id: .agentsNewChat, priority: 5, style: .card, anchor: .agentsNewChatButton, on: [.agentsHubOpened],
@@ -515,7 +515,7 @@ public enum HintCatalog {
   public static func workspaceTipBody(row: Bool, fromCorner: Bool = true) -> String {
     guard row else { return "Each tile is one of your workspaces. Click one to switch." }
     return fromCorner
-      ? "Swipe on the sidebar or use the bar below. Click the box at the bottom left to see them all."
+      ? "Swipe on the sidebar or use the bar below. Click the {box} icon to see them all."
       : "Swipe on the sidebar or use the bar below. Click your workspace name to see them all."
   }
 
@@ -532,7 +532,7 @@ public enum HintCatalog {
   public static func overviewTipBodyWithoutKey(row: Bool, fromCorner: Bool = true) -> String {
     guard row else { return "Spot any open page across all your workspaces in one view. Click All workspaces." }
     return fromCorner
-      ? "See the pages of every workspace at once. Click the box at the bottom left, then Show gallery view."
+      ? "See the pages of every workspace at once. Click the {box} icon, then Show gallery view."
       : "See the pages of every workspace at once. Click your workspace name, then Show gallery view."
   }
 
@@ -540,7 +540,7 @@ public enum HintCatalog {
   public static func agentsHubTipBody(row: Bool, fromCorner: Bool = true) -> String {
     guard row else { return "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click Agent hub in the sidebar." }
     return fromCorner
-      ? "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the box below and pick it."
+      ? "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click the {box} icon and pick it."
       : "Run Claude Code, Codex, and Dew Agent threads with their own pages. Click your workspace name and pick it."
   }
 }
@@ -703,10 +703,11 @@ public enum TourScript {
 
   /// The first run's Workspaces step. `bar`: the workspaces are in the sidebar's bottom bar, which it circles whole; else
   /// (the workspace column, or a strip across the window with its picker opened) it points at the workspaces themselves.
-  public static func workspaceList(bar: Bool, fromCorner: Bool = true) -> TourCopy {
+  /// `open`: false on a strip with its picker closed, where it points at the workspace's name.
+  public static func workspaceList(bar: Bool, fromCorner: Bool = true, open: Bool = true) -> TourCopy {
     let what = "Keep each project in its own workspace."
     let switching = "Click any workspace icon in the row to switch to it."
-    let body = !bar ? "\(what) Pick a workspace here to switch."
+    let body = !bar ? open ? "\(what) Pick a workspace here to switch." : "\(what) Click your workspace name to see them all."
       : fromCorner ? "\(what) Click the {box} icon to see them all. \(switching)"
       : "\(what) \(switching) To see them all, click the workspace name at the top."
     return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body, command: nil, anchor: bar ? .workspaceBar : .workspaceRow)
@@ -715,13 +716,13 @@ public enum TourScript {
   /// `doneButton`: page rows show their ✓ (the person didn't hide it); without it the Done step asks for the row's menu.
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks"). `setupRun`:
   /// onboarding's setup that ran during the tour, as its card shows it. `setupWaits`: the person chose to see that
-  /// setup later: the last card says where it is.
+  /// setup later: the last card says where it is. `moreButton`: the workspace's name has its ⋯ beside it (a strip's has none).
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
                           rowOpen: Bool = true, fromCorner: Bool = true, setup: SetupCounts? = nil,
                           dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, backButton: Bool = false, otherLocalWorkspace: Bool = false,
                           newChat: Bool = false, setupRun: TourSetupCard? = nil, setupWaits: Bool = false,
-                          list: Bool = false, doneButton: Bool = true) -> TourCopy {
+                          list: Bool = false, moreButton: Bool = true, doneButton: Bool = true) -> TourCopy {
     let availability = dewAgentAvailability ?? (dewAgent ? .ready(panelOpen: false) : .unavailable)
     let dewAgentReady: Bool = { if case .ready = availability { true } else { false } }()
     switch step {
@@ -780,14 +781,15 @@ public enum TourScript {
                  command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
       }
       if row && !rowOpen {
+        let edit = moreButton ? ", or {more} to edit it" : ""
         if fromCorner {
           return card(cohort == .imported
             ? "Your spaces came over as workspaces. Click the {box} icon to see them all."
             : "Keep each project in its own workspace. Click the {box} icon to see them all.")
         }
         return card(cohort == .imported
-          ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."
-          : "Keep each project in its own workspace. Click your workspace name to see them all, or {more} to edit it.")
+          ? "Your spaces came over as workspaces. Click your workspace name to see them all\(edit)."
+          : "Keep each project in its own workspace. Click your workspace name to see them all\(edit).")
       }
       // `list`: the picker shows its workspaces as a list, each by its name (`WorkspaceRowLayout`).
       if row {

@@ -5,6 +5,8 @@ import DewCore
 @MainActor
 final class StripWorkspaceDrop: NSObject {
   let row = WorkspaceRowView()
+  /// The workspace's name in the strip and the list from it, as one frame for Tips to circle.
+  private let hintSpot = HintAnchorSpot()
   private unowned let app: AppState
   private weak var chip: StripWorkspaceChip?
   private weak var strip: SidebarStrip?
@@ -25,7 +27,9 @@ final class StripWorkspaceDrop: NSObject {
     opensUp = app.layout.sidebarPlacement == .bottom
     super.init()
     footer.create.stripDrop = self
+    strip.addSubview(hintSpot)
     strip.addSubview(row)
+    row.hintSpot = hintSpot
     row.opensUp = opensUp
     row.installFooter(footer, height: StripWorkspaceRowFooter.height)
     app.workspaceRow.attachStripDrop(self)
@@ -143,6 +147,7 @@ final class StripWorkspaceDrop: NSObject {
   func closeCreateMenu() { footer.create.close() }
 
   @objc private func placeCreateMenu() {
+    hintSpot.frame = row.frame.union(groupFrame)
     // Keep the footer's "+" drop target registered at its current window frame whenever the row moves (2026-12-06).
     if !footer.create.isHidden { footer.create.needsLayout = true }
     guard let menu = createMenu, let strip else { return }
@@ -189,6 +194,8 @@ final class StripWorkspaceDrop: NSObject {
     app.workspaceRow.detachStripDrop(self)
     row.uninstall()
     row.removeFromSuperview()
+    HintAnchors.untag(hintSpot)
+    hintSpot.removeFromSuperview()
   }
 }
 

@@ -1931,29 +1931,24 @@ extension UISuites {
         _ = try await ctx.workspace(d, name, tree: [("page \(name)", [])], urls: [try ctx.fixture("/tab", ["n": name])])
       }
       let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
-      // (A strip across the window has no bottom bar: the picker opens there and the card points at it.)
+      // (A strip across the window has no bottom bar and no sidebar parts: the walkthrough starts on this step there, with the
+      // workspace's name and the picker open from it circled together; with the picker closed, the name alone. The first one
+      // is moved there from the left on the first card, so its picker comes in closed.)
       for (placed, scheme) in [(SidebarPlacement.top, ColorSchemeSetting.light), (.bottom, .light), (.right, .dark), (.left, .light)] {
         let name = "\(placed.rawValue), \(scheme.rawValue)", strip = placed.isHorizontal
         NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
         app.preferences.colorScheme = scheme
         app.updatePalette()
-        app.sidebarPlacement = placed
+        app.sidebarPlacement = placed == .top ? .left : placed
         await ctx.sleep(0.6)
         ctx.expect(hints.setupFinished(cohort: .fresh, tour: true), "\(name): the walkthrough starts")
-        var looked = false
-        for _ in 0..<8 where hints.tourStep != .workspaces {
+        if placed == .top {
+          try await wait(ctx, hints, "\(name): the sidebar's card on the left") { hints.tourCard?.step == .sidebar && hints.tourCard?.hidden == false }
+          app.sidebarPlacement = placed
+        }
+        for _ in 0..<8 where !strip && hints.tourStep != .workspaces {
           let (step, card) = (hints.tourStep, hints.tourCard)
-          if strip {
-            // (Its first card points at the sidebar's column, which a strip hasn't: stepped past here.)
-            try await wait(ctx, hints, "\(name): the walkthrough is on a step") { hints.tourCard != nil }
-            if !looked {
-              looked = true
-              await ctx.sleep(4)
-              ctx.capture(w, "first-card-\(placed.rawValue)-hidden-\(hints.tourCard?.hidden == true)")
-            }
-          } else {
-            try await wait(ctx, hints, "\(name): the card before it") { hints.tourCard?.hidden == false }
-          }
+          try await wait(ctx, hints, "\(name): the card before it") { hints.tourCard?.hidden == false }
           hints.tourShowMe()
           _ = await ctx.poll(timeout: 4) { hints.tourStep != step || hints.tourCard != card }
         }
@@ -1962,16 +1957,82 @@ extension UISuites {
         }
         await ctx.sleep(1.8)
         let card = try ctx.unwrap(hints.tourCard, "\(name): the card")
-        ctx.expectEqual(app.workspaceRow.isVisible, strip, "\(name): the picker is \(strip ? "open" : "closed")")
-        ctx.expectEqual(card.anchor, strip ? .workspaceRow : .workspaceBar, "\(name): what it points at")
+        let open = placed == .bottom
+        ctx.expectEqual(app.workspaceRow.isVisible, open, "\(name): the picker is \(open ? "open" : "closed")")
+        ctx.expectEqual(card.anchor, !strip ? .workspaceBar : open ? .workspaceRow : .workspaceName, "\(name): what it points at")
         ctx.expect(card.bodyParts.contains(.icon("box")) == !strip, "\(name): its words show the box's icon only with a box", cardWords(card.bodyParts))
         if !strip {
           let bar = try ctx.unwrap(HintAnchors.visibleFrame(.workspaceBar, in: w), "\(name): the bottom bar")
           let ring = try ctx.unwrap(HintPresenter.lastShown?.placement?.target, "\(name): its circle")
           ctx.expect(abs(ring.width - bar.width) <= 8 && abs(ring.midX - bar.midX) <= 1, "\(name): the circle is round the whole bar",
                      "circle \(ring), bar \(bar)")
+        } else {
+          let content = try ctx.unwrap(w.contentView, "the window's content").bounds
+          let chip = try ctx.unwrap(E2EViewFrames.frame("strip.workspace", in: w), "\(name): the workspace's name")
+          let ring = try ctx.unwrap(HintPresenter.lastShown?.placement?.target, "\(name): its circle")
+          // (The circle is from the window's top left.)
+          let held = CGRect(x: chip.minX, y: content.height - chip.maxY, width: chip.width, height: chip.height)
+          ctx.expect(ring.contains(held), "\(name): the circle holds the workspace's name with its list", "circle \(ring), name \(held)")
+          // As it's drawn: past the pen's start, a little inside, no part of it runs over the name or its icon.
+          let line = HandCircle(around: ring, within: content, hug: true).samples().filter { $0.along > 0.2 }.map(\.point)
+          let over = line.filter { held.insetBy(dx: 8, dy: 5).contains($0) }
+          ctx.expect(over.isEmpty, "\(name): the drawn circle runs over none of the name", "\(over.prefix(3)) in \(held)")
         }
         keepWithCard(ctx, w, "first-run-\(placed.rawValue)-\(scheme.rawValue)")
+        if placed == .bottom {
+          // Closed by the person, or by going to another app: the card stays, on the name that opens it again.
+          app.workspaceRow.dismiss()
+          try await wait(ctx, hints, "\(name): the picker closed, the card is on the workspace's name", timeout: 6) {
+            !app.workspaceRow.isVisible && hints.tourCard?.anchor == .workspaceName && hints.tourCard?.hidden == false
+          }
+          ctx.expect(cardWords(hints.tourCard?.bodyParts ?? []).contains("Click your workspace name"), "\(name): and says so",
+                     cardWords(hints.tourCard?.bodyParts ?? []))
+          await ctx.sleep(1.8)
+          keepWithCard(ctx, w, "first-run-\(placed.rawValue)-closed")
+          // With the Classic sidebar a docked strip shows no name: the workspaces are in the column beside it.
+          await ctx.classicSidebarSwitchShown()
+          app.setBoolPreference(.classicSidebar, true)
+          try await wait(ctx, hints, "\(name): with the Classic sidebar, the card is on the column and its words fit it", timeout: 6) {
+            hints.tourCard?.anchor == .workspaceRow && hints.tourCard?.hidden == false
+              && cardWords(hints.tourCard?.bodyParts ?? []).contains("Pick a workspace here")
+          }
+          await ctx.sleep(1.8)
+          keepWithCard(ctx, w, "first-run-\(placed.rawValue)-classic")
+          app.setBoolPreference(.classicSidebar, false)
+          try await wait(ctx, hints, "\(name): and back on the name", timeout: 6) {
+            hints.tourCard?.anchor == .workspaceName && hints.tourCard?.hidden == false
+          }
+          app.workspaceRow.pinOpen()
+          try await wait(ctx, hints, "\(name): opened again, it's on the list", timeout: 6) {
+            hints.tourCard?.anchor == .workspaceRow && hints.tourCard?.hidden == false
+          }
+          // The whole walkthrough, from Help: its Workspaces step asks for the picker at the name, and Show me opens it.
+          hints.send(.tourSkip)
+          try await wait(ctx, hints, "\(name): that one is over") { !hints.isTourRunning }
+          TipsE2E.leaveLanding(app)
+          hints.restartTour()
+          try await wait(ctx, hints, "\(name): from Help, it starts past the sidebar's cards", timeout: 8) {
+            hints.isTourRunning && hints.tourStep != .sidebar && hints.tourCard != nil
+          }
+          for _ in 0..<4 where hints.tourStep != .workspaces {
+            let step = try ctx.unwrap(hints.tourStep, "\(name): its step")
+            hints.send(.tourStepDone(step, performed: false))
+            _ = await ctx.poll(timeout: 4) { hints.tourStep != step }
+          }
+          try await wait(ctx, hints, "\(name): from Help, the card is on the name", timeout: 8) {
+            hints.tourStep == .workspaces && hints.tourCard?.anchor == .workspaceName && hints.tourCard?.hidden == false
+          }
+          hints.tourShowMe()
+          try await wait(ctx, hints, "\(name): Show me opens the list and the card goes to it", timeout: 6) {
+            app.workspaceRow.isInteractive && hints.tourCard?.anchor == .workspaceRow && hints.tourCard?.hidden == false
+          }
+        }
+        if placed == .top {
+          app.sidebarPlacement = .left
+          try await wait(ctx, hints, "\(name): moved back to the left, the card is on the bottom bar", timeout: 8) {
+            hints.tourCard?.anchor == .workspaceBar && hints.tourCard?.hidden == false && !app.workspaceRow.isVisible
+          }
+        }
         if placed != .left {
           hints.send(.tourSkip)
           try await wait(ctx, hints, "\(name): that walkthrough is over") { !hints.isTourRunning && cardPanel(w) == nil }
