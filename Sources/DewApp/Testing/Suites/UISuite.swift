@@ -2347,6 +2347,8 @@ final class UISuites: E2ESuiteProvider {
       addExtensionWindowTests(s)
       // An extension's key that is also Dew's is told and shown in Settings (UIExtensionKeyClashTests.swift)
       addExtensionKeyClashTests(s)
+      // The windows an extension's offscreen document opens (UIOffscreenWindowTests.swift)
+      addOffscreenWindowTests(s)
 
       // MARK: The find bar has the band's look from the start (UIFindBarTests.swift)
       addFindBarTests(s)

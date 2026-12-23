@@ -1,0 +1,35 @@
+diff --git a/cef/libcef/browser/browser_info_manager.cc b/cef/libcef/browser/browser_info_manager.cc
+index bb98b3e..6302ae2 100644
+--- a/cef/libcef/browser/browser_info_manager.cc
++++ b/cef/libcef/browser/browser_info_manager.cc
+@@ -27,6 +27,8 @@
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/browser/web_ui_controller.h"
+ #include "content/public/common/url_constants.h"
++#include "extensions/browser/view_type_utils.h"
++#include "extensions/common/mojom/view_type.mojom.h"
+ 
+ // Dew (patch 0057): DevTools may dock in a CEF page's window
+ // (dew_devtools_dock_v1 turned it on). Defined in devtools_window.cc.
+@@ -132,10 +134,20 @@ bool CefBrowserInfoManager::CanCreateWindow(
+   params.user_gesture = user_gesture;
+ 
+   CefRefPtr<CefBrowserHostBase> browser;
+-  if (!MaybeAllowNavigation(opener, params, browser) || !browser) {
++  if (!MaybeAllowNavigation(opener, params, browser)) {
+     // Cancel the popup.
+     return false;
+   }
++  if (!browser) {
++    // Dew (patch 0113): an extension's offscreen document, and a site framed in
++    // one, may open windows, as in Chrome. It never has a CEF browser: its
++    // ExtensionHost gives the new page to a Browser of its own, and CEF makes
++    // that one's host (ChromeBrowserDelegate::SetAsDelegate). Any other page
++    // without a CEF browser opens none.
++    return extensions::GetViewType(
++               content::WebContents::FromRenderFrameHost(opener)) ==
++           extensions::mojom::ViewType::kOffscreenDocument;
++  }
+ 
+   CefRefPtr<CefClient> client = browser->GetClient();
+   bool allow = true;

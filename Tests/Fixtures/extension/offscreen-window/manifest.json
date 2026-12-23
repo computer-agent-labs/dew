@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Dew E2E Offscreen Window",
+  "version": "1.0",
+  "description": "E2E fixture: a site framed in the extension's offscreen document opens a window and hands its answer up.",
+  "permissions": ["offscreen", "tabs"],
+  "background": {"service_worker": "sw.js"}
+}

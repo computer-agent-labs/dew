@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Site</title>
+<script>
+  // Framed in the extension: it opens the window by itself, with no click in it, and hands what comes back up.
+  const up = (seen) => parent.postMessage({seen}, '*');
+  addEventListener('message', (e) => {
+    if (e.data && e.data.answer) return up({answer: e.data.answer});
+    if (!e.data || !e.data.open) return;
+    const w = window.open(e.data.open, 'provider', e.data.plain ? '' : 'popup,width=500,height=600');
+    up({made: !!w});
+    const timer = w && setInterval(() => { if (w.closed) { clearInterval(timer); up({closed: true}); } }, 50);
+  });
+</script>
