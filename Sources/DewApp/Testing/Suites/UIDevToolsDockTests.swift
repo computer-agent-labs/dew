@@ -62,7 +62,7 @@ extension UISuites {
         if side != "bottom", let full, let now = await innerWidth(b) {
           ctx.expect(now < full - 40, "\(side): the page lays out narrower beside DevTools (\(Int(full)) → \(Int(now)) px)")
         }
-        try await self.windowAtRest(ctx, "dock-\(side) settled", in: w)
+        await DevToolsDockE2E.painted(ctx, "dock-\(side)", b, in: w)
         ctx.capture(w, "dock-\(side)")
         try await undock(ctx, b)
       }
@@ -78,7 +78,7 @@ extension UISuites {
       let window = try ctx.unwrap(found, "DevTools' window")
       ctx.onCleanup { if window.isVisible { window.close() } }
       ctx.expect(DewEngineBootstrap.devToolsDockFrames(b)?.devTools == nil, "undocked, nothing is docked in the page")
-      try await self.windowAtRest(ctx, "undocked DevTools window settled", in: window)
+      await DevToolsDockE2E.painted(ctx, "undocked DevTools window", b, in: window)
       ctx.capture(window, "undocked")
     }
 
@@ -87,21 +87,21 @@ extension UISuites {
       try requireDock(ctx)
       let (d, w, a, b) = try await page(ctx, "Dock switch", n: "dock2")
       let docked = try await dock(ctx, b, "right")
-      try await self.windowAtRest(ctx, "docked page settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "docked page", b, in: w)
       ctx.capture(w, "switch-1-docked")
       try await ctx.clickRow(d, w, a["other"])
       let other = try await ctx.readyBrowser(d, w, a["other"])
       ctx.expect(DewEngineBootstrap.devToolsDockFrames(other)?.devTools == nil, "the other page has no DevTools")
       ctx.expect(b.view.window == nil || !b.view.isDescendant(of: w.contentView!) || b.view.isHidden,
                  "the first page, DevTools with it, is out of the window")
-      try await self.windowAtRest(ctx, "other page settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "other page", other, in: w)
       ctx.capture(w, "switch-2-other-page")
       try await ctx.clickRow(d, w, a["page"])
       try await ctx.waitUntil("the first page is back with DevTools docked as it was", timeout: 8, poll: 0.1) {
         guard b.view.window === w, let f = DewEngineBootstrap.devToolsDockFrames(b), let tools = f.devTools else { return false }
         return abs(f.page.width - docked.page.width) <= 2 && abs(tools.width - docked.devTools.width) <= 2
       }
-      try await self.windowAtRest(ctx, "returned docked page settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "returned docked page", b, in: w)
       ctx.capture(w, "switch-3-back")
     }
 
@@ -121,7 +121,7 @@ extension UISuites {
         guard b.view.window === mini, let f = DewEngineBootstrap.devToolsDockFrames(b), f.devTools != nil else { return false }
         return pageFits("bottom", f.page, in: b.view)
       }
-      try await self.windowAtRest(ctx, "mini-window docked settled", in: mini)
+      await DevToolsDockE2E.painted(ctx, "mini-window docked", b, in: mini)
       ctx.capture(mini, "mini-window-docked")
       try await ctx.env.ensureForeground(w)
 
@@ -136,7 +136,7 @@ extension UISuites {
       try await ctx.waitUntil("⌥⌘I docks DevTools in the link's mini-window", timeout: 5, poll: 0.05) {
         lb.view.window === linkMini && DewEngineBootstrap.devToolsDockFrames(lb)?.devTools != nil
       }
-      try await self.windowAtRest(ctx, "link mini-window docked settled", in: linkMini)
+      await DevToolsDockE2E.painted(ctx, "link mini-window docked", lb, in: linkMini)
       ctx.capture(linkMini, "link-mini-window-docked")
       env.run(.showInspectorMain)
       try await ctx.waitUntil("⌥⌘I again closes it", timeout: 5, poll: 0.05) {
@@ -211,12 +211,12 @@ extension UISuites {
         try? focusPage(ctx, p, in: w)
         return system.resolver.snapshot(for: w).isWebContent && app.popupModalIsPeek
       }
-      try await self.windowAtRest(ctx, "Peek settled before DevTools", in: w)
+      await DevToolsDockE2E.painted(ctx, "Peek before DevTools", p, in: w)
       ctx.capture(w, "peek-1-before")
       ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I is Dew's over the Peek")
       try await ctx.waitUntil("⌥⌘I docks DevTools in the Peek", timeout: 6, poll: 0.05) { docked(p) && p.view.window === w }
       ctx.expect(!open(b), "the page under the Peek has no DevTools")
-      try await self.windowAtRest(ctx, "Peek docked DevTools settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "Peek docked DevTools", p, in: w)
       ctx.capture(w, "peek-2-devtools-docked")
 
       // 2. From DevTools docked in the Peek, ⌥⌘I closes it, as in Chrome.
@@ -241,7 +241,7 @@ extension UISuites {
       ctx.expectEqual(press(system, "j", [.command, .option], in: w), .consume, "⌥⌘J is Dew's over the Peek")
       try await ctx.waitUntil("⌥⌘J docks DevTools in the Peek", timeout: 6, poll: 0.05) { docked(p) }
       ctx.expect(!open(b), "still none for the page under it")
-      try await self.windowAtRest(ctx, "Peek Console settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "Peek Console", p, in: w)
       ctx.capture(w, "peek-3-console")
 
       // 4. Esc from its page closes the Peek and its DevTools; no window of DevTools' own shows for it.
@@ -260,7 +260,7 @@ extension UISuites {
       try focusPage(ctx, b, in: w)
       ctx.expectEqual(press(system, "i", [.command, .option], in: w), .consume, "⌥⌘I on the page")
       try await ctx.waitUntil("⌥⌘I docks DevTools beside the page", timeout: 6, poll: 0.05) { docked(b) }
-      try await self.windowAtRest(ctx, "page DevTools settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "page DevTools", b, in: w)
       ctx.capture(w, "peek-4-page-devtools")
     }
 
@@ -302,7 +302,7 @@ extension UISuites {
       ctx.expectEqual(press(system, "i", [.command, .option], in: mini), .consume, "⌥⌘I over the mini-window's Peek")
       try await ctx.waitUntil("⌥⌘I docks DevTools in the mini-window's Peek", timeout: 6, poll: 0.05) { docked(p) && p.view.window === mini }
       ctx.expect(!open(mb), "the mini-window's page has no DevTools")
-      try await self.windowAtRest(ctx, "mini-window Peek DevTools settled", in: mini)
+      await DevToolsDockE2E.painted(ctx, "mini-window Peek DevTools", p, in: mini)
       ctx.capture(mini, "peek-mini-1-devtools")
       try focusPage(ctx, p, in: mini)
       ctx.expectEqual(press(system, "i", [.command, .option], in: mini), .consume, "⌥⌘I again")
@@ -310,7 +310,7 @@ extension UISuites {
       ctx.expectEqual(press(system, "j", [.command, .option], in: mini), .consume, "⌥⌘J over the mini-window's Peek")
       try await ctx.waitUntil("⌥⌘J docks DevTools in it again", timeout: 6, poll: 0.05) { docked(p) }
       ctx.expect(!open(mb), "still none for the mini-window's page")
-      try await self.windowAtRest(ctx, "mini-window Peek Console settled", in: mini)
+      await DevToolsDockE2E.painted(ctx, "mini-window Peek Console", p, in: mini)
       ctx.capture(mini, "peek-mini-2-console")
     }
 
@@ -371,7 +371,7 @@ extension UISuites {
       ctx.expect(!docked(p) && p.dockedPageRect == nil, "nothing docked in the pop-up: its page fills the card")
       ctx.expectEqual(p.view.frame, card, "the card keeps its size")
       ctx.expect(!open(b), "the page under the pop-up has no DevTools")
-      try await self.windowAtRest(ctx, "sign-in DevTools window settled", in: tools)
+      await DevToolsDockE2E.painted(ctx, "sign-in DevTools window", p, in: tools)
       ctx.capture(w, "signin-1-window")
       ctx.capture(tools, "signin-2-devtools-window")
 
@@ -398,7 +398,7 @@ extension UISuites {
       ctx.expect(!docked(p) && p.dockedPageRect == nil, "Inspect: nothing docked in the pop-up")
       ctx.expectEqual(p.view.frame, card, "Inspect: the card keeps its size")
       ctx.expect(!open(b), "Inspect: the page under the pop-up has no DevTools")
-      try await self.windowAtRest(ctx, "Inspect DevTools window settled", in: tools)
+      await DevToolsDockE2E.painted(ctx, "Inspect DevTools window", p, in: tools)
       ctx.capture(tools, "signin-2b-inspect-devtools-window")
 
       // 4. Agents: `dew` lists and pictures Dew's own windows only, and its pages don't include DevTools.
@@ -423,7 +423,7 @@ extension UISuites {
         guard let f = DewEngineBootstrap.devToolsDockFrames(b), f.devTools != nil else { return false }
         return pageFits("right", f.page, in: b.view)
       }
-      try await self.windowAtRest(ctx, "page DevTools right settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "page DevTools right", b, in: w)
       ctx.capture(w, "signin-3-page-devtools-right")
       DewEngineBootstrap.closeDevTools(b)
       try await ctx.waitUntil("the page's DevTools closes", timeout: 6, poll: 0.1) { !open(b) }
@@ -483,7 +483,7 @@ extension UISuites {
         return pageFits("right", f.page, in: s7.view)
       }
       ctx.expect(windows7().isEmpty, "no window of its own")
-      try await self.windowAtRest(ctx, "moved page DevTools docked settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "moved page DevTools docked", s7, in: w)
       ctx.capture(w, "signin-5-moved-page-docked")
     }
 
@@ -547,6 +547,7 @@ extension UISuites {
       // A field the page had focused: the page gets its caret back with the keyboard, so the leave has to take it out.
       _ = try await ctx.js(b, "document.body.insertAdjacentHTML('afterbegin', '<input id=\"dewesc\">'), document.getElementById('dewesc').focus(), 1")
       let f = try await dock(ctx, b, "right")
+      await DevToolsDockE2E.painted(ctx, "docked DevTools", b, in: w)
       @MainActor func responder() -> KeyboardFocusSnapshot.Responder { resolver.snapshot(for: w).responder }
       @MainActor func intoDevTools(_ label: String) async throws {
         // The Elements tree, right of the page.
@@ -637,7 +638,7 @@ extension UISuites {
         let side = try ctx.unwrap(d.e2eBrowser(tabID: a["other"]), "the side page's browser")
         ctx.onCleanup { DewEngineBootstrap.closeDevTools(side) }
         let sf = try await dock(ctx, side, "right")
-        try await self.windowAtRest(ctx, "Side Page DevTools settled", in: w)
+        await DevToolsDockE2E.painted(ctx, "Side Page DevTools", side, in: w)
         try await escTwice("Side Page", side, in: w, at: NSPoint(x: (sf.page.maxX + sf.devTools.maxX) / 2, y: sf.devTools.midY),
                            responder: .webContent(.secondary))
         ctx.expect(app.currentWorkspace?.liveState.focusedOn == .secondary, "Side Page: Dew's focused pane is the side pane")
@@ -691,6 +692,7 @@ extension UISuites {
         ctx.expect(DewEngineBootstrap.setDevToolsDockSide(p, "bottom"), "docked at the bottom")
         p.showDevTools()
         try await ctx.waitUntil("DevTools docks in the Peek", timeout: 8, poll: 0.05) { docked(p) && p.view.window === w }
+        await DevToolsDockE2E.painted(ctx, "the Peek's DevTools", p, in: w)
         let pf = try ctx.unwrap(DewEngineBootstrap.devToolsDockFrames(p), "the Peek's frames")
         let tools = try ctx.unwrap(pf.devTools, "DevTools' frame")
         let below = p.view.isFlipped ? (pf.page.maxY + tools.maxY) / 2 : (pf.page.minY + tools.minY) / 2
@@ -755,7 +757,7 @@ extension UISuites {
       _ = try await dock(ctx, b, "right")
       try await ctx.env.ensureForeground(w)
       try ctx.require(ctx.canUseRealInput(w), "Dew in front, for real keys")
-      try await self.windowAtRest(ctx, "docked DevTools settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "docked DevTools", b, in: w)
       @MainActor func intoDevTools(_ label: String) async throws {
         // The switcher a page switch showed has gone.
         try await ctx.waitUntil("\(label): no switcher over the window", timeout: 3) { !env.recentPages.isVisible }
@@ -1069,6 +1071,7 @@ extension UISuites {
             _ = await ctx.poll(timeout: 5) {
               DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false && DewEngineBootstrap.devToolsDockFrames(b)?.devTools == nil
             }
+            await ctx.sleep(0.25)  // The front end can write its dock side as it goes; nothing tells when.
           }
         }
         try await ctx.step("\(mode.title): in a window") {
@@ -1100,6 +1103,7 @@ extension UISuites {
           try await editKeys("window", in: tools)
           tools.performClose(nil)
           _ = await ctx.poll(timeout: 5) { DewEngineBootstrap.diagnostics(b)["devToolsOpen"] as? Bool == false && !tools.isVisible }
+          await ctx.sleep(0.25)  // Its dock side written, as above.
           try await ctx.env.ensureForeground(w)
         }
       }
@@ -1118,7 +1122,7 @@ extension UISuites {
       ctx.expect(DewEngineBootstrap.setDevToolsDockSide(b, "right"), "docked right")
       env.run(.showInspectorMain)
       try await ctx.waitUntil("⌥⌘I opens DevTools docked", timeout: 5, poll: 0.05) { docked() }
-      if let w = b.view.window { try await self.windowAtRest(ctx, "docked DevTools settled before toggle", in: w) }
+      if let w = b.view.window { await DevToolsDockE2E.painted(ctx, "docked DevTools before toggle", b, in: w) }
       env.run(.showInspectorMain)
       try await ctx.waitUntil("⌥⌘I again closes docked DevTools", timeout: 5, poll: 0.05) { !docked() && !open() }
       env.run(.showInspectorMain)
@@ -1138,7 +1142,7 @@ extension UISuites {
       try ctx.require(windows().count == 1, "⌥⌘I opens DevTools' window", docked() ? "it docked instead" : "nothing opened")
       let window = windows()[0]
       ctx.onCleanup { if window.isVisible { window.close() } }
-      try await self.windowAtRest(ctx, "undocked DevTools window settled", in: window)
+      await DevToolsDockE2E.painted(ctx, "undocked DevTools window", b, in: window)
       env.run(.showInspectorMain)
       // Negative-assertion soak: verify ⌥⌘I again keeps the same single window visible and open.
       _ = await ctx.poll(timeout: 1) { windows().count != 1 || !window.isVisible || !open() }
@@ -1172,7 +1176,7 @@ extension UISuites {
               && DewEngineBootstrap.devToolsDockFrames(b)?.devTools == nil
               && (window?.isVisible != true)
           }
-          if let w = b.view.window { try await self.windowAtRest(ctx, "\(side) close \(open) settled", in: w) }
+          await ctx.sleep(0.5)  // Its dock side written, before the next is set.
         }
       }
     }
@@ -1278,7 +1282,7 @@ extension UISuites {
         !tools.isVisible && DewEngineBootstrap.devToolsDockFrames(other)?.devTools != nil
       }
       try await ctx.env.ensureForeground(w)
-      try await self.windowAtRest(ctx, "redocked DevTools settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "redocked DevTools", other, in: w)
       ctx.capture(w, "redocked-from-menu")
     }
 
@@ -1315,7 +1319,7 @@ extension UISuites {
         guard let g = DewEngineBootstrap.devToolsDockFrames(b), g.devTools != nil else { return false }
         return pageFits("bottom", g.page, in: b.view)
       }
-      try await self.windowAtRest(ctx, "docked bottom settled", in: w)
+      await DevToolsDockE2E.painted(ctx, "docked bottom", b, in: w)
       ctx.capture(w, "dock-side-menu-after-bottom")
     }
   }
@@ -1342,6 +1346,46 @@ extension UISuites {
       DewEngineBootstrap.setDevToolsDockSide(b, "right")
     }
     return (d, w, a, b)
+  }
+
+  /// DevTools' front end is up and painted (its own process draws it, well after its frames are in place; no layer of
+  /// Dew's says when): `window`'s picture holds still, with a toolbar's many colors along the top of `b`'s DevTools, or
+  /// of its page when none is open. Logs a wait that runs out; what follows it checks.
+  static func painted(_ ctx: E2EContext, _ what: String, _ b: any BrowserHandle, in window: NSWindow) async {
+    var last: CGImage?, still = 0
+    let ok = await ctx.poll(timeout: 8, interval: 0.1) {
+      E2ESettledCapture.recomposite(window)
+      guard let now = E2ECapture.windowImage(window), let content = window.contentView else { return false }
+      still = last.map { E2ESettledCapture.same($0, now) } == true ? still + 1 : 0
+      last = now
+      guard still >= 2 else { return false }  // Under the half second of a caret's blink.
+      let ownWindow = b.view.window !== window
+      let view = ownWindow ? content : b.view
+      var area = view.bounds
+      if ownWindow {
+        area.origin.x += 100  // Past the window's own buttons.
+        area.size.width -= 100
+      } else if let f = DewEngineBootstrap.devToolsDockFrames(b), let tools = f.devTools {
+        area = tools
+        if f.page.minX > tools.minX + 40 {
+          area.size.width = f.page.minX - tools.minX
+        } else if f.page.maxX < tools.maxX - 40 {
+          area = NSRect(x: f.page.maxX, y: tools.minY, width: tools.maxX - f.page.maxX, height: tools.height)
+        } else {
+          area.size.height = tools.height - f.page.height
+          if view.isFlipped { area.origin.y = f.page.maxY }
+        }
+      }
+      var colors = Set<String>()
+      for x in stride(from: area.minX + 2, to: area.maxX, by: 5) {
+        for dy in stride(from: CGFloat(4), to: min(70, area.height), by: 5) {
+          let y = view.isFlipped ? area.minY + dy : area.maxY - dy
+          if let pixel = E2ECapture.pixel(in: view, at: NSPoint(x: x, y: y), image: now) { colors.insert("\(pixel)") }
+        }
+      }
+      return colors.count > 8
+    }
+    if !ok { ctx.log("\(what): not seen painted and still in 8 s") }
   }
 
   /// Where the page sits in its host view when DevTools is docked on `side` ("": not docked, the page fills it).
