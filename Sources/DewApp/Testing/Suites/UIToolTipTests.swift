@@ -190,6 +190,58 @@ extension UISuites {
                  "\(layout.bubble) row \(rowOnScreen)")
       ctx.expect(abs(layout.bubble.midY - control.midY) < 1, "level with the lock", "\(layout)")
 
+      // Classic sidebar, the pointer on a pinned page's pin with its tooltip up, and a switch to a workspace with no
+      // pinned pages: the row under the pointer shows another page, its pin gone at once. The bubble goes (that row's
+      // page isn't hovered), and the pointer coming back onto that row's ✓, where the pin was, keeps the page's card away.
+      await ctx.classicSidebarOn()
+      let tips = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: t.ws)!), "Tips")
+      let pinnedTab = try ctx.unwrap(UUID(uuidString: rowID).flatMap(app.findTab), "b")
+      app.actions.togglePin(pinnedTab, notify: false)
+      ctx.onCleanup { if pinnedTab.pinned { app.actions.togglePin(pinnedTab, notify: false) } }
+      let plain = try await ctx.workspace(d, "Tips N", tree: [("n1", []), ("n2", [])])
+      let plainWorkspace = try ctx.unwrap(app.library.workspace(withID: UUID(uuidString: plain.ws)!), "Tips N")
+      app.actions.goToWorkspace(tips)
+      try await ctx.waitUntil("Tips is in front", timeout: 3) { app.currentWorkspace === tips }
+      try await away("pinned page's pin")
+      let pinnedRow = try ctx.unwrap(await ctx.rowFrame(d, rowID), "b's row, pinned")
+      await E2EInput.hover(to: NSPoint(x: pinnedRow.midX, y: pinnedRow.midY), in: w)
+      try await ctx.waitUntil("b's pin shows", timeout: 3) { E2EViewFrames.visibleFrame("tabRow.lock.\(rowID)", in: w) != nil }
+      await ctx.sleep(0.3)
+      let pin = try ctx.unwrap(E2EViewFrames.visibleFrame("tabRow.lock.\(rowID)", in: w), "b's pin")
+      await E2EInput.hover(to: NSPoint(x: pin.midX, y: pin.midY), in: w)
+      _ = try await tooltip("pinned page's pin", pin)
+      let spot = NSPoint(x: pin.midX, y: pin.midY)
+      app.actions.goToWorkspace(plainWorkspace)
+      do {
+        try await ctx.waitUntil("the pin's tooltip goes with the pin a switch took away", timeout: 1) { shown() == nil }
+      } catch {
+        ctx.capture(w, "pin-tooltip-after-switch")
+        throw error
+      }
+      var under: String?
+      for id in plain.order {
+        if let row = await ctx.rowFrame(d, id), row.contains(NSPoint(x: row.midX, y: pin.midY)) { under = id }
+      }
+      let nID = try ctx.unwrap(under, "N's row where b's pin was")
+      // Off the row, back onto its title (its ✓ comes with its hover), and onto the ✓ where the pin was, before the row's
+      // long hover shows its own pin elsewhere.
+      let nRow = try ctx.unwrap(await ctx.rowFrame(d, nID), "N's row")
+      await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+      await ctx.sleep(0.6)
+      await E2EInput.hover(to: NSPoint(x: nRow.minX + nRow.width * 0.3, y: nRow.midY), in: w)
+      await ctx.sleep(0.1)
+      await E2EInput.hover(to: spot, in: w)
+      await ctx.sleep(0.6)
+      let done = E2EViewFrames.visibleFrame("tabRow.done.\(nID)", in: w)
+      ctx.log("b's pin was at \(pin); N's ✓ is at \(String(describing: done))")
+      ctx.expect(done?.contains(spot) == true, "that row's ✓ is where the pin was", "\(String(describing: done))")
+      ctx.expect(app.sidebar.pageButtonHoverID == UUID(uuidString: nID), "the pointer on N's ✓, where the pin was, keeps the page's card away",
+                 "\(String(describing: app.sidebar.pageButtonHoverID)) for \(nID)")
+      app.actions.togglePin(pinnedTab, notify: false)
+      app.actions.goToWorkspace(tips)
+      app.setBoolPreference(.classicSidebar, false)
+      await E2EInput.settle(0.3)
+
       // Above the update card's Restart now, at the sidebar's bottom.
       // The crash note would take the card's place.
       let previousUpdate = app.readyUpdateVersion, previousNote = app.crashNote

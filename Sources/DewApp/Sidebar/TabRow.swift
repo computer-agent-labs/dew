@@ -337,11 +337,21 @@ final class TabRow: NSView {
 
   /// `pageRowButtonHover`: the pointer on one of the row's buttons keeps the page's preview card away (the button's
   /// tooltip has that place).
+  /// A pin left clear in place (`layoutActions`) isn't a button under the pointer: its enter doesn't count, and its exit
+  /// counts only after an enter that did (a pin that faded out under the pointer still lets go of the card).
   private func wrapPageButtonHover(_ button: TabActionButton) {
     let own = button.onHover
-    button.onHover = { [weak self] on in
+    var counted = false
+    button.onHover = { [weak self, weak button] on in
       own?(on)
-      self?.pageButtonHovered(on)
+      guard let self else { return }
+      if on {
+        counted = button !== self.pinButton || self.pinDrawn
+        if counted { self.pageButtonHovered(true) }
+      } else if counted {
+        counted = false
+        self.pageButtonHovered(false)
+      }
     }
   }
 
@@ -380,7 +390,16 @@ final class TabRow: NSView {
         self.pinHovered = false
         self.app.actions.togglePin(self.tab)
       }
-      pin.onHover = { [weak self] on in self?.pinHovered = on; self?.needsLayout = true }
+      pin.onHover = { [weak self, weak pin] on in
+        guard let self else { return }
+        // Left clear in place (`layoutActions`): the pointer finding it hides it, a turn later.
+        if on, !self.pinDrawn {
+          DispatchQueue.main.async { [weak self, weak pin] in if let self, let pin, !self.pinDrawn { pin.isHidden = true } }
+          return
+        }
+        self.pinHovered = on
+        self.needsLayout = true
+      }
       tip = { [unowned pin, unowned self] in
         ToolTip(on: pin, app: self.app, side: .trailing) { [weak self] in
           guard let self else { return [] }
@@ -884,6 +903,9 @@ final class TabRow: NSView {
       button.isEnabled = shown
       if was != shown {
         shownActions[id] = shown
+        if button === pinButton, actionsAnchored || Self.anchorsActions(self.shown) {
+          anchorAction(button, "lock", shows: Self.anchorsActions(self.shown))
+        }
         actionHides[id]?.cancel()
         actionHides[id] = nil
         button.isHidden = false
@@ -895,7 +917,10 @@ final class TabRow: NSView {
           LayerMotion.set(button.layer!, "opacity", to: shown ? (button === pinButton ? pinOpacity : 1) : 0, animation: animation)
           LayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
         }
-        if !shown {
+        // A pin going at once (the row handed another page, a switch) stays in place, clear and off, until the pointer
+        // finds it: hidden in the same commit as its opacity and the next page's row, the window server could draw its old
+        // look for one frame more.
+        if !shown, !(button === pinButton && animation == nil) {
           // Gone once faded.
           let hide = DispatchWorkItem { [weak self, weak button] in
             guard let self, let button, self.shownActions[id] == false else { return }
@@ -1251,8 +1276,11 @@ final class TabRow: NSView {
 
   /// One action's anchor (`.uiAnchor("tabRow.<name>.<id>", when:)`), placed or taken off from this one place.
   private func anchorAction(_ view: NSView, _ name: String, shows: Bool) {
-    ViewAnchors.anchor(view, "tabRow.\(name).\(tab.id.uuidString)", when: shows)
+    ViewAnchors.anchor(view, "tabRow.\(name).\(tab.id.uuidString)", when: shows && (view !== pinButton || pinDrawn))
   }
+
+  /// The pin shows (`layoutActions`). One left clear in place carries no anchor and no button hover, as a hidden one.
+  private var pinDrawn: Bool { pinButton.map { shownActions[ObjectIdentifier($0)] == true } ?? false }
 
   private func observe() {
     observation?.cancel()
