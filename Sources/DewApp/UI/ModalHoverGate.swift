@@ -58,7 +58,8 @@ enum ModalHoverGate {
     case .mouseEntered:
       guard let area = event.trackingArea, let view = owner(of: area) else { return event }
       let key = ObjectIdentifier(area)
-      if restingPointer != nil {
+      // A finger's tap (`TouchChrome` finger mode) hovers nothing: held for the next real move, as for a resting pointer.
+      if restingPointer != nil || TouchChrome.fingerModeNow {
         held[key] = Tracked(area: area, view: view)
         return nil
       }
@@ -76,6 +77,7 @@ enum ModalHoverGate {
       // Its owner never had the enter.
       return held.removeValue(forKey: key) == nil ? event : nil
     case .cursorUpdate:
+      if TouchChrome.fingerModeNow { return nil }
       guard let area = event.trackingArea, let view = owner(of: area) ?? (area.owner as? Pointer)?.trackedView,
             covers(view, at: event.locationInWindow) else { return event }
       NSCursor.arrow.set()

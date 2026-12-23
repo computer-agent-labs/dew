@@ -39,6 +39,7 @@ final class StripPills: NSView {
   private let content = Content()
   private let fade = CAGradientLayer()
   private var pillViews: [UUID: StripPill] = [:]
+  nonisolated(unsafe) private var touchModeObserver: NSObjectProtocol?
   /// Recycled off-screen pills ready for immediate reuse during horizontal scroll or workspace changes.
   private var pillPool: [StripPill] = []
   private static let mountOverscan: CGFloat = 320
@@ -259,6 +260,10 @@ final class StripPills: NSView {
     stuckSideFlag.isHidden = true
     stuckPin.isHidden = true
     content.addSubview(mainFlag)
+    // Finger mode starts or ends (`TouchMode`): the current pill's ✕ shows at rest or goes (`StripPill.layout`).
+    touchModeObserver = NotificationCenter.default.addObserver(forName: TouchMode.didChange, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.pillViews.values.forEach { $0.needsLayout = true } }
+    }
     content.addSubview(slot)
     content.addSubview(pinCell)
     content.addSubview(sideCell)
@@ -302,6 +307,7 @@ final class StripPills: NSView {
 
   deinit {
     prewarmTask?.cancel()
+    if let touchModeObserver { NotificationCenter.default.removeObserver(touchModeObserver) }
   }
 
   @available(*, unavailable)
@@ -1339,6 +1345,7 @@ final class StripPills: NSView {
     let now = point(event)
     let frame = laidFrame(for: press.entry.id).flatMap { f in space.map { $0.convert(f, from: content) } } ?? .zero
     if drag.lifted == nil {
+      if StripPickup.scrolledByFinger(from: press.start, to: now) { return true }
       // The column's pickup (`TabRow.mouseDragged`, `FolderRowView`): 10 pt from where it went down, no drag already on,
       // nothing it never picks up.
       guard StripPickup.passed(from: press.start, to: now), !app.sidebar.isDragging, StripPickup.lifts(dragged) else { return false }
@@ -1592,6 +1599,8 @@ private extension StripPills {
 enum StripPointer {
   /// The front-most view under the pointer in `window`: nil off it, or with another window over it there.
   static func hit(in window: NSWindow?) -> NSView? {
+    // In finger mode (`TouchChrome`) there's no pointer over anything.
+    guard !TouchChrome.fingerModeNow else { return nil }
     guard let window, window.isVisible, let content = window.contentView else { return nil }
     let screen = NSEvent.mouseLocation
     guard FrontmostWindowCache.isFrontmost(window, at: screen) else { return nil }

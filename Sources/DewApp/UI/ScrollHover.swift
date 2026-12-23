@@ -140,6 +140,8 @@ final class ScrollHover<Key: Hashable> {
   /// The pointer over the list's visible part, or nil: no window, a hidden list, the pointer off the clip view, or
   /// (`.frontmost`) another window in front there.
   private func sample(at windowPoint: NSPoint?) -> Sample? {
+    // A finger's tap leaves no pointer to hover (`TouchChrome` finger mode).
+    guard !TouchChrome.fingerModeNow else { return nil }
     guard let clip, let window = clip.window, window.isVisible, !clip.isHiddenOrHasHiddenAncestor else { return nil }
     let point: NSPoint
     let screen: NSPoint?

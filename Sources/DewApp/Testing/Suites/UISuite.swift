@@ -2654,6 +2654,8 @@ final class UISuites: E2ESuiteProvider {
       addMouseSideButtonTests(s)
       // MARK: A touch display's fingers on a Chromium page (UITouchTests.swift)
       addTouchTests(s)
+      // MARK: A touch display's finger on Dew's own views (UITouchChromeTests.swift)
+      addTouchChromeTests(s)
 
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)

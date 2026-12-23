@@ -659,7 +659,8 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
       mouseDownPoint = nil
       wentFar = false
     }
-    guard mouseDownPoint != nil, !wentFar, !shown.renaming else { return }
+    // Let go off the half, it's no click (a finger's hold lets its press go off every view: `TouchChrome`).
+    guard mouseDownPoint != nil, !wentFar, !shown.renaming, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     // AppKit counts two quick clicks as a double-click wherever they land: it's this half's only when both were on it,
     // never a click on the main page's half and then one here.
     // The window's activating press isn't a click here: it starts no sequence.

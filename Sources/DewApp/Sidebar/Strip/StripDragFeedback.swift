@@ -13,7 +13,14 @@ enum StripPickup {
   static let distance: CGFloat = 10
 
   static func passed(from start: CGPoint, to now: CGPoint) -> Bool {
-    hypot(now.x - start.x, now.y - start.y) >= distance
+    // A plain finger drag scrolls the row instead; a finger's hold picks up (`TouchChrome.blocksPickUp`).
+    hypot(now.x - start.x, now.y - start.y) >= distance && !TouchChrome.blocksPickUp
+  }
+
+  /// A finger's plain drag went the pickup's distance: it scrolls, and the press it began is let go, so its lift opens
+  /// nothing (the press's view clears it when its `pressDragged` says so).
+  static func scrolledByFinger(from start: CGPoint, to now: CGPoint) -> Bool {
+    TouchChrome.blocksPickUp && hypot(now.x - start.x, now.y - start.y) >= distance
   }
 
   /// A press at `start` on `entry`'s pill (at `frame`) is on a pair's side half, the half that drags the side page out

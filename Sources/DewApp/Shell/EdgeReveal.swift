@@ -97,6 +97,9 @@ final class EdgeRevealController {
 
   private func handle(_ event: NSEvent) {
     pagesAtMove = pagesNow
+    // A finger (`TouchChrome` finger mode) has no pointer at an edge: its swipe reveals (`revealFromTouch`), and its
+    // moves never reach here; an exit as it taps elsewhere isn't the pointer leaving.
+    guard !TouchChrome.fingerModeNow else { return }
     // A press on the resize divider holds the panel out until its release, wherever the drag takes the pointer: the
     // window's `mouseExited` comes in a drag too.
     guard let window, window.isKeyWindow, !(app.sidebar.isDragging || layout.isDraggingSidebarItem || app.sidebar.dividerDragging)
@@ -255,6 +258,46 @@ final class EdgeRevealController {
     guard layout.leftPanelFloatingEnabled, !layout.showLeftPanel else { return }
     reveal()
     waitsForPointer = revealedByHover
+  }
+
+  // MARK: Touch
+
+  /// A finger swiped in from the hidden sidebar's edge (`TouchChrome`): out as the edge's reveal brings it. A finger has
+  /// no pointer to leave it, so it goes when a finger lands outside it (`touchLanded`) or the pointer moves off it.
+  func revealFromTouch() {
+    guard layout.leftPanelFloatingEnabled, !layout.showLeftPanel else { return }
+    reveal()
+  }
+
+  /// A finger swiped down from the hidden top bar's edge.
+  func revealTopBarFromTouch() {
+    guard layout.topBarFloating, !layout.showTopBar, app.sidebarPageBars != false else { return }
+    topRevealTask?.cancel(); topRevealTask = nil
+    topBarCameWithTouch = true
+    withAppAnimation(.fastSnap) { layout.showTopBar = true }
+  }
+
+  /// The top bar came out for a finger's swipe: a finger landing below it puts it away.
+  private var topBarCameWithTouch = false
+
+  /// A finger landed at `windowPoint`: a sidebar or top bar brought out for now (the edge's, a finger's swipe) goes away
+  /// when it lands outside it.
+  func touchLanded(at windowPoint: NSPoint) {
+    guard let window else { return }
+    let size = window.frame.size
+    if revealedByHover, layout.showLeftPanel, leases.isEmpty, layout.sidebarPlacement != .top, layout.sidebarPlacement != .bottom {
+      let x = ShellGeometry.inFromSidebarEdge(windowPoint.x, windowWidth: size.width, sidebarOnRight: layout.sidebarOnRight)
+      if x > panelReach { hide() }
+    }
+    if topBarCameWithTouch {
+      topBarCameWithTouch = false
+      let yFromTop = size.height - windowPoint.y
+      if layout.showTopBar, layout.topBarFloating, yFromTop > ShellGeometry.topBarHeight + layout.shiftTopBarAmount(hasNotch: hasNotch) {
+        withAppAnimation(.fastSnap) { layout.showTopBar = false }
+      } else {
+        topBarCameWithTouch = layout.showTopBar
+      }
+    }
   }
 
   /// A floating strip at the top owns the top edge: the top bar comes and goes with it (`reveal`, `hide`).
