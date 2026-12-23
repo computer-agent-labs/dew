@@ -99,7 +99,8 @@ struct HandCircle {
     let (w, h) = (rect.width / 2, rect.height / 2)
     let wide = rect.width > rect.height * 2.2
     let inStrip = hug && (rect.minY < bounds.minY + 16 || rect.maxY > bounds.maxY - 16)
-    roundness = inStrip ? (rect.height > 60 ? 11 : 5) : hug ? 6 : wide ? 2.6 : 2
+    // (In a strip its corners stay one size as the list grows: rounder ones ran over the name.)
+    roundness = inStrip ? (rect.height > 60 ? max(11, rect.height / 16) : 5) : hug ? 6 : wide ? 2.6 : 2
     var rx = inStrip ? w + 6 : hug ? w + 16 : wide ? w + max(10, rect.width * 0.08) : w + max(6, rect.width * 0.2)
     let margin = 3 + Self.width / 2 + rx * Self.eggSize
     var midX = rect.midX
