@@ -178,9 +178,13 @@ extension UISuites {
         app.colorScheme = look
         await ctx.sleep(1.2)
         env.modals.present(.lazySearch(LazySearchRequest(filter: .command)))
-        await ctx.sleep(1.0)
-        await E2EInput.type("keep page loaded", in: w)
-        await ctx.sleep(1.0)
+        try await ctx.waitUntil("Lazy Search open", timeout: 3) { app.commandSystem?.currentLazySearchModel != nil }
+        let model = try ctx.unwrap(app.commandSystem?.currentLazySearchModel, "Lazy Search")
+        // The words go in through its model, as the field's own typing puts them: keys reach the field only from the key
+        // window, and this spec runs in the background.
+        model.searchText = "keep page loaded"
+        try await ctx.waitUntil("Keep loaded is offered", timeout: 3) { model.flatOptions.contains { $0.title.hasPrefix("Keep") } }
+        try await self.windowAtRest(ctx, "Lazy Search settled", in: w)
         _ = ctx.capture(w, "keep-mug-command-\(look.rawValue)")
         env.modals.dismiss()
         await ctx.sleep(0.6)
