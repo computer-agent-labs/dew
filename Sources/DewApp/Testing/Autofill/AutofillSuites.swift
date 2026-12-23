@@ -648,6 +648,154 @@ final class AutofillSuites: E2ESuiteProvider {
         }
       }
 
+      // The list hangs 2 pt under its field (`SuggestionsOverlay.layout`), in points the page's own: when the window goes to a
+      // screen of another scale while the list is open, the page doesn't send its field again, and the list stays put.
+      s.test("list: an open list stays under its field when its window goes to a screen of another scale and back",
+             timeout: 60, requires: web.union([.foreground])) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let home = w.frame
+        // A screen of another scale than the window's: one the Mac has, else one made for the test (a Retina one beside a
+        // 1x window, a 1x one beside a 2x window).
+        var other = NSScreen.screens.first { $0.backingScaleFactor != w.backingScaleFactor }
+        if other == nil {
+          guard let made = E2EVirtualDisplay.firstFree(2...9, width: 1600, height: 1000, name: "Dew E2E other scale",
+                                                        hiDPI: w.backingScaleFactor < 2) else {
+            try ctx.envBlocked("no screen of another scale than the window's (\(w.backingScaleFactor)x), and macOS made none (CGVirtualDisplay)")
+          }
+          ctx.onCleanup {
+            made.remove()
+            _ = await ctx.poll(timeout: 5) { made.screen == nil }
+          }
+          try await ctx.waitUntil("the screen made for the test", timeout: 5) { made.screen != nil }
+          other = made.screen
+        }
+        let away = try ctx.unwrap(other, "a screen of another scale than the window's (\(w.backingScaleFactor)x)")
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "the page's host")
+        try passwords.controller.store.save(host: host, username: "e2e-scale", password: "e2e-pass-scale", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          if w.frame != home { w.setFrame(home, display: true) }
+          try? passwords.controller.store.delete(host: host, username: "e2e-scale")
+          passwords.controller.storeDidChange()
+        }
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        try await clickInPage(ctx, browser, w, "document.getElementById('p')")
+        try await ctx.waitUntil("the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+        // The field's bottom in window points, read once from the page: the window's own points don't change with its screen.
+        let fieldBottom = try await pageToWindow(ctx, browser, w, loginFieldBottom).y
+        @MainActor func expectUnderThroughout(_ when: String, seconds: TimeInterval) async {
+          await expectListUnderField(ctx, w, fieldBottom: fieldBottom, when, seconds: seconds)
+        }
+        await expectUnderThroughout("where it opened", seconds: 0.3)
+        let from = w.backingScaleFactor
+        w.setFrameOrigin(NSPoint(x: away.visibleFrame.minX + 8, y: away.visibleFrame.maxY - w.frame.height - 8))
+        await expectUnderThroughout("moved to a screen of another scale", seconds: 1.5)
+        ctx.expect(w.backingScaleFactor != from, "the window at another scale", PixelScreen.describe(w))
+        ctx.expect(passwords.controller.suggestions[tab]?.visible == true, "the list still open")
+        _ = ctx.capture(w, "autofill-list-other-scale")
+        w.setFrame(home, display: true)
+        await expectUnderThroughout("back where it was", seconds: 1.5)
+        ctx.expect(w.backingScaleFactor == from, "the window back at its scale", PixelScreen.describe(w))
+      }
+
+      // The page's zoom changes with no new place for its field: its width fit (a fixed-width page a little too wide) and
+      // ⌘+ leave the field at the same CSS px, so only the ratio the page sends with it says how far away it now is.
+      s.test("list: the list stays under its field after the page fits its width, and after ⌘+ zooms it",
+             timeout: 60, requires: web.union([.foreground])) { ctx in
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+        let url = try ctx.fixture("/passwords/login.html")
+        let host = try ctx.unwrap(url.host, "the page's host")
+        try passwords.controller.store.save(host: host, username: "e2e-fit", password: "e2e-pass-fit", label: "")
+        passwords.controller.storeDidChange()
+        ctx.onCleanup {
+          try? passwords.controller.store.delete(host: host, username: "e2e-fit")
+          passwords.controller.storeDidChange()
+        }
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup {
+          app.zoom(tab, .reset)
+          await d.e2eCloseTab(id: tabID)
+        }
+        try await ctx.waitUntil("login page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true", timeout: 15)
+        try await ctx.waitUntil("login fields", timeout: 10) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        @MainActor func openList(_ when: String) async throws {
+          // At the page's zoom now, width fit included (`clickInPage` counts only the zoom level).
+          await E2EInput.click(at: try await pageToWindow(ctx, browser, w, loginFieldCenter), in: w)
+          try await ctx.waitUntil("\(when): the logins' list", timeout: 10) { passwords.controller.suggestions[tab]?.visible == true }
+          let sent = passwords.controller.suggestions[tab]
+          ctx.log("\(when): the page sent its field at \(sent?.pageRect.map(NSStringFromRect) ?? "nil") (CSS px) with ratio \(sent?.devicePixelRatio ?? 0)")
+        }
+        @MainActor func expectUnder(_ when: String, seconds: TimeInterval) async throws {
+          let fieldBottom = try await pageToWindow(ctx, browser, w, loginFieldBottom).y
+          await expectListUnderField(ctx, w, fieldBottom: fieldBottom, when, seconds: seconds)
+        }
+        // The field down the page (its top at 60% of the page's height), where a zoom left over is tens of points off.
+        _ = try await ctx.js(browser, """
+          (function(){ var p = document.getElementById('p');
+            document.body.style.paddingTop = Math.max(0, innerHeight * 0.6 - p.getBoundingClientRect().top) + 'px'; return true; })()
+          """)
+        try await openList("at actual size")
+        try await expectUnder("at actual size", seconds: 0.3)
+        passwords.controller.hide(tabID: tab)
+        _ = try await ctx.js(browser, "(function(){ document.getElementById('p').blur(); return true; })()")
+        try await ctx.waitUntil("the list closed", timeout: 5) { shownSuggestionList(in: w) == nil }
+
+        // A fixed-width page as far too wide as a fit takes (48 CSS px, under 5% of a page 960 px wide or more), fitted: the
+        // field keeps its CSS px, the page's ratio drops.
+        let ratio = try await ctx.js(browser, "devicePixelRatio").double ?? 0
+        let widths = try await ctx.js(browser, """
+          (function(){ var root = document.scrollingElement; document.documentElement.style.minWidth = (root.clientWidth + Math.min(48, Math.floor(root.clientWidth * 0.05))) + 'px';
+            return [root.clientWidth, root.scrollWidth]; })()
+          """)
+        ctx.log("the page's width and its content's, in CSS px: \(widths)")
+        if browser.state.pageWidthFitFactor == nil {
+          try await ctx.waitUntil("the page can fit its width", timeout: 8) {
+            browser.canFitPageWidth || browser.state.pageWidthFitFactor != nil
+          }
+          if browser.state.pageWidthFitFactor == nil { env.run(.fitPageWidth) }
+        }
+        try await ctx.waitUntil("the page fitted", timeout: 8) { browser.state.pageWidthFitFactor != nil }
+        try await ctx.waitForJS(browser, "devicePixelRatio < \(ratio)", timeout: 5)
+        try await openList("fitted")
+        try await expectUnder("fitted", seconds: 1)
+
+        // ⌘+: it closes the list, which opens again under the field at the new zoom.
+        let fitted = try await ctx.js(browser, "devicePixelRatio").double ?? 0
+        app.zoom(tab, .zoomIn)
+        try await ctx.waitForJS(browser, "devicePixelRatio > \(fitted)", timeout: 5)
+        if shownSuggestionList(in: w) == nil {
+          ctx.log("⌘+ closed the list: opened again")
+          try await openList("zoomed in")
+        }
+        try await expectUnder("zoomed in", seconds: 1)
+      }
+
       // Touch ID in the list (`ListTouchID`): the highlighted login or card shows the glyph in ⏎'s place and a touch
       // fills it with no sheet; ⏎ and a click still ask. E2E has no sensor: the scripted stand-in answers each wait.
       s.test("list touch: the highlighted login or card shows Touch ID in ⏎'s place and a touch fills it with no sheet; ↓ moves it, no touch fills nothing, Esc ends the wait, ⏎ asks in Dew's card, More Passwords keeps ⏎, Touch ID giving up brings ⏎ back",
@@ -1481,6 +1629,57 @@ final class AutofillSuites: E2ESuiteProvider {
       }
     }]
   }
+}
+
+/// The login fixture's password field: its center and its bottom middle, in CSS px.
+private let loginFieldCenter = "(function(){ var r = document.getElementById('p').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()"
+private let loginFieldBottom = "(function(){ var r = document.getElementById('p').getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.bottom}; })()"
+
+/// The page point (CSS px) `expression` gives, in window points: CSS px × the page's zoom now (its devicePixelRatio over its
+/// window's scale, which counts the zoom level and the width fit), read from the page rather than from what it sent Dew.
+@MainActor
+private func pageToWindow(_ ctx: E2EContext, _ browser: any BrowserHandle, _ window: NSWindow, _ expression: String) async throws -> NSPoint {
+  let at = try await ctx.js(browser, "(function(){ var p = \(expression); return {x: p.x, y: p.y, dpr: devicePixelRatio}; })()")
+  guard let x = at["x"].double, let y = at["y"].double, let dpr = at["dpr"].double else {
+    throw E2EFailure(description: "no point in the page for \(expression)")
+  }
+  let zoom = dpr / max(window.backingScaleFactor, 1)
+  let view = browser.view
+  return view.convert(NSPoint(x: x * zoom, y: view.isFlipped ? y * zoom : view.bounds.height - y * zoom), to: nil)
+}
+
+/// The suggestions list showing in `window` (not one fading out), if any.
+@MainActor
+private func shownSuggestionList(in window: NSWindow) -> SuggestionList? {
+  func find(_ view: NSView?) -> SuggestionList? {
+    guard let view else { return nil }
+    if let list = view as? SuggestionList, view.window != nil, (view.layer?.opacity ?? 1) > 0 { return list }
+    for sub in view.subviews { if let found = find(sub) { return found } }
+    return nil
+  }
+  return find(window.contentView?.superview)
+}
+
+/// Every look at the list for `seconds` (every 5 ms) hangs it 2 pt under `fieldBottom` (window points), and it shows by the
+/// end. A list just made and not placed yet (an empty frame until its overlay's next layout, before anything is drawn)
+/// isn't a look.
+@MainActor
+private func expectListUnderField(_ ctx: E2EContext, _ window: NSWindow, fieldBottom: CGFloat, _ when: String, seconds: TimeInterval) async {
+  func gap() -> CGFloat? {
+    guard let list = shownSuggestionList(in: window), !list.frame.isEmpty else { return nil }
+    return fieldBottom - list.convert(list.bounds, to: nil).maxY
+  }
+  var seen: [CGFloat] = []
+  let end = ProcessInfo.processInfo.systemUptime + seconds
+  while ProcessInfo.processInfo.systemUptime < end {
+    if let g = gap() { seen.append(g) }
+    await ctx.sleep(0.005)
+  }
+  let worst = seen.max { abs($0 - 2) < abs($1 - 2) }
+  ctx.expect(!seen.isEmpty && abs(worst! - 2) <= 3 && gap().map { abs($0 - 2) <= 3 } == true,
+             "\(when): the list hangs under its field each time it shows",
+             String(format: "%d looks, the farthest %.1f pt (2 expected), at the end %@; window %@", seen.count, worst ?? .nan,
+                    gap().map { String(format: "%.1f pt", $0) } ?? "no list", PixelScreen.describe(window)))
 }
 
 /// A posted click (as the person's) at the center of the page element `element` (a JS expression), or at the page point

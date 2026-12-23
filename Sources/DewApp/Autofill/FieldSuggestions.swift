@@ -39,6 +39,31 @@ final class SuggestionsOverlay: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Moved into a window: a list placed before it had one (made with its page, `PageSuggestions`) had no scale of its own
+  /// to read, and is placed again.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    sync()
+  }
+
+  /// The page's CSS px × its `devicePixelRatio` are its window's pixels: points at the window's own backing scale, not the
+  /// main screen's (another screen, of another scale, can have the keyboard or the menu bar).
+  private var backingScale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+  /// The page's zoom (its CSS px to points) as it came with the ratio the page sent: that ratio over the window's scale
+  /// then. It stays until the page sends a new ratio. A screen of another scale changes the ratio and the window's scale,
+  /// which arrive at different moments, and the page's zoom level and width fit change the ratio, which comes with the
+  /// field's place as the page lays out again; in between, the zoom that came is still the page's. Kept only once there's
+  /// a window to read.
+  private var zoomAsCame: (dpr: Double, zoom: CGFloat)?
+
+  private func zoom(dpr: Double) -> CGFloat {
+    if let came = zoomAsCame, came.dpr == dpr { return came.zoom }
+    let zoom = CGFloat(dpr) / max(backingScale, 1)
+    if window != nil { zoomAsCame = (dpr, zoom) }
+    return zoom
+  }
+
   /// What the list shows now: its rows, the highlighted one, where the field is (points, in the page), and its actions.
   struct Model: Equatable {
     var rows: [SuggestionList.Row]
@@ -51,7 +76,7 @@ final class SuggestionsOverlay: NSView {
     switch source {
     case .passwords(let system):
       guard let s = system.controller.suggestions[tabID], s.visible, system.controller.isActive, let rect = s.pageRect else { return nil }
-      let scale = CGFloat(s.devicePixelRatio) / max(system.backingScale(), 1)
+      let scale = zoom(dpr: s.devicePixelRatio)
       // Passkeys first (the page's passkey autofill request, patch 0067), then a phone or security key, then logins.
       // On a one-time-code field, only the site's logins that have a code, and nothing else; a pick fills the code.
       var rows = s.passkeys.map { p in
@@ -74,7 +99,7 @@ final class SuggestionsOverlay: NSView {
                    field: CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale))
     case .autofill(let system):
       guard let s = system.controller.suggestions[tabID], s.visible, system.controller.isActive, let rect = s.pageRect else { return nil }
-      let scale = CGFloat(s.devicePixelRatio) / max(system.passwords?.backingScale() ?? 2, 1)
+      let scale = zoom(dpr: s.devicePixelRatio)
       var rows = s.addresses.map { address -> SuggestionList.Row in
         let value = AutofillController.value(of: address, for: s.field)
         let rest = [address.label, address.summary].filter { !$0.isEmpty && $0 != value }.joined(separator: " · ")

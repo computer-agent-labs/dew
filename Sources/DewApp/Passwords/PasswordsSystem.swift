@@ -88,8 +88,6 @@ final class PasswordsSystem {
   /// The shell shows `savePopover(tabID:)` from the title-bar key button; otherwise prompts use the `.savePassword`
   /// modal.
   @ObservationIgnored var showsSavePromptInTitleBar = false
-  /// Screen backing scale (CSS px × devicePixelRatio / scale = points).
-  @ObservationIgnored var backingScale: () -> CGFloat = { NSScreen.main?.backingScaleFactor ?? 2 }
   /// The pop-ups a page opened (a site's "Sign in" window), each a page of its own here, by its page id
   /// (`PasswordsSystem+Popups.swift`).
   @ObservationIgnored var popupPages: [UUID: PopupPage] = [:]

@@ -149,10 +149,10 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("click the suggestion → fields filled") {
           let suggestion = try ctx.unwrap(passwords.controller.suggestions[tab], "suggestion")
           let rect = try ctx.unwrap(suggestion.pageRect, "field rect")
-          let scale = CGFloat(suggestion.devicePixelRatio) / max(passwords.backingScale(), 1)
+          let view = browser.view
+          let scale = CGFloat(suggestion.devicePixelRatio) / max(view.window?.backingScaleFactor ?? 2, 1)
           // First row of the list: 2 pt below the field, 8 pt padding, ~23 pt to the middle of the row.
           let rowInView = NSPoint(x: rect.minX * scale + 60, y: rect.maxY * scale + 2 + 8 + 23)
-          let view = browser.view
           let point = view.convert(NSPoint(x: rowInView.x, y: view.isFlipped ? rowInView.y : view.bounds.height - rowInView.y), to: nil)
           if ctx.canUseRealInput(w) {
             let original = passwords.controller.onRowAction
