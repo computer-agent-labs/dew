@@ -60,7 +60,7 @@ extension UISuites {
       for round in 1...5 {
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
         try await ctx.waitUntil("round \(round): in full screen", timeout: 6) { w.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
-        try await self.windowAtRest(ctx, "round \(round): full screen settled", in: w)
+        await settleWindowLayers(ctx, in: w)
         // Out, and again 250 ms into the animation.
         transitions.events = []
         transitions.since = ProcessInfo.processInfo.systemUptime
@@ -156,7 +156,7 @@ extension UISuites {
                      "mini-window \(mini.styleMask.contains(.fullScreen)), browser window \(w.styleMask.contains(.fullScreen)), key \(NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : "other")")
           break
         }
-        try await self.windowAtRest(ctx, "round \(round): mini full screen settled", in: mini)
+        await settleWindowLayers(ctx, in: mini)
         // Out, and again `delay` into the animation.
         let (willBefore, didBefore) = (transitions.willEnter, transitions.didEnter)
         await press()
@@ -1186,9 +1186,17 @@ extension UISuites {
 
 @MainActor private final class SeenMoves { var last: NSPoint?; var window = "nil"; var toMain = false }
 
-/// Non-failing layer-rest settle for cleanup and best-effort full-screen transitions.
+/// Non-failing settle for cleanup and best-effort full-screen transitions. macOS moves the window and its Space itself,
+/// after the style mask changes and with no layer of Dew's in motion: on the active Space, its frame and layers held for
+/// 0.6 s.
 @MainActor private func settleWindowLayers(_ ctx: E2EContext, in window: NSWindow, timeout: TimeInterval = 3) async {
-  _ = await ctx.poll(timeout: timeout) { window.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
+  var frame = NSRect.zero, still = 0
+  _ = await ctx.poll(timeout: timeout, interval: 0.05) {
+    let rest = window.isOnActiveSpace && window.frame == frame && (window.contentView.map { UISuites.layersAtRest(in: $0) } ?? true)
+    still = rest ? still + 1 : 0
+    frame = window.frame
+    return still >= 12
+  }
 }
 
 /// The action of a menu item an E2E adds: brings a window forward and makes it key, while the key equivalent that fired

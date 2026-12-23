@@ -595,7 +595,8 @@ extension UISuites {
       try await ctx.waitUntil("the video in its full-screen window", timeout: 10) {
         tab.liveState.inFullscreenWindow && AppState.pageIsInFullScreenWindow(tab)
       }
-      try await self.windowAtRest(ctx, "fullscreen video window settled", in: p.w)
+      let fullScreen = try ctx.unwrap(NSApp.windows.first { $0.isVisible && ($0 as? HTMLFullscreenWindow)?.tabID == tabID }, "the video's full-screen window")
+      try await self.windowAtRest(ctx, "fullscreen video window settled", in: fullScreen)
       app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
       try await ctx.waitUntil("Picture in Picture opens, out of full screen", timeout: 12) {
         tab.liveState.isInPictureInPicture && !tab.liveState.isFullscreen && !AppState.pageIsInFullScreenWindow(tab)
