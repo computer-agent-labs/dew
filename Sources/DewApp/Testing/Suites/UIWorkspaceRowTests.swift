@@ -1792,7 +1792,7 @@ extension UISuites {
 
     // The bottom bar: the current workspace in the middle and those a swipe or ⌘↑ / ⌘↓ goes to around it.
     s.test("workspace row: the bottom bar keeps the current workspace in the middle; a click goes to one, a page dropped on one moves there, a workspace dragged over one isn't reordered; narrow, they leave one at a time; the box opens the picker above itself, whose last line opens the Workspaces sheet",
-           requires: shell) { ctx in
+           requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -1916,7 +1916,9 @@ extension UISuites {
         let picker = try ctx.unwrap(row.view.map { $0.convert($0.bounds, to: nil) }, "the picker")
         ctx.expect(picker.minY >= corner.maxY, "above the box", "\(picker) \(corner)")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-picker")
-        // The workspace's name only names it: a click there is a click elsewhere, and closes the picker.
+        // The workspace's name only names it: a click there is a click elsewhere, and closes the picker. The row's own event
+        // handling (`WorkspaceRowController`) takes that click only while its window is key, so Dew has to be in front.
+        try ctx.require(ctx.canUseRealInput(w), "Dew in front: the picker closes on a click outside only then")
         try await E2EWindowHelpers.click(ctx, "workspaceRow.titleText", in: w)
         try await ctx.waitUntil("a click on the workspace's name closes it", timeout: 3) { !row.isVisible }
         await E2EInput.click(at: NSPoint(x: corner.midX, y: corner.midY), in: w)
