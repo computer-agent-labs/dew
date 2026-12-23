@@ -1660,15 +1660,31 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
       let start = app.currentWorkspace, width = app.layout.leftPanelWidth
-      app.layout.leftPanelWidth = 315
-      var made: [E2ETree] = []
-      for i in 1...6 { made.append(try await ctx.workspace(d, "Bar \(i)", tree: i == 3 ? [("dragme", []), ("stay", [])] : [("p\(i)", [])])) }
-      let ws = try made.map { tree in try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "a made workspace") }
       ctx.onCleanup {
         app.layout.leftPanelWidth = width
         if row.isVisible { row.dismiss() }
         if let start, app.library.workspaces.contains(start) { app.actions.goToWorkspace(start, userInitiated: false) }
       }
+      app.layout.leftPanelWidth = 315
+      var made: [E2ETree] = []
+      for i in 1...6 {
+        made.append(try await ctx.workspace(d, "Bar \(i)", tree: i == 3 ? [("dragme", []), ("stay", [])] : [("p\(i)", [])]))
+        // With one more than it began with (two, on a fresh profile: side by side in the middle), each stands at its place.
+        guard i == 1 else { continue }
+        let around = WorkspaceRing.around(app.currentWorkspace, in: app.library).sorted { $0.key < $1.key }.map(\.value.id.uuidString)
+        for width in [252, LayoutState.minLeftPanelWidth, 315] where around.count <= 2 || width == 315 {
+          app.layout.leftPanelWidth = width
+          try await ctx.waitUntil("\(around.count) at their places at \(Int(width))", timeout: 4) {
+            guard let box = E2EViewFrames.frame("sidebar.allWorkspaces", in: w), let plus = E2EViewFrames.frame("sidebar.create", in: w) else { return false }
+            let lefts = WorkspaceBarPlan.lefts(workspaces: around.count, width: plus.maxX - box.minX, corner: box.width)
+            return zip(around, lefts).allSatisfy { id, left in
+              E2EViewFrames.frame("sidebar.bottomWorkspace.\(id)", in: w).map { abs($0.minX - box.minX - left) <= 1 } == true
+            }
+          }
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-two-\(Int(width))")
+        }
+      }
+      let ws = try made.map { tree in try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "a made workspace") }
       /// The bar's workspaces left to right, as drawn.
       @MainActor func bar() -> [UUID] {
         E2EViewFrames.ids(prefix: "sidebar.bottomWorkspace.tile.", in: w)

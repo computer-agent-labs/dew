@@ -72,4 +72,20 @@ final class WorkspaceRingTests: XCTestCase {
     XCTAssertEqual([299, 245, 244].map { spacesFit($0, [0]) }, [true, true, false])
     XCTAssertEqual([371, 370, 299].map { spacesFit($0, [0, 1]) }, [true, false, false])
   }
+
+  /// Corner to corner in even steps, but two workspaces alone: together in the middle, a step of four's apart, 42 pt under
+  /// that, and even again where they'd be closer. A button beside them, or a workspace beside a button, spreads out.
+  func testTwoWorkspacesAloneStandTogetherInTheMiddle() {
+    func lefts(_ workspaces: Int, _ width: CGFloat, others: Int = 0) -> [Double] {
+      WorkspaceBarPlan.lefts(workspaces: workspaces, others: others, width: width, corner: 35).map { (Double($0) * 10).rounded() / 10 }
+    }
+    for (name, got, expected) in [("one", lefts(1, 299), [132]), ("two", lefts(2, 299), [105.6, 158.4]),
+                                  ("three", lefts(3, 299), [66, 132, 198]), ("four", lefts(4, 299), [52.8, 105.6, 158.4, 211.2]),
+                                  ("two, wide", lefts(2, 535), [200, 300]), ("two, medium", lefts(2, 236), [79.5, 121.5]),
+                                  ("two, narrowest", lefts(2, 164), [43.5, 85.5]), ("two, under", lefts(2, 125), [30, 60]),
+                                  ("two and a button", lefts(2, 299, others: 1), [66, 132, 198]),
+                                  ("one and a button", lefts(1, 299, others: 1), [88, 176]), ("none", lefts(0, 299), [])] {
+      XCTAssertEqual(got, expected, name)
+    }
+  }
 }

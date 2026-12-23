@@ -1010,7 +1010,7 @@ final class PreviewWindow: NSView {
   /// The workspace row's foot of the sidebar (`sidebarFoot`, as `Sidebar.layoutBottomRow`'s): the picker's box (closed, 18 pt
   /// tall, the muted ink at 50 %) in the bottom-left corner, "+" (15 pt, as faint) in the bottom-right one, 8 pt above the
   /// window's foot, across the page column; between them the workspaces around the current one (`WorkspaceRing`: up to two
-  /// each way, round and round), it on its lit cell and the others at 55 %, every icon the same step from the next.
+  /// each way, round and round), it on its lit cell and the others at 55 %, placed as the sidebar's (`WorkspaceBarPlan.lefts`).
   private func sidebarFoot(_ d: PreviewDraw, _ t: PreviewTheme) {
     let cell = SidebarCornerButton.cell
     let frame = CGRect(x: 60 + dx + sx, y: SetupPreviewSpec.windowSize.height - 8 - cell, width: columnWidth, height: cell)
@@ -1026,9 +1026,8 @@ final class PreviewWindow: NSView {
       if k < all.count, !around.contains(k) { around.append(k) }
       if all.count > 2, k < all.count, !around.contains(all.count - k) { around.insert(all.count - k, at: 0) }
     }
-    let step = (frame.width - cell) / CGFloat(around.count + 1)
-    for (place, i) in around.enumerated() {
-      let g = d.group("foot.ws.\(i)", in: g, frame: CGRect(x: (CGFloat(place + 1) * step).rounded(), y: 0, width: cell, height: cell), opacity: i == 0 ? 1 : 0.55)
+    for (i, x) in zip(around, WorkspaceBarPlan.lefts(workspaces: around.count, width: frame.width, corner: cell)) {
+      let g = d.group("foot.ws.\(i)", in: g, frame: CGRect(x: x.rounded(), y: 0, width: cell, height: cell), opacity: i == 0 ? 1 : 0.55)
       let tile = WorkspaceRowSlots.cell
       if i == 0 {
         let lit = CGRect(x: (cell - tile) / 2, y: (cell - tile) / 2, width: tile, height: tile)

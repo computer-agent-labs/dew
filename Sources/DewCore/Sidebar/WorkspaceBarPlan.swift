@@ -1,10 +1,10 @@
 import Foundation
 
 /// What the sidebar's bottom bar shows between its two corners: the current workspace with those around it
-/// (`WorkspaceRing.around`), then the person's own buttons, everything one even step apart from corner to corner. As the
-/// sidebar narrows the workspaces leave one at a time, before the icons get close (`roomyStep`), the farthest from the
-/// current one first and never the current one; then the person's buttons fold into the "…", the last first, only when the
-/// icons would touch (`leastStep`).
+/// (`WorkspaceRing.around`), then the person's own buttons, everything one even step apart from corner to corner, but two
+/// workspaces alone, which stand together in the middle (`lefts`). As the sidebar narrows the workspaces leave one at a
+/// time, before the icons get close (`roomyStep`), the farthest from the current one first and never the current one; then
+/// the person's buttons fold into the "…", the last first, only when the icons would touch (`leastStep`).
 public struct WorkspaceBarPlan: Equatable, Sendable {
   /// From one icon's middle to the next, at least, while a workspace beside the current one shows: half a 28 pt tile clear
   /// between two. Five fit at the default sidebar width, the current one and one more at the narrowest.
@@ -44,6 +44,16 @@ public struct WorkspaceBarPlan: Equatable, Sendable {
   /// the current one, before the buttons fold.
   public static func spacesFit(offsets: [Int], own: Int, width: CGFloat, corner: CGFloat) -> Bool {
     offsets.count + own <= places(width: width, corner: corner, step: offsets.count > 1 ? roomyStep : leastStep)
+  }
+
+  /// Each icon's left edge from the left corner's, left to right: one even step from corner to corner. Two workspaces and
+  /// nothing else are a pair in the middle instead, as close as four would be and never under `roomyStep` while there's room.
+  public static func lefts(workspaces: Int, others: Int = 0, width: CGFloat, corner: CGFloat) -> [CGFloat] {
+    let count = workspaces + others, span = width - corner
+    var step = span / CGFloat(count + 1)
+    if workspaces == 2, others == 0 { step = min(step, max(span / 5, roomyStep)) }
+    let first = (span - step * CGFloat(count - 1)) / 2
+    return (0..<count).map { first + CGFloat($0) * step }
   }
 
   /// How many icons fit between the corners `step` apart.

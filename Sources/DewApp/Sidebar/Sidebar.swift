@@ -1156,8 +1156,8 @@ final class Sidebar: NSView {
   /// The bottom row (`ButtonLayout.Place.sidebarBottom`): the picker's button at the column's left and New (the "+") at its
   /// right, on the bottom margin, each unless the person hid it. Between them the workspaces, then the person's own buttons
   /// (`WorkspaceBarPlan`), every icon as far from the next as the corners' (whether those show or not, so nothing moves as
-  /// one hides). With the workspace column there are no corners or workspaces here: only the person's own, when there are
-  /// some.
+  /// one hides), but two workspaces alone, a pair in the middle. With the workspace column there are no corners or
+  /// workspaces here: only the person's own, when there are some.
   private func layoutBottomRow(left: CGFloat, width: CGFloat, y: CGFloat) {
     let side = SidebarCornerButton.cell
     // The tour says whether the way back is here.
@@ -1209,16 +1209,15 @@ final class Sidebar: NSView {
     let leaves = LayerMotion.leavesMotionsRunning
     LayerMotion.leavesMotionsRunning = true
     defer { LayerMotion.leavesMotionsRunning = leaves }
-    let step = (width - side) / CGFloat(views.count + 1)
-    for (i, view) in views.enumerated() {
+    let lefts = WorkspaceBarPlan.lefts(workspaces: plan.workspaces.count, others: plan.count - plan.workspaces.count, width: width, corner: side)
+    for (view, x) in zip(views, lefts) {
       guard let view else { continue }
       // Coming back, it's at its place at once.
       let was = view.isHidden
       view.isHidden = false
       // Where a step goes, quieter than where the person is.
       if let button = view as? SidebarBottomWorkspaceButton { button.alphaValue = button.offset == 0 ? 1 : 0.55 }
-      let x = left + CGFloat(i + 1) * step
-      LayerMotion.set(view, frame: CGRect(x: x.rounded(), y: y, width: side, height: side), animation: was ? nil : motion)
+      LayerMotion.set(view, frame: CGRect(x: (left + x).rounded(), y: y, width: side, height: side), animation: was ? nil : motion)
     }
   }
 
