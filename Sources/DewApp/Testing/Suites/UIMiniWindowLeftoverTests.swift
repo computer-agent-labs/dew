@@ -84,6 +84,43 @@ extension UISuites {
       ctx.checkTree(d, "after closing mini-windows with tooltips up")
     }
 
+    s.test("mini-window: a page popped out again stays in the new one while its closed one is still held",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Reopened", tree: [("page", [])])
+      let page = t["page"]
+      let pageID = try ctx.unwrap(UUID(uuidString: page), "page id")
+      let tab = try ctx.unwrap(app.findTab(pageID), "page")
+      try await ctx.clickRow(d, w, page)
+      let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      ctx.onCleanup { app.effects.miniWindows.close(tabID: pageID) }
+      app.effects.openMiniWindows(for: [tab])
+      let closed = try ctx.unwrap(d.e2eMiniWindow(tabID: page), "mini-window")
+      ctx.env.registerOwnWindow(closed)
+      try await ctx.waitUntil("the page shows in the mini-window", timeout: 3) { b.view.window === closed }
+
+      // The closed window is held here (nothing in the app holds one): its views still follow the page.
+      app.effects.miniWindows.close(tabID: pageID)
+      try await ctx.waitUntil("the page is back in the main window", timeout: 3) { b.view.window === w }
+      app.effects.openMiniWindows(for: [tab])
+      let again = try ctx.unwrap(d.e2eMiniWindow(tabID: page), "the new mini-window")
+      ctx.env.registerOwnWindow(again)
+      ctx.expect(again !== closed, "a new window, not the closed one")
+      try await ctx.waitUntil("the page shows in the new mini-window", timeout: 3) { b.view.window === again }
+
+      // The closed window lays out last, after the new one took the page.
+      @MainActor func layOut(_ view: NSView) {
+        view.needsLayout = true
+        view.subviews.forEach(layOut)
+      }
+      let content = try ctx.unwrap(closed.contentView, "the closed window's content")
+      layOut(content)
+      content.layoutSubtreeIfNeeded()
+      ctx.expect(!b.view.isDescendant(of: content), "the closed window doesn't take the page back")
+      ctx.expect(b.view.window === again && again.isVisible, "the page stays in the mini-window on screen")
+    }
+
     s.test("mini-window: closed from its \"Open in\" ⌄ list (a link from another app), it leaves no window behind",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

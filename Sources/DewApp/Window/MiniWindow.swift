@@ -119,7 +119,7 @@ final class MiniWindowRoot: NSView {
     state = controller.state
     background = MiniWindowBackground(app: app)
     header = MiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
-    host = BrowserHost(app: app, tab: tab, role: .miniWindow)
+    host = BrowserHost(app: app, tab: tab, role: .miniWindow(controller.id))
     suggestions = ExtensionShellSlots.pageSuggestions(app: app, tab: tab)
     trouble = PageTroubleOverlay(app: app, tab: tab)
     let state = controller.state

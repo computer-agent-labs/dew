@@ -8,7 +8,12 @@ import DewCore
 /// the tab's live state.
 @MainActor
 final class PageAttach {
-  enum Role { case pane, miniWindow, fullscreenWindow }
+  enum Role: Equatable {
+    case pane
+    /// The mini-window with this id (`TabLiveState.miniWindowID`), not any other: not a closed one something still holds.
+    case miniWindow(UUID)
+    case fullscreenWindow
+  }
 
   let container: BrowserContainerView
   let role: Role
@@ -28,7 +33,13 @@ final class PageAttach {
   /// there and gives the page back to it.
   static func owns(_ tab: BrowserTab, role: Role) -> Bool {
     if tab.liveState.inFullscreenWindow, !tab.liveState.inEngineFullscreenWindow { return role == .fullscreenWindow }
-    return role != .fullscreenWindow && (tab.liveState.miniWindowID != nil) == (role == .miniWindow)
+    switch role {
+    case .pane: return tab.liveState.miniWindowID == nil
+    // Its own window: popped out again while something still holds the last mini-window, the page is the new one's
+    // alone (the old host, laid out last, took it back out of the new window, which stayed empty).
+    case .miniWindow(let id): return tab.liveState.miniWindowID == id
+    case .fullscreenWindow: return false
+    }
   }
 
   /// Whether `tab`'s page shows in this host, from its live state (outside layout): not closing, and this host's.
@@ -156,7 +167,7 @@ final class BrowserHost: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    guard role == .miniWindow, let window, !window.isVisible, !waitsForOrderIn else { return }
+    guard case .miniWindow = role, let window, !window.isVisible, !waitsForOrderIn else { return }
     waitsForOrderIn = true
     // `MiniWindowRegistry.open` shows the window in the same turn it's made (`showWindow`), so this runs after.
     DispatchQueue.main.async { [weak self] in
