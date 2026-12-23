@@ -344,11 +344,11 @@ public final class AgentGrantStore {
   /// agent on every site.
   /// A password manager's own pages (`AgentSite.isPasswordManager`) are never covered by an allow on every site: each
   /// asks on its own, with its card's line about logins.
-  /// An agent Dew can't confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`) is never allowed on every
-  /// site, whatever the file says.
   /// One doing another agent's work (`onBehalf`): a "Don't allow" to either of them wins; then what the person allowed it
   /// for that work, or that agent itself. Never what it's allowed for its own. An answer that ends with a session is for
-  /// the work of the one process it was given for (`AgentGrant.behind`).
+  /// the work of the one process it was given for (`AgentGrant.behind`). For the work of an agent Dew can't confirm is
+  /// the one it's named as (`AgentIdentity.isUnverifiedAgent`), an answer given for that work never covers every site
+  /// (its card doesn't offer it); that agent's own allow on every site still does.
   public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {
     guard let behind = onBehalf(agent) else { return ownAccess(for: agent, site: site, kind: kind) }
     let kept = ownAccess(for: keeper(for: agent), site: site, kind: kind, everySite: !behind.isUnverifiedAgent, behind: behind.session)
@@ -371,7 +371,7 @@ public final class AgentGrantStore {
                          behind: AgentSession? = nil) -> AgentAccess {
     adoptLegacyAnswers(for: agent)
     let now = now()
-    let noEverySite = AgentSite.isPasswordManager(site) || agent.isUnverifiedAgent || !everySite
+    let noEverySite = AgentSite.isPasswordManager(site) || !everySite
     let current = grants.filter {
       $0.applies(to: agent, site: site, kind: kind, behind: behind) && $0.isCurrent(now: now, isAlive: isAlive) && !(noEverySite && $0.everySite && $0.allowed)
     }
@@ -464,7 +464,8 @@ public final class AgentGrantStore {
       return (agentKey: key, agentName: shown.isEmpty ? AgentIdentity.shown(path: key) : shown, signer: latest?.signer, grants: grants.sorted { order($0) < order($1) })
     }
     let names = Dictionary(grouping: named, by: { $0.agentName.lowercased() })
-    let labels = Dictionary(names.values.filter { $0.count > 1 }.flatMap { Self.signedBy($0.map { ($0.agentKey, $0.signer) }) },
+    let unconfirmed = named.filter { $0.agentKey.hasPrefix("cmd:") && !KnownAgent.isVerified(key: $0.agentKey) }.map { [$0] }
+    let labels = Dictionary((names.values.filter { $0.count > 1 } + unconfirmed).flatMap { Self.signedBy($0.map { ($0.agentKey, $0.signer) }) },
                             uniquingKeysWith: { first, _ in first })
     return named.map { group in
       (group.agentKey, labels[group.agentKey].map { "\(group.agentName) (\($0))" } ?? group.agentName, group.grants)

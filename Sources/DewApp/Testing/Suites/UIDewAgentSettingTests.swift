@@ -50,6 +50,23 @@ extension UISuites {
       // No dew command answers it, the asker's or another's, a shell's or `dew mcp`'s; nor does a click made for one.
       await AgentDialogE2E.pastCornerGuard(ctx)
       ctx.capture(w, "agent setting question")
+      // The card centered over the window (`AgentDialogs.setting`), drawn for the same ask: Claude Code signed by another
+      // team, so Dew can't confirm it, and it has the plain terminal symbol as the other agent cards, never its own mark.
+      ctx.expect(claude.isUnverifiedAgent, "Dew can't confirm this Claude Code")
+      do {
+        let content = try ctx.unwrap(w.contentView, "the window's content")
+        let scheme = app.preferences.colorScheme
+        let centered = AgentDialogs.setting(app: app, question: asking) { _ in }
+        let width = AgentDialogCard.width, height = centered.height(width: AgentDialogCard.width)
+        centered.frame = CGRect(x: (content.bounds.width - width) / 2, y: (content.bounds.height - height) / 2, width: width, height: height)
+        content.addSubview(centered)
+        app.colorScheme = .light
+        await ctx.sleep(1.2)
+        content.layoutSubtreeIfNeeded()
+        ctx.capture(w, "agent setting question centered unconfirmed light")
+        centered.removeFromSuperview()
+        app.colorScheme = scheme
+      }
       let button = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(AgentSettingModalView.change)", in: w), "the Change button")
       let at = "\(Int(button.midX)),\(Int(w.frame.height - button.midY))"
       for who in [claude, codex] {
