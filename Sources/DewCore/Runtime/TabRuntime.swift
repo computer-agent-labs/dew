@@ -5770,6 +5770,35 @@ public final class TabRuntime {
     }
   }
 
+  // MARK: Windows an extension's popup or side panel opens
+
+  /// Whether the window an extension's popup or side panel (`browser`, over `page`) opens is Chromium's own, handed over
+  /// in `extensionPageOpened`: the extension then keeps hold of it, as in Chrome (what `window.open` returned, an address
+  /// it sets later, the answer a sign-in posts to its opener). False: the caller opens `url` as a page of its own: a
+  /// ⌘- or ⇧-clicked link, an address for another engine or another app, one of Dew's pages, or a popup in another
+  /// cookie jar than the page it's over (a private page's links stay private).
+  public func keepsWindow(openedBy browser: any BrowserHandle, over page: (any BrowserHandle)?, url: URL?,
+                          disposition: OpenDisposition) -> Bool {
+    guard disposition == .newPopup || disposition == .newForegroundTab,
+          let page, browser.profile.isSameJar(as: page.profile) else { return false }
+    guard let url, url.scheme != "about" else { return true }  // blank: its address comes later
+    guard ["http", "https", "chrome-extension"].contains(url.scheme?.lowercased() ?? "") else { return false }
+    // Sized or not: a child keeps its opener's Chromium. A sign-in or payment page never routes to WebKit.
+    return !webKitRouting.wouldRouteToWebKit(url: url, profile: browser.profile)
+  }
+
+  /// The window `keepsWindow` let Chromium make: a sized one is a card over the page in front, as a window made with
+  /// `chrome.windows.create` is, another a page.
+  public func extensionPageOpened(_ child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
+    if webKitRouting.isOn { webKitRouting.noteChild(child) }
+    lastActivatedHandle = nil
+    // Opened from what the person has open, by their click or by its script: never held for later.
+    unparented(child, disposition: disposition, mayHold: false)
+    if let width = features.width, width > 0, let source = popupSource(of: child) {
+      source.liveState.popupRequestedWidths[child.id] = CGFloat(width)
+    }
+  }
+
   /// A page Chrome made in a profile no workspace is on, only pages (Settings › Advanced › Experimental "Per-page
   /// profiles"): the page is on that profile too, so it keeps its sign-ins.
   private func keepPageProfile(_ profile: ProfileKind, for tab: BrowserTab) {

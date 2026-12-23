@@ -187,6 +187,32 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(bySite).pageEngine, .webkit, "a redirect within the site doesn't switch engines")
   }
 
+  /// A window an extension's popup or side panel opens to an address WebKit opens is a page of its own, sized or not, as
+  /// a child would keep its opener's Chromium. A sign-in page stays in Chromium, so the extension keeps that window.
+  func testAnExtensionsWindowToAWebKitAddressIsNotItsOwn() async {
+    runtime.webKitRouting.webKitPagesEverywhere = true
+    let over = page(await openTab("https://example.com/"))
+    let popup = MockBrowserHandle(config: BrowserConfig(initialURL: nil, profile: over.profile), engine: chromium)
+    let google = "https://accounts.google.com/o/oauth2/v2/auth?client_id=1&redirect_uri=https://app.example.com/done&response_type=code"
+    let apple = "https://appleid.apple.com/auth/authorize?client_id=1&redirect_uri=https://app.example.com/done&response_type=code"
+    let rows: [(String, String, DefaultEngineChoice, Bool)] = [
+      ("protected video", "https://www.netflix.com/watch/1", .chromiumWithProtectedVideoInWebKit, false),
+      ("any other site", "https://example.org/", .chromiumWithProtectedVideoInWebKit, true),
+      ("WebKit for everything", "https://example.org/", .webkit, false),
+      ("Google's sign-in, WebKit for everything", google, .webkit, true),
+      ("Apple's sign-in, WebKit for everything", apple, .webkit, true),
+      ("a site's own start of a sign-in, WebKit for everything", "https://app.example.com/auth/google", .webkit, true),
+      ("the extension's own page, WebKit for everything", "chrome-extension://abc/unlock.html", .webkit, true),
+      ("a sign-in no rule knows, WebKit for everything", "https://app.example.com/connect", .webkit, false),
+    ]
+    for (name, url, choice, kept) in rows {
+      runtime.webKitRouting.setDefaultChoice(choice)
+      for (size, disposition) in [("sized", OpenDisposition.newPopup), ("no size", .newForegroundTab)] {
+        XCTAssertEqual(runtime.keepsWindow(openedBy: popup, over: over, url: URL(string: url), disposition: disposition), kept, "\(name), \(size)")
+      }
+    }
+  }
+
   /// Before macOS 15.4 (`webKitPagesEverywhere` off) a Mac keeps pages in Chromium whatever the synced Engine choices
   /// say, the DRM list's streaming sites still in WebKit; and an agent's page is Chromium's everywhere.
   func testBeforeMacOS154AndAgentsPagesStayInChromium() async {

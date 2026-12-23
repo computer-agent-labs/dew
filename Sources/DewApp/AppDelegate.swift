@@ -1820,6 +1820,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ExtensionDebuggers.shared.browserRegistered(handle.id, tab: tab.id)
       AgentPresence.shared.browserRegistered(handle.id, tab: tab.id)
     }
+    extensions.runtime = app.runtime
     extensions.personOpenedExtension = { [weak pages = app.services.extensionPagesAfterTour] id in pages?.personOpened(id) ?? false }
     // Gmail's promo stand-in follows the ad blocker pick: at launch only the flag, as `installPasswords` sends the list
     // next (the one the early launch sent, so no second broadcast); later picks through `AppState.adBlockerChoiceChanged`.

@@ -257,6 +257,8 @@ final class ExtensionsSystem {
   /// The person activated an extension (`togglePopup`: its button, a key or command for it). True: its pages waiting
   /// for the tour after Set Up came instead (`ExtensionPagesAfterTour.personOpened`), and its action doesn't run.
   @ObservationIgnored var personOpenedExtension: ((String) -> Bool)?
+  /// Takes the windows an extension's popup or side panel opens (`TabRuntime.keepsWindow`, `extensionPageOpened`).
+  @ObservationIgnored weak var runtime: TabRuntime?
 
   /// Other browsers' extensions from folders that imports found, for `dew://unpacked-extensions` (`UnpackedExtensionsPage`).
   @ObservationIgnored let unpackedStore: UnpackedExtensionsStore
@@ -1350,11 +1352,24 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
   }
 
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
-    // Old behavior: links from a popup open as a Dew tab in the current workspace and the popup closes.
-    guard let url, let system else { return .block }
+    guard let system else { return .block }
+    if system.runtime?.keepsWindow(openedBy: browser, over: system.activeBrowser() ?? page, url: url, disposition: disposition) == true {
+      return .allow
+    }
+    // Other links from a popup open as a Dew tab in the current workspace and the popup closes.
+    guard let url else { return .block }
     system.context.createTab(url: url, options: TabOpenOptions())
     system.closePopup()
     return .handled
+  }
+
+  /// The popup closes once its window is there, never while Chromium is still making it.
+  func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
+    guard let system, let runtime = system.runtime else { child.close(force: true); return }
+    // A centered popup is its window's modal: gone first, or the new card would cover it and it would stay, empty.
+    if system.popup?.placement == .center { system.closePopup() }
+    runtime.extensionPageOpened(child, disposition: disposition, features: features)
+    system.closePopup()
   }
 }
 

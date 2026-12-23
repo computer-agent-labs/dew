@@ -2379,6 +2379,58 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === page, "not the main window's placeholder for it")
   }
 
+  /// An extension's popup or side panel opens a window: Chromium's own when the extension may keep hold of it, else a page
+  /// the caller opens by its address. A private page's links never leave its cookie jar.
+  func testWhichWindowsAnExtensionsPopupKeeps() throws {
+    let page = mock(openTab("https://a.com"))
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true)
+    let privateTab = try XCTUnwrap(actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false))
+    let privatePage = try XCTUnwrap(runtime.ensureBrowser(for: privateTab))
+    let popup = MockBrowserHandle(config: BrowserConfig(initialURL: nil, profile: page.profile), engine: engine)
+    let privatePopup = MockBrowserHandle(config: BrowserConfig(initialURL: nil, profile: privatePage.profile), engine: engine)
+    let web = "https://accounts.example.com"
+    let rows: [(String, MockBrowserHandle, (any BrowserHandle)?, String?, OpenDisposition, Bool)] = [
+      ("a sized window", popup, page, web, .newPopup, true),
+      ("a window with no size, or a link", popup, page, web, .newForegroundTab, true),
+      ("a blank window, its address set later", popup, page, "about:blank", .newPopup, true),
+      ("a window with no address", popup, page, nil, .newPopup, true),
+      ("the extension's own page", popup, page, "chrome-extension://abc/unlock.html", .newPopup, true),
+      ("a popup over a private page, in its jar", privatePopup, privatePage, web, .newPopup, true),
+      ("a popup over a private page, in another jar", popup, privatePage, web, .newForegroundTab, false),
+      ("no page to be over", popup, nil, web, .newPopup, false),
+      ("a ⌘-clicked link", popup, page, web, .newBackgroundTab, false),
+      ("a ⇧-clicked link", popup, page, web, .newWindow, false),
+      ("another app's address", popup, page, "mailto:a@example.com", .newForegroundTab, false),
+      ("one of Dew's pages", popup, page, "dew://settings", .newForegroundTab, false),
+    ]
+    for (name, from, over, url, disposition, kept) in rows {
+      XCTAssertEqual(runtime.keepsWindow(openedBy: from, over: over, url: url.flatMap { URL(string: $0) }, disposition: disposition),
+                     kept, name)
+    }
+  }
+
+  func testAnExtensionsSizedWindowIsACardOverThePageAndAnotherIsAPage() throws {
+    let page = openTab("https://a.com")
+    host.focusedWindowPage = page
+    // Pages an extension opens by itself may wait; one the person clicked for doesn't.
+    runtime.fateOfChromeMadeTab = { _, _ in .hold }
+    let web = URL(string: "https://accounts.example.com")!
+    let window = engine.makeChild(of: mock(page), url: web)
+    runtime.extensionPageOpened(window, disposition: .newPopup, features: PopupFeatures(width: 500, height: 600, isPopup: true))
+    XCTAssertEqual(ws.tabs.count, 1, "not a page in the sidebar")
+    XCTAssertTrue(host.popups.first?.0 === window, "the extension's own window, not another at its address")
+    XCTAssertTrue(host.popups.first?.1 === page)
+    XCTAssertEqual(runtime.popupRequestedWidth(of: window), 500)
+    window.simulateWindowClose()
+    XCTAssertTrue(host.closedPopups.contains { $0 === window }, "it closes itself once it's done")
+
+    let tab = engine.makeChild(of: mock(page), url: web)
+    runtime.extensionPageOpened(tab, disposition: .newForegroundTab, features: PopupFeatures())
+    XCTAssertEqual(ws.tabs.count, 2)
+    XCTAssertTrue(ws.tabs.contains { runtime.browser(for: $0) === tab })
+    XCTAssertTrue(runtime.heldChromeMadeTabs.isEmpty)
+  }
+
   func testAPagesOwnPopupHasNoRequestedSize() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,

@@ -2343,6 +2343,8 @@ final class UISuites: E2ESuiteProvider {
       addTopBarPageCutTests(s)
       // An extension's Activate the extension key toggles its popup (UIExtensionActionKeyTests.swift)
       addExtensionActionKeyTests(s)
+      // The windows an extension's popup and side panel open (UIExtensionWindowTests.swift)
+      addExtensionWindowTests(s)
       // An extension's key that is also Dew's is told and shown in Settings (UIExtensionKeyClashTests.swift)
       addExtensionKeyClashTests(s)
 

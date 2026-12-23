@@ -388,8 +388,17 @@ final class SidePanelPageDelegate: BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures,
                userGesture: Bool) -> OpenDecision {
     // A link from the panel opens as a Dew page; the panel stays (Chrome opens it in a tab beside).
-    guard let url, let system = panels?.system else { return .block }
+    guard let system = panels?.system else { return .block }
+    if system.runtime?.keepsWindow(openedBy: browser, over: system.activeBrowser() ?? session?.page, url: url, disposition: disposition) == true {
+      return .allow
+    }
+    guard let url else { return .block }
     system.context.createTab(url: url, options: TabOpenOptions())
     return .handled
+  }
+
+  func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
+    guard let runtime = panels?.system?.runtime else { child.close(force: true); return }
+    runtime.extensionPageOpened(child, disposition: disposition, features: features)
   }
 }

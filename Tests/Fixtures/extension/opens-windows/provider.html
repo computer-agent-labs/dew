@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Provider</title>
+<body style="font:15px -apple-system,sans-serif;margin:32px;background:#eef3ff">
+<h2>Provider sign in</h2>
+<p>Choose an account to continue.</p>
+<button>Finish</button>
+<script>
+  // Answers the page that opened it, then closes itself.
+  window.finish = () => { if (opener) opener.postMessage({answer: 'code-42'}, '*'); window.close(); };
+  document.querySelector('button').onclick = finish;
+</script>
+</body>
