@@ -2751,12 +2751,8 @@ extension UISuites {
         // video-review reading hold when recording a walkthrough film.
         await ctx.sleep(1.8)
       } else {
-        _ = await ctx.poll(timeout: 4) {
-          guard let presenter = HintPresenter.lastShown, let panel = cardPanel(w), let view = panel.contentView else { return false }
-          guard presenter.stage == .shown, !presenter.holding, !presenter.gliding, panel.alphaValue >= 0.99, Self.layersAtRest(in: view) else { return false }
-          if let spotlight = presenter.spotlight, !Self.layersAtRest(in: spotlight) { return false }
-          return true
-        }
+        // Its line, ring and arrowhead drawn too: they start a moment after the card is in.
+        try? await cardAtRest(ctx, w, "card settled", withConnector: true)
       }
       film.n += 1
       let step = hints.tourCard?.step.rawValue ?? hints.tourStep?.rawValue ?? "none"
