@@ -41,6 +41,7 @@ extension UISuites {
       }
 
       app.actions.goToTab(page)
+      try await embossPillFilled(ctx, w, page)
       ctx.expect(await ctx.poll(timeout: 3, interval: 0.15) { settled { $0.lift >= 8 } },
                  "selected: a light inside the pill's top edge", "\(String(describing: last))")
       let selected = try ctx.unwrap(last, "sample while selected")
@@ -121,6 +122,7 @@ extension UISuites {
       let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
       try await embossPointerOffSidebar(ctx, app, w)
       app.actions.goToTab(page)
+      try await embossPillFilled(ctx, w, page)
 
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.preferences.colorScheme = scheme
@@ -385,6 +387,19 @@ private struct PillEdges: CustomStringConvertible {
     await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
   }
   try await ctx.waitUntil("no row hovered", timeout: 2) { app.currentWorkspace?.liveState.hoveringTab == nil }
+}
+
+/// The selected `page` loaded and its pill's fill at its full width, at rest. While the page loads, the fill covers only
+/// part of the pill (`TabRow.loadFillRect`, from 23 %), so a pixel read past it is the sidebar's, not the pill's.
+@MainActor private func embossPillFilled(_ ctx: E2EContext, _ w: NSWindow, _ page: BrowserTab) async throws {
+  try await ctx.waitUntil("the selected page loaded, its pill full and at rest", timeout: 10) {
+    guard page.liveState.loadState == .loaded(nil), page.liveState.displayedLoadProgress == 1,
+          let row = w.contentView.flatMap({ content in
+            UISuites.firstDescendant(of: TabRow.self, in: content) { !$0.isPreview && $0.window === w && $0.tab === page }
+          }) else { return false }
+    let drawn = row.drawnForTesting
+    return drawn.fillCurrent && !drawn.motions.contains { $0.hasPrefix("StillLayer.") }
+  }
 }
 
 /// A light sidebar's light, subtle and blended with the page's color: along the top it lifts the pill toward white by
