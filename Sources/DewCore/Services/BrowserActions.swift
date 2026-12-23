@@ -500,10 +500,18 @@ public final class BrowserActions {
     if navigatesToAnotherMainPage && userInitiated { closeSidePageForNavigation(in: workspace) }
   }
 
-  public func goToLastAccessedTab(from sourceTab: BrowserTab) {
-    let last = library.allTabs.filter { $0 != sourceTab && $0.lastAccessed != nil && !$0.liveState.pendingDeletion }
+  /// The page used last, `tab` and the pages `leaving` with it aside, whichever workspace it's in. With "Last visited
+  /// page" a main page's own workspace's side pages aside too: showing one of them would leave Main empty.
+  private func pageUsedLast(besides tab: BrowserTab, leaving: Set<UUID> = []) -> BrowserTab? {
+    let skipsOwnSide = preferences.pageAfterClosing == .lastVisited && !tab.displayInSideView
+    return library.allTabs
+      .filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion
+        && !(skipsOwnSide && $0.displayInSideView && $0.workspace === tab.workspace) }
       .max { $0.lastAccessed! < $1.lastAccessed! }
-    if let last {
+  }
+
+  public func goToLastAccessedTab(from sourceTab: BrowserTab) {
+    if let last = pageUsedLast(besides: sourceTab) {
       goToTab(last, userInitiated: false)
     } else {
       goToPreviousTab(primary: sourceTab.isPrimary, userInitiated: false)
@@ -581,8 +589,8 @@ public final class BrowserActions {
   public enum RemoveAction: Equatable { case remove, move(follows: Bool), moveInPlace }
 
   /// The page marking the shown `tab` as done would show in its pane, read without changing anything: what
-  /// `goToSubsequentTabAfterRemoving` picks once the subpages going with it have left (`nearestPage`; or the page used
-  /// last, after a change the person didn't make).
+  /// `goToSubsequentTabAfterRemoving` picks once the subpages going with it have left (`successor`; or the page used
+  /// last, `closingGoesToLastUsed`).
   /// `TabRuntime` loads it ahead, so it isn't a blank page while it loads from nothing.
   /// Nil for a page not shown, an unused New Page (it goes back to the page shown before it, which was just on screen),
   /// a pinned page and the Agents hub's pages (closing one archives its thread).
@@ -595,11 +603,29 @@ public final class BrowserActions {
     if !primary, workspace.attachedMain(of: tab) != nil { return nil }
     // Its unpinned subpages in its own section go with it (`removingTab`); the others only leave its family.
     let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.pinned }.map(\.id))
-    guard voluntaryChange else {
-      return library.allTabs.filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion }
+    if closingGoesToLastUsed(primary: primary) { return pageUsedLast(besides: tab, leaving: leaving) }
+    return successor(ofClosed: tab, leaving: { leaving.contains($0.id) }, in: workspace, primary: primary)
+  }
+
+  /// After a change the person didn't make (`voluntaryChange`: going to a page of another workspace), closing the page
+  /// goes back to the page used last, whichever workspace it's in. Not Side with "Last visited page": it goes back in
+  /// its own pages, or the main page beside it, stamped by the switch, would be the one used last and Side would close.
+  private func closingGoesToLastUsed(primary: Bool) -> Bool {
+    !voluntaryChange && (primary || preferences.pageAfterClosing != .lastVisited)
+  }
+
+  /// The page a pane goes to as its page `shown` is marked as done, by "When closing a page" (`PageAfterClosing`): the
+  /// nearest in the list, or the page last on screen in the same workspace and pane, wherever it is in the list (in a
+  /// closed folder or under a collapsed page too). With none visited yet, the nearest. The Agents hub's pages move
+  /// between its panes by themselves: always the nearest there.
+  private func successor(ofClosed shown: BrowserTab, leaving: (BrowserTab) -> Bool, in workspace: Workspace, primary: Bool) -> BrowserTab? {
+    if preferences.pageAfterClosing == .lastVisited, !workspace.isAgents {
+      let last = (primary ? workspace.primaryTabs : workspace.secondaryTabs)
+        .filter { $0 !== shown && $0.lastAccessed != nil && !$0.liveState.pendingDeletion && !leaving($0) }
         .max { $0.lastAccessed! < $1.lastAccessed! }
+      if let last { return last }
     }
-    return nearestPage(to: tab, leaving: { leaving.contains($0.id) }, in: workspace, primary: primary)
+    return nearestPage(to: shown, leaving: leaving, in: workspace, primary: primary)
   }
 
   /// Case 3 of one rule for the pane a page leaves (`nearestPage`): with no other page in sight, a page a closed folder or
@@ -607,8 +633,8 @@ public final class BrowserActions {
   static let hiddenPageTakesPane = false
 
   /// The page a pane showing `shown` goes to as `shown` leaves it, with the pages `leaving` says go too: the one rule for
-  /// marking a page as done, moving it (to another workspace, in place, with its folder) and sending it to the other
-  /// section (⇧→ / ⇧←). A subpage whose page stays keeps to its family: the next subpage, else the one before or its
+  /// marking a page as done (unless "When closing a page" says the last visited one: `successor`), moving it (to another
+  /// workspace, in place, with its folder) and sending it to the other section (⇧→ / ⇧←). A subpage whose page stays keeps to its family: the next subpage, else the one before or its
   /// page. Any other page: the next page in the order the list shows, else the one before. Not one a closed folder or
   /// divider hides while one in sight is left (`hiddenPageTakesPane`), nor a subpage a collapsed page hides (but the
   /// shown subpage's siblings), a page leaving or one already marked as done; nil when none is left. Read before the
@@ -670,10 +696,14 @@ public final class BrowserActions {
     } else if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage || action == .move(follows: false)
-                || action == .moveInPlace {
+                || action == .moveInPlace || (action == .remove && !closingGoesToLastUsed(primary: primary)) {
       // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
       // can be another workspace's.)
-      if let next = nearestPage(to: tab, leaving: { page in leaving.contains { $0 === page } }, in: workspace, primary: primary) {
+      let goes: (BrowserTab) -> Bool = { page in leaving.contains { $0 === page } }
+      let next = action == .remove && !unusedNewPage
+        ? successor(ofClosed: tab, leaving: goes, in: workspace, primary: primary)
+        : nearestPage(to: tab, leaving: goes, in: workspace, primary: primary)
+      if let next {
         if action == .moveInPlace {
           if primary { workspace.primaryTab = nil } else { workspace.secondaryTab = nil }
         }

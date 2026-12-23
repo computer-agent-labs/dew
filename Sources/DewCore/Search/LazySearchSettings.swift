@@ -55,6 +55,7 @@ public enum LazySearchSettings {
     "hardware-video-on-youtube": "hardware video youtube",
     "new-page-position": "new page tab open position top bottom list sidebar",
     "workspace-switch-landing": "workspace switch swipe change landing new page tab last visited",
+    "page-after-closing": "when closing close page tab done previous last visited next list",
     "auto-picture-in-picture": "automatic picture in picture pip float video",
     "remember-side-page-per-workspace": "remember side page split screen workspace switch collapse close hide reopen",
     "close-side-page-on-navigation": "close side page split screen switch navigate page tab",

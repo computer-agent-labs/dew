@@ -2743,6 +2743,18 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(child.lastAccessed)
   }
 
+  /// A page Dew loads behind by itself (Open link as page, `dew`), with no child from the engine, isn't one either.
+  func testAPageLoadedHiddenIsntAPageUsedUntilShown() {
+    let source = openTab("https://a.com")
+    runtime.setVisibleTabs([source])
+    let behind = actions.createTab(in: ws, url: URL(string: "https://c.com")!, switchToTab: false)!
+    runtime.ensureBrowser(for: behind, startsHidden: true)
+    XCTAssertNil(behind.lastAccessed)
+    XCTAssertNotNil(runtime.suspensionCandidates.first { $0.id == behind.id }?.lastAccessed, "just opened, not idle")
+    runtime.activate(behind)
+    XCTAssertNotNil(behind.lastAccessed)
+  }
+
   func testAPageOpenedInTheBackgroundIsRankedByWhenItOpenedWhenPagesAreFreedInPlace() async throws {
     engine.canDiscardPages = true
     let source = openTab("https://a.com")

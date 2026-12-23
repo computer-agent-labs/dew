@@ -1820,6 +1820,77 @@ extension UISuites {
         app.currentWorkspace === wsB && wsB.primaryTab === b2 && !commands.e2eIsCommandBarOpen
       }
     }
+
+    // Settings › Pages & Links › "When closing a page": picked there, closing the page on screen goes back to the one
+    // visited before it, not on to the next in the list.
+    s.test("settings: When closing a page goes back to the last visited page", requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = (after: app.preferences.pageAfterClosing, scheme: app.colorScheme)
+      let made = try await ctx.workspace(d, "Closing", tree: [("a", []), ("b", []), ("c", []), ("e", [])],
+                                         urls: try ["/nav/a.html", "/nav/b.html", "/nav/c.html", "/nav/a.html"].map { try ctx.fixture($0) })
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.preferences.pageAfterClosing = saved.after
+        app.colorScheme = saved.scheme
+        await d.e2eDeleteWorkspace(id: made.ws)
+      }
+      @MainActor func findPopUp(in view: NSView?) -> LazyPopUp? {
+        guard let view else { return nil }
+        if let popup = view as? LazyPopUp, popup.accessibilityIdentifier() == "preferences.picker.When closing a page" { return popup }
+        for sub in view.subviews { if let found = findPopUp(in: sub) { return found } }
+        return nil
+      }
+
+      app.preferences.pageAfterClosing = .nextInList
+      app.colorScheme = .light
+      env.modals.present(.accountPreferences(.pagesAndLinks))
+      _ = try await ctx.visibleControl("preferences.picker.When closing a page", in: w, "When closing a page picker",
+                                       scrollingIn: "preferences.pagesAndLinks.list")
+      let popup = try ctx.unwrap(findPopUp(in: w.contentView), "When closing a page LazyPopUp")
+      ctx.expectEqual(popup.titleOfSelectedItem, PageAfterClosing.nextInList.title, "starts on Next in the list")
+      let menu = try ctx.unwrap(popup.menu, "its menu")
+      popup.menuNeedsUpdate(menu)
+      let index = try ctx.unwrap(menu.items.firstIndex { $0.title == PageAfterClosing.lastVisited.title }, "Last visited page menu item")
+      popup.selectItem(at: index)
+      popup.sendAction(popup.action, to: popup.target)
+      try await ctx.waitUntil("the setting followed", timeout: 2) { app.preferences.pageAfterClosing == .lastVisited }
+      ctx.expectEqual(popup.titleOfSelectedItem, PageAfterClosing.lastVisited.title, "picker shows Last visited page")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "settings-page-after-closing-light")
+      ctx.capture2x(w.contentView, "settings-page-after-closing-light-2x")
+      app.colorScheme = .dark
+      await ctx.sleep(0.5)
+      ctx.capture(w, "settings-page-after-closing-dark")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
+
+      for name in ["a", "e", "b"] { await d.e2eSelectTab(id: made[name]) }
+      await d.e2eCloseTab(id: made["b"])
+      try await ctx.waitUntil("back on e, visited before b", timeout: 3) { d.e2eActiveTabID() == made["e"] }
+
+      // In the split screen the Side page closed goes back to the side page shown before it; Main stays.
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == made.ws }, "workspace")
+      let sides = try ["/nav/a.html", "/nav/b.html", "/nav/c.html"].map { path in
+        try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture(path), switchToTab: true, displayInSideView: true), "side page")
+      }
+      ctx.onCleanup {
+        workspace.liveState.focusedOn = .primary
+        if app.effects.isSplitScreenOpen { app.effects.setSplitScreen(open: false) }
+      }
+      app.actions.goToTab(sides[0])
+      try await ctx.waitUntil("the split screen shows the first side page", timeout: 5) { app.displayedSecondaryTab === sides[0] }
+      await d.e2eCloseTab(id: sides[0].id.uuidString)
+      try await ctx.waitUntil("Side is back on the page shown before", timeout: 5) { app.displayedSecondaryTab === sides[2] }
+      ctx.expect(app.effects.isSplitScreenOpen, "the split screen stays open")
+      ctx.expectEqual(d.e2eActiveTabID(), made["e"], "Main keeps its page")
+      ctx.capture(w, "page-after-closing-split")
+      app.preferences.pageAfterClosing = .nextInList
+      await d.e2eSelectTab(id: made["a"])
+      await d.e2eCloseTab(id: made["a"])
+      try await ctx.waitUntil("set back: on to c, the next in the list", timeout: 3) { d.e2eActiveTabID() == made["c"] }
+    }
   }
 }
 

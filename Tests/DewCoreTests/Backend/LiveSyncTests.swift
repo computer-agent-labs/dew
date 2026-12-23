@@ -1322,6 +1322,40 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     XCTAssertFalse(b.live.state.hasPending)
   }
 
+  func testPageAfterClosingSyncsAndSurvivesAnOlderBuildsUpdate() async throws {
+    func waitForPreferencesRecorded(on mac: LiveMac) async {
+      for _ in 0..<200 where !mac.library.changeLog.pending.settings.contains(LiveSyncRecords.preferencesSetting) {
+        await Task.yield()
+      }
+      XCTAssertTrue(mac.library.changeLog.pending.settings.contains(LiveSyncRecords.preferencesSetting))
+    }
+    try await a.start()
+    try await b.start()
+    try await exchange()
+    b.sync.setAutoSync([], showNotification: false)
+    a.preferences.pageAfterClosing = .lastVisited
+    await waitForPreferencesRecorded(on: a)
+    try await a.round()
+    // B never set it and hasn't pulled A's choice: its default doesn't go up over it.
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.pageAfterClosing, .lastVisited)
+    XCTAssertEqual(a.preferences.pageAfterClosing, .lastVisited, "A's choice isn't overwritten")
+    XCTAssertFalse(b.live.state.hasPending)
+    // B was an older build that pulled A's choice into its copy without applying it.
+    b.sync.setAutoSync([], showNotification: false)
+    b.live.refresh()
+    b.preferences.pageAfterClosing = .nextInList
+    b.defaults.removeObject(forKey: Preferences.Keys.pageAfterClosing)
+    try await b.relaunch()
+    try await b.round()
+    try await a.round()
+    XCTAssertEqual(b.preferences.pageAfterClosing, .lastVisited)
+    XCTAssertEqual(a.preferences.pageAfterClosing, .lastVisited)
+    XCTAssertFalse(b.live.state.hasPending)
+  }
+
   func testWorkspaceSwitchLandingSyncsAndSurvivesAnOlderBuildsUpdate() async throws {
     func waitForPreferencesRecorded(on mac: LiveMac) async {
       for _ in 0..<200 where !mac.library.changeLog.pending.settings.contains(LiveSyncRecords.preferencesSetting) {

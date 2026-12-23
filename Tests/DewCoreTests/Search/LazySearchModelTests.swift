@@ -401,6 +401,8 @@ final class LazySearchModelTests: XCTestCase {
     model.searchText = "switching workspaces new"
     XCTAssertEqual(rows(model, "Settings").first?.action,
                    .setting(key: "workspace-switch-landing", value: "new-page", verb: "Switch to New page"))
+    model.searchText = "when closing a page"
+    XCTAssertEqual(rows(model, "Settings").first?.title, "When closing a page")
   }
 
   func testNoShowAllCommandsRow() {

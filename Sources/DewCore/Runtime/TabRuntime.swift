@@ -891,9 +891,10 @@ public final class TabRuntime {
   // MARK: Lifecycle
 
   /// Returns the tab's browser, creating it (and loading the tab URL) if needed. New Pages have no browser.
-  /// `stampsAccess` false: a page loaded ahead (`loadPageAfterClosing`) isn't a page the person used yet.
+  /// `startsHidden`: a page loaded behind (opened in the background, loaded ahead) isn't a page the person used yet, so
+  /// it isn't stamped as one.
   @discardableResult
-  public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false, stampsAccess: Bool = true,
+  public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false,
                             beforeLoad: (@MainActor (any BrowserHandle) -> Void)? = nil) -> (any BrowserHandle)? {
     defer { commandBarSubmissions.removeValue(forKey: tab.id) }
     // A pane can still reference the page during its display debounce after Done. It must not reload that page.
@@ -1018,7 +1019,7 @@ public final class TabRuntime {
         handle.load(url)
       }
     }
-    if stampsAccess { tab.lastAccessed = tab.lastAccessed ?? Date() }
+    if !startsHidden { tab.lastAccessed = tab.lastAccessed ?? Date() }
     return handle
   }
 
@@ -2677,7 +2678,7 @@ public final class TabRuntime {
     for tab in wanted {
       let freed = tab.liveState.isDiscarded
       loadedAhead.insert(tab.id)
-      guard ensureBrowser(for: tab, startsHidden: true, stampsAccess: false) != nil else { loadedAhead.remove(tab.id); continue }
+      guard ensureBrowser(for: tab, startsHidden: true) != nil else { loadedAhead.remove(tab.id); continue }
       if freed { freedBeforeAhead.insert(tab.id) }
       // Hidden from now: memory pressure ranks it as any hidden page. Not "just opened" for suspension (`lastUsed`): it
       // would take a recent page's place among the 10 kept loaded.

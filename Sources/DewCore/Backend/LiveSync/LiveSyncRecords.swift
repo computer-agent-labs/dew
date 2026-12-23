@@ -171,7 +171,7 @@ public enum LiveSyncRecords {
   /// content are in `sealedFields`.
   public static var readableSettingsFields: Set<String> {
     Set(["defaultProfile", "linkPreviewMode", "colorScheme", "notifications", "newPagePosition", "favoriteRows",
-         "workspaceSwitchLanding", "model", "efforts", AIControls.enabledKey])
+         "workspaceSwitchLanding", "pageAfterClosing", "model", "efforts", AIControls.enabledKey])
       .union(syncedSwitches.map(\.rawValue)).union(AIFeature.synced.map(\.key))
       // The switches' names before format 1 (`LiveSyncNames.wire`).
       .union(EarlierNames.settingFields.keys)
@@ -639,6 +639,9 @@ public enum LiveSyncRecords {
     // until set (or pulled from sync) so an upgrading Mac with a stale snapshot doesn't push its implicit default.
     let workspaceSwitchLanding = p.workspaceSwitchLanding
     if p.workspaceSwitchLandingIsSet { out["workspaceSwitchLanding"] = .string(workspaceSwitchLanding.rawValue) }
+    // "When closing a page" the same way.
+    let pageAfterClosing = p.pageAfterClosing
+    if p.pageAfterClosingIsSet { out["pageAfterClosing"] = .string(pageAfterClosing.rawValue) }
     for key in syncedSwitches { out[key.rawValue] = .bool(p.syncedBool(key)) }
     return out
   }
@@ -739,6 +742,16 @@ public enum LiveSyncRecords {
           let base = state.base[k], !base.isDeleted,
           let landing = base.fields[field]?.string.flatMap(WorkspaceSwitchLanding.init(rawValue:)) else { return }
     p.workspaceSwitchLanding = landing
+  }
+
+  /// "When closing a page" the same way: a build from before the choice kept another Mac's setting in its copy of the
+  /// `preferences` row without applying it. Take that choice first while this Mac never set it and has no pending edit.
+  static func takePageAfterClosingAnOlderBuildKept(_ state: LiveSyncState, into p: Preferences) {
+    let k = LiveRecordKey(settings, preferencesID).string, field = "pageAfterClosing"
+    guard !p.pageAfterClosingIsSet, !state.unapplied.contains(k), state.pending[k]?.fields[field] == nil,
+          let base = state.base[k], !base.isDeleted,
+          let choice = base.fields[field]?.string.flatMap(PageAfterClosing.init(rawValue:)) else { return }
+    p.pageAfterClosing = choice
   }
 
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain, its Mission Control setting):

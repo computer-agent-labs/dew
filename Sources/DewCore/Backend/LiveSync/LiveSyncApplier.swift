@@ -828,6 +828,10 @@ public struct LiveSyncApplier {
            v != p.workspaceSwitchLanding || !p.workspaceSwitchLandingIsSet {
           p.workspaceSwitchLanding = v
         }
+        if let v = f["pageAfterClosing"]?.string.flatMap(PageAfterClosing.init(rawValue:)),
+           v != p.pageAfterClosing || !p.pageAfterClosingIsSet {
+          p.pageAfterClosing = v
+        }
         if let v = f["translationLanguage"]?.string, v != p.preferredLanguage { p.preferredLanguage = v }
         if let v = f["notTranslated"]?.array?.compactMap(\.string), v != p.languagesWithTranslationDisabled { p.languagesWithTranslationDisabled = v }
         if let v = LiveSyncRecords.buttonLayout(f["buttons"]), v != p.buttonLayout { p.buttonLayout = v }

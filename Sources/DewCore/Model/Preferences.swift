@@ -116,6 +116,14 @@ public final class Preferences {
   /// Whether "When switching workspaces" was ever set in this data (by the person, or by sync); never set, it reads
   /// `.lastVisited` (`LiveSyncRecords.takeWorkspaceSwitchLandingAnOlderBuildKept`).
   public var workspaceSwitchLandingIsSet: Bool { defaults.object(forKey: Keys.workspaceSwitchLanding) != nil }
+  /// Settings › Pages & Links › "When closing a page" (`PageAfterClosing`; default `.nextInList`): the page shown once
+  /// the one on screen is marked as done. Synced across Macs.
+  public var pageAfterClosing: PageAfterClosing {
+    didSet { defaults.set(pageAfterClosing.rawValue, forKey: Keys.pageAfterClosing) }
+  }
+  /// Whether "When closing a page" was ever set in this data (by the person, or by sync); never set, it reads
+  /// `.nextInList` (`LiveSyncRecords.takePageAfterClosingAnOlderBuildKept`).
+  public var pageAfterClosingIsSet: Bool { defaults.object(forKey: Keys.pageAfterClosing) != nil }
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -500,6 +508,7 @@ public final class Preferences {
     favoriteRows = (defaults.object(forKey: Keys.favoriteRows) as? Int).flatMap(BrowserLibrary.favoriteRows(_:)) ?? BrowserLibrary.defaultFavoriteRows
     workspaceSwitchLanding = defaults.string(forKey: Keys.workspaceSwitchLanding)
       .flatMap(WorkspaceSwitchLanding.init(rawValue:)) ?? .lastVisited
+    pageAfterClosing = defaults.string(forKey: Keys.pageAfterClosing).flatMap(PageAfterClosing.init(rawValue:)) ?? .nextInList
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
@@ -694,6 +703,7 @@ public final class Preferences {
     public static let newPagePosition = "newPagePosition"
     public static let favoriteRows = "favoriteRows"
     public static let workspaceSwitchLanding = "workspaceSwitchLanding"
+    public static let pageAfterClosing = "pageAfterClosing"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"

@@ -343,6 +343,23 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(HelpSettingChange.word("last-visited", key: "workspace-switch-landing"), "Last visited page")
   }
 
+  /// "When closing a page": `dew settings` and Dew Agent's card change it, it syncs, and Settings can be pointed at.
+  func testPageAfterClosingIsASettingDewAgentCanChange() throws {
+    let (env, context) = environment()
+    let key = "page-after-closing"
+    XCTAssertEqual(DewSettings.setting(key)?.kind, .choice(["next-in-list", "last-visited"]))
+    XCTAssertEqual(DewSettings.setting(key)?.get(env), "next-in-list")
+    XCTAssertEqual(try DewSettings.set(key, to: "last-visited", env: env), "last-visited")
+    XCTAssertEqual(context.pageAfterClosing, .lastVisited)
+    XCTAssertThrowsError(try DewSettings.set(key, to: "first", env: env))
+    XCTAssertEqual(DewSettings.helpAccess(key), .card)
+    XCTAssertTrue(DewSettings.isEveryday(key))
+    XCTAssertTrue(DewSettings.syncs(key))
+    XCTAssertTrue(UIAnchors.isPointable("settings.\(key)"))
+    XCTAssertEqual(HelpSettingChange.word("last-visited", key: key), "Last visited page")
+    XCTAssertEqual(HelpSettingChange.word("next-in-list", key: key), "Next in the list")
+  }
+
   func testSearchEngineMustBeAnEngineOrATemplate() throws {
     let (env, _) = environment()
     XCTAssertEqual(try DewSettings.set("search-engine", to: "Google", env: env), "google", "a name in any case")

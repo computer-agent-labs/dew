@@ -213,7 +213,7 @@ extension UISuites {
                  "\(String(describing: card()?.layout?.card))")
       save("unloaded", around: row)
       // Loaded while its card is up (as a page loaded ahead is): its picture comes in, decoded, not an empty slot.
-      _ = app.runtime.ensureBrowser(for: pageA, startsHidden: true, stampsAccess: false)
+      _ = app.runtime.ensureBrowser(for: pageA, startsHidden: true)
       try await ctx.waitUntil("a is loaded again", timeout: 5) { pageA.isLoaded }
       for _ in 0..<40 where card()?.model?.image == nil { await ctx.sleep(0.05) }
       await ctx.sleep(0.3)

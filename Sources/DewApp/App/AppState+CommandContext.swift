@@ -1072,6 +1072,11 @@ extension AppState: CommandContext {
     set { preferences.workspaceSwitchLanding = newValue }
   }
 
+  var pageAfterClosing: PageAfterClosing {
+    get { preferences.pageAfterClosing }
+    set { preferences.pageAfterClosing = newValue }
+  }
+
   @discardableResult
   func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     preferences.highRefreshRate = mode

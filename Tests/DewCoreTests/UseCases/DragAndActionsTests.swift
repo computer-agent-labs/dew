@@ -1085,6 +1085,56 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === s1)
   }
 
+  /// "When closing a page: Last visited page": the page on screen before the closed one, in its workspace and pane, and
+  /// the one the runtime loads ahead (`pageAfterClosing`) is the same.
+  func testClosingAPageShowsTheLastVisitedOneWhenAsked() {
+    /// Pages of a fresh workspace, visited in `visits`' order (the last one is on screen).
+    func pages(_ name: String, _ names: [(String, String?)], visits: [String]) -> [String: BrowserTab] {
+      ws = Fixture.workspace(name, in: library)
+      library.currentWorkspace = ws
+      var made: [String: BrowserTab] = [:]
+      for (name, parent) in names { made[name] = tab(name, parent: parent.flatMap { made[$0] }) }
+      for page in made.values { page.lastAccessed = nil }
+      for (i, visit) in visits.enumerated() {
+        actions.goToTab(made[visit]!)
+        made[visit]!.lastAccessed = Date().addingTimeInterval(Double(i - 1_000))
+      }
+      return made
+    }
+    func close(_ page: BrowserTab, shows expected: BrowserTab?, _ why: String) {
+      XCTAssertEqual(actions.pageAfterClosing(page)?.title, expected?.title, "\(why): loaded ahead")
+      actions.removeTab(page)
+      XCTAssertEqual(ws.primaryTab?.title, expected?.title, why)
+    }
+    let flat: [(String, String?)] = [("a", nil), ("b", nil), ("c", nil), ("d", nil)]
+    var p = pages("default", flat, visits: ["d", "a", "b"])
+    close(p["b"]!, shows: p["c"], "by default the next in the list")
+
+    actions.preferences.pageAfterClosing = .lastVisited
+    p = pages("another workspace", flat, visits: ["a"])
+    let elsewhere = p["a"]!
+    p = pages("last visited", flat, visits: ["a", "d", "b"])
+    elsewhere.lastAccessed = Date().addingTimeInterval(-1)
+    close(p["b"]!, shows: p["d"], "the page visited before it, not the next, nor another workspace's visited since")
+    close(p["d"]!, shows: p["a"], "and closing goes on back")
+    close(p["a"]!, shows: p["c"], "none visited is left: the nearest")
+
+    p = pages("family", [("a", nil), ("p", nil), ("p1", "p"), ("p2", "p")], visits: ["a", "p1", "p"])
+    close(p["p"]!, shows: p["a"], "not its subpage: it goes with it")
+    p = pages("subpage", [("a", nil), ("p", nil), ("p1", "p"), ("p2", "p")], visits: ["a", "p1"])
+    close(p["p1"]!, shows: p["a"], "a subpage too, not its sibling")
+    p = pages("family closed from a subpage", [("a", nil), ("p", nil), ("p1", "p"), ("z", nil)], visits: ["a", "p", "p1"])
+    actions.removeTab(p["p"]!)
+    XCTAssertTrue(ws.primaryTab === p["a"], "its page closed with it on screen")
+
+    // Moving a page away isn't closing it: the nearest takes the pane.
+    let other = Fixture.workspace("move target", in: library)
+    p = pages("move", flat, visits: ["d", "b"])
+    let from = ws!
+    actions.moveTab(p["b"]!, to: other, inPlace: true)
+    XCTAssertTrue(from.primaryTab === p["c"])
+  }
+
   func testRemoveParentTakesSameAreaChildrenAndUndoRestoresFamily() {
     let a = tab("a"); tab("a1", parent: a); tab("b")
     actions.removeTab(a)

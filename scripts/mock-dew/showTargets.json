@@ -470,6 +470,12 @@
       "place" : "Settings › Pages & Links › Pages"
     },
     {
+      "description" : "When closing a page, in Settings › Pages & Links.",
+      "id" : "settings.page-after-closing",
+      "name" : "When closing a page",
+      "place" : "Settings › Pages & Links › Pages"
+    },
+    {
       "description" : "Fit pages that are slightly too wide, in Settings › Pages & Links.",
       "id" : "settings.fit-wide-pages",
       "name" : "Fit pages that are slightly too wide",

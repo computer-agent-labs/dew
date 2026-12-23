@@ -359,6 +359,8 @@ public protocol CommandContext: AnyObject {
   var favoriteRows: Int { get set }
   /// Settings › Pages & Links "When switching workspaces" (`WorkspaceSwitchLanding`): last visited page or new page.
   var workspaceSwitchLanding: WorkspaceSwitchLanding { get set }
+  /// Settings › Pages & Links "When closing a page" (`PageAfterClosing`): the next page in the list or the last visited.
+  var pageAfterClosing: PageAfterClosing { get set }
   /// The person raised "Favorite rows" here (Dew Agent's card, `dew settings`; never sync): the sidebar's grid shows the
   /// new rows' room for a moment.
   func favoriteRowsRaised(from: Int, to: Int)

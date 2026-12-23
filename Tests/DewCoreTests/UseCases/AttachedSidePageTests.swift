@@ -313,6 +313,87 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertFalse(effects.isSplitScreenOpen)
   }
 
+  /// "When closing a page: Last visited page" in the split screen: each pane goes back in its own pages, a pair's side
+  /// page still leaves Side empty, and Main going back to a page with a pair shows that pair.
+  func testClosingGoesBackToTheLastVisitedPageOfItsPane() {
+    preferences.pageAfterClosing = .lastVisited
+    let a = page("a"), b = page("b"), c = page("c")
+    let s1 = page("s1", side: true), s2 = page("s2", side: true), s3 = page("s3", side: true)
+    func visit(_ pages: [BrowserTab]) {
+      for tab in ws.tabs { tab.lastAccessed = nil }
+      for (i, tab) in pages.enumerated() {
+        actions.goToTab(tab)
+        tab.lastAccessed = Date().addingTimeInterval(Double(i - 1_000))
+      }
+    }
+    // Main's c was on screen after s3: Side doesn't take it, nor Main a side page.
+    visit([a, s3, c, s1])
+    effects.setSplitScreen(open: true)
+    XCTAssertTrue(actions.pageAfterClosing(s1) === s3)
+    actions.removeTab(s1)
+    XCTAssertTrue(ws.secondaryTab === s3, "Side: the side page shown before, not the next (s2)")
+    XCTAssertTrue(ws.primaryTab === c, "Main keeps its page")
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertTrue(actions.pageAfterClosing(c) === a)
+    actions.removeTab(c)
+    XCTAssertTrue(ws.primaryTab === a, "Main: its own page shown before, not the one before in the list (b)")
+    XCTAssertTrue(ws.secondaryTab === s3, "Side keeps its page")
+    actions.removeTab(s3)
+    XCTAssertTrue(ws.secondaryTab === s2, "none visited is left in Side: the nearest")
+    actions.removeTab(s2)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertFalse(effects.isSplitScreenOpen, "its last page closed: the split screen closes")
+
+    let notes = page("notes", side: true), loose = page("loose", side: true)
+    XCTAssertTrue(actions.attach(notes, to: a))
+    visit([loose, a, b])
+    XCTAssertFalse(ws.secondaryTab === notes, "b has no pair")
+    actions.removeTab(b)
+    XCTAssertTrue(ws.primaryTab === a && ws.secondaryTab === notes, "back on a page with a pair: the pair")
+    XCTAssertNil(actions.pageAfterClosing(notes))
+    actions.removeTab(notes)
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertNil(ws.secondaryTab, "the loose side page visited before isn't put beside it")
+    XCTAssertFalse(effects.isSplitScreenOpen)
+  }
+
+  /// A page gone to from another workspace, then closed, with "When closing a page: Last visited page": a main page goes
+  /// back to the page the person came from, and a side page goes back in Side, its split screen left open.
+  func testClosingAPageGoneToFromAnotherWorkspaceGoesBackToTheLastVisited() {
+    preferences.pageAfterClosing = .lastVisited
+    let home = ws!
+    let a = page("a"), b = page("b"), s1 = page("s1", side: true), s2 = page("s2", side: true), s3 = page("s3", side: true)
+    let away = Fixture.workspace("away", in: library)
+    let from = Fixture.tab("https://from.com", title: "from", in: away)
+    for (i, tab) in [s3, s1, a, from].enumerated() {
+      actions.goToTab(tab)
+      tab.lastAccessed = Date().addingTimeInterval(Double(i - 1_000))
+    }
+    XCTAssertTrue(library.currentWorkspace === away)
+    actions.goToTab(s2)
+    XCTAssertTrue(library.currentWorkspace === home && home.secondaryTab === s2)
+    XCTAssertTrue(actions.pageAfterClosing(s2) === s1)
+    actions.removeTab(s2)
+    XCTAssertTrue(home.secondaryTab === s1, "Side: its page shown before, not Main's")
+    XCTAssertTrue(library.currentWorkspace === home && home.primaryTab === a)
+    XCTAssertTrue(effects.isSplitScreenOpen)
+
+    actions.goToTab(from)
+    actions.goToTab(b)
+    XCTAssertTrue(actions.pageAfterClosing(b) === from)
+    actions.removeTab(b)
+    XCTAssertTrue(library.currentWorkspace === away && away.primaryTab === from, "Main: the page they came from")
+
+    // One with a side page of its own, stamped as it comes with it: not that one, which would leave Main empty.
+    let docs = page("docs"), notes = page("notes", side: true)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    actions.goToTab(docs)
+    XCTAssertTrue(home.primaryTab === docs && home.secondaryTab === notes)
+    XCTAssertTrue(actions.pageAfterClosing(docs) === from)
+    actions.removeTab(docs)
+    XCTAssertTrue(library.currentWorkspace === away && away.primaryTab === from, "a pair's main page: the same")
+  }
+
   /// A main page that isn't shown paired with another that isn't either (a drag from Main): Side keeps the page it
   /// showed and the split screen stays open.
   func testPairingPagesNotShownLeavesTheSplitScreenAsItWas() {

@@ -340,7 +340,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let workspace = try ctx.unwrap(app.currentWorkspace, "the Chromium page's workspace")
         let aheadTab = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.unwrap(ahead.url, "its address"), switchToTab: false), "a page loaded ahead")
         ctx.onCleanup { app.closeTab(aheadTab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false) }
-        let aheadPage = try ctx.unwrap(app.runtime.ensureBrowser(for: aheadTab, startsHidden: true, stampsAccess: false) as? WebKitBrowserHandle, "the page loaded ahead, in WebKit")
+        let aheadPage = try ctx.unwrap(app.runtime.ensureBrowser(for: aheadTab, startsHidden: true) as? WebKitBrowserHandle, "the page loaded ahead, in WebKit")
         try await ctx.waitUntil("its stand-in ready", timeout: 20) { WebKitExtensionBridge.shared.isStandInReady(for: aheadPage) }
         ctx.expect(aheadPage.webView.window == nil, "the page loaded ahead isn't shown", "")
         await ctx.sleep(1)
@@ -373,7 +373,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ahead.queryItems = [URLQueryItem(name: "n", value: "current-tab-on")]
         let offTab = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.unwrap(ahead.url, "its address"), switchToTab: false), "a page opened while it's off")
         ctx.onCleanup { app.closeTab(offTab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false) }
-        let offPage = try ctx.unwrap(app.runtime.ensureBrowser(for: offTab, startsHidden: true, stampsAccess: false) as? WebKitBrowserHandle, "that page, in WebKit")
+        let offPage = try ctx.unwrap(app.runtime.ensureBrowser(for: offTab, startsHidden: true) as? WebKitBrowserHandle, "that page, in WebKit")
         try await ctx.waitUntil("that page loaded", timeout: 20) { offPage.webView.url != nil && !offPage.webView.isLoading }
         await ctx.sleep(1)
         ctx.expect(WebKitExtensionBridge.shared.standIn(for: offPage) == nil, "a page opened while no extension is on has no stand-in", "")

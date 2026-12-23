@@ -209,6 +209,11 @@ public enum DewSettings {
                set: { env, value in
                  env.context.workspaceSwitchLanding = WorkspaceSwitchLanding(rawValue: value) ?? .lastVisited
                }),
+    DewSetting("page-after-closing", section: "Pages & Links", title: "When closing a page",
+               kind: .choice(PageAfterClosing.allCases.map(\.rawValue)),
+               keywords: "close tab mark as done go back previous recent last used visited next in list order",
+               get: { $0.context.pageAfterClosing.rawValue },
+               set: { env, value in env.context.pageAfterClosing = PageAfterClosing(rawValue: value) ?? .nextInList }),
     .bool("fit-wide-pages", section: "Pages & Links", title: "Fit pages that are slightly too wide", .automaticPageWidthFit,
           keywords: "zoom shrink narrow window width sideways horizontal scroll wide"),
     .bool("auto-picture-in-picture", section: "Pages & Links", title: "Automatic Picture in Picture", .automaticPictureInPicture,
@@ -673,7 +678,7 @@ public enum DewSettings {
   public static let everydayKeys: Set<String> = Set<String>([
     "theme", "theme-colors", "app-icon", "animations", "always-show-top-bar", "sidebar-position", "address-bar-in-sidebar", "stoplight-island", "sidebar-spacing", "text-size", "url-in-title-bar",
     "reduce-hints", "tips", "page-previews", "suggestions", "pinned-pages-first", "downloads-folder", "nightly-updates",
-    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace", "close-side-page-on-navigation", "multiple-empty-pages",
+    "preview-links", "peek-favorite-links", "peek-pinned-page-links", "keep-peek-open", "link-preview", "new-page-position", "workspace-switch-landing", "page-after-closing", "fit-wide-pages", "auto-picture-in-picture", "remember-side-page-per-workspace", "close-side-page-on-navigation", "multiple-empty-pages",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
@@ -766,7 +771,7 @@ public enum DewSettings {
     // The personal theme's colors go with the theme (`LiveSyncRecords.preferencesRecord`'s customTheme).
     if ["waypoints", "other-links-open-in", "never-translate"].contains(key) { return true }
     if ["theme", "theme-colors", "notifications", "translation-language", "tidy-instructions", "link-preview", "new-page-position",
-        "workspace-switch-landing", "favorite-rows"].contains(key) { return true }
+        "workspace-switch-landing", "page-after-closing", "favorite-rows"].contains(key) { return true }
     if key == "override-modifier" || key == "unload-after" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     // The site settings' rows, the default one included (`LiveSyncRecords`' site records).
