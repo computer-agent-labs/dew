@@ -24,18 +24,39 @@ public enum AppVersion {
     return label(info: info).map { "\(short) (\($0), build \(build))" } ?? "\(short) (\(build))"
   }
 
-  /// A published build's label (`DewReleaseLabel`): the version, a dot and the attempt ("0.0.158.3"). Anything else
-  /// (missing, another version's, not a whole number after it) is no label.
+  /// A published build's label (`DewReleaseLabel`): the version, a dot and the attempt ("0.0.158.3"), or a fix link's
+  /// test build ("0.0.289-preview.1"). Anything else (missing, another version's, not a whole number after it) is no
+  /// label.
   public static func label(info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
-    guard let short = value("CFBundleShortVersionString", in: info), let label = value("DewReleaseLabel", in: info),
-          label.hasPrefix(short + "."), let attempt = Int(label.dropFirst(short.count + 1)), attempt > 0,
-          label.dropFirst(short.count + 1).allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-    return label
+    guard let short = value("CFBundleShortVersionString", in: info), let label = value("DewReleaseLabel", in: info) else { return nil }
+    for prefix in [short + ".", short + "-preview."] where label.hasPrefix(prefix) {
+      let attempt = label.dropFirst(prefix.count)
+      if let number = Int(attempt), number > 0, attempt.allSatisfy({ $0.isASCII && $0.isNumber }) { return label }
+    }
+    return nil
   }
 
-  /// `CFBundleVersion` as a number (what the updater compares).
+  /// The build as a number, for What's new, fixes, reports and the updater's own reads: `CFBundleVersion`, or for a fix
+  /// link's test build (`403.1`, `bundleParts`) the build it was made over (403), and for a way-back to the usual
+  /// version (`403.1.1`) the build it's a copy of (`DewSourceBuild`).
   public static func build(info: [String: Any]? = Bundle.main.infoDictionary) -> Int? {
-    value("CFBundleVersion", in: info).flatMap(Int.init)
+    if let source = value("DewSourceBuild", in: info).flatMap(Int.init), source > 0 { return source }
+    guard let parts = bundleParts(info: info) else { return nil }
+    return parts.first
+  }
+
+  /// `CFBundleVersion`'s whole numbers: one for a published build, two for a test build (`403.1`), three for a way-back
+  /// (`403.1.1`), as Sparkle compares them. Nil for anything else.
+  public static func bundleParts(info: [String: Any]? = Bundle.main.infoDictionary) -> [Int]? {
+    guard let text = value("CFBundleVersion", in: info) else { return nil }
+    let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+    guard (1...3).contains(parts.count), parts.allSatisfy({ !$0.isEmpty && $0.count <= 9 && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
+    return parts.compactMap { Int($0) }
+  }
+
+  /// A fix link's test build (`TestBuilds`): published, with a two-part build (`403.1`).
+  public static func isTestBuild(info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
+    isPublished(info: info) && bundleParts(info: info)?.count == 2
   }
 
   /// Built by the update publisher: it has an update feed.

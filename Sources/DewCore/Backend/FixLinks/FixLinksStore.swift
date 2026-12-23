@@ -45,13 +45,42 @@ public final class FixLinksStore {
     return answer
   }
 
-  /// Stop following it (Settings' Stop, the sheet's Stop).
+  /// Stop following it (Settings' Stop, the sheet's Stop). Stop while trying its test build stops trying and keeps
+  /// following: this Mac goes back to its usual updates (`TestBuilds`).
   public func stop(_ fix: DewFix) async throws {
     guard let token = token() else { throw DewAPIError.notSignedIn }
+    if (followed.first { $0.token == fix.token }?.mode ?? fix.mode) == .tryIt {
+      try await follow(fix, mode: .follow)
+      return
+    }
     let answer = try await api.unfollowFix(fix.token, token: token)
     settled(fix.token)
     remember(answer)
   }
+
+  /// The test build this Mac is on, or was told about last: kept after the account's follow is gone (a link taken back,
+  /// signed out), so Settings can say it's going back.
+  public var testBuild: DewFix? { TestBuilds.record(defaults: defaults) }
+
+  /// What Settings and the sheet say about the fix's test build on this Mac (nil: nothing to say).
+  public func testBuildStatus(_ fix: DewFix) -> TestBuilds.Status? {
+    TestBuilds.status(of: fix, onTestBuild: onTestBuild(), channel: NightlyUpdates.isOn(defaults: defaults) ? .beta : .stable, defaults: defaults)
+  }
+  /// This app is a fix link's test build (`AppVersion.isTestBuild`).
+  public var onTestBuild: () -> Bool = { AppVersion.isTestBuild() }
+
+  /// The check-in's fixes an older Dew's Get it early brought this build for (`DewFix.ask`): the sheet asks about each
+  /// once on this Mac, then never again.
+  public func takeAsks() -> [DewFix] {
+    var asked = Set(defaults.stringArray(forKey: Self.askedKey) ?? [])
+    let asks = followed.filter { $0.ask && !asked.contains($0.token) }
+    guard !asks.isEmpty else { return [] }
+    asked.formUnion(asks.map(\.token))
+    defaults.set(asked.sorted(), forKey: Self.askedKey)
+    return asks
+  }
+  /// The fixes this Mac's sheet asked about once (`takeAsks`): a Mac setting.
+  public nonisolated static let askedKey = "DewFixAsked"
 
   /// The Nightly switch turned off in Settings: what this account gets early it follows instead, so the switch never says
   /// off while Dew reads Nightly for a fix. This Mac stops at once; the server is told now, or after a check-in if it
@@ -141,7 +170,8 @@ public final class FixLinksStore {
 /// What the fix sheet says and offers, from the fix, how the account follows it and this Mac (`FixLinksStore.look`).
 public struct FixOffer: Equatable, Sendable {
   /// A button, in the sheet's order (the main one last).
-  public enum Choice: String, Equatable, Sendable { case notNow, stop, follow, early, done }
+  /// `goBack` and `gotIt` are Stop and Done while trying the test build: going back to the usual version, and closing.
+  public enum Choice: String, Equatable, Sendable { case notNow, stop, follow, early, tryIt, done, goBack, gotIt }
 
   public var title: String
   public var text: String
@@ -150,8 +180,11 @@ public struct FixOffer: Equatable, Sendable {
   public var main: Choice
 
   /// `nightlyOn`: this Mac reads Nightly already (the switch). `canGetEarly`: this build reads a Nightly feed at all
-  /// (`NightlyUpdates.isAvailable`).
-  public init(answer: DewAPIClient.FixAnswer, currentBuild: Int?, nightlyOn: Bool, canGetEarly: Bool) {
+  /// (`NightlyUpdates.isAvailable`). `canTry`: this Mac can take a test build (a published build, on Apple silicon).
+  /// `installed`: this app's build as Sparkle compares it (`AppVersion.bundleParts`), below the test build for Try it
+  /// now. `testBuild`: what this Mac is doing with the fix's test build (`FixLinksStore.testBuildStatus`).
+  public init(answer: DewAPIClient.FixAnswer, currentBuild: Int?, nightlyOn: Bool, canGetEarly: Bool, canTry: Bool = false,
+              installed: [Int]? = nil, testBuild: TestBuilds.Status? = nil) {
     let fix = answer.fix
     title = fix.title ?? fix.note ?? "A fix from the Dew team"
     let version = fix.version.map { "Dew \($0)" } ?? "a new version"
@@ -162,6 +195,30 @@ public struct FixOffer: Equatable, Sendable {
       main = .done
       return
     }
+    if answer.following == .tryIt, testBuild == .trying {
+      text = "You're trying the test build. When the fix is out on Nightly, Dew moves to it, then back to your usual updates."
+      choices = [.goBack, .gotIt]
+      main = .gotIt
+      return
+    }
+    if let testBuild, testBuild != .trying {
+      text = TestBuilds.words(testBuild)
+      choices = [.done]
+      main = .done
+      return
+    }
+    // A test build this Mac can take: it isn't released, so the sheet says so before anyone taps.
+    if canTry, let preview = fix.preview, !preview.ended, TestBuilds.canTake(preview, installed: installed), answer.following != .tryIt {
+      text = "The Dew team made a test build of this fix. It isn't released yet and may have more bugs."
+      if answer.following == nil {
+        choices = [.notNow, .follow, .tryIt]
+        main = .tryIt
+      } else {
+        choices = [.stop, .tryIt, .done]
+        main = .done
+      }
+      return
+    }
     switch answer.following {
     case .early?:
       text = fix.state == .waiting
@@ -169,7 +226,7 @@ public struct FixOffer: Equatable, Sendable {
         : "It's in \(version). Dew gets it from Nightly, then goes back to your usual updates."
       choices = [.stop, .done]
       main = .done
-    case .follow?:
+    case .follow?, .tryIt?:
       switch fix.state {
       case .waiting: text = "You're following it. What's new tells you when it reaches your updates."
       case .nightly: text = "It's in \(version) on Nightly. What's new tells you when it reaches your updates."

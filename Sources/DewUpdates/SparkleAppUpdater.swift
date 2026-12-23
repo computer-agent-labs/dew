@@ -36,8 +36,9 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   private var dismissedUnseenBuilds: Set<String> = []
   /// The downloaded update waiting for a restart ("0.0.4"), if any.
   private(set) var readyVersion: String?
-  /// Its build (`CFBundleVersion`), compared with the feed's newest (`replacedByNewer`).
-  private var readyBuild: Int?
+  /// Its build (`sparkle:version`, "403" or a fix link's test build's "403.1"), compared with the feed's newest
+  /// (`replacedByNewer`) as Sparkle compares them.
+  private var readyBuild: String?
   /// Ends the session of an update prepared before this launch (`showUpdateFound` at the installing stage).
   private var dismissPrepared: (() -> Void)?
   /// Reads the feed every hour while an update waits (`watchForNewer`).
@@ -87,6 +88,8 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   func start() {
     // Stored before Sparkle's first check of the launch (on for a new install).
     if NightlyUpdates.isAvailable() { NightlyUpdates.isOn() }
+    // Off a fix's test build and not trying one: this Mac's record of it has done its work (`TestBuilds`).
+    TestBuilds.launched()
     let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
     do {
       try updater.start()
@@ -199,7 +202,7 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
     let isNew = cardVersion != version
     readyVersion = version
     keptCardVersion = nil
-    readyBuild = item.flatMap { Int($0.versionString) }
+    readyBuild = item?.versionString
     if !prepared { dismissPrepared = nil }
     pendingItem = nil
     retry.succeeded()
@@ -218,6 +221,11 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
     }
     // A download someone waited for: the card, Update ready, in sight.
     if asked { revealCard() }
+    if TestBuilds.withdraws(staged: readyBuild, feed: updater?.feedURL) {
+      feedChanged = false
+      Task { await withdrawTestBuild() }
+      return
+    }
     watchForNewer(checkNow: prepared || feedChanged)
     feedChanged = false
   }
@@ -344,7 +352,8 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   }
 
   private func readFeedAndReplace(timeout: Duration) async -> AppcastFeed.Release? {
-    guard let readyBuild, let feedURL = updater?.feedURL else { return nil }
+    guard let readyBuild, let readyParts = AppVersion.bundleParts(info: ["CFBundleVersion": readyBuild]),
+          let feedURL = updater?.feedURL else { return nil }
     let request = URLRequest(url: feedURL, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
                              timeoutInterval: TimeInterval(timeout.components.seconds))
     let info = Bundle.main.infoDictionary
@@ -355,7 +364,7 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
     guard let newest = AppcastFeed.newestRelease(in: data, publicKey: AppVersion.value("SUPublicEDKey", in: info),
                                                  updateGroup: AppcastFeed.updateGroup(), userInitiated: userInitiated,
                                                  hostBuild: AppVersion.build(info: info)),
-          newest.build > readyBuild, self.readyBuild == readyBuild else { return nil }
+          TestBuilds.isBelow(readyParts, [newest.build]), self.readyBuild == readyBuild else { return nil }
     // Restart's and Check for updates' replacement keeps the card to show the newer build downloading; the quiet hourly
     // read's takes it away until that one is ready.
     guard await replaceReady(with: newest, keepCard: asked != nil) else { return nil }
@@ -366,7 +375,9 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   private func nightlyChanged() {
     Self.log.notice("nightly updates \(NightlyUpdates.isOn() ? "on" : "off", privacy: .public): \(self.updater?.feedURL?.absoluteString ?? "?", privacy: .public)")
     guard let updater else { return }
-    if readyVersion != nil {
+    if readyVersion != nil, TestBuilds.withdraws(staged: readyBuild, feed: updater.feedURL) {
+      Task { await withdrawTestBuild() }
+    } else if readyVersion != nil {
       if lookingForNewer { rereadFeed = true } else { Task { await replacedByNewer(timeout: .seconds(30)) } }
     } else if updater.sessionInProgress {
       feedChanged = true
@@ -379,6 +390,21 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
 
   private func replaceReady(with newer: AppcastFeed.Release, keepCard: Bool) async -> Bool {
     Self.log.notice("build \(newer.build) (\(newer.version, privacy: .public)) replaces the ready update \(self.readyVersion ?? "", privacy: .public)")
+    return await stopReady(keepCard: keepCard)
+  }
+
+  /// The ready update is a fix link's test build this Mac no longer reads a test build's feed for (Stop, or the test
+  /// build ended, while it waited for a restart): its installer stops and it's forgotten, so quitting never installs
+  /// it. The session's end reads the feed this Mac reads now (`didFinishUpdateCycleFor`).
+  private func withdrawTestBuild() async {
+    guard TestBuilds.withdraws(staged: readyBuild, feed: updater?.feedURL) else { return }
+    Self.log.notice("the ready test build \(self.readyBuild ?? "", privacy: .public) is no longer wanted: withdrawn")
+    _ = await stopReady(keepCard: false)
+  }
+
+  /// Stops the ready update's installer and forgets it (`replaceReady`, `withdrawTestBuild`). False: it couldn't be
+  /// stopped, and it stays ready unless its session ended meanwhile.
+  private func stopReady(keepCard: Bool) async -> Bool {
     let bundleID = Bundle.main.bundleIdentifier ?? ""
     let setHere = flow.endingSession()
     let failure = await Task.detached { () -> String? in

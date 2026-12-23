@@ -231,6 +231,8 @@ extension AppDelegate {
         for fix in backend.fixes.checkedIn(user) where NightlyUpdates.isAvailable() {
           backend.toast?("Getting the fix early on this Mac too", fix.name, "wrench.and.screwdriver.fill", false)
         }
+        // An older Dew's Get it early brought this build for a fix's test build: its sheet asks once.
+        if let ask = backend.fixes.takeAsks().first { app?.presentFixSheet(.init(fix: ask, following: ask.mode)) }
       }
       // Just signed in: that account's reports (and nothing from the one before).
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }

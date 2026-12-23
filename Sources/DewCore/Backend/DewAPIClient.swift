@@ -142,9 +142,10 @@ public struct DewAPIClient: Sendable {
 #if os(iOS)
     return "ios/" + (build.map(String.init) ?? "dev")
 #else
-    // Published builds carry an update feed (`AppVersion.isPublished`); their build is the publisher's counter.
-    guard text("SUFeedURL") != nil, let build else { return "mac/dev" }
-    return "mac/\(build)"
+    // Published builds carry an update feed (`AppVersion.isPublished`); their build is the publisher's counter. A fix
+    // link's test build or its way-back sends its dotted build (`mac/403.1`): the server reads the build it was made over.
+    guard text("SUFeedURL") != nil, let parts = AppVersion.bundleParts(info: info), let first = parts.first, first > 0 else { return "mac/dev" }
+    return "mac/" + parts.map(String.init).joined(separator: ".")
 #endif
   }
 

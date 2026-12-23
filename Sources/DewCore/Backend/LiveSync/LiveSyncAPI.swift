@@ -160,8 +160,23 @@ public enum LiveSyncFormat {
   /// E2E only: this Mac as one on an earlier format (`DewSyncTests`), without a second build.
   nonisolated(unsafe) public static var forTests: Int?
 
-  /// This Dew's build (`CFBundleVersion`), sent so the server knows which builds sync; nil for a build without one.
-  public static let build: Int? = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { Int($0) }
+  /// This Dew's build, sent so the server knows which builds sync; nil for a build without one.
+  public static let build: Int? = build(info: Bundle.main.infoDictionary)
+
+  /// A way-back's build is the one it's a copy of (`DewSourceBuild`), a test build's (`403.1`) the one it's made over:
+  /// `AppVersion.build`'s rule, the same here (UpdatesTests holds them to the same rows) since this file is shared
+  /// with the iPhone app, which has no AppVersion.
+  static func build(info: [String: Any]?) -> Int? {
+    func text(_ key: String) -> String? {
+      guard let value = (info?[key] as? String)?.trimmingCharacters(in: .whitespaces), !value.isEmpty,
+            !value.hasPrefix("$(") else { return nil }
+      return value
+    }
+    if let source = text("DewSourceBuild").flatMap(Int.init), source > 0 { return source }
+    guard let parts = text("CFBundleVersion")?.split(separator: ".", omittingEmptySubsequences: false), (1...3).contains(parts.count),
+          parts.allSatisfy({ !$0.isEmpty && $0.count <= 9 && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return nil }
+    return Int(parts[0])
+  }
 }
 
 /// The account syncs with a newer format than this Dew's (`426 update_required`): live sync stops until Dew is updated.

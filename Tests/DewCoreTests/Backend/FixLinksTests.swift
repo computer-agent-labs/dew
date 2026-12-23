@@ -81,6 +81,152 @@ final class FixLinksTests: XCTestCase {
       XCTAssertFalse(offer.text.contains("\u{2014}"), name)
     }
     XCTAssertEqual(try offer("nightly", current: 200).text, "You have the fix. It came in Dew 0.0.160.")
+
+    // With a test build: offered only where this Mac can take it, with the warning line before anyone taps.
+    func tested(following: DewFix.Mode? = nil, current: Int? = 400, installed: [Int]? = [400], canTry: Bool = true,
+                status: TestBuilds.Status? = nil, ended: Bool = false) throws -> FixOffer {
+      var fix = try JSONDecoder().decode(DewFix.self, from: JSONSerialization.data(withJSONObject: fixJSON(state: "waiting", build: nil)))
+      fix.preview = DewFix.Preview(label: "0.0.289-preview.1", version: "0.0.289", build: "403.1", ended: ended)
+      return FixOffer(answer: .init(fix: fix, following: following), currentBuild: current, nightlyOn: false, canGetEarly: true,
+                      canTry: canTry, installed: installed, testBuild: status)
+    }
+    let tests: [(String, FixOffer, [FixOffer.Choice], FixOffer.Choice)] = [
+      ("a test build", try tested(), [.notNow, .follow, .tryIt], .tryIt),
+      ("following, a test build", try tested(following: .follow), [.stop, .tryIt, .done], .done),
+      ("trying it", try tested(following: .tryIt, status: .trying), [.goBack, .gotIt], .gotIt),
+      ("going back from it", try tested(following: .tryIt, status: .goingBack(version: "0.0.285", ended: true), ended: true), [.done], .done),
+      ("an Intel Mac or a local build", try tested(canTry: false), [.notNow, .follow, .early], .early),
+      ("already past it", try tested(current: 404, installed: [404]), [.notNow, .follow, .early], .early),
+      // Above it as Sparkle compares, though made over the same or an older build: Sparkle wouldn't install it.
+      ("on a way-back from it", try tested(current: 395, installed: [403, 1, 1]), [.notNow, .follow, .early], .early),
+      ("on another link's test build", try tested(current: 403, installed: [403, 2]), [.notNow, .follow, .early], .early),
+      ("on the build it was made over", try tested(current: 403, installed: [403]), [.notNow, .follow, .tryIt], .tryIt),
+      ("ended", try tested(ended: true), [.notNow, .follow, .early], .early),
+    ]
+    for (name, offer, choices, main) in tests {
+      XCTAssertEqual(offer.choices, choices, name)
+      XCTAssertEqual(offer.main, main, name)
+    }
+    XCTAssertEqual(try tested().text, "The Dew team made a test build of this fix. It isn't released yet and may have more bugs.")
+    XCTAssertEqual(try tested(following: .tryIt, status: .goingBack(version: "0.0.285", ended: true), ended: true).text,
+                   "The Dew team ended the test build. Going back to your usual version, Dew 0.0.285. Restart Dew when it's ready.")
+  }
+
+  /// A test build's feeds: Try it now reads only its feed (never Nightly, whose builds may not carry the fix), which
+  /// offers the hand-over Nightly once there is one, and Stop, the team ending it or the link taken back all send a Mac
+  /// on it to the way-back feed of its own updates, or keep it on the test build until those pass it when there's no
+  /// way-back. On a way-back the Mac keeps reading that feed; on a whole-number build, its own feed again. Builds
+  /// compare as Sparkle compares them.
+  func testATestBuildIsReadUntilItsHandOverAndPullingItSendsMacsBackLikeStop() async throws {
+    let transport = FakeDewTransport()
+    let (store, defaults) = makeStore(transport, build: 400)
+    var onTestBuild = false
+    store.onTestBuild = { onTestBuild }
+    let feed = URL(string: "https://updates.dewbrowser.com/previews/abcdefghijklmnopqrstuvwx/appcast.xml")!
+    let stableBack = URL(string: "https://updates.dewbrowser.com/previews/abcdefghijklmnopqrstuvwx/back/stable.xml")!
+    func preview(ended: Bool = false, handover: Int? = nil, wayBack: [String: Any] = [:]) -> [String: Any] {
+      ["label": "0.0.289-preview.1", "version": "0.0.289", "build": "403.1", "ended": ended, "feed": feed.absoluteString,
+       "handover": handover as Any? ?? NSNull(), "wayBack": wayBack]
+    }
+    func fix(_ preview: [String: Any]) -> [String: Any] { fixJSON(state: "waiting", build: nil).merging(["preview": preview]) { $1 } }
+    func checkIn(_ fixes: [[String: Any]]) throws {
+      store.checkedIn(try JSONDecoder().decode(DewUser.self, from: JSONSerialization.data(withJSONObject: [
+        "id": "u_1", "email": "a@example.com", "fixes": fixes])))
+    }
+    func wanted(_ build: [Int], channel: TestBuilds.Channel = .stable, appleSilicon: Bool = true) -> TestBuilds.Feed? {
+      TestBuilds.feed(installed: build, published: true, channel: channel, appleSilicon: appleSilicon, defaults: defaults)
+    }
+    for (a, b) in [([403], [403, 1]), ([403, 1], [403, 1, 1]), ([403, 1, 1], [403, 2]), ([403, 2], [404]), ([9], [10])] {
+      XCTAssertTrue(TestBuilds.isBelow(a, b), "\(a) < \(b)")
+      XCTAssertFalse(TestBuilds.isBelow(b, a), "\(b) > \(a)")
+    }
+    XCTAssertFalse(TestBuilds.isBelow([403], [403, 0]), "a missing part counts as 0")
+
+    // Try it now: the test build's feed, on Apple silicon, from a build it's above.
+    transport.set("POST", "/v1/fixes/\(Self.token)/follow", .json(["fix": fix(preview()), "following": "try"]))
+    let answer = try await store.follow(DewFix(token: Self.token, state: .waiting), mode: .tryIt)
+    XCTAssertEqual(transport.requests("POST", "/v1/fixes/\(Self.token)/follow").last?.jsonBody?["mode"] as? String, "try")
+    XCTAssertEqual(wanted([400]), .testBuild(feed))
+    XCTAssertNil(wanted([400], appleSilicon: false), "test builds are for Apple silicon")
+    XCTAssertNil(wanted([404]), "already past it")
+    XCTAssertEqual(store.testBuildStatus(answer.fix.with(mode: .tryIt)), .trying)
+
+    // On it: its feed, never Nightly's, and still once the hand-over names the Nightly that carries the fix (the test
+    // build's feed offers that build then); once on that build or past it, its own feed.
+    onTestBuild = true
+    XCTAssertEqual(wanted([403, 1]), .testBuild(feed))
+    try checkIn([fix(preview(handover: 410, wayBack: ["stable": "0.0.285", "beta": NSNull()])).merging(["mode": "try"]) { $1 }])
+    XCTAssertEqual(wanted([403, 1]), .testBuild(feed))
+    XCTAssertEqual(wanted([400]), .testBuild(feed), "tried after the hand-over: the feed's hand-over build")
+    XCTAssertEqual(wanted([409]), .testBuild(feed), "below the hand-over (a hand-over moved on after a pull)")
+    XCTAssertNil(wanted([410]))
+    try checkIn([fix(preview(wayBack: ["stable": "0.0.285", "beta": NSNull()])).merging(["mode": "try"]) { $1 }])
+
+    // A downloaded test build waiting for a restart goes when this Mac reads no test build's feed any more.
+    XCTAssertFalse(TestBuilds.withdraws(staged: "403.1", feed: feed))
+    XCTAssertTrue(TestBuilds.withdraws(staged: "403.1", feed: URL(string: "https://updates.dewbrowser.com/stable/appcast.xml")))
+    XCTAssertTrue(TestBuilds.withdraws(staged: "403.1", feed: stableBack))
+    XCTAssertFalse(TestBuilds.withdraws(staged: "403.1.1", feed: stableBack), "a way-back is the way back")
+    XCTAssertFalse(TestBuilds.withdraws(staged: "404", feed: nil))
+
+    // Stop: still following, and back by the way-back of its own updates; Nightly's can't be made, so it keeps the test
+    // build until Nightly passes it.
+    transport.set("POST", "/v1/fixes/\(Self.token)/follow", .json(["fix": fix(preview(wayBack: ["stable": "0.0.285", "beta": NSNull()])), "following": "follow"]))
+    try await store.stop(store.followed[0])
+    XCTAssertEqual(transport.requests("POST", "/v1/fixes/\(Self.token)/follow").last?.jsonBody?["mode"] as? String, "follow")
+    XCTAssertEqual(store.followed.map(\.mode), [.follow])
+    XCTAssertEqual(wanted([403, 1]), .back(stableBack))
+    XCTAssertNil(wanted([403, 1], channel: .beta))
+    XCTAssertEqual(store.testBuildStatus(store.followed[0]), .goingBack(version: "0.0.285", ended: false))
+
+    // Pulled while trying it: the same, and it says the team ended it.
+    try checkIn([fix(preview(ended: true, wayBack: ["stable": "0.0.285", "beta": NSNull()])).merging(["mode": "try"]) { $1 }])
+    XCTAssertEqual(wanted([403, 1]), .back(stableBack))
+    XCTAssertNil(wanted([403, 1], channel: .beta))
+    XCTAssertEqual(store.testBuildStatus(store.followed[0]), .goingBack(version: "0.0.285", ended: true))
+    XCTAssertEqual(TestBuilds.words(.goingBack(version: nil, ended: true)),
+                   "The Dew team ended the test build. Dew keeps the test build until your usual updates pass it.")
+
+    // The link taken back (no follow left) or signed out: this Mac still knows the way back.
+    try checkIn([])
+    XCTAssertEqual(wanted([403, 1]), .back(stableBack))
+    XCTAssertEqual(store.testBuild.map { store.testBuildStatus($0.with(mode: nil)) }, .goingBack(version: "0.0.285", ended: true))
+    store.signedOut(account: "u_1")
+    XCTAssertEqual(wanted([403, 1]), .back(stableBack))
+
+    // The way-back installed: its own feed's builds are below it until one passes the test build, so it keeps reading
+    // the way-back feed (which follows its feed), and the record stays. On a whole-number build: its own feed, and the
+    // record goes at the next launch.
+    onTestBuild = false
+    XCTAssertEqual(wanted([403, 1, 1]), .back(stableBack))
+    TestBuilds.launched(info: ["CFBundleVersion": "403.1.1", "DewSourceBuild": "395", "SUFeedURL": "https://u.example/a.xml"], defaults: defaults)
+    XCTAssertNotNil(store.testBuild)
+    TestBuilds.launched(info: ["CFBundleVersion": "405", "SUFeedURL": "https://u.example/a.xml"], defaults: defaults)
+    XCTAssertNil(store.testBuild)
+    XCTAssertNil(wanted([405]))
+
+    // A feed anywhere but the updates site's previews is never read.
+    for bad in ["http://updates.dewbrowser.com/previews/abcdefghijklmnopqrstuvwx/appcast.xml",
+                "https://updates.dewbrowser.com.evil.test/previews/abcdefghijklmnopqrstuvwx/appcast.xml",
+                "https://updates.dewbrowser.com/previews/abcdefghijklmnopqrstuvwx/../../beta/appcast.xml",
+                "https://updates.dewbrowser.com/previews/short/appcast.xml"] {
+      XCTAssertFalse(TestBuilds.isFeed(URL(string: bad)), bad)
+    }
+  }
+
+  /// An older Dew told the fix was on Nightly at the first build that can try test builds (its Get it early updated it):
+  /// What's new never says that fix came, and the sheet asks once.
+  func testAnOlderDewsUpdateForATestBuildIsNoFixAndAsksOnce() throws {
+    let (store, defaults) = makeStore(FakeDewTransport(), build: 401)
+    var updated = fixJSON(state: "nightly", build: 400)
+    updated["url"] = "https://dewbrowser.com/fix/\(Self.token)?update"
+    let fix = try JSONDecoder().decode(DewFix.self, from: JSONSerialization.data(withJSONObject: updated))
+    FixWatches.set(account: "u_1", fix: fix, mode: .early, currentBuild: 395, defaults: defaults)
+    XCTAssertEqual(FixWatches.arrived(after: 395, currentBuild: 401, defaults: defaults), [])
+    store.checkedIn(try JSONDecoder().decode(DewUser.self, from: JSONSerialization.data(withJSONObject: [
+      "id": "u_1", "email": "a@example.com", "fixes": [fixJSON(state: "waiting", build: nil).merging(["mode": "follow", "ask": true]) { $1 }]])))
+    XCTAssertEqual(store.takeAsks().map(\.token), [Self.token])
+    XCTAssertEqual(store.takeAsks(), [], "once on this Mac")
   }
 
   /// Following keeps the fix with the account's follows at once; Stop takes it away; the check-in replaces them and names

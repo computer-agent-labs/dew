@@ -8,8 +8,16 @@ import DewCore
 enum FollowedFixesSettings {
   static let title = "Fixes you follow"
 
-  /// The fixes the list shows: followed, and not in this version yet (What's new said those).
-  static func shown(_ fixes: FixLinksStore) -> [DewFix] { fixes.stillComing }
+  /// The fixes the list shows: followed, and not in this version yet (What's new said those), and the test build this
+  /// Mac is going back from once its follow is gone (the link taken back), so the list says so.
+  static func shown(_ fixes: FixLinksStore) -> [DewFix] {
+    var shown = fixes.stillComing
+    if let testBuild = fixes.testBuild, !shown.contains(where: { $0.token == testBuild.token }),
+       fixes.testBuildStatus(testBuild.with(mode: nil)) != nil {
+      shown.append(testBuild.with(mode: nil))
+    }
+    return shown
+  }
 
   /// The row, or none while nothing is followed.
   static func rows(fixes: FixLinksStore?, env: CommandEnvironment, app: AppState) -> [Settings.Row] {
@@ -46,15 +54,26 @@ enum FollowedFixesSettings {
   /// The open list's watch on `FixLinksStore.didChange`, until the list closes.
   private static var watching: NSObjectProtocol?
 
-  /// A fix: its name, how it's followed, and Stop.
+  /// A fix: its name, how it's followed, and Stop (Go back while trying its test build, as its sheet says it). Going
+  /// back from its test build has nothing to stop: it says where this Mac is going.
   static func row(_ fix: DewFix, fixes: FixLinksStore, app: AppState) -> Settings.Row {
-    let early = fix.mode == .early && AppState.canGetFixEarly()
-    return Settings.Row(title: fix.name,
-                        subtitle: early ? "Getting the fix early from Nightly, then back to your usual updates."
-                          : "Following the fix. What's new tells you when it arrives.",
-                        control: .button(title: "Stop", prominent: false, id: "settings.fix.\(fix.token)") { [weak app] in
-                          stop(fix, fixes: fixes, app: app)
-                        })
+    let status = fixes.testBuildStatus(fix)
+    let stop = Settings.Control.button(title: status == .trying ? "Go back" : "Stop", prominent: false,
+                                       id: "settings.fix.\(fix.token)") { [weak app] in
+      stop(fix, fixes: fixes, app: app)
+    }
+    switch status {
+    case .trying?:
+      return Settings.Row(title: fix.name, subtitle: TestBuilds.words(.trying), control: stop)
+    case let status?:
+      return Settings.Row(title: fix.name, subtitle: TestBuilds.words(status), control: .none)
+    case nil:
+      let early = fix.mode == .early && AppState.canGetFixEarly()
+      return Settings.Row(title: fix.name,
+                          subtitle: early ? "Getting the fix early from Nightly, then back to your usual updates."
+                            : "Following the fix. What's new tells you when it arrives.",
+                          control: stop)
+    }
   }
 
   /// Stop, and on a failure its toast's Try again (design rule K27); the list drops the row once it's stopped.

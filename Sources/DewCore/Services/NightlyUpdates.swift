@@ -73,9 +73,19 @@ public enum NightlyUpdates {
   /// fix early (`FixWatches.wantsNightly`: out on Nightly only, and this build is lower), else the stable one when it
   /// isn't `SUFeedURL` (Intel's, on an Intel Mac), else nil. A fix never writes the switch: once the Mac has it, the feed
   /// is the person's own again.
+  ///
+  /// A fix link's test build comes first (`TestBuilds.feed`): its own feed while trying it (which offers the Nightly it
+  /// hands over to), and a way-back feed once this Mac goes back from it.
   public static func feedURL(info: [String: Any]? = Bundle.main.infoDictionary, defaults: UserDefaults = .standard,
                              appleSilicon: Bool = AppcastFeed.isAppleSilicon) -> String? {
-    if let beta = betaFeedURL(info: info, appleSilicon: appleSilicon),
+    let beta = betaFeedURL(info: info, appleSilicon: appleSilicon)
+    let channel: TestBuilds.Channel = beta != nil && isOn(defaults: defaults) ? .beta : .stable
+    switch TestBuilds.feed(installed: AppVersion.bundleParts(info: info), published: AppVersion.isPublished(info: info), channel: channel,
+                           appleSilicon: appleSilicon, defaults: defaults) {
+    case .testBuild(let url)?, .back(let url)?: return url.absoluteString
+    case nil: break
+    }
+    if let beta,
        isOn(defaults: defaults) || FixWatches.wantsNightly(currentBuild: AppVersion.build(info: info), defaults: defaults) {
       return beta
     }

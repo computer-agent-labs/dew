@@ -83,6 +83,9 @@ final class MinimumBuildTests: XCTestCase {
   func testEveryRequestSaysWhichAppAndBuildSentIt() async throws {
     XCTAssertEqual(DewAPIClient.clientName(info: ["CFBundleVersion": "245", "SUFeedURL": "https://updates.example/beta/appcast.xml"]), "mac/245")
     XCTAssertEqual(DewAPIClient.clientName(info: ["CFBundleVersion": "245"]), "mac/dev", "no feed: a local build")
+    // A fix link's test build and its way-back send their dotted build; the server reads the build each was made over.
+    XCTAssertEqual(DewAPIClient.clientName(info: ["CFBundleVersion": "403.1", "SUFeedURL": "https://u.example/a.xml"]), "mac/403.1")
+    XCTAssertEqual(DewAPIClient.clientName(info: ["CFBundleVersion": "403.1.1", "SUFeedURL": "https://u.example/a.xml"]), "mac/403.1.1")
     XCTAssertEqual(DewAPIClient.clientName(info: ["CFBundleVersion": "0", "SUFeedURL": "https://u.example/a.xml"]), "mac/dev")
     XCTAssertEqual(DewAPIClient.clientName(info: ["CFBundleVersion": "245", "SUFeedURL": "$(DEW_UPDATE_FEED_URL)"]), "mac/dev")
     XCTAssertEqual(DewAPIClient.clientName(info: nil), "mac/dev")

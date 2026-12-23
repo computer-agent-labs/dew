@@ -86,6 +86,33 @@ final class UpdatesTests: XCTestCase {
       XCTAssertEqual(AppVersion.display(info: labeled), "0.0.4", wrong)
     }
     XCTAssertEqual(AppVersion.build(info: info), 5)
+    XCTAssertFalse(AppVersion.isTestBuild(info: info))
+    // Sync sends the same build (its own copy of the rule, in a file the iPhone app shares).
+    XCTAssertEqual(LiveSyncFormat.build(info: info), 5)
+
+    // A fix link's test build: its label beside the version, and the build it was made over for What's new and fixes.
+    var test = info
+    test["CFBundleVersion"] = "403.1"
+    test["DewReleaseLabel"] = "0.0.4-preview.1"
+    XCTAssertEqual(AppVersion.display(info: test), "0.0.4 (0.0.4-preview.1)")
+    XCTAssertEqual(AppVersion.build(info: test), 403)
+    XCTAssertEqual(LiveSyncFormat.build(info: test), 403)
+    XCTAssertTrue(AppVersion.isTestBuild(info: test))
+    test["DewReleaseLabel"] = "0.0.4-preview.x"
+    XCTAssertEqual(AppVersion.display(info: test), "0.0.4")
+    // Its way-back: the copy's own build.
+    var back = info
+    back["CFBundleVersion"] = "403.1.1"
+    back["DewSourceBuild"] = "395"
+    XCTAssertEqual(AppVersion.build(info: back), 395)
+    XCTAssertEqual(LiveSyncFormat.build(info: back), 395)
+    XCTAssertFalse(AppVersion.isTestBuild(info: back))
+    for wrong in ["403.ca0wf", "403.", "1.2.3.4", "$(CURRENT_PROJECT_VERSION)"] {
+      test["CFBundleVersion"] = wrong
+      XCTAssertNil(AppVersion.build(info: test), wrong)
+      XCTAssertNil(LiveSyncFormat.build(info: test), wrong)
+      XCTAssertFalse(AppVersion.isTestBuild(info: test), wrong)
+    }
   }
 
   func testLocalBuildShowsDevelopment() {

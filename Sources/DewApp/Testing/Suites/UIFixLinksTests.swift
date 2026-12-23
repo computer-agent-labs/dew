@@ -9,6 +9,126 @@ import DewCore
 /// and `dew://` addresses from outside opening nothing else. Screenshots of each, light and dark.
 extension UISuites {
   func addFixLinksTests(_ s: E2ESuite) {
+    // A fix's test build: the sheet before and while trying it (Go back · Got it) and once it's ended, Settings' row
+    // trying it (Go back), after going back and after the team ended it, and About's label. Screenshots of each, light
+    // and dark.
+    s.test("fix links: a test build's sheet, Settings while trying it, after going back and once ended, and About's label", requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let backend = try E2EDew.backend(ctx)
+      try await E2EDew.resetMock(ctx)
+      try await E2EDew.signIn(ctx, email: "fixes@example.com", name: "Follower")
+      let token = "K7Q2M9XR4T"
+      let canGetEarly = AppState.canGetFixEarly
+      let canTry = AppState.canTryTestBuild
+      let onTestBuild = backend.fixes.onTestBuild
+      let nightlyAvailable = GeneralPreferences.nightlyAvailable
+      let scheme = app.preferences.colorScheme
+      AppState.canGetFixEarly = { true }
+      AppState.canTryTestBuild = { true }
+      GeneralPreferences.nightlyAvailable = { true }
+      let account = try ctx.unwrap(backend.account.profile.map({ $0.userID ?? $0.email.lowercased() }), "account")
+      ctx.onCleanup {
+        AppState.canGetFixEarly = canGetEarly
+        AppState.canTryTestBuild = canTry
+        backend.fixes.onTestBuild = onTestBuild
+        GeneralPreferences.nightlyAvailable = nightlyAvailable
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        env.modals.dismiss()
+        backend.fixes.signedOut(account: account)
+        UserDefaults.standard.removeObject(forKey: TestBuilds.key)
+      }
+      @MainActor func look(_ dark: Bool) {
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+      }
+      @MainActor func shots(_ name: String) async {
+        for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+        await ctx.sleep(0.4)
+        for dark in [false, true] {
+          look(dark)
+          await ctx.sleep(0.5)
+          ctx.capture(w, "\(name)-\(dark ? "dark" : "light")")
+        }
+        look(false)
+      }
+      @MainActor func sheet(_ fix: DewFix, following: DewFix.Mode?, _ name: String, says words: String,
+                            buttons: [String]? = nil) async throws {
+        app.presentFixSheet(.init(fix: fix, following: following), currentBuild: 400)
+        try await ctx.waitUntil("the fix's sheet", timeout: 8) { env.modals.modal.map { if case .modalAlert = $0 { return true }; return false } ?? false }
+        if case .modalAlert(let content, _)? = env.modals.modal {
+          ctx.expectEqual(content.text, words, name)
+          if let buttons {
+            ctx.expectEqual(content.buttons.map(\.title), buttons, "\(name): its buttons")
+            ctx.expectEqual(content.buttons.last?.style, .mainAction, "\(name): the last is the main one, on ↩")
+          }
+        }
+        await shots(name)
+        env.modals.dismiss()
+        await ctx.sleep(0.4)
+      }
+      @MainActor func settings(_ fix: DewFix, mode: DewFix.Mode?) {
+        FixWatches.set(account: account, fix: fix, mode: mode, currentBuild: 400)
+        NotificationCenter.default.post(name: FixLinksStore.didChange, object: nil)
+      }
+      try await E2EDew.mock(ctx, "POST", "/__mock/fix", body: ["token": token, "title": "Touch support", "state": "waiting"])
+      var fix = try await backend.fixes.look(token).fix
+      let feed = URL(string: "https://updates.dewbrowser.com/previews/abcdefghijklmnopqrstuvwx/appcast.xml")!
+      fix.preview = DewFix.Preview(label: "0.0.289-preview.1", version: "0.0.289", build: "403.1", feed: feed,
+                                   wayBack: ["stable": "0.0.285", "beta": "0.0.285"])
+      try await sheet(fix, following: nil, "test-build-sheet-offered",
+                      says: "The Dew team made a test build of this fix. It isn't released yet and may have more bugs.")
+      try await sheet(fix, following: .tryIt, "test-build-sheet-trying",
+                      says: "You're trying the test build. When the fix is out on Nightly, Dew moves to it, then back to your usual updates.",
+                      buttons: ["Go back", "Got it"])
+
+      // Trying it: Settings' row, and its list with Go back.
+      settings(fix, mode: .tryIt)
+      env.modals.present(.accountPreferences(.general))
+      let row = try await ctx.visibleControl("preferences.link.settings.fixes", in: w, "Fixes you follow", scrollingIn: "preferences.general.list")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the list shows over Settings", timeout: 5) { E2EViewFrames.frame("preferences.sheet.fixes", in: w) != nil }
+      ctx.expectEqual(E2EViewFrames.tagged("preferences.button.settings.fix.\(token)", in: w)?.view.accessibilityLabel(), "Go back",
+                      "trying it has Go back")
+      await shots("test-build-settings-trying")
+
+      // On the test build, after Go back: going back, nothing to stop.
+      backend.fixes.onTestBuild = { true }
+      settings(fix, mode: .follow)
+      await ctx.sleep(0.6)
+      ctx.expect(E2EViewFrames.frame("preferences.button.settings.fix.\(token)", in: w) == nil, "going back has no button")
+      await shots("test-build-settings-after-stop")
+
+      // Ended by the team while trying it: the same, and it says so; the sheet too.
+      var ended = fix
+      ended.preview?.ended = true
+      settings(ended, mode: .tryIt)
+      await ctx.sleep(0.6)
+      await shots("test-build-settings-ended")
+      env.modals.dismiss()
+      await ctx.sleep(0.4)
+      try await sheet(ended, following: .tryIt, "test-build-sheet-ended",
+                      says: "The Dew team ended the test build. Going back to your usual version, Dew 0.0.285. Restart Dew when it's ready.")
+
+      // About, as a test build shows it.
+      let info: [String: Any] = ["CFBundleShortVersionString": "0.0.289", "DewReleaseLabel": "0.0.289-preview.1",
+                                 "SUFeedURL": "https://updates.dewbrowser.com/stable/appcast.xml", "CFBundleVersion": "403.1"]
+      ctx.expectEqual(AppVersion.display(info: info), "0.0.289 (0.0.289-preview.1)", "About's version")
+      let before = Set(NSApp.windows.map { ObjectIdentifier($0) })
+      NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Dew", .applicationVersion: AppVersion.display(info: info), .version: ""])
+      await ctx.sleep(0.8)
+      let panel = try ctx.unwrap(NSApp.windows.first { !before.contains(ObjectIdentifier($0)) }, "About panel")
+      for dark in [false, true] {
+        look(dark)
+        panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        await ctx.sleep(0.5)
+        ctx.capture(panel, "test-build-about-\(dark ? "dark" : "light")", drawn: true)
+      }
+      panel.close()
+    }
+
     s.test("fix links: the link opens its sheet; Get it early and Follow reach the server; Settings lists the fix with Stop; What's new says it under Fixed for you; other dew:// addresses from outside open nothing",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()

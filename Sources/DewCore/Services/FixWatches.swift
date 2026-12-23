@@ -66,11 +66,20 @@ public enum FixWatches {
   }
 
   private static func change(defaults: UserDefaults, currentBuild: Int?, _ edit: (inout [String: [DewFix]]) -> Void) {
-    let wanted = wantsNightly(currentBuild: currentBuild, defaults: defaults)
+    let wanted = feedWanted(currentBuild: currentBuild, defaults: defaults)
     var all = stored(defaults: defaults)
     edit(&all)
     store(all, defaults: defaults)
-    if wantsNightly(currentBuild: currentBuild, defaults: defaults) != wanted { NotificationCenter.default.post(name: NightlyUpdates.didChange, object: nil) }
+    TestBuilds.note(all.values.flatMap { $0 }, defaults: defaults)
+    if feedWanted(currentBuild: currentBuild, defaults: defaults) != wanted { NotificationCenter.default.post(name: NightlyUpdates.didChange, object: nil) }
+  }
+
+  /// What the follows ask of the update feed: Nightly for a fix, and a test build's feeds (`TestBuilds`).
+  private static func feedWanted(currentBuild: Int?, defaults: UserDefaults) -> [String] {
+    let test = TestBuilds.feed(installed: AppVersion.bundleParts(), published: AppVersion.isPublished(),
+                               channel: NightlyUpdates.isOn(defaults: defaults) ? .beta : .stable, appleSilicon: AppcastFeed.isAppleSilicon,
+                               defaults: defaults)
+    return [wantsNightly(currentBuild: currentBuild, defaults: defaults) ? "nightly" : "", test.map { "\($0)" } ?? ""]
   }
 
   /// A fix this Mac gets early: out on Nightly only, and this build is lower. Never for a local build (no build, or 0).
@@ -88,11 +97,12 @@ public enum FixWatches {
   }
 
   /// The followed fixes an update brought: their build after `after` (the build the person updated from) up to
-  /// `currentBuild`, as `DewFixedReports.shown` picks reports.
+  /// `currentBuild`, as `DewFixedReports.shown` picks reports. Never one an older Dew was told is out only so its Get it
+  /// early would update it (`DewFix.isUpdateOnly`): the next check-in says where it really is.
   public static func arrived(after: Int?, currentBuild: Int?, defaults: UserDefaults = .standard) -> [DewFix] {
     guard let after, let currentBuild else { return [] }
     return all(defaults: defaults).filter { fix in
-      guard let build = fix.build else { return false }
+      guard let build = fix.build, !fix.isUpdateOnly else { return false }
       return build > after && build <= currentBuild
     }.sorted { ($0.build ?? 0, $0.token) < ($1.build ?? 0, $1.token) }
   }
