@@ -13,8 +13,9 @@ import QuartzCore
 /// Both are baked pictures (nothing costly at rest: no Core Image filter or mask). The shadow is blurred on the CPU
 /// once per radius, appearance and scale into a slice just big enough for its corners and stretched between them
 /// (`contentsCenter`, as `CardShadow` does), with the cut-out baked in; an axis too short for a slice gets the exact
-/// size. The light follows the face's corners, so it's drawn per size (cached). `update` with what it showed last does
-/// nothing, so a row laid out for its title alone sends no layer change.
+/// size. The light is stretched from a slice the same way (`lightSlice`), so a face that changes width (the sidebar
+/// dragged wider) draws nothing new. `update` with what it showed last does nothing, so a row laid out for its title
+/// alone sends no layer change.
 @MainActor
 final class Emboss {
   /// Glass at rest that rises when picked (a favorite, Ask Dew) is frosted: its light is spread along the top, not a
@@ -86,11 +87,15 @@ final class Emboss {
       shadow.contents = nil
     }
     // The light.
-    if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
+    if let slice = Self.lightSlice(for: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak, rim: rim,
                                    bottom: bottom, frosted: frosted, circle: circle, circular: circular) {
-      if light.contents as AnyObject? !== image { light.contents = image }
+      if light.contents as AnyObject? !== slice.image { light.contents = slice.image }
       if light.contentsScale != scale { light.contentsScale = scale }
-      light.frame = CGRect(x: rect.minX, y: rect.minY, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+      if light.contentsCenter != slice.center { light.contentsCenter = slice.center }
+      // Whole pixels, as the picture drawn whole was: a fractional width isn't stretched by part of a pixel.
+      let width = slice.stretchesAcross ? (rect.width * scale).rounded(.up) / scale : CGFloat(slice.image.width) / scale
+      let height = slice.stretchesDown ? (rect.height * scale).rounded(.up) / scale : CGFloat(slice.image.height) / scale
+      light.frame = CGRect(x: rect.minX, y: rect.minY, width: width, height: height)
     } else {
       light.contents = nil
     }
@@ -245,6 +250,13 @@ final class Emboss {
     }
   }
 
+  struct LightSlice {
+    var image: CGImage
+    var center: CGRect
+    var stretchesAcross: Bool
+    var stretchesDown: Bool
+  }
+
   private struct LightKey: Hashable {
     var width: CGFloat
     var height: CGFloat
@@ -261,6 +273,53 @@ final class Emboss {
 
   private static var lightImages: [LightKey: CGImage] = [:]
 
+  /// From each side edge of the shape, how far the top corners change the light: the corner curve (1.52866 × radius
+  /// continuous, 1 × circular) or the light's reach, plus 1 pt margin. Past this, every column along the top is identical.
+  private static func lightCornerZone(cornerRadius: CGFloat, circular: Bool) -> CGFloat {
+    max((circular ? 1.0 : 1.52866483) * max(0, cornerRadius), lightReach).rounded(.up) + 1
+  }
+
+  /// The shape the light's picture is drawn for (`lightSlice`): past the corners every column along the top is the same,
+  /// and past the light's depth every row, so a sample of the corners and a column or row between them is stretched to
+  /// the shape. It's as tall as the corners reach at least (`zone`): a shorter one caps their radius
+  /// (`Shapes.continuous`, a third of its height), and the light would follow a tighter corner than the face's. A sample
+  /// stretched keeps the shape's part of a pixel (its width less whole pixels), so its far corner falls on the pixels the
+  /// whole shape's does, and the layer on whole pixels (`update`).
+  private static func lightSample(for size: CGSize, cornerRadius: CGFloat, scale: CGFloat, bottom: Double, circle: Bool,
+                                  circular: Bool)
+    -> (zone: CGFloat, vZone: CGFloat, across: Bool, down: Bool, width: CGFloat, height: CGFloat) {
+    let zone = lightCornerZone(cornerRadius: cornerRadius, circular: circular)
+    let sliceW = 2 * zone + 2
+    let across = !circle && size.width > sliceW
+    let topDepth = lightDepth(cornerRadius: cornerRadius, height: size.height)
+    let vZone = topDepth.rounded(.up) + 1
+    let reach = max(vZone, zone)
+    let sliceH = 2 * reach + 2
+    let down = bottom > 0 && !circle && size.height > sliceH
+    func sample(_ length: CGFloat, _ slice: CGFloat) -> CGFloat { length - ((length - slice) * scale).rounded(.down) / scale }
+    let width = across ? sample(size.width, sliceW) : size.width
+    // A top-only light has the same top rows for any height past `2 * reach`, and nothing under them: one slice for them all.
+    let height = down ? sample(size.height, sliceH) : (bottom == 0 && !circle && size.height > 2 * reach ? 2 * reach : size.height)
+    return (zone, vZone, across, down, width, height)
+  }
+
+  /// The top light as a stretchable slice (`contentsCenter`, like `shadowSlice`): `lightImage` for a sample of the shape,
+  /// sliced across past the corners, and down too when there's a light along the bottom (`bottom`). With none, it's as
+  /// tall as the sample: what's under it is clear.
+  static func lightSlice(for size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil,
+                         rim: RimLight?, bottom: Double = 0, frosted: Bool = false, circle: Bool = false,
+                         circular: Bool = false) -> LightSlice? {
+    guard size.width > 0, size.height > 0, scale > 0 else { return nil }
+    let (zone, vZone, across, down, sampleW, sampleH) = lightSample(for: size, cornerRadius: cornerRadius, scale: scale,
+                                                                    bottom: bottom, circle: circle, circular: circular)
+    guard let image = lightImage(size: CGSize(width: sampleW, height: sampleH), cornerRadius: cornerRadius, dark: dark, scale: scale,
+                                 peak: peak, rim: rim, bottom: bottom, frosted: frosted, circle: circle, circular: circular) else { return nil }
+    let w = CGFloat(image.width) / scale, h = CGFloat(image.height) / scale
+    let center = CGRect(x: across ? zone / w : 0, y: down ? vZone / h : 0,
+                        width: across ? max(0, 1 - 2 * zone / w) : 1, height: down ? max(0, 1 - 2 * vZone / h) : 1)
+    return LightSlice(image: image, center: center, stretchesAcross: across, stretchesDown: down)
+  }
+
   /// The top light for a shape of `size`: liquid glass's light, redrawn (the top of Apple's own glass buttons on the
   /// iPhone). Lit from straight above: a crisp band just inside the top edge, brightest at the edge, with a soft glow under
   /// it (`lightProfile`), fading round each top corner as the edge turns from the top (the square of its cosine) and gone
@@ -271,7 +330,7 @@ final class Emboss {
   /// `ThemeLevels.fixed`). `bottom`: a field's light along its bottom as well, this share of the
   /// top's, its band alone (no glow), as Apple's glass draws a field's (the sidebar's address); 0, none, as on every
   /// raised part.
-  /// `cached`: kept for the next ask of the same size (the page rows', the same few sizes again and again); off for a
+  /// `cached`: kept for the next ask of the same size (the slices', the same few sizes again and again); off for a
   /// one-off size (a popover's body), which would only fill the cache.
   /// `circle`, `circular`: the light follows a round face's own edge (`update`'s), never the continuous corner, which
   /// caps a circle's corners at a third of its side and drew a rounded square's flat top band over the workspace title's
@@ -440,7 +499,8 @@ final class Emboss {
 /// (`Emboss`), which keeps the light along the top and the shadow: `side` sits over the emboss's shadow and under the
 /// face, `foot` over the face and under the emboss's light.
 ///
-/// Both are baked pictures, as the emboss's (no mask at rest), one per size, appearance and scale (cached);
+/// Both are baked pictures, as the emboss's (no mask at rest), stretched across from a slice (`slice`), one per height,
+/// appearance and scale (cached);
 /// `update` with what it showed last does nothing.
 @MainActor
 final class KeyEdge {
@@ -467,7 +527,8 @@ final class KeyEdge {
 
   init() {
     for layer in [side, foot] {
-      layer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "hidden": NSNull()]
+      layer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsCenter": NSNull(),
+                       "contentsScale": NSNull(), "hidden": NSNull()]
     }
   }
 
@@ -483,22 +544,26 @@ final class KeyEdge {
     if side.isHidden == on { side.isHidden = !on }
     if foot.isHidden == footOn { foot.isHidden = !footOn }
     guard on else { return }
-    // Sized from the picture (whole pixels), as the emboss's light: a fractional width isn't stretched by part of a pixel.
-    func frame(of image: CGImage) -> CGRect {
-      CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    // Sized in whole pixels, as the emboss's light: a fractional width isn't stretched by part of a pixel.
+    func frame(of slice: Slice) -> CGRect {
+      let width = slice.stretchesAcross ? ((rect.width + 2 * Self.margin) * scale).rounded(.up) / scale
+        : CGFloat(slice.image.width) / scale
+      return CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: width, height: CGFloat(slice.image.height) / scale)
     }
-    if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
-      if side.contents as AnyObject? !== image { side.contents = image }
+    if let slice = Self.slice(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+      if side.contents as AnyObject? !== slice.image { side.contents = slice.image }
       if side.contentsScale != scale { side.contentsScale = scale }
-      side.frame = frame(of: image)
+      if side.contentsCenter != slice.center { side.contentsCenter = slice.center }
+      side.frame = frame(of: slice)
     } else {
       side.contents = nil
     }
     guard footOn else { return }
-    if let image = Self.image(.foot, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
-      if foot.contents as AnyObject? !== image { foot.contents = image }
+    if let slice = Self.slice(.foot, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+      if foot.contents as AnyObject? !== slice.image { foot.contents = slice.image }
       if foot.contentsScale != scale { foot.contentsScale = scale }
-      foot.frame = frame(of: image)
+      if foot.contentsCenter != slice.center { foot.contentsCenter = slice.center }
+      foot.frame = frame(of: slice)
     } else {
       foot.contents = nil
     }
@@ -515,6 +580,12 @@ final class KeyEdge {
   /// How far past the face its pictures reach (`picture`).
   static var pictureMargin: CGFloat { margin }
 
+  struct Slice {
+    var image: CGImage
+    var center: CGRect
+    var stretchesAcross: Bool
+  }
+
   private struct Key: Hashable {
     var part: Part
     var width: CGFloat
@@ -525,6 +596,21 @@ final class KeyEdge {
   }
 
   private static var images: [Key: CGImage] = [:]
+
+  /// Horizontally sliced like `Emboss.shadowSlice`: past the continuous corners every column along the bottom is identical.
+  static func slice(_ part: Part, size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> Slice? {
+    let zone = (1.52866483 * max(0, cornerRadius)).rounded(.up) + 1
+    let sliceW = 2 * zone + 2
+    let across = size.width > sliceW
+    // The shape's part of a pixel kept, as the light's (`Emboss.lightSample`).
+    let sampleW = across ? size.width - ((size.width - sliceW) * scale).rounded(.down) / scale : size.width
+    guard let image = image(part, size: CGSize(width: sampleW, height: size.height), cornerRadius: cornerRadius,
+                            dark: dark, scale: scale) else { return nil }
+    let w = CGFloat(image.width) / scale
+    let cap = margin + zone
+    let center = CGRect(x: across ? cap / w : 0, y: 0, width: across ? max(0, 1 - 2 * cap / w) : 1, height: 1)
+    return Slice(image: image, center: center, stretchesAcross: across)
+  }
 
   /// The side: the shape `depth` down times what's outside the shape (`maskedOutside { shape }`). The foot: the shape
   /// times what's outside the shape 2 pt up (`maskedOutside { shape.offset(y: -2) }`, then `clipShape(shape)`).
