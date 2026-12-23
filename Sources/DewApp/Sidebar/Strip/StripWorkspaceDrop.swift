@@ -31,7 +31,12 @@ final class StripWorkspaceDrop: NSObject {
     strip.addSubview(row)
     row.hintSpot = hintSpot
     row.opensUp = opensUp
-    row.installFooter(footer, height: StripWorkspaceRowFooter.height)
+    row.installFooter(footer, height: footer.height)
+    footer.lines.heightChanged = { [weak self] in
+      guard let self else { return }
+      self.row.installFooter(self.footer, height: self.footer.height)
+      self.app.workspaceRow.planChanged()
+    }
     app.workspaceRow.attachStripDrop(self)
     row.install(app: app, controller: app.workspaceRow)
     row.postsFrameChangedNotifications = true
@@ -79,12 +84,12 @@ final class StripWorkspaceDrop: NSObject {
     let inset: CGFloat = 8
     let margins = strip.bounds.insetBy(dx: inset, dy: inset)
     let anchor = groupFrame
-    let width = min(max(anchor.width, StripWorkspaceRowFooter.minimumWidth), margins.width)
+    let width = min(max(anchor.width, StripWorkspaceRowFooter.minimumWidth, WorkspacePickerFooter.fittingWidth), margins.width)
     guard width >= StripWorkspaceRowFooter.minimumWidth else { return .zero }
     let plan = WorkspaceRowSlots.plan(app, width: width, fitsNarrowWidth: true)
     let edge = opensUp ? anchor.minY - WorkspaceRowController.gap : anchor.maxY + WorkspaceRowController.gap
     let room = opensUp ? edge - margins.minY : margins.maxY - edge
-    let footerHeight = StripWorkspaceRowFooter.height
+    let footerHeight = footer.height
     let height = min(plan.height + footerHeight, room)
     guard height >= plan.cellHeight + footerHeight else { return .zero }
     let x = min(max(anchor.minX, margins.minX), margins.maxX - width)
@@ -192,6 +197,7 @@ final class StripWorkspaceDrop: NSObject {
     NotificationCenter.default.removeObserver(self)
     settings.anchorWillLeave()
     app.workspaceRow.detachStripDrop(self)
+    footer.lines.stop()
     row.uninstall()
     row.removeFromSuperview()
     HintAnchors.untag(hintSpot)
@@ -199,22 +205,26 @@ final class StripWorkspaceDrop: NSObject {
   }
 }
 
-/// The sidebar's All Workspaces and Create buttons, outside the tile viewport.
+/// The sidebar picker's last lines (Agent hub, Show gallery view), then its All Workspaces and Create buttons, outside the
+/// tile viewport.
 @MainActor
 private final class StripWorkspaceRowFooter: NSView {
+  let lines: WorkspacePickerFooter
   let all: AllWorkspacesButton
   let create: SidebarCreateButton
-  static let height = SidebarCornerButton.cell + 4
+  var height: CGFloat { lines.height + SidebarCornerButton.cell + 4 }
   private static let inset: CGFloat = 6
   // 86 pt: the two 35 pt buttons, a gap, and their trailing and leading insets. One grid tile needs only 52 pt.
   static let minimumWidth = 2 * SidebarCornerButton.cell + 2 * inset + 4
 
   init(app: AppState) {
+    lines = WorkspacePickerFooter(app: app)
     all = AllWorkspacesButton(app: app, compact: true)
     create = SidebarCreateButton(app: app)
     super.init(frame: .zero)
     all.isHidden = true
     create.isHidden = true
+    addSubview(lines)
     addSubview(all)
     addSubview(create)
   }
@@ -227,7 +237,8 @@ private final class StripWorkspaceRowFooter: NSView {
   override func layout() {
     super.layout()
     let side = SidebarCornerButton.cell
-    all.frame = CGRect(x: Self.inset, y: 0, width: side, height: side)
-    create.frame = CGRect(x: bounds.width - side - Self.inset, y: 0, width: side, height: side)
+    lines.frame = CGRect(x: 0, y: 0, width: bounds.width, height: lines.height)
+    all.frame = CGRect(x: Self.inset, y: lines.height, width: side, height: side)
+    create.frame = CGRect(x: bounds.width - side - Self.inset, y: lines.height, width: side, height: side)
   }
 }

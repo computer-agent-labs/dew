@@ -3,7 +3,7 @@ import DewCore
 
 /// The end of the workspace picker, past a hairline under its list: Agent hub's line (its ✋ and its working look, as its
 /// tile's), then "Show gallery view", which opens the Workspaces sheet. Both drawn as the list's lines are. The strip's
-/// picker has its own footer.
+/// picker has them over its corner buttons (`StripWorkspaceRowFooter`).
 @MainActor
 final class WorkspacePickerFooter: NSView {
   /// From the footer's top to its lines: the hairline in the middle of it.
@@ -16,6 +16,8 @@ final class WorkspacePickerFooter: NSView {
   /// A line came or went: the picker's height follows.
   var heightChanged: (() -> Void)?
   var height: CGFloat { Self.rule + (agents == nil ? 1 : 2) * WorkspaceGridPlan.listPitch }
+  /// The least width "Show gallery view" shows whole at.
+  static var fittingWidth: CGFloat { 2 * WorkspaceGridPlan.listEdge + GalleryLine.fittingWidth }
 
   init(app: AppState) {
     self.app = app
@@ -93,6 +95,11 @@ private final class GalleryLine: NSView {
   private var tracking: NSTrackingArea?
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
   private static let title = "Show gallery view"
+  /// From the name to the line's end.
+  private static let trailing: CGFloat = 8
+  private static var font: NSFont { DewType.font(WorkspaceRowSlots.listNameSize, weight: .medium) }
+  private static var nameX: CGFloat { WorkspaceGridPlan.listCell + 4 }
+  static var fittingWidth: CGFloat { nameX + ceil(NSAttributedString(string: title, attributes: [.font: font]).size().width) + trailing }
 
   init(app: AppState) {
     self.app = app
@@ -131,12 +138,12 @@ private final class GalleryLine: NSView {
     let size = 24 * WorkspaceRowSlots.listIconSize / 18
     let place = CGRect(x: (side - size) / 2, y: cell.midY - size / 2, width: size, height: size)
     glyph.show(.galleryCards, open: hovering, frame: place, color: .textSecondary, appearance: appearance, scale: scale, host: self)
-    let font = DewType.font(WorkspaceRowSlots.listNameSize, weight: .medium)
+    let font = Self.font
     name.contentsScale = scale
     name.string = NSAttributedString(string: Self.title, attributes: [.font: font, .foregroundColor: NSColor.textPrimary.cgColor(in: appearance)])
     let height = ceil(font.ascender - font.descender + font.leading)
     let y = ((cell.midY - height / 2) * scale).rounded() / scale
-    name.frame = CGRect(x: side + 4, y: y, width: max(0, cell.maxX - 8 - side - 4), height: height)
+    name.frame = CGRect(x: Self.nameX, y: y, width: max(0, cell.maxX - Self.trailing - Self.nameX), height: height)
   }
 
   override func viewDidChangeEffectiveAppearance() {

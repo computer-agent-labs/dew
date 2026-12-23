@@ -72,6 +72,12 @@ final class SidebarBottomWorkspaceButton: NSView {
   /// No exit comes when the sidebar slides away from under a still pointer.
   func resetHover() { tile.bottomBarHovered = false }
 
+  /// Nor when the picker closes under it.
+  override func viewDidHide() {
+    super.viewDidHide()
+    resetHover()
+  }
+
   /// Its name and what its tile's mark says (`SidebarBottomWorkspaceButton.accessibilityLabel`): Agents' ✋ (an agent
   /// waits on the person) or its working state, else unread; and whether it's the current workspace.
   /// Its tooltip and label: the workspace's name.

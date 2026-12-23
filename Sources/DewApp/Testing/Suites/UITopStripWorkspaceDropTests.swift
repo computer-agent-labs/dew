@@ -131,6 +131,32 @@ extension UISuites {
           mouse(.mouseMoved, at: CGPoint(x: rect().maxX + 30, y: rect().midY))
           ctx.capture(window, "workspace-drop-\(label)")
 
+          // The sidebar picker's last lines, under the workspaces and over the corner buttons.
+          let hubLine = "workspaceRow.pinned.\(Workspace.agentsWorkspaceId.uuidString)", galleryLine = "workspaceRow.gallery"
+          let hubRect = try ctx.unwrap(E2EViewFrames.frame(hubLine, in: window), "\(label): Agent hub's line")
+          let galleryRect = try ctx.unwrap(E2EViewFrames.frame(galleryLine, in: window), "\(label): Show gallery view")
+          let allRect = try ctx.unwrap(descendants(AllWorkspacesButton.self, in: view).first.map { $0.convert($0.bounds, to: nil) }, "the box")
+          let tilesRect = try ctx.unwrap(descendants(WorkspaceRowScrollView.self, in: view).first.map { $0.convert($0.bounds, to: nil) }, "the tiles")
+          ctx.expect(tilesRect.minY >= hubRect.maxY - 0.5 && hubRect.minY >= galleryRect.maxY - 0.5 && galleryRect.minY >= allRect.maxY - 0.5,
+                     "\(label): the workspaces, Agent hub, Show gallery view, then the buttons",
+                     "\(tilesRect) \(hubRect) \(galleryRect) \(allRect)")
+          ctx.expect(rect().contains(hubRect) && rect().contains(galleryRect), "\(label): both lines are inside the list")
+          if !floating {
+            await click(center(hubRect))
+            try await ctx.waitUntil("\(label): Agent hub's line goes there and the list closes", timeout: 4) {
+              app.currentWorkspace?.isAgents == true && !row.isVisible
+            }
+            app.actions.goToWorkspace(first)
+            try await openChip()
+            await click(center(try ctx.unwrap(E2EViewFrames.frame(galleryLine, in: window), "Show gallery view again")))
+            try await ctx.waitUntil("\(label): Show gallery view opens the Workspaces sheet and the list closes", timeout: 4) {
+              app.commandSystem?.env.modals.modal == .workspaceOverview && !row.isVisible
+            }
+            app.commandSystem?.env.modals.dismiss()
+            try await ctx.waitUntil("the sheet closes", timeout: 4) { app.commandSystem?.env.modals.modal == nil }
+            try await openChip()
+          }
+
           let create = try ctx.unwrap(descendants(SidebarCreateButton.self, in: view).first, "the row's Create button")
           @MainActor func clickCreate() async { await click(center(create.convert(create.bounds, to: nil))) }
           @MainActor func openCreate() async throws {
@@ -510,7 +536,7 @@ extension UISuites {
       }
     }
 
-    // M8 + D64: when the workspace row is wider than a short-named workspace chip (minimumWidth = 86 pt),
+    // M8 + D64: when the workspace row is wider than a short-named workspace chip (`WorkspacePickerFooter.fittingWidth`),
     // returning onto a visible pill beside the chip at the chip's height must reclaim to the strip, not stay blocked.
     s.test("sidebar at the top and bottom: workspace row wider than chip leaves pills beside the chip reclaimable",
            timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
@@ -533,7 +559,7 @@ extension UISuites {
       let shortWS = try await ctx.workspace(driver, "A", tree: [("p1", []), ("p2", [])],
                                             urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
       let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == shortWS.ws }, "short-named workspace")
-      // `ctx.workspace` appends a unique suffix to the name; set a 1-letter title so the chip is narrower than the row's 86 pt floor.
+      // `ctx.workspace` appends a unique suffix to the name; set a 1-letter title so the chip is narrower than the row's least width.
       ws.title = "A"
       let p1 = try ctx.unwrap(ws.tabs.first, "first pill")
       let height = content.bounds.height
@@ -562,6 +588,8 @@ extension UISuites {
         }
         let chipLive = E2EViewFrames.frame("strip.workspace", in: window) ?? chipRect
         let rowWin = try ctx.unwrap(row.rowFrameInWindow, "\(placement): row frame in window")
+        ctx.expect(rowWin.width >= WorkspacePickerFooter.fittingWidth - 0.5, "\(placement): Show gallery view fits beside a one-letter name",
+                   "\(rowWin.width) of \(WorkspacePickerFooter.fittingWidth)")
         guard rowWin.width > chipLive.width + 2 else {
           await drag.release()
           try ctx.require(false, "\(placement): row (\(rowWin.width)) is wider than short chip (\(chipLive.width))")

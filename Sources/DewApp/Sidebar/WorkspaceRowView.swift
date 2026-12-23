@@ -54,7 +54,7 @@ final class WorkspaceRowView: NSView {
   private var footer: (view: NSView, height: CGFloat)?
   /// What Tips point at in the open row's place (set before `install`): the strip's holds the workspace's name too.
   var hintSpot: NSView?
-  /// The sidebar's picker ends with it; the strip's has its own footer.
+  /// The sidebar's picker ends with it; the strip's footer has its own.
   private var pinned: WorkspacePickerFooter?
   var pinnedHeight: CGFloat { pinned?.height ?? 0 }
   private let scroll = WorkspaceRowScrollView()
@@ -227,7 +227,7 @@ final class WorkspaceRowView: NSView {
   /// The strip puts the sidebar's corner controls below the scrollable tiles.
   func installFooter(_ view: NSView, height: CGFloat) {
     footer = (view, height)
-    content.addSubview(view)
+    if view.superview !== content { content.addSubview(view) }
     needsLayout = true
   }
 
