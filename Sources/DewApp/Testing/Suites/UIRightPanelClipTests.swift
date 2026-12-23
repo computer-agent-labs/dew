@@ -1188,9 +1188,16 @@ extension UISuites {
       try await ctx.waitUntil("side tab returned to main", timeout: 3) { !sideTab.displayInSideView }
       if app.rightPanel.isShowingOrOpening {
         app.toggleSplitScreen()
-        try await ctx.waitUntil("panel closed before glass perf", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await ctx.waitUntil("panel closed before glass perf", timeout: 3) {
+          !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+            && (RightPanelFrames.sideCardHost(in: content)?.phase ?? .hidden) == .hidden
+        }
       }
+      // The side page back in the list merges the sidebar's main and side lists: the main page's row moves up a row,
+      // and a click at where it was lands on the side page's row. The click goes once the window is at rest.
+      try await self.windowAtRest(ctx, "perf glass sidebar settled", in: w)
       try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed before glass perf", timeout: 3) { ctx.isDisplayed(d, w, t["m"]) }
       try await self.windowAtRest(ctx, "perf glass setup settled", in: w)
       for _ in 0..<10 {
         try await toggle("glass open"); await ctx.sleep(0.6)   // perf inter-toggle cooldown
