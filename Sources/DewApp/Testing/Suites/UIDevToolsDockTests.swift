@@ -900,7 +900,20 @@ extension UISuites {
         SyntheticInput.mouse(.rightMouseDown, at: point, in: window, post: true)
         SyntheticInput.mouse(.rightMouseUp, at: point, in: window, post: true)
         _ = await ctx.poll(timeout: 2) { seen.titles != nil && seen.ended }
-        await ctx.sleep(0.08)   // brief post-menu tracking settle before next Chromium input
+        // The menu's window outlives its tracking while it fades (about a quarter second on macOS 26), and a click meanwhile
+        // goes to it, not to DevTools: the next input waits until it's gone. Known by its level as well as its class's name.
+        @MainActor func menuWindows() -> [NSWindow] {
+          NSApp.windows.filter {
+            $0.isVisible && ($0.level == .popUpMenu || String(describing: type(of: $0)).contains("PopupMenuWindow"))
+          }
+        }
+        let t0 = ProcessInfo.processInfo.systemUptime
+        if await ctx.poll(timeout: 2, interval: 0.02, { menuWindows().isEmpty }) {
+          ctx.log(String(format: "the menu's window went %.0f ms after its tracking ended", (ProcessInfo.processInfo.systemUptime - t0) * 1000))
+        } else {
+          ctx.log("the menu's window was still up 2 s after its tracking ended: "
+                  + menuWindows().map { "\(type(of: $0)) level \($0.level.rawValue)" }.joined(separator: ", "))
+        }
         return seen.titles
       }
       /// ⌘K clears the Console, so its prompt is the line at `prompt`; text typed there and selected with ⌘A, then
