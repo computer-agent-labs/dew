@@ -446,7 +446,9 @@ extension UISuites {
             if category == .passwordManager { ctx.capture(w, "settings-in-\(Int(height))pt-window-passwords") }
             for _ in 0..<120 {
               let clip = page.contentView.bounds, document = page.documentView?.frame.height ?? 0
-              if clip.maxY >= document - 1 { break }
+              // A page can still grow as it comes in: its end once it stays the end.
+              if clip.maxY >= document - 1,
+                 !(await ctx.poll(timeout: 0.3) { page.contentView.bounds.maxY < (page.documentView?.frame.height ?? 0) - 1 }) { break }
               let beforeY = clip.maxY
               E2EInput.scroll(dy: -300, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
               _ = await ctx.poll(timeout: 0.08, interval: 0.01) {
