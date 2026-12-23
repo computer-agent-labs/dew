@@ -31,9 +31,9 @@ extension PromptCard {
   /// `ContentModalActionButton`'s split button: the answer and an arrow with the others in Dew's list,
   /// one rounded shape (r8) with no gap, two buttons. The answer takes the width (15 pt in), the arrow 32 pt
   /// (chevron.down 11 pt bold), the title in the answer's middle (`stacked`: on the button's). A thin white line between
-  /// them (45 %, 8 pt short of each end); each part darkens
-  /// alone under the pointer (7 %) and while pressed (14 %), the arrow too while its list is open; no press scale, which
-  /// would pull the parts apart. The arrow opens its list (`DewMenuList`) under it, or closes it when it's open; a
+  /// them (45 %, 8 pt short of each end); each part takes its role's hover color
+  /// alone under the pointer and its pressed color while pressed (`ActionColors`), the arrow too while its list is open;
+  /// no press scale, which would pull the parts apart. The arrow opens its list (`DewMenuList`) under it, or closes it when it's open; a
   /// click outside closes it too. Only the person opens a person-only list: another agent's click is refused, saying why.
   /// Raised (a modal's): the two parts on one raised key (`ModalKeyFace`) in the role's fill, each part darkening over
   /// it alone; the whole key goes flat while either is pressed or its list is open.
@@ -174,8 +174,8 @@ extension PromptCard {
       if window == nil { list?.close() }
     }
 
-    /// One part (`ContentModalSplitPartStyle`): the role's fill and type as a plain rectangle, darker hovered and darker
-    /// still pressed or held, in both appearances.
+    /// One part (`ContentModalSplitPartStyle`): the role's fill and type as a plain rectangle, in the role's hover color
+    /// hovered and its pressed color pressed or held (`ActionColors`), in both appearances.
     private final class Part: NSView {
       private let role: ActionButtonRole
       private let symbol: String?
