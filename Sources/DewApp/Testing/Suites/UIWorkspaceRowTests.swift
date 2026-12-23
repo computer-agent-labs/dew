@@ -51,6 +51,10 @@ extension UISuites {
       // boxes the icon sat 2.75 pt high and the chevron 3 pt.
       // `area`: where only its ink is (window points, up).
       @MainActor func onNamesLine(_ area: NSRect, _ what: String) throws {
+        // Still at 2x and shown (below): a window put back on a 1x screen, or held hidden while it moves, reads 1x or blank.
+        if w.backingScaleFactor < 2 || E2EBackground.isHeldHidden(w) {
+          try ctx.envBlocked("the window isn't at 2x and shown for \(what)'s ink reading: \(PixelScreen.describe(w))")
+        }
         let picture = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
         let scale = CGFloat(picture.width) / w.frame.width
         func top(_ r: NSRect) -> CGRect { CGRect(x: r.minX, y: w.frame.height - r.maxY, width: r.width, height: r.height) }
@@ -66,6 +70,20 @@ extension UISuites {
         let nameMiddle = (nameRows.max() ?? 0) + 0.5 / scale - WorkspaceRowTitle.nameFont.capHeight / 2
         ctx.expect(abs(markMiddle - nameMiddle) <= 1, "one line cuts through the middle of \(what) and the name",
                    "\(what)'s ink middle \(markMiddle) pt, the name's capitals' middle \(nameMiddle) pt (from the window's top)")
+      }
+      // Read at 2x: at 1x each ink row is a whole point, and the faint row under the name's baseline (its random number's
+      // digits decide how faint) counts or not from one run to the next, a point either way. On a 2x screen (a Retina
+      // Mac's own, or a test Mac's 2x one) for the two readings, then back where it was.
+      let homeFrame = w.frame
+      if w.backingScaleFactor < 2 {
+        guard let retina = NSScreen.screens.first(where: { $0.backingScaleFactor >= 2 }) else {
+          try ctx.envBlocked("no 2x screen for design rule S6's ink readings")
+        }
+        ctx.onCleanup { if w.frame != homeFrame { w.setFrame(homeFrame, display: true) } }
+        let area = retina.visibleFrame
+        w.setFrameOrigin(NSPoint(x: area.minX + 8, y: area.maxY - w.frame.height - 8))
+        try await ctx.waitUntil("the window on the 2x screen", timeout: 5) { w.backingScaleFactor >= 2 && !E2EBackground.isHeldHidden(w) }
+        try await self.sidebarAtRest(ctx, "title at rest at 2x", in: w)
       }
       // The icon's slot less its sides: the glyph's middle, never the unread dot past its corner.
       try onNamesLine(iconBoxBefore.insetBy(dx: 5, dy: 0), "the icon")
@@ -91,6 +109,11 @@ extension UISuites {
                  "icon=\(iconBox.midY) text=\(titleText.midY) more=\(moreOnHover.midY)")
       try onNamesLine(chevron, "the chevron")
       _ = ctx.capture(w, "workspace-row-title-hover")
+      if w.frame != homeFrame {
+        w.setFrame(homeFrame, display: true)
+        try await ctx.waitUntil("the window back where it was", timeout: 5) { w.frame == homeFrame }
+        try await self.sidebarAtRest(ctx, "title back where it was", in: w)
+      }
 
       // Clicking the chevron/title opens and pins the row, and switches the chevron back to the workspace icon.
       await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: w)
