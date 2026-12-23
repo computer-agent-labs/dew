@@ -90,7 +90,8 @@ extension UISuites {
       let row = try await ctx.visibleControl("preferences.link.settings.fixes", in: w, "Fixes you follow", scrollingIn: "preferences.general.list")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
       try await ctx.waitUntil("the list shows over Settings", timeout: 5) { E2EViewFrames.frame("preferences.sheet.fixes", in: w) != nil }
-      ctx.expectEqual(E2EViewFrames.tagged("preferences.button.settings.fix.\(token)", in: w)?.view.accessibilityLabel(), "Go back",
+      // The tag is a probe view inside the button: the button is its superview.
+      ctx.expectEqual(E2EViewFrames.tagged("preferences.button.settings.fix.\(token)", in: w)?.view.superview?.accessibilityLabel(), "Go back",
                       "trying it has Go back")
       await shots("test-build-settings-trying")
 
