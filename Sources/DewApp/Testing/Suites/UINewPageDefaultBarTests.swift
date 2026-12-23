@@ -89,28 +89,33 @@ extension UISuites {
       ctx.expectEqual(said(), DefaultBrowserNudgeWords.line(browser: "Safari"), "the next New Page names Safari")
       ctx.capture(w, "new-page-default-safari")
 
-      // Left alone it stays; words typed in the search have the page to themselves.
+      // Left alone it stays; words in the search have the page to themselves. The words go in where the field's own typing
+      // puts them (the search's model; Ask's text view, as its keys do), so this runs with Dew in the background too.
       try await nextNewPage()
       ctx.expect(bar() != nil, "left alone, it's on the next New Page too")
-      await E2EInput.type("dew", in: w)
-      try await ctx.waitUntil("typing: it's out of the way", timeout: 3) { E2EViewFrames.frame("newPageDefault", in: w) == nil }
-      await E2EInput.press("a", modifiers: .command, in: w)
-      await E2EInput.press(.delete, in: w)
-      try await ctx.waitUntil("nothing typed: back", timeout: 3) { bar() != nil }
-      // A question in Ask too, where the build has it.
+      let search = try ctx.unwrap(env.currentLazySearchModel(), "the New Page's search")
+      search.searchText = "dew"
+      try await ctx.waitUntil("words in the search: it's out of the way", timeout: 3) { E2EViewFrames.frame("newPageDefault", in: w) == nil }
+      search.searchText = ""
+      try await ctx.waitUntil("nothing in the search: back", timeout: 3) { bar() != nil }
+      // A question in Ask too, where the build has it: ⇥'s switch, then Ask's own field.
       if AppExtras.newPageAsk != nil {
-        await E2EInput.press(.tab, in: w)
-        try await ctx.waitUntil("Ask, nothing written: it stays", timeout: 3) {
-          env.currentLazySearchModel()?.newPageMode == .ask && bar() != nil
+        search.setNewPageMode(.ask)
+        try await ctx.waitUntil("Ask, nothing written: it stays", timeout: 3) { search.newPageMode == .ask && bar() != nil }
+        @MainActor func askField(_ view: NSView?) -> NSTextView? {
+          guard let view else { return nil }
+          if let ask = view as? any NewPageAskField, !ask.isHiddenOrHasHiddenAncestor { return ask.textView }
+          return view.subviews.lazy.compactMap { askField($0) }.first
         }
-        await E2EInput.type("dew", in: w)
+        let ask = try ctx.unwrap(askField(w.contentView), "Ask's field")
+        ask.insertText("dew", replacementRange: NSRange(location: NSNotFound, length: 0))
         try await ctx.waitUntil("a question written: it's out of the way", timeout: 3) { E2EViewFrames.frame("newPageDefault", in: w) == nil }
-        await E2EInput.press("a", modifiers: .command, in: w)
-        await E2EInput.press(.delete, in: w)
-        await E2EInput.press(.delete, in: w)
-        try await ctx.waitUntil("Search again: back", timeout: 3) {
-          env.currentLazySearchModel()?.newPageMode == .search && bar() != nil
-        }
+        ask.selectAll(nil)
+        ask.doCommand(by: #selector(NSText.deleteBackward(_:)))
+        try await ctx.waitUntil("Ask, its words gone: back", timeout: 3) { search.newPageMode == .ask && bar() != nil }
+        // ⌫ with nothing written goes back to Search.
+        ask.doCommand(by: #selector(NSText.deleteBackward(_:)))
+        try await ctx.waitUntil("Search again: back", timeout: 3) { search.newPageMode == .search && bar() != nil }
       }
 
       try await click("newPageDefault.close")
