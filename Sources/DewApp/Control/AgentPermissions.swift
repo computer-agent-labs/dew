@@ -78,10 +78,11 @@ final class AgentQuestion: AgentAsk {
 
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
   /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
-  /// Not a password manager's pages: every site never covers them (`AgentGrantStore.access`). Nor an agent Dew can't
-  /// confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`): it's asked about each site.
+  /// Not a password manager's pages: every site never covers them (`AgentGrantStore.access`). An agent Dew can't confirm
+  /// is the one it's named as (`AgentIdentity.isUnverifiedAgent`) may have it too: its card says so, and shows what an
+  /// Always would let in before it's chosen (`AgentPermissionModalView.alwaysIsAStep`).
   var allowsEverySite: Bool {
-    allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site) && !agent.isUnverifiedAgent
+    allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site)
   }
 }
 

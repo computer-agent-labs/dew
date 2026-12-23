@@ -193,7 +193,7 @@ extension UISuites {
       ctx.expectEqual(agentQuestion.agent.name, "Claude Code", "by name")
       ctx.expectEqual(agentQuestion.agent.sessionKind, .own, "its own process is the session")
       ctx.expect(agentQuestion.agent.isUnverifiedAgent, "not signed by Claude Code's team")
-      ctx.expect(!agentQuestion.allowsEverySite, "so it isn't offered every site")
+      ctx.expect(agentQuestion.allowsEverySite, "and it's offered every site too")
       let agentSays = AgentPermissionModalView.text(agentQuestion)
       ctx.expect(agentSays.hasPrefix("Dew can't confirm this is Claude Code: it runs from "), "and its card says so", agentSays)
       ctx.capture(w, "agent permission unconfirmed agent")
@@ -216,6 +216,132 @@ extension UISuites {
       _ = try await question("after removing Always")
       try await press("Don't allow")
       ctx.expectEqual(await running.value.status, DewCommands.notAllowedCode, "asked again, and refused")
+
+      // 5b. Every site for it too. For this session: its own process, on another site, and not its next session. Always:
+      // its Always row only chooses Always (the card then says what Always lets in), its main button grants it, it holds
+      // in its next session, Settings lists it as not confirmed, and Remove asks again.
+      store.removeAll(agentKey: agentKey)
+      var otherURL = try ctx.unwrap(URLComponents(url: page, resolvingAgainstBaseURL: false), "the fixture's address")
+      otherURL.host = "localhost"
+      let other = try ctx.unwrap(otherURL.url, "the page on another site")
+      let otherOpened = await shell.run(["open", other.absoluteString, "--workspace", ws, "--wait", "--timeout", "15"])
+      try ctx.require(otherOpened.status == 0, "dew open on another site", otherOpened.stderr)
+      let otherID = try ctx.unwrap((otherOpened.json as? [String: Any])?["id"] as? String, "the other page's id")
+      ctx.expect(AgentSite.site(of: other) != site, "another site", other.absoluteString)
+      running = read()
+      _ = try await question("Claude Code, every site this session")
+      try await press("Allow every site")
+      ctx.expectEqual(await running.value.status, 0, "allowed on every site for this session")
+      ctx.expect(store.grants.contains { $0.agentKey == agentKey && $0.everySite && $0.scope != .always }, "kept for this session, on every site")
+      ctx.expectEqual(await shell.run(["text", "--tab", otherID]).status, 0, "another site, without asking")
+      ctx.expect(!permissions.hasOpenQuestion, "nothing asked")
+      shell.end()
+      shell = try DewShell(tool: tool, profile: profile, folder: scratch, shell: claude)
+      let nextRun = Task { @MainActor [shell] in await shell.run(["text", "--tab", otherID]).status }
+      _ = try await question("Claude Code's next session, after every site for one session")
+      ctx.expect(E2EViewFrames.frame("promptModal.button.\(AgentPermissionModalView.allowTitle(.always, everySite: true))", in: w) == nil,
+                 "Always isn't chosen yet")
+      /// The Always step on the open card (`card` names it). Fast presses right after a step change grant nothing:
+      /// `doubleClickAlways`, a double-click on the list's Always row, whose second press lands where the row was, on
+      /// whatever is there then; `quickClickAlways`, a pick of the Always row followed at once by a press on the main
+      /// button the step brings. A moment later that button grants Always.
+      let alwaysTitles = [AgentPermissionModalView.allowTitle(.always, everySite: true), AgentPermissionModalView.allowTitle(.always, everySite: false)]
+      let allowEvery = AgentPermissionModalView.allowTitle(.session, everySite: true)
+      @MainActor func alwaysMain() -> String? { alwaysTitles.first { E2EViewFrames.frame("promptModal.button.\($0)", in: w) != nil } }
+      @MainActor func noAlways(_ card: String, _ what: String) {
+        ctx.expect(!store.grants.contains { $0.agentKey == agentKey && $0.scope == .always }, "\(card): \(what) grants nothing")
+      }
+      /// Every site chosen first. Whether the card stayed: a second press beside a centered card closes it (Don't allow).
+      @MainActor func doubleClickAlways(_ card: String) async throws -> Bool {
+        try await AgentDialogE2E.pickEverySite(ctx, w)
+        let second = try await AgentDialogE2E.doubleClick(ctx, w, control: "promptModal.button.\(allowEvery).more",
+                                                          row: "promptModal.button.\(allowEvery).list.2")
+        noAlways(card, "a double-click on the Always row")
+        guard permissions.hasOpenQuestion else {
+          ctx.log("\(card): the double-click's second press at \(second) closed the card")
+          return false
+        }
+        let title = try ctx.unwrap(alwaysMain(), "\(card): the Always step")
+        let button = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(title)", in: w), "\(card): its main button")
+        ctx.log("\(card): the double-click's second press at \(second); the main button at \(button), \(button.contains(second) ? "under it" : "not under it")")
+        // Back to this session (the Always step's list: Always ticked, a line, this session).
+        await AgentDialogE2E.pastStepGuard(ctx)
+        try await AgentDialogE2E.pick(ctx, w, control: "promptModal.button.\(title).more", row: "promptModal.button.\(title).list.2")
+        try await ctx.waitUntil("\(card): back to this session", timeout: 3) { alwaysMain() == nil }
+        await AgentDialogE2E.pastStepGuard(ctx)
+        return true
+      }
+      /// Every site already chosen. Returns the Always step's main button.
+      @MainActor func quickClickAlways(_ card: String) async throws -> String {
+        let onButton = try await AgentDialogE2E.doubleClick(ctx, w, control: "promptModal.button.\(allowEvery).more",
+                                                            row: "promptModal.button.\(allowEvery).list.2") {
+          alwaysMain().flatMap { E2EViewFrames.frame("promptModal.button.\($0)", in: w) }.map { NSPoint(x: $0.midX, y: $0.midY) }
+        }
+        let title = try ctx.unwrap(alwaysMain(), "\(card): the Always step, after a press on its main button")
+        ctx.expect(E2EViewFrames.frame("promptModal.button.\(title)", in: w)?.contains(onButton) == true, "\(card): the second press was on the main button")
+        noAlways(card, "a press on the main button right after choosing Always")
+        ctx.expect(permissions.hasOpenQuestion, "\(card): and the question stays open")
+        await AgentDialogE2E.pastStepGuard(ctx)
+        return title
+      }
+      ctx.expect(try await doubleClickAlways("corner"), "corner: the card stays")
+      let cornerAlways = try await quickClickAlways("corner")
+      ctx.expectEqual(cornerAlways, "Always allow every site", "the box at the top right says every site on its button")
+      try await press(cornerAlways)
+      ctx.expectEqual(await nextRun.value, 0, "allowed Always on every site")
+      ctx.expect(store.grants.contains { $0.agentKey == agentKey && $0.everySite && $0.scope == .always }, "kept as Always, on every site")
+      shell.end()
+      shell = try DewShell(tool: tool, profile: profile, folder: scratch, shell: claude)
+      ctx.expectEqual(await shell.run(["text", "--tab", otherID]).status, 0, "Always on every site: another session too")
+      ctx.expect(!permissions.hasOpenQuestion, "without asking")
+      try await openAgentAccess()
+      let everyRow = "preferences.row.agentGrant.\(agentKey).everySite"
+      try await ctx.waitUntil("Settings lists it", timeout: 3) { E2EViewFrames.frame(everyRow, in: w) != nil }
+      let everyRowText = try ctx.unwrap(AgentAccessText.rows(store.grants).first { $0.agentKey == agentKey && $0.everySite }, "its row")
+      ctx.expect(AgentAccessText.subtitle(everyRowText, showingAgent: false).hasSuffix("Not confirmed"), "as not confirmed",
+                 AgentAccessText.subtitle(everyRowText, showingAgent: false))
+      ctx.capture(w, "agent access unconfirmed every site")
+      try await pickAndRemove("agentGrant.\(agentKey).everySite", "every site, Always")
+      try await ctx.waitUntil("every site went", timeout: 3) { !store.grants.contains { $0.agentKey == agentKey && $0.everySite } }
+      env.modals.dismiss()
+      running = Task { @MainActor [shell] in
+        let r = await shell.run(["text", "--tab", otherID])
+        return RanWithText(status: r.status, stderr: r.stderr, text: nil)
+      }
+      _ = try await question("after removing every site, Always")
+      try await press("Don't allow")
+      ctx.expectEqual(await running.value.status, DewCommands.notAllowedCode, "asked again, and refused")
+      store.removeAll(agentKey: agentKey)
+
+      // 5c. The same on the card centered over the window (where the window draws no corner): fast presses after the
+      // Always step grant nothing, and its main button, clicked, grants Always on every site.
+      let hadCorner = ModalPresenter.hasCorner
+      ModalPresenter.hasCorner = false
+      defer { ModalPresenter.hasCorner = hadCorner }
+      running = Task { @MainActor [shell] in
+        let r = await shell.run(["text", "--tab", otherID])
+        return RanWithText(status: r.status, stderr: r.stderr, text: nil)
+      }
+      _ = try await question("the centered card")
+      ctx.expect(E2EViewFrames.frame("agentPermission.scope", in: w) != nil, "the centered card has its Where dropdown")
+      if !(try await doubleClickAlways("centered")) {
+        // Its list hangs below the card, so the second press fell beside it, which closes a centered card: Don't allow.
+        ctx.expectEqual(await running.value.status, DewCommands.notAllowedCode, "centered: closed by a press beside it, refused")
+        running = Task { @MainActor [shell] in
+          let r = await shell.run(["text", "--tab", otherID])
+          return RanWithText(status: r.status, stderr: r.stderr, text: nil)
+        }
+        _ = try await question("the centered card again")
+        try await AgentDialogE2E.pickEverySite(ctx, w)
+      }
+      let centeredAlways = try await quickClickAlways("centered")
+      ctx.expectEqual(centeredAlways, "Always allow", "beside the Where dropdown, Always allow")
+      let allowButton = try await ctx.visibleControl("promptModal.button.\(centeredAlways)", in: w, centeredAlways)
+      await E2EInput.click(at: NSPoint(x: allowButton.midX, y: allowButton.midY), in: w)
+      ctx.expectEqual(await running.value.status, 0, "the centered card's main button grants it")
+      ctx.expect(store.grants.contains { $0.agentKey == agentKey && $0.everySite && $0.scope == .always }, "kept as Always, on every site")
+      store.removeAll(agentKey: agentKey)
+      ModalPresenter.hasCorner = hadCorner
 
       // 6. Every site, for a caller it's offered to (the app, Dew itself here): chosen on the question, another site doesn't
       // ask; removing it in Settings asks again.
@@ -299,6 +425,161 @@ extension UISuites {
       ctx.expectEqual(again.site, "files", "about the file's site")
       try await press("Don't allow")
       ctx.expectEqual(await fileRead.value, DewCommands.notAllowedCode, "asked again, and refused")
+    }
+
+    s.test("dew cli: an agent's permission card asks its question, says what Dew can't confirm, and shows what Always lets in before it's chosen",
+           timeout: 300, requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await PixelScreen.moveToTwoX(w, ctx)
+      let savedScheme = app.preferences.colorScheme
+      let hadCorner = ModalPresenter.hasCorner
+      defer {
+        app.colorScheme = savedScheme
+        ModalPresenter.hasCorner = hadCorner
+      }
+      // Claude Code from npm under Homebrew (not signed by its team), and Codex signed by its own.
+      let path = "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+      let unconfirmed = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@\(path)", kind: .agent, session: UISuites.thisProcess())
+      let confirmed = AgentIdentity(name: "Codex", key: "cmd:codex@2DC432GLL2", kind: .agent, session: UISuites.thisProcess())
+      ctx.expect(unconfirmed.isUnverifiedAgent && !confirmed.isUnverifiedAgent, "Dew can't confirm the first, and can the second")
+      let ask = AgentQuestion(agent: unconfirmed, site: "github.com")
+      let codexAsk = AgentQuestion(agent: confirmed, site: "github.com")
+      typealias Words = AgentPermissionModalView
+
+      // What each state says, as the cards draw it.
+      ctx.expectEqual(Words.question(ask), "Let Claude Code control github.com?", "the question, this site")
+      ctx.expectEqual(Words.question(ask, everySite: true), "Let Claude Code control every site?", "every site")
+      ctx.expectEqual(Words.question(ask, everySite: true, always: true), "Always let Claude Code control every site?", "the Always step")
+      ctx.expectEqual(Words.question(codexAsk, everySite: true, always: true), "Let Codex control every site?", "no Always step for an agent Dew confirms")
+      ctx.expectEqual(Words.warnings(ask, everySite: false, always: false), ["Dew can't confirm this is Claude Code."], "its red line")
+      ctx.expectEqual(Words.warnings(ask, everySite: true, always: true),
+                      ["Dew can't confirm this is Claude Code. Anything run from this path later can control every site, and Dew won't ask."],
+                      "what Always lets in, only once it's chosen")
+      ctx.expectEqual(Words.warnings(codexAsk, everySite: true, always: false), [], "none for Codex")
+      ctx.expectEqual(Words.identifies(unconfirmed), path, "the box holds the path it runs from")
+      ctx.expectEqual(Words.identifies(confirmed), nil, "and Codex has none")
+      let plainIcon: Bool = { if case .symbol = Words.icon(unconfirmed) { return true }; return false }()
+      ctx.expect(plainIcon, "an agent Dew can't confirm doesn't get the agent's own mark")
+      ctx.expectEqual(Words.fact(ask, everySite: true, always: false), "Only until Claude Code quits.", "every site for this session lasts")
+      // A program in a terminal tab: its session is the tab's shell, which outlives it, so no "until it quits".
+      let inTab = AgentIdentity(name: "iTerm2", key: "app:com.googlecode.iterm2@H7Q2KZ9WPL", kind: .app, session: UISuites.thisProcess(),
+                                sessionKind: .started, bundleIdentifier: "com.googlecode.iterm2")
+      let tabAsk = AgentQuestion(agent: inTab, site: "github.com")
+      ctx.expect(tabAsk.allowsEverySite, "a program in a tab is offered every site")
+      ctx.expectEqual(Words.fact(tabAsk, everySite: true, always: false), nil, "and isn't told when its session ends")
+      for (state, words) in [("this site", Words.footnote(ask, everySite: false)), ("every site", Words.footnote(ask, everySite: true)),
+                             ("fact, every site", Words.fact(ask, everySite: true, always: false) ?? ""),
+                             ("fact, Always", Words.fact(ask, everySite: true, always: true) ?? "")] {
+        ctx.log("words \(state): \(words)")
+      }
+
+      @MainActor func both(_ name: String) async {
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(1.2)
+          ctx.capture(w, "\(name) \(scheme.rawValue)")
+        }
+      }
+      let allowSession = Words.allowTitle(.session, everySite: false), allowEvery = Words.allowTitle(.session, everySite: true)
+      // Always's main button: "Always allow every site" in the box at the top right, "Always allow" beside a Where dropdown
+      // (the centered and chat cards), so their buttons stay on one row.
+      let always = Words.allowTitle(.always, everySite: true), alwaysBeside = Words.allowTitle(.always, everySite: false)
+      // The Always step: the Always row of the main answer's list (this session, a line, Always) chooses it.
+      @MainActor func chooseAlways(in window: NSWindow, beside: Bool = false) async throws {
+        try await AgentDialogE2E.pick(ctx, window, control: "promptModal.button.\(allowEvery).more", row: "promptModal.button.\(allowEvery).list.2")
+        let main = beside ? alwaysBeside : always
+        try await ctx.waitUntil("its main button grants Always: \(main)", timeout: 3) { E2EViewFrames.frame("promptModal.button.\(main)", in: window) != nil }
+      }
+      @MainActor func close(_ modal: ModalPresenter.Modal) async {
+        app.modals.remove(id: modal.id)
+        ModalPresenter.answerDefault(modal)
+        await ctx.sleep(0.6)
+      }
+
+      // 1. The box at the window's top right.
+      ModalPresenter.hasCorner = hadCorner
+      let corner = ModalPresenter.Modal.agentPermission(ask)
+      app.modals.present(corner)
+      ctx.expect(app.modals.isInCorner(corner), "1: Claude Code's ask is in the corner")
+      try await ctx.waitUntil("1: its main button shows", timeout: 5) { E2EViewFrames.frame("promptModal.button.\(allowSession)", in: w) != nil }
+      await AgentDialogE2E.pastCornerGuard(ctx)
+      await both("corner 1 unconfirmed this site")
+      try await AgentDialogE2E.pickEverySite(ctx, w)
+      await both("corner 2 unconfirmed every site")
+      try await chooseAlways(in: w)
+      await both("corner 3 unconfirmed always step")
+      try await AgentDialogE2E.captureOpen(ctx, w, control: "promptModal.button.\(always).more", list: "promptModal.button.\(always).list.0",
+                                           "corner 4 unconfirmed always step list")
+      await close(corner)
+      let codexCorner = ModalPresenter.Modal.agentPermission(codexAsk)
+      app.modals.present(codexCorner)
+      try await ctx.waitUntil("1: Codex's main button shows", timeout: 5) { E2EViewFrames.frame("promptModal.button.\(allowSession)", in: w) != nil }
+      await AgentDialogE2E.pastCornerGuard(ctx)
+      await both("corner 5 confirmed this site")
+      try await AgentDialogE2E.pickEverySite(ctx, w)
+      await both("corner 6 confirmed every site")
+      await close(codexCorner)
+
+      // 2. The card centered over the window (where the window draws no corner).
+      ModalPresenter.hasCorner = false
+      let centered = ModalPresenter.Modal.agentPermission(AgentQuestion(agent: unconfirmed, site: "github.com"))
+      app.modals.present(centered)
+      try await ctx.waitUntil("2: the centered card shows", timeout: 5) { E2EViewFrames.frame("promptModal.button.\(allowSession)", in: w) != nil }
+      await ctx.sleep(0.6)
+      await both("modal 1 unconfirmed this site")
+      try await AgentDialogE2E.pickEverySite(ctx, w)
+      await both("modal 2 unconfirmed every site")
+      try await chooseAlways(in: w, beside: true)
+      await both("modal 3 unconfirmed always step")
+      await close(centered)
+      let codexCentered = ModalPresenter.Modal.agentPermission(AgentQuestion(agent: confirmed, site: "github.com"))
+      app.modals.present(codexCentered)
+      try await ctx.waitUntil("2: Codex's centered card shows", timeout: 5) { E2EViewFrames.frame("promptModal.button.\(allowSession)", in: w) != nil }
+      await ctx.sleep(0.6)
+      await both("modal 4 confirmed this site")
+      await close(codexCentered)
+      ModalPresenter.hasCorner = hadCorner
+
+      // 3. The card in a chat's column (`AgentDialogCard.inline`), on its own fill over the page's top left.
+      let content = try ctx.unwrap(w.contentView, "the window's content")
+      for (index, question) in [ask, codexAsk].enumerated() {
+        let card = AgentDialogs.permission(app: app, question: question, inline: true) { _, _ in }
+        let column = NSView()
+        content.addSubview(column)
+        column.addSubview(card)
+        @MainActor func fit() {
+          let h = card.height(width: 410)
+          column.frame = CGRect(x: 300, y: content.isFlipped ? 80 : content.bounds.height - h - 30 - 80, width: 440, height: h + 30)
+          card.frame = CGRect(x: 15, y: 15, width: 410, height: h)
+        }
+        @MainActor func shots(_ name: String) async {
+          for scheme in [ColorSchemeSetting.light, .dark] {
+            app.colorScheme = scheme
+            await ctx.sleep(1.2)
+            fit()
+            content.layoutSubtreeIfNeeded()
+            ctx.capture(w, "\(name) \(scheme.rawValue)")
+          }
+        }
+        fit()
+        if index == 0 {
+          await shots("chat 1 unconfirmed this site")
+          try await AgentDialogE2E.pick(ctx, w, control: "agentPermission.scope", row: "agentPermission.scope.list.1")
+          fit()
+          await shots("chat 2 unconfirmed every site")
+          try await chooseAlways(in: w, beside: true)
+          fit()
+          content.layoutSubtreeIfNeeded()
+          let scope = try ctx.unwrap(E2EViewFrames.frame("agentPermission.scope", in: w), "3: the Where dropdown")
+          let allow = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(alwaysBeside)", in: w), "3: Always allow")
+          ctx.expect(abs(scope.midY - allow.midY) < 2, "3: the Always step's buttons stay on one row", "\(scope) \(allow)")
+          await shots("chat 3 unconfirmed always step")
+        } else {
+          await shots("chat 4 confirmed this site")
+        }
+        column.removeFromSuperview()
+      }
     }
 
     s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",

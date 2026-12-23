@@ -145,7 +145,7 @@ enum AgentPermissionModalView {
       return "It can read this page, click, type, and run scripts as you."
     }
     if everySite && question.allowsEverySite {
-      return "It can read, click, type, and run scripts as you. **That includes your mail and bank.**"
+      return "It can read pages, click, type, and run scripts as you, **including your mail and bank**."
     }
     return "It can read pages, click, type, and run scripts as you."
   }
@@ -153,6 +153,122 @@ enum AgentPermissionModalView {
   /// How long a session lasts, where that needs saying; a page that hasn't loaded is "Allow once" alone.
   static func durationText(_ question: AgentQuestion) -> String? {
     question.site == AgentSite.unloadedPage ? nil : sessionText(question.agent)
+  }
+
+  // The card's own words: the question as its title, red lines for what may not be what it says, the
+  // exact thing a yes lets in in a box, then one gray footnote. `text` stays what `dew` and the refusals say.
+
+  /// The card's icon: an agent Dew can't confirm doesn't get the agent's own mark (it may not be that agent), only the
+  /// plain terminal symbol any program has (`AgentAskIcon`).
+  static func icon(_ agent: AgentIdentity) -> AgentAskIcon {
+    agent.isUnverifiedAgent ? .symbol("apple.terminal.fill") : AgentAskIcon.icon(for: agent)
+  }
+
+  static func iconColor(_ agent: AgentIdentity) -> NSColor? {
+    agent.isUnverifiedAgent ? .textSecondary : AgentAskIcon.color(for: agent)
+  }
+
+  /// The card's title, the question with the place it's for: "Let Claude Code control github.com?", "… every site?",
+  /// and at the Always step "Always let Claude Code control every site?".
+  static func question(_ question: AgentQuestion, everySite: Bool = false, always: Bool = false) -> String {
+    let wants = everySite && question.allowsEverySite ? "control every site" : question.wants
+    let lead = always && alwaysIsAStep(question, everySite: everySite) ? "Always let" : "Let"
+    return "\(lead) \(asker(question.agent, startsSentence: false)) \(wants)?"
+  }
+
+  /// The gray line under the title, how long a yes lasts where the main button doesn't say: every site for this session
+  /// ("Allow every site"), and the Always step. Nil for Dew Agent (its button's tooltip says it) and where the footnote
+  /// says how long a session lasts.
+  static func fact(_ question: AgentQuestion, everySite: Bool, always: Bool) -> String? {
+    guard everySite, question.allowsEverySite, !AgentPermissions.isDewAgent(question.agent), durationText(question) == nil else { return nil }
+    if always && alwaysIsAStep(question, everySite: everySite) { return "Now and every later run. Remove it in Settings › AI › Agent access." }
+    // A session is the asker's own process only when it's `.own`; one an app started (a terminal tab's shell) outlives
+    // the program that asked and covers what else runs there, so the card doesn't say when it ends.
+    let agent = question.agent
+    guard agent.sessionKind == .own, !agent.sessionIsShortcutRun else { return nil }
+    return "Only until \(asker(agent, startsSentence: false)) quits."
+  }
+
+  /// Whether Always is a step of its own: for an agent Dew can't confirm, on every site, choosing Always in the list
+  /// shows what it lets in on the card, and its main button grants it.
+  static func alwaysIsAStep(_ question: AgentQuestion, everySite: Bool) -> Bool {
+    everySite && question.allowsEverySite && question.agent.isUnverifiedAgent
+  }
+
+  /// What Dew can't vouch for, each a red line read before the box: who made it (an agent Dew can't confirm, an app
+  /// that isn't signed or changed since it opened), an extension's own pages, and at the Always step who else Always
+  /// lets in.
+  static func warnings(_ question: AgentQuestion, everySite: Bool, always: Bool) -> [String] {
+    let agent = question.agent
+    var lines: [String] = []
+    if agent.isUpdated {
+      lines.append("\(agent.name) changed since it opened, so Dew can't check who made it.")
+    } else if always, alwaysIsAStep(question, everySite: everySite) {
+      lines.append("Dew can't confirm this is \(agent.name). \(alwaysLetsIn(agent))")
+    } else if agent.isUnverifiedAgent {
+      lines.append("Dew can't confirm this is \(agent.name).")
+    } else if agent.isUnsignedApp {
+      lines.append(unknownMakerText)
+    }
+    if question.kind != .workspace, let line = extensionLine(question.site) { lines.append(line) }
+    return lines
+  }
+
+  /// At the Always step: who else an Always for an agent Dew can't confirm lets in, since it's known only by where it
+  /// runs from or who signed it (`AgentGrant.applies`: an always grant matches the key, not the running process).
+  static func alwaysLetsIn(_ agent: AgentIdentity) -> String {
+    agent.commandPlace != nil
+      ? "Anything run from this path later can control every site, and Dew won't ask."
+      : "Anything else this developer signs as \(agent.name) can control every site, and Dew won't ask."
+  }
+
+  /// What a yes lets in, for an agent Dew can't confirm: the path it runs from, or who signed it. The path whole, for
+  /// the box's tooltip; the box shows it on one line, cut in the middle.
+  static func identifies(_ agent: AgentIdentity) -> String? {
+    guard agent.isUnverifiedAgent else { return nil }
+    if let place = agent.commandPlace { return place }
+    if case .developer(let team, _, let name)? = agent.signer {
+      let maker = name.map(AgentIdentity.shown(name:)).flatMap { $0.isEmpty ? nil : "\($0) (\(team))" } ?? team
+      return "Signed by \(maker)"
+    }
+    return nil
+  }
+
+  /// The box: what `identifies` says, monospaced when it's a path.
+  static func box(_ question: AgentQuestion) -> AgentDialogList? {
+    identifies(question.agent).map { AgentDialogList(heading: nil, items: [$0], more: nil, code: question.agent.commandPlace != nil) }
+  }
+
+  /// The main answer and the length rows of its list, for the card's state. Each row answers at once (the main one
+  /// ticked first, then once, then Always past a line), except at the Always step (`alwaysIsAStep`), where its two rows
+  /// choose what the main button grants (`choose(true)`: Always), so what Always lets in is read before the click.
+  static func answers(_ question: AgentQuestion, everySite: Bool, always: Bool, dewAgent: Bool,
+                      answer: @escaping (Length) -> Void, choose: @escaping (Bool) -> Void) -> (main: Length, rows: [DewMenuItem]) {
+    if alwaysIsAStep(question, everySite: everySite) {
+      let main: Length = always ? .always : .session
+      let row = { (length: Length) in
+        AgentDialogDropdown.item(allowTitle(length, everySite: true, dewAgent: dewAgent, inList: true), checked: length == main) {
+          choose(length == .always)
+        }
+      }
+      // The chosen one ticked first, as every split list leads (`DewMenuItem.splitList`), the other past a line.
+      return (main, [row(main), .divider, row(main == .always ? .session : .always)])
+    }
+    let lengths = lengths(question, everySite: everySite)
+    let main = mainLength(lengths)
+    let row = { (length: Length) in
+      AgentDialogDropdown.item(allowTitle(length, everySite: everySite, dewAgent: dewAgent, inList: true), checked: length == main) {
+        answer(length)
+      }
+    }
+    let rows = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
+      + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
+    return (main, rows)
+  }
+
+  /// The footnote (Markdown): what an answer lets it do, then how long a session lasts where that's said.
+  static func footnote(_ question: AgentQuestion, everySite: Bool) -> String {
+    [allowsText(question, everySite: everySite), durationText(question).map(escaped)].compactMap { $0 }.joined(separator: " ")
   }
 }
 
@@ -203,6 +319,8 @@ struct AgentDialogList {
   var heading: String?
   var items: [String]
   var more: String?
+  /// Its items are a path or code: monospaced, each whole in its tooltip.
+  var code = false
 }
 
 /// The dialogs, made for the modal layer (`PromptModalView`'s cases).
@@ -215,47 +333,49 @@ enum AgentDialogs {
     // The card's own tag under `agentPermission.` (only the person answers it).
     ViewAnchors.tag(card, "agentPermission.card")
     var everySite = false
+    var always = false
+    let step = AgentStepGuard()
     weak var shown = card
     func refresh() {
       guard let card = shown else { return }
       let wide = everySite && question.allowsEverySite
-      let lengths = AgentPermissionModalView.lengths(question, everySite: wide)
-      let main = AgentPermissionModalView.mainLength(lengths)
       let dewAgent = AgentPermissions.isDewAgent(question.agent)
+      let only = AgentPermissionModalView.onlyYou
+      let (main, more) = AgentPermissionModalView.answers(question, everySite: wide, always: always, dewAgent: dewAgent,
+                                                          answer: { answer(AgentPermissionModalView.answer($0), wide) },
+                                                          choose: { if !AgentInput.refuse(only) { always = $0; step.changed(); refresh() } })
       let hint = dewAgent && main == .session ? AgentPermissionModalView.sessionHint : nil
-      // Don't allow, and the main answer with every length in its list (each row answers at once): the main one ticked
-      // first, then once, then always on its own past a line.
-      let row = { (length: AgentPermissionModalView.Length) in
-        AgentDialogDropdown.item(AgentPermissionModalView.allowTitle(length, everySite: wide, dewAgent: dewAgent, inList: true),
-                                     checked: length == main) {
-          answer(AgentPermissionModalView.answer(length), wide)
-        }
-      }
-      let more = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
-        + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
+      // Beside the Where dropdown, Always's button is "Always allow": the title and the dropdown already say every site,
+      // and the long one pushes the dropdown onto a row of its own in a chat's column.
+      let scoped = question.allowsLastingAnswers && question.allowsEverySite
+      let allow = AgentPermissionModalView.allowTitle(main, everySite: wide && !(scoped && main == .always), dewAgent: dewAgent)
       let buttons = [
-        PromptCard.Button(title: AgentPermissionModalView.allowTitle(main, everySite: wide, dewAgent: dewAgent), role: .mainAction,
+        PromptCard.Button(title: allow, role: .mainAction,
                               shortcutEnabled: false, more: more, moreLabel: "More ways to allow",
-                              morePersonOnly: more.isEmpty ? nil : AgentPermissionModalView.onlyYou, toolTip: hint, hint: hint) {
+                              morePersonOnly: more.isEmpty ? nil : only, toolTip: hint, hint: hint) {
+          guard step.settled else { return }
           answer(AgentPermissionModalView.answer(main), wide)
         },
         PromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(.deny, false) },
       ]
-      // Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
+      // Where it applies: this site or every site, beside the main answer; only where every site can be chosen. Back to
+      // this site, Always is no longer chosen.
       var extra: AgentDialogDropdown?
-      if question.allowsLastingAnswers && question.allowsEverySite {
+      if scoped {
         // The person's alone, wherever it's drawn (a corner card's included: H).
-        let only = AgentPermissionModalView.onlyYou
         extra = AgentDialogDropdown(app: app, title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
-          AgentDialogDropdown.item("This site", checked: !wide) { if !AgentInput.refuse(only) { everySite = false; refresh() } },
-          AgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(only) { everySite = true; refresh() } },
+          AgentDialogDropdown.item("This site", checked: !wide) {
+            if !AgentInput.refuse(only) { everySite = false; always = false; step.changed(); refresh() }
+          },
+          AgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(only) { everySite = true; step.changed(); refresh() } },
         ], personOnly: only, raised: !inline)
       }
-      // Every site chosen: the title says what would be granted.
-      card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent),
-                title: AgentPermissionModalView.title(question, everySite: wide), notice: AgentPermissionModalView.noticeText(question),
-                text: AgentPermissionModalView.allowsText(question, everySite: wide), list: nil, buttons: buttons,
-                footnote: AgentPermissionModalView.durationText(question), extra: extra)
+      card.show(icon: AgentPermissionModalView.icon(question.agent), iconColor: AgentPermissionModalView.iconColor(question.agent),
+                title: AgentPermissionModalView.question(question, everySite: wide, always: always),
+                fact: AgentPermissionModalView.fact(question, everySite: wide, always: always), notice: nil,
+                warnings: AgentPermissionModalView.warnings(question, everySite: wide, always: always), text: nil,
+                list: AgentPermissionModalView.box(question), buttons: buttons,
+                footnote: AgentPermissionModalView.footnote(question, everySite: wide), extra: extra)
     }
     refresh()
     return card
@@ -268,7 +388,7 @@ enum AgentDialogs {
       PromptCard.Button(title: AgentFileQuestion.sendTitle(question.files.count), role: .mainAction, shortcutEnabled: false) { answer(true) },
       PromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(false) },
     ]
-    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent), title: question.title,
+    card.show(icon: AgentPermissionModalView.icon(question.agent), iconColor: AgentPermissionModalView.iconColor(question.agent), title: question.title,
               notice: nil, text: nil, list: AgentFileModalView.listed(question), buttons: buttons, footnote: nil, extra: nil)
     return card
   }
@@ -280,7 +400,7 @@ enum AgentDialogs {
       PromptCard.Button(title: AgentSwitchModalView.turnOn, role: .mainAction, shortcutEnabled: false) { answer(true) },
       PromptCard.Button(title: "Not now", role: .cancelAction) { answer(false) },
     ]
-    card.show(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.color(for: question.agent),
+    card.show(icon: AgentPermissionModalView.icon(question.agent), iconColor: AgentPermissionModalView.iconColor(question.agent),
               title: AgentSwitchQuestion.title(question.agent), notice: AgentPermissionModalView.signerText(question.agent), text: AgentSwitchModalView.text, list: nil, buttons: buttons,
               footnote: nil, extra: nil)
     return card
@@ -318,8 +438,13 @@ final class AgentDialogCard: SizedModal {
   private let noticeLabel = WrapLabel(wrappingLabelWithString: "")
   private let textLabel = WrapLabel(wrappingLabelWithString: "")
   private let footnoteLabel = WrapLabel(wrappingLabelWithString: "")
+  /// A fact about the question, 12 pt gray 4 pt under the title (how long a yes lasts).
+  private let factLabel = WrapLabel(wrappingLabelWithString: "")
+  /// Red lines read before the box (`AgentWarningLines`).
+  private var warningLines: AgentWarningLines?
   private let listWell = StillLayer()
   private var listLabels: [Label] = []
+  private var listTips: [ToolTip] = []
   /// The list's first line is its heading (2 pt more under it).
   private var hasHeading = false
   /// The way out: a modal's raised Cancel, or inline the chat's quiet `AgentDialogDecline`.
@@ -354,19 +479,22 @@ final class AgentDialogCard: SizedModal {
     iconLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     iconLayer.contentsGravity = .resizeAspect
     layer?.addSublayer(iconLayer)
-    for label in [titleLabel, noticeLabel, textLabel, footnoteLabel] {
+    for label in [titleLabel, factLabel, noticeLabel, textLabel, footnoteLabel] {
       label.isSelectable = false
       addSubview(label)
     }
     DewType.track(titleLabel, inline ? SelectableText.chatFontSize : 15, weight: .semibold)
     titleLabel.setAccessibilityRole(.staticText)
     ViewAnchors.tag(titleLabel, "contentModal.title")
+    DewType.track(factLabel, 12)
+    ViewAnchors.tag(factLabel, "agentDialog.fact")
     DewType.track(noticeLabel, 13, weight: .medium)
     ViewAnchors.tag(noticeLabel, "agentDialog.notice")
     // Its words are runs of their own (`**bold**`): made again at each Text size (`setText`), never tracked.
     textLabel.font = DewType.font(inline ? SelectableText.chatFontSize : 13)
     ViewAnchors.tag(textLabel, "agentDialog.text")
-    DewType.track(footnoteLabel, 12)
+    // Its words are runs of their own (`setFootnote`), never tracked.
+    footnoteLabel.font = DewType.font(12)
     ViewAnchors.tag(footnoteLabel, "agentDialog.footnote")
     listWell.cornerRadius = 8
     listWell.cornerCurve = .continuous
@@ -393,6 +521,7 @@ final class AgentDialogCard: SizedModal {
     DewType.observe(self) { [weak self] in
       guard let self else { return }
       self.setText(self.shownText)
+      self.setFootnote(self.shownFootnote)
       self.agentTextSizeRelayout()
     }
   }
@@ -402,6 +531,27 @@ final class AgentDialogCard: SizedModal {
 
   /// The text `show` was given last (Markdown), for a Text size change.
   private var shownText: String?
+  /// The footnote `show` was given last (Markdown).
+  private var shownFootnote: String?
+
+  /// The footnote's runs (12 pt gray, **bold** kept) at the person's Text size.
+  private func setFootnote(_ footnote: String?) {
+    shownFootnote = footnote
+    if let footnote {
+      let marked = NSMutableAttributedString(attributedString: PromptCard.markdown(footnote, strong: .bold))
+      let all = NSRange(location: 0, length: marked.length)
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineSpacing = 2
+      marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
+      marked.enumerateAttribute(.font, in: all) { value, range, _ in
+        let strong = (value as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) == true
+        marked.addAttribute(.font, value: DewType.font(12, weight: strong ? .semibold : .regular), range: range)
+      }
+      marked.addAttribute(.foregroundColor, value: NSColor.textSecondary, range: all)
+      footnoteLabel.attributedStringValue = marked
+    }
+    footnoteLabel.isHidden = footnote == nil
+  }
 
   /// The text's runs at the person's Text size: inline, every run at the chat's 14 pt (scaled once), its weight kept.
   private func setText(_ text: String?) {
@@ -433,33 +583,40 @@ final class AgentDialogCard: SizedModal {
   private var pad: CGFloat { inline ? 14 : Self.inset }
 
   /// Its contents, made again whenever the dialog's state changes.
-  func show(icon: AgentAskIcon, iconColor: NSColor?, title: String, notice: String?, text: String?, list: AgentDialogList?,
-            buttons: [PromptCard.Button], footnote: String?, extra: NSView?) {
+  func show(icon: AgentAskIcon, iconColor: NSColor?, title: String, fact: String? = nil, notice: String?, warnings: [String] = [], text: String?,
+            list: AgentDialogList?, buttons: [PromptCard.Button], footnote: String?, extra: NSView?) {
     self.icon = icon
     self.iconColor = iconColor
     titleLabel.stringValue = title
     setAccessibilityLabel(title)
+    factLabel.stringValue = fact ?? ""
+    factLabel.isHidden = fact == nil
     noticeLabel.stringValue = notice ?? ""
     noticeLabel.isHidden = notice == nil
+    warningLines?.removeFromSuperview()
+    warningLines = warnings.isEmpty ? nil : AgentWarningLines(warnings, size: inline ? 12 : 13)
+    if let warningLines { addSubview(warningLines) }
     setText(text)
-    footnoteLabel.stringValue = footnote ?? ""
-    footnoteLabel.isHidden = footnote == nil
+    setFootnote(footnote)
     for label in listLabels { label.removeFromSuperview() }
     listLabels = []
+    listTips = []
     listWell.isHidden = list == nil
     hasHeading = list?.heading != nil
     if let list {
-      func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool) {
+      func add(_ words: String, size: CGFloat, gray: Bool, middle: Bool, code: Bool = false) {
         let label = Label(labelWithString: words)
-        DewType.track(label, size)
+        DewType.track(label, size, design: code ? .monospaced : .default)
         label.textColor = gray ? .textSecondary : .textPrimary
         label.lineBreakMode = middle ? .byTruncatingMiddle : .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
         listLabels.append(label)
+        // A path cut in the middle: whole in its tooltip.
+        if code { listTips.append(ToolTip(on: label, app: app, text: { words })) }
       }
       if let heading = list.heading { add(heading, size: 12, gray: true, middle: false) }
-      for item in list.items { add(item, size: 13, gray: false, middle: true) }
+      for item in list.items { add(item, size: inline ? 12 : 13, gray: false, middle: true, code: list.code) }
       if let more = list.more { add(more, size: 12, gray: true, middle: false) }
       ViewAnchors.tag(listLabels.first ?? self, "agentDialog.list")
     }
@@ -573,9 +730,11 @@ final class AgentDialogCard: SizedModal {
   func height(width: CGFloat) -> CGFloat {
     let content = contentWidth(width)
     var h = pad + titleRowHeight(content)
+    if !factLabel.isHidden { h += 4 + wrapped(factLabel, width: content - 30) }
     if !noticeLabel.isHidden { h += 14 + wrapped(noticeLabel, width: content) }
+    if let warningLines { h += 12 + warningLines.height(width: content) }
     if !textLabel.isHidden { h += (noticeLabel.isHidden ? 12 : 10) + wrapped(textLabel, width: min(content, Self.textWidth)) }
-    if !listWell.isHidden { h += (textLabel.isHidden ? 14 : 10) + listHeight() }
+    if !listWell.isHidden { h += (textLabel.isHidden && warningLines == nil ? 14 : textLabel.isHidden ? 12 : 10) + listHeight() }
     if !footnoteLabel.isHidden { h += 12 + wrapped(footnoteLabel, width: content) }
     h += buttonsGap + buttonsHeight(content) + pad
     return ceil(h)
@@ -633,11 +792,24 @@ final class AgentDialogCard: SizedModal {
       }
     }
     y += th
+    if !factLabel.isHidden {
+      // Under the title's words, past the icon.
+      factLabel.textColor = .textSecondary
+      let h = wrapped(factLabel, width: content - 30)
+      factLabel.frame = CGRect(x: x + 30 - 2, y: y + 4, width: content - 30 + 4, height: h)
+      y += 4 + h
+    }
     if !noticeLabel.isHidden {
       noticeLabel.textColor = .textPrimary
       let h = wrapped(noticeLabel, width: content)
       noticeLabel.frame = CGRect(x: x - 2, y: y + 14, width: content + 4, height: h)
       y += 14 + h
+    }
+    // The groups 12 apart: red lines, the box, the footnote.
+    if let warningLines {
+      let h = warningLines.height(width: content)
+      warningLines.frame = CGRect(x: x, y: y + 12, width: content, height: h)
+      y += 12 + h
     }
     if !textLabel.isHidden {
       let w = min(content, Self.textWidth)
@@ -647,7 +819,7 @@ final class AgentDialogCard: SizedModal {
       y += h
     }
     if !listWell.isHidden {
-      y += textLabel.isHidden ? 14 : 10
+      y += textLabel.isHidden && warningLines == nil ? 14 : textLabel.isHidden ? 12 : 10
       let lh = listHeight()
       listWell.frame = CGRect(x: x, y: y, width: content, height: lh)
       listWell.backgroundColor = (inline ? app.palette.levels.background2Glass : app.palette.levels.background2).cgColor(in: appearance)
@@ -661,7 +833,6 @@ final class AgentDialogCard: SizedModal {
       y += lh
     }
     if !footnoteLabel.isHidden {
-      footnoteLabel.textColor = .textSecondary
       let h = wrapped(footnoteLabel, width: content)
       footnoteLabel.frame = CGRect(x: x - 2, y: y + 12, width: content + 4, height: h)
       y += 12 + h
@@ -1039,4 +1210,95 @@ final class AgentDialogDropdown: NSView {
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+}
+
+/// A permission card's step change (where it applies, or Always at the Always step) retitles and moves its main button,
+/// often under the pointer: a press on that button within a double-click's time after answers nothing, so the second
+/// click of a double-click on a list row (rows act on mouse-up) can't grant what the first only chose. The list's own rows
+/// open only with a click on its arrow, so they aren't held. The corner, centered and chat cards each keep one.
+@MainActor
+final class AgentStepGuard {
+  private var changedAt: Date?
+
+  func changed() { changedAt = Date() }
+
+  /// The main button may answer: no step change in the last double-click interval.
+  var settled: Bool { changedAt.map { Date().timeIntervalSince($0) >= NSEvent.doubleClickInterval } ?? true }
+}
+
+/// An ask card's red lines (`AgentPermissionModalView.warnings`), read before what a yes lets in: each
+/// on a line of its own in the error's ink, `size` pt (12 on a card, 13 in the dialog), its triangle in the error's mark
+/// 6 pt before it, centered on the first line's capitals (design rule S6), 6 pt apart.
+@MainActor
+final class AgentWarningLines: NSView, CornerPart {
+  private var lines: [(icon: NSImageView, text: WrapLabel)] = []
+  private let size: CGFloat
+
+  init(_ words: [String], size: CGFloat = 12) {
+    self.size = size
+    super.init(frame: .zero)
+    for line in words {
+      let icon = NSImageView()
+      icon.imageScaling = .scaleNone
+      addSubview(icon)
+      let text = WrapLabel(wrappingLabelWithString: line)
+      DewType.track(text, size)
+      text.isSelectable = false
+      ViewAnchors.tag(text, "agentDialog.warning")
+      addSubview(text)
+      lines.append((icon, text))
+    }
+    setAccessibilityElement(false)
+    restyle()
+    DewType.observe(self) { [weak self] in self?.restyle() }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  var words: [String] { lines.map(\.text.stringValue) }
+
+  private func restyle() {
+    for line in lines {
+      line.icon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: DewType.icon(size), weight: .semibold))
+      line.icon.contentTintColor = .failureMark
+      line.text.textColor = .failureInk
+    }
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    restyle()
+  }
+
+  func height(width: CGFloat) -> CGFloat { place(width: width, apply: false) }
+
+  override func layout() {
+    super.layout()
+    _ = place(width: bounds.width, apply: true)
+  }
+
+  private func place(width: CGFloat, apply: Bool) -> CGFloat {
+    var y: CGFloat = 0
+    for (index, line) in lines.enumerated() {
+      if index > 0 { y += 6 }
+      let glyph = line.icon.image?.size ?? CGSize(width: 13, height: 12)
+      let textX = ceil(glyph.width) + 6
+      line.text.preferredMaxLayoutWidth = max(1, width - textX + 4)
+      let h = ceil(line.text.sizeThatFits(NSSize(width: width - textX + 4, height: .greatestFiniteMagnitude)).height)
+      if apply {
+        line.text.frame = CGRect(x: textX - 2, y: y, width: width - textX + 4, height: h)
+        // The triangle's middle on the middle of the first line's capitals.
+        let font = line.text.font ?? DewType.font(size)
+        let capsMiddle = 1 + font.ascender - font.capHeight / 2
+        line.icon.frame = CGRect(x: 0, y: (y + capsMiddle - glyph.height / 2).rounded(), width: ceil(glyph.width), height: ceil(glyph.height))
+      }
+      y += h
+    }
+    return y
+  }
 }

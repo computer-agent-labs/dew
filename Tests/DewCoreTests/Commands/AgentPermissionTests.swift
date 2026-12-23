@@ -1600,6 +1600,23 @@ final class AgentPermissionTests: XCTestCase {
     store.removeAll(agentKey: "app:/Users/me/Tools/iTerm.app")
     store.removeAll(agentKey: "app:com.googlecode.iterm2@MYTEAM0001")
     XCTAssertEqual(store.byAgent.map(\.agentName), ["Claude", "Claude Code", "iTerm2"])
+
+    // An agent Dew can't confirm (a command at a place), even alone, says where it runs from, and its every-site answer
+    // says it's not confirmed; a confirmed agent's says neither.
+    let lone = makeStore()
+    let npm = "cmd:claude-code@/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"
+    lone.record(AgentGrant(agentKey: npm, agentName: "Claude Code", site: "github.com", scope: .always, allowed: true, everySite: true),
+                session: claude.session)
+    lone.record(AgentGrant(agentKey: "cmd:codex@2DC432GLL2", agentName: "Codex", site: "github.com", scope: .always, allowed: true,
+                           everySite: true, signer: .developer(team: "2DC432GLL2", identifier: "codex", name: "OpenAI")), session: claude.session)
+    let names = Dictionary(uniqueKeysWithValues: lone.byAgent.map { ($0.agentKey, $0.agentName) })
+    XCTAssertEqual(names[npm], "Claude Code (command line: /opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js)")
+    XCTAssertEqual(names["cmd:codex@2DC432GLL2"]?.contains("("), false, "a confirmed agent's name alone")
+    let subtitles = Dictionary(uniqueKeysWithValues: AgentAccessText.rows(lone.byAgent.flatMap(\.grants)).map {
+      ($0.agentKey, AgentAccessText.subtitle($0, showingAgent: false))
+    })
+    XCTAssertEqual(subtitles[npm], "Access · Not confirmed")
+    XCTAssertEqual(subtitles["cmd:codex@2DC432GLL2"], "Access")
   }
 
   func testSettingsListsAKnownAgentByItsCurrentName() {
@@ -1797,14 +1814,27 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertFalse(codex.isUnverifiedAgent)
   }
 
-  /// An agent Dew can't confirm is never allowed on every site, whatever the file says.
-  func testAnUnconfirmedAgentIsNeverAllowedOnEverySite() {
+  /// An agent Dew can't confirm (npm's script) may be allowed on every site: for this session its own process only, Always
+  /// any later run from the same place, and neither ever a password manager's pages.
+  func testAnUnconfirmedAgentMayBeAllowedOnEverySite() {
+    let before = AgentSite.installedExtension
+    defer { AgentSite.installedExtension = before }
+    let bitwarden = "nngceckbapebfimnlniiiahkandclblb"
+    AgentSite.installedExtension = { $0 == bitwarden ? (name: "Bitwarden", passwordManager: true, reachesOtherSites: true) : nil }
+    let manager = "chrome-extension://\(bitwarden)"
     let npm = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@/opt/x/cli.js", kind: .agent, session: claude.session)
-    let store = makeStore()
-    store.record(grant(.always, site: "every", key: npm.key, everySite: true), session: npm.session)
-    store.record(grant(.always, key: npm.key), session: npm.session)
-    XCTAssertEqual(store.access(for: npm, site: "gitlab.com"), .ask)
-    XCTAssertEqual(store.access(for: npm, site: "github.com"), .allowed)
+    let later = AgentIdentity(name: "Claude Code", key: npm.key, kind: .agent, session: AgentSession(pid: 900, started: 9))
+    let session = makeStore()
+    session.record(grant(.session(npm.session), key: npm.key, everySite: true), session: npm.session)
+    XCTAssertEqual(session.access(for: npm, site: "gitlab.com"), .allowed, "this session: its own process, on every site")
+    XCTAssertEqual(session.access(for: later, site: "gitlab.com"), .ask, "not a later run from the same place")
+    XCTAssertEqual(session.access(for: npm, site: manager), .ask, "nor a password manager's pages")
+    let always = makeStore()
+    always.record(grant(.always, key: npm.key, everySite: true), session: npm.session)
+    XCTAssertEqual(always.access(for: later, site: "gitlab.com"), .allowed, "Always: any later run from that place")
+    XCTAssertEqual(always.access(for: later, site: manager), .ask, "never a password manager's pages")
+    let elsewhere = AgentIdentity(name: "Claude Code", key: "cmd:claude-code@/tmp/claude", kind: .agent, session: later.session)
+    XCTAssertEqual(always.access(for: elsewhere, site: "gitlab.com"), .ask, "nor a run from another place")
   }
 
   /// Answers given to an agent's bare name, before commands were bound to who signed them, go once to the agent they were

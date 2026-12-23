@@ -65,7 +65,8 @@ public enum AgentAccessText {
   /// A row's subtitle: the agent's name when the list shows every agent, then what its answers cover, as Data lists what
   /// a site keeps ("Codex · Access, Tools", "Codex · Access this session, Tools"; with one agent chosen, "Access, Tools").
   public static func subtitle(_ row: Row, showingAgent: Bool) -> String {
-    [showingAgent ? row.agentName : nil, covers(row.grants)].compactMap { $0 }.joined(separator: " · ")
+    let unconfirmed = row.everySite && row.agentKey.hasPrefix("cmd:") && !KnownAgent.isVerified(key: row.agentKey)
+    return [showingAgent ? row.agentName : nil, covers(row.grants), unconfirmed ? "Not confirmed" : nil].compactMap { $0 }.joined(separator: " · ")
   }
 
   /// The button at the bottom: what's picked, else all answers (all of one agent's when one is chosen), search aside.
