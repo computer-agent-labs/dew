@@ -63,7 +63,10 @@ extension UISuites {
       ctx.expect(darker(selected.right1, than: unselected.right1, by: 0.03), "a shadow 1 pt right of the pill", "\(selected) vs \(unselected)")
       ctx.expect(darker(selected.below25, than: unselected.below25, by: 0.01), "…and 2.5 pt below it, in the next row",
                  "\(selected) vs \(unselected)")
-      ctx.expect(abs(unselected.above - selected.above) < 4, "no shadow above the pill", "\(selected) vs \(unselected)")
+      // Above it, 2 pt up. The first pixel above isn't read: the blur leaves a faint row there, meant to be there (4 levels
+      // darker at 1x, 3 and 2 in the first two at 2x). 2 pt up the shadow has faded to 1 level at 1x and 0 at 2x; one that
+      // didn't fall (no offset down) would be 4 and 3 there, and one cast upward 10 and 12.
+      ctx.expect(abs(unselected.above2 - selected.above2) < 2, "no shadow 2 pt above the pill", "\(selected) vs \(unselected)")
     }
 
     // A reported case: Magic turns a
@@ -406,7 +409,7 @@ private struct PillEdges: CustomStringConvertible {
 /// further in from each, and the shadow's spots outside it.
 private struct EmbossSample: CustomStringConvertible {
   var lightPixel, insidePixel, rightLightPixel, rightInsidePixel: E2ECapture.Pixel
-  var above, below1, below25, right1: Double
+  var above2, below1, below25, right1: Double
 
   static func luminance(_ p: E2ECapture.Pixel) -> Double { 0.299 * Double(p.r) + 0.587 * Double(p.g) + 0.114 * Double(p.b) }
   /// Its tint: how far apart its channels are (0 for white or gray).
@@ -416,11 +419,11 @@ private struct EmbossSample: CustomStringConvertible {
   var lift: Double { Self.luminance(lightPixel) - Self.luminance(insidePixel) }
   var values: [Double] {
     [Self.luminance(lightPixel), Self.luminance(insidePixel), Self.luminance(rightLightPixel), Self.luminance(rightInsidePixel),
-     above, below1, below25, right1]
+     above2, below1, below25, right1]
   }
   var description: String {
-    String(format: "light %@ inside %@ right %@ / %@ above %.1f below %.1f / %.1f right %.1f", lightPixel.description,
-           insidePixel.description, rightLightPixel.description, rightInsidePixel.description, above, below1, below25, right1)
+    String(format: "light %@ inside %@ right %@ / %@ above (2 pt) %.1f below %.1f / %.1f right %.1f", lightPixel.description,
+           insidePixel.description, rightLightPixel.description, rightInsidePixel.description, above2, below1, below25, right1)
   }
 
   @MainActor init?(_ d: any E2EShellDriving, _ w: NSWindow, tabID: String) {
@@ -431,10 +434,10 @@ private struct EmbossSample: CustomStringConvertible {
     func px(_ x: CGFloat, _ y: CGFloat) -> E2ECapture.Pixel? { E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale) }
     guard let light = px(row.midX, top + 0.25), let inside = px(row.midX, top + 4),
           let rightLight = px(row.maxX - 0.25, midY), let rightInside = px(row.maxX - 4, midY),
-          let above = px(row.midX, top - 1), let below1 = px(row.midX, bottom + 1), let below25 = px(row.midX, bottom + 2.5),
+          let above2 = px(row.midX, top - 2), let below1 = px(row.midX, bottom + 1), let below25 = px(row.midX, bottom + 2.5),
           let right1 = px(row.maxX + 1, midY) else { return nil }
     lightPixel = light; insidePixel = inside; rightLightPixel = rightLight; rightInsidePixel = rightInside
-    self.above = Self.luminance(above); self.below1 = Self.luminance(below1); self.below25 = Self.luminance(below25)
+    self.above2 = Self.luminance(above2); self.below1 = Self.luminance(below1); self.below25 = Self.luminance(below25)
     self.right1 = Self.luminance(right1)
   }
 }
