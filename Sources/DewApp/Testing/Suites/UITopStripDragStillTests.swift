@@ -29,6 +29,10 @@ extension UISuites {
            timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
       try await self.stripPinOntoEmptyMain(ctx)
     }
+    s.test("sidebar at the top drag across a page pill at a steady pace: let go on its far edge while its hold still waits and the page lands where the slot shows",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      try await self.stripSteadyAcrossPill(ctx)
+    }
     s.test("sidebar at the top drag holds still with a subpage: carried up out of its drawer onto the strip and just off it toward the page, no place shows there and nothing ticks",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       try await self.stripSubpageLeavesQuietly(ctx)
@@ -482,6 +486,51 @@ extension UISuites {
   }
 
   /// With Main empty, Main's place is drawn after the last pin, outside the section. A pin carried from the section's
+  /// A page carried at a steady pace from the gap before b into b's far edge and let go at once: b's hold (to drop onto
+  /// it) is still waiting, since the pointer never settles, and the release lands where the slot shows, not where it
+  /// showed before the pointer reached b.
+  @MainActor
+  fileprivate func stripSteadyAcrossPill(_ ctx: E2EContext) async throws {
+    let t = try await self.topStrip(ctx, tree: ["a", "b", "c", "d", "e", "f"].map { ($0, []) }, folder: [])
+    let app = t.app
+    app.actions.removeFolder(t.folder)
+    await ctx.sleep(0.6)
+    let r = StripMouseReview(t: t, ctx: ctx)
+    let d = try ctx.unwrap(app.dragController.strip?.row.drag, "the strip's drag")
+    let (b, e) = (try t.page("b"), try t.page("e"))
+    @MainActor func order() -> [UUID] { SidebarStripItems.items(for: t.workspace).map(\.id) }
+    @MainActor func slot() -> NSRect? { E2EViewFrames.frame("strip.dropSlot", in: t.w) }
+    @MainActor func ticks() -> Int { StripFeedbackProbe.haptics + app.dragController.hapticCount }
+    let g = try await r.lift(e.id)
+    let b0 = try r.pill(b.id)
+    await g.move(to: NSPoint(x: b0.minX - 4, y: b0.midY), duration: 0.4)
+    await g.hover(0.3)
+    try await ctx.waitUntil("the slot stands before b", timeout: 3) {
+      guard let s = slot(), let bp = try? r.pill(b.id) else { return false }
+      return s.maxX <= bp.minX + 1
+    }
+    let bp = try r.pill(b.id)
+    let end = bp.minX + 0.85 * bp.width
+    let t0 = ticks()
+    var x = g.position.x
+    while x < end {
+      x = min(end, x + 2)
+      await g.move(to: NSPoint(x: x, y: bp.midY), duration: 0.008, hz: 125)
+    }
+    let shown = try ctx.unwrap(slot(), "the slot just before the release")
+    let bNow = try r.pill(b.id)
+    let slotBeforeB = shown.midX < bNow.midX
+    let target = StripPillDragProbe.target
+    let trace = StripPillDragProbe.trace.suffix(4)
+    await g.release(hold: 0)
+    try await ctx.waitUntil("the drag ended", timeout: 3) { d.lifted == nil }
+    let landed = order()
+    let eBeforeB = try ctx.unwrap(landed.firstIndex(of: e.id), "e in the strip") < (try ctx.unwrap(landed.firstIndex(of: b.id), "b"))
+    ctx.log("slot \(NSStringFromRect(shown)) b \(NSStringFromRect(bNow)) pointer x \(Int(x)) target '\(target)' ticks \(ticks() - t0)")
+    ctx.expect(slotBeforeB == eBeforeB, "e lands on the side of b its slot showed",
+               "slot \(slotBeforeB ? "before" : "after") b, e landed \(eBeforeB ? "before" : "after") b; trace \(trace)")
+  }
+
   /// end straight onto it in one move ticks (a new landing: unpinned), and let go there it's unpinned.
   @MainActor
   fileprivate func stripPinOntoEmptyMain(_ ctx: E2EContext) async throws {
