@@ -664,7 +664,7 @@ extension UISuites {
       _ = await ctx.poll(timeout: 0.6) { !Self.isBlack(Self.band(tab)) }
       ctx.expect(Self.isBlack(Self.band(tab)), "50 px down, the header still black: the top's look", Self.look(tab))
       _ = try await browser.evaluateJavaScript("scrollTo(0, 800); 1")
-      let yellow = await ctx.poll(timeout: 2.5) { Self.isYellow(Self.band(tab)) }
+      let yellow = await ctx.poll(timeout: 1.5) { Self.isYellow(Self.band(tab)) }
       ctx.expect(yellow, "the header turned yellow under the bar: the band too", Self.look(tab))
       ctx.expect(Self.isBlack(browser.state.pageTopColor), "Magic keeps the top's black", browser.state.pageTopColor?.hex ?? "nil")
       _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
