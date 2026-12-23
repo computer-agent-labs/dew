@@ -1920,8 +1920,10 @@ extension UISuites {
       let (app, hints) = try tips(ctx, used: 0)
       try workspaceRowOn(ctx, app)
       let side = app.sidebarPlacement, saved = app.preferences.colorScheme, appearance = NSApp.appearance
+      let floating = app.layout.leftPanelFloatingEnabled
       ctx.onCleanup {
         app.sidebarPlacement = side
+        app.layout.leftPanelFloatingEnabled = floating
         app.preferences.colorScheme = saved
         NSApp.appearance = appearance
         app.updatePalette()
@@ -1991,7 +1993,10 @@ extension UISuites {
           keepWithCard(ctx, w, "first-run-\(placed.rawValue)-closed")
           // With the Classic sidebar a docked strip shows no name: the workspaces are in the column beside it.
           await ctx.classicSidebarSwitchShown()
+          // (Where it points at once, before the sidebar has changed: what's still in sight doesn't decide it.)
+          let pointsAt = { hints.tourModel(.workspaces, cohort: .fresh, resumed: false, hidden: false, window: w.windowNumber).anchor }
           app.setBoolPreference(.classicSidebar, true)
+          ctx.expectEqual(pointsAt(), .workspaceRow, "\(name): with the Classic sidebar on, it points at the column at once")
           try await wait(ctx, hints, "\(name): with the Classic sidebar, the card is on the column and its words fit it", timeout: 6) {
             hints.tourCard?.anchor == .workspaceRow && hints.tourCard?.hidden == false
               && cardWords(hints.tourCard?.bodyParts ?? []).contains("Pick a workspace here")
@@ -1999,12 +2004,32 @@ extension UISuites {
           await ctx.sleep(1.8)
           keepWithCard(ctx, w, "first-run-\(placed.rawValue)-classic")
           app.setBoolPreference(.classicSidebar, false)
+          ctx.expectEqual(pointsAt(), .workspaceName, "\(name): with it off, it points at the name at once")
           try await wait(ctx, hints, "\(name): and back on the name", timeout: 6) {
             hints.tourCard?.anchor == .workspaceName && hints.tourCard?.hidden == false
           }
           app.workspaceRow.pinOpen()
           try await wait(ctx, hints, "\(name): opened again, it's on the list", timeout: 6) {
             hints.tourCard?.anchor == .workspaceRow && hints.tourCard?.hidden == false
+          }
+          // A floating strip shows the name with the Classic sidebar too: opened there, the card goes to the list.
+          app.workspaceRow.dismiss()
+          app.layout.leftPanelFloatingEnabled = true
+          app.setBoolPreference(.classicSidebar, true)
+          try await wait(ctx, hints, "\(name): floating with the Classic sidebar, the card is on the name", timeout: 6) {
+            !app.workspaceRow.isVisible && hints.tourCard?.anchor == .workspaceName && hints.tourCard?.hidden == false
+          }
+          await ctx.sleep(0.8)
+          let named = try ctx.unwrap(E2EViewFrames.frame("strip.workspace", in: w), "\(name): the floating workspace's name")
+          await E2EInput.click(at: NSPoint(x: named.midX, y: named.midY), in: w)
+          try await wait(ctx, hints, "\(name): opened there, it's on the list", timeout: 6) {
+            app.workspaceRow.isInteractive && hints.tourCard?.anchor == .workspaceRow && hints.tourCard?.hidden == false
+          }
+          app.workspaceRow.dismiss()
+          app.setBoolPreference(.classicSidebar, false)
+          app.layout.leftPanelFloatingEnabled = floating
+          try await wait(ctx, hints, "\(name): docked again, it's back on the name", timeout: 6) {
+            !app.workspaceRow.isVisible && hints.tourCard?.anchor == .workspaceName && hints.tourCard?.hidden == false
           }
           // The whole walkthrough, from Help: its Workspaces step asks for the picker at the name, and Show me opens it.
           hints.send(.tourSkip)

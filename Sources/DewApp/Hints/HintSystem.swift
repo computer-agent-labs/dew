@@ -2867,6 +2867,10 @@ final class HintSystem {
         }
         hidden = true
       }
+    } else if anchor == .workspaceName, app.workspaceRow?.isInteractive == true, !hidden {
+      // The picker is open but its list isn't laid out yet: on the name meanwhile, and looks again at once.
+      tourWaits = true
+      tourLooksSoon = true
     } else {
       tourQuickLooks = 0
     }
@@ -2919,9 +2923,12 @@ final class HintSystem {
     case .homeWorkspaceTile:
       return HintAnchors.visibleFrame(.homeWorkspaceTile, in: window) == nil ? tourAnchor(.workspaceRow, in: window) : anchor
     case .workspaceRow:
-      // A strip with its picker closed: the workspace's name, which opens it.
-      return HintAnchors.visibleFrame(.workspaceRow, in: window) == nil && app?.layout.sidebarPlacement.isHorizontal == true
-        ? .workspaceName : anchor
+      // A strip with its picker closed: the workspace's name, which opens it. Told by the picker, not only by what's in
+      // sight: as the Classic sidebar goes on or off, the name or the column can still be in sight, or not there yet,
+      // and nothing looks again once it is (the card stayed on a name that had gone).
+      guard let app, app.layout.sidebarPlacement.isHorizontal, hasPicker(app) else { return anchor }
+      return app.workspaceRow?.isInteractive == true && HintAnchors.visibleFrame(.workspaceRow, in: window) != nil
+        ? anchor : .workspaceName
     case .workspaceBar:
       // Everything taken off the bar: what opens the picker.
       return HintAnchors.visibleFrame(.workspaceBar, in: window) == nil ? tourAnchor(.workspaceRow, in: window) : anchor
