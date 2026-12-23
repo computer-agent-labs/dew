@@ -101,17 +101,17 @@ final class MaxGlassDesktopTests: XCTestCase {
   func testDatesSurviveAPropertyList() throws {
     let old = Date(timeIntervalSince1970: 1_731_933_812), newer = Date(timeIntervalSince1970: 1_755_763_998)
     let store: [String: Any] = ["Spaces": [space: ["Default": color("yellow", set: old)]],
-                                "Displays": [display: color("electricBlue", set: newer)]]
+                                "AllSpacesAndDisplays": color("electricBlue", set: newer)]
     let data = try PropertyListSerialization.data(fromPropertyList: store, format: .binary, options: 0)
     let read = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
     XCTAssertEqual(resolve(read, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
                    .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
-    // The same date: the most specific (this Space's).
-    let tied: [String: Any] = ["Spaces": [space: ["Default": color("yellow", set: newer)]],
-                               "Displays": [display: color("electricBlue", set: newer)]]
-    let tiedData = try PropertyListSerialization.data(fromPropertyList: tied, format: .binary, options: 0)
-    let tiedRead = try XCTUnwrap(PropertyListSerialization.propertyList(from: tiedData, format: nil) as? [String: Any])
-    XCTAssertEqual(resolve(tiedRead, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
+    // The Space's own two settings: the newer one, though the other is more specific.
+    let own: [String: Any] = ["Spaces": [space: ["Default": color("yellow", set: newer),
+                                                 "Displays": [display: color("electricBlue", set: old)]]]]
+    let ownData = try PropertyListSerialization.data(fromPropertyList: own, format: .binary, options: 0)
+    let ownRead = try XCTUnwrap(PropertyListSerialization.propertyList(from: ownData, format: nil) as? [String: Any])
+    XCTAssertEqual(resolve(ownRead, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
                    .swatch(URL(fileURLWithPath: swatch("Yellow"))))
   }
 
@@ -133,18 +133,25 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(resolve(store, space: space, existing: [blue, yellow]), .unreadable("com.apple.wallpaper.choice.aerials"))
   }
 
-  /// A real Mac: its current Space still holds a violet custom color from 2024, the screen's Electric Blue is from
-  /// 2025, and Electric Blue is what its desktop shows.
-  func testTheNewestSettingWinsOverAnOlderSpaceColor() {
-    let old = Date(timeIntervalSince1970: 1_731_933_812), newer = Date(timeIntervalSince1970: 1_755_763_998)
-    let violet: [String: Any] = ["values": ["customColor": ["color": ["_0": ["color": ["components": [0.53, 0.33, 1.0, 1.0]]]]]]]
-    let spaceColor = entry("com.apple.wallpaper.choice.color", config: ["type": "customColor"], options: violet, set: old)
+  /// A color per Space, each set before the screen's: every Space shows its own, and one with no setting of its own
+  /// shows the screen's.
+  func testASpacesOwnColorWinsOverANewerScreenColor() {
+    let old = Date(timeIntervalSince1970: 1_700_000_000), newer = Date(timeIntervalSince1970: 1_750_000_000)
+    let red: [String: Any] = ["values": ["customColor": ["color": ["_0": ["color": ["components": [1.0, 0.0, 0.0, 1.0]]]]]]]
+    let own = entry("com.apple.wallpaper.choice.color", config: ["type": "customColor"], options: red, set: old)
+    let yellow = color("yellow", set: old), blue = color("electricBlue", set: newer)
+    let existing: Set<String> = [swatch("Electric Blue"), swatch("Yellow")]
     let store: [String: Any] = ["AllSpacesAndDisplays": "$null",
-                                "Spaces": [space: ["Default": spaceColor, "Displays": [display: spaceColor]]],
-                                "Displays": [display: color("electricBlue", set: newer)],
-                                "SystemDefault": color("electricBlue", set: newer)]
-    XCTAssertEqual(resolve(store, space: space, existing: [swatch("Electric Blue")]),
-                   .swatch(URL(fileURLWithPath: swatch("Electric Blue"))))
+                                "Spaces": [space: ["Default": own, "Displays": [display: own]],
+                                           "default only": ["Default": yellow],
+                                           "this screen only": ["Displays": [display: yellow]]],
+                                "Displays": [display: blue], "SystemDefault": blue]
+    let electric = MaxGlassDesktop.Source.swatch(URL(fileURLWithPath: swatch("Electric Blue")))
+    let yellowSwatch = MaxGlassDesktop.Source.swatch(URL(fileURLWithPath: swatch("Yellow")))
+    XCTAssertEqual(resolve(store, space: space, existing: existing), .color(red: 1, green: 0, blue: 0))
+    XCTAssertEqual(resolve(store, space: "default only", existing: existing), yellowSwatch)
+    XCTAssertEqual(resolve(store, space: "this screen only", existing: existing), yellowSwatch)
+    XCTAssertEqual(resolve(store, space: "none of its own", existing: existing), electric)
   }
 
   /// A desktop set with the screen saver ("linked"): a guess at the test Mac's shape until its file is read.
@@ -184,7 +191,7 @@ final class MaxGlassDesktopTests: XCTestCase {
   /// Dates on some settings and not others: no basis to pick, so unreadable, never a silent "most specific".
   func testDatesOnSomeSettingsOnlyAreUnreadable() {
     let store: [String: Any] = ["Spaces": [space: ["Default": color("yellow")]],
-                                "Displays": [display: color("electricBlue", set: Date(timeIntervalSince1970: 1_755_763_998))]]
+                                "AllSpacesAndDisplays": color("electricBlue", set: Date(timeIntervalSince1970: 1_755_763_998))]
     XCTAssertEqual(resolve(store, space: space, existing: [swatch("Electric Blue"), swatch("Yellow")]),
                    .unreadable("setting dates missing"))
   }

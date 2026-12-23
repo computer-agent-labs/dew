@@ -490,14 +490,11 @@ public enum MaxGlassDesktop {
   }
 
   /// The decision, from the settings file, the screen's display and Space ids and what `NSWorkspace` says; pure, for
-  /// tests. Every setting that applies (one for every screen and Space, this Space on this screen, this Space, this
-  /// screen, the system's) keeps the date it was made, and the newest is what the desktop shows: a color picked for
-  /// the screen in 2025 shows over a Space's own color from 2024, which macOS keeps but no longer draws (on one
-  /// Mac). Equal dates go to the most specific. "Newest wins" is read from that one Mac, not from Apple: so the pick is
-  /// checked against `NSWorkspace`, which names the real file for a picture (and only the stock picture for a color
-  /// or a system-drawn wallpaper), and any disagreement is unreadable. A setting shared with the screen saver
-  /// ("linked", a guess at the test Mac's shape until its file is read) counts as the desktop's; one only for the
-  /// screen saver doesn't count; a missing one is `$null`; anything else is unreadable.
+  /// tests. Which setting counts (one for every screen and Space, this Space on this screen, this Space, this screen, the
+  /// system's) is `choose`'s. The pick is checked against `NSWorkspace`, which names the real file for a picture (and
+  /// only the stock picture for a color or a system-drawn wallpaper), and any disagreement is unreadable. A setting
+  /// shared with the screen saver ("linked") counts as the desktop's; one only for the screen saver doesn't count; a
+  /// missing one is `$null`; anything else is unreadable.
   public static func resolve(store: [String: Any]?, display: String?, space: String?, workspaceURL: URL?,
                              fileExists: @escaping (String) -> Bool, imageCount: @escaping (URL) -> Int) -> Source {
     resolve(store: store, display: display, space: space, workspaceURL: workspaceURL,
@@ -859,8 +856,10 @@ public enum MaxGlassDesktop {
 
   /// Which setting the desktop shows. Each one that's there, as the desktop's part of it; a shape it doesn't know makes
   /// the screen unreadable (never a guess). The system's default counts only when nothing else applies (a macOS update
-  /// may re-date it). Among the rest, the newest; the most specific of equal dates. Dates on some but not all is
-  /// unreadable, never a silent fall back to "most specific".
+  /// may re-date it). A Space with a setting of its own shows that, however much newer the screen's is: the screen's is
+  /// what a Space without one gets.
+  /// Among the rest, the newest; the most specific of equal dates. Dates on some but not all is unreadable, never a
+  /// silent fall back to "most specific".
   private static func choose(store: [String: Any], display: String?, space: String?) -> Choice {
     let spaceEntry = space.flatMap { (store["Spaces"] as? [String: Any])?[$0] as? [String: Any] }
     let candidates: [(name: String, value: Any?)] = [
@@ -881,7 +880,9 @@ public enum MaxGlassDesktop {
         return .none("unknown entry \(entry.keys.sorted().joined(separator: ","))")
       }   // else the screen saver's alone
     }
-    let contest = settings.count > 1 ? settings.filter { $0.name != "SystemDefault" } : settings
+    let spaceHasOwn = settings.contains { $0.name.hasPrefix("Spaces/") }
+    let contest = settings.count > 1
+      ? settings.filter { $0.name != "SystemDefault" && !(spaceHasOwn && $0.name == "Displays") } : settings
     guard !contest.isEmpty else { return .none("no desktop choice") }
     let dated = contest.filter { $0.set != nil }
     if !dated.isEmpty, dated.count != contest.count { return .none("setting dates missing") }
