@@ -974,16 +974,30 @@ extension UISuites {
         ctx.expect(frame.colorForTesting.hasSuffix(paletteHex()),
                    "\(name): the frame ends on the palette's color", "frame \(frame.colorForTesting), palette \(paletteHex())")
       }
-      // A swipe from the dark one to the light one: one switch of the preview's light or dark, the frame moving on.
+      // A swipe from the dark one to the light one: one switch of the preview's light or dark, the frame moving on, and
+      // past halfway the window's desktop picture, where it shows one, takes the light one's look with the frame's glass.
       try await blendReady("blend-cross", from: blendDark, next: blendLight)
       let darkFrame = frame.colorForTesting
       SwitchCost.reset()
+      @MainActor func desktopPictures(in view: NSView?) -> Int {
+        guard let view else { return 0 }
+        return (view is MaxGlassWallpaperView ? 1 : 0) + view.subviews.reduce(0) { $0 + desktopPictures(in: $1) }
+      }
+      let pictures = desktopPictures(in: w.contentView?.superview ?? w.contentView)
       let cross = try ctx.unwrap(row.debugBeginSwipe(), "blend-cross: the swipe began")
       var crossing: [String] = []
+      var picturePastHalfway: [String] = []
       for step in 1...12 {
         row.debugSwipe(cross, amount: -0.05 * CGFloat(step))
         await ctx.sleep(0.016)
         crossing.append(frame.colorForTesting)
+        // The desktop picture's look ahead, as the frame reads it out ("…, picture light, …").
+        if step >= 11 { picturePastHalfway.append(frame.drawnForTesting.components(separatedBy: "picture ").last?.components(separatedBy: ",").first ?? "-") }
+      }
+      ctx.log("blend-cross: \(pictures) desktop picture(s) in the window; their look past halfway: \(picturePastHalfway.joined(separator: " "))")
+      if pictures > 0 {
+        ctx.expect(picturePastHalfway.allSatisfy { $0 == "light" },
+                   "blend-cross: past halfway the desktop picture takes the light one's look", picturePastHalfway.joined(separator: " "))
       }
       row.debugSwipe(cross, amount: -0.6, ended: true)
       await ctx.sleep(0.048)
