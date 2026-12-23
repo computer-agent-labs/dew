@@ -40,23 +40,25 @@ extension UISuites {
       ctx.onCleanup { while env.modals.modal != nil { env.modals.dismiss() } }
       // Frames read once Settings and then the card have settled: a frame read mid-motion is where the view shows then,
       // and a click where Edit was mid-slide lands outside Settings, which closes it.
-      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
-      await ctx.sleep(1.0)
+      let initialRow = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
+      try await self.windowAtRest(ctx, "settings settled before row click", in: initialRow.window)
       let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 2)
       await E2EInput.click(at: NSPoint(x: row.frame.midX, y: row.frame.midY), in: row.window)
-      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
-      await ctx.sleep(1.0)
+      let initialEdit = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
+      try await self.windowAtRest(ctx, "detail card settled before edit click", in: initialEdit.window)
       let edit = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 2)
       try await ctx.expectMotion(edit.window, "pixel/settings/passwords/detail-edit", of: "passwords.detail", "the card's Edit", fade: .leaves) {
         await E2EInput.click(at: NSPoint(x: edit.frame.midX, y: edit.frame.midY), in: edit.window)
       }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("Cancel visible while editing", timeout: 3) { E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) != nil }
+      try await self.windowAtRest(ctx, "detail card settled in edit mode", in: edit.window)
       let cancel = try ctx.unwrap(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window), "Cancel while editing")
       try await ctx.captureMotion(edit.window, "pixel/settings/passwords/detail-cancel", appearance: "light",
                                   frames: [0, 15, 30, 45, 60, 90, 120, 150, 200, 300]) {
         await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: edit.window)
       }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("Cancel gone after click", timeout: 3) { E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) == nil }
+      try await self.windowAtRest(ctx, "detail card settled after cancel", in: edit.window)
       ctx.expect(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) == nil, "Cancel puts the card back to reading")
     }
 
@@ -91,24 +93,28 @@ extension UISuites {
         while env.modals.modal != nil { env.modals.dismiss() }
         env.autofillSection = .passwords
         env.modals.present(.accountPreferences(category))
-        await ctx.sleep(1.2)
+        try await ctx.waitUntil("Settings \(name) shown", timeout: 5) {
+          E2EViewFrames.frame("preferences.close", in: w) != nil && env.modals.shownPreferencesCategory == category
+        }
+        try await self.windowAtRest(ctx, "Settings \(name) settled", in: w)
         ctx.capture(w, "settings-neutral/\(name)")
       }
       // The login picked: its row and its card.
       let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
       await E2EInput.click(at: NSPoint(x: row.frame.midX, y: row.frame.midY), in: row.window)
       _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "passwords picked settled", in: w)
       ctx.capture(w, "settings-neutral/6-passwords-picked")
       // Its card in Edit: the fields typed in, the generator's plate beside the password.
       let edit = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
       await E2EInput.click(at: NSPoint(x: edit.frame.midX, y: edit.frame.midY), in: edit.window)
       _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.cancel", timeout: 5)
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "passwords editing settled", in: w)
       ctx.capture(w, "settings-neutral/9-passwords-editing")
       let cancel = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.cancel", timeout: 5)
       await E2EInput.click(at: NSPoint(x: cancel.frame.midX, y: cancel.frame.midY), in: cancel.window)
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("passwords cancel settled", timeout: 3) { E2EViewFrames.frame("passwords.detail.cancel", in: cancel.window) == nil }
+      try await self.windowAtRest(ctx, "passwords reading settled", in: w)
       // Addresses with one open (its fields flat on its card).
       if let autofill = passwords.autofill {
         let home = SavedAddress(label: "Home", fullName: "Jane Appleseed", street: "12 Main St", city: "Springfield", region: "IL",
@@ -118,10 +124,11 @@ extension UISuites {
         while env.modals.modal != nil { env.modals.dismiss() }
         env.autofillSection = .addresses
         env.modals.present(.accountPreferences(.passwordManager))
-        await ctx.sleep(1.2)
+        try await ctx.waitUntil("Settings addresses shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
+        try await self.windowAtRest(ctx, "Settings addresses settled", in: w)
         if let address = try? await E2EWindowHelpers.frameInAnyWindow(ctx, "autofill.address.row.0", timeout: 5) {
           await E2EInput.click(at: NSPoint(x: address.frame.midX, y: address.frame.midY), in: address.window)
-          await ctx.sleep(1.0)
+          try await self.windowAtRest(ctx, "address picked settled", in: w)
         }
         ctx.capture(w, "settings-neutral/10-address-picked")
       }
@@ -130,28 +137,35 @@ extension UISuites {
         while env.modals.modal != nil { env.modals.dismiss() }
         env.autofillSection = .passwords
         env.modals.present(.accountPreferences(category))
-        await ctx.sleep(1.2)
+        try await ctx.waitUntil("Settings \(name) shown", timeout: 5) {
+          E2EViewFrames.frame("preferences.close", in: w) != nil && env.modals.shownPreferencesCategory == category
+        }
+        try await self.windowAtRest(ctx, "Settings \(name) settled", in: w)
         ctx.capture(w, "settings-neutral/\(name)")
       }
       // Back to the picked login for the confirmation and dark stills.
       while env.modals.modal != nil { env.modals.dismiss() }
       env.autofillSection = .passwords
       env.modals.present(.accountPreferences(.passwordManager))
-      await ctx.sleep(1.2)
+      try await ctx.waitUntil("Settings passwords shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
+      try await self.windowAtRest(ctx, "Settings passwords settled", in: w)
       let again = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
       await E2EInput.click(at: NSPoint(x: again.frame.midX, y: again.frame.midY), in: again.window)
-      await ctx.sleep(1.0)
+      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
+      try await self.windowAtRest(ctx, "passwords picked again settled", in: w)
       // A confirmation over Settings as it is today ("Preferences changed"), closed unanswered.
       if let sheets = PreferencesView.sheets(for: env) {
         sheets.ask("preferencesChanged", AlertCatalog.preferencesChangedQuestion(env: env))
-        await ctx.sleep(1.0)
+        try await ctx.waitUntil("confirmation sheet shown", timeout: 3) { sheets.shownSheet != nil }
+        try await self.windowAtRest(ctx, "confirmation sheet settled", in: w)
         ctx.capture(w, "settings-neutral/8-confirmation")
         sheets.closeSheet()
-        await ctx.sleep(0.6)
+        try await ctx.waitUntil("confirmation sheet closed", timeout: 3) { sheets.shownSheet == nil }
+        try await self.windowAtRest(ctx, "confirmation sheet dismissed", in: w)
       }
       // The same in the theme's dark appearance, Settings still open (the levels' order in dark).
       app.customTheme = CustomTheme(dots: [.init(hue: 15, chroma: 0.8)], intensity: 0.2, appearance: .dark)
-      await ctx.sleep(1.2)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "settings-neutral/7-passwords-picked-dark")
     }
 
@@ -310,7 +324,7 @@ extension UISuites {
       try await ctx.waitUntil("the sheet is up with its sites", timeout: 5) {
         E2EViewFrames.frame("preferences.sheet.siteSettings", in: w) != nil && shown().count > added.count
       }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "site settings sheet settled", in: w)
       // A whole row a few down the list: the pointer rests on its middle.
       let start = try ctx.unwrap(shown().filter(whole).dropFirst(3).first, "a whole row a few down")
       await E2EInput.hover(to: middle(start), in: w)
@@ -319,7 +333,12 @@ extension UISuites {
       @MainActor func scrollTwoRows() async throws -> SitePreferenceRow {
         let before = underPointer().first
         E2EInput.scroll(dy: -start.bounds.height * 2, at: w.mouseLocationOutsideOfEventStream, in: w)
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 2) {
+          let u = underPointer()
+          return u.count == 1 && u[0] !== before
+        }
+        try await self.windowAtRest(ctx, "site settings scroll settled", in: w)
+        _ = await ctx.poll(timeout: 0.3) { underPointer().first?.hovering == true }
         let under = underPointer()
         try ctx.require(under.count == 1 && under[0] !== before, "the list scrolled another row under the pointer")
         ctx.expect(under[0].hovering, "the row now under the still pointer is lit")
@@ -384,12 +403,15 @@ extension UISuites {
           env.modals.dismiss()
           let size = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: max(frame.width, 1000), height: height)).size
           w.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
-          await ctx.sleep(0.4)
+          try await ctx.waitUntil("window content height \(Int(height))", timeout: 3) {
+            abs((w.contentView?.bounds.height ?? 0) - height) < 1
+          }
+          try await self.windowAtRest(ctx, "window resized to \(Int(height)) pt", in: w)
           let content = try ctx.unwrap(w.contentView, "the window's content")
           try ctx.require(abs(content.bounds.height - height) < 1, "the window's content is \(Int(height)) pt (\(Int(content.bounds.height)))")
           env.modals.present(.accountPreferences(.general))
           try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
-          await ctx.sleep(0.5)
+          try await self.windowAtRest(ctx, "Settings shown in \(Int(height)) pt window", in: w)
           let settings = try ctx.unwrap(descendants(of: content).first { $0 is PreferencesView }, "Settings' view")
           let card = settings.convert(settings.bounds, to: nil)
           ctx.log("Settings \(Int(card.minY))–\(Int(card.maxY)) pt (window coordinates) in a \(Int(height)) pt window")
@@ -400,7 +422,7 @@ extension UISuites {
           }
           for (name, look) in [("light", ColorSchemeSetting.light), ("dark", .dark)] {
             app.colorScheme = look
-            await ctx.sleep(0.5)
+            try await self.waitAppearance(ctx, in: w, dark: look == .dark)
             ctx.capture(w, "settings-in-\(Int(height))pt-window-\(name)")
           }
           app.colorScheme = scheme
@@ -413,7 +435,7 @@ extension UISuites {
             ctx.expect(row.minY >= card.minY && row.maxY <= card.maxY, "\(category.name)'s row in sight on the card")
             await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
             try await ctx.waitUntil("\(category.name)'s page", timeout: 3) { env.modals.shownPreferencesCategory == category }
-            await ctx.sleep(0.3)
+            try await self.windowAtRest(ctx, "\(category.name)'s page settled", in: w)
             // The page's own scroll view: the biggest one shown on the page's side.
             let scrolls = descendants(of: settings).compactMap { $0 as? NSScrollView }.filter {
               !$0.isHiddenOrHasHiddenAncestor && $0.convert($0.bounds, to: settings).minX > PreferencesView.listWidth
@@ -422,13 +444,16 @@ extension UISuites {
                                       "\(category.name)'s page")
             let viewport = page.contentView.convert(page.contentView.bounds, to: nil)
             if category == .passwordManager { ctx.capture(w, "settings-in-\(Int(height))pt-window-passwords") }
-            for _ in 0..<40 {
+            for _ in 0..<120 {
               let clip = page.contentView.bounds, document = page.documentView?.frame.height ?? 0
               if clip.maxY >= document - 1 { break }
+              let beforeY = clip.maxY
               E2EInput.scroll(dy: -300, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
-              await ctx.sleep(0.08)
+              _ = await ctx.poll(timeout: 0.08, interval: 0.01) {
+                abs(page.contentView.bounds.maxY - beforeY) >= 40 || page.contentView.bounds.maxY >= document - 1
+              }
             }
-            await ctx.sleep(0.3)
+            try await self.waitViewAtRest(ctx, "\(category.name)'s page scroll settled") { page }
             let clip = page.contentView.bounds, document = page.documentView?.frame.height ?? 0
             ctx.expect(clip.maxY >= document - 1, "\(category.name)'s page scrolls to its end (\(Int(clip.maxY)) of \(Int(document)) pt)")
             let shown = page.contentView.convert(page.contentView.bounds, to: nil)
@@ -444,10 +469,10 @@ extension UISuites {
       for category in [PreferencesCategory.advanced, .profiles] {
         try await ctx.step("a \(Int(Metrics.windowMinSize.height)) pt window, Settings opened on \(category.name)") {
           env.modals.dismiss()
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("Settings closed", timeout: 3) { E2EViewFrames.frame("preferences.close", in: w) == nil }
           env.modals.present(.accountPreferences(category))
           try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
-          await ctx.sleep(0.5)
+          try await self.windowAtRest(ctx, "Settings opened on \(category.name) settled", in: w)
           let id = "preferences.category.\(category.name)"
           let row = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(category.name)'s row")
           let shown = E2EViewFrames.visibleFrame(id, in: w)
@@ -504,8 +529,15 @@ extension UISuites {
         try ctx.require(unlocked, "the lists unlocked")
         env.autofillSection = section
         env.modals.present(.accountPreferences(.passwordManager))
-        try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
-        await ctx.sleep(1.2)
+        try await ctx.waitUntil("Settings shown with \(section.title) rows", timeout: 5) {
+          guard E2EViewFrames.frame("preferences.close", in: w) != nil,
+                let page = descendants(of: content).first(where: { $0 is PasswordsPage }),
+                let manager = descendants(of: page).first(where: { $0 is PasswordManager || $0 is AddressManager || $0 is CardManager })
+          else { return false }
+          let visible = descendants(of: manager).filter { !$0.isHiddenOrHasHiddenAncestor }
+          return visible.contains { $0 is CredentialRow || $0 is AddressRow }
+        }
+        try await self.windowAtRest(ctx, "\(section.title) list settled", in: w)
         let page = try ctx.unwrap(descendants(of: content).first { $0 is PasswordsPage }, "the Passwords page")
         let manager = try ctx.unwrap(descendants(of: page).first { $0 is PasswordManager || $0 is AddressManager || $0 is CardManager },
                                      "the \(section.title) list")
@@ -568,7 +600,10 @@ extension UISuites {
           content.addSubview(page)
           defer { page.removeFromSuperview() }
           page.layoutSubtreeIfNeeded()
-          await ctx.sleep(0.5)
+          try await ctx.waitUntil("passwords list shown", timeout: 3) {
+            descendants(of: page).contains { $0 is PasswordManager }
+          }
+          try await self.waitViewAtRest(ctx, "passwords page \(Int(height)) pt settled") { page }
           let manager = try ctx.unwrap(descendants(of: page).first { $0 is PasswordManager }, "the passwords list")
           let shown = page.convert(page.bounds, to: nil)
           let list = manager.convert(manager.bounds, to: page)
@@ -586,10 +621,13 @@ extension UISuites {
           for _ in 0..<20 {
             let clip = scroll.contentView.bounds, document = scroll.documentView?.frame.height ?? 0
             if clip.maxY >= document - 1 { break }
+            let beforeY = clip.maxY
             E2EInput.scroll(dy: -300, at: NSPoint(x: shown.midX, y: shown.midY), in: w)
-            await ctx.sleep(0.08)
+            _ = await ctx.poll(timeout: 0.08, interval: 0.01) {
+              scroll.contentView.bounds.maxY != beforeY || scroll.contentView.bounds.maxY >= document - 1
+            }
           }
-          await ctx.sleep(0.3)
+          try await self.waitViewAtRest(ctx, "passwords page scroll settled") { scroll }
           // The whole list, its toolbar included, in what the page's scroll view shows.
           let end = manager.convert(manager.bounds, to: nil)
           let visible = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
@@ -613,11 +651,11 @@ extension UISuites {
       let height = Metrics.windowMinSize.height
       let size = w.frameRect(forContentRect: NSRect(x: 0, y: 0, width: max(frame.width, 1000), height: height)).size
       w.setFrame(NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height), display: true)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "smallest window resized", in: w)
       for locked in [false, true] {
         try await ctx.step("a \(Int(height)) pt window, Settings › Passwords \(locked ? "locked" : "with three logins")") {
           env.modals.dismiss()
-          await ctx.sleep(0.3)
+          try await ctx.waitUntil("Settings closed", timeout: 3) { E2EViewFrames.frame("preferences.close", in: w) == nil }
           if locked {
             // As the pixel suite does: the unlock it asks for on opening is refused, so the lock stays.
             passwords.authenticator = FlatButtonsRefusingAuthenticator()
@@ -625,8 +663,15 @@ extension UISuites {
           }
           env.autofillSection = .passwords
           env.modals.present(.accountPreferences(.passwordManager))
-          try await ctx.waitUntil("Settings shown", timeout: 5) { E2EViewFrames.frame("preferences.close", in: w) != nil }
-          await ctx.sleep(1.2)
+          try await ctx.waitUntil("Settings shown with passwords \(locked ? "lock" : "rows")", timeout: 5) {
+            guard E2EViewFrames.frame("preferences.close", in: w) != nil,
+                  let page = descendants(of: content).first(where: { $0 is PasswordsPage }),
+                  let manager = descendants(of: page).first(where: { $0 is PasswordManager })
+            else { return false }
+            let views = descendants(of: manager)
+            return locked ? views.contains { $0 is PasswordsLock } : views.contains { $0 is CredentialRow }
+          }
+          try await self.windowAtRest(ctx, "Settings passwords \(locked ? "locked" : "unlocked") settled", in: w)
           let page = try ctx.unwrap(descendants(of: content).first { $0 is PasswordsPage }, "the Passwords page")
           let manager = try ctx.unwrap(descendants(of: page).first { $0 is PasswordManager }, "the passwords list")
           let scroll = try ctx.unwrap(manager.enclosingScrollView, "the page's own scroll view")
@@ -636,10 +681,13 @@ extension UISuites {
           for _ in 0..<20 {
             let clip = scroll.contentView.bounds, document = scroll.documentView?.frame.height ?? 0
             if clip.maxY >= document - 1 { break }
+            let beforeY = clip.maxY
             E2EInput.scroll(dy: -300, at: NSPoint(x: top.midX, y: top.maxY - 20), in: w)
-            await ctx.sleep(0.08)
+            _ = await ctx.poll(timeout: 0.08, interval: 0.01) {
+              scroll.contentView.bounds.maxY != beforeY || scroll.contentView.bounds.maxY >= document - 1
+            }
           }
-          await ctx.sleep(0.4)
+          try await self.waitViewAtRest(ctx, "Settings passwords scroll settled") { scroll }
           let end = manager.convert(manager.bounds, to: nil)
           let visible = scroll.contentView.convert(scroll.contentView.bounds, to: nil)
           ctx.expect(end.minY >= visible.minY - 0.5 && end.maxY <= visible.maxY + 0.5,
@@ -709,13 +757,13 @@ extension UISuites {
             .map { $0.convert($0.bounds, to: nil) }
         }
         try await ctx.waitUntil("\(what): Cancel's esc on screen", timeout: 3) { esc().map { $0.width > 2 } ?? false }
-        await ctx.sleep(0.4)  // the question in place (its motion over)
+        try await self.windowAtRest(ctx, "\(what): question settled", in: w)
         let hint = try ctx.unwrap(esc(), "\(what): Cancel's esc")
         await E2EInput.click(at: NSPoint(x: hint.midX, y: hint.midY), in: w)
         try await ctx.waitUntil("\(what): a click on esc canceled it", timeout: 2) {
           cancelled && PreferencesView.sheets(for: env)?.shownSheet == nil
         }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(what): question dismissed", in: w)
       }
     }
 
@@ -746,7 +794,8 @@ extension UISuites {
       let dim = try ctx.unwrap(E2EViewFrames.frame("preferences.sheet.dim", in: w), "Settings' dim")
       await E2EInput.click(at: NSPoint(x: dim.minX + 30, y: dim.minY + 30), in: w)
       env.modals.clickOut(keyboardShortcut: false)   // the window's backdrop, outside Settings
-      await ctx.sleep(0.3)
+      // Negative soak: outside clicks must leave the confirmation question up and switch unchanged.
+      _ = await ctx.poll(timeout: 0.3) { !asking() || !onAdvanced() || app.boolPreference(.orderedPinnedTabList) }
       ctx.expect(asking() && onAdvanced() && !app.boolPreference(.orderedPinnedTabList), "clicks outside leave the question up")
 
       if ctx.canUseRealInput(w) { await E2EInput.press(.escape, in: w) } else { env.modals.clickOut(keyboardShortcut: true) }
@@ -799,7 +848,7 @@ extension UISuites {
       try await ctx.waitUntil("Settings closed", timeout: 2) { E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) == nil }
       env.modals.present(.accountPreferences(.pagesAndLinks))
       try await ctx.waitUntil("Pages & Links is up again", timeout: 3) { E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "Pages & Links settled", in: w)
       try await openWaypoints()
       ctx.expect(E2EViewFrames.frame(line, in: w) == nil, "as the default browser, no line")
       ctx.capture(w, "preferences-waypoints")
@@ -839,7 +888,7 @@ extension UISuites {
         try await ctx.waitUntil("Site Search's \(layout) is up", timeout: 3) {
           E2EViewFrames.frame(list, in: w) != nil && E2EViewFrames.frame(address, in: w) != nil
         }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "Site Search \(layout) settled", in: w)
         let field = try ctx.unwrap(E2EViewFrames.frame(address, in: w), "hn's address field")
         // Every row, scrolled out of sight or not (a list's anchors answer only for some).
         @MainActor func builtInRows(_ view: NSView) -> [SiteSearchPreferences.BuiltInRow] {
@@ -867,21 +916,21 @@ extension UISuites {
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.preferences.colorScheme = scheme
           app.updatePalette()
-          await ctx.sleep(0.4)
+          try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
           for keyword in ["knowyourmeme", longest] {
             let id = "preferences.siteSearch.builtIn.\(keyword)"
             _ = try await ctx.visibleControl(id, in: w, keyword, scrollingIn: list)
             // In the middle of the list, with its neighbors.
             if let row = E2EViewFrames.frame(id, in: w), let viewport = E2EViewFrames.scrollViewport(id, in: w) {
               E2EInput.scroll(dy: row.midY - viewport.midY, at: NSPoint(x: viewport.midX, y: viewport.midY), in: w)
-              await ctx.sleep(0.3)
+              try await self.windowAtRest(ctx, "Site Search scroll settled", in: w)
             }
             ctx.capture(w, "site-search-keywords-\(layout)-\(keyword)-\(scheme == .dark ? "dark" : "light")")
           }
         }
         env.modals.dismiss()
         try await ctx.waitUntil("Settings closed", timeout: 3) { E2EViewFrames.frame(list, in: w) == nil }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "Site Search dismissed", in: w)
       }
     }
 
@@ -916,7 +965,7 @@ extension UISuites {
       ctx.expectEqual(env.settings.settings.siteSearchOff, ["gh", "rd"], "both off")
       ctx.expect(SiteSearch.match("gh", custom: env.settings.settings.siteSearchShortcuts,
                                   off: env.settings.settings.siteSearchOff) == nil, "gh matches nothing")
-      await ctx.sleep(0.5)  // the switches' knobs settle
+      try await self.windowAtRest(ctx, "switches' knobs settled", in: w)
       ctx.capture(w, "settings-site-search/gh-rd-off")
       // On again with its own switch.
       let rd = try await ctx.visibleControl("preferences.siteSearch.builtIn.rd.switch", in: w, "rd's switch", scrollingIn: list)
@@ -962,7 +1011,10 @@ extension UISuites {
       try await ctx.waitUntil("\(pick.title) chosen", timeout: 2) { app.preferences.highRefreshRate == pick }
       // "Preferences changed" is asked over Settings (a sheet with Later), as for Third-party cookies.
       if DewEngineBootstrap.mainFrameRateIsLive {
-        await ctx.sleep(0.5)
+        // Negative soak: live refresh rate change must not present a restart confirmation sheet.
+        _ = await ctx.poll(timeout: 0.5) {
+          E2EViewFrames.frame("modal.button.Later", in: w) != nil || env.modals.modal != .accountPreferences(.advanced)
+        }
         ctx.expect(E2EViewFrames.frame("modal.button.Later", in: w) == nil && env.modals.modal == .accountPreferences(.advanced),
                    "patch 0027: no restart question, Settings stays")
       } else {
@@ -1131,7 +1183,7 @@ extension UISuites {
         app.setBoolPreference(.allowThirdPartyCookies, savedAllow)
       }
       /// `rebuild`: a borderless window's content made again in each appearance (its background color is read once).
-      @MainActor func shots(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async {
+      @MainActor func shots(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async throws {
         for dark in [false, true] {
           app.preferences.colorScheme = dark ? .dark : .light
           app.updatePalette()
@@ -1142,7 +1194,7 @@ extension UISuites {
             appearance.performAsCurrentDrawingAppearance { built = rebuild() }
             window.contentView = built
           }
-          await ctx.sleep(0.5)
+          try await self.waitAppearance(ctx, in: window, dark: dark)
           ctx.capture(window, "\(name)-\(dark ? "dark" : "light")")
         }
         app.preferences.colorScheme = .light
@@ -1150,7 +1202,7 @@ extension UISuites {
       }
       env.modals.present(.accountPreferences(.websiteSettings(.settings)))
       try await ctx.waitUntil("Settings › Websites", timeout: 5) { env.modals.modal == .accountPreferences(.websiteSettings(.settings)) }
-      await shots("pair-settings-websites", w)
+      try await shots("pair-settings-websites", w)
       env.modals.dismiss()
 
       let url = try ctx.fixture("/tab", ["n": "tpc"])
@@ -1161,8 +1213,8 @@ extension UISuites {
       ctx.onCleanup { menu.orderOut(nil) }
       menu.contentView = Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: tab.id)
       menu.orderFront(nil)
-      await ctx.sleep(1)
-      await shots("pair-site-menu", menu) { Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: tab.id) }
+      try await self.windowAtRest(ctx, "site menu settled", in: menu)
+      try await shots("pair-site-menu", menu) { Self.siteMenuView(app: app, commands: commands, host: url.host(), pageURL: url, tabID: tab.id) }
       menu.orderOut(nil)
 
       let request = MockPermissionRequest.make(origin: URL(string: "https://accounts.google.com"), kinds: [.storageAccess])
@@ -1171,8 +1223,8 @@ extension UISuites {
       app.modals.present(prompt)
       // A card centered over the window (presented with no page; a page's own shows over its page, `PageCards`).
       try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
-      try? await Task.sleep(for: .milliseconds(400))
-      await shots("pair-storage-access-prompt", w)
+      try await self.windowAtRest(ctx, "storage-access prompt settled", in: w)
+      try await shots("pair-storage-access-prompt", w)
       app.modals.remove(id: prompt.id)
     }
 
@@ -1240,7 +1292,7 @@ extension UISuites {
         return inner?.contains("\"cookie\":true") == true
       }
       /// `rebuild`: a borderless window's content made again in each appearance (its background color is read once).
-      @MainActor func capture(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async {
+      @MainActor func capture(_ name: String, _ window: NSWindow, rebuild: (() -> NSView)? = nil) async throws {
         for dark in [false, true] {
           app.preferences.colorScheme = dark ? .dark : .light
           app.updatePalette()
@@ -1252,7 +1304,7 @@ extension UISuites {
             window.contentView = built
           }
           window.contentView?.layoutSubtreeIfNeeded()
-          await ctx.sleep(0.4)
+          try await self.waitAppearance(ctx, in: window, dark: dark)
           ctx.capture(window, "\(name)-\(dark ? "dark" : "light")")
           ctx.capture2x(rebuild != nil ? window.contentView : (window.contentView?.superview ?? window.contentView), "\(name)-\(dark ? "dark" : "light")-2x")
         }
@@ -1281,7 +1333,7 @@ extension UISuites {
       try await ctx.waitUntil("the toast is drawn", timeout: 5) { E2EViewFrames.frame("toast.\(afterPopupID)", in: w) != nil }
       // A toast fades with its window's key state: only a run in front shows it (`--foreground` on the host).
       if !E2EBackground.enabled { try? await ctx.env.ensureForeground(w) }
-      await capture("tpc-toast-after-popup", w)
+      try await capture("tpc-toast-after-popup", w)
       // As its action's click does: performed, then the toast goes.
       app.toasts.performAction(id: try ctx.unwrap(toast(afterPopup.title)?.id, "the toast"))
       ctx.expect(toast(afterPopup.title) == nil, "the toast goes once its action runs")
@@ -1324,7 +1376,7 @@ extension UISuites {
         E2EViewFrames.frame("sitePreferences.thirdPartyCookies", in: menu) != nil
           && E2EViewFrames.frame("sitePreferences.storageAccessGrant.remove", in: menu) != nil
       }
-      await capture("tpc-site-menu-allowed-grant", menu) { Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id) }
+      try await capture("tpc-site-menu-allowed-grant", menu) { Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id) }
       let remove = try ctx.unwrap(E2EViewFrames.frame("sitePreferences.storageAccessGrant.remove", in: menu), "Remove")
       await E2EInput.click(at: NSPoint(x: remove.midX, y: remove.midY), in: menu)
       try await ctx.waitUntil("Remove takes the grant away", timeout: 5) {
@@ -1337,7 +1389,7 @@ extension UISuites {
       ctx.expect(!app.engine.areThirdPartyCookiesAllowed(onSite: topA, profile: .shared), "Blocked on 127.0.0.1 again")
       menu.contentView = Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id)
       try await ctx.waitUntil("the site menu again", timeout: 5) { E2EViewFrames.frame("sitePreferences.thirdPartyCookies", in: menu) != nil }
-      await capture("tpc-site-menu-blocked", menu) { Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id) }
+      try await capture("tpc-site-menu-blocked", menu) { Self.siteMenuView(app: app, commands: commands, host: topA.host(), pageURL: topA, tabID: tabA.id) }
       menu.orderOut(nil)
 
       // Page b: a refusal, two reloads, a refusal again: the toast after reloads.
@@ -1355,7 +1407,7 @@ extension UISuites {
       try await ctx.waitUntil("the toast is drawn", timeout: 5) { E2EViewFrames.frame("toast.\(afterReloadsID)", in: w) != nil }
       // A toast fades with its window's key state: only a run in front shows it (`--foreground` on the host).
       if !E2EBackground.enabled { try? await ctx.env.ensureForeground(w) }
-      await capture("tpc-toast-after-reloads", w)
+      try await capture("tpc-toast-after-reloads", w)
       app.toasts.clearAll()
 
       // Dew's own sign-in pop-up: an identity provider's page that a click on a pinned page opened as a page shows in the
@@ -1403,8 +1455,8 @@ extension UISuites {
       app.modals.present(prompt)
       // A card centered over the window (presented with no page; a page's own shows over its page, `PageCards`).
       try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
-      try? await Task.sleep(for: .milliseconds(400))
-      await capture("tpc-storage-access-prompt", w)
+      try await self.windowAtRest(ctx, "storage-access prompt settled", in: w)
+      try await capture("tpc-storage-access-prompt", w)
       app.modals.remove(id: prompt.id)
     }
 
@@ -1451,7 +1503,7 @@ extension UISuites {
       }
       let popup = try ctx.unwrap(findPopUp(in: w.contentView), "Open new pages at LazyPopUp")
       ctx.expectEqual(popup.titleOfSelectedItem, NewPagePosition.top.title, "starts on Top")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "new page position top light settled", in: w)
       ctx.capture(w, "settings-new-page-position-top-light")
 
       // Switch to Bottom through the picker menu, just as a user click does.
@@ -1463,11 +1515,11 @@ extension UISuites {
       }
       try await ctx.waitUntil("newPagePosition is bottom", timeout: 2) { app.preferences.newPagePosition == .bottom }
       ctx.expectEqual(popup.titleOfSelectedItem, NewPagePosition.bottom.title, "picker shows Bottom")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "new page position bottom light settled", in: w)
       ctx.capture(w, "settings-new-page-position-bottom-light")
 
       app.colorScheme = .dark
-      await ctx.sleep(0.5)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "settings-new-page-position-bottom-dark")
       env.modals.dismiss()
       try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
@@ -1528,10 +1580,10 @@ extension UISuites {
                                                 scrollingIn: "preferences.pagesAndLinks.list")
       await E2EInput.click(at: NSPoint(x: toggle.midX, y: toggle.midY), in: w)
       try await ctx.waitUntil("the switch turns it on", timeout: 3) { app.preferences.multipleEmptyPages }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "multiple empty pages light settled", in: w)
       ctx.capture(w, "settings-multiple-empty-pages-light")
       app.colorScheme = .dark
-      await ctx.sleep(0.5)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "settings-multiple-empty-pages-dark")
       app.colorScheme = .light
       env.modals.dismiss()
@@ -1544,15 +1596,17 @@ extension UISuites {
         }
       }
       let last = try ctx.unwrap(ws.primaryTab, "the last one")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "three empty pages settled", in: w)
       ctx.capture(w, "multiple-empty-pages-three")
       env.modals.clickOut(keyboardShortcut: true)
-      await ctx.sleep(0.2)
+      // Negative soak: Esc must keep the empty page rather than pruning it.
+      _ = await ctx.poll(timeout: 0.2) { ws.primaryTab !== last || emptyRows() != 3 }
       ctx.expect(ws.primaryTab === last && emptyRows() == 3, "Esc keeps the page")
 
       app.actions.goToTab(a)
       try await ctx.waitUntil("left: all three stay", timeout: 3) { app.displayedPrimaryTab === a && env.modals.modal == nil }
-      await ctx.sleep(0.3)
+      // Negative soak: leaving the empty pages must keep all three rows.
+      _ = await ctx.poll(timeout: 0.3) { emptyRows() != 3 }
       ctx.expectEqual(emptyRows(), 3, "empty pages after leaving them")
       app.actions.goToTab(last)
       try await ctx.waitUntil("back on one", timeout: 3) { app.displayedPrimaryTab === last }
@@ -1626,20 +1680,22 @@ extension UISuites {
           app.displayedPrimaryTab === first && shownText() == "alpha one"
         }
         if mode == .modern {
-          await ctx.sleep(0.4)
+          try await self.windowAtRest(ctx, "modern: switched back settled", in: w)
+          // Negative soak: Modern mode must leave the field at rest without stealing focus.
+          _ = await ctx.poll(timeout: 0.4) { env.modals.modal != nil || fieldHasKeyboard() }
           ctx.expect(env.modals.modal == nil && !fieldHasKeyboard(), "Modern: at rest, no caret")
           ctx.capture(w, "typed-back-modern-at-rest")
           await E2EInput.press(.space, in: w)
         }
         try await ctx.waitUntil("\(mode): its field has the keyboard", timeout: 4) { fieldHasKeyboard() }
-        await ctx.sleep(0.2)
+        try await self.windowAtRest(ctx, "\(mode): field settled", in: w)
         await E2EInput.type("!", in: w)
         try await ctx.waitUntil("\(mode): typing goes on after it", timeout: 3) { system.currentLazySearchModel?.searchText == "alpha one!" }
         ctx.capture(w, "typed-back-\(mode)")
 
         app.actions.goToWorkspace(other, opensNewPage: false)
         try await ctx.waitUntil("\(mode): in another workspace", timeout: 3) { app.currentWorkspace === other }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(mode): other workspace settled", in: w)
         app.actions.goToWorkspace(ws, opensNewPage: false)
         try await ctx.waitUntil("\(mode): still there after another workspace", timeout: 4) {
           app.displayedPrimaryTab === first && shownText() == "alpha one!"
@@ -1676,22 +1732,22 @@ extension UISuites {
       let kept = try ctx.unwrap(other.primaryTab, "its page")
       await E2EInput.type("later", in: w)
       try await ctx.waitUntil("typed there", timeout: 3) { system.currentLazySearchModel?.searchText == "later" }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "typed text settled", in: w)
       app.actions.goToTab(a)
       try await ctx.waitUntil("back on a", timeout: 3) { app.displayedPrimaryTab === a }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "back on a settled", in: w)
       app.actions.goToTab(kept)
       try await ctx.waitUntil("the page kept it", timeout: 4) { app.displayedPrimaryTab === kept && shownText() == "later" }
 
       // Into that workspace again: that page, its caret after the text, so typing adds to it.
       app.actions.goToTab(a)
       try await ctx.waitUntil("on a again", timeout: 3) { app.displayedPrimaryTab === a }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "on a again settled", in: w)
       app.actions.goToWorkspace(other)
       try await ctx.waitUntil("the page kept, ready to type", timeout: 4) {
         app.displayedPrimaryTab === kept && fieldHasKeyboard() && shownText() == "later"
       }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "kept page field settled", in: w)
       await E2EInput.type(" on", in: w)
       try await ctx.waitUntil("typing goes on after it", timeout: 3) { system.currentLazySearchModel?.searchText == "later on" }
 
@@ -1756,7 +1812,7 @@ extension UISuites {
       }
       let popup = try ctx.unwrap(findPopUp(in: w.contentView), "When switching workspaces LazyPopUp")
       ctx.expectEqual(popup.titleOfSelectedItem, WorkspaceSwitchLanding.lastVisited.title, "starts on Last visited page")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "workspace switch last-visited light settled", in: w)
       ctx.capture(w, "settings-workspace-switch-last-visited-light")
       ctx.capture2x(w.contentView, "settings-workspace-switch-last-visited-light-2x")
 
@@ -1769,12 +1825,12 @@ extension UISuites {
       }
       try await ctx.waitUntil("workspaceSwitchLanding is newPage", timeout: 2) { app.preferences.workspaceSwitchLanding == .newPage }
       ctx.expectEqual(popup.titleOfSelectedItem, WorkspaceSwitchLanding.newPage.title, "picker shows New page")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "workspace switch new-page light settled", in: w)
       ctx.capture(w, "settings-workspace-switch-new-page-light")
       ctx.capture2x(w.contentView, "settings-workspace-switch-new-page-light-2x")
 
       app.colorScheme = .dark
-      await ctx.sleep(0.5)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "settings-workspace-switch-new-page-dark")
       ctx.capture2x(w.contentView, "settings-workspace-switch-new-page-dark-2x")
       env.modals.dismiss()

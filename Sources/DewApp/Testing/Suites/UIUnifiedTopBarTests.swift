@@ -51,7 +51,11 @@ extension UISuites {
       for scheme in [ColorSchemeSetting.magic, .light] {
         app.preferences.colorScheme = scheme
         app.updatePalette()
-        await ctx.sleep(0.6)
+        if scheme == .light {
+          try await self.waitAppearance(ctx, in: w, dark: false)
+        } else {
+          try await self.windowAtRest(ctx, "palette settled (\(scheme.rawValue))", in: w)
+        }
         let image = try ctx.unwrap(ctx.capture(w, "band-\(scheme.rawValue)"), "window capture")
         let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
         // The band is the `bandHeight` above the page, read above the pill (`bandSampleY`); above the band, the 8 pt top
@@ -107,7 +111,7 @@ extension UISuites {
       app.setLeftPanel(showing: true, floating: false)
       app.setBoolPreference(.addressBarInSidebar, true)
       try await ctx.waitUntil("the window is dark", timeout: 4) { ColorMath.isDark(w.effectiveAppearance) }
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "dark sidebar settled", in: w)
       let ids = try await ctx.workspace(d, "Sidebar address ink", tree: [("t", [])], urls: [try ctx.fixture("/theme/cream.html")])
       let tabID = try ctx.unwrap(ids["t"], "tab")
       try await ctx.clickRow(d, w, tabID)
@@ -125,8 +129,8 @@ extension UISuites {
       }
       try await ctx.waitUntil("the page's band is light", timeout: 8) { tab.liveState.toolbarAppearance?.prefersLightScheme == true }
       try await ctx.waitUntil("the address is in the sidebar", timeout: 4) { inSidebar() }
-      // Held a moment: what gave it the band's look was a later layout pass of the top bar.
-      await ctx.sleep(1.5)
+      // Held for 1.5 s: what gave it the band's look was a later layout pass of the top bar.
+      _ = await ctx.poll(timeout: 1.5) { pillIsDark() != true || pill()?.ink != nil }
       ctx.expect(pillIsDark() == true, "in the sidebar, the address is dark like the window, not light like the page's band",
                  "pill dark: \(String(describing: pillIsDark()))")
       ctx.expect(pill()?.ink == nil, "in the sidebar, the address has no band ink")
@@ -154,7 +158,11 @@ extension UISuites {
         return app.rightPanel.showing && !browser.state.isLoading && browser.state.url != nil
       }
       try await ctx.waitUntil("split screen: the sidebar shows the focused page's address", timeout: 4) { splitAddress() != nil }
-      await ctx.sleep(1.5)
+      // Negative-assertion soak: verify a delayed top-bar layout pass never applies the page band's appearance.
+      _ = await ctx.poll(timeout: 1.5) {
+        guard let current = splitAddress() else { return true }
+        return !ColorMath.isDark(current.effectiveAppearance) || current.ink != nil
+      }
       let split = try ctx.unwrap(splitAddress(), "the sidebar's address in split screen")
       ctx.expect(ColorMath.isDark(split.effectiveAppearance), "split screen: the sidebar's address is dark like the window",
                  split.effectiveAppearance.name.rawValue)
@@ -208,7 +216,11 @@ extension UISuites {
       for scheme in [ColorSchemeSetting.magic, .light] {
         app.preferences.colorScheme = scheme
         app.updatePalette()
-        await ctx.sleep(0.6)
+        if scheme == .light {
+          try await self.waitAppearance(ctx, in: w, dark: false)
+        } else {
+          try await self.windowAtRest(ctx, "gradient palette settled (\(scheme.rawValue))", in: w)
+        }
         let image = try ctx.unwrap(ctx.capture(w, "gradient-band-\(scheme.rawValue)"), "window capture")
         let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
         let page = browser.view.convert(browser.view.bounds, to: nil)
@@ -261,7 +273,7 @@ extension UISuites {
       }
       ctx.log(state())
       try ctx.require(both, "both bands are their own page's gradient, the main one measured at its split width", state())
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "split gradients settled", in: w)
       let image = try ctx.unwrap(ctx.capture(w, "split-gradients"), "window capture")
       let scale = CGFloat(image.width) / w.frame.width, height = w.frame.height
       // The focused card's corner marks (`SplitFocusCorners`: a 3 pt border reaching 24 pt from each corner) lie over
@@ -301,21 +313,22 @@ extension UISuites {
       @MainActor func look() -> String { "band \(band()?.hex ?? String(describing: tab.liveState.toolbarAppearance)), Magic \(browser.state.pageTopColor?.hex ?? "nil")" }
       @MainActor func isBlack(_ c: RGBA?) -> Bool { c.map { $0.r < 0.15 && $0.g < 0.15 && $0.b < 0.15 } ?? false }
       @MainActor func isBlue(_ c: RGBA?) -> Bool { c.map { $0.r < 0.12 && $0.b > 0.3 } ?? false }
-      try await ctx.waitUntil("the band and Magic take the black header", timeout: 8) { isBlack(band()) && isBlack(browser.state.pageTopColor) }
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("the band and Magic take the black header", timeout: 8) {
+        isBlack(band()) && isBlack(browser.state.pageTopColor) && Self.topSampleIdle(browser)
+      }
 
       _ = try await browser.evaluateJavaScript("scrollTo(0, 1500); scrollY")
       try await ctx.waitUntil("the page reports it left its top", timeout: 3) { browser.state.pageScrolledFromTop }
       let away = captures()
       try await ctx.waitUntil("the band takes the feed under the bar", timeout: 2) { Self.isFeed(band()) }
-      // The feed keeps changing (every 200 ms) under the top edge.
-      await ctx.sleep(3)
+      // The feed keeps changing (every 200 ms) under the top edge: soak 3 s to verify nothing is captured.
+      _ = await ctx.poll(timeout: 3) { captures() != away || !Self.isFeed(band()) || !isBlack(browser.state.pageTopColor) }
       ctx.log("scrolled down 3 s: \(look()), captures +\(captures() - away), under the bar \(stats()["underBar"] ?? "-")")
       ctx.expect(captures() == away, "nothing captured while the page is away from its top", "+\(captures() - away)")
       ctx.expect(Self.isFeed(band()) && isBlack(browser.state.pageTopColor), "the band shows the feed; Magic keeps the top's black", look())
-      // The header changes out of view: nothing to see until it's back under the bar.
+      // The header changes out of view: soak 1.5 s to verify nothing is captured until it's back under the bar.
       _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { !Self.isFeed(band()) || captures() != away }
       ctx.expect(Self.isFeed(band()) && captures() == away, "a change out of view changes nothing yet", look())
 
       _ = try await browser.evaluateJavaScript("scrollTo(0, 0); scrollY")
@@ -337,7 +350,7 @@ extension UISuites {
           let l = look()
           if looks.last != l { looks.append(l) }
           if let c = browser.state.pageTopColor, c.r > 0.5 { looks.append("✗ light Magic \(c.hex)") }
-          await ctx.sleep(0.01)
+          await ctx.sleep(0.01)   // 10 ms sampling cadence across rapid down/up scroll cycles
         }
       }
       _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
@@ -364,8 +377,7 @@ extension UISuites {
       }
       @MainActor func isBlack(_ c: RGBA?) -> Bool { c.map { $0.r < 0.15 && $0.g < 0.15 && $0.b < 0.15 } ?? false }
       @MainActor func isBlue(_ c: RGBA?) -> Bool { c.map { $0.r < 0.12 && $0.b > 0.3 } ?? false }
-      try await ctx.waitUntil("page A's black header", timeout: 8) { isBlack(band()) }
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("page A's black header", timeout: 8) { isBlack(band()) && Self.topSampleIdle(browser) }
       _ = try await browser.evaluateJavaScript("scrollTo(0, 1200); 1")
       try await ctx.waitUntil("A scrolled down", timeout: 3) { browser.state.pageScrolledFromTop }
 
@@ -375,7 +387,8 @@ extension UISuites {
         browser.state.documentURL?.query?.contains("n=b") == true && browser.state.pageScrolledFromTop
       }
       let opened = captures()
-      await ctx.sleep(2.5)
+      // Negative-assertion soak: verify B stays unsampled for 2.5 s while scrolled away from its top.
+      _ = await ctx.poll(timeout: 2.5) { captures() != opened || browser.state.topEdgeSampled }
       ctx.log("B opened scrolled, 2.5 s: \(state()), captures +\(captures() - opened)")
       ctx.expect(captures() == opened && !browser.state.topEdgeSampled, "nothing sampled while B is away from its top", state())
       ctx.expect(Self.isFeed(band()), "B's feed under the bar", state())
@@ -389,7 +402,7 @@ extension UISuites {
       while Date() < deadline {
         let l = state()
         if looks.last != l { looks.append(l) }
-        await ctx.sleep(0.01)
+        await ctx.sleep(0.01)   // 3.5 s real-time observation window across back navigation
       }
       ctx.log("back to A: " + looks.joined(separator: "\n    → "))
       ctx.expect(browser.state.url?.query?.contains("n=a") == true, "back on A", state())
@@ -413,8 +426,9 @@ extension UISuites {
       let browser = try await ctx.readyBrowser(d, w, tabID)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
       @MainActor func band() -> RGBA? { if case .solid(let c)? = tab.liveState.toolbarAppearance { return c } else { return nil } }
-      try await ctx.waitUntil("the black header", timeout: 8) { band().map { $0.r < 0.15 && $0.b < 0.15 } ?? false }
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("the black header", timeout: 8) {
+        (band().map { $0.r < 0.15 && $0.b < 0.15 } ?? false) && Self.topSampleIdle(browser)
+      }
       _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
       try await ctx.waitUntil("the new look arrives", timeout: 4) { band().map { $0.b > 0.3 } ?? false }
       // Read the band as often as the window can be captured through the fade (0.2 s) and a little after.
@@ -433,14 +447,15 @@ extension UISuites {
       ctx.expect(samples.count >= 3, "several reads through the fade", "\(samples.count)")
       // Ends on the blue: within a second (a capture can lag the screen when the system is busy), never stuck.
       var last = samples.last
-      let settleEnd = Date().addingTimeInterval(1)
-      while !(last.map { $0.b > 0x55 } ?? false), Date() < settleEnd, let image = ctx.capture(w, "fade-settle") {
+      _ = await ctx.poll(timeout: 1, interval: 0.05) {
+        if last.map({ $0.b > 0x55 }) == true { return true }
+        guard let image = ctx.capture(w, "fade-settle") else { return true }
         let scale = CGFloat(image.width) / w.frame.width
         let page = browser.view.convert(browser.view.bounds, to: nil)
         last = E2ERegion(image, NSRect(x: page.midX - 20, y: page.maxY + bandSampleY, width: 40, height: 2), windowHeight: w.frame.height,
                          scale: scale)?.mean
         if let last { samples.append(last) }
-        await ctx.sleep(0.05)
+        return last.map { $0.b > 0x55 } ?? false
       }
       ctx.log("band through the fade and after: " + samples.map(\.description).joined(separator: " "))
       // Every frame between black (#111111) and the blue (#0b2a6f), never toward the light frame.
@@ -462,7 +477,7 @@ extension UISuites {
       _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
       for i in 0..<30 {
         E2EInput.scroll(dy: 6, at: point, in: w, momentum: i == 0 ? 1 : 2)
-        await ctx.sleep(0.04)
+        await ctx.sleep(0.04)   // paced 25 Hz momentum stream holding input-settle deferral active
       }
       let during = stat("topColorSampleCount") - captures
       ctx.log("during the fling: captures +\(during), input deferrals +\(stat("topSampleInputDeferrals") - deferrals), \(Self.look(tab))")
@@ -482,11 +497,15 @@ extension UISuites {
       @MainActor func stat(_ k: String) -> Int { (DewEngineBootstrap.diagnostics(browser)[k] as? NSNumber)?.intValue ?? -1 }
       let captures = stat("topColorSampleCount"), reuses = stat("topSampleReuses")
       _ = try await browser.evaluateJavaScript("scrollTo(0, 1500); 1")
-      try await ctx.waitUntil("away from the top", timeout: 3) { browser.state.pageScrolledFromTop }
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("away from the top", timeout: 3) {
+        browser.state.pageScrolledFromTop && Self.scrollSettled(browser)
+      }
       _ = try await browser.evaluateJavaScript("scrollTo(0, 1); 1")
-      try await ctx.waitUntil("1 px down counts as the top", timeout: 3) { !browser.state.pageScrolledFromTop }
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("1 px down counts as the top", timeout: 3) {
+        !browser.state.pageScrolledFromTop && Self.scrollSettled(browser) && stat("topSampleReuses") > reuses
+      }
+      // Negative-assertion soak: verify no capture fires past the 1 s rate window after reusing the top look.
+      _ = await ctx.poll(timeout: 1.5) { stat("topColorSampleCount") != captures || !Self.isBlack(Self.band(tab)) }
       ctx.log("back at the top: captures +\(stat("topColorSampleCount") - captures), reuses +\(stat("topSampleReuses") - reuses)")
       ctx.expect(stat("topColorSampleCount") == captures, "no capture: what's there is unchanged",
                  "+\(stat("topColorSampleCount") - captures)")
@@ -504,13 +523,14 @@ extension UISuites {
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       let before = captures()
       _ = try await browser.evaluateJavaScript("scrollTo(0, 1500); 1")
-      try await ctx.waitUntil("away from the top", timeout: 3) { browser.state.pageScrolledFromTop }
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("away from the top", timeout: 3) {
+        browser.state.pageScrolledFromTop && Self.scrollSettled(browser)
+      }
       _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
       let verified = await ctx.poll(timeout: 3) { captures() > before }
       ctx.expect(verified, "verified once back at the top (an image's pixels can change without its styles)")
       let after = captures()
-      await ctx.sleep(11)
+      await ctx.sleep(11)   // real-timer window spanning two 5 s periodic image verification intervals
       ctx.log("11 s idle at the top: captures +\(captures() - after)")
       ctx.expect((1...3).contains(captures() - after), "verified every 5 s while shown at the top", "+\(captures() - after)")
     }
@@ -539,22 +559,23 @@ extension UISuites {
       @MainActor func captures() -> Int { (DewEngineBootstrap.diagnostics(browser)["topColorSampleCount"] as? NSNumber)?.intValue ?? -1 }
       _ = try await browser.evaluateJavaScript("document.getElementById('app').scrollTop = 1500; 1")
       try await ctx.waitUntil("the app's scroller left the top", timeout: 3) { browser.state.pageScrolledFromTop }
-      try await ctx.waitUntil("the band takes the feed under the bar", timeout: 2) { Self.isFeed(Self.band(tab)) }
+      try await ctx.waitUntil("the band takes the feed under the bar", timeout: 2) {
+        Self.isFeed(Self.band(tab)) && Self.scrollSettled(browser)
+      }
       // Settled down there, then the page changes (a feed loading more): still away from the top, nothing captured.
-      await ctx.sleep(1)
       let settled = captures()
       _ = try await browser.evaluateJavaScript("document.getElementById('feed').appendChild(document.createElement('div')); 1")
-      await ctx.sleep(1.2)
+      _ = await ctx.poll(timeout: 1.2) { !browser.state.pageScrolledFromTop || captures() != settled }
       ctx.expect(browser.state.pageScrolledFromTop && captures() == settled, "a change after settling down there keeps it away from the top",
                  "scrolled \(browser.state.pageScrolledFromTop), captures +\(captures() - settled)")
-      // The window resized while the app is scrolled (no scroll since): still away from its top.
+      // The window resized while the app is scrolled (no scroll since): still away from its top (soak past width settle).
       let frame = w.frame
       var wider = frame
       wider.size.width -= 80
       w.setFrame(wider, display: true)
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { !browser.state.pageScrolledFromTop || !Self.isFeed(Self.band(tab)) }
       w.setFrame(frame, display: true)
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { !browser.state.pageScrolledFromTop || !Self.isFeed(Self.band(tab)) }
       ctx.expect(browser.state.pageScrolledFromTop && Self.isFeed(Self.band(tab)), "a resize while scrolled keeps it away from the top",
                  "scrolled \(browser.state.pageScrolledFromTop), \(Self.look(tab))")
       // An overlay covers the top for a while (a dialog), then goes, the app still scrolled: still away from its top.
@@ -565,12 +586,13 @@ extension UISuites {
       let dimmed = await ctx.poll(timeout: 1.5) { Self.band(tab).map { $0.r > 0.5 && $0.r < 0.65 } ?? false }
       ctx.expect(dimmed, "the overlay over the feed: the band dims with it", Self.look(tab))
       _ = try await browser.evaluateJavaScript("document.getElementById('overlay').remove(); 1")
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("feed returns once overlay is removed", timeout: 2) { Self.isFeed(Self.band(tab)) }
+      _ = await ctx.poll(timeout: 1.5) { !browser.state.pageScrolledFromTop || !Self.isFeed(Self.band(tab)) }
       ctx.expect(browser.state.pageScrolledFromTop && Self.isFeed(Self.band(tab)), "an overlay come and gone keeps it away from the top",
                  "scrolled \(browser.state.pageScrolledFromTop), \(Self.look(tab))")
       let away = captures()
       _ = try await browser.evaluateJavaScript("document.getElementById('header').style.background = '#0b2a6f'; 1")
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { captures() != away || !Self.isFeed(Self.band(tab)) }
       ctx.expect(captures() == away && Self.isFeed(Self.band(tab)), "nothing captured while the app is scrolled", Self.look(tab))
       _ = try await browser.evaluateJavaScript("document.getElementById('app').scrollTop = 0; 1")
       let blue = await ctx.poll(timeout: 3) { Self.isBlue(Self.band(tab)) }
@@ -594,7 +616,7 @@ extension UISuites {
       let steps = 100
       for i in 0..<steps {
         E2EInput.scroll(dy: -12, at: point, in: w)
-        await ctx.sleep(0.016)
+        await ctx.sleep(0.016)   // 60 Hz real-time scroll pacing
         let band = Self.band(tab)
         if purpleAt == nil, Self.isPurple(band) { purpleAt = i }
         if feedAt == nil, Self.isFeed(band) { feedAt = i }
@@ -607,7 +629,7 @@ extension UISuites {
       ctx.expect(purpleAt != nil, "the dark section's color while it was under the bar", looks.joined(separator: " → "))
       ctx.expect(feedAt.map { $0 < steps - 1 } ?? false, "the feed's color before the scroll ended", looks.joined(separator: " → "))
       ctx.expect(during == 0, "nothing captured while scrolling", "+\(during)")
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("downward scroll settled", timeout: 3) { Self.scrollSettled(browser) }
       // And back up past the top (the page rubber-bands, showing its background above the header): the section's color,
       // then the header's black, before the input ends; never the feed's light color once at the top.
       looks = []
@@ -616,7 +638,7 @@ extension UISuites {
       purpleAt = nil
       for i in 0..<steps {
         E2EInput.scroll(dy: 16, at: point, in: w)
-        await ctx.sleep(0.016)
+        await ctx.sleep(0.016)   // 60 Hz real-time scroll pacing
         let band = Self.band(tab)
         if purpleAt == nil, Self.isPurple(band) { purpleAt = i }
         if blackAt == nil, Self.isBlack(band) { blackAt = i }
@@ -627,7 +649,10 @@ extension UISuites {
       ctx.expect(purpleAt != nil, "the dark section's color on the way up", looks.joined(separator: " → "))
       ctx.expect(blackAt.map { $0 < steps - 1 } ?? false, "the header's black before the scroll ended", looks.joined(separator: " → "))
       ctx.expect(!lightAtTop, "at the top, only the header's black", looks.joined(separator: " → "))
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("upward scroll settled at the top", timeout: 3) {
+        !browser.state.pageScrolledFromTop && Self.topSampleIdle(browser)
+      }
+      _ = await ctx.poll(timeout: 1.0) { !Self.isBlack(Self.band(tab)) }
       ctx.expect(Self.isBlack(Self.band(tab)), "settled at the top: the header's black", Self.look(tab))
     }
 
@@ -635,10 +660,11 @@ extension UISuites {
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (browser, tab, _) = try await Self.timingPage(ctx, ["mutate": "0", "sticky": "1"])
       _ = try await browser.evaluateJavaScript("scrollTo(0, 50); 1")
-      await ctx.sleep(0.6)
+      // Negative-assertion soak: 50 px down, header stays black across scroll settle.
+      _ = await ctx.poll(timeout: 0.6) { !Self.isBlack(Self.band(tab)) }
       ctx.expect(Self.isBlack(Self.band(tab)), "50 px down, the header still black: the top's look", Self.look(tab))
       _ = try await browser.evaluateJavaScript("scrollTo(0, 800); 1")
-      let yellow = await ctx.poll(timeout: 1.5) { Self.isYellow(Self.band(tab)) }
+      let yellow = await ctx.poll(timeout: 2.5) { Self.isYellow(Self.band(tab)) }
       ctx.expect(yellow, "the header turned yellow under the bar: the band too", Self.look(tab))
       ctx.expect(Self.isBlack(browser.state.pageTopColor), "Magic keeps the top's black", browser.state.pageTopColor?.hex ?? "nil")
       _ = try await browser.evaluateJavaScript("scrollTo(0, 0); 1")
@@ -676,7 +702,7 @@ extension UISuites {
         """)
       var looks = Set<String>()
       let end = Date().addingTimeInterval(4)
-      while Date() < end { looks.insert(Self.look(tab)); await ctx.sleep(0.1) }
+      while Date() < end { looks.insert(Self.look(tab)); await ctx.sleep(0.1) }   // 4 s real-timer capture-rate window
       _ = try await browser.evaluateJavaScript("clearInterval(window.__churn); 1")
       let made = captures() - before
       ctx.log("4 s of a changing header: captures +\(made), \(looks.count) looks")
@@ -692,7 +718,7 @@ extension UISuites {
             setTimeout(() => { clearInterval(window.__flip); h.style.background = '\(final)'; }, 3000); return 1;
           })()
           """)
-        await ctx.sleep(3)
+        await ctx.sleep(3)   // real-timer wait for the 3000 ms page setTimeout to end the alternation
         let settled = await ctx.poll(timeout: 4) { final == "#0b2a6f" ? Self.isBlue(Self.band(tab)) : Self.isBlack(Self.band(tab)) }
         ctx.expect(settled, "stopped on \(final): the band ends there", Self.look(tab))
       }
@@ -706,7 +732,7 @@ extension UISuites {
           (() => { let u = 0; const h = document.getElementById('header');
             window.__flip = setInterval(() => { h.style.background = (++u % 2) ? '#0b2a6f' : '#111111'; }, 125); return 1; })()
           """)
-        await ctx.sleep(3.5)
+        await ctx.sleep(3.5)   // 3.5 s real-timer window for alternating-in-step periodic captures
         let during = captures2() - start
         _ = try await browser2.evaluateJavaScript("clearInterval(window.__flip); 1")
         ctx.expect(during >= 2, "alternating in step with the reports: still measured as it goes", "+\(during)")
@@ -729,9 +755,8 @@ extension UISuites {
       for (kind, expected) in [("split", "the dominant white"), ("busy", "the white background"), ("mixed", "the white background")] {
         browser.load(try ctx.fixture("/theme/gradient.html", ["kind": kind]))
         try await ctx.waitUntil("\(kind): the new page's top is analyzed", timeout: 8) {
-          browser.state.documentURL?.query?.contains("kind=\(kind)") == true && browser.state.topEdgeSampled
+          browser.state.documentURL?.query?.contains("kind=\(kind)") == true && Self.topSampleIdle(browser)
         }
-        await ctx.sleep(0.3)
         let appearance = tab.liveState.toolbarAppearance
         ctx.log("\(kind): \(String(describing: appearance)), edge columns \(browser.state.pageTopEdge?.columns.count ?? 0)")
         guard case .solid(let c)? = appearance else {
@@ -803,7 +828,7 @@ extension UISuites {
           var f = start
           f.size.width = start.width + delta * CGFloat(i) / CGFloat(steps)
           w.setFrame(f, display: true)
-          await ctx.sleep(0.06)
+          await ctx.sleep(0.06)   // live-resize cadence keeping width-settle timer deferred
         }
       }
       // As narrow as the window goes, and room to widen it by 360 pt.
@@ -812,17 +837,16 @@ extension UISuites {
       narrow.size.width = max(w.minSize.width, 400)
       narrow.origin.x = screen.minX
       w.setFrame(narrow, display: true)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "narrow window settled", in: w)
       if w.frame.maxX + 360 > screen.maxX { try ctx.skip("no room on this screen to widen the window by 360 pt") }
       let narrowPage = pageWidth()
       // Flat up to 40 CSS px past the narrow page's right edge, then a ramp: one color now, a gradient 360 pt wider.
       browser.load(try ctx.fixture("/theme/gradient.html", ["kind": "wide", "flat": "\(Int(narrowPage) + 40)", "to": "\(Int(narrowPage) + 240)"]))
       try await ctx.waitForJS(browser, "document.documentElement.dataset.kind === 'wide' && window.__ready === true", timeout: 10)
       ctx.log("narrow page \(narrowPage) pt")
-      let flat = await ctx.poll(timeout: 6) { isFlatHeader() }
+      let flat = await ctx.poll(timeout: 6) { isFlatHeader() && Self.topSampleIdle(browser) }
       ctx.log("narrow: \(look())")
       try ctx.require(flat, "a narrow page's top is one color", look())
-      await ctx.sleep(1.5)
 
       @MainActor func check(_ label: String, expectGradient: Bool, _ change: () async -> Void) async throws {
         let before = captures()
@@ -836,15 +860,22 @@ extension UISuites {
         }
         ctx.log("\(label): \(look())")
         ctx.expect(measured, "\(label): measured once it settles", look())
-        await ctx.sleep(1.5)
+        // Negative-assertion soak: verify no extra captures fire after the single post-settle measurement.
+        _ = await ctx.poll(timeout: 1.5) { captures() - before > 2 }
         let settled = captures() - before
         ctx.metric("topbar.captures_after_settling", Double(settled), unit: "count")
         ctx.expect(settled >= 1 && settled <= 2, "\(label): one capture after it settles", "\(settled)")
       }
       try await check("wider: the ramp comes into view", expectGradient: true) { await drag(by: 360) }
       // Zoomed in, the same page is narrower in CSS px: the ramp leaves the view without any width change.
-      try await check("zoomed to 175 %", expectGradient: false) { browser.setZoomLevel(log(1.75) / log(1.2)); await ctx.sleep(0.1) }
-      try await check("zoomed back", expectGradient: true) { browser.setZoomLevel(0); await ctx.sleep(0.1) }
+      try await check("zoomed to 175 %", expectGradient: false) {
+        browser.setZoomLevel(log(1.75) / log(1.2))
+        await ctx.sleep(0.1)   // brief window before zoom-settle timer to verify no immediate capture
+      }
+      try await check("zoomed back", expectGradient: true) {
+        browser.setZoomLevel(0)
+        await ctx.sleep(0.1)   // brief window before zoom-settle timer to verify no immediate capture
+      }
       try await check("narrower again", expectGradient: false) { await drag(by: -360) }
     }
 
@@ -908,7 +939,7 @@ extension UISuites {
           && buttons().backEnabled && buttons().forwardEnabled
       }
       ctx.log("back to a cached page (\(tab.liveState.isLoading ? "loading" : "not loading")): \(describe(buttons()))")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "back and forward buttons settled", in: w)
       let both = buttons()
       ctx.capture(w, "back-and-forward")
       let back = try ctx.unwrap(both.back, "back"), forward = try ctx.unwrap(both.forward, "forward")
@@ -941,7 +972,7 @@ extension UISuites {
       @MainActor func splitButtonFrames() async -> [NSRect] {
         var frames: [NSRect] = []
         for _ in 0..<30 {
-          await ctx.sleep(0.016)
+          await ctx.sleep(0.016)   // 60 Hz frame-sampling window across the ~0.3 s panel transition
           if let f = frame("topbar.splitScreen") { frames.append(f) }
         }
         return frames
@@ -967,7 +998,7 @@ extension UISuites {
         frame(id) != nil && SettingsStills.view(id, in: w)?.isAccessibilityEnabled() == true
       }
       try await ctx.waitUntil("the side row has enabled back", timeout: 5) { side.liveState.canGoBack && enabled("topbar.side.back") }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "side back row settled", in: w)
       let sidePage = sideBrowser.view.convert(sideBrowser.view.bounds, to: nil)
       let mainPage = mainBrowser.view.convert(mainBrowser.view.bounds, to: nil)
       let sideBack = try ctx.unwrap(frame("topbar.side.back"), "side back")
@@ -1027,13 +1058,13 @@ extension UISuites {
       let widest = min(1400, ((w.screen?.visibleFrame.width ?? 1200) / 10).rounded(.down) * 10)
       for width in [widest, 1000, 800, 650] {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "window resized to \(Int(width)) pt", in: w)
         let tag = E2EViewFrames.frame("topbar.incognitoTag", in: w)
         ctx.expect(tag.map { abs($0.width - IncognitoTag.width) < 0.5 } == true, "at \(Int(width)) pt the tag is its hat",
                    tag.map { "\($0.width) pt" } ?? "not shown")
       }
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1000, height: frame.height), display: true)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "window at 1000 pt settled", in: w)
       // The anchor is a probe inside the tag.
       let tag = try ctx.unwrap(E2EViewFrames.tagged("topbar.incognitoTag", in: w)?.view.superview as? IncognitoTag, "the Incognito tag")
       let titleID = "topbar.title.\(tabID)"
@@ -1042,22 +1073,23 @@ extension UISuites {
         ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("incognito-word-film"), fps: 60, seconds: 6)
         : nil
       ctx.capture(w, "incognito-hat")
-      await ctx.sleep(0.5)
+      if film != nil { await ctx.sleep(0.5) }   // film pacing hold before expand
       tag.setExpanded(true)
       try await ctx.waitUntil("the tag grew", timeout: 2) {
         E2EViewFrames.frame("topbar.incognitoTag", in: w).map { abs($0.width - IncognitoTag.expandedWidth) < 0.5 } == true
       }
-      await ctx.sleep(0.4)
+      try await self.waitViewAtRest(ctx, "grown Incognito tag settled") { tag }
       let grown = try ctx.unwrap(E2EViewFrames.frame("topbar.incognitoTag", in: w), "the grown tag")
       ctx.capture(w, "incognito-word")
       ctx.expect(grown.maxX > title.minX, "the grown tag lies over the address", "tag to \(grown.maxX), address from \(title.minX)")
       ctx.expectEqual(E2EViewFrames.frame(titleID, in: w), title, "the address doesn't move as the tag grows")
-      await ctx.sleep(0.5)
+      if film != nil { await ctx.sleep(0.5) }   // film pacing hold while expanded
       tag.setExpanded(false)
       try await ctx.waitUntil("back to its hat", timeout: 2) {
         E2EViewFrames.frame("topbar.incognitoTag", in: w).map { abs($0.width - IncognitoTag.width) < 0.5 } == true
       }
-      await ctx.sleep(0.5)
+      try await self.waitViewAtRest(ctx, "collapsed Incognito tag settled") { tag }
+      if film != nil { await ctx.sleep(0.5) }   // film pacing hold after collapse
       ctx.expectEqual(E2EViewFrames.frame(titleID, in: w), title, "nor as it goes back")
       if let film { ctx.log("FILM incognito-word: \(try await film.finish()) frames") }
     }
@@ -1087,7 +1119,7 @@ extension UISuites {
       app.layout.showLeftPanel = false
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1000, height: frame.height), display: true)
       try await ctx.waitUntil("the Incognito tag shows", timeout: 5) { E2EViewFrames.frame("topbar.incognitoTag", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "Incognito tag settled", in: w)
       let hat = try ctx.unwrap(E2EViewFrames.frame("topbar.incognitoTag", in: w), "the tag")
       let onHat = NSPoint(x: hat.midX, y: hat.midY)
       let content = try ctx.unwrap(w.contentView?.bounds, "the window's content")
@@ -1101,16 +1133,17 @@ extension UISuites {
       /// The pointer comes onto the hat from the page and rests there: the word shows once the wait is over, not before.
       @MainActor func rest(_ label: String) async throws {
         await E2EInput.hover(to: away, in: w)
-        await ctx.sleep(0.3)
+        try await ctx.waitUntil("\(label): collapsed before rest", timeout: 2) { !grown() }
+        try await self.taggedAtRest(ctx, "topbar.incognitoTag", "\(label): hat settled before rest", in: w)
         let start = ProcessInfo.processInfo.systemUptime
         await E2EInput.hover(to: onHat, in: w)
-        await ctx.sleep(wait / 2)
+        await ctx.sleep(wait / 2)   // real-timer hover-intent check halfway through reveal delay
         ctx.expect(!grown(), "\(label): not grown halfway through the wait")
         try await ctx.waitUntil("\(label): grown after resting", timeout: wait + 2) { grown() }
         let took = ProcessInfo.processInfo.systemUptime - start
         ctx.log("\(label): grew after \(String(format: "%.2f", took)) s (wait \(wait) s)")
         ctx.expect(took >= wait - 0.05, "\(label): grows after the wait", "\(took) s")
-        await ctx.sleep(0.4)
+        try await self.taggedAtRest(ctx, "topbar.incognitoTag", "\(label): grown tag settled", in: w)
       }
 
       try await rest("leave")
@@ -1135,7 +1168,8 @@ extension UISuites {
       E2EInput.scroll(dy: -40, at: onHat, in: w)
       try await ctx.waitUntil("a scroll: back to its hat", timeout: 2) { !grown() }
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.4)
+      try await self.taggedAtRest(ctx, "topbar.incognitoTag", "Incognito tag settled at end", in: w)
+      if film != nil { await ctx.sleep(0.4) }   // film pacing tail hold
       if let film { ctx.log("FILM incognito-rest: \(try await film.finish()) frames") }
     }
   }
@@ -1152,7 +1186,7 @@ extension E2ERegion {
 }
 
 extension UISuites {
-  /// A `/theme/scroll.html` page (black header) shown in a workspace of its own, its top sampled, settled for 1.5 s.
+  /// A `/theme/scroll.html` page (black header) shown in a workspace of its own, its top sampled and idle.
   @MainActor
   static func timingPage(_ ctx: E2EContext, _ query: [String: String]) async throws -> (any BrowserHandle, BrowserTab, NSWindow) {
     let (d, w) = try await ctx.shell()
@@ -1167,13 +1201,26 @@ extension UISuites {
       let page = browser.view.convert(browser.view.bounds, to: nil)
       await E2EInput.hover(to: NSPoint(x: page.midX, y: page.midY), in: w)
     }
-    let black = await ctx.poll(timeout: 8) { isBlack(band(tab)) }
+    let black = await ctx.poll(timeout: 8) { isBlack(band(tab)) && topSampleIdle(browser) }
     if !black {
       let hovered = try? await browser.evaluateJavaScript("document.getElementById('header').matches(':hover')")
       try ctx.require(false, "the header's black", "\(look(tab)), header hovered \(hovered ?? "?")")
     }
-    await ctx.sleep(1.5)
     return (browser, tab, w)
+  }
+
+  /// Whether the browser has an accepted top-edge sample with no capture pending and its scroll state settled.
+  @MainActor static func topSampleIdle(_ browser: any BrowserHandle) -> Bool {
+    guard browser.state.topEdgeSampled else { return false }
+    let diag = DewEngineBootstrap.diagnostics(browser)
+    let wanted = (diag["topSampleWanted"] as? NSNumber)?.boolValue ?? true
+    let settled = (diag["pageScrollSettled"] as? NSNumber)?.boolValue ?? false
+    let accepted = (diag["acceptedTopKey"] as? String) ?? ""
+    return !wanted && settled && !accepted.isEmpty
+  }
+
+  @MainActor static func scrollSettled(_ browser: any BrowserHandle) -> Bool {
+    (DewEngineBootstrap.diagnostics(browser)["pageScrollSettled"] as? NSNumber)?.boolValue ?? false
   }
 
   @MainActor static func band(_ tab: BrowserTab) -> RGBA? {

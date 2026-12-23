@@ -44,23 +44,28 @@ extension UISuites {
         tokens.forEach(center.removeObserver)
         if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
       }
-      /// No transition left (a failed one announces no end: at most 6 s), then a moment for the app to follow.
+      /// No transition left (a failed one announces no end: at most 6 s), then settle the window and give the app a moment to follow.
       @MainActor func settle() async {
         _ = await ctx.poll(timeout: 6) { transitions.inFlight == 0 }
         transitions.inFlight = 0
-        await ctx.sleep(1.5)
+        await settleWindowLayers(ctx, in: w)
+        _ = await ctx.poll(timeout: 1.5) {
+          let fs = w.styleMask.contains(.fullScreen)
+          let systemStoplights = w.standardWindowButton(.closeButton).map { !$0.isHidden } ?? false
+          return app.isFullScreen == fs && systemStoplights == fs
+        }
       }
       if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil); await settle() }
       var mismatches: [String] = []
       for round in 1...5 {
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
         try await ctx.waitUntil("round \(round): in full screen", timeout: 6) { w.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "round \(round): full screen settled", in: w)
         // Out, and again 250 ms into the animation.
         transitions.events = []
         transitions.since = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
-        await ctx.sleep(0.25)
+        await ctx.sleep(0.25)  // mid-exit timing to press ⌃⌘F during the exit animation
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
         await settle()
         let fs = w.styleMask.contains(.fullScreen)
@@ -114,15 +119,24 @@ extension UISuites {
         if mini.styleMask.contains(.fullScreen) {
           mini.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !mini.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: mini)
         }
-        if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil); await ctx.sleep(2) }
+        if w.styleMask.contains(.fullScreen) {
+          w.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+          await settleWindowLayers(ctx, in: w)
+        }
         app.effects.miniWindows.close(tabID: tabID)
       }
       @MainActor func settle() async {
         _ = await ctx.poll(timeout: 6) { transitions.inFlight == 0 }
         transitions.inFlight = 0
-        await ctx.sleep(1.5)
+        await settleWindowLayers(ctx, in: mini)
+        _ = await ctx.poll(timeout: 1.5) {
+          let fs = mini.styleMask.contains(.fullScreen)
+          let systemStoplights = mini.standardWindowButton(.closeButton).map { !$0.isHidden } ?? false
+          return controller.state.isFullScreen == fs && systemStoplights == fs
+        }
       }
       @MainActor func press() async { await E2EInput.press("f", modifiers: [.control, .command], in: mini) }
       try await ctx.env.ensureForeground(mini)
@@ -131,7 +145,10 @@ extension UISuites {
       // How far into the exit animation the third press comes: a range of moments (the browser window's test: 250 ms). A
       // mini-window's exit is shorter: by 500 ms it is over and the browser window is the key window (it takes ⌃⌘F then).
       for (round, delay) in zip(1..., [0.1, 0.2, 0.25, 0.3, 0.4]) {
-        if !mini.isKeyWindow { mini.makeKeyAndOrderFront(nil); await ctx.sleep(0.3) }
+        if !mini.isKeyWindow {
+          mini.makeKeyAndOrderFront(nil)
+          _ = await ctx.poll(timeout: 2) { mini.isKeyWindow }
+        }
         await press()
         let entered = await ctx.poll(timeout: 6) { mini.styleMask.contains(.fullScreen) && transitions.inFlight == 0 }
         if !entered {
@@ -139,11 +156,11 @@ extension UISuites {
                      "mini-window \(mini.styleMask.contains(.fullScreen)), browser window \(w.styleMask.contains(.fullScreen)), key \(NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : "other")")
           break
         }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "round \(round): mini full screen settled", in: mini)
         // Out, and again `delay` into the animation.
         let (willBefore, didBefore) = (transitions.willEnter, transitions.didEnter)
         await press()
-        await ctx.sleep(delay)
+        await ctx.sleep(delay)  // mid-exit timing sweep to press ⌃⌘F during the exit animation
         let key = NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other"
         await press()
         await settle()
@@ -189,7 +206,7 @@ extension UISuites {
         for window in [mini, w] where window.styleMask.contains(.fullScreen) {
           window.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !window.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: window)
         }
         app.effects.miniWindows.close(tabID: tabID)
       }
@@ -228,7 +245,7 @@ extension UISuites {
           failures.append("round \(round): ⌃⌘F (key: \(key())) didn't take the mini-window out of full screen")
           break
         }
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // wait past macOS's ~0.5 s post-exit key-window handoff
         let handoffs = times.browserKey.map { String(format: "%.0f ms", ($0 - times.exitBegan) * 1000) }
         ctx.log("round \(round): out of full screen, a second later the key window is \(key()); the exit took "
                 + String(format: "%.0f ms", (times.exitEnded - times.exitBegan) * 1000) + ", macOS handed the keyboard to the browser window "
@@ -276,7 +293,8 @@ extension UISuites {
         try await ctx.waitUntil("the mini-window is in full screen", timeout: 8) {
           mini.styleMask.contains(.fullScreen) && mini.frame.width > windowed.width
         }
-        await ctx.sleep(0.5)
+        // Negative soak: verify entering full screen does not overwrite the saved windowed size.
+        _ = await ctx.poll(timeout: 0.5) { app.defaults.string(forKey: MiniWindowRegistry.sizeKey) != NSStringFromSize(windowed) }
         ctx.expectEqual(app.defaults.string(forKey: MiniWindowRegistry.sizeKey), NSStringFromSize(windowed),
                         "in full screen the size new ones take is still the windowed one")
         // Closed as the close light closes it, while it is still going into full screen (before `didEnterFullScreen`).
@@ -291,7 +309,8 @@ extension UISuites {
         NSApp.windows.filter { $0 is MiniWindow && $0.isVisible }.map { "\(NSStringFromRect($0.frame)) delegate \($0.delegate != nil)" }
       }
       let gone = await ctx.poll(timeout: 4) { miniOnScreen().isEmpty }
-      await ctx.sleep(1.5)
+      // Negative soak past the exit's end and subsequent Space change: no ghost mini-window may reorder on screen.
+      _ = await ctx.poll(timeout: 1.5) { !miniOnScreen().isEmpty }
       ctx.expect(gone && miniOnScreen().isEmpty, "no mini-window is left on screen after it closed in full screen",
                  miniOnScreen().joined(separator: "; "))
       ctx.expect(w.isVisible && !w.isMiniaturized, "the browser window is still on screen")
@@ -376,7 +395,7 @@ extension UISuites {
         ctx.onCleanup { observers.forEach(center.removeObserver) }
         w2.toggleFullScreen(nil)
         try await ctx.waitUntil("it starts going into full screen", timeout: 8) { entry.started }
-        await ctx.sleep(0.05)
+        await ctx.sleep(0.05)  // mid-entry delay so close lands while entering full screen
         // Closed as ⇧⌘W and its close light close it with another window open, before `didEnterFullScreen`.
         ctx.expect(!entry.ended, "it's closed while still going into full screen (the case this checks)")
         windows.close(second)
@@ -388,7 +407,8 @@ extension UISuites {
         closedOnScreen().map { "\(NSStringFromRect($0.frame)) key \($0.isKeyWindow) alpha \($0.alphaValue)" }.joined(separator: "; ")
       }
       let gone = await ctx.poll(timeout: 4) { closedOnScreen().isEmpty }
-      await ctx.sleep(1.5)
+      // Negative soak past the exit's end and subsequent Space change: no closed browser window may reorder on screen.
+      _ = await ctx.poll(timeout: 1.5) { !closedOnScreen().isEmpty }
       ctx.expect(gone && closedOnScreen().isEmpty, "no closed browser window is left on screen", describe())
       ctx.expect(!(NSApp.keyWindow.map { win in win is MainWindow && !windows.open.contains { $0.window === win } } ?? false),
                  "the closed browser window isn't key")
@@ -425,46 +445,61 @@ extension UISuites {
         for window in [mini, w] where window.styleMask.contains(.fullScreen) {
           window.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !window.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: window)
         }
         app.effects.miniWindows.close(tabID: tabID)
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
+      let times = Times()
+      let center = NotificationCenter.default
+      let fsTokens = [
+        center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: mini, queue: .main) { _ in
+          MainActor.assumeIsolated { times.entered = ProcessInfo.processInfo.systemUptime }
+        },
+        center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: mini, queue: .main) { _ in
+          MainActor.assumeIsolated { times.exitEnded = ProcessInfo.processInfo.systemUptime }
+        },
+      ]
+      ctx.onCleanup { fsTokens.forEach(center.removeObserver) }
       try await ctx.env.ensureForeground(mini)
       var failures: [String] = []
       for round in 1...3 {
         mini.makeKeyAndOrderFront(nil)
         try await ctx.env.ensureForeground(mini)
+        let enteredAt = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: mini)
-        guard await ctx.poll(timeout: 8, { mini.styleMask.contains(.fullScreen) }) else {
+        guard await ctx.poll(timeout: 8, { mini.styleMask.contains(.fullScreen) && times.entered >= enteredAt }) else {
           failures.append("round \(round): the mini-window didn't go full screen"); break
         }
-        await ctx.sleep(1.2)
+        await settleWindowLayers(ctx, in: mini)
+        let exitedAt = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: mini)
-        // Keys in the mini-window's page during the exit animation (↓ scrolls it).
+        // Keystroke cadence in the mini-window's page during the exit animation (↓ scrolls it).
         for _ in 0..<3 {
           await ctx.sleep(0.08)
           await E2EInput.press(.downArrow, in: mini)
         }
-        _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) }
-        await ctx.sleep(1.6)
+        _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) && times.exitEnded >= exitedAt }
+        await ctx.sleep(1.6)  // wait past ExitKeyKeeper's 1.5 s post-exit window
         ctx.log("round \(round): typed in it during the exit; 1.6 s after, the key window is \(key())")
         // ⌃⌘F to whichever window has the keyboard, as a person's would go.
+        let backInAt = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: NSApp.keyWindow ?? mini)
-        let backIn = await ctx.poll(timeout: 8) { mini.styleMask.contains(.fullScreen) }
+        let backIn = await ctx.poll(timeout: 8) { mini.styleMask.contains(.fullScreen) && times.entered >= backInAt }
         if !backIn {
           failures.append("round \(round): ⌃⌘F (key: \(key())) left the mini-window windowed; browser window full screen \(w.styleMask.contains(.fullScreen))")
           for window in [w, mini] where window.styleMask.contains(.fullScreen) {
             window.toggleFullScreen(nil)
             _ = await ctx.poll(timeout: 6) { !window.styleMask.contains(.fullScreen) }
+            await settleWindowLayers(ctx, in: window)
           }
-          await ctx.sleep(1)
           continue
         }
-        await ctx.sleep(1.2)
+        await settleWindowLayers(ctx, in: mini)
+        let resetAt = ProcessInfo.processInfo.systemUptime
         mini.toggleFullScreen(nil)
-        _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) }
-        await ctx.sleep(1.6)
+        _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) && times.exitEnded >= resetAt }
+        await settleWindowLayers(ctx, in: mini)
       }
       ctx.expect(!w.styleMask.contains(.fullScreen), "the browser window stays out of full screen")
       ctx.expect(failures.isEmpty, "keys typed in the mini-window during its exit keep it the keyboard", failures.joined(separator: "; "))
@@ -492,14 +527,16 @@ extension UISuites {
         for window in [mini, w] where window.styleMask.contains(.fullScreen) {
           window.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !window.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: window)
         }
         app.effects.miniWindows.close(tabID: tabID)
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
       let exit = Exit()
+      let times = Times()
       let center = NotificationCenter.default
-      let tokens = [center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
+      let tokens = [center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { times.entered = ProcessInfo.processInfo.systemUptime } },
+                    center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
                     center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = false } }]
       ctx.onCleanup { tokens.forEach(center.removeObserver) }
       let bringer = E2EWindowBringer(w)
@@ -513,15 +550,16 @@ extension UISuites {
       for round in 1...3 {
         mini.makeKeyAndOrderFront(nil)
         try await ctx.env.ensureForeground(mini)
+        let enteredAt = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: mini)
-        guard await ctx.poll(timeout: 8, { mini.styleMask.contains(.fullScreen) }) else {
+        guard await ctx.poll(timeout: 8, { mini.styleMask.contains(.fullScreen) && times.entered >= enteredAt }) else {
           failures.append("round \(round): the mini-window didn't go full screen"); break
         }
-        await ctx.sleep(1.2)
+        await settleWindowLayers(ctx, in: mini)
         await E2EInput.press("f", modifiers: [.control, .command], in: mini)
         _ = await ctx.poll(timeout: 0.5) { exit.running }
         _ = await ctx.poll(timeout: 8, interval: 0.005) { !exit.running && !mini.styleMask.contains(.fullScreen) }
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // post-exit pause before cycling windows
         let before = key()
         // The key, to the key window as a person's would go: its action makes the browser window key (seen by it becoming
         // key, however briefly: the keeper must not take the keyboard back on the next turn).
@@ -533,7 +571,8 @@ extension UISuites {
         await E2EInput.press("j", modifiers: [.control, .option, .command], in: cycledFrom)
         let cycled = await ctx.poll(timeout: 1) { became.browser > 0 }
         center.removeObserver(token)
-        await ctx.sleep(1.6)
+        // Negative soak past ExitKeyKeeper's 1.5 s window: browser window must stay key.
+        _ = await ctx.poll(timeout: 1.6) { NSApp.keyWindow !== w }
         ctx.log("round \(round): before the key the key window was \(before); its action made the browser window key: \(cycled); 1.6 s later the key window is \(key())")
         if before != "mini" { failures.append("round \(round): the keyboard wasn't with the mini-window before the key (\(before))") }
         else if !cycled { failures.append("round \(round): the key's action didn't make the browser window key") }
@@ -564,15 +603,17 @@ extension UISuites {
         for window in [mini, w] where window.styleMask.contains(.fullScreen) {
           window.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !window.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: window)
         }
         app.effects.miniWindows.close(tabID: tabID)
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
       // Whether the mini-window's exit is still under way when the click lands (logged).
       let exit = Exit()
+      let times = Times()
       let center = NotificationCenter.default
-      let tokens = [center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
+      let tokens = [center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { times.entered = ProcessInfo.processInfo.systemUptime } },
+                    center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
                     center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = false } }]
       ctx.onCleanup { tokens.forEach(center.removeObserver) }
       @MainActor func transitionsRunning(_ window: NSWindow) -> Bool { exit.running }
@@ -590,9 +631,11 @@ extension UISuites {
       @MainActor func enter() async throws {
         mini.makeKeyAndOrderFront(nil)
         try await ctx.env.ensureForeground(mini)
+        let enteredAt = ProcessInfo.processInfo.systemUptime
         await E2EInput.press("f", modifiers: [.control, .command], in: mini)
-        try await ctx.waitUntil("the mini-window in full screen", timeout: 8) { mini.styleMask.contains(.fullScreen) }
-        await ctx.sleep(1.2)
+        try await ctx.waitUntil("the mini-window in full screen", timeout: 8) { mini.styleMask.contains(.fullScreen) && times.entered >= enteredAt }
+        await settleWindowLayers(ctx, in: mini)
+        await ctx.sleep(0.6)  // macOS Space settle after didEnterFullScreenNotification before exiting
       }
       var failures: [String] = []
       // 1. A click on the browser window 150 ms into the exit animation (the point taken while the mini-window is windowed:
@@ -607,7 +650,7 @@ extension UISuites {
       ctx.onCleanup { center.removeObserver(miniKeyToken) }
       let clickedAt = ProcessInfo.processInfo.systemUptime
       await E2EInput.press("f", modifiers: [.control, .command], in: mini)
-      await ctx.sleep(0.15)
+      await ctx.sleep(0.15)  // mid-exit delay to click the browser window 150 ms into the exit animation
       // While the window is in its transition the window server can take a click itself (it brings the browser window
       // forward, and no event reaches the app): to the app that's macOS handing the keyboard on, like Mission Control,
       // a known limit. Clicked again every 100 ms until a click has reached the app and the browser window is key, at
@@ -623,8 +666,9 @@ extension UISuites {
       let chosenWhileExiting = mini.styleMask.contains(.fullScreen) || transitionsRunning(mini)
       ctx.log("clicked during the exit: \(clicks) clicks until one reached the app with the browser window key (\(key())), the exit \(chosenWhileExiting ? "still running" : "over")")
       if NSApp.keyWindow !== w || !reachedApp { failures.append("\(clicks) clicks on the browser window during the exit: none reached the app with it key") }
-      _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 8) { !mini.styleMask.contains(.fullScreen) && !exit.running }
+      // Negative soak past ExitKeyKeeper's 1.5 s window: browser window must stay key.
+      _ = await ctx.poll(timeout: 1.5) { NSApp.keyWindow !== w }
       ctx.log("clicked during the exit: 1.5 s after the exit the key window is \(key()); the keeper took it back \(ExitKeyKeeper.takeBacks - takeBacksBefore)×, the windows noted \(ExitKeyKeeper.notedInputs - notedBefore) clicks / keys; "
               + "the mini-window became key again " + (miniKey.times.isEmpty ? "never" : miniKey.times.map { String(format: "%.0f ms", ($0 - clickedAt) * 1000) }.joined(separator: ", ") + " after the first click"))
       if NSApp.keyWindow !== w { failures.append("clicked on the browser window during the exit, the key window is \(key())") }
@@ -635,7 +679,8 @@ extension UISuites {
       _ = await ctx.poll(timeout: 0.5) { exit.running }
       _ = await ctx.poll(timeout: 8, interval: 0.005) { !exit.running && !mini.styleMask.contains(.fullScreen) }
       windows.bringForward(app)
-      await ctx.sleep(1.5)
+      // Negative soak past ExitKeyKeeper's 1.5 s window: browser window must stay key.
+      _ = await ctx.poll(timeout: 1.5) { NSApp.keyWindow !== w }
       ctx.log("brought forward right after the exit: key window \(key())")
       if NSApp.keyWindow !== w { failures.append("the browser window brought forward right after the exit, the key window is \(key())") }
       ctx.expect(!w.styleMask.contains(.fullScreen), "the browser window stays out of full screen")
@@ -660,13 +705,22 @@ extension UISuites {
         if w.styleMask.contains(.fullScreen) {
           w.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: w)
         }
       }
+      let entry = Entry()
+      let enterToken = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: w, queue: .main) { _ in
+        MainActor.assumeIsolated { entry.ended = true }
+      }
+      ctx.onCleanup { NotificationCenter.default.removeObserver(enterToken) }
       try await ctx.env.ensureForeground(w)
-      if !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
-      try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
-      await ctx.sleep(1.5)
+      if !w.styleMask.contains(.fullScreen) {
+        w.toggleFullScreen(nil)
+        try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen && entry.ended }
+      } else {
+        try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+      }
+      try await self.windowAtRest(ctx, "full screen settled", in: w)
       let screen = try ctx.unwrap(w.screen, "the window's screen")
       let content = try ctx.unwrap(w.contentView, "content view")
 
@@ -687,15 +741,25 @@ extension UISuites {
       let barBefore = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
 
       // The pointer at the screen's very top (above the window on a notched screen, whose window starts below the notch).
+      let hasNotch = screen.safeAreaInsets.top > 0
       let top = w.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1))
       await E2EInput.hover(to: top, in: w)
       try await ctx.waitUntil("the top bar shifts for the menu bar", timeout: 3) { layout.shiftTopBar }
-      await ctx.sleep(1.2)
+      let shift = layout.shiftTopBarAmount(hasNotch: hasNotch)
+      _ = await ctx.poll(timeout: 3) {
+        guard let bar = E2EViewFrames.frame("topbar.splitScreen", in: w),
+              abs((barBefore.minY - bar.minY) - shift) < 1 else { return false }
+        let zoomReady = w.titleBarZoomButton.map { !$0.isHiddenOrHasHiddenAncestor && $0.alphaValue > 0 && $0.isEnabled } ?? false
+        let titleBarReady = w.standardWindowButton(.closeButton)?.superview?.window?.isVisible == true
+        return zoomReady && titleBarReady
+      }
+      try await self.windowAtRest(ctx, "top bar shifted for menu bar", in: w)
+      if let titleBarWindow = w.titleBarZoomButton?.window, titleBarWindow !== w {
+        await settleWindowLayers(ctx, in: titleBarWindow)
+      }
       logButtons("menu bar shown")
       ctx.captureScreen(screen, "menu bar shown")
       let bar = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
-      let hasNotch = screen.safeAreaInsets.top > 0
-      let shift = layout.shiftTopBarAmount(hasNotch: hasNotch)
       ctx.log("notch \(hasNotch), shift \(shift); split-screen button \(NSStringFromRect(barBefore)) → \(NSStringFromRect(bar)) (content height \(content.bounds.height))")
       ctx.expect(abs((barBefore.minY - bar.minY) - shift) < 1, "the docked top bar moved down by the shift",
                  "moved \(barBefore.minY - bar.minY), shift \(shift)")
@@ -715,7 +779,10 @@ extension UISuites {
       // Back down the page: the menu bar goes, and the bar with it.
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
       try await ctx.waitUntil("the shift ends away from the top", timeout: 3) { !layout.shiftTopBar }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 3) {
+        E2EViewFrames.frame("topbar.splitScreen", in: w).map { abs($0.minY - barBefore.minY) < 1 } ?? false
+      }
+      try await self.windowAtRest(ctx, "top bar restored", in: w)
       let barAfter = try ctx.unwrap(E2EViewFrames.frame("topbar.splitScreen", in: w), "the top bar's split-screen button")
       ctx.expect(abs(barAfter.minY - barBefore.minY) < 1, "the top bar is back at the top")
     }
@@ -768,16 +835,34 @@ extension UISuites {
                  "menu \(bounds.map { NSStringFromRect($0) } ?? "nil")")
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
       _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
+      let times = Times()
+      let nc = NotificationCenter.default
+      let fsTokens = [
+        nc.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { _ in
+          MainActor.assumeIsolated { times.entered = ProcessInfo.processInfo.systemUptime }
+        },
+        nc.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
+          MainActor.assumeIsolated { times.exitEnded = ProcessInfo.processInfo.systemUptime }
+        },
+      ]
+      ctx.onCleanup { fsTokens.forEach(nc.removeObserver) }
+      let enterStart = ProcessInfo.processInfo.systemUptime
       await E2EInput.hover(to: center, in: window)
       await E2EInput.click(at: center, in: window)
-      try await ctx.waitUntil("\(name): the fig light's click goes full screen", timeout: 8) { window.styleMask.contains(.fullScreen) }
-      await ctx.sleep(1.5)
+      try await ctx.waitUntil("\(name): the fig light's click goes full screen", timeout: 8) {
+        window.styleMask.contains(.fullScreen) && times.entered >= enterStart
+      }
+      try await self.windowAtRest(ctx, "\(name): full screen settled", in: window)
       let zoom = try ctx.unwrap(window.titleBarZoomButton, "\(name): the title bar's zoom button")
       ctx.expect(!zoom.isHiddenOrHasHiddenAncestor && zoom.alphaValue > 0 && zoom.isEnabled, "\(name): in full screen the title bar has the green button",
                  "hidden \(zoom.isHidden), alpha \(zoom.alphaValue), enabled \(zoom.isEnabled)")
       let screen = try ctx.unwrap(window.screen, "\(name): the window's screen")
       await E2EInput.hover(to: window.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: window)
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 3) { zoom.window?.isVisible == true && !zoom.isHiddenOrHasHiddenAncestor }
+      if let titleBarWindow = zoom.window, titleBarWindow !== window {
+        await settleWindowLayers(ctx, in: titleBarWindow)
+      }
+      try await self.windowAtRest(ctx, "\(name): full-screen top hover settled", in: window)
       // Own-window captures only (`WindowServerCapture.windowImage`), and only with `captures`: a whole-screen shot always
       // raises the prompt above. In full screen the window covers the screen; the title bar macOS reveals there is a
       // window of ours of its own.
@@ -792,9 +877,12 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
       // Out of full screen with the pointer away, no glyph is lit: in full screen the lights are hidden, so the hover the
       // fig light's click left got no exit, and the glyphs came back lit.
+      let exitStart = ProcessInfo.processInfo.systemUptime
       window.toggleFullScreen(nil)
-      try await ctx.waitUntil("\(name): out of full screen again", timeout: 8) { !window.styleMask.contains(.fullScreen) }
-      await ctx.sleep(1)
+      try await ctx.waitUntil("\(name): out of full screen again", timeout: 8) {
+        !window.styleMask.contains(.fullScreen) && times.exitEnded >= exitStart
+      }
+      try await self.windowAtRest(ctx, "\(name): exited full screen settled", in: window)
       try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
         window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
       }
@@ -819,7 +907,7 @@ extension UISuites {
         if w.styleMask.contains(.fullScreen) {
           w.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: w)
         }
       }
       try await checkFigLight(ctx, w, "browser")
@@ -842,7 +930,7 @@ extension UISuites {
         if mini.styleMask.contains(.fullScreen) {
           mini.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !mini.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: mini)
         }
         app.effects.miniWindows.close(tabID: tabID)
       }
@@ -943,7 +1031,7 @@ extension UISuites {
         system.env.modals.dismiss()
         if w.frame != start {
           w.setFrame(start, display: true)
-          await ctx.sleep(0.3)
+          await settleWindowLayers(ctx, in: w)
         }
         w.makeKeyAndOrderFront(nil)
       }
@@ -981,10 +1069,10 @@ extension UISuites {
       ctx.expect(zoomItemWithoutModal, "without a modal the Window menu's Zoom item is on")
       // Control, no modal: Window ▸ Zoom zooms here, and back.
       guard await zoomChanges() else { try ctx.skip("Window ▸ Zoom changes nothing on this screen without a modal") }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "window zoom settled", in: w)
       w.performZoom(nil)
       _ = await ctx.poll(timeout: 3) { w.frame == start }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "window unzoom settled", in: w)
 
       system.env.presentLazySearch()
       try await ctx.waitUntil("the command bar is up", timeout: 3) { app.isAnyModalShowing }
@@ -1000,7 +1088,10 @@ extension UISuites {
       w.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the browser window has the keyboard again", timeout: 3) { w.isKeyWindow }
       other.orderOut(nil)
-      await ctx.sleep(0.3)
+      // Negative soak: verify key change leaves the modal open and hidden fig-light buttons disabled.
+      _ = await ctx.poll(timeout: 0.3) {
+        !app.isAnyModalShowing || !surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor) || !buttons.allSatisfy { !$0.isEnabled }
+      }
       ctx.expect(app.isAnyModalShowing, "the command bar is still up")
       ctx.expect(surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor), "after the key change the buttons are still hidden")
       ctx.expect(buttons.allSatisfy { !$0.isEnabled }, "after the key change the hidden buttons are still off")
@@ -1010,7 +1101,7 @@ extension UISuites {
       let zoomed = await zoomChanges()
       ctx.expect(zoomed, "behind the command bar Window ▸ Zoom still zooms the window")
       if zoomed {
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "window zoom behind modal settled", in: w)
         w.performZoom(nil)
         _ = await ctx.poll(timeout: 3) { w.frame == start }
       }
@@ -1045,19 +1136,26 @@ extension UISuites {
         if w.styleMask.contains(.fullScreen) {
           w.toggleFullScreen(nil)
           _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1)
+          await settleWindowLayers(ctx, in: w)
         }
         app.setLeftPanel(showing: shown, floating: floating)
       }
+      let entry = Entry()
+      let enterToken = NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: w, queue: .main) { _ in
+        MainActor.assumeIsolated { entry.ended = true }
+      }
+      ctx.onCleanup { NotificationCenter.default.removeObserver(enterToken) }
       if !w.styleMask.contains(.fullScreen) {
         try await ctx.env.ensureForeground(w)
         w.toggleFullScreen(nil)
+        try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen && entry.ended }
+      } else {
+        try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
       }
-      try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
-      await ctx.sleep(1.5)
+      try await self.windowAtRest(ctx, "full screen settled", in: w)
       try await ctx.env.ensureForeground(w)
       app.setLeftPanel(showing: false, floating: true)
-      await ctx.sleep(0.8)
+      try await self.sidebarAtRest(ctx, "floating sidebar hidden", in: w)
       let screen = try ctx.unwrap(w.screen, "the window's screen")
       let primaryTop = try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY
       ctx.log("window frame \(NSStringFromRect(w.frame)), screen frame \(NSStringFromRect(screen.frame)), visible \(NSStringFromRect(screen.visibleFrame)), content \(NSStringFromRect(w.contentView?.frame ?? .zero)), key \(w.isKeyWindow), floating \(layout.leftPanelFloatingEnabled), shown \(layout.showLeftPanel)")
@@ -1068,8 +1166,8 @@ extension UISuites {
       }
       let midY = screen.frame.midY
       let from = NSPoint(x: screen.frame.midX, y: midY)
-      // A glide to the screen's edge, then held there. Posted moves aren't held at the edge as a hand's are (one at
-      // -40 arrives at -40), so the test stops exactly at the edge itself.
+      // 60 Hz real pointer glide to the screen's left edge, then held there. Posted moves aren't held at the
+      // edge as a hand's are (one at -40 arrives at -40), so the test stops exactly at the edge itself.
       let to = NSPoint(x: screen.frame.minX, y: midY)
       for i in 1...24 {
         let k = CGFloat(i) / 24
@@ -1087,6 +1185,11 @@ extension UISuites {
 }
 
 @MainActor private final class SeenMoves { var last: NSPoint?; var window = "nil"; var toMain = false }
+
+/// Non-failing layer-rest settle for cleanup and best-effort full-screen transitions.
+@MainActor private func settleWindowLayers(_ ctx: E2EContext, in window: NSWindow, timeout: TimeInterval = 3) async {
+  _ = await ctx.poll(timeout: timeout) { window.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
+}
 
 /// The action of a menu item an E2E adds: brings a window forward and makes it key, while the key equivalent that fired
 /// it is handled (as AppKit's ⌘` window cycling does).
@@ -1119,8 +1222,14 @@ extension UISuites {
     let killall = Process()
     killall.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
     killall.arguments = ["Dock"]
-    guard (try? killall.run()) != nil else { return false }
-    while killall.isRunning { try? await Task.sleep(for: .milliseconds(50)) }
-    return true
+    return await withCheckedContinuation { done in
+      killall.terminationHandler = { _ in done.resume(returning: true) }
+      do {
+        try killall.run()
+      } catch {
+        killall.terminationHandler = nil
+        done.resume(returning: false)
+      }
+    }
   }
 }

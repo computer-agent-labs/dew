@@ -53,7 +53,14 @@ extension UISuites {
         app.rightPanel.sideViewType = sideViewWas
         app.colorScheme = scheme
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial right panel closed", timeout: 3) {
+          !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening
+            && (w.contentView.flatMap(RightPanelFrames.sideCardHost(in:))?.phase ?? .hidden) == .hidden
+        }
+        try await self.windowAtRest(ctx, "initial right panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Slide", tree: [("m", []), ("s", [])],
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, t["m"])
@@ -62,13 +69,14 @@ extension UISuites {
       let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
       app.actions.toggleTabInSideView(sideTab)
       if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let sideHost = RightPanelFrames.sideCardHost(in: content)
       try await ctx.waitUntil("the side page shows", timeout: 10) {
         app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w
+          && (sideHost?.phase ?? .shown) == .shown
       }
-      await ctx.sleep(1.2)
-      let content = try ctx.unwrap(w.contentView, "content view")
+      try await self.windowAtRest(ctx, "initial side page settled", in: w)
       let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
-      let sideHost = RightPanelFrames.sideCardHost(in: content)
       @MainActor func windowFrame(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
       @MainActor func sidePageView() -> NSView? { app.runtime.browser(for: sideTab)?.view }
       // The main card's band: the band view whose left edge is nearest the main page container's.
@@ -132,13 +140,13 @@ extension UISuites {
         }
         let stream = recording ? try await E2EWindowStream.start(w) : nil
         let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
-        await ctx.sleep(0.15)
+        await ctx.sleep(0.15)   // real-time capture pre-roll so stream records pre-toggle frame
         ShellPerfCounters.reset()
         log.mainWidth = windowFrame(main.view).width
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         let cpu0 = mainThreadCPU()
         app.toggleSplitScreen()  // what ⌘→ runs (`toggleRightPanel`)
-        await ctx.sleep(1.0)
+        await ctx.sleep(1.0)   // real-time capture recording window across full slide transition
         let cpu = mainThreadCPU() - cpu0
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
         let resizes = ShellPerfCounters.pageResizes
@@ -219,9 +227,9 @@ extension UISuites {
 
       // A side page: close, then open.
       try await measure("page-closing", sidePage: true)
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "after page-closing", in: w)
       try await measure("page-opening", sidePage: true)
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "after page-opening", in: w)
       // ⌘→ twice quickly, the open reversing the close before the main card has moved: the side card ends at rest, and
       // its shown translation never gets near past the window's edge on the way.
       if let sideHost, let restSide = sidePageView().map(windowFrame) {
@@ -230,7 +238,7 @@ extension UISuites {
         app.toggleSplitScreen()
         // Right as the close starts, before the main card's first move (tens of ms later).
         let started = ProcessInfo.processInfo.systemUptime
-        while sideHost.phase != .leaving, ProcessInfo.processInfo.systemUptime - started < 1 { await ctx.sleep(0.001) }
+        _ = await ctx.poll(timeout: 1, interval: 0.001) { sideHost.phase == .leaving }
         let moved = windowFrame(mainContainer).maxX - edgeAtRest
         app.toggleSplitScreen()
         ctx.log(String(format: "⌘→ twice: reversed %.0f ms after the close, the main card moved %.1f pt by then, side card at %.1f pt",
@@ -239,43 +247,50 @@ extension UISuites {
         let until = ProcessInfo.processInfo.systemUptime + 0.8
         while ProcessInfo.processInfo.systemUptime < until {
           farthest = max(farthest, sideHost.shownTranslation)
-          await ctx.sleep(0.004)
+          await ctx.sleep(0.004)   // 0.8 s motion-sampling window tracking peak translation during reversal
         }
         ctx.expect(sideHost.phase == .shown && sideHost.shownTranslation < 0.5, "⌘→ twice: the side card is back at rest", "\(sideHost.phase)")
         ctx.expect(farthest < away * 0.75, "⌘→ twice: the side card doesn't jump past the window's edge",
                    String(format: "%.0f pt at most (past the edge: %.0f)", farthest, away))
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "after double cmd-right", in: w)
       }
       // The window resized with the panel closed (where the card rests moves; while it's away its host isn't given that),
       // then ⌘→: the side card opens at the new place, the side page beside the main card on every frame, sized once.
-      if sideHost != nil {
+      if let sideHost {
         app.toggleSplitScreen()
-        await ctx.sleep(1.0)
+        try await ctx.waitUntil("panel closed before resize", timeout: 3) { sideHost.phase == .hidden }
+        try await self.windowAtRest(ctx, "panel closed before resize settled", in: w)
         let frameWas = w.frame
         defer { w.setFrame(frameWas, display: true) }
-        let givenWas = sideHost?.given.place?.card
+        let givenWas = sideHost.given.place?.card
         for step in 1...6 {
           var f = frameWas
           f.size.width -= CGFloat(step) * 20
           w.setFrame(f, display: true)
-          await ctx.sleep(0.03)
+          await ctx.sleep(0.03)   // paced live-resize sequence while closed
         }
-        await ctx.sleep(0.3)
-        ctx.log("resized closed: the hosted card's place \(sideHost?.given.place?.card == givenWas ? "waited" : "was given") meanwhile")
+        try await self.windowAtRest(ctx, "resized closed window settled", in: w)
+        ctx.log("resized closed: the hosted card's place \(sideHost.given.place?.card == givenWas ? "waited" : "was given") meanwhile")
         try await measure("resized-page-opening", sidePage: true)
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "after resized-page-opening", in: w)
       }
       // No side page: ⌘→ shows the glass side view.
       app.actions.toggleTabInSideView(sideTab)
-      await ctx.sleep(0.5)
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      try await ctx.waitUntil("side tab returned to main", timeout: 3) { !sideTab.displayInSideView }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("panel closed before glass cases", timeout: 3) {
+          !app.rightPanel.isShowingOrOpening && (sideHost?.phase ?? .hidden) == .hidden
+        }
+      }
       try await ctx.clickRow(d, w, t["m"])
-      await ctx.sleep(1.2)
+      try await ctx.waitUntil("main page displayed before glass cases", timeout: 3) { ctx.isDisplayed(d, w, t["m"]) }
+      try await self.windowAtRest(ctx, "glass cases setup settled", in: w)
       // The panel's side view left at "side page" with none to show (as a side page in another workspace leaves it): the
       // glass Home shows under that type, and slides out like any side card.
       app.rightPanel.sideViewType = .sideWebView
       try await measure("glass-opening", sidePage: false)
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "after glass-opening", in: w)
       try await measure("glass-closing", sidePage: false)
       // Animations off (Preferences): ⌘→ shows and hides the side card at once, no slide.
       let animations = app.preferences.enableAnimations
@@ -284,15 +299,16 @@ extension UISuites {
       try await ctx.waitUntil("animations off", timeout: 2) { !AnimationPolicy.app.enabled }
       for opening in [true, false] {
         app.toggleSplitScreen()
-        try await ctx.waitUntil("⌘→ \(opening ? "opened" : "closed")", timeout: 2) { app.rightPanel.showing == opening }
-        await ctx.sleep(0.05)
+        try await ctx.waitUntil("⌘→ \(opening ? "opened" : "closed")", timeout: 2) {
+          app.rightPanel.showing == opening && (sideHost.map { $0.phase == (opening ? .shown : .hidden) } ?? true)
+        }
+        try await self.windowAtRest(ctx, "animations-off \(opening ? "open" : "close") settled", in: w)
         if let sideHost {
           ctx.expect(sideHost.phase == (opening ? .shown : .hidden), "animations off: the side card is \(opening ? "there" : "gone") at once",
                      "\(sideHost.phase)")
           ctx.expect(!opening || sideHost.shownTranslation < 0.5, "animations off: no slide",
                      String(format: "translation %.1f", sideHost.shownTranslation))
         }
-        await ctx.sleep(0.3)
       }
     }
     // The side card's page is kept while it slides out (`AppState.sideCardSliding`). A slide-out turned back (⌘→ closing,
@@ -303,7 +319,11 @@ extension UISuites {
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       ctx.onCleanup { if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() } }
       let t = try await ctx.workspace(d, "Turned back", tree: [("m", []), ("s", [])],
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
@@ -313,8 +333,11 @@ extension UISuites {
       let side = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["s"] }, "side page")
       app.actions.toggleTabInSideView(side)
       if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
-      try await ctx.waitUntil("the side page shows", timeout: 10) { app.displayedSecondaryTab === side }
-      await ctx.sleep(0.8)   // the card landed, its slide over
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        app.displayedSecondaryTab === side && !app.sideCardSlidingOut
+          && (w.contentView.flatMap(RightPanelFrames.sideCardHost(in:))?.phase ?? .shown) == .shown
+      }
+      try await self.windowAtRest(ctx, "side card landed", in: w)
       try ctx.require(!app.sideCardSlidingOut, "no slide under way")
 
       // The card starts sliding out; the side page leaves the workspace meanwhile: kept while the card slides.
@@ -323,7 +346,8 @@ extension UISuites {
       workspace.secondaryTab = nil
       app.refreshDisplayedTabs(immediately: true)
       ctx.expect(app.displayedSecondaryTab === side, "kept while the card slides out")
-      await ctx.sleep(0.5)   // the refreshes the change asks for, while it still slides
+      // Negative-assertion soak: verify delayed refreshes keep the side tab while the card is still sliding out.
+      _ = await ctx.poll(timeout: 0.5) { app.displayedSecondaryTab !== side }
       ctx.expect(app.displayedSecondaryTab === side, "still kept, still sliding")
 
       // Turned back: the card is shown again, never gone past the edge.
@@ -347,7 +371,11 @@ extension UISuites {
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
         app.rightPanel.sideViewType = sideViewWas
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Over and over", tree: [("m", []), ("s", [])],
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, t["m"])
@@ -357,15 +385,10 @@ extension UISuites {
       let content = try ctx.unwrap(w.contentView, "content view")
       let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
       app.rightPanel.sideViewType = .home
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "initial home state settled", in: w)
       @MainActor func edge() -> CGFloat { mainContainer.convert(mainContainer.bounds, to: nil).maxX }
       @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
-        let end = ProcessInfo.processInfo.systemUptime + seconds
-        while !done() {
-          if ProcessInfo.processInfo.systemUptime > end { return false }
-          await ctx.sleep(0.004)
-        }
-        return true
+        await ctx.poll(timeout: seconds, interval: 0.004, done)
       }
       let closedPlace = edge()
       var missed: [String] = []
@@ -384,7 +407,7 @@ extension UISuites {
           missed.append("round \(round): the open didn't land (main card at \(Int(last)), side card \(sideHost.phase))")
           break
         }
-        await ctx.sleep(delay)
+        await ctx.sleep(delay)   // post-landing delay schedule (35-160 ms) before closing
         app.toggleSplitScreen()
         let closed = await poll(1.5) { abs(edge() - closedPlace) < 1 && sideHost.phase == .hidden }
         if !closed {
@@ -392,7 +415,7 @@ extension UISuites {
                                round, delay * 1000, edge(), closedPlace, "\(sideHost.phase)"))
           break
         }
-        await ctx.sleep(0.1)
+        try await self.windowAtRest(ctx, "round \(round) closed settled", in: w)
       }
       ctx.expect(missed.isEmpty, "⌘→ over and over: every close soon after the side card lands slides it out, every open brings it back",
                  missed.joined(separator: "; "))
@@ -416,7 +439,7 @@ extension UISuites {
           toggle(opening)
           presses += 1
           let flipped = app.rightPanel.isShowingOrOpening == opening
-          await ctx.sleep(interval)
+          await ctx.sleep(interval)   // human toggle rhythm (80-600 ms, some reversing mid-slide)
           let phase = sideHost.phase
           // The side card on its way to the new state or there: its host moves only when the root has drawn the change (a
           // missed close leaves it landed). At rest, the main card where that state puts it. Moving, the main card may
@@ -442,7 +465,7 @@ extension UISuites {
         } else {
           app.rightPanel.sideViewType = kind
         }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "kind \(kind.rawValue) settled", in: w)
         await rhythm("⌘→ \(kind.rawValue)") { opening in
           if opening, kind != .sideWebView { app.rightPanel.sideViewType = kind }
           app.toggleSplitScreen()
@@ -482,27 +505,29 @@ extension UISuites {
       app.actions.toggleTabInSideView(sideTab)
       if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
       guard await landed(), let rest = sidePage() else { ctx.expect(false, "the side page lands", "\(sideHost.phase)"); return }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "side page landed settled", in: w)
       let gap = rest.minX - edge(), widthWas = app.rightPanel.width, frameWas = w.frame
       defer {
         if app.rightPanel.isShowingOrOpening { app.rightPanel.width = widthWas }
         w.setFrame(frameWas, display: true)
       }
       app.rightPanel.width = widthWas - 80
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 2) { sidePage().map { abs($0.minX - (rest.minX + 80)) < 1 } ?? false }
+      try await self.windowAtRest(ctx, "divider drag narrower settled", in: w)
       let dragged = sidePage()
       ctx.expect(dragged.map { abs($0.minX - edge() - gap) < 1 && abs($0.minX - (rest.minX + 80)) < 1 } ?? false,
                  "a divider drag moves the side card with the main card",
                  "side page at \(dragged.map { "\($0.minX)" } ?? "-") (was \(rest.minX)), main card's edge \(edge()), gap \(gap)")
       app.rightPanel.width = widthWas
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 2) { sidePage().map { abs($0.minX - rest.minX) < 1 } ?? false }
+      try await self.windowAtRest(ctx, "divider drag restored settled", in: w)
       app.toggleSplitScreen()
       _ = await poll(1.5) { sideHost.phase == .hidden }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "panel closed before window resize", in: w)
       var narrower = frameWas
       narrower.size.width -= 160
       w.setFrame(narrower, display: true)
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "narrower window settled", in: w)
       app.toggleSplitScreen()
       let reopened = await landed() ? sidePage() : nil
       ctx.expect(reopened.map { abs($0.minX - edge() - gap) < 1 && $0.maxX <= content.bounds.width } ?? false,
@@ -529,7 +554,11 @@ extension UISuites {
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
         app.rightPanel.sideViewType = sideViewWas
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Divider crossing", tree: [("m", [])], urls: [try ctx.fixture("/theme/red.html")])
       try await ctx.clickRow(d, w, t["m"])
       try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
@@ -537,22 +566,17 @@ extension UISuites {
       let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
       let content = try ctx.unwrap(w.contentView, "content view")
       let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "initial divider window settled", in: w)
       @MainActor func edge() -> CGFloat { mainContainer.convert(mainContainer.bounds, to: nil).maxX }
       @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
-        let end = ProcessInfo.processInfo.systemUptime + seconds
-        while !done() {
-          if ProcessInfo.processInfo.systemUptime > end { return false }
-          await ctx.sleep(0.004)
-        }
-        return true
+        await ctx.poll(timeout: seconds, interval: 0.004, done)
       }
       let closedPlace = edge()
       @MainActor func open(_ kind: SideViewType) async -> Bool {
         app.rightPanel.sideViewType = kind
         if !app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
         guard await poll(4, { sideHost.phase == .shown && edge() < closedPlace - 50 }) else { return false }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 3) { w.contentView.map { Self.layersAtRest(in: $0) } ?? true }
         return true
       }
       guard await open(.cheatSheet) else { ctx.expect(false, "the panel opens", "side card \(sideHost.phase)"); return }
@@ -564,7 +588,7 @@ extension UISuites {
         crossings += 1
         // The drag's last events are posted: the app handles them on its next turns.
         let flipped = await poll(0.15) { app.rightPanel.showing == opening }
-        await ctx.sleep(interval)
+        await ctx.sleep(interval)   // crossing hold schedule (80-550 ms, some reversing mid-spring)
         let phase = sideHost.phase
         let toward = opening ? phase == .entering || phase == .shown : phase == .leaving || phase == .hidden
         var rest = true
@@ -602,7 +626,11 @@ extension UISuites {
             await check("\(kind.rawValue) \(round), under again", opening: false, interval: next())
           }
           await gesture.release(hold: 0)
-          await ctx.sleep(0.3)
+          _ = await poll(1.5) {
+            shut ? !app.rightPanel.showing && sideHost.phase == .hidden && abs(edge() - closedPlace) < 1
+              : app.rightPanel.showing && sideHost.phase == .shown && abs(edge() - (closedPlace - inset - app.rightPanel.width)) < 1
+          }
+          try await self.windowAtRest(ctx, "\(kind.rawValue) \(round) after release", in: w)
           let stayed = shut ? !app.rightPanel.showing && sideHost.phase == .hidden && abs(edge() - closedPlace) < 1
             : app.rightPanel.showing && sideHost.phase == .shown && abs(edge() - (closedPlace - inset - app.rightPanel.width)) < 1
           if !stayed {
@@ -611,7 +639,6 @@ extension UISuites {
           }
           // From the shut panel: pressed in the gutter at the window's edge and dragged out to 300 pt.
           if shut, !app.rightPanel.isShowingOrOpening {
-            await ctx.sleep(0.2)
             let p = NSPoint(x: (closedPlace + 4).rounded(), y: a.midY.rounded())
             let fromShut = await E2EDragGesture.begin(at: p, in: w, hold: 0.05)
             await fromShut.move(to: NSPoint(x: p.x - 300, y: p.y), duration: 0.25, hz: 60)
@@ -639,19 +666,18 @@ extension UISuites {
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
         app.rightPanel.sideViewType = sideViewWas
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Docked popup", tree: [("m", [])], urls: [try ctx.fixture("/extension/page.html")])
       try await ctx.clickRow(d, w, t["m"])
       try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
       let content = try ctx.unwrap(w.contentView, "content view")
       let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
       @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
-        let end = ProcessInfo.processInfo.systemUptime + seconds
-        while !done() {
-          if ProcessInfo.processInfo.systemUptime > end { return false }
-          await ctx.sleep(0.004)
-        }
-        return true
+        await ctx.poll(timeout: seconds, interval: 0.004, done)
       }
       let extensions = try ctx.unwrap(app.extensions, "extensions")
       let probe = try await ctx.probeExtension()
@@ -667,24 +693,24 @@ extension UISuites {
             && E2EViewFrames.frame("extension.side.page", in: w) != nil
         }
         guard docked else { ctx.expect(false, "the probe's popup docks (round \(round))", "\(sideHost.phase)"); break }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "docked popup settled (round \(round))", in: w)
         app.toggleSplitScreen()  // what ⌘→ runs
-        var passes = 0, leavingPasses = 0
-        while sideHost.phase != .hidden, passes < 500 {
+        var leavingPasses = 0
+        _ = await poll(2.0) {
+          if sideHost.phase == .hidden { return true }
           if sideHost.phase == .leaving {
             leavingPasses += 1
             if page.window !== w || E2EViewFrames.frame("extension.side.page", in: w) == nil {
               popupChanged.append(String(format: "round %d: %@ at pass %d of the slide", round,
                                          page.window === w ? "the popup's box gone" : "its page out of the window", leavingPasses))
-              break
+              return true
             }
           }
-          passes += 1
-          await ctx.sleep(0.004)
+          return false
         }
         if extensions.popup != nil { extensions.closePopup() }
         _ = await poll(1.5) { sideHost.phase == .hidden }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "after popup slide-out (round \(round))", in: w)
       }
       ctx.expect(popupChanged.isEmpty, "⌘→ over a docked popup: the card slides out as the popup, its page in it",
                  popupChanged.joined(separator: "; "))
@@ -706,7 +732,7 @@ extension UISuites {
             && E2EViewFrames.frame("extension.side.page", in: w) != nil
         }
         guard docked else { backFlaws.append("round \(round): the popup didn't dock (\(sideHost.phase))"); break }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "docked popup settled (Back, round \(round))", in: w)
         // Read right after each of the run loop's Core Animation commits, not between turns, where a view made in this
         // turn's update but not yet laid out reads as missing.
         let committed = BackRunLoopCommits()
@@ -730,14 +756,14 @@ extension UISuites {
         CFRunLoopAddObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
         extensions.closePopup(returnToManager: true)
         var passes = 0, moved: String?
-        while passes < 250 {
+        _ = await poll(1.0) {
           if sideHost.phase != .shown, moved == nil { moved = "\(sideHost.phase)" }
           let list = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w) != nil
-          if E2EViewFrames.frame("extension.side.page", in: w) == nil, list, page.window !== w { break }
+          if E2EViewFrames.frame("extension.side.page", in: w) == nil, list, page.window !== w { return true }
           passes += 1
-          await ctx.sleep(0.004)
+          return false
         }
-        await ctx.sleep(0.05)
+        try await self.windowAtRest(ctx, "after Back to Extensions list (round \(round))", in: w)
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
         if committed.noBoxNoList > 0 {
           backFlaws.append("round \(round): neither the popup's box nor the list in \(committed.noBoxNoList) run-loop commits "
@@ -753,7 +779,7 @@ extension UISuites {
         }
         app.toggleSplitScreen()
         _ = await poll(1.5) { sideHost.phase == .hidden }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "panel closed after Back (round \(round))", in: w)
       }
       // Its page closed once a frame with the list was shown, never by the 1 s cap (`SidePopupBackCloser`).
       if SidePopupBackCloser.capped != cappedBefore {
@@ -776,7 +802,11 @@ extension UISuites {
         if app.focus.focusMode { app.setFocusMode(false) }
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Shell over and over", tree: [("m", []), ("s", [])],
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, t["m"])
@@ -784,7 +814,7 @@ extension UISuites {
       let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
       let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
       let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "initial frames settled", in: w)
       @MainActor func frames(_ side: Bool) -> [NSRect] {
         var out = [mainContainer.convert(mainContainer.bounds, to: nil)]
         if side, let v = app.runtime.browser(for: sideTab)?.view, v.window === w { out.append(v.convert(v.bounds, to: nil)) }
@@ -796,9 +826,7 @@ extension UISuites {
         }
       }
       @MainActor func poll(_ seconds: Double, _ done: () -> Bool) async -> Bool {
-        let end = ProcessInfo.processInfo.systemUptime + seconds
-        while !done() { if ProcessInfo.processInfo.systemUptime > end { return false }; await ctx.sleep(0.004) }
-        return true
+        await ctx.poll(timeout: seconds, interval: 0.004, done)
       }
       /// Settled: the same frames on 3 polls in a row, not `from`.
       @MainActor func settle(from: [NSRect], side: Bool) async -> [NSRect]? {
@@ -820,7 +848,7 @@ extension UISuites {
           guard await settle(from: start, side: side) != nil else {
             missed.append("\(label) round \(round): the toggle didn't move the cards (\(frames(side)))"); return
           }
-          await ctx.sleep(delay)
+          await ctx.sleep(delay)   // post-settle delay schedule (35-160 ms) before toggling back
           toggle()
           done += 1
           if !(await poll(2.0) { same(frames(side), start) }) {
@@ -830,7 +858,7 @@ extension UISuites {
             toggle(); _ = await poll(2.0) { same(frames(side), start) }
             if !same(frames(side), start) { return }
           }
-          await ctx.sleep(0.1)
+          _ = await ctx.poll(timeout: 3) { w.contentView.map { Self.layersAtRest(in: $0) } ?? true }
         }
       }
       let sidebar: @MainActor () -> Void = { delegate.toggleSidebar(nil) }
@@ -841,8 +869,11 @@ extension UISuites {
       // A side page open.
       app.actions.toggleTabInSideView(sideTab)
       if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
-      try await ctx.waitUntil("the side page shows", timeout: 10) { app.runtime.browser(for: sideTab)?.view.window === w }
-      await ctx.sleep(1.0)
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        app.runtime.browser(for: sideTab)?.view.window === w
+          && (w.contentView.flatMap(RightPanelFrames.sideCardHost(in:))?.phase ?? .shown) == .shown
+      }
+      try await self.windowAtRest(ctx, "side page open settled", in: w)
       await run("⌘← side page open", side: true, sidebar)
       await run("focus side page open", side: true, focus)
       ctx.log("\(done) undone, \(missed.count) missed")
@@ -880,7 +911,11 @@ extension UISuites {
         app.rightPanel.sideViewType = sideViewWas
         app.colorScheme = scheme
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Peek blur", tree: [("m", []), ("s", [])],
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, t["m"])
@@ -890,12 +925,12 @@ extension UISuites {
       let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
       app.actions.toggleTabInSideView(sideTab)
       if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
-      try await ctx.waitUntil("the side page shows", timeout: 10) {
-        app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w
-      }
-      await ctx.sleep(1.2)
       let content = try ctx.unwrap(w.contentView, "content view")
       let sideHost = try ctx.unwrap(RightPanelFrames.sideCardHost(in: content), "the side card's host")
+      try await ctx.waitUntil("the side page shows", timeout: 10) {
+        app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w && sideHost.phase == .shown
+      }
+      try await self.windowAtRest(ctx, "side page settled before Peek", in: w)
       // A Peek of the green page: ⌘⌥-click on a link put in the main one.
       _ = try await main.evaluateJavaScript("""
         (() => { const a = document.createElement('a'); a.id = 'pk'; a.href = '/theme/green.html'; a.textContent = 'peek';
@@ -905,15 +940,17 @@ extension UISuites {
       await E2EInput.click(at: try await ctx.windowPoint(for: "#pk", handle: main), in: w, modifiers: [.command, .option])
       try await ctx.waitUntil("Peek shows", timeout: 6) { peek() != nil }
       let p = try ctx.unwrap(peek(), "peek")
-      try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/theme/green.html" && !p.state.isLoading }
-      await ctx.sleep(1.0)
+      try await ctx.waitUntil("its page loads", timeout: 10) {
+        p.state.url?.path == "/theme/green.html" && !p.state.isLoading && p.view.superview?.layer?.mask == nil
+      }
+      try await self.windowAtRest(ctx, "Peek settled", in: w)
       // Through the pages' bands (160 pt), under the Peek's buttons (they end 8 + 4 × 36 + 3 × 8 pt below its top, which
       // is the card's, 46 pt above the page's: 130 pt into the page). 25 pt above the band's bottom, out of where the
       // main card's own blur mixes its red with the white under the band (lighter, it reads as red seen through two blurs).
       let row = w.frame.height - main.view.convert(main.view.bounds, to: nil).maxY + 135
       @MainActor func still() async -> RightPanelFrames.BlurRow? {
         guard let stream = try? await E2EWindowStream.start(w, maxFrames: 30) else { return nil }
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)   // real-time E2EWindowStream sampling window
         return await stream.stop().last.map { RightPanelFrames.blurScan($0.image, row: row, scale: w.backingScaleFactor * $0.contentScale) }
       }
       let rest = try ctx.unwrap(await still(), "a frame at rest")
@@ -923,12 +960,11 @@ extension UISuites {
 
       @MainActor func toggle(_ what: String, open: Bool) async throws {
         let stream = try await E2EWindowStream.start(w, maxFrames: 160)
-        await ctx.sleep(0.1)
+        await ctx.sleep(0.1)   // real-time E2EWindowStream pre-roll window
         let t0 = ProcessInfo.processInfo.systemUptime
         app.commandSystem?.env.run(.toggleRightPanel, keyboardShortcut: true)  // ⌘→
-        let started = ProcessInfo.processInfo.systemUptime
-        while sideHost.phase != (open ? .shown : .hidden), ProcessInfo.processInfo.systemUptime - started < 1.5 { await ctx.sleep(0.005) }
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 1.5, interval: 0.005) { sideHost.phase == (open ? .shown : .hidden) }
+        await ctx.sleep(0.4)   // real-time E2EWindowStream post-roll window
         let frames = await stream.stop()
         var lines: [String] = [], worstPink: CGFloat = 0, worstPure: CGFloat = 0, worst = -1, moving = 0
         var edges: [(index: Int, x: CGFloat)] = []
@@ -965,19 +1001,19 @@ extension UISuites {
       }
       for round in 1...2 {
         try await toggle("peek-close-\(round)", open: false)
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "after peek-close-\(round)", in: w)
         try await toggle("peek-open-\(round)", open: true)
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "after peek-open-\(round)", in: w)
       }
       // The Peek closed with the panel open: the side card clear; back (Undo): blurred again.
       closePeek()
       try await ctx.waitUntil("Peek closed", timeout: 3) { peek() == nil }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "Peek closed settled", in: w)
       let clear = try ctx.unwrap(await still(), "a frame with no Peek")
       ctx.expect(clear.pureBlue > 100 && clear.pink <= 3, "the Peek closed: the side card's blur has gone", "\(clear)")
       app.undo()
       try await ctx.waitUntil("Peek back", timeout: 6) { peek() != nil }
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "Peek restored settled", in: w)
       let back = try ctx.unwrap(await still(), "a frame with the Peek back")
       ctx.expect(back.blurredBlue > 100 && back.pureBlue <= 3 && back.pink <= 3, "the Peek back: the side card blurred again", "\(back)")
     }
@@ -1036,7 +1072,11 @@ extension UISuites {
         if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
         app.colorScheme = scheme
       }
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("initial panel closed", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+        try await self.windowAtRest(ctx, "initial panel closed settled", in: w)
+      }
       let t = try await ctx.workspace(d, "Perf", tree: [("m", []), ("s", [])],
                                       urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, t["m"])
@@ -1060,13 +1100,13 @@ extension UISuites {
         }
         app.preferences.buttonLayout = .standard
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 1040, height: frame.height), display: true)
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "pinned extensions window settled", in: w)
         let shown = made.filter { UIAnchors.visibleFrame("extension.pinned.\(t.ws).\($0.id)", in: w) != nil }.count
         ctx.log("pins: \(shown) of \(made.count) pinned shown with the panel closed")
       }
       let main = try ctx.unwrap(d.e2eBrowser(tabID: t["m"]), "main browser")
       let sideTab = try ctx.unwrap(app.library.workspaces.flatMap(\.tabs).first { $0.id.uuidString == t["s"] }, "side page")
-      await ctx.sleep(1.2)
+      try await self.windowAtRest(ctx, "perf setup settled", in: w)
       let content = try ctx.unwrap(w.contentView, "content view")
       let mainContainer = try ctx.unwrap(main.view.superview, "main page container")
       @MainActor func windowFrame(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
@@ -1097,14 +1137,14 @@ extension UISuites {
         }
         let stream = recording ? try await E2EWindowStream.start(w) : nil
         let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)   // real-time capture pre-roll window
         ShellPerfCounters.reset()
         let layoutsAtKey = SidebarCellCounters.rootLayouts
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         let key = ProcessInfo.processInfo.systemUptime
         let cpuAtKey = RightPanelFrames.mainThreadCPU()
         app.toggleSplitScreen()  // what ⌘→ runs (`toggleRightPanel`)
-        await ctx.sleep(1.0)
+        await ctx.sleep(1.0)   // real-time capture recording window across full slide transition
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
         let layouts = SidebarCellCounters.rootLayouts - layoutsAtKey, resizes = ShellPerfCounters.pageResizes
         let frames: [(time: TimeInterval, image: CGImage?, contentScale: CGFloat)] = if let stream {
@@ -1145,20 +1185,23 @@ extension UISuites {
       try await ctx.waitUntil("the side page shows", timeout: 10) {
         app.displayedSecondaryTab === sideTab && app.runtime.browser(for: sideTab)?.view.window === w
       }
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "perf side page settled", in: w)
       for _ in 0..<10 {
-        try await toggle("page close"); await ctx.sleep(0.6)
-        try await toggle("page open"); await ctx.sleep(0.6)
+        try await toggle("page close"); await ctx.sleep(0.6)   // perf inter-toggle cooldown
+        try await toggle("page open"); await ctx.sleep(0.6)    // perf inter-toggle cooldown
       }
       // The glass side view.
       app.actions.toggleTabInSideView(sideTab)
-      await ctx.sleep(0.5)
-      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      try await ctx.waitUntil("side tab returned to main", timeout: 3) { !sideTab.displayInSideView }
+      if app.rightPanel.isShowingOrOpening {
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("panel closed before glass perf", timeout: 3) { !app.rightPanel.showing && !app.rightPanel.isShowingOrOpening }
+      }
       try await ctx.clickRow(d, w, t["m"])
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "perf glass setup settled", in: w)
       for _ in 0..<10 {
-        try await toggle("glass open"); await ctx.sleep(0.6)
-        try await toggle("glass close"); await ctx.sleep(0.6)
+        try await toggle("glass open"); await ctx.sleep(0.6)   // perf inter-toggle cooldown
+        try await toggle("glass close"); await ctx.sleep(0.6)  // perf inter-toggle cooldown
       }
       for kind in ["page open", "page close", "glass open", "glass close"] {
         let some = toggles.filter { $0.kind == kind }

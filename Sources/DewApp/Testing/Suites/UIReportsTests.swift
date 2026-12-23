@@ -57,20 +57,15 @@ extension UISuites {
 
       // What the person wrote (typing needs the app in front; the sheet takes the kept draft).
       backend.reports.drafts[.problem] = "Pages go blank after my Mac wakes from sleep."
-      // The card slides in: click once it's still (two reads 0.25 s apart agree).
-      var reportIt = try ctx.unwrap(E2EViewFrames.frame("sidebar.crashNote.reportIt", in: w), "Report it")
-      try await ctx.waitUntil("the card settles", timeout: 3) {
-        await ctx.sleep(0.25)
-        guard let now = E2EViewFrames.frame("sidebar.crashNote.reportIt", in: w) else { return false }
-        defer { reportIt = now }
-        return now == reportIt
-      }
+      // The card slides in: click once it's still.
+      try await self.taggedAtRest(ctx, "sidebar.crashNote.reportIt", "crash note card settled", in: w)
+      let reportIt = try ctx.unwrap(E2EViewFrames.frame("sidebar.crashNote.reportIt", in: w), "Report it")
       await E2EInput.click(at: NSPoint(x: reportIt.midX, y: reportIt.midY), in: w)
       try await ctx.waitUntil("the send sheet", timeout: 3) {
         if case .report(let request)? = env.modals.modal { return request.fromCrashNote } else { return false }
       }
       try await ctx.waitUntil("its crash report, ticked", timeout: 5) { E2EViewFrames.frame("report.includeCrash", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "send sheet settled", in: w)
       ctx.capture(w, "reports-send-sheet")
 
       let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
@@ -104,25 +99,25 @@ extension UISuites {
       ctx.expectEqual(notices, [code], "not twice")
 
       env.modals.present(.help)
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "help modal settled", in: w)
       ctx.capture(w, "reports-help")
       app.colorScheme = .light
       env.modals.present(.reports(code: nil))
       try await ctx.waitUntil("the report in the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(code)", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.waitAppearance(ctx, in: w, dark: false)
       ctx.capture(w, "reports-list")
       app.colorScheme = .dark
-      await ctx.sleep(0.8)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "reports-list-dark")
       app.colorScheme = .light
-      await ctx.sleep(0.8)
+      try await self.waitAppearance(ctx, in: w, dark: false)
       let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.\(code)", in: w), "the row")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
       try await ctx.waitUntil("read: no longer unread", timeout: 5) { backend.reports.unread == 0 }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "reports thread light settled", in: w)
       ctx.capture(w, "reports-thread")
       app.colorScheme = .dark
-      await ctx.sleep(0.8)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "reports-thread-dark")
       app.colorScheme = .light
       let state = try ctx.unwrap(try await E2EDew.mock(ctx, "GET", "/__mock/reports").array?.first, "the report")
@@ -164,7 +159,7 @@ extension UISuites {
       @MainActor func thread(_ code: String, ready id: String) async throws {
         env.modals.present(.reports(code: code))
         try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.taggedView(id, in: w) != nil }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "report thread settled", in: w)
       }
       @MainActor func button(_ id: String) throws -> PromptCard.ActionButton {
         try ctx.unwrap(E2EViewFrames.taggedView(id, in: w)?.superview as? PromptCard.ActionButton, id)
@@ -197,7 +192,7 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: update.midX, y: update.midY), in: w)
       try await ctx.waitUntil("Your reports closes", timeout: 3) { env.modals.modal == nil }
       try await ctx.waitUntil("Updates are off", timeout: 3) { app.toasts.visibleToasts.contains { $0.title == "Updates are off" } }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "updates-off toast settled", in: w)
       _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-update-dew-pressed-no-updater")
     }
 
@@ -247,7 +242,7 @@ extension UISuites {
       @MainActor func openThread() async throws {
         env.modals.present(.reports(code: sent.code))
         try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.frame("report.thread.show.2.2", in: w) != nil }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "report thread settled", in: w)
       }
       try await openThread()
       // Design rule K3: each reply's buttons side by side at one width (128 pt at least), at the row's trailing end,
@@ -278,10 +273,10 @@ extension UISuites {
       // The thread scrolled to its end: the line above a single Show me, and three buttons (a screen capture: the
       // dialog's glass draws whole).
       if let last = E2EViewFrames.taggedView("report.thread.show.2.0", in: w) { last.scrollToVisible(last.bounds) }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "thread scrolled to end", in: w)
       _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-thread-end")
       if let top = E2EViewFrames.taggedView("report.thread.show.0.0", in: w) { top.scrollToVisible(top.bounds) }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "thread scrolled to top", in: w)
 
       // Show me on the switch: Settings at Pages & Links, the box on its row, the card the Dew team's.
       let settingsButton = try ctx.unwrap(E2EViewFrames.frame("report.thread.show.0.0", in: w), "Show me")
@@ -292,7 +287,7 @@ extension UISuites {
       try await ctx.waitUntil("the box on the switch", timeout: 5) { GuidePlayer.shared.pointedAt?.id == "settings.preview-links" }
       ctx.expectEqual(GuidePlayer.shared.look.byline, "Dew team", "the card is the Dew team's")
       ctx.expectEqual(GuidePlayer.shared.cardNote, "Turn this on to see a link's address when you hover it.", "the team's note")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "guide card on switch settled", in: w)
       _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-settings-card")
       // The person flips it: a click on the row's switch.
       @MainActor func firstSwitch(in view: NSView) -> NSSwitch? {
@@ -307,7 +302,7 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: at.midX, y: at.midY), in: w)
       try await ctx.waitUntil("its ✓ once the switch is on", timeout: 3) { GuidePlayer.shared.stepDone }
       ctx.expectEqual(DewSettings.setting("preview-links")?.get(env), "true", "the click turned it on")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "guide card done settled", in: w)
       _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-settings-done")
       try await ctx.waitUntil("then the card goes", timeout: 6) { !GuidePlayer.shared.isPlaying }
       env.modals.dismiss()
@@ -321,7 +316,7 @@ extension UISuites {
       try await ctx.waitUntil("the box on New workspace", timeout: 5) { GuidePlayer.shared.pointedAt?.id == "sidebar.newWorkspace" }
       ctx.expect(env.modals.modal == nil, "Your reports closed")
       ctx.expect(app.layout.guideHoldsSidebar && app.layout.sidebarVisible, "the hidden sidebar shows while the box is on it")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "guide card on sidebar settled", in: w)
       _ = ctx.captureScreen(w.screen ?? NSScreen.main!, "report-show-sidebar")
       GuidePlayer.shared.end()
       try await ctx.waitUntil("the sidebar hidden again", timeout: 3) { !app.layout.guideHoldsSidebar && !app.layout.sidebarVisible }
@@ -365,7 +360,7 @@ extension UISuites {
       // As the person goes: Your reports, then the report's row.
       env.modals.present(.reports(code: nil))
       try await ctx.waitUntil("the report in the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(sent.code)", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "reports list settled", in: w)
       let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.\(sent.code)", in: w), "the row")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
       @MainActor func labels(in view: NSView) -> [String] {
@@ -406,7 +401,12 @@ extension UISuites {
       }
 
       await E2EInput.click(at: point, in: w)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 2) { field.currentEditor() != nil }
+      // Negative soak: verify the click does not dismiss the thread modal.
+      _ = await ctx.poll(timeout: 0.3) {
+        if case .reports? = env.modals.modal { return field.window !== w }
+        return true
+      }
       var open = false
       if case .reports? = env.modals.modal { open = field.window === w }
       ctx.expect(open, "the thread stays open after a click in the answer field", "modal: \(String(describing: env.modals.modal))")
@@ -455,15 +455,13 @@ extension UISuites {
       try await threadShows("the report's thread from dew://report")
       ctx.expectEqual(pages(), before, "no page opened for them")
 
-      // Any other dew:// address from another app: nothing opens (watched from before, every 50 ms for a second).
+      // Any other dew:// address from another app: nothing opens (watched for a second).
       delegate.open(try ctx.unwrap(URL(string: "dew://extensions"), "dew://extensions"))
-      for _ in 0..<20 {
-        ctx.expect(pages() == before && env.modals.modal == nil, "nothing opened for dew://extensions")
-        await ctx.sleep(0.05)
-      }
+      let openedExtensions = await ctx.poll(timeout: 1.0, interval: 0.05) { pages() != before || env.modals.modal != nil }
+      ctx.expect(!openedExtensions && pages() == before && env.modals.modal == nil, "nothing opened for dew://extensions")
       delegate.open(try ctx.unwrap(URL(string: "dew://report/not-a-code"), "a bad code"))
-      await ctx.sleep(0.3)
-      ctx.expect(pages() == before && env.modals.modal == nil, "nothing opened for a code that can't be one")
+      let openedBad = await ctx.poll(timeout: 0.3, interval: 0.05) { pages() != before || env.modals.modal != nil }
+      ctx.expect(!openedBad && pages() == before && env.modals.modal == nil, "nothing opened for a code that can't be one")
 
       // Signed out: the link waits, and the report opens once its account signs in.
       try E2EDew.signOut(ctx)
@@ -511,7 +509,7 @@ extension UISuites {
       for dark in [false, true] {
         app.preferences.colorScheme = dark ? .dark : .light
         app.updatePalette()
-        await ctx.sleep(0.6)
+        try await self.waitAppearance(ctx, in: w, dark: dark)
         ctx.capture(w, "reports-fixed-in-next-update-\(dark ? "dark" : "light")")
       }
       app.preferences.colorScheme = scheme
@@ -524,7 +522,7 @@ extension UISuites {
                                                 releases: [.init(build: 44, version: "0.0.41", notes: ["Split view keeps both pages' zoom"])],
                                                 fromVersion: "0.0.40", fixesAfter: 43, fixesThrough: 44, afterUpdate: true)))
       try await ctx.waitUntil("Fixed for you", timeout: 5) { E2EViewFrames.frame("whatsNew.fixed", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "what's new settled", in: w)
       ctx.capture(w, "whats-new-fixed-what-you-reported")
       ctx.expect(E2EViewFrames.frame("whatsNew.added", in: w) == nil, "no ideas among them")
     }
@@ -549,12 +547,12 @@ extension UISuites {
         app.modals.present(.whatsNew(WhatsNewCard(version: "0.0.20", build: 20, releases: releases, earlier: earlier,
                                                   fromVersion: "0.0.19", fixesAfter: 19, fixesThrough: 20, afterUpdate: true)))
         try await ctx.waitUntil("the card's notes", timeout: 5) { E2EViewFrames.frame("whatsNew.list", in: w) != nil }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "what's new card settled", in: w)
       }
       @MainActor func click(_ title: String) async throws {
         let button = try await ctx.visibleControl("promptModal.button.\(title)", in: w, title)
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "what's new after \(title)", in: w)
       }
 
       // The fixed height is a release heading over three two-line notes as drawn (a skipped release gets its heading).
@@ -588,7 +586,7 @@ extension UISuites {
       @MainActor func count(_ key: String) -> Int { (stats()[key] as? Int) ?? 0 }
       try ctx.require((stats()["installed"] as? Bool) == true, "the recorder is installed with the engine's pump")
       DewEngineBootstrap.resetMainFreezeBudgetForTesting()
-      await ctx.sleep(1.5)  // the launch's own freezes are recorded by now
+      await ctx.sleep(1.5)  // settle so any launch freezes are recorded before the baseline
       let recordedBefore = count("recorded")
       let kept = services.flightRecorder.freezes.count
       let journalBefore = FlightJournal.shared.events().filter { $0.kind == .freeze }.count
@@ -622,12 +620,13 @@ extension UISuites {
                                                 keyCode: 80), "a key event")
       NSApp.postEvent(key, atStart: false)
       usleep(400_000)
-      await ctx.sleep(1)
+      await ctx.sleep(1)  // gap separating the 400 ms freeze from the 150 ms hold
       usleep(150_000)
       try await ctx.waitUntil("the 400 ms hold is recorded", timeout: 15) {
         services.flightRecorder.freezes.dropFirst(kept).contains(where: held)
       }
-      await ctx.sleep(1.5)  // time for a second record, if the 150 ms hold made one
+      // Negative soak: verify the 150 ms hold does not produce a second freeze record.
+      _ = await ctx.poll(timeout: 1.5) { services.flightRecorder.freezes.dropFirst(kept).filter(held).count > 1 }
       let ours = services.flightRecorder.freezes.dropFirst(kept).filter(held)
       ctx.expectEqual(ours.count, 1, "one record for the two holds: the 400 ms one")
       let freeze = try ctx.unwrap(ours.first, "the record")
@@ -685,7 +684,7 @@ extension UISuites {
       // above: a hold just past 250 ms can end before a late watcher looks on a loaded Mac, and is then counted only
       // in the totals.)
       DewEngineBootstrap.resetMainFreezeBudgetForTesting()
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)  // settle after resetting the freeze budget
       let recorded = count("recorded")
       let notRecorded = count("notRecorded")
       @MainActor func counts() -> String {
@@ -695,7 +694,7 @@ extension UISuites {
       ctx.log("before the seven holds: \(counts())")
       for _ in 0..<7 {
         usleep(400_000)
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.6)  // gap so the watcher records each 400 ms hold separately
       }
       ctx.onCleanup { ctx.log("after the seven holds: \(counts())") }
       try await ctx.waitUntil("six recorded", timeout: 10) { count("recorded") - recorded >= 6 }
@@ -709,7 +708,7 @@ extension UISuites {
       let services = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.services, "services")
       @MainActor func stats() -> [String: Any] { DewEngineBootstrap.mainFreezes(services.engine) }
       @MainActor func count(_ key: String) -> Double { (stats()[key] as? NSNumber)?.doubleValue ?? 0 }
-      await ctx.sleep(2)
+      await ctx.sleep(2)  // warmup before measuring watcher overhead
       @MainActor func measure(_ name: String, during: () async -> Void) async {
         let (c0, t0, p0) = (count("checkpoints"), count("watcherTicks"), count("watcherParks"))
         let cpu0 = count("watcherCPUMs")
@@ -722,7 +721,7 @@ extension UISuites {
         ctx.metric("main_freeze.\(name).watcher_cpu_us_per_s", (count("watcherCPUMs") - cpu0) * 1000 / elapsed, unit: "us")
         ctx.log("\(name): \(Int(count("freezes"))) freezes so far")
       }
-      await measure("idle") { await ctx.sleep(10) }
+      await measure("idle") { await ctx.sleep(10) }  // 10 s real-time idle measurement window
       // Scroll events through sendEvent: each one's delay is measured on the way in.
       await measure("scrolling") {
         for i in 0..<200 {
@@ -730,7 +729,7 @@ extension UISuites {
              let event = NSEvent(cgEvent: e) {
             NSApp.postEvent(event, atStart: false)
           }
-          await ctx.sleep(0.05)
+          await ctx.sleep(0.05)  // 20 Hz pacing across the 10 s scrolling measurement window
         }
       }
       ctx.expect(true, "measured")
@@ -752,7 +751,7 @@ extension UISuites {
 
       // Two samples (the second has rates), a page that stopped responding, and a log line naming an address and the home folder.
       await services.recordHealth()
-      await ctx.sleep(1)
+      await ctx.sleep(1)  // 1 s real-time interval between health samples so the second computes rates
       await services.recordHealth()
       FlightJournal.shared.note(.pageNotResponding, site: "stuck.example.com")
       Logger(subsystem: "com.dewbrowser.macos", category: "e2e")
@@ -773,13 +772,13 @@ extension UISuites {
         ctx.capture(w, "reports-send-sheet-health-missing")
         throw error
       }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "slow report sheet settled", in: w)
       ctx.capture(w, "reports-send-sheet-health")
 
       // Recent problems unticked: it stays on the Mac.
       let problems = try ctx.unwrap(E2EViewFrames.frame("report.includeProblems", in: w), "Recent problems")
       await E2EInput.click(at: NSPoint(x: problems.minX + 7, y: problems.midY), in: w)
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "after unticking recent problems", in: w)
       let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: send.midX, y: send.midY), in: w)
       try await ctx.waitUntil("the report reached the server", timeout: 10) {
@@ -845,7 +844,7 @@ extension UISuites {
       backend.reports.drafts[.problem] = "The page went blank."
       env.run(.openFeedbackForm)
       try await ctx.waitUntil("the sheet, its log still being read", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "send sheet settled while reading log", in: w)
       ctx.expect(E2EViewFrames.frame("report.includeLog", in: w) == nil, "the log's row isn't in yet")
       let send = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: send.midX, y: send.midY), in: w)
@@ -861,10 +860,10 @@ extension UISuites {
         }
         throw error
       }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "send waiting for log light settled", in: w)
       ctx.capture(w, "reports-send-waits-for-log-light")
       app.colorScheme = .dark
-      await ctx.sleep(0.8)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "reports-send-waits-for-log-dark")
       app.colorScheme = .light
       ctx.expect(E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil, "still waiting after the screenshots")
@@ -881,7 +880,7 @@ extension UISuites {
       backend.reports.drafts[.problem] = "Still blank."
       env.run(.openFeedbackForm)
       try await ctx.waitUntil("the sheet again", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "second send sheet settled", in: w)
       let again = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
       try await ctx.waitUntil("Send waits", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
@@ -896,7 +895,7 @@ extension UISuites {
       backend.reports.drafts[.problem] = "Blank without the log."
       env.run(.openFeedbackForm)
       try await ctx.waitUntil("the sheet a third time", timeout: 5) { E2EViewFrames.frame("report.sendReady", in: w) != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "third send sheet settled", in: w)
       let third = try ctx.unwrap(E2EViewFrames.frame("report.send", in: w), "Send")
       await E2EInput.click(at: NSPoint(x: third.midX, y: third.midY), in: w)
       try await ctx.waitUntil("Send waits again", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
@@ -931,7 +930,7 @@ extension UISuites {
       app.colorScheme = .light
       // As short as the window gets on a small screen with the Dock: the sheet's full height doesn't fit.
       w.setFrame(NSRect(x: frame.minX, y: frame.maxY - 620, width: frame.width, height: 620), display: true)
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "window resized to 620 pt", in: w)
 
       // A standard wide modal's buttons, for the send sheet's to match (screenshots side by side).
       env.modals.present(.modalAlert(ModalContent(title: "Archive this workspace?", icon: .symbol("archivebox.fill"),
@@ -940,15 +939,16 @@ extension UISuites {
                                                             ModalButton(title: "Cancel", style: .cancelAction) {}]), large: true))
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         ctx.capture(w, "modal-standard-buttons-\(scheme.rawValue)")
       }
       app.colorScheme = .light
       env.modals.dismiss()
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("standard modal dismissed", timeout: 3) { env.modals.modal == nil }
+      try await self.windowAtRest(ctx, "standard modal dismissed settled", in: w)
 
       await services.recordHealth()
-      await ctx.sleep(1)
+      await ctx.sleep(1)  // 1 s real-time interval between health samples so the second computes rates
       await services.recordHealth()
       FlightJournal.shared.note(.pageNotResponding, site: "stuck.example.com")
       backend.reports.drafts[.problem] = "Everything stutters when I switch workspaces."
@@ -959,7 +959,7 @@ extension UISuites {
       try await ctx.waitUntil("health, problems and the log", timeout: 30) {
         ["report.includeHealth", "report.includeProblems", "report.includeLog"].allSatisfy { E2EViewFrames.frame($0, in: w) != nil }
       }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "slow report sheet in short window settled", in: w)
 
       let height = try ctx.unwrap(w.contentView?.bounds.height, "the window's height")
       let text = try ctx.unwrap(E2EViewFrames.frame("report.text", in: w), "the text field")
@@ -986,12 +986,22 @@ extension UISuites {
       @MainActor func fades() -> (above: Bool, below: Bool) {
         (E2EViewFrames.frame("report.sentScroll.fadeAbove", in: w) != nil, E2EViewFrames.frame("report.sentScroll.fadeBelow", in: w) != nil)
       }
-      @MainActor func scroll(_ dy: CGFloat, times: Int) async {
-        for _ in 0..<times {
-          E2EInput.scroll(dy: dy, at: NSPoint(x: list.midX, y: list.midY), in: w)
-          await ctx.sleep(0.15)
+      @MainActor func scroll(_ dy: CGFloat, times: Int) async throws {
+        let sentScroll = w.contentView.flatMap { root in
+          UISuites.firstDescendant(of: NSScrollView.self, in: root) {
+            let f = $0.convert($0.bounds, to: nil)
+            return abs(f.minX - list.minX) < 8 && abs(f.height - list.height) < 8
+          }
         }
-        await ctx.sleep(0.6)
+        for _ in 0..<times {
+          let beforeY = sentScroll?.contentView.bounds.origin.y
+          E2EInput.scroll(dy: dy, at: NSPoint(x: list.midX, y: list.midY), in: w)
+          _ = await ctx.poll(timeout: 0.15, interval: 0.02) {
+            guard let sentScroll, let beforeY else { return false }
+            return abs(sentScroll.contentView.bounds.origin.y - beforeY) > 0.5
+          }
+        }
+        try await self.windowAtRest(ctx, "sent list scroll settled", in: w)
       }
       ctx.expect(fades() == (false, true), "at the top, the bottom edge fades (more below) and the top doesn't", "\(fades())")
       // Scroll bars always shown (System Settings, or a mouse): the system's scroller, not the drawn thumb.
@@ -1009,12 +1019,12 @@ extension UISuites {
       ctx.capture(w, "reports-send-sheet-short-top-light")
 
       // Partway: both edges fade.
-      await scroll(-40, times: 1)
+      try await scroll(-40, times: 1)
       ctx.expect(fades() == (true, true), "partway, both edges fade", "\(fades())")
       ctx.capture(w, "reports-send-sheet-short-middle-light")
 
       // Scrolled to the end: the last row whole, inside the list, and the text field and Send where they were.
-      await scroll(-120, times: 6)
+      try await scroll(-120, times: 6)
       ctx.expect(fades() == (true, false), "at the end, the top edge fades (more above) and the bottom doesn't", "\(fades())")
       if overlay {
         let thumbEnd = E2EViewFrames.frame("report.sentScroll.indicator", in: w)
@@ -1029,16 +1039,17 @@ extension UISuites {
       ctx.expectEqual(E2EViewFrames.frame("report.text", in: w)?.maxY, text.maxY, "the text field stays put")
       ctx.capture(w, "reports-send-sheet-short-bottom-light")
       app.colorScheme = .dark
-      await ctx.sleep(0.8)
+      try await self.waitAppearance(ctx, in: w, dark: true)
       ctx.capture(w, "reports-send-sheet-short-bottom-dark")
-      await scroll(40, times: 1)
+      try await scroll(40, times: 1)
       ctx.capture(w, "reports-send-sheet-short-middle-dark")
-      await scroll(120, times: 6)
+      try await scroll(120, times: 6)
       ctx.expect(fades() == (false, true), "back at the top, only the bottom fades", "\(fades())")
       ctx.capture(w, "reports-send-sheet-short-top-dark")
       app.colorScheme = .light
       env.modals.dismiss()
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("short report sheet dismissed", timeout: 3) { env.modals.modal == nil }
+      try await self.windowAtRest(ctx, "short report sheet dismissed settled", in: w)
 
       // Scroll bars always shown (a mouse, or System Settings): the rows end before the system's scroller, so See
       // everything and each row's right end are whole ("See everyth" when they were laid out under it).
@@ -1049,7 +1060,7 @@ extension UISuites {
       @MainActor func views(_ view: NSView?) -> [NSView] { guard let view else { return [] }; return [view] + view.subviews.flatMap(views) }
       @MainActor func everything() -> [NSView] { views(w.contentView) + (w.childWindows ?? []).flatMap { views($0.contentView) } }
       try await ctx.waitUntil("the sheet with See everything", timeout: 10) { everything().contains { $0 is ReportSheet.SentHeader } }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "legacy scroller sheet settled", in: w)
       let all = everything()
       let sentScroll = try ctx.unwrap(all.lazy.compactMap { $0 as? ReportSheet.SentScroll }.first, "Sent with it")
       let scrollView = try ctx.unwrap(sentScroll.subviews.lazy.compactMap { $0 as? NSScrollView }.first, "its scroll view")
@@ -1063,18 +1074,19 @@ extension UISuites {
       ctx.expect(!rowEnds.isEmpty && rowEnds.allSatisfy { $0 <= visible.maxX + 0.5 }, "every row ends before it", "\(rowEnds.map { Int($0) }) ≤ \(Int(visible.maxX))")
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         ctx.capture(w, "reports-send-sheet-legacy-scroller-\(scheme.rawValue)")
       }
       app.colorScheme = .light
       env.modals.dismiss()
       ReportSheet.SentScroll.forcedLegacy = nil
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("legacy scroller sheet dismissed", timeout: 3) { env.modals.modal == nil }
+      try await self.windowAtRest(ctx, "legacy scroller sheet dismissed settled", in: w)
 
       // An idea: two rows, no scrolling, the sheet its own height.
       env.run(.suggestIdea)
       try await ctx.waitUntil("the idea sheet", timeout: 5) { E2EViewFrames.frame("report.sentScroll", in: w) != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "idea sheet settled", in: w)
       let ideaList = try ctx.unwrap(E2EViewFrames.frame("report.sentScroll", in: w), "the idea's list")
       ctx.expect(ideaList.height < 90, "the idea's list is as tall as its two rows (\(Int(ideaList.height)) pt)")
       // No edge fade on a list that doesn't scroll: its last row is drawn whole (the fade masks it, so look at the pixels:
@@ -1147,10 +1159,10 @@ extension UISuites {
       @MainActor func identified(_ id: String) -> [NSView] { shownViews().filter { $0.accessibilityIdentifier() == id } }
       /// Light, then dark (`<name>-dark`), for design rule P1: cropped to `around`'s views and 24 pt round them (the
       /// part that changed), else the window.
-      @MainActor func captureBoth(_ name: String, around: @escaping @MainActor () -> [NSView] = { [] }) async {
+      @MainActor func captureBoth(_ name: String, around: @escaping @MainActor () -> [NSView] = { [] }) async throws {
         for (scheme, suffix) in [(ColorSchemeSetting.light, ""), (ColorSchemeSetting.dark, "-dark")] {
           app.colorScheme = scheme
-          if scheme == .dark { await ctx.sleep(0.6) }
+          try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
           let views = around().filter { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
           guard let window = views.first?.window else { ctx.capture(w, name + suffix); continue }
           PixelScreen.grabbed(window, name + suffix)
@@ -1164,15 +1176,15 @@ extension UISuites {
           }
         }
         app.colorScheme = .light
-        await ctx.sleep(0.4)
+        try await self.waitAppearance(ctx, in: w, dark: false)
       }
       /// The same with Reduce Transparency and Increase Contrast on (design rule P3), for this run alone.
-      @MainActor func captureAccessible(_ name: String, around: @escaping @MainActor () -> [NSView]) async {
+      @MainActor func captureAccessible(_ name: String, around: @escaping @MainActor () -> [NSView]) async throws {
         MaxGlass.showDisplayOptionsForTests(increaseContrast: true, reduceTransparency: true)
-        await ctx.sleep(0.8)
-        await captureBoth(name, around: around)
+        try await self.windowAtRest(ctx, "accessible display options settled", in: w)
+        try await captureBoth(name, around: around)
         MaxGlass.showMacDisplayOptionsForTests()
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "restored display options settled", in: w)
       }
       @MainActor func labels(_ view: NSView?) -> [String] {
         guard let view else { return [] }
@@ -1190,7 +1202,7 @@ extension UISuites {
       backend.reports.drafts[.problem] = "The sidebar goes blank after I drag a page between workspaces. Screenshot attached."
       env.modals.present(.report(ReportRequest(kind: .problem)))
       try await ctx.waitUntil("the send sheet's Add link", timeout: 5) { E2EViewFrames.frame("report.media.add", in: w) != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "media send sheet settled", in: w)
       ctx.capture(w, "reports-media-send-sheet-before")
       let draft = try ctx.unwrap(strips().first?.draft, "the sheet's pictures")
 
@@ -1226,17 +1238,17 @@ extension UISuites {
         ctx.expect(props?[kCGImagePropertyGPSDictionary] == nil, "\(item.name) goes without its location")
       }
       try await ctx.waitUntil("their chips", timeout: 3) { E2EViewFrames.frame("report.media.chip.2", in: w) != nil }
-      await ctx.sleep(0.4)
-      await captureBoth("reports-media-send-sheet-after", around: { strips() })
-      await captureAccessible("reports-media-strip-rt-ic", around: { strips() })
+      try await self.windowAtRest(ctx, "media chips settled", in: w)
+      try await captureBoth("reports-media-send-sheet-after", around: { strips() })
+      try await captureAccessible("reports-media-strip-rt-ic", around: { strips() })
 
       // A drag over the sheet shows where it goes.
       var sheetView: NSView? = strips().first
       while let view = sheetView, !(view is ReportSheet) { sheetView = view.superview }
       let sheet = try ctx.unwrap(sheetView as? ReportSheet, "the send sheet")
       sheet.dropOutlineShown = true
-      await ctx.sleep(0.3)
-      await captureBoth("reports-media-drop")
+      try await self.windowAtRest(ctx, "drop outline settled", in: w)
+      try await captureBoth("reports-media-drop")
       sheet.dropOutlineShown = false
 
       // A file that isn't a picture or movie is refused in red, by name.
@@ -1246,8 +1258,8 @@ extension UISuites {
       try await ctx.waitUntil("the refusal", timeout: 10) { draft.problem != nil && draft.preparing == 0 }
       ctx.expectEqual(draft.problem, "notes.txt isn't a picture or a video. Add a screenshot or a screen recording instead.", "why it's refused, and what to add")
       ctx.expectEqual(draft.items.count, 3, "nothing added")
-      await ctx.sleep(0.4)
-      await captureBoth("reports-media-refused", around: { strips() })
+      try await self.windowAtRest(ctx, "refusal banner settled", in: w)
+      try await captureBoth("reports-media-refused", around: { strips() })
 
       // One that can't be read: why, and what to do instead (design rule K27).
       let broken = root.appendingPathComponent("Broken.png")
@@ -1255,8 +1267,8 @@ extension UISuites {
       draft.add([.file(broken)])
       try await ctx.waitUntil("why it couldn't be read", timeout: 10) { draft.problem?.hasPrefix("Dew couldn't read") == true && draft.preparing == 0 }
       ctx.expectEqual(draft.problem, "Dew couldn't read Broken.png. Open it in Preview or QuickTime, save a copy, and add that.", "what to do")
-      await ctx.sleep(0.4)
-      await captureBoth("reports-media-refused-unreadable", around: { strips() })
+      try await self.windowAtRest(ctx, "unreadable refusal banner settled", in: w)
+      try await captureBoth("reports-media-refused-unreadable", around: { strips() })
 
       // One still being made ready (a dropped picture its app hasn't written yet): a chip of its own with a spinner and
       // its name (design rule K26), where the picture's chip will be.
@@ -1266,15 +1278,16 @@ extension UISuites {
       draft.add([.promised(DewAgentPicturePasteboard.PromisedDrop(folder: dropFolder, stream: promised))])
       try await ctx.waitUntil("its waiting chip", timeout: 5) { E2EViewFrames.frame("report.media.waiting.0", in: w) != nil }
       ctx.expectEqual(draft.pending.map(\.name), ["Dropped picture"], "named as what it is")
-      await ctx.sleep(0.4)
-      await captureBoth("reports-media-preparing", around: { strips() })
+      try await self.windowAtRest(ctx, "preparing chip settled", in: w)
+      try await captureBoth("reports-media-preparing", around: { strips() })
       written.yield(try picture("Dropped.png", width: 900, height: 600, hue: 0.9))
       written.finish()
       try await ctx.waitUntil("its chip in its place", timeout: 10) { draft.preparing == 0 && draft.items.count == 4 }
       ctx.expect(E2EViewFrames.frame("report.media.waiting.0", in: w) == nil, "the waiting chip gone")
       draft.remove(draft.items[3].id)
       // A turn apart (ids given in one turn from one place all stay, `ViewAnchors.tag`), then three chips again.
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "three chips settled", in: w)
+      try await ctx.waitUntil("three chips again", timeout: 3) { E2EViewFrames.frame("report.media.chip.3", in: w) == nil }
       ctx.expect(E2EViewFrames.frame("report.media.chip.3", in: w) == nil, "three chips again")
 
       // ✕ on the second takes it off.
@@ -1285,12 +1298,13 @@ extension UISuites {
 
       // Send: the uploads go first, held halfway through the first to see how far Send has got.
       let slow = HeldUploader(base: uploader)
+      ctx.onCleanup { slow.release() }
       backend.reports.fileUploader = slow
       try click("report.send")
       // Send reads Dew's log first (up to ReportBundle.logWait), then uploads.
       try await ctx.waitUntil("an upload halfway", timeout: 25) { slow.waiting }
-      await ctx.sleep(0.4)
-      await captureBoth("reports-media-sending", around: { strips() + identified("report.send") })
+      try await self.windowAtRest(ctx, "upload progress settled", in: w)
+      try await captureBoth("reports-media-sending", around: { strips() + identified("report.send") })
       // While it goes, the chips stay as they are: ✕, Add, a drop or a paste change nothing, and the copies stay.
       ctx.expect(draft.locked, "the chips are locked while it sends")
       draft.remove(draft.items[0].id)
@@ -1315,20 +1329,23 @@ extension UISuites {
       // The thread lists them; an answer can be a picture alone.
       env.modals.present(.reports(code: code))
       try await ctx.waitUntil("the thread's answer field", timeout: 5) { E2EViewFrames.frame("report.thread.reply", in: w) != nil }
-      await ctx.sleep(0.6)
-      await captureBoth("reports-media-thread", around: { identified("report.thread") })
+      try await self.windowAtRest(ctx, "media thread settled", in: w)
+      try await captureBoth("reports-media-thread", around: { identified("report.thread") })
 
       // An answer across several lines: the box grows with it, and the paperclip and Send stay on its last line.
       let replyField = try ctx.unwrap(windowViews().lazy.compactMap { $0 as? NSTextField }.first { $0.accessibilityIdentifier() == "report.thread.reply" },
                                       "the answer field")
       replyField.window?.makeFirstResponder(replyField)
       let editor = try ctx.unwrap(replyField.currentEditor() as? NSTextView, "the field's editor")
+      let metrics = ReportThread.Answer.lines(replyField.font)
       editor.insertText("It went blank again this morning after I dragged a page from Work to Home. The sidebar came back once I switched "
                         + "workspaces twice, but the page I dragged was gone from both of them.", replacementRange: NSRange(location: NSNotFound, length: 0))
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("answer field grew to multiple lines", timeout: 3) {
+        (E2EViewFrames.frame("report.thread.reply", in: w)?.height ?? 0) >= metrics.first + metrics.next - 0.5
+      }
+      try await self.windowAtRest(ctx, "multiline answer settled", in: w)
       let lines = try ctx.unwrap(E2EViewFrames.frame("report.thread.reply", in: w), "the answer field")
       // At the field's own font (it follows Text size): one line as the field draws it, and each line after.
-      let metrics = ReportThread.Answer.lines(replyField.font)
       ctx.expect(lines.height >= metrics.first + metrics.next - 0.5, "the field grows to its lines (\(Int(lines.height)) pt)")
       for id in ["report.thread.send", "report.thread.media.add"] {
         let icon = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
@@ -1350,10 +1367,10 @@ extension UISuites {
       let backFrame = onScreen(backLink)
       ctx.expect(abs(closeFrame.midY - backFrame.midY) < 1.5, "the ✕ level with Your reports", "✕ \(closeFrame) by \(backFrame)")
       ctx.expect(titleFrame.maxX > closeFrame.minX, "the title runs under the ✕'s column", "\(titleFrame) by \(closeFrame)")
-      await captureBoth("reports-thread-multiline", around: { identified("report.thread") })
+      try await captureBoth("reports-thread-multiline", around: { identified("report.thread") })
       // Past six lines the box stops growing and the field scrolls: the caret, at the end, is still in view.
       editor.insertText(String(repeating: " Then it happened again on the next drag.", count: 12), replacementRange: NSRange(location: NSNotFound, length: 0))
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "capped answer field settled", in: w)
       let capped = try ctx.unwrap(E2EViewFrames.frame("report.thread.reply", in: w), "the answer field")
       ctx.expect(capped.height <= ceil(metrics.first + metrics.next * 5) + 0.5, "six lines at most (\(Int(capped.height)) pt)")
       let end = (editor.string as NSString).length
@@ -1366,18 +1383,18 @@ extension UISuites {
         ctx.expect(editor.visibleRect.intersects(last), "the last line is in view", "\(last) in \(editor.visibleRect)")
         ctx.expect(editor.frame.height > editor.visibleRect.height + 17, "and the first ones scrolled out of it")
       }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "scrolled answer field settled", in: w)
       ctx.capture(w, "reports-thread-answer-scrolls")
       editor.selectAll(nil)
       editor.delete(nil)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "cleared answer field settled", in: w)
 
       let threadDraft = try ctx.unwrap(strips().first?.draft, "the thread's pictures")
       threadDraft.add([.file(try picture("Still blank.png", width: 1280, height: 800, hue: 0.75))])
       try await ctx.waitUntil("its chip", timeout: 10) { E2EViewFrames.frame("report.thread.media.chip.0", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "reply media chip settled", in: w)
       ctx.capture(w, "reports-media-reply-field")
-      await captureAccessible("reports-media-message-box-rt-ic", around: { strips() + identified("report.thread.reply") })
+      try await captureAccessible("reports-media-message-box-rt-ic", around: { strips() + identified("report.thread.reply") })
       backend.reports.fileUploader = uploader
       try click("report.thread.send")
       try await ctx.waitUntil("the answer reached the server", timeout: 15) {
@@ -1389,14 +1406,14 @@ extension UISuites {
       ctx.expectEqual(message?["files"].array?.map { $0["name"].string ?? "" }, ["Still blank.png"], "the answer's picture")
       ctx.expectEqual(answered["attachments"].array?.last?["reply"].bool, true, "kept with the report, as an answer's")
       try await ctx.waitUntil("the chip goes once it's sent", timeout: 5) { threadDraft.items.isEmpty }
-      await ctx.sleep(0.6)
-      await captureBoth("reports-media-thread-answered", around: { identified("report.thread") })
+      try await self.windowAtRest(ctx, "answered thread settled", in: w)
+      try await captureBoth("reports-media-thread-answered", around: { identified("report.thread") })
 
       // Delete all files, on its own line under them, asks first (the shared dialog, destructive); Delete takes all three
       // and the thread comes back without them.
       try await ctx.waitUntil("Delete all files", timeout: 5) { E2EViewFrames.frame("report.thread.deleteAttachments", in: w) != nil }
-      await ctx.sleep(0.3)
-      await captureBoth("reports-delete-row", around: { shownViews().filter { $0 is ReportThread.DeleteRow || $0 is ReportThread.AttachmentRow } })
+      try await self.windowAtRest(ctx, "delete row settled", in: w)
+      try await captureBoth("reports-delete-row", around: { shownViews().filter { $0 is ReportThread.DeleteRow || $0 is ReportThread.AttachmentRow } })
       // An answer being written waits while the question is up: Cancel brings the thread back with its words and picture.
       @MainActor func answerField() -> NSTextField? {
         shownViews().lazy.compactMap { $0 as? NSTextField }.first { $0.accessibilityIdentifier() == "report.thread.reply" }
@@ -1413,15 +1430,15 @@ extension UISuites {
       let parked = try ctx.unwrap(strips().first?.draft.items.first, "the picture kept")
       ctx.expect(parked.name == "Waiting.png" && FileManager.default.fileExists(atPath: parked.file.path), "the picture kept, its copy too")
       // The thread made again lays out first: then Delete all files is where the click goes.
-      await ctx.sleep(0.6)
+      try await self.taggedAtRest(ctx, "report.thread.deleteAttachments", "Delete all files button settled", in: w)
       try click("report.thread.deleteAttachments")
       try await ctx.waitUntil("the question", timeout: 5) {
         if case .modalAlert(let content, _)? = env.modals.modal { return content.title == "Delete all files?" && content.destructive }
         return false
       }
       try await ctx.waitUntil("its Delete", timeout: 5) { E2EViewFrames.frame("modal.button.Delete", in: w) != nil }
-      await ctx.sleep(0.5)
-      await captureBoth("reports-delete-confirm", around: { identified("modal.dialog") })
+      try await self.windowAtRest(ctx, "delete confirm modal settled", in: w)
+      try await captureBoth("reports-delete-confirm", around: { identified("modal.dialog") })
       try click("modal.button.Delete")
       try await ctx.waitUntil("the files are gone", timeout: 10) {
         ((try? await E2EDew.mock(ctx, "GET", "/__mock/reports"))?.array?.first?["attachments"].array?.count ?? -1) == 0
@@ -1433,8 +1450,8 @@ extension UISuites {
       ctx.expect(backend.reports.reports.first?.attachments.isEmpty == true, "the app's copy has none")
       // The answer that was a picture alone says its files went.
       try await ctx.waitUntil("Files deleted in the thread", timeout: 5) { windowsLabels().contains("Files deleted") }
-      await ctx.sleep(0.4)
-      await captureBoth("reports-media-files-deleted", around: { identified("report.thread") })
+      try await self.windowAtRest(ctx, "files deleted thread settled", in: w)
+      try await captureBoth("reports-media-files-deleted", around: { identified("report.thread") })
 
       // The card's ways out: Your reports above the title goes back to the list, and the ✕ on its row closes it (no
       // Done, no button row).
@@ -1446,18 +1463,18 @@ extension UISuites {
       try click("report.thread.back")
       try await ctx.waitUntil("the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(code)", in: w) != nil }
       try await ctx.waitUntil("the list's ✕", timeout: 5) { E2EViewFrames.frame("reports.close", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "reports list settled", in: w)
       // Its two buttons (design rule K3): side by side, one width, trailing; Report a problem the filled one, last.
       let idea = try ctx.unwrap(E2EViewFrames.frame("reports.suggestIdea", in: w), "Suggest an idea")
       let problem = try ctx.unwrap(E2EViewFrames.frame("reports.reportProblem", in: w), "Report a problem")
       ctx.expect(abs(idea.width - problem.width) < 0.5 && idea.width >= 128, "one width, at least 128 pt", "\(idea.width) and \(problem.width)")
       ctx.expect(abs(idea.minY - problem.minY) < 0.5 && idea.maxX < problem.minX, "side by side, Suggest an idea first")
-      await captureBoth("reports-list-close", around: { identified("reports.list") })
+      try await captureBoth("reports-list-close", around: { identified("reports.list") })
       try click("reports.close")
       try await ctx.waitUntil("the list closes", timeout: 5) { env.modals.modal == nil }
       env.modals.present(.reports(code: code))
       try await ctx.waitUntil("the thread's ✕", timeout: 5) { E2EViewFrames.frame("report.thread.close", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "reopened thread settled", in: w)
       try click("report.thread.close")
       try await ctx.waitUntil("the thread closes", timeout: 5) { env.modals.modal == nil }
 
@@ -1465,6 +1482,7 @@ extension UISuites {
       // which opens the sheet again with its words and its picture; their copy is kept meanwhile.
       env.modals.dismiss()
       let failing = HeldUploader(base: uploader, fails: true)
+      ctx.onCleanup { failing.release() }
       backend.reports.fileUploader = failing
       backend.reports.drafts[.problem] = "It went blank again after a drag."
       env.modals.present(.report(ReportRequest(kind: .problem)))
@@ -1484,8 +1502,9 @@ extension UISuites {
       ctx.expectEqual(toasts.toasts.first { $0.id == "report.retry.problem" }?.text, "Dew couldn't connect. Check your internet connection.",
                       "what went wrong, in words (K27)")
       env.modals.dismiss()
-      await ctx.sleep(0.8)
-      await captureBoth("reports-not-sent-toast")
+      try await ctx.waitUntil("help modal dismissed", timeout: 3) { env.modals.modal == nil }
+      try await self.windowAtRest(ctx, "report-not-sent toast settled", in: w)
+      try await captureBoth("reports-not-sent-toast")
       backend.reports.fileUploader = uploader
       toasts.performAction(id: "report.retry.problem")
       try await ctx.waitUntil("the sheet again, with its picture", timeout: 10) { strips().first?.draft.items.count == 1 }
@@ -1508,17 +1527,33 @@ private final class HeldUploader: DewReportFileUploading, @unchecked Sendable {
   private let lock = NSLock()
   private var held = true
   private var _waiting = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
   var waiting: Bool { lock.withLock { _waiting } }
 
   init(base: any DewReportFileUploading, fails: Bool = false) { self.base = base; self.fails = fails }
 
-  func release() { lock.withLock { held = false } }
+  func release() {
+    let resume: [CheckedContinuation<Void, Never>] = lock.withLock {
+      held = false
+      let pending = waiters
+      waiters = []
+      return pending
+    }
+    for waiter in resume { waiter.resume() }
+  }
 
   func upload(_ file: URL, contentType: String, to url: URL, sent: @escaping @Sendable (Int64) -> Void) async throws -> String {
     let bytes = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
     sent(bytes / 2)
-    lock.withLock { _waiting = true }
-    while lock.withLock({ held }) { try await Task.sleep(for: .milliseconds(50)) }
+    await withCheckedContinuation { continuation in
+      let wait = lock.withLock { () -> Bool in
+        _waiting = true
+        guard held else { return false }
+        waiters.append(continuation)
+        return true
+      }
+      if !wait { continuation.resume() }
+    }
     if fails { throw URLError(.networkConnectionLost) }
     return try await base.upload(file, contentType: contentType, to: url, sent: sent)
   }
@@ -1540,6 +1575,7 @@ private final class SlowLogDiagnostics: ReportDiagnosticsSource {
   func freezes(since: Date) -> [MainFreeze] { base.freezes(since: since) }
   func freezeTotals() -> MainFreezeTotals? { base.freezeTotals() }
   func logText(since: Date, limit: Int) async -> String {
+    // simulated slow OSLog read to test ReportBundle.logWait timeout and waiting UI.
     try? await Task.sleep(for: .seconds(delay))
     return await base.logText(since: since, limit: limit)
   }

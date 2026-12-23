@@ -84,7 +84,8 @@ extension UISuites {
       let triesBefore = retry.triesStarted
       let up = await f.setComeback(up: true)
       ctx.expect(up, "the server is back")
-      await ctx.sleep(7)
+      // Real-time soak past Chromium's 1 s and 5 s auto-reload windows (7.25 s also clears the 7th 1 s local portWatcher tick before setOnline(true)).
+      _ = await ctx.poll(timeout: 7.25) { live.loadState.error?.code != -102 || retry.triesStarted != triesBefore }
       ctx.expectEqual(live.loadState.error?.code, -102, "nothing under the card retried: Chromium's page didn't load it")
       ctx.expectEqual(retry.triesStarted, triesBefore, "offline: no timed retry")
       let start = Date()
@@ -102,7 +103,9 @@ extension UISuites {
 
       app.effects.returnFromMiniWindow(tab)
       try await ctx.waitUntil("back in the main window", timeout: 5) { tab.liveState.miniWindowID == nil && d.e2eActiveTabID() == id }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "main window settled after mini-window return", in: w)
+      // Negative soak: ensure no late error card resurfaces over the loaded page after returning to Main.
+      _ = await ctx.poll(timeout: 0.5) { tab.liveState.loadState.error != nil || app.runtime.browser(for: tab)?.state.lastError != nil }
       ctx.expect(tab.liveState.loadState.error == nil, "no error card over the loaded page")
       ctx.expect(app.runtime.browser(for: tab)?.state.lastError == nil, "no error behind it")
     }
@@ -120,7 +123,8 @@ extension UISuites {
       try await ctx.clickRow(d, w, id)
       let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
       try await ctx.waitUntil("the error card shows (server down)", timeout: 15) { tab.liveState.loadState.error?.code == -102 }
-      await ctx.sleep(1.5)
+      // Real-time soak past the 1 s retry window: the card must stay while the server is down.
+      _ = await ctx.poll(timeout: 1.5) { tab.liveState.loadState.error?.code != -102 }
       ctx.expect(tab.liveState.loadState.error?.code == -102, "the card stays while the server is down")
       // An agent gets the card (Chromium's own error page is under it), its Try Again as dew reload; scripts refused.
       await WebKitRoutingE2ESuites.agentsGetTheErrorCard(ctx, tab, hidden: "Nav B", openInChromium: false)
@@ -139,18 +143,19 @@ extension UISuites {
       // From the Try Again on, every 8 ms: the card stays until the page has something to show in its place (its main
       // content in, or its load done), with no frame of the page under it (Chromium's error page) or of none between.
       let handOver = Task { @MainActor () -> (content: Bool, loading: Bool, document: String?, under: Bool)? in
-        let start = E2EInput.now
         var under = false  // the page's view in the window, under the card, on the last sample with the card
-        while E2EInput.now - start < 10 {
+        var result: (content: Bool, loading: Bool, document: String?, under: Bool)?
+        _ = await ctx.poll(timeout: 10, interval: 0.008) {
           if ErrorCardE2E.shown(in: w) == nil {
             ctx.log("the card went: load state \(tab.liveState.loadState)")
-            return (tab.liveState.mainContentLoadedAt != nil, tab.liveState.loadState.isLoading,
-                    app.runtime.browser(for: tab)?.state.documentURL?.lastPathComponent, under)
+            result = (tab.liveState.mainContentLoadedAt != nil, tab.liveState.loadState.isLoading,
+                      app.runtime.browser(for: tab)?.state.documentURL?.lastPathComponent, under)
+            return true
           }
           under = app.runtime.browser(for: tab)?.view.window != nil
-          await ctx.sleep(0.008)
+          return false
         }
-        return nil
+        return result
       }
       // The card's Try Again, as an agent's dew reload.
       let reloaded = await dew(["reload", "--tab", tab.id.uuidString])
@@ -208,14 +213,13 @@ extension UISuites {
         var missing: [String] = []
         var off: [String] = []
         var colors: [String] = []
-        while E2EInput.now - start < 10 {
+        _ = await ctx.poll(timeout: 10, interval: 0.008) {
           let at = String(format: "%.3f s", E2EInput.now - start)
           if doneAt == nil, done() { doneAt = E2EInput.now }
-          if let doneAt, E2EInput.now - doneAt >= 0.6 { break }
+          if let doneAt, E2EInput.now - doneAt >= 0.6 { return true }
           guard let page = card(), var view = ConnectionSpec.view("content.errorPage.action", in: w) else {
             missing.append("\(at): \(tab.liveState.loadState)")
-            await ctx.sleep(0.008)
-            continue
+            return false
           }
           if let fill = view.layer?.backgroundColor.flatMap({ NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }) {
             let color = String(format: "%02X%02X%02X", Int((fill.redComponent * 255).rounded()),
@@ -234,7 +238,7 @@ extension UISuites {
             guard let up = view.superview else { break }
             view = up
           }
-          await ctx.sleep(0.008)
+          return false
         }
         return (missing, off, colors)
       }
@@ -268,18 +272,18 @@ extension UISuites {
       var under = false  // the page's view in the window, under the card, on the last sample with the card
       var held = false
       let start = E2EInput.now
-      while went == nil, E2EInput.now - start < 10 {
+      _ = await ctx.poll(timeout: 10, interval: 0.008) {
         if card() == nil {
           ctx.log("leaving: the card went, load state \(tab.liveState.loadState)")
           went = (tab.liveState.mainContentLoadedAt != nil, tab.liveState.loadState.isLoading, browser.state.documentURL?.lastPathComponent)
-        } else {
-          under = browser.view.window != nil
-          if tab.liveState.loadErrorHeld != held {
-            held = tab.liveState.loadErrorHeld
-            ctx.log("leaving: held \(held) at \(String(format: "%.3f s", E2EInput.now - start)), view in \(String(describing: browser.view.superview.map { type(of: $0) })), window \(browser.view.window != nil), hidden \(browser.view.isHiddenOrHasHiddenAncestor)")
-          }
-          await ctx.sleep(0.008)
+          return true
         }
+        under = browser.view.window != nil
+        if tab.liveState.loadErrorHeld != held {
+          held = tab.liveState.loadErrorHeld
+          ctx.log("leaving: held \(held) at \(String(format: "%.3f s", E2EInput.now - start)), view in \(String(describing: browser.view.superview.map { type(of: $0) })), window \(browser.view.window != nil), hidden \(browser.view.isHiddenOrHasHiddenAncestor)")
+        }
+        return false
       }
       ctx.log("leaving: the card went with \(String(describing: went)), the page under it before: \(under), view in \(String(describing: browser.view.superview.map { type(of: $0) }))")
       ctx.expect(went.map { ($0.content || !$0.loading) && $0.document == "b.html" } == true,
@@ -319,7 +323,8 @@ extension UISuites {
       // Another error: no game. No failed address, so the card's auto-retry (http and https only) leaves these alone.
       tab.liveState.loadState = .loaded(LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: nil))
       try await ctx.waitUntil("the card shows", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
-      await ctx.sleep(0.5)
+      // Negative soak: ensure the game offer button does not appear for ERR_NAME_NOT_RESOLVED.
+      _ = await ctx.poll(timeout: 0.5) { E2EViewFrames.frame(play, in: w) != nil }
       ctx.expect(E2EViewFrames.frame(play, in: w) == nil, "a name that didn't resolve offers no game")
 
       let offline = RaccoonE2E.offline(ctx, app, tab)
@@ -329,11 +334,8 @@ extension UISuites {
       Motion.reduceMotionOverride = true
       tab.liveState.loadState = .loaded(offline)
       let still = try await RaccoonE2E.raccoon(ctx, w)
-      var moved = false
-      for _ in 0..<15 {
-        moved = moved || still.isMoving
-        await ctx.sleep(0.1)
-      }
+      // Negative soak across the raccoon's normal start window under Reduce Motion.
+      let moved = await ctx.poll(timeout: 1.5, interval: 0.1) { still.isMoving }
       ctx.expect(!moved, "under Reduce Motion the raccoon never moves")
       Motion.reduceMotionOverride = reduce
       // Another card and back: a new showing, with moves.
@@ -381,10 +383,12 @@ extension UISuites {
       let pinnedNow = PinnedSection.isEnabled
       app.preferences.pinnedSectionForTests = !pinnedNow
       ctx.expect(PinnedSection.isEnabled != pinnedNow, "the sidebar's layout switched")
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "sidebar after switching pinned section", in: w)
+      try await ctx.waitUntil("both rows found in the other sidebar layout", timeout: 3) { app.raccoonLayer?.rowsOnScreenNow() == 3 }
       ctx.expect(app.raccoonLayer?.rowsOnScreenNow() == 3, "with the other sidebar layout both rows are still found on screen")
       app.preferences.pinnedSectionForTests = pinnedBefore
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "sidebar after restoring pinned section", in: w)
+      try await ctx.waitUntil("both rows found after restoring sidebar layout", timeout: 3) { app.raccoonLayer?.rowsOnScreenNow() == 3 }
       ctx.expect(app.raccoonLayer?.rowsOnScreenNow() == 3, "and back again")
       // The whole page area under the top bar, as the card had it.
       let board = try ctx.unwrap(E2EViewFrames.frame("content.raccoonGame", in: w), "the game's frame")
@@ -415,7 +419,7 @@ extension UISuites {
         return sawRaccoon || tab.liveState.takenByRaccoon || other.liveState.takenByRaccoon
       }
       if sawRaccoon {
-        await ctx.sleep(0.6)  // it runs over and tugs
+        await ctx.sleep(0.6)  // capture timing: raccoon runs over and tugs at the row
         ctx.capture(w, "raccoon-at-sidebar")
       }
       try await ctx.waitUntil("a raccoon took a tab: its page's row shows it", timeout: 30) {
@@ -423,11 +427,11 @@ extension UISuites {
         return tab.liveState.takenByRaccoon || other.liveState.takenByRaccoon
       }
       ctx.expect(sawRaccoon == moves, "Dew's own raccoon was out at the row (\(sawRaccoon), animations \(moves))")
-      await ctx.sleep(0.12)  // on its way back with the tab
+      await ctx.sleep(0.12)  // capture timing: raccoon on its way back carrying the tab
       ctx.capture(w, "raccoon-carries-row")
       // It is back in the game about a second after it had the tab (the page's `raidBack`).
       try await ctx.waitUntil("the raccoon is back in the game", timeout: 4) { (app.raccoonLayer?.runnerCount ?? 0) == 0 }
-      await ctx.sleep(0.2)   // the row and the game's next frames
+      await ctx.sleep(0.2)   // capture timing: let the row and the game draw their next frames
       ctx.capture(w, "raccoon-stolen-row")
       ctx.expect(workspace.tabs.contains { $0 === tab } && workspace.tabs.contains { $0 === other } && tab.title == "Nav A" && other.title == "Nav B",
                  "both pages are still there under their own names")
@@ -445,7 +449,8 @@ extension UISuites {
       _ = await RaccoonE2E.js(web, "window.webkit.messageHandlers.raccoon.postMessage({ taken: 0 }); 'sent'")
       try await ctx.waitUntil("no tab taken: no row marked", timeout: 5) { stolen() == [false, false] }
       _ = await RaccoonE2E.js(web, "const r = window.webkit.messageHandlers.raccoon; r.postMessage({ taken: 32 }); r.postMessage({ taken: 1.5 }); r.postMessage({ taken: true }); r.postMessage({ taken: 3, best: 1 }); r.postMessage({ raid: 32768 }); 'sent'")
-      await ctx.sleep(0.6)
+      // Negative soak: wait for async WKScriptMessageHandler delivery and verify invalid messages mark nothing.
+      _ = await ctx.poll(timeout: 0.6) { stolen() != [false, false] }
       ctx.expect(stolen() == [false, false], "a number out of range, a fraction, a bool or two fields at once mark nothing")
       _ = await RaccoonE2E.js(web, "window.webkit.messageHandlers.raccoon.postMessage({ taken: 31 }); 'sent'")
       try await ctx.waitUntil("every tab taken: both pages' rows marked (and nothing else)", timeout: 5) { stolen() == [true, true] }
@@ -464,7 +469,8 @@ extension UISuites {
       try await ctx.waitUntil("⌘L opened the address bar after Esc", timeout: 5) { app.commandSystem?.env.modals.modal != nil }
       RaccoonE2E.closeModal(app)
       try await ctx.waitUntil("the address bar closed", timeout: 5) { app.commandSystem?.env.modals.modal == nil }
-      await ctx.sleep(0.3)
+      // Negative soak: keyboard must remain with Dew rather than returning to the paused game.
+      _ = await ctx.poll(timeout: 0.3) { RaccoonE2E.keyboardInsideGame(w) }
       ctx.expect(!RaccoonE2E.keyboardInsideGame(w), "after Esc the keyboard is still Dew's when the address bar closes")
 
       // Offline whatever the Mac's network: Dew's own fixture server is out of its reach.
@@ -482,7 +488,7 @@ extension UISuites {
       }
       ctx.expect(record > 0, "a score from real catches (\(record))")
       ctx.expect(RaccoonE2E.hasKeyboard(w, web), "the click on the paused game took the keyboard back")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "game settled before capture", in: w)
       ctx.capture(w, "raccoon-main-game")
       // After Esc Dew's single keys work again: D marks the game's page done, as any page. The game goes, the keyboard
       // isn't left on it, the record is kept.
@@ -514,7 +520,12 @@ extension UISuites {
       let audio = await RaccoonE2E.state(reopened, "soundAvailable") == "true"
       ctx.metric("ui.error_card.raccoon_sound_available", audio ? 1 : 0)
       await E2EInput.press("m", in: w)
-      await ctx.sleep(0.5)
+      if audio {
+        _ = await ctx.poll(timeout: 2) { defaults.bool(forKey: RaccoonGame.soundKey) }
+      } else {
+        // Negative soak: without Web Audio, pressing M must leave sound off.
+        _ = await ctx.poll(timeout: 0.5) { defaults.bool(forKey: RaccoonGame.soundKey) }
+      }
       ctx.expect(defaults.bool(forKey: RaccoonGame.soundKey) == audio, audio ? "M turned sound on and it's kept" : "no Web Audio: M did nothing")
       ctx.expect(app.commandSystem?.env.modals.modal == nil, "no Dew shortcut took M")
 
@@ -524,7 +535,10 @@ extension UISuites {
       try await ctx.waitUntil("a higher best is kept", timeout: 5) { defaults.integer(forKey: RaccoonGame.bestKey) == higher }
       let soundNow = defaults.bool(forKey: RaccoonGame.soundKey)
       ctx.expect(await RaccoonE2E.js(reopened, "const r = window.webkit.messageHandlers.raccoon; r.postMessage({ best: 99999999 }); r.postMessage({ best: \(higher + 7), sound: \(!soundNow) }); r.postMessage({ sound: 1 }); r.postMessage({ tabs: ['Inbox'] }); 'sent'") == "sent", "bogus messages posted")
-      await ctx.sleep(0.6)
+      // Negative soak: wait for async message delivery and verify bogus messages leave defaults unchanged.
+      _ = await ctx.poll(timeout: 0.6) {
+        defaults.integer(forKey: RaccoonGame.bestKey) != higher || defaults.bool(forKey: RaccoonGame.soundKey) != soundNow
+      }
       ctx.expect(defaults.integer(forKey: RaccoonGame.bestKey) == higher && defaults.bool(forKey: RaccoonGame.soundKey) == soundNow,
                  "a score out of range, two fields at once, a number for sound or another key change nothing")
 
@@ -562,7 +576,7 @@ extension UISuites {
       let sidebarBefore = (app.layout.showLeftPanel, app.layout.leftPanelFloatingEnabled)
       ctx.onCleanup { app.setLeftPanel(showing: sidebarBefore.0, floating: sidebarBefore.1) }
       app.setLeftPanel(showing: false, floating: true)
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "sidebar hidden", in: w)
       _ = app.actions.createTab(in: workspace, url: DewPage.catchTheRaccoon.url, switchToTab: true)
       var hiddenGame: LockedWebView?
       // (Sooner than `RaccoonGame.dealWait`: it does not wait for rows that are not coming.)
@@ -575,7 +589,7 @@ extension UISuites {
                    && app.raccoonLayer?.isDark == false,
                  "with the sidebar hidden the game plays for its own strip of five tabs, and the window isn't dimmed")
       app.setLeftPanel(showing: sidebarBefore.0, floating: sidebarBefore.1)
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "sidebar restored", in: w)
 
       // A private page: the game starts from nothing and keeps nothing.
       await RaccoonE2E.closeGamePages(d, workspace)
@@ -587,14 +601,17 @@ extension UISuites {
       ctx.expect(app.runtime.isPrivate(tab), "the page is private")
       // Turning private makes the page's browser again: let it settle before the error goes on it.
       _ = try await ctx.readyBrowser(d, w, id)
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "private browser settled", in: w)
       tab.liveState.loadState = .loaded(offline)
       let secret = try await RaccoonE2E.open(ctx, w)
       ctx.expect(await RaccoonE2E.js(secret, "String(window.__dew.best) + ',' + String(window.__dew.sound) + ',' + String(window.__dew.tabs)") == "0,false,undefined",
                  "a private page's game doesn't see the kept best or sound, or any page's name")
       ctx.expect(await RaccoonE2E.js(secret, "const r = window.webkit.messageHandlers.raccoon; r.postMessage({ best: \(before.0 + 5000) }); r.postMessage({ sound: \(!before.1) }); 'sent'") == "sent",
                  "the private game's messages were sent")
-      await ctx.sleep(0.6)
+      // Negative soak: wait for async message delivery and verify a private game persists nothing.
+      _ = await ctx.poll(timeout: 0.6) {
+        defaults.integer(forKey: RaccoonGame.bestKey) != before.0 || defaults.bool(forKey: RaccoonGame.soundKey) != before.1
+      }
       ctx.expect(defaults.integer(forKey: RaccoonGame.bestKey) == before.0 && defaults.bool(forKey: RaccoonGame.soundKey) == before.1,
                  "a private page's game keeps nothing")
 
@@ -634,19 +651,17 @@ extension UISuites {
       // report of the failed retry can land just after: put −106 back until the card offers the game.
       for _ in 0..<5 {
         tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: failed))
-        var offered = false
-        for _ in 0..<20 {
-          if tab.liveState.loadState.error?.code != -106 { break }
-          if E2EViewFrames.frame(RaccoonE2E.play, in: w) != nil { offered = true; break }
-          await ctx.sleep(0.1)
+        let offered = await ctx.poll(timeout: 2.0, interval: 0.05) {
+          tab.liveState.loadState.error?.code != -106 || E2EViewFrames.frame(RaccoonE2E.play, in: w) != nil
         }
-        if offered, tab.liveState.loadState.error?.code == -106 { break }
-        await ctx.sleep(0.3)
+        if offered, tab.liveState.loadState.error?.code == -106, E2EViewFrames.frame(RaccoonE2E.play, in: w) != nil { break }
+        await ctx.sleep(0.3)  // let an in-flight -102 retry report finish before re-applying -106
       }
       let web = try await RaccoonE2E.open(ctx, w)
       let gamePage = try ctx.unwrap(RaccoonE2E.gamePage(workspace), "the game's page")
       ctx.expect(gamePage.liveState.raccoonOfferedBy == tab.id && workspace.primaryTab === gamePage, "the game knows the page that offered it")
-      await ctx.sleep(1.5)
+      // Negative soak: while the page cannot load, the game must remain open.
+      _ = await ctx.poll(timeout: 1.5) { RaccoonE2E.gamePage(workspace) == nil || tab.liveState.loadState.error == nil }
       ctx.expect(RaccoonE2E.gamePage(workspace) != nil && tab.liveState.loadState.error != nil, "while that page can't load, the game stays")
 
       // The light works over the sidebar: held on the raccoon that is out at the page's row, it finds it (the game
@@ -660,7 +675,9 @@ extension UISuites {
         app.raccoonLayer?.e2eLightOn = tab.id
         try await ctx.waitUntil("the light on the sidebar found it", timeout: 5) { await RaccoonE2E.state(web, "caught") == "1" }
         ctx.capture(w, "raccoon-found-at-sidebar")
-        await ctx.sleep(1)
+        try await ctx.waitUntil("the raccoon left the sidebar", timeout: 3) { (app.raccoonLayer?.runnerCount ?? 0) == 0 }
+        // Negative soak: verify the caught raccoon does not mark the tab as stolen.
+        _ = await ctx.poll(timeout: 0.5) { tab.liveState.takenByRaccoon || (app.raccoonLayer?.runnerCount ?? 0) != 0 }
         let tabsLeft = await RaccoonE2E.state(web, "tabs")
         ctx.expect(!tab.liveState.takenByRaccoon && (app.raccoonLayer?.runnerCount ?? 0) == 0 && tabsLeft == "1",
                    "the tab was never taken, and the raccoon is gone from the sidebar")
@@ -701,7 +718,7 @@ extension UISuites {
       }
       let table = try ctx.unwrap(found, "the sidebar's list")
       table.scrollRowToVisible(table.numberOfRows - 1)
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "sidebar scrolled to bottom", in: w)
       let onScreen = { pages.filter { UIAnchors.visibleFrame("tabRow.row.\($0.id.uuidString)", in: w) != nil } }
       let shownAtFirst = onScreen()
       try ctx.require(shownAtFirst.count >= 5 && shownAtFirst.count < pages.count, "some of the pages' rows are on screen, not all",
@@ -712,7 +729,10 @@ extension UISuites {
           await RaccoonE2E.js(web, "String(typeof window.__raccoonState === 'function' && typeof window.__dew === 'object')") == "true"
         }
         let dealt = await RaccoonE2E.js(web, "String(window.__dew.rows) + ' ' + Array.from(window.__dew.tabs || []).join(',')") ?? "nil"
-        await ctx.sleep(1.2)   // the sidebar at rest, the game told its rows
+        try await self.sidebarAtRest(ctx, "sidebar at rest (\(when))", in: w)
+        try await ctx.waitUntil("the game told its rows (\(when))", timeout: 5) {
+          app.raccoonLayer?.rowsOnScreenNow() == (1 << RaccoonGame.tabCount) - 1 && app.raccoonLayer?.isDark == true
+        }
         let shown = Set(onScreen().compactMap { $0.overriddenTitle })
         let tabs = dealt.split(separator: " ", maxSplits: 1).last.map { $0.split(separator: ",").map(String.init) } ?? []
         ctx.expect(dealt.hasPrefix("true ") && tabs.count == RaccoonGame.tabCount && tabs.allSatisfy { shown.contains($0) },
@@ -730,7 +750,7 @@ extension UISuites {
       let away = try ctx.unwrap(app.library.workspaces.first { $0.tabs.contains { $0.id.uuidString == elsewhere["x"] } }, "the other workspace")
       if app.currentWorkspace !== away { app.actions.goToWorkspace(away) }
       try await ctx.waitUntil("away: no game", timeout: 5) { app.currentWorkspace === away && RaccoonGameWebView.live == nil }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, "away workspace sidebar at rest", in: w)
       app.actions.goToWorkspace(workspace)
       var second: LockedWebView?
       try await ctx.waitUntil("back: a game again", timeout: 10) { second = RaccoonGameWebView.live; return second != nil }
@@ -780,7 +800,11 @@ extension UISuites {
         (E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 999) < 240
       }
       let narrow = try await RaccoonE2E.raccoon(ctx, w)
-      await ctx.sleep(0.8)  // the pane narrows
+      try await self.windowAtRest(ctx, "narrow side pane settled", in: w)
+      // Negative soak: verify the raccoon stays sitting and no button appears in the narrow pane.
+      _ = await ctx.poll(timeout: 0.5) {
+        narrow.isMoving || E2EViewFrames.frame(play, in: w) != nil || E2EViewFrames.frame("content.errorPage.action", in: w) != nil
+      }
       ctx.expect(E2EViewFrames.frame(play, in: w) == nil && E2EViewFrames.frame("content.errorPage.action", in: w) == nil,
                  "below 240 pt no button")
       ctx.expect(!narrow.isMoving, "too small for the game's button: the raccoon sits")
@@ -796,7 +820,7 @@ extension UISuites {
 
       panel.width = 300
       _ = try await ctx.visibleControl(play, in: w, "Catch the Raccoon! in the side card", timeout: 5)
-      await ctx.sleep(0.8)  // the pane widens
+      try await self.windowAtRest(ctx, "wide side pane settled", in: w)
       let card = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "Catch the Raccoon! in the side card")
       let whole = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: w), "the side card")
       let raccoonFrame = try ctx.unwrap(E2EViewFrames.frame(RaccoonCardView.id, in: w), "the raccoon in the side card")
@@ -813,7 +837,7 @@ extension UISuites {
         workspace.primaryTab === offered && !offered.displayInSideView && RaccoonE2E.hasKeyboard(w, web)
           && workspace.liveState.focusedOn == .primary
       }
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "main game and side card settled", in: w)
       ctx.capture(w, "raccoon-side-play-opens-main")
       ctx.expect(workspace.secondaryTab === side && side.displayInSideView && side.liveState.loadState.error?.code == -106 && panel.showing,
                  "the side page stays in the side pane, with its card")
@@ -864,7 +888,7 @@ extension UISuites {
       let sideOffer = try ctx.unwrap(E2EViewFrames.frame("content.raccoonGame.offer", in: w), "the offer")
       let offerButton = try ctx.unwrap(E2EViewFrames.frame(play, in: w), "the offer's button")
       ctx.expect(sideOffer.contains(offerButton), "the offer's button fits in the side pane (\(offerButton) in \(sideOffer))")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "side offer settled", in: w)
       ctx.capture(w, "raccoon-side-offer")
       let again = try await RaccoonE2E.open(ctx, w)
       try await ctx.waitUntil("the offer's button brought the game back to Main, with the keyboard", timeout: 5) {
@@ -952,14 +976,11 @@ extension UISuites {
       retry.setOnline(false)
       for _ in 0..<5 {
         tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: failed))
-        var offered = false
-        for _ in 0..<20 {
-          if tab.liveState.loadState.error?.code != -106 { break }
-          if E2EViewFrames.frame(RaccoonE2E.play, in: mini) != nil { offered = true; break }
-          await ctx.sleep(0.1)
+        let offered = await ctx.poll(timeout: 2.0, interval: 0.05) {
+          tab.liveState.loadState.error?.code != -106 || E2EViewFrames.frame(RaccoonE2E.play, in: mini) != nil
         }
-        if offered, tab.liveState.loadState.error?.code == -106 { break }
-        await ctx.sleep(0.3)
+        if offered, tab.liveState.loadState.error?.code == -106, E2EViewFrames.frame(RaccoonE2E.play, in: mini) != nil { break }
+        await ctx.sleep(0.3)  // let an in-flight -102 retry report finish before re-applying -106
       }
       let card = try ctx.unwrap(E2EViewFrames.frame("content.errorPage", in: mini), "Dew's card in the mini-window")
       let play = try ctx.unwrap(E2EViewFrames.frame(RaccoonE2E.play, in: mini), "Catch the Raccoon! on the mini-window's card")
@@ -978,7 +999,7 @@ extension UISuites {
         tab.liveState.miniWindowID == nil && d.e2eMiniWindow(tabID: id) == nil && workspace.primaryTab === gamePage
           && gamePage.liveState.raccoonOfferedBy == tab.id && web.window === w
       }
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "mini-window game settled in main", in: w)
       ctx.capture(w, "mini-window-raccoon-played-in-main")
 
       // The internet is back: the page retries behind the game at once (`setOnline`), loads, and the game closes on it,
@@ -1018,14 +1039,11 @@ extension UISuites {
       retry.setOnline(false)
       for _ in 0..<5 {
         fav.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: favFailed))
-        var offered = false
-        for _ in 0..<20 {
-          if fav.liveState.loadState.error?.code != -106 { break }
-          if E2EViewFrames.frame(RaccoonE2E.play, in: favMini) != nil { offered = true; break }
-          await ctx.sleep(0.1)
+        let offered = await ctx.poll(timeout: 2.0, interval: 0.05) {
+          fav.liveState.loadState.error?.code != -106 || E2EViewFrames.frame(RaccoonE2E.play, in: favMini) != nil
         }
-        if offered, fav.liveState.loadState.error?.code == -106 { break }
-        await ctx.sleep(0.3)
+        if offered, fav.liveState.loadState.error?.code == -106, E2EViewFrames.frame(RaccoonE2E.play, in: favMini) != nil { break }
+        await ctx.sleep(0.3)  // let an in-flight -102 retry report finish before re-applying -106
       }
       let favWeb = try await RaccoonE2E.open(ctx, favMini)
       try await ctx.waitUntil("the favorite is back in the main window, the game over it in Main", timeout: 5) {
@@ -1069,14 +1087,15 @@ extension UISuites {
       let offline = RaccoonE2E.offline(ctx, app, tab)
       tab.liveState.loadState = .loaded(offline)
       try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
-      // The moves as they play, at set times after the card came.
+      // animation keyframe capture schedule for the raccoon's moves.
       let shown = Date()
       for (at, name) in [(0.45, "run"), (0.7, "run-2"), (1.5, "look"), (2.85, "rummage"), (3.0, "rummage-2"), (3.15, "rummage-3")] {
         let wait = at - Date().timeIntervalSince(shown)
         if wait > 0 { await ctx.sleep(wait) }
         ctx.capture(w, "raccoon-moves-\(name)")
       }
-      await ctx.sleep(8)  // the moves end
+      let cardRaccoon = try await RaccoonE2E.raccoon(ctx, w)
+      try await ctx.waitUntil("the raccoon's moves ended", timeout: 15) { !cardRaccoon.isMoving }
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "raccoon-main", always: true)
       // What `dew screenshot --page` draws in the card's place (`AgentErrorCard.Readout.picture`): the raccoon and its button.
       let readout = app.runtime.errorCardReadout(AgentErrorCard(error: offline), on: tab)
@@ -1095,19 +1114,19 @@ extension UISuites {
       pictureWindow.contentView = pictureView
       pictureWindow.orderFront(nil)
       try await PixelScreen.moveToTwoX(pictureWindow, ctx)
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "picture window settled", in: pictureWindow)
       ctx.capture(pictureWindow, "raccoon-dew-screenshot")
       pictureWindow.orderOut(nil)
       if let raccoon = E2EViewFrames.frame(raccoonID, in: w) {
         await E2EInput.hover(to: NSPoint(x: raccoon.midX, y: raccoon.midY), in: w)
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.6)  // hover capture settle
         ctx.capture(w, "raccoon-main-hover")
         await E2EInput.hover(to: NSPoint(x: raccoon.midX, y: raccoon.minY - 120), in: w)
       }
       // The game's title screen (its name in pixel letters), opened from the card.
       let web = try await RaccoonE2E.open(ctx, w)
-      try await ctx.waitUntil("the title screen", timeout: 5) { await RaccoonE2E.state(web, "mode") == "title" }
-      await ctx.sleep(1)
+      try await ctx.waitUntil("the title screen", timeout: 5) { await RaccoonE2E.state(web, "mode") == "title" && web.alphaValue == 1 }
+      try await self.windowAtRest(ctx, "game title screen settled", in: w)
       ctx.capture(w, "raccoon-game-title")
       await RaccoonE2E.closeGamePages(d, workspace)
       try await ctx.waitUntil("the game closed", timeout: 5) { RaccoonGameWebView.live == nil }
@@ -1131,7 +1150,7 @@ extension UISuites {
           if side.liveState.loadState.error == nil { side.liveState.loadState = .loaded(offline) }
           return abs((E2EViewFrames.frame("content.errorPage", in: w)?.width ?? 0) - width) < 40
         }
-        await ctx.sleep(1.5)
+        try await self.windowAtRest(ctx, "side card at \(Int(width)) pt settled", in: w)
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "raccoon-side-\(Int(width))", always: true)
       }
 
@@ -1144,7 +1163,7 @@ extension UISuites {
         small.orderFront(nil)
         try await PixelScreen.moveToTwoX(small, ctx)
         try await ctx.waitUntil("the small card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: small) != nil }
-        await ctx.sleep(1)
+        try await self.windowAtRest(ctx, "small card settled", in: small)
         try await E2EWindowHelpers.captureBothAppearances(ctx, small, "raccoon-card-\(Int(size.width))x\(Int(size.height))", always: true)
         small.orderOut(nil)
       }
@@ -1239,7 +1258,7 @@ enum RaccoonE2E {
       // Paused (it lost the keyboard, e.g. to ⌘L's address bar): a click on the board resumes it.
       if await state(web, "mode") == "paused" {
         await E2EInput.click(at: web.convert(NSPoint(x: web.bounds.midX, y: web.bounds.midY), to: nil), in: w)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 1.5, interval: 0.05) { await state(web, "mode") == "play" }
         continue
       }
       if let g = await game(web), let box = g["view"] as? [String: Any], let raccoons = g["raccoons"] as? [[String: Any]],
@@ -1248,13 +1267,15 @@ enum RaccoonE2E {
          let x = r["x"] as? Double, let y = r["y"] as? Double {
         let point = web.convert(NSPoint(x: left + x * scale, y: top + y * scale), to: nil)
         await E2EInput.click(at: point, in: w)
-        for _ in 0..<5 {
-          let now = Int(await state(web, "caught") ?? "") ?? -1
-          if now > start { return now }
-          await ctx.sleep(0.1)
+        var caughtNow = start
+        if await ctx.poll(timeout: 0.5, interval: 0.05, {
+          caughtNow = Int(await state(web, "caught") ?? "") ?? -1
+          return caughtNow > start
+        }) {
+          return caughtNow
         }
       }
-      // A miss dims the beam 0.4 s: let it pass before the next try.
+      // game cooldown timer: a miss dims the beam for 0.4 s before the next try.
       await ctx.sleep(0.45)
     }
     return Int(await state(web, "caught") ?? "") ?? -1

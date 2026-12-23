@@ -27,14 +27,17 @@ extension UISuites {
       // With the box there, the title is a name: no chevron on hover, and a click opens nothing.
       let named = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title")
       await E2EInput.hover(to: NSPoint(x: named.midX, y: named.midY), in: w)
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil }
       ctx.expect(E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil, "no chevron on the title while the box opens the workspaces")
       await E2EInput.click(at: NSPoint(x: named.midX, y: named.midY), in: w)
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { row.isVisible }
       ctx.expect(!row.isVisible, "a click on the title opens nothing")
       try await workspaceTitleOpensRow(ctx, app)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("off the title", timeout: 2) {
+        E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil && !row.isVisible
+      }
+      try await self.sidebarAtRest(ctx, "title at rest", in: w)
       ctx.expect(E2EViewFrames.frame("workspaceRow.toggle", in: w) != nil, "the title has the workspaces button")
       ctx.expect(E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil, "no chevron off the title")
       ctx.expect(!row.isVisible, "closed at rest")
@@ -70,7 +73,7 @@ extension UISuites {
       try await ctx.waitUntil("hovering the title swaps the icon with the downward chevron", timeout: 1.5) {
         E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
       }
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { row.isVisible || row.bubbleRaised }
       ctx.expect(!row.isVisible, "hovering the workspace title does not auto-open the row")
       ctx.expect(!row.bubbleRaised, "hovering does not raise the drip circle")
       let chevron = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.chevron", in: w), "the hover chevron")
@@ -109,7 +112,10 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: home.ws)
       try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("off the title after returning home", timeout: 2) {
+        E2EViewFrames.frame("workspaceRow.settings", in: w) == nil
+      }
+      try await self.sidebarAtRest(ctx, "back home at rest", in: w)
 
       // The ⋯ shows while the title is hovered (its end, past the workspaces button) and edits; the row never opens on
       // the way.
@@ -117,33 +123,34 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("workspaceRow.settings", in: w) == nil, "no ⋯ (nor room kept for it) off the title")
       await E2EInput.hover(to: NSPoint(x: title.maxX - 2, y: title.midY), in: w)
       try await ctx.waitUntil("the ⋯ shows on the hovered title", timeout: 1) { E2EViewFrames.frame("workspaceRow.settings", in: w) != nil }
-      await ctx.sleep(0.2)
+      try await self.sidebarAtRest(ctx, "⋯ settled", in: w)
       let more = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the title's ⋯")
       ctx.expect(more.maxX <= title.maxX + 0.5 && more.minX > title.midX, "the ⋯ at the title's end")
       var opened = false
-      let watch = Task { @MainActor in
-        for _ in 0..<60 {
-          if row.isVisible { opened = true }
-          try? await Task.sleep(for: .milliseconds(20))
-        }
-      }
       await E2EInput.hover(to: NSPoint(x: more.midX, y: more.midY), in: w)
-      await ctx.sleep(0.35)
+      _ = await ctx.poll(timeout: 0.35, interval: 0.02) {
+        if row.isVisible { opened = true }
+        return row.isVisible || row.bubbleRaised
+      }
       ctx.expect(!row.bubbleRaised, "the ⋯ doesn't raise the icon")
       await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
       try await ctx.waitUntil("the ⋯ opens the workspace's settings", timeout: 2) {
-        app.currentWorkspace?.liveState.editingAttribute != nil
+        if row.isVisible { opened = true }
+        return app.currentWorkspace?.liveState.editingAttribute != nil
       }
       ctx.expect(row.glyphAnchor?.subviews.first?.layer?.opacity == 0, "the icon's circle is down while editing")
-      await watch.value
+      _ = await ctx.poll(timeout: 0.6, interval: 0.02) {
+        if row.isVisible { opened = true }
+        return opened
+      }
       ctx.expect(!opened && !row.isVisible, "the row never opened on the way to editing, nor while editing")
       await E2EInput.press(.escape, in: w)
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.5) { app.currentWorkspace?.liveState.editingAttribute == nil }
       if app.currentWorkspace?.liveState.editingAttribute != nil { await E2EInput.click(at: away, in: w) }
       try await ctx.waitUntil("the settings close", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute == nil }
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("nothing out", timeout: 2) { !row.isVisible }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "settings closed", in: w)
 
       // Opening the row by click, then clicking ⋯ opens the settings and closes the row.
       let button2 = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's button again")
@@ -156,28 +163,30 @@ extension UISuites {
       }
       let more2 = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the ⋯ with the row out")
       await E2EInput.hover(to: NSPoint(x: more2.midX, y: more2.midY), in: w)
-      await ctx.sleep(0.15)
+      try await self.sidebarAtRest(ctx, "⋯ hovered with row out", in: w)
       await E2EInput.click(at: NSPoint(x: more2.midX, y: more2.midY), in: w)
       try await ctx.waitUntil("the ⋯ opens the settings with the row out", timeout: 2) {
         app.currentWorkspace?.liveState.editingAttribute != nil && windowShowing("workspaceSettings.icon") != nil
       }
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) {
+        app.currentWorkspace?.liveState.editingAttribute == nil || windowShowing("workspaceSettings.icon") == nil
+      }
       ctx.expect(app.currentWorkspace?.liveState.editingAttribute != nil && windowShowing("workspaceSettings.icon") != nil,
                  "the settings stay open")
       ctx.expect(!row.isVisible, "the row went")
       await E2EInput.press(.escape, in: w)
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.5) { app.currentWorkspace?.liveState.editingAttribute == nil }
       if app.currentWorkspace?.liveState.editingAttribute != nil { await E2EInput.click(at: away, in: w) }
       try await ctx.waitUntil("the settings close again", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute == nil }
 
       // Pinned open by click: stays when pointer leaves, Esc closes it.
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "away before pin", in: w)
       let button3 = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's button")
       await E2EInput.click(at: NSPoint(x: button3.midX, y: button3.midY), in: w)
       try await ctx.waitUntil("clicking pins the row", timeout: 2) { row.isInteractive && row.isPinned }
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { !row.isVisible }
       ctx.expect(row.isVisible, "pinned, it stays when the pointer leaves")
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes it", timeout: 2) { !row.isVisible }
@@ -203,10 +212,10 @@ extension UISuites {
       system.env.setMappingMode(.modern)
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, "away before command", in: w)
 
       E2EInput.modifierTransitions(.command, down: true, in: w)
-      await ctx.sleep(0.12)
+      await ctx.sleep(0.12)  // brief ⌘ hold before pressing ← (short of the 0.8 s hold timer).
       let snapshot = system.resolver.snapshot(for: w)
       let keyDown = try ctx.unwrap(E2EInput.keyEvent(.keyDown, key: .leftArrow, modifiers: .command, in: w), "⌘← down")
       ctx.expectEqual(system.pipeline.handleKeyDown(KeyEvent(keyDown), snapshot: snapshot), .consume, "Dew takes ⌘←")
@@ -215,14 +224,18 @@ extension UISuites {
       try await ctx.waitUntil("⌘←: the sidebar hidden", timeout: 2) { !layout.showLeftPanel }
       // Past the hold's 0.8 s from ⌘ going down, and the slide it would start; a frame every ~0.3 s for the brief.
       var cameBack = false
-      for i in 0..<50 {
-        if layout.showLeftPanel || row.isVisible || app.sidebar.showWorkspaceNumbers { cameBack = true }
-        if i % 10 == 0 || i == 49 { _ = ctx.capture(w, String(format: "workspace-row-command-after-shortcut-%02d", i)) }
-        await ctx.sleep(0.03)
+      _ = ctx.capture(w, "workspace-row-command-after-shortcut-00")
+      for step in 1...5 where !cameBack {
+        if await ctx.poll(timeout: 0.3, interval: 0.03, {
+          layout.showLeftPanel || row.isVisible || app.sidebar.showWorkspaceNumbers
+        }) {
+          cameBack = true
+        }
+        _ = ctx.capture(w, String(format: "workspace-row-command-after-shortcut-%02d", step == 5 ? 49 : step * 10))
       }
       ctx.expect(!cameBack, "⌘ kept down after ⌘←: no sidebar, row or numbers")
       E2EInput.modifierTransitions(.command, down: false, in: w)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, "command released", in: w)
 
       // A fresh hold: the hidden sidebar slides in and the row opens; let go, both go.
       E2EInput.modifierTransitions(.command, down: true, in: w)
@@ -243,7 +256,7 @@ extension UISuites {
       ctx.onCleanup { E2EInput.modifierTransitions(.command, down: false, in: w) }
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, "away before command hold", in: w)
 
       // Docked.
       E2EInput.modifierTransitions(.command, down: true, in: w)
@@ -260,7 +273,8 @@ extension UISuites {
 
       // Hidden: the sidebar slides in, then the row; letting go hides both.
       app.setLeftPanel(showing: false, floating: true)
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("sidebar hidden", timeout: 2) { !layout.showLeftPanel }
+      try await self.windowAtRest(ctx, "sidebar hidden settled", in: w)
       await E2EInput.hover(to: away, in: w)
       E2EInput.modifierTransitions(.command, down: true, in: w)
       try await ctx.waitUntil("hidden: the sidebar slides in and the row opens", timeout: 3) { layout.showLeftPanel && row.isInteractive }
@@ -270,15 +284,16 @@ extension UISuites {
 
       // A ⌘-click: no hold.
       app.setLeftPanel(showing: true, floating: false)
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("sidebar docked", timeout: 2) { layout.showLeftPanel && !layout.leftPanelFloatingEnabled }
+      try await self.windowAtRest(ctx, "sidebar docked settled", in: w)
       E2EInput.modifierTransitions(.command, down: true, in: w)
-      await ctx.sleep(0.2)
+      await ctx.sleep(0.2)  // ⌘ held briefly before clicking to form a ⌘-click.
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         if let e = E2EInput.mouseEvent(type, at: away, in: w, modifiers: .command, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) {
           E2EInput.dispatch(e, via: nil)
         }
       }
-      await ctx.sleep(1.2)
+      _ = await ctx.poll(timeout: 1.2) { row.isVisible || app.sidebar.showWorkspaceNumbers }
       ctx.expect(!row.isVisible && !app.sidebar.showWorkspaceNumbers, "⌘ held through a ⌘-click opens nothing")
       E2EInput.modifierTransitions(.command, down: false, in: w)
     }
@@ -295,7 +310,7 @@ extension UISuites {
       // A plain page: a yellow band at its top, white under it, one line of text.
       let tree = try await ctx.workspace(d, "Narrow sidebar", tree: [("narrow", [])], urls: [try ctx.fixture("/theme/none.html")])
       await d.e2eSelectTab(id: tree["narrow"])
-      _ = try await ctx.readyBrowser(d, w, tree["narrow"])
+      let browser = try await ctx.readyBrowser(d, w, tree["narrow"])
       let content = try ctx.unwrap(w.contentView, "content view")
       let placement = app.sidebarPlacement
       ctx.onCleanup { app.sidebarPlacement = placement }
@@ -307,9 +322,15 @@ extension UISuites {
           side == .left ? width + inward : content.bounds.maxX - width - inward
         }
         for width: CGFloat in [20, 0] {
+          let prevW = browser.view.bounds.width
           app.sidebar.liveResizeWidth = width
-          // As the edge's drag sets it (no animation); the shell lays out and the window server draws it.
-          await ctx.sleep(1.2)
+          // As the edge's drag sets it (no animation); wait for the shell and page to lay out at the new width.
+          _ = await ctx.poll(timeout: 2, interval: 0.02) {
+            let bw = browser.view.bounds.width
+            guard abs(bw - prevW) > 1 else { return false }
+            return (try? await ctx.js(browser, "Math.abs(window.innerWidth - \(Int(bw.rounded()))) <= 2")) == .bool(true)
+          }
+          try await self.windowAtRest(ctx, "sidebar live-resized to \(Int(width))", in: w)
           let name = "sidebar-dragged-\(side.rawValue)-\(Int(width))"
           let image = try ctx.unwrap(ctx.capture(w, name), "capture \(name)")
           var stuck: [String] = []
@@ -334,6 +355,7 @@ extension UISuites {
                      "\(stuck.count) points differ from the page: \(stuck.prefix(10).joined(separator: " "))")
         }
         app.sidebar.liveResizeWidth = nil
+        _ = await ctx.poll(timeout: 2, interval: 0.02) { browser.view.bounds.width < content.bounds.width - 100 }
       }
     }
 
@@ -357,7 +379,7 @@ extension UISuites {
       }
       w.contentView?.layoutSubtreeIfNeeded()
       w.displayIfNeeded()
-      await ctx.sleep(0.15)
+      try await self.sidebarAtRest(ctx, "drag source settled", in: w)
       let from = try ctx.unwrap(await ctx.rowFrame(d, page), "its row")
       let icon = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box")
       let start = NSPoint(x: from.minX + 60, y: from.midY)
@@ -376,7 +398,7 @@ extension UISuites {
         for k in 1...steps {
           let t = CGFloat(k) / CGFloat(steps)
           post(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
-          await ctx.sleep(0.012)
+          await ctx.sleep(0.012)  // real-time pointer drag cadence.
         }
       }
       if let content = w.contentView {
@@ -384,21 +406,25 @@ extension UISuites {
         ctx.log("drag start rect=\(from) hit=\(String(describing: hit.map { type(of: $0) }))")
       }
       post(.leftMouseDown, start)
-      await ctx.sleep(0.05)
+      _ = await ctx.poll(timeout: 0.5) { row.pointerPressed }
       ctx.log("drag mouse down registered=\(row.pointerPressed)")
       await glide(start, NSPoint(x: start.x + 4, y: start.y + 14), steps: 3)
       await glide(NSPoint(x: start.x + 4, y: start.y + 14), onIcon)
       ctx.log("drag on the box active=\(app.sidebar.tabDrag != nil) icon=\(row.iconFrame) row=\(row.rowFrame) point=\(onIcon)")
       // Held on the box: the row opens (250 ms, then its animation).
-      for _ in 0..<60 where !row.isInteractive {
+      _ = await ctx.poll(timeout: 1.5, interval: 0.025) {
         post(.leftMouseDragged, onIcon)
-        await ctx.sleep(0.025)
+        return row.isInteractive
       }
       ctx.expect(row.isInteractive, "a page held on the box opens the row")
       let tile = try ctx.unwrap(rowTile(d, dst.ws), "the target's tile in the row")
       let onTile = NSPoint(x: tile.midX, y: tile.midY)
       await glide(onIcon, onTile)
-      for _ in 0..<6 { post(.leftMouseDragged, onTile); await ctx.sleep(0.02) }
+      let dstID = UUID(uuidString: dst.ws)
+      _ = await ctx.poll(timeout: 0.5, interval: 0.02) {
+        post(.leftMouseDragged, onTile)
+        return dstID.map { app.sidebar.tabDrag?.hoveredTarget == .workspace($0) } ?? false
+      }
       _ = ctx.capture(w, "workspace-row-page-drop")
       post(.leftMouseUp, onTile)
       try await ctx.waitUntil("the page moved to that workspace", timeout: 3) {
@@ -417,7 +443,8 @@ extension UISuites {
       _ = try await ctx.workspace(d, "A much wider workspace title", tree: [("native B", [])])
       _ = try await ctx.workspace(d, "Past it", tree: [("native C", [])])
       await d.e2eSelectWorkspace(id: a.ws)
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("workspace a selected", timeout: 3) { d.e2eCurrentWorkspaceID() == a.ws }
+      try await self.sidebarAtRest(ctx, "workspace a settled", in: w)
       let row = try ctx.unwrap(app.workspaceRow, "workspace row controller")
       let original = try ctx.unwrap(app.currentWorkspace, "current")
       let list = WorkspaceRing.workspaces(in: app.library, showing: original)
@@ -429,9 +456,9 @@ extension UISuites {
       row.debugSwipe(token, amount: -0.3)
       ctx.expect(native.isCompositing && !native.liveIsHidden, "native subtree and cached neighbors compose the swipe")
       ctx.expect(native.nextPreviewHasInk, "next workspace preview contains visible pixels")
-      await ctx.sleep(0.06)
+      try await self.sidebarAtRest(ctx, "native swipe held", in: w)
       _ = ctx.capture(w, "native-swipe-held")
-      await ctx.sleep(1.25)
+      _ = await ctx.poll(timeout: 1.25) { !row.swipe.isActive }
       ctx.expect(row.swipe.isActive, "stationary fingers do not trip the old one-second watchdog")
       let layouts = SidebarCellCounters.layouts
       let start = CACurrentMediaTime()
@@ -442,7 +469,7 @@ extension UISuites {
       native.beginMotionSample()
       for i in 0..<30 {
         row.debugSwipe(token, amount: -0.9 - CGFloat(i) / 300)
-        await ctx.sleep(0.016)
+        await ctx.sleep(0.016)  // 60 Hz real-time motion-sampling window.
       }
       native.endMotionSample()
       ctx.log("continuous-motion frame gap ms=\(native.maxMovingFrameGap * 1000)")
@@ -481,7 +508,7 @@ extension UISuites {
       // ⌘↑ then ⌘↓ back to where the swipe began, before it lands: still the keys'.
       let returned = try ctx.unwrap(row.debugBeginSwipe(), "swipe raced by a round trip")
       row.debugSwipe(returned, amount: -0.6, ended: true)
-      await ctx.sleep(0.01)
+      await ctx.sleep(0.01)  // let the settling spring begin before the key round trip interrupts it.
       app.actions.goToPreviousWorkspace()
       app.actions.goToNextWorkspace()
       row.debugSwipe(returned, amount: -1, complete: true)
@@ -493,7 +520,8 @@ extension UISuites {
       try await ctx.waitUntil("the lifted swipe settles by itself", timeout: 2) { !row.swipe.isActive }
       ctx.expect(!native.liveIsHidden && app.currentWorkspace === next, "it went back to where it began, the real list showing")
       row.iconClicked()
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("row opens after handoff", timeout: 3) { row.isInteractive }
+      try await self.sidebarAtRest(ctx, "drip after handoff", in: w)
       _ = ctx.capture(w, "native-swipe-drip-after-handoff")
     }
 
@@ -514,7 +542,7 @@ extension UISuites {
       try await ctx.waitUntil("short current", timeout: 3) { d.e2eCurrentWorkspaceID() == short.ws }
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(1.0)
+      try await self.sidebarAtRest(ctx, "idle before stall log", in: w)
       row.maxStall = 0
 
       // Click: opens every time, and closes on click again.
@@ -527,7 +555,7 @@ extension UISuites {
         opens.append(Int((CACurrentMediaTime() - started) * 1000))
         await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
         try await ctx.waitUntil("cycle \(cycle): clicking again closes it", timeout: 2) { !row.isVisible }
-        await ctx.sleep(0.15)
+        try await self.sidebarAtRest(ctx, "cycle \(cycle) closed", in: w)
       }
       ctx.log("click → open ms: \(opens), stall max ms=\(Int(row.maxStall * 1000))")
       ctx.expect(opens.allSatisfy { $0 < 1200 }, "the row opens promptly every time")
@@ -544,7 +572,7 @@ extension UISuites {
         let base = row.swipe.offset / row.swipe.pitch
         for step in 1...4 {
           row.debugSwipe(token, amount: base + direction * CGFloat(step) / 10)
-          await ctx.sleep(0.012)
+          await ctx.sleep(0.012)  // real-time flick velocity pacing.
         }
         row.debugSwipe(token, amount: base + direction * 0.4, ended: true)
       }
@@ -552,7 +580,7 @@ extension UISuites {
         try await ctx.waitUntil(what, timeout: 3) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
       }
       await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 1"), -1)
-      await ctx.sleep(0.06)
+      await ctx.sleep(0.06)  // catch the settling spring mid-flight.
       let second = try ctx.unwrap(row.debugBeginSwipe(), "swipe 2, catching the first on its way")
       ctx.expect(index() == start + 1, "caught on its way, the first swipe switched to where it was going")
       // As caught (the spring stepped to the catch's moment), and after the switch: one pitch apart, the same place.
@@ -567,24 +595,26 @@ extension UISuites {
       ctx.expect(index() == start + 2, "two quick swipes on go two workspaces on (\(String(describing: index())) vs \(start + 2))")
       // Found by hand: a swipe back, then the fingers swipe forward again before it lands: it comes back.
       await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 3"), 1)
-      await ctx.sleep(0.06)
+      await ctx.sleep(0.06)  // catch swipe 3 mid-flight.
       let caught = try ctx.unwrap(row.debugBeginSwipe(), "swipe 4, catching it")
       let from = row.swipe.offset / row.swipe.pitch
       for step in 1...8 {
         row.debugSwipe(caught, amount: from - CGFloat(step) * 0.05)
-        await ctx.sleep(0.016)
+        await ctx.sleep(0.016)  // 60 Hz reversal drag cadence.
       }
       row.debugSwipe(caught, amount: from - 0.4, ended: true)
       try await landed("the caught swipe lands")
       ctx.expect(index() == start + 2, "swiped back from where it was caught, it lands where it began (\(String(describing: index())))")
       // Two quick swipes back: where it all started.
       await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 5"), 1)
-      await ctx.sleep(0.06)
+      await ctx.sleep(0.06)  // catch swipe 5 mid-flight.
       await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 6"), 1)
       try await landed("the last swipe has handed off")
       ctx.expect(index() == start, "two swipes on and two back land where they started (\(String(describing: index())) vs \(start))")
       ctx.expect(row.swipe.view?.liveIsHidden == false, "the real column shows after quick swipes")
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("the next workspace's preview is drawn and waiting", timeout: 3) {
+        row.swipe.view?.nextPreviewHasInk == true
+      }
       ctx.expect(row.swipe.view?.nextPreviewHasInk == true, "the next workspace's preview is drawn and waiting")
       // Previews draw look-alike rows, cheaply; the hand-over must not jump, so the current
       // workspace's (parked) preview and the real column match, pixel for pixel within anti-aliasing.
@@ -611,10 +641,9 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: icon.midX, y: tile.midY), in: w)
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       var lastSource: CGPoint?
-      for _ in 0..<80 {
+      _ = await ctx.poll(timeout: 0.8, interval: 0.008) {
         if let s = row.view?.dripSourceForTests { lastSource = s }
-        if !row.isVisible { break }
-        await ctx.sleep(0.008)
+        return !row.isVisible
       }
       try await ctx.waitUntil("the pick closes the row", timeout: 2) { !row.isVisible && app.currentWorkspace === longWorkspace }
       // The drip up from the box is the one down from a title, upside down: its source is measured from the row's bottom.
@@ -631,14 +660,17 @@ extension UISuites {
       app.setLeftPanel(showing: false, floating: true)
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("hidden", timeout: 2) { !layout.showLeftPanel }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "sidebar hidden", in: w)
       let height = try ctx.unwrap(w.contentView, "content").bounds.height
-      for _ in 0..<3 where !layout.showLeftPanel {
-        await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
-        await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 1.5, interval: 0.15) {
+        if !layout.showLeftPanel { await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w) }
+        return layout.showLeftPanel
       }
       try await ctx.waitUntil("the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("peeking sidebar slid in", timeout: 2) {
+        (E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true)?.minX ?? -1) >= 0
+      }
+      try await self.windowAtRest(ctx, "peeking sidebar settled", in: w)
       let panel = E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true)
       ctx.log("peeking sidebar frame \(String(describing: panel))")
       ctx.expect((panel?.minX ?? -1) >= 0, "the peeking sidebar has fully slid in")
@@ -680,15 +712,17 @@ extension UISuites {
         let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the title")
         await E2EInput.hover(to: NSPoint(x: title.maxX - 2, y: title.midY), in: w)
         try await ctx.waitUntil("the ⋯ shows", timeout: 1) { E2EViewFrames.frame("workspaceRow.settings", in: w) != nil }
-        await ctx.sleep(0.15)
+        try await self.sidebarAtRest(ctx, "⋯ settled", in: w)
         let more = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the title's ⋯")
         await E2EInput.hover(to: NSPoint(x: more.midX, y: more.midY), in: w)
-        await ctx.sleep(0.2)
+        try await self.sidebarAtRest(ctx, "⋯ hovered", in: w)
         await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
         try await ctx.waitUntil("the ⋯ opens the settings with the probe's tile and +", timeout: 3) {
           windowShowing("workspaceSettings.extension.\(probe.id)") != nil && windowShowing("workspaceSettings.addExtension") != nil
         }
-        await ctx.sleep(0.3)
+        if let found = windowShowing("workspaceSettings.addExtension") {
+          try await self.windowAtRest(ctx, "settings popover settled", in: found.0)
+        }
       }
 
       try await openSettings()
@@ -731,7 +765,9 @@ extension UISuites {
       system.togglePopup(probe.id)
       try await ctx.waitUntil("the popup closes", timeout: 3) { system.openExtensionID(in: wsID) == nil }
       // Nothing is left counted as open (each one stops the sidebar's swipes).
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 1) {
+        !app.layout.showingLeftPanelPopover && !app.layout.showingExtensionPopover && !app.isAnyModalShowing
+      }
       ctx.log("after: left-panel popover=\(app.layout.showingLeftPanelPopover) extension popover=\(app.layout.showingExtensionPopover) modal=\(app.isAnyModalShowing) key=\(w.isKeyWindow)")
       ctx.expect(!app.layout.showingLeftPanelPopover, "the settings popover isn't counted as open after it closed")
       ctx.expect(!app.layout.showingExtensionPopover && !app.isAnyModalShowing, "no extension popup nor modal counted as open")
@@ -759,7 +795,7 @@ extension UISuites {
       for i in spaces.indices.dropFirst() { app.actions.setPrimary(pages[i], in: spaces[i]) }
       try await ctx.waitUntil("first workspace shown", timeout: 5) { app.displayedPrimaryTab === pages[0] }
       _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(pages[0].id.uuidString, "page"))
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "first workspace settled", in: w)
 
       @MainActor func flick(_ direction: CGFloat, completes: Bool) async throws {
         let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
@@ -782,11 +818,11 @@ extension UISuites {
       try await ctx.waitUntil("single swipe shows its page", timeout: 5) { app.displayedPrimaryTab === pages[1] }
       ctx.expect(app.presentationHolds == holds && app.presentationHold == nil, "a single swipe never holds the panes")
       try await ctx.waitUntil("handed off", timeout: 3) { !row.swipe.isActive }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "single swipe settled", in: w)
       try await flick(1, completes: true)
       try await ctx.waitUntil("back on the first", timeout: 5) { app.displayedPrimaryTab === pages[0] }
       try await ctx.waitUntil("handed off", timeout: 3) { !row.swipe.isActive }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "return swipe settled", in: w)
       let shownBefore = app.displayedPrimaryTab
       let second = pages[2], third = pages[3]
       ctx.expect(app.runtime.browser(for: second) == nil && app.runtime.browser(for: third) == nil, "pages 2 and 3 not loaded yet")
@@ -808,7 +844,7 @@ extension UISuites {
 
       // A key during a chain lets the panes go at once.
       try await ctx.waitUntil("handed off", timeout: 3) { !row.swipe.isActive }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "chain handoff settled", in: w)
       try await flick(1, completes: false)
       try await flick(1, completes: false)
       ctx.expect(app.presentationHold != nil, "held again")
@@ -820,11 +856,11 @@ extension UISuites {
       try await ctx.waitUntil("the swipe left on screen is released", timeout: 3) { !row.swipe.isActive }
 
       // Anything else asking for the pages now (a command, a menu, the CLI) ends the hold too.
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "post-escape settled", in: w)
       try await flick(-1, completes: false)
       try await flick(-1, completes: false)
       ctx.expect(app.presentationHold != nil, "held once more")
-      await ctx.sleep(0.25)
+      await ctx.sleep(0.25)  // brief real-time hold before an outside refresh interrupts it.
       app.refreshDisplayedTabs(immediately: true)
       ctx.expect(app.presentationHold == nil, "a request for the pages from outside the swipe lets them go")
       ctx.expect(app.displayedPrimaryTab === app.currentWorkspace?.primaryTab, "and shows the current workspace's page")
@@ -873,7 +909,7 @@ extension UISuites {
         guard app.displayedPrimaryTab === pages[0], let view = row.swipe.view else { return false }
         return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == spaces[1].id
       }
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "dark workspace settled before swipe", in: w)
 
       ShellPerfCounters.enabled = true
       ShellPerfCounters.reset()
@@ -890,7 +926,7 @@ extension UISuites {
       row.debugSwipe(token, amount: -0.66, ended: true)
       try await ctx.waitUntil("landed on the light workspace", timeout: 5) { app.currentWorkspace === spaces[1] }
       try await ctx.waitUntil("handed off", timeout: 5) { !row.swipe.isActive && row.swipe.view?.isCovered != true }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "post-handoff settled", in: w)
       let attaches = ShellPerfCounters.browserAttaches
       ShellPerfCounters.enabled = false
       ctx.log("landing: \(attaches) attach(es)")
@@ -920,13 +956,13 @@ extension UISuites {
       let red = try ctx.unwrap(spaces[3].tabs.first, "red page")
       app.actions.goToTab(red)
       _ = try await ctx.readyBrowser(d, w, red.id.uuidString, fixtureReady: false)
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "red page settled", in: w)
       let redColor = try ctx.unwrap(RGBA(hex: "FF0000"), "red")
       red.liveState.pageTopColor = redColor
       red.liveState.themeColor = redColor
       await d.e2eSelectWorkspace(id: trees[0].ws)
       try await ctx.waitUntil("first workspace shown", timeout: 5) { app.currentWorkspace === spaces[0] && app.displayedPrimaryTab == nil }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "first workspace settled", in: w)
 
       // The main card: the widest page card shown.
       @MainActor func cards(in view: NSView) -> [PageCard] {
@@ -972,7 +1008,7 @@ extension UISuites {
       try await flick()
       ctx.expect(app.presentationHold != nil, "the chain holds the panes")
       try ctx.require(app.currentWorkspace === spaces[2], "the chain landed on the third New Page", "\(String(describing: app.currentWorkspace?.title))")
-      await ctx.sleep(0.15)
+      try await self.waitViewAtRest(ctx, "new-page cover painted", timeout: 1, interval: 0.02, consecutiveReads: 2) { card }
       let onNewPage = try look()
       _ = ctx.capture(w, "corners-chain-new-page")
       ctx.expect(zip(onNewPage.corners, onNewPage.frame).allSatisfy(near),
@@ -983,7 +1019,7 @@ extension UISuites {
       try await flick()
       try ctx.require(app.currentWorkspace === spaces[3] && app.presentationHold != nil, "the held chain landed on the page",
                       "\(String(describing: app.currentWorkspace?.title))")
-      await ctx.sleep(0.15)
+      try await self.waitViewAtRest(ctx, "red-page cover painted", timeout: 1, interval: 0.02, consecutiveReads: 2) { card }
       let onPage = try look()
       _ = ctx.capture(w, "corners-chain-page")
       ctx.expect(onPage.middle.r > 200 && onPage.middle.g < 60 && onPage.middle.b < 60, "on the red page the cover hides the New Page held (\(onPage.middle))")
@@ -991,7 +1027,7 @@ extension UISuites {
                  "the cover keeps the card's rounded corners: the frame beside them shows there (\(onPage.frame) → \(onPage.corners))")
       try await ctx.waitUntil("the chain settles", timeout: 5) { app.presentationHold == nil }
       try await ctx.waitUntil("handed off", timeout: 3) { !row.swipe.isActive }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "forward chain settled", in: w)
 
       // Back onto New Pages, the other way: the cover over the New Page held is New Page's backdrop.
       // As on the way there: each flick lands the one before, the last still settling.
@@ -1000,7 +1036,7 @@ extension UISuites {
       try await flick(back: true)
       try ctx.require(spaces[0..<3].contains { $0 === app.currentWorkspace } && app.presentationHold != nil,
                       "the chain back landed on a New Page", "\(String(describing: app.currentWorkspace?.title))")
-      await ctx.sleep(0.15)
+      try await self.waitViewAtRest(ctx, "back cover painted", timeout: 1, interval: 0.02, consecutiveReads: 2) { card }
       let back = try look()
       ctx.expect(near(back.middle, before.middle) && zip(back.corners, back.frame).allSatisfy(near),
                  "back onto a New Page: its backdrop, in the card's rounded corners (\(back.corners), \(back.middle))")
@@ -1012,7 +1048,7 @@ extension UISuites {
       // landing shows before the hold begins.
       app.actions.goToWorkspace(spaces[3])
       try await ctx.waitUntil("the red page shown", timeout: 5) { app.displayedPrimaryTab === red }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "red page settled before hold", in: w)
       // The card's corners on the red page itself (its edge takes the page's color).
       let onRed = try look()
       app.holdPresentation()
@@ -1020,7 +1056,7 @@ extension UISuites {
       app.actions.goToWorkspace(spaces[2])
       app.holdLanded()
       try ctx.require(app.currentWorkspace === spaces[2] && app.presentationHold != nil, "held, landed on a New Page")
-      await ctx.sleep(0.15)
+      try await self.waitViewAtRest(ctx, "held new-page cover painted", timeout: 1, interval: 0.02, consecutiveReads: 2) { card }
       ctx.expect(app.displayedPrimaryTab === red, "the card holds the red page")
       let fromPage = try look()
       _ = ctx.capture(w, "corners-chain-page-to-new-page")
@@ -1028,10 +1064,10 @@ extension UISuites {
       ctx.expect(zip(fromPage.corners, onRed.corners).allSatisfy(near), "and in the card's rounded corners (\(onRed.corners) → \(fromPage.corners))")
       app.releasePresentation(fade: true)
       try await ctx.waitUntil("the New Page shown", timeout: 5) { app.displayedPrimaryTab == nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "released new page settled", in: w)
       app.actions.goToWorkspace(spaces[3])
       try await ctx.waitUntil("the red page shown again", timeout: 5) { app.displayedPrimaryTab === red }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "red page settled again", in: w)
 
       // A click's or a key's switch back to a New Page (never held). Watched from just before it: until the New Page shows,
       // no frame has the card blank (all white, the red page's picture gone before the New Page is on screen), which the
@@ -1051,7 +1087,11 @@ extension UISuites {
       }
       _ = await ctx.poll(timeout: 1) { (try? look()).map { !zip($0.corners, onRed.corners).allSatisfy(near) } ?? false }
       for when in ["as it lands", "landed"] {
-        if when == "landed" { await ctx.sleep(0.6) }
+        if when == "landed" {
+          _ = await ctx.poll(timeout: 0.6) {
+            (try? look()).map { !zip($0.corners, before.corners).allSatisfy(near) || !near($0.middle, before.middle) } ?? false
+          }
+        }
         let now = try look()
         ctx.expect(zip(now.corners, before.corners).allSatisfy(near) && near(now.middle, before.middle),
                    "a direct switch to a New Page, \(when): rounded, in its color (\(now.corners), \(now.middle))")
@@ -1095,7 +1135,9 @@ extension UISuites {
       // `E2EInput.scroll` writes the phase into the Quartz field, whose values differ from NSEvent.Phase's: Quartz
       // began 1, changed 2, ended 4 (NSEvent's .changed is 4, which Quartz reads as ended).
       let (began, changed, ended) = (NSEvent.Phase(rawValue: 1), NSEvent.Phase(rawValue: 2), NSEvent.Phase(rawValue: 4))
-      @MainActor func swipe(dx: CGFloat, dy: CGFloat = 0) async {
+      @MainActor func index() -> Int? { app.currentWorkspace.flatMap { list.firstIndex(of: $0) } }
+      @MainActor func swipe(dx: CGFloat, dy: CGFloat = 0, expectSwitch: Bool = true) async throws {
+        let before = index()
         E2EInput.scroll(dx: dx, dy: dy, at: point, in: w, phase: began)
         for _ in 0..<14 {
           await ctx.sleep(0.012)
@@ -1106,18 +1148,22 @@ extension UISuites {
           await ctx.sleep(0.016)
           E2EInput.scroll(dx: dx * (i < 4 ? 1.5 : 0), dy: dy, at: point, in: w, momentum: m)
         }
-        await ctx.sleep(0.5)
+        if expectSwitch {
+          _ = await ctx.poll(timeout: 1.5) { index() != before }
+          try await self.sidebarAtRest(ctx, "threshold swipe settled", in: w)
+        } else {
+          _ = await ctx.poll(timeout: 0.5) { index() != before }
+        }
       }
-      @MainActor func index() -> Int? { app.currentWorkspace.flatMap { list.firstIndex(of: $0) } }
 
       // From the second-to-last: one step toward the end (whichever sign the platform gives it), once.
       await d.e2eSelectWorkspace(id: list[list.count - 2].id.uuidString)
       try await ctx.waitUntil("second-to-last", timeout: 3) { index() == list.count - 2 }
-      await swipe(dx: -6)
+      try await swipe(dx: -6)
       let afterLeft = index()
       await d.e2eSelectWorkspace(id: list[list.count - 2].id.uuidString)
       try await ctx.waitUntil("second-to-last again", timeout: 3) { index() == list.count - 2 }
-      await swipe(dx: 6)
+      try await swipe(dx: 6)
       let afterRight = index()
       ctx.log("swipe dx −6 → \(String(describing: afterLeft)), +6 → \(String(describing: afterRight)) from \(list.count - 2)")
       ctx.expect(Set([afterLeft, afterRight]) == Set([list.count - 1, list.count - 3]),
@@ -1126,10 +1172,10 @@ extension UISuites {
       let towardEnd: CGFloat = afterLeft == list.count - 1 ? -6 : 6
       await d.e2eSelectWorkspace(id: list[list.count - 1].id.uuidString)
       try await ctx.waitUntil("the last", timeout: 3) { index() == list.count - 1 }
-      await swipe(dx: towardEnd)
+      try await swipe(dx: towardEnd)
       ctx.expect(index() == 0, "past the last: the first", "\(String(describing: index()))")
       // A vertical scroll is no swipe.
-      await swipe(dx: 0.3, dy: -8)
+      try await swipe(dx: 0.3, dy: -8, expectSwitch: false)
       ctx.expect(index() == 0, "a vertical scroll switches nothing")
     }
 
@@ -1162,7 +1208,7 @@ extension UISuites {
       @MainActor func middle() async throws {
         await d.e2eSelectWorkspace(id: list[1].id.uuidString)
         try await ctx.waitUntil("on the second workspace", timeout: 3) { index() == 1 }
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, "on second workspace", in: w)
       }
       @MainActor func check(_ name: String) async throws {
         try await middle()
@@ -1174,43 +1220,57 @@ extension UISuites {
         }
         for dx: CGFloat in [-6, -6, 6] {
           await workspaceSwipeGesture(ctx, w, at: p, dx: Array(repeating: dx, count: 14), gap: 0.012)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { index() != 1 }
+          if row.swipe.isActive { _ = await ctx.poll(timeout: 1) { !row.swipe.isActive } }
           ctx.expect(index() == 1, "\(name): a swipe (dx \(dx)) over the page switches no workspace")
           if index() != 1 { try await middle() }
         }
       }
+      @MainActor func toggleFullScreenAndWait(entering: Bool) async throws {
+        var completed = false
+        let name = entering ? NSWindow.didEnterFullScreenNotification : NSWindow.didExitFullScreenNotification
+        let token = NotificationCenter.default.addObserver(forName: name, object: w, queue: .main) { _ in
+          MainActor.assumeIsolated { completed = true }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        w.toggleFullScreen(nil)
+        try await ctx.waitUntil(entering ? "entered full screen" : "exited full screen", timeout: 6) {
+          completed && w.styleMask.contains(.fullScreen) == entering
+        }
+        try await self.windowAtRest(ctx, entering ? "full screen entered" : "full screen exited", in: w)
+      }
       try await check("docked")
       app.setLeftPanel(showing: false, floating: false)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "sidebar hidden", in: w)
       try await check("hidden")
       app.setLeftPanel(showing: true, floating: true)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "floating shown", in: w)
       try await check("floating shown")
       app.setLeftPanel(showing: false, floating: true)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "floating hidden", in: w)
       try await check("floating hidden")
       app.setLeftPanel(showing: true, floating: false)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "sidebar docked", in: w)
       app.setFocusMode(true)
-      await ctx.sleep(1.2)
+      try await ctx.waitUntil("focus mode on", timeout: 3) { app.focus.focusMode }
+      try await self.windowAtRest(ctx, "focus mode on settled", in: w)
       try await check("focus mode")
       app.setFocusMode(false)
-      await ctx.sleep(1.2)
+      try await ctx.waitUntil("focus mode off", timeout: 3) { !app.focus.focusMode }
+      try await self.windowAtRest(ctx, "focus mode off settled", in: w)
       if let screen = w.screen?.visibleFrame {
         w.setFrame(screen, display: true)
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "wide window settled", in: w)
         try await check("wide window")
         w.setFrame(NSRect(x: screen.minX + 40, y: screen.minY + 40, width: 1000, height: 700), display: true)
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "1000 pt window settled", in: w)
         try await check("1000 pt window")
       }
       w.setFrame(original, display: true)
-      await ctx.sleep(0.8)
-      w.toggleFullScreen(nil)
-      await ctx.sleep(2.5)
+      try await self.windowAtRest(ctx, "original frame settled", in: w)
+      try await toggleFullScreenAndWait(entering: true)
       try await check("full screen")
-      w.toggleFullScreen(nil)
-      await ctx.sleep(2.5)
+      try await toggleFullScreenAndWait(entering: false)
 
       // A sidebar flick toward the next workspace, then at once a swipe back over the page: the page's swipe leaves
       // the settling one alone, which lands on its own, once.
@@ -1223,7 +1283,7 @@ extension UISuites {
       let p = pageCenter()
       E2EInput.scroll(dx: 6, dy: 0, at: p, in: w, phase: NSEvent.Phase(rawValue: 1))
       // Posted events arrive on the next turns of the run loop; the spring takes a third of a second to land.
-      await ctx.sleep(0.04)
+      await ctx.sleep(0.04)  // let posted began event arrive while the sidebar spring is still mid-flight.
       ctx.expect(row.swipe.isActive && index() == 1,
                  "a swipe beginning over the page doesn't land the settling sidebar swipe (now on \(String(describing: index())))")
       await workspaceSwipeGesture(ctx, w, at: p, dx: Array(repeating: 6, count: 13), gap: 0.012, began: false)
@@ -1261,9 +1321,11 @@ extension UISuites {
         if let color {
           app.preferences.colorScheme = color
           app.updatePalette()
+          try await self.waitAppearance(ctx, in: w, dark: color == .dark)
         }
         await d.e2eSelectWorkspace(id: a.ws)
-        await ctx.sleep(0.4)
+        try await ctx.waitUntil("on workspace a", timeout: 3) { app.currentWorkspace?.id.uuidString == a.ws }
+        try await self.sidebarAtRest(ctx, "workspace a settled", in: w)
         let pitch = row.swipe.pitch
         // Quartz: fingers begin, move and end with 1, 2 and 4. Momentum begins and ends with 1 and 3.
         @MainActor func packet(_ distance: CGFloat, phase: UInt = 0, momentum: Int64? = nil) {
@@ -1278,7 +1340,8 @@ extension UISuites {
         let switches = app.library.workspaceSwitchCount
         packet(0.3, phase: 1)
         packet(0, momentum: 3)
-        await ctx.sleep(0.45)
+        _ = await ctx.poll(timeout: 1) { abs(row.swipe.offset - 0.3 * pitch) < 1 }
+        _ = await ctx.poll(timeout: 0.45) { abs(row.swipe.offset - 0.3 * pitch) >= 1 }
         ctx.expect(abs(row.swipe.offset - 0.3 * pitch) < 1, "old momentum leaves the new fingers where they are")
         if E2EShots.enabled { ctx.capture(w, "swipe-held-\(look)") }
         packet(0.35, phase: 2)
@@ -1342,7 +1405,7 @@ extension UISuites {
       @MainActor func first() async throws {
         await d.e2eSelectWorkspace(id: list[0].id.uuidString)
         try await ctx.waitUntil("on the first workspace", timeout: 3) { index() == 0 }
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, "first workspace settled", in: w)
       }
       @MainActor func flick() async { await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: -20, count: 6), gap: 0.008) }
       @MainActor func landed(_ what: String) async throws {
@@ -1355,11 +1418,11 @@ extension UISuites {
       try ctx.require(row.swipe.isActive, "the flick is settling", "no swipe on screen")
       // It catches once it's sideways (its first packet past the recognizer's slop), not on the fingers' touch.
       E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 1))
-      await ctx.sleep(0.016)
+      await ctx.sleep(0.016)  // one-frame gap between began touch and reversal packets.
       for _ in 0..<3 {
         E2EInput.scroll(dx: 3, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 2), via: .send)
       }
-      await ctx.sleep(0.04)
+      await ctx.sleep(0.04)  // let catch settle while reversal gesture is active.
       let caught = try ctx.unwrap(row.debugLastCatch, "the gesture caught the settling swipe")
       ctx.log("caught at \(caught.before / row.swipe.pitch) of a workspace, going \(caught.heading); then \(caught.after / row.swipe.pitch) from \(String(describing: index()))")
       ctx.expect(caught.heading == -1 && index() == 1, "caught on its way to the next workspace, it switched there")
@@ -1403,7 +1466,7 @@ extension UISuites {
           E2EInput.scroll(dx: 0, dy: -10, at: onList, in: w, precise: false)
         case "a touch":
           E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 128))
-          await ctx.sleep(0.03)
+          await ctx.sleep(0.03)  // brief touch duration before cancel packet.
           E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 8))
         default:
           await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 0.5, count: 6), dy: -8, gap: 0.012)
@@ -1435,10 +1498,10 @@ extension UISuites {
         try await ctx.waitUntil("\(look): the first two in their order", timeout: 3) {
           WorkspaceRowSlots.regular(app).prefix(2).map(\.id) == [before[0].id, before[1].id]
         }
-        await ctx.sleep(0.3)
+        try await self.sidebarAtRest(ctx, "\(look): order settled", in: w)
         row.iconClicked()
         try await ctx.waitUntil("\(look): the row opens", timeout: 4) { row.isInteractive }
-        await ctx.sleep(0.4)
+        try await self.sidebarAtRest(ctx, "\(look): row open settled", in: w)
         let first = try ctx.unwrap(rowTile(d, before[0].id.uuidString), "\(look): the first tile")
         let second = try ctx.unwrap(rowTile(d, before[1].id.uuidString), "\(look): the second tile")
         let from = NSPoint(x: first.midX, y: first.midY)
@@ -1504,7 +1567,7 @@ extension UISuites {
       let picasso = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.title == "Playful Picasso" }, "Playful Picasso")
       await d.e2eSelectWorkspace(id: picasso.id.uuidString)
       try await ctx.waitUntil("on Playful Picasso", timeout: 3) { app.currentWorkspace === picasso }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "on Playful Picasso", in: w)
       let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
       ctx.log("list plan: \(plan.rows) lines of \(plan.allRows), width \(row.rowFrame.width)")
       ctx.expect(plan.isList && plan.rows == WorkspaceGridPlan.listMaximumRows && plan.scrolls, "six lines in view, more below")
@@ -1512,10 +1575,10 @@ extension UISuites {
       for look in ["light", "dark"] {
         app.preferences.colorScheme = look == "dark" ? .dark : .light
         NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
-        await ctx.sleep(0.4)
+        try await self.waitAppearance(ctx, in: w, dark: look == "dark")
         row.iconClicked()
         try await ctx.waitUntil("the row opens (\(look))", timeout: 4) { row.isInteractive }
-        await ctx.sleep(0.6)
+        try await self.sidebarAtRest(ctx, "row open (\(look))", in: w)
         _ = ctx.capture(w, "workspace-row-list-\(look)")
         if look == "light" {
           let frames = app.sidebar.dropFrames
@@ -1556,10 +1619,10 @@ extension UISuites {
       let last = try ctx.unwrap(WorkspaceRowSlots.regular(app).last, "the last workspace")
       await d.e2eSelectWorkspace(id: last.id.uuidString)
       try await ctx.waitUntil("on the last workspace", timeout: 3) { app.currentWorkspace === last }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "small window settled", in: w)
       row.iconClicked()
       try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
-      await ctx.sleep(0.6)
+      try await self.sidebarAtRest(ctx, "small window row open", in: w)
       let view = try ctx.unwrap(row.view, "the row's view")
       let rowRect = view.convert(view.bounds, to: nil)
       let corner = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "All workspaces in the corner")
@@ -1604,16 +1667,16 @@ extension UISuites {
       let home = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0.title == "Home" }, "Home")
       await d.e2eSelectWorkspace(id: home.id.uuidString)
       try await ctx.waitUntil("on Home", timeout: 3) { app.currentWorkspace === home }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "on Home", in: w)
       for look in ["light", "dark"] {
         app.preferences.colorScheme = look == "dark" ? .dark : .light
         NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
-        await ctx.sleep(0.4)
+        try await self.waitAppearance(ctx, in: w, dark: look == "dark")
         E2EInput.modifierTransitions(.command, down: true, in: w)
         try await ctx.waitUntil("⌘ held (\(look)): the row out and numbered", timeout: 4) {
           row.isSettledIdle && app.sidebar.showWorkspaceNumbers
         }
-        await ctx.sleep(0.5)
+        try await self.sidebarAtRest(ctx, "numbered row (\(look))", in: w)
         let view = try ctx.unwrap(row.view, "the row's view")
         @MainActor func tiles(_ v: NSView) -> [WorkspaceRowTile] { v.subviews.flatMap { ($0 as? WorkspaceRowTile).map { [$0] } ?? tiles($0) } }
         var checked = 0
@@ -1653,14 +1716,14 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: first.id.uuidString)
       try await ctx.waitUntil("on the first workspace", timeout: 3) { app.currentWorkspace === first }
       ctx.onCleanup { app.actions.goToWorkspace(start) }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "on first workspace", in: w)
       let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
       ctx.log("grid plan: \(plan.rows) rows of \(plan.allRows), \(plan.columns) across, width \(row.rowFrame.width)")
       ctx.expect(!plan.isLine && plan.rows == 3 && plan.scrolls, "three rows of workspaces in view, more below")
       ctx.expectEqual(row.rowFrame.height, plan.height + (row.view?.pinnedHeight ?? 0), "the row is as tall as its rows and the lines pinned under them")
       row.iconClicked()
       try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, "grid row open", in: w)
       _ = ctx.capture(w, "workspace-row-grid")
       var frames = app.sidebar.dropFrames
       let flow = plan.cells.compactMap { frames.visibleWorkspaceFrame($0.id) }
@@ -1709,10 +1772,10 @@ extension UISuites {
       try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
       await d.e2eSelectWorkspace(id: last.id.uuidString)
       try await ctx.waitUntil("on the last workspace", timeout: 3) { app.currentWorkspace === last }
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "on last workspace", in: w)
       row.iconClicked()
       try await ctx.waitUntil("the row opens again", timeout: 4) { row.isInteractive }
-      await ctx.sleep(0.5)
+      try await self.sidebarAtRest(ctx, "grid scrolled row open", in: w)
       frames = app.sidebar.dropFrames
       ctx.expect((frames.visibleWorkspaceFrame(last.id)?.height ?? 0) > WorkspaceRowSlots.cell - 1, "the current workspace's row is in view")
       ctx.expect((frames.visibleWorkspaceFrame(first.id)?.height ?? 0) < WorkspaceRowSlots.cell - 1, "the first row scrolled out of view")
@@ -1721,7 +1784,7 @@ extension UISuites {
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
       // The setting set to what it already is resets the drop frames; bottom-bar buttons don't move, so they keep theirs.
       app.workspaceRowSettingChanged()
-      await ctx.sleep(0.3)
+      try await self.sidebarAtRest(ctx, "row setting reapplied", in: w)
       ctx.expectEqual(Set(app.sidebar.dropFrames.bottomBarWorkspaces.keys),
                       Set(WorkspaceRing.around(app.currentWorkspace, in: app.library).values.map(\.id)),
                       "the bar's workspaces still take dropped pages after the setting is reapplied")
@@ -1824,7 +1887,10 @@ extension UISuites {
         var counts: [Int] = []
         for width in stride(from: 315, through: LayoutState.minLeftPanelWidth, by: -5) {
           app.layout.leftPanelWidth = width
-          await ctx.sleep(0.05)
+          let target = CGFloat(width)
+          _ = await ctx.poll(timeout: 0.5) {
+            E2EViewFrames.frame("sidebar", in: w).map { abs($0.width - target) <= 1 } ?? false
+          }
           let shown = bar()
           if counts.last != shown.count { counts.append(shown.count) }
           ctx.expect(shown.contains(ws[2].id), "the current one at \(width)")
@@ -1846,7 +1912,7 @@ extension UISuites {
         let corner = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "the box")
         await E2EInput.click(at: NSPoint(x: corner.midX, y: corner.midY), in: w)
         try await ctx.waitUntil("the picker opens", timeout: 4) { row.isInteractive }
-        await ctx.sleep(0.4)
+        try await self.sidebarAtRest(ctx, "picker settled", in: w)
         let picker = try ctx.unwrap(row.view.map { $0.convert($0.bounds, to: nil) }, "the picker")
         ctx.expect(picker.minY >= corner.maxY, "above the box", "\(picker) \(corner)")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-picker")
@@ -1855,7 +1921,7 @@ extension UISuites {
         try await ctx.waitUntil("a click on the workspace's name closes it", timeout: 3) { !row.isVisible }
         await E2EInput.click(at: NSPoint(x: corner.midX, y: corner.midY), in: w)
         try await ctx.waitUntil("the picker opens again", timeout: 4) { row.isInteractive }
-        await ctx.sleep(0.4)
+        try await self.sidebarAtRest(ctx, "picker reopened", in: w)
         let order = WorkspaceRowSlots.regular(app).map(\.id)
         let visible = WorkspaceRowSlots.regular(app).compactMap { ws in rowTile(d, ws.id.uuidString).map { $0.height >= WorkspaceRowSlots.cell - 1 ? $0 : nil } ?? nil }
         try ctx.require(visible.count >= 2, "two whole lines in view", "\(visible.count)")
@@ -1874,7 +1940,7 @@ extension UISuites {
         if !row.isInteractive {
           row.iconClicked()
           try await ctx.waitUntil("the picker again", timeout: 4) { row.isInteractive }
-          await ctx.sleep(0.4)
+          try await self.sidebarAtRest(ctx, "picker reopened for gallery", in: w)
         }
         ctx.expect(E2EViewFrames.frame("workspaceRow.pinned.\(Workspace.agentsWorkspaceId.uuidString)", in: w) != nil, "Agent hub has a line in it")
         try await E2EWindowHelpers.click(ctx, "workspaceRow.gallery", in: w)
@@ -1925,7 +1991,9 @@ extension UISuites {
       @MainActor func says() -> String? { button()?.accessibilityValue() as? String }
       ws.liveState.editingAttribute = .settings
       try await ctx.waitUntil("the settings, with the Shortcut row", timeout: 5) { button() != nil }
-      await ctx.sleep(0.4)
+      if let (panel, _) = windowShowing(anchor) {
+        try await self.windowAtRest(ctx, "shortcut settings settled", in: panel)
+      }
       ctx.expectEqual(says(), "None", "no shortcut yet")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "workspace-settings-shortcut-none")
       let (panel, box) = try ctx.unwrap(windowShowing(anchor), "the Shortcut row's button")
@@ -1995,7 +2063,7 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "away before tooltips", in: w)
 
       /// Every tooltip on screen now, by its title.
       @MainActor func tips() -> [String] {
@@ -2020,22 +2088,39 @@ extension UISuites {
       // The rows scroll under the still pointer (two fingers, or a switch to a workspace further down): the tile leaves
       // the rows in view, and its tooltip goes with it.
       row.view?.reveal(last)
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.5) {
+        (app.sidebar.dropFrames.visibleWorkspaceFrame(second.id)?.height ?? 0) < 1
+          && !tips().contains(second.displayTitle)
+      }
       ctx.expect((app.sidebar.dropFrames.visibleWorkspaceFrame(second.id)?.height ?? 0) < 1, "the tile scrolled out of view")
       ctx.expect(!tips().contains(second.displayTitle), "its tooltip went with it", "\(tips())")
-      await ctx.sleep(0.9)
+      let hasScrolledTip = !expected().isEmpty ? true : await ctx.poll(timeout: 0.2) { !expected().isEmpty }
+      if hasScrolledTip {
+        try await ctx.waitUntil("scrolled: only the tile under the pointer shows a tooltip", timeout: 0.9) {
+          tips() == expected()
+        }
+      } else {
+        _ = await ctx.poll(timeout: 0.7) { row.hoveredTile == second.id || !tips().isEmpty }
+      }
       ctx.expect(row.hoveredTile != second.id, "a tile out of view is not hovered")
       ctx.expectEqual(tips(), expected(), "only the tile now under the pointer shows a tooltip")
 
       // Closed and opened again under the still pointer: nothing comes back from before.
       row.iconClicked()
       try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.2) { !tips().isEmpty || row.hoveredTile != nil }
       ctx.expect(tips().isEmpty && row.hoveredTile == nil, "no tooltip with the row closed", "\(tips())")
       row.iconClicked()
       try await ctx.waitUntil("the row opens again", timeout: 4) { row.isInteractive }
       ctx.expect(tips().isEmpty, "no tooltip the moment it opens (each waits its 0.3 s)", "\(tips())")
-      await ctx.sleep(0.9)
+      let hasReopenTip = !expected().isEmpty ? true : await ctx.poll(timeout: 0.2) { !expected().isEmpty }
+      if hasReopenTip {
+        try await ctx.waitUntil("open again: only the tile under the pointer shows a tooltip", timeout: 0.9) {
+          tips() == expected()
+        }
+      } else {
+        _ = await ctx.poll(timeout: 0.7) { !tips().isEmpty }
+      }
       ctx.expectEqual(tips(), expected(), "open again: only the tile under the pointer shows a tooltip")
 
       await E2EInput.hover(to: away, in: w)
@@ -2066,7 +2151,7 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.4)
+      try await self.sidebarAtRest(ctx, "away before tile asks", in: w)
       row.iconClicked()
       try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
       let tile = try ctx.unwrap(rowTile(d, other.id.uuidString), "the other workspace's tile")
@@ -2100,7 +2185,7 @@ extension UISuites {
 
       // 1b. The pointer held still: the row's poll asks again once the answer is 0.1 s old (it doesn't keep it for good).
       let asksStill = WorkspaceRowController.windowQueries
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { WorkspaceRowController.windowQueries > asksStill }
       ctx.expect(WorkspaceRowController.windowQueries > asksStill, "a still pointer still gets asked again after 0.1 s",
                  "\(WorkspaceRowController.windowQueries - asksStill) asks in 0.3 s")
 
@@ -2156,7 +2241,7 @@ extension UISuites {
   NewPageLook.pinnedScene = "D1-clouds"
   typealias Pixel = WindowServerCapture.Pixel
   @MainActor func sample(_ name: String) async throws -> (page: [Pixel], toolbar: [Pixel]) {
-    await ctx.sleep(0.3)
+    try await UISuites().windowAtRest(ctx, "\(name) settled", in: window)
     let image = try ctx.unwrap(E2EShots.enabled ? ctx.capture(window, name) : E2ECapture.windowImage(window), "window image")
     ctx.log("\(name) at \(CGFloat(image.width) / window.frame.width)×")
     var pixels: [Pixel] = []
@@ -2196,8 +2281,12 @@ extension UISuites {
   for look in looks {
     app.actions.goToWorkspace(source)
     try await ctx.waitUntil("web page displayed", timeout: 3) { app.displayedPrimaryTab === web }
+    try await ctx.waitUntil("web page top edge sampled", timeout: 5) {
+      app.runtime.browser(for: web)?.state.topEdgeSampled == true
+    }
     app.colorScheme = .system
     app.colorScheme = look
+    try await UISuites().windowAtRest(ctx, "source look settled", in: window)
     let wallpaper = PaneToolbarTint(tab: nil, palette: app.palette)
     let header = try ctx.unwrap(RGBA(hex: wallpaper.colorScheme == .light ? "101010" : "FAFAFA"), "header")
     web.liveState.toolbarAppearance = .solid(header)
@@ -2326,7 +2415,9 @@ func workspaceTitleOpensRow(_ ctx: E2EContext, _ app: AppState) async throws {
   layout.remove(.builtIn(.allWorkspaces), from: .sidebarBottom)
   app.preferences.buttonLayout = layout
   try await ctx.waitUntil("with the box hidden, the title opens the workspaces", timeout: 3) { !app.workspaceRow.opensFromCorner }
-  await ctx.sleep(0.2)
+  if let w = NSApp.windows.first(where: { $0.isVisible && E2EViewFrames.frame("workspaceRow.toggle", in: $0) != nil }) {
+    try await UISuites().sidebarAtRest(ctx, "title opens row settled", in: w)
+  }
 }
 
 /// A workspace's tile in the open row, the part in view (window coordinates).

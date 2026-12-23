@@ -45,7 +45,7 @@ extension UISuites {
       try await ctx.waitUntil("the card grows with the pointer on it", timeout: 3) {
         p.frame("sidebar.nowPlaying.open") != nil && p.cardFrame().map { abs($0.height - NowPlayingCard.height) < 0.5 } == true
       }
-      await ctx.sleep(0.3)
+      try await p.cardAtRest("grown card settled")
       let grown = try ctx.unwrap(p.cardFrame(), "the grown card")
       ctx.expect(abs(grown.minY - card.minY) < 0.5, "it grows upward: its bottom edge stays", "\(grown) from \(card)")
       ctx.expect(abs((p.frame("sidebar.nowPlaying.play")?.midY ?? 0) - restPlay.midY) < 0.5, "the controls stay under the pointer")
@@ -111,8 +111,7 @@ extension UISuites {
       try await ctx.captureMotion(p.w, "now-playing/grow-20ms", appearance: "light", frames: E2EMotionFrames.every(20, through: 220),
                                   rect: rect, before: sample) {
         await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
-        // The pointer's entry taken up (real time: the held clocks don't move; a view leaving with a transition keeps
-        // its frame until its motion ends, so no frame to wait on).
+        // hover entry settle while CoreAnimation clocks are held for captureMotion.
         await ctx.sleep(0.15)
       }
       try await ctx.waitUntil("grown", timeout: 3) { p.cardFrame().map { abs($0.height - NowPlayingCard.height) < 0.5 } == true }
@@ -121,6 +120,7 @@ extension UISuites {
       try await ctx.captureMotion(p.w, "now-playing/shrink-20ms", appearance: "light", frames: E2EMotionFrames.every(20, through: 220),
                                   rect: rect, before: sample) {
         await p.pointerAway()
+        // hover exit settle while CoreAnimation clocks are held for captureMotion.
         await ctx.sleep(0.15)
       }
       try await ctx.waitUntil("one row again", timeout: 3) {
@@ -155,7 +155,7 @@ extension UISuites {
       // ✕ shows with the pointer on the card.
       await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
       try await ctx.waitUntil("✕ is there", timeout: 3) { p.frame("sidebar.nowPlaying.close") != nil }
-      await ctx.sleep(0.3)
+      try await p.cardAtRest("hovered card settled")
       _ = ctx.capture(p.w, "now-playing-hovered")
       try await p.click("close")
       try await ctx.waitUntil("the card goes", timeout: 5) { p.cardFrame() == nil }
@@ -165,12 +165,13 @@ extension UISuites {
       // Playing again at once, as a stall ending or the next track starting looks: the card stays away.
       _ = try await ctx.js(p.browser, "document.getElementById('next').click(), document.getElementById('play').click(), true", userGesture: true)
       try await ctx.waitUntil("the page plays again, within the 3 s", timeout: 5) { p.tab.liveState.mediaSession?.isPlaying == true }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { p.cardFrame() != nil || !p.tab.liveState.mediaDismissed }
       ctx.expect(p.cardFrame() == nil && p.tab.liveState.mediaDismissed, "a new track playing at once doesn't bring the card back")
 
       // Paused for a while, then played: a person's play.
       _ = try await ctx.js(p.browser, "document.getElementById('pause').click(), true")
       try await ctx.waitUntil("paused on the page", timeout: 5) { p.tab.liveState.mediaSession?.isPlaying == false }
+      // wait past TabRuntime.mediaDismissalPause so the next play counts as user-initiated.
       await ctx.sleep(TabRuntime.mediaDismissalPause + 0.3)
       _ = try await ctx.js(p.browser, "document.getElementById('play').click(), true", userGesture: true)
       _ = try await p.waitForCard("played again after a pause: the card is back")
@@ -191,12 +192,8 @@ extension UISuites {
       _ = try await ctx.js(p.browser, "document.getElementById('swap').click(), true", userGesture: true)
       try await ctx.waitUntil("the player has stopped for its new source", timeout: 5) { p.tab.liveState.mediaSession?.isPlaying == false }
       // The new source takes 7 s: the card stays the whole time.
-      var lost = 0
-      for _ in 0..<24 {
-        await ctx.sleep(0.25)
-        if p.app.nowPlaying.card?.id != p.tab.id { lost += 1 }
-      }
-      ctx.expect(lost == 0, "the card stayed while the player loaded what comes next", "missing in \(lost) of 24 looks")
+      let lost = await ctx.poll(timeout: 6.0, interval: 0.25) { p.app.nowPlaying.card?.id != p.tab.id }
+      ctx.expect(!lost, "the card stayed while the player loaded what comes next")
       ctx.expect(p.tab.liveState.mediaSession != nil, "the page still has its session")
       try await ctx.waitUntil("what came next plays, in the same card", timeout: 12) {
         p.tab.liveState.mediaSession?.isPlaying == true && p.app.nowPlaying.card?.id == p.tab.id && p.app.nowPlaying.card?.session.isPlaying == true
@@ -221,7 +218,7 @@ extension UISuites {
       await p.d.e2eSelectTab(id: p.id)
       try await ctx.waitUntil("on the page, no card", timeout: 5) { p.d.e2eActiveTabID() == p.id && p.cardFrame() == nil }
       try await p.leave()
-      await ctx.sleep(1.2)
+      _ = await ctx.poll(timeout: 1.2) { p.cardFrame() != nil }
       ctx.expect(p.cardFrame() == nil, "paused before it was left: no card")
       ctx.expect(p.tab.liveState.mediaSession?.isPlaying == false, "though its session is still there, paused")
 
@@ -231,7 +228,7 @@ extension UISuites {
       try await ctx.waitUntil("the short sound is heard", timeout: 8) { short.tab.liveState.isAudible }
       ctx.expect(short.tab.liveState.mediaSession == nil, "a sound under 5 s is no media session")
       try await short.leave()
-      await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 1.0) { short.cardFrame() != nil }
       ctx.expect(short.cardFrame() == nil, "no card for it")
     }
 
@@ -288,7 +285,7 @@ extension UISuites {
         app.effects.miniWindows.close(tabID: tabID)
       }
       try await ctx.waitUntil("its mini-window shows", timeout: 3) { p.tab.liveState.miniWindowOnScreen }
-      await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 1.0) { !p.tab.liveState.miniWindowOnScreen || p.cardFrame() != nil }
       ctx.expect(p.tab.liveState.miniWindowOnScreen && p.cardFrame() == nil, "no card while its mini-window shows")
       if !E2EBackground.enabled {
         // On a real screen: wholly behind the browser window, it plays unseen; brought back over it, it shows.
@@ -328,7 +325,7 @@ extension UISuites {
       var start = p.notesStart(notes)
       ctx.expect(abs(start.x - rest.midX) < 0.6 && abs(start.y - (rest.midY + NowPlayingCard.iconSize / 2)) < 0.6,
                  "they start at the icon's top edge", "\(start) for the icon in \(rest)")
-      // Some way up: a note of each kind in the air.
+      // mid-flight animation capture: let each kind of note rise into the air.
       await ctx.sleep(1.6)
       _ = ctx.capture(p.w, "now-playing-notes")
 
@@ -336,12 +333,13 @@ extension UISuites {
       let card = try ctx.unwrap(p.cardFrame(), "the card")
       await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
       try await ctx.waitUntil("the card grows with the pointer on it", timeout: 3) { p.frame("sidebar.nowPlaying.icon") != nil }
-      await ctx.sleep(0.4)
+      try await p.cardAtRest("grown card for notes settled")
       let icon = try ctx.unwrap(p.frame("sidebar.nowPlaying.icon"), "the grown card's icon")
       start = p.notesStart(notes)
       ctx.expect(abs(start.x - icon.midX) < 0.6 && abs(start.y - (icon.midY + NowPlayingCard.iconSize / 2)) < 0.6,
                  "grown, they start at the icon on the title's line", "\(start) for the icon in \(icon)")
       ctx.expect(notes.isRising && notes.isLooping, "and still lift")
+      // mid-flight animation capture for notes rising from the grown card's icon.
       await ctx.sleep(1)
       _ = ctx.capture(p.w, "now-playing-notes-grown")
 
@@ -367,7 +365,13 @@ extension UISuites {
       try await ctx.waitUntil("the session is a video's", timeout: 5) { video.tab.liveState.mediaSession?.hasVideo == true }
       try await video.leave()
       try await video.waitForCard("the card is the video's")
-      await ctx.sleep(0.5)
+      // Let any notes still fading out from the audio page clear before verifying the video raises none.
+      try await ctx.waitUntil("previous notes finished fading", timeout: 2) {
+        !(video.notes()?.isRising ?? true) && (video.notes()?.isStill ?? false)
+      }
+      _ = await ctx.poll(timeout: 0.5) {
+        (video.notes()?.isRising ?? false) || !(video.notes()?.isStill ?? true)
+      }
       let still = try ctx.unwrap(video.notes(), "the video card's notes' view")
       ctx.expect(video.app.nowPlaying.card?.session.isPlaying == true && !video.tab.liveState.isMuted, "the video plays, heard")
       ctx.expect(!still.isRising && still.isStill, "no notes from a video")
@@ -391,7 +395,7 @@ extension UISuites {
       let frame = try ctx.unwrap(p.cardFrame(), "the card")
       await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: p.w)
       try await ctx.waitUntil("the card grows", timeout: 3) { p.frame("sidebar.nowPlaying.open") != nil }
-      await ctx.sleep(0.6)
+      try await p.cardAtRest("grown card settled")
       let title = card.convert(try ctx.unwrap(p.frame("sidebar.nowPlaying.open"), "the title line"), from: nil)
       // Its caption and title are lines of their own: a row through each sixth of its height.
       if let image = E2ECapture.windowImage(p.w) {
@@ -413,7 +417,7 @@ extension UISuites {
       try await ctx.waitUntil("the card is one row again", timeout: 3) {
         p.frame("sidebar.nowPlaying.open") == nil && abs((p.cardFrame()?.height ?? 0) - NowPlayingCard.restHeight) < 0.5
       }
-      await ctx.sleep(0.6)
+      try await p.cardAtRest("card back at rest")
       underEdge("at rest again")
       _ = ctx.capture(p.w, "now-playing-card-rest-again")
 
@@ -426,7 +430,6 @@ extension UISuites {
       let mini = try ctx.unwrap(p.app.effects.miniWindows.window(for: p.tab.id), "the mini-window")
       mini.miniaturize(nil)
       _ = try await p.waitForCard("the card shows for the page in the Dock")
-      await ctx.sleep(0.6)
       p.expectPlainBottomEdge(ctx, "for a page in the Dock")
       _ = ctx.capture(p.w, "now-playing-card-mini-window")
 
@@ -435,7 +438,6 @@ extension UISuites {
       try await ctx.waitUntil("no card while the mini-window shows", timeout: 6) { p.cardFrame() == nil }
       let other = try await E2EOtherAppWindow(ctx, mini.frame.insetBy(dx: -30, dy: -30))
       _ = try await p.waitForCard("the card shows for the covered mini-window")
-      await ctx.sleep(0.6)
       p.expectPlainBottomEdge(ctx, "with Dew in the back")
       _ = ctx.capture(p.w, "now-playing-card-in-the-back")
       other.close()
@@ -466,13 +468,15 @@ extension UISuites {
       _ = try await p.waitForCard()
       try await p.click("pip")
       try await ctx.waitUntil("the video floats", timeout: 8) { p.tab.liveState.isInPictureInPicture && floatOnScreen() }
-      await ctx.sleep(0.6)
+      try await p.cardAtRest("media card with float settled")
+      if let fw = float() { try await self.windowAtRest(ctx, "floating video settled", in: fw) }
       _ = ctx.capture(p.w, "media-card-with-the-video-floating")
       if let w = float() { _ = ctx.capture(w, "floating-video") }
 
       let other = try await E2EOtherAppFullScreen(ctx, on: p.w)
       try await other.waitForFullScreen(ctx, away: p.w)
-      await ctx.sleep(1.5)  // the switch's animation ends
+      // macOS Space-switch animation settle after the other app enters full screen.
+      await ctx.sleep(1.5)
       ctx.expect(floatOnScreen(), "the float is on screen over the other app's full screen",
                  "float ordered in \(float() != nil), on the active Space \(float()?.isOnActiveSpace ?? false)")
       screenShot("floating-video-over-another-apps-full-screen")
@@ -483,19 +487,20 @@ extension UISuites {
         let before = await paused()
         let middle = NSPoint(x: frame.midX, y: frame.midY)
         await FloatMouse.move(to: middle)
+        // Chromium PiP hover-controls reveal
         await ctx.sleep(0.6)
         await FloatMouse.click(at: middle)
         let toggled = await ctx.poll(timeout: 3, interval: 0.1) { await paused() != before }
         ctx.expect(toggled, "play / pause on the float reaches the page")
-        await ctx.sleep(1.0)
+        _ = await ctx.poll(timeout: 1.0) { p.w.isOnActiveSpace || !floatOnScreen() }
         ctx.expect(!p.w.isOnActiveSpace && floatOnScreen(), "still on the other app's full-screen Space, the float on screen")
       }
       // Closed and opened again from there (Chromium shows the same window again): on screen over that full screen still.
       p.browser.exitPictureInPicture()
       try await ctx.waitUntil("the float closes", timeout: 8) { !p.tab.liveState.isInPictureInPicture && !floatOnScreen() }
       p.app.togglePictureInPicture(of: p.tab)
-      try await ctx.waitUntil("floating again", timeout: 8) { p.tab.liveState.isInPictureInPicture && float() != nil }
-      await ctx.sleep(1.0)
+      try await ctx.waitUntil("floating again", timeout: 8) { p.tab.liveState.isInPictureInPicture && floatOnScreen() }
+      _ = await ctx.poll(timeout: 1.0) { p.w.isOnActiveSpace || !floatOnScreen() }
       ctx.expect(!p.w.isOnActiveSpace && floatOnScreen(), "opened again over the other app's full screen, the float is on screen there")
       other.close()
       try await ctx.waitUntil("back on the browser window's desktop", timeout: 10) { p.w.isOnActiveSpace }
@@ -523,7 +528,8 @@ extension UISuites {
       let other = try await E2EOtherAppFullScreen(ctx, on: p.w)
       try await other.waitForFullScreen(ctx, away: p.w)
       try await ctx.waitUntil("the video floats on its own", timeout: 8) { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
-      await ctx.sleep(1.0)  // shown, and the switch's animation over
+      // macOS Space-switch animation settle before asserting on-screen visibility and capturing.
+      await ctx.sleep(1.0)
       ctx.expect(!p.w.isOnActiveSpace && floatOnScreen(), "the float is on screen over the other app's full screen",
                  "float windows \(pips.windows().count), on screen \(floatOnScreen())")
       if let screen = NSScreen.main { ctx.captureScreen(screen, "automatic-float-over-another-apps-full-screen") }
@@ -546,7 +552,7 @@ extension UISuites {
       try await ctx.waitUntil("the grown card offers Picture in Picture where the icon was", timeout: 3) {
         p.frame("sidebar.nowPlaying.pip") != nil && p.frame("sidebar.nowPlaying.page") == nil
       }
-      await ctx.sleep(0.3)
+      try await p.cardAtRest("grown video card settled")
       _ = ctx.capture(p.w, "now-playing-video")
       try await p.click("pip")
       try await ctx.waitUntil("the video goes to Picture in Picture", timeout: 8) { p.tab.liveState.isInPictureInPicture }
@@ -565,7 +571,7 @@ extension UISuites {
       try await ctx.waitUntil("✕ closes Picture in Picture", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
       try await ctx.waitUntil("the card goes", timeout: 5) { p.cardFrame() == nil }
       try await ctx.waitUntil("and the video stops", timeout: 5) { await p.result("paused") == .bool(true) }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { p.tab.liveState.isInPictureInPicture }
       ctx.expect(!p.tab.liveState.isInPictureInPicture, "nothing opened it again")
     }
 
@@ -589,7 +595,7 @@ extension UISuites {
       try await ctx.waitUntil("the video in its full-screen window", timeout: 10) {
         tab.liveState.inFullscreenWindow && AppState.pageIsInFullScreenWindow(tab)
       }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "fullscreen video window settled", in: p.w)
       app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
       try await ctx.waitUntil("Picture in Picture opens, out of full screen", timeout: 12) {
         tab.liveState.isInPictureInPicture && !tab.liveState.isFullscreen && !AppState.pageIsInFullScreenWindow(tab)
@@ -634,7 +640,7 @@ extension UISuites {
       for width in [LayoutState.minLeftPanelWidth, LayoutState.maxLeftPanelWidth] {
         app.layout.leftPanelWidth = width
         try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) { p.frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true }
-        await ctx.sleep(0.4)
+        try await p.cardAtRest("sidebar \(Int(width)) pt settled")
         let card = try ctx.unwrap(p.cardFrame(), "the card at \(Int(width)) pt")
         let sidebar = try ctx.unwrap(p.frame("sidebar"), "sidebar")
         ctx.expect(card.maxX <= sidebar.maxX - 7.5, "\(Int(width)) pt: the card ends inside the sidebar", "\(card) in \(sidebar)")
@@ -660,7 +666,7 @@ extension UISuites {
 
       app.readyUpdateVersion = "9.9.9"
       try await ctx.waitUntil("the update card shows", timeout: 3) { p.frame("sidebar.updateReady") != nil }
-      await ctx.sleep(0.5)
+      try await p.cardAtRest("update card above player settled")
       let card = try ctx.unwrap(p.cardFrame(), "the player"), update = try ctx.unwrap(p.frame("sidebar.updateReady"), "the update card")
       ctx.expect(abs(update.minY - card.maxY - 8) < 0.5, "the update card sits 8 pt above the player", "update \(update), player \(card)")
       if !app.workspaceRow.isOn, let tile = tile() {
@@ -682,7 +688,7 @@ extension UISuites {
       ctx.expect(app.nowPlaying.card != nil, "the page still has its card")
       withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
       try await ctx.waitUntil("back out with the sidebar", timeout: 4) { (p.cardFrame()?.minX ?? -1) >= 0 }
-      await ctx.sleep(0.4)
+      try await p.cardAtRest("floating panel back out")
       _ = ctx.capture(p.w, "now-playing-floating-panel")
     }
 
@@ -699,15 +705,17 @@ extension UISuites {
       try await ctx.waitUntil("the video floats by itself", timeout: 6) { p.tab.liveState.isInPictureInPicture }
       try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
       ctx.expectEqual(await p.result("paused"), .bool(false), "and plays on")
-      await ctx.sleep(1)
+      if let fw = pips.windows().first { try await self.windowAtRest(ctx, "auto-pip window settled", in: fw) }
+      try await self.windowAtRest(ctx, "main window settled", in: p.w)
       if let screen = p.w.screen { _ = ctx.captureScreen(screen, "auto-pip-chromium") }
       try await p.back()
       try await ctx.waitUntil("coming back closes it", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { await p.result("paused") != .bool(false) }
       ctx.expectEqual(await p.result("paused"), .bool(false), "the video plays on in the page")
 
       // Away and back before the delay: nothing floats.
       await p.d.e2eSelectTab(id: p.other)
+      // quick-hop dwell shorter than AutoPictureInPicture.delay.
       await ctx.sleep(0.1)
       try await p.back()
       await pips.expectNone(p.tab, "a quick hop floats nothing")
@@ -716,9 +724,9 @@ extension UISuites {
       p.browser.togglePictureInPicture()
       try await ctx.waitUntil("the person's own Picture in Picture", timeout: 6) { p.tab.liveState.isInPictureInPicture }
       try await p.leave()
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { !p.tab.liveState.isInPictureInPicture }
       try await p.back()
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { !p.tab.liveState.isInPictureInPicture }
       ctx.expect(p.tab.liveState.isInPictureInPicture, "the person's own is still open after coming back")
       p.browser.exitPictureInPicture()
       try await ctx.waitUntil("closed", timeout: 6) { !p.tab.liveState.isInPictureInPicture }
@@ -817,7 +825,7 @@ extension UISuites {
 
       // Closed while playing: nothing floats.
       await p.d.e2eCloseTab(id: p.id)
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { !pips.windows().isEmpty }
       ctx.expect(pips.windows().isEmpty, "closing the page floats nothing")
     }
 
@@ -862,11 +870,11 @@ extension UISuites {
       try await ctx.waitUntil("the covered video floats", timeout: 5) { p.tab.liveState.isInPictureInPicture }
       try await ctx.waitUntil("its window is on screen", timeout: 3) { !pips.onScreen().isEmpty }
       ctx.expect(p.w.occlusionState.contains(.visible), "the window itself still shows")
-      await ctx.sleep(0.5)
+      if let fw = pips.windows().first { try await self.windowAtRest(ctx, "covered float settled", in: fw) }
       pips.systemScreenshot("auto-pip-covered-chromium")
       // The other app's window moved off the video, that app still in front: it floats on until Dew is in front.
       cover.move(to: NSPoint(x: p.w.frame.maxX + 40, y: video.minY))
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { NSApp.isActive || !p.tab.liveState.isInPictureInPicture }
       ctx.expect(!NSApp.isActive && p.tab.liveState.isInPictureInPicture, "the other app's window moved off, it floats on")
       try await backToDew()
       try await ctx.waitUntil("back in Dew it closes", timeout: 5) { !p.tab.liveState.isInPictureInPicture }
@@ -902,10 +910,11 @@ extension UISuites {
       // Mission Control shows every window: nothing floats.
       let missionControl = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
       NSWorkspace.shared.open(missionControl)
-      await ctx.sleep(2.5)
+      _ = await ctx.poll(timeout: 2.5) { p.tab.liveState.isInPictureInPicture }
       ctx.log("Mission Control: active \(NSApp.isActive), window visible \(p.w.occlusionState.contains(.visible))")
       ctx.expect(!p.tab.liveState.isInPictureInPicture, "Mission Control floats nothing")
       NSWorkspace.shared.open(missionControl)
+      // macOS Mission Control exit animation settle.
       await ctx.sleep(1.5)
       try await backToDew()
       if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
@@ -931,7 +940,9 @@ extension UISuites {
       // The card stays with the float, not with the cover: the other app's window moved off, that app still in front.
       @MainActor func stays(_ cover: CoverWindow, to point: NSPoint, _ what: String) async {
         cover.move(to: point)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) {
+          NSApp.isActive || !p.tab.liveState.isInPictureInPicture || p.app.nowPlaying.card?.id != p.tab.id
+        }
         ctx.expect(!NSApp.isActive && p.tab.liveState.isInPictureInPicture && p.app.nowPlaying.card?.id == p.tab.id,
                    "\(what): the window moved off, the card stays with the float")
       }
@@ -939,7 +950,7 @@ extension UISuites {
       var cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
       pips.expectTogether(await pips.cardAndFloat(p), "another app's window over the video in the main window")
       ctx.expect(p.w.occlusionState.contains(.visible), "the window itself still shows")
-      await ctx.sleep(0.5)
+      try await p.cardAtRest("covered video card settled")
       _ = ctx.capture(p.w, "now-playing-card-video-covered")
       await stays(cover, to: NSPoint(x: p.w.frame.maxX + 40, y: video.minY), "the main window")
       cover.close()
@@ -951,7 +962,7 @@ extension UISuites {
       p.app.setBoolPreference(.automaticPictureInPicture, false)
       cover = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
       try await ctx.waitUntil("the window is covered whole", timeout: 5) { !p.w.occlusionState.contains(.visible) }
-      await ctx.sleep(2.5)
+      _ = await ctx.poll(timeout: 2.5) { p.app.nowPlaying.card != nil }
       ctx.expect(p.app.nowPlaying.card == nil, "with the setting off, the window covered whole brings no card")
       cover.close()
       try await backToDew()
@@ -966,7 +977,7 @@ extension UISuites {
       let mini = try ctx.unwrap(p.d.e2eMiniWindow(tabID: p.id), "the mini-window")
       let tabID = p.tab.id, app = p.app
       ctx.onCleanup { app.effects.miniWindows.close(tabID: tabID) }
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { p.app.nowPlaying.card != nil }
       ctx.expect(p.app.nowPlaying.card == nil, "no card while the mini-window shows")
       // The small mini-window's page wraps its text, and its log grows above the video: kept at the top of the page's view,
       // the video stays in sight there.
@@ -986,7 +997,15 @@ extension UISuites {
       ctx.expect(NSRect(origin: coverOrigin, size: coverSize).insetBy(dx: 5, dy: 5).contains(miniVideo),
                  "the video lies under the cover, clear of the sliver")
       cover.move(to: coverOrigin)
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return list.contains { info in
+          guard (info[kCGWindowOwnerPID as String] as? Int32) == cover.pid,
+                let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+          return abs(rect.minX - coverOrigin.x) <= 4
+        }
+      }
       ctx.expect(mini.occlusionState.contains(.visible), "a sliver of the mini-window still shows")
       let covered = NSRect(origin: coverOrigin, size: coverSize).insetBy(dx: -10, dy: -10)
       // In the sidebar, clear of its rows and card: the page's own place shows "Page open in mini-window", whose click
@@ -996,11 +1015,8 @@ extension UISuites {
       let spot = [NSPoint(x: w.minX + 100, y: w.midY), NSPoint(x: w.minX + 100, y: w.minY + w.height * 0.35)]
         .first { !covered.contains($0) && !mini.frame.insetBy(dx: -10, dy: -10).contains($0) && !standIn.contains($0) }
       await FloatMouse.click(at: try ctx.unwrap(spot, "a spot in the browser window clear of the mini-window and the cover"))
-      var gap = false
-      let clickedAt = Date()
-      while Date().timeIntervalSince(clickedAt) < 1.5 {
-        if !p.tab.liveState.isInPictureInPicture || p.app.nowPlaying.card?.id != p.tab.id { gap = true }
-        await ctx.sleep(0.02)
+      let gap = await ctx.poll(timeout: 1.5, interval: 0.02) {
+        !p.tab.liveState.isInPictureInPicture || p.app.nowPlaying.card?.id != p.tab.id
       }
       ctx.expect(NSApp.isActive, "the click brought Dew forward")
       ctx.expect(!gap, "a click in the browser window, the mini-window still covered: the float and the card stay, with no gap")
@@ -1022,8 +1038,10 @@ extension UISuites {
       @MainActor func paused() async -> Bool { (try? await ctx.js(p.browser, "document.getElementById('a').paused")) == .bool(true) }
       @MainActor func floating(_ what: String) async throws -> NSRect {
         try await ctx.waitUntil(what, timeout: 6) { p.tab.liveState.isInPictureInPicture && pips.windows().first != nil }
-        await ctx.sleep(0.6)
-        return try ctx.unwrap(pips.windows().first?.frame, "the float")
+        if let fw = pips.windows().first { try await self.windowAtRest(ctx, "\(what) settled", in: fw) }
+        return try await ctx.waitUntilSteady("\(what) frame steady", timeout: 2, interval: 0.05, consecutiveReads: 3) {
+          pips.windows().first?.frame
+        }
       }
       /// The float's frame now (it can settle after it shows).
       @MainActor func float() -> NSRect { pips.windows().first?.frame ?? .zero }
@@ -1057,9 +1075,9 @@ extension UISuites {
         await FloatMouse.move(to: point)
         if let w = pips.windows().first { _ = ctx.capture(w, "press-\(name)") }
         FloatMouse.post(.leftMouseDown, point)
+        // 80 ms click hold
         try? await Task.sleep(nanoseconds: 80_000_000)
         FloatMouse.post(.leftMouseUp, point)
-        await ctx.sleep(0.6)
       }
       @MainActor func playPause(_ what: String) async {
         let before = await paused()
@@ -1067,6 +1085,7 @@ extension UISuites {
         let toggled = await ctx.poll(timeout: 3, interval: 0.1) { await paused() != before }
         let after = await paused()
         ctx.expect(toggled, "\(what): play / pause on the float reaches the page", "paused \(before) -> \(after)")
+        _ = await ctx.poll(timeout: 0.6) { !p.tab.liveState.isInPictureInPicture || pips.windows().isEmpty || NSApp.keyWindow === p.w }
         stillAway(what)
       }
       /// Back to tab shows the page and brings Dew forward with its window (`BrowserWindows.bringPageForward`).
@@ -1080,13 +1099,16 @@ extension UISuites {
       @MainActor func closeWorks(_ what: String) async {
         await press(closeButton, "\(what) close")
         await closed("\(what): close closes the float")
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { p.tab.liveState.isInPictureInPicture }
         ctx.expect(!p.tab.liveState.isInPictureInPicture, "\(what): and it stays closed")
       }
       /// A new float from leaving the page in Dew, then another app in front.
       @MainActor func leftPageFloat(_ what: String) async throws -> CoverWindow {
         try await backToDew()
-        if p.d.e2eActiveTabID() == p.other { try await p.back(); await ctx.sleep(0.6) }
+        if p.d.e2eActiveTabID() == p.other {
+          try await p.back()
+          try await self.windowAtRest(ctx, "\(what): back on page", in: p.w)
+        }
         if await paused() { try await p.play() }
         try await p.leave()
         _ = try await floating("\(what): leaving the page floats it")
@@ -1095,7 +1117,10 @@ extension UISuites {
       /// A new float from another app's window over the video (or over the whole window).
       @MainActor func outOfSightFloat(_ what: String, whole: Bool = false) async throws -> CoverWindow {
         try await backToDew()
-        if p.d.e2eActiveTabID() == p.other { try await p.back(); await ctx.sleep(0.6) }
+        if p.d.e2eActiveTabID() == p.other {
+          try await p.back()
+          try await self.windowAtRest(ctx, "\(what): back on page", in: p.w)
+        }
         if await paused() { try await p.play() }
         // Where the video is now (the window can have moved).
         let video = try await pips.videoOnScreen(p.browser, id: "a")
@@ -1114,7 +1139,8 @@ extension UISuites {
       await playPause("partly covered, pause")
       let start = float()
       await FloatMouse.drag(from: clear(start), by: CGVector(dx: -90, dy: -70))
-      await ctx.sleep(1.2)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { abs(float().minX - start.minX) > 40 }
+      if let fw = pips.windows().first { try await self.windowAtRest(ctx, "dragged float settled", in: fw) }
       ctx.expect(abs(float().minX - start.minX) > 40, "the drag moves the float", "\(float()) from \(start)")
       stillAway("a drag of the float")
       await playPause("partly covered, play")
@@ -1122,7 +1148,11 @@ extension UISuites {
       // app in front: the pointer off it hands the keyboard back, the other app stays in front and the video floats on.
       if NSClassFromString("DewNativeWidgetMacFramelessNSPanel") != nil {
         await FloatMouse.move(to: NSPoint(x: float().minX - 40, y: float().midY))
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { !(pips.windows().first?.isKeyWindow ?? true) }
+        _ = await ctx.poll(timeout: 1) {
+          NSWorkspace.shared.frontmostApplication == NSRunningApplication.current
+            || !p.tab.liveState.isInPictureInPicture || pips.windows().isEmpty || NSApp.keyWindow === p.w
+        }
         ctx.expect(!(pips.windows().first?.isKeyWindow ?? true), "the pointer off the float: it hands the keyboard back")
         ctx.expect(NSWorkspace.shared.frontmostApplication != NSRunningApplication.current,
                    "the pointer off the float: the other app stays in front", NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")
@@ -1136,7 +1166,9 @@ extension UISuites {
       // ⌘C copies the page's selection (through the responder chain, which a window made key without AppKit's key
       // window leaves with nothing to act on).
       _ = try? await ctx.js(p.browser, "(function () { let i = document.getElementById('kb'); if (!i) { i = document.createElement('input'); i.id = 'kb'; document.body.prepend(i); } i.value = ''; i.focus(); return 1; })()")
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 1, interval: 0.05) {
+        (try? await ctx.js(p.browser, "document.activeElement && document.activeElement.id === 'kb'")) == .bool(true)
+      }
       FloatMouse.key(7)
       let typed = await ctx.poll(timeout: 2, interval: 0.1) { (try? await ctx.js(p.browser, "document.getElementById('kb').value")) == .string("x") }
       ctx.expect(typed, "back by a click: a key lands in the page", "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
@@ -1152,7 +1184,9 @@ extension UISuites {
       if finding { FloatMouse.key(53); _ = await ctx.poll(timeout: 2, interval: 0.05) { !p.tab.liveState.isFinding } }
       NSPasteboard.general.clearContents()
       _ = try? await ctx.js(p.browser, "(function () { const i = document.getElementById('kb'); i.value = 'copied-float'; i.focus(); i.select(); return 1; })()")
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 1, interval: 0.05) {
+        (try? await ctx.js(p.browser, "document.getElementById('kb').selectionEnd === 12")) == .bool(true)
+      }
       FloatMouse.key(8, .maskCommand)
       let copied = await ctx.poll(timeout: 2, interval: 0.1) { NSPasteboard.general.string(forType: .string) == "copied-float" }
       ctx.expect(copied, "back by a click: ⌘C copies the page's selection", "pasteboard \(NSPasteboard.general.string(forType: .string) ?? "nil")")
@@ -1163,20 +1197,20 @@ extension UISuites {
       // ⌘-Tab does: the same activation; a posted ⌘-Tab doesn't reach the app switcher on the test hosts).
       cover = try await outOfSightFloat("covered whole", whole: true)
       await press(clear, "covered whole video")
+      _ = await ctx.poll(timeout: 0.6, interval: 0.05) { pips.windows().first?.isKeyWindow == true && NSEvent.pressedMouseButtons == 0 }
+      // post-click settle so WindowServer delivers mouseUp and Auto-PiP settles before the cover exits.
+      await ctx.sleep(0.5)
       stillAway("a click on the float's video")
       cover.close()
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) {
+        !p.tab.liveState.isInPictureInPicture || pips.windows().isEmpty || NSApp.keyWindow === p.w
+      }
       stillAway("the covering window gone after a click on the float")
       let next = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 160, height: 120))
       ctx.expect(p.tab.liveState.isInPictureInPicture, "another app in front: the video still floats")
-      await ctx.sleep(0.6)
       // The other app's icon joins the Dock too: Dew's item where it settles.
-      var item = try ctx.unwrap(FloatMouse.dockItem(), "Dew's item in the Dock")
-      for _ in 0..<20 {
-        await ctx.sleep(0.25)
-        guard let now = FloatMouse.dockItem() else { break }
-        if now == item { break }
-        item = now
+      let item = try await ctx.waitUntilSteady("Dew's item in the Dock settled", timeout: 5, interval: 0.1, consecutiveReads: 3) {
+        FloatMouse.dockItem()
       }
       await FloatMouse.click(at: NSPoint(x: item.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - item.y))
       try await ctx.waitUntil("a click on Dew's Dock item brings Dew forward", timeout: 5) { NSApp.isActive }
@@ -1187,6 +1221,9 @@ extension UISuites {
       // window: that click is coming back, though the float had the keyboard last.
       cover = try await outOfSightFloat("a click on the float, then away")
       await press(clear, "float video before going away")
+      _ = await ctx.poll(timeout: 0.6, interval: 0.05) { pips.windows().first?.isKeyWindow == true && NSEvent.pressedMouseButtons == 0 }
+      // post-click settle so WindowServer delivers mouseUp before spawning the next cover app.
+      await ctx.sleep(0.5)
       stillAway("a click on the float's video")
       let away = try await CoverWindow(ctx, NSRect(x: p.w.frame.minX, y: p.w.frame.minY, width: 160, height: 120))
       ctx.expect(p.tab.liveState.isInPictureInPicture, "another app in front again: the video still floats")
@@ -1225,10 +1262,11 @@ extension UISuites {
       FloatMouse.post(.leftMouseDown, clear(held))
       for i in 1...8 {
         FloatMouse.post(.leftMouseDragged, NSPoint(x: clear(held).x - CGFloat(i) * 4, y: clear(held).y - CGFloat(i) * 3))
+        // 60 Hz real drag cadence while testing close-under-drag.
         try? await Task.sleep(nanoseconds: 16_000_000)
       }
       await p.d.e2eSelectTab(id: p.id)
-      await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 1.0) { !p.tab.liveState.isInPictureInPicture || pips.windows().isEmpty }
       ctx.expect(p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty, "the page shown again under a drag: the float waits for the release")
       FloatMouse.post(.leftMouseUp, NSPoint(x: clear(held).x - 32, y: clear(held).y - 24))
       await closed("released, it closes", within: 3)
@@ -1255,7 +1293,7 @@ extension UISuites {
       @MainActor func float() -> NSRect { pips.windows().first?.frame ?? .zero }
       @MainActor func floating(_ what: String) async throws {
         try await ctx.waitUntil(what, timeout: 6) { p.tab.liveState.isInPictureInPicture && pips.windows().first != nil }
-        await ctx.sleep(0.6)
+        if let fw = pips.windows().first { try await self.windowAtRest(ctx, "\(what) settled", in: fw) }
       }
       @MainActor func closed(_ what: String) async {
         let gone = await ctx.poll(timeout: 5, interval: 0.05) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
@@ -1318,6 +1356,7 @@ extension UISuites {
           let t = ProcessInfo.processInfo.systemUptime - start
           if !released, t >= 0.08 { FloatMouse.post(.leftMouseUp, point); released = true }
           looks.append(look(other, since: start, windows: windows))
+          // 5 ms real-time frontmost/z-order sampling cadence across the 1.1 s press window.
           try? await Task.sleep(nanoseconds: 5_000_000)
         }
         return looks
@@ -1330,7 +1369,10 @@ extension UISuites {
         let source = CGEventSource(stateID: .hidSystemState)
         E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: true))
         E2ERealInput.post(CGEvent(keyboardEventSource: source, virtualKey: 40, keyDown: false))
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) {
+          if box.got { return true }
+          return (try? await ctx.js(p.browser, "window.__keys")) != .number(0)
+        }
         if let monitor { NSEvent.removeMonitor(monitor) }
         let pageKeys = try? await ctx.js(p.browser, "window.__keys")
         return box.got || pageKeys != .number(0)
@@ -1355,6 +1397,7 @@ extension UISuites {
           // is covered again: without the hold it would float a second later.
           let small = try await CoverWindow(ctx, NSRect(x: p.w.frame.maxX + 20, y: p.w.frame.minY, width: 120, height: 90))
           cover.close()
+          // visibility dwell in the background before re-covering to verify hold suppression.
           await ctx.sleep(1.0)
           let again = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
           let refloated = await ctx.poll(timeout: 3, interval: 0.1) { p.tab.liveState.isInPictureInPicture }
@@ -1363,6 +1406,7 @@ extension UISuites {
           again.close()
           small.close()
           try await backToDew()
+          // dwell with Dew active so the controller records the return to the page before re-covering.
           await ctx.sleep(0.8)
           let next = try await CoverWindow(ctx, p.w.frame.insetBy(dx: -20, dy: -20))
           try await floating("back with the page and away again: it floats again")
@@ -1395,8 +1439,10 @@ extension UISuites {
         try await floating("the person's own float")
         NSApp.yieldActivation(to: finder)
         finder.activate()
-        try await ctx.waitUntil("Finder in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == finder }
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("Finder in front", timeout: 5) {
+          !NSApp.isActive && NSWorkspace.shared.frontmostApplication == finder
+            && NSWorkspace.shared.menuBarOwningApplication == finder
+        }
         // Who's in front (whose menus the menu bar shows) and who has the key focus, read every 2 ms on a thread of their
         // own: Dew's main thread, busy with the click and the hand-back just then, can't hold the reads back.
         await FloatMouse.move(to: minimizeButton(float()))
@@ -1405,6 +1451,7 @@ extension UISuites {
         await FloatMouse.move(to: point)
         let sampler = FrontSampler()
         FloatMouse.post(.leftMouseDown, point)
+        // 80 ms click hold + 1.0 s real-time FrontSampler observation window.
         try? await Task.sleep(nanoseconds: 80_000_000)
         let released = sampler.now()
         FloatMouse.post(.leftMouseUp, point)
@@ -1524,11 +1571,11 @@ extension UISuites {
           p.w.performMiniaturize(nil)
           try await ctx.waitUntil("\(what): the window minimized", timeout: 5) { p.w.isMiniaturized }
           try await ctx.waitUntil("\(what): minimizing floats the video by itself", timeout: 6) { floatUp() }
-          await ctx.sleep(0.6)
+          if let fw = pips.windows().first { try await self.windowAtRest(ctx, "\(what): automatic float settled", in: fw) }
         } else {
           p.browser.togglePictureInPicture()
           try await ctx.waitUntil("\(what): the page's own float", timeout: 6) { floatUp() }
-          await ctx.sleep(0.6)
+          if let fw = pips.windows().first { try await self.windowAtRest(ctx, "\(what): page float settled", in: fw) }
           if otherDesktop {
             // The person goes to another desktop of the display (⌃→, one added in Mission Control when there's one only):
             // the page's window left out of sight on its own, the float with them.
@@ -1570,7 +1617,7 @@ extension UISuites {
           other = window.pid
         }
         // Settled, so the press meets a Dew that isn't busy.
-        await ctx.sleep(1.0)
+        if let fw = pips.windows().first { try await self.windowAtRest(ctx, "\(what): float ready before press", in: fw) }
         try ctx.require(floatUp() && !NSApp.isActive, "\(what): floating, another app in front, before the press")
 
         let front = FrontSampler()
@@ -1589,6 +1636,7 @@ extension UISuites {
         let forward = await ctx.poll(timeout: 3, interval: 0.05) {
           NSApp.isActive && p.w.isKeyWindow && !p.w.isMiniaturized && p.w.isOnActiveSpace
         }
+        // tail observation window so FrontSampler / WindowOrderSampler collect >= 100 samples.
         await ctx.sleep(0.4)
         let looks = front.stop()
         let orders = order.stop()
@@ -1614,12 +1662,8 @@ extension UISuites {
         if automatic {
           // The window coming out of the Dock, the page back in sight: Dew doesn't float it again (it would a second after
           // leaving), watched past that second.
-          var again = false
           let since = Date()
-          while Date().timeIntervalSince(since) < 2.5 {
-            if floatUp() { again = true; break }
-            await ctx.sleep(0.05)
-          }
+          let again = await ctx.poll(timeout: 2.5, interval: 0.05) { floatUp() }
           ctx.expect(!again, "\(what): the video doesn't float again as its window comes back", "floated again after \(Int(Date().timeIntervalSince(since) * 1000)) ms")
           controller.isArmed = false
         }
@@ -1713,9 +1757,10 @@ extension UISuites {
           "active \(NSApp.isActive), front \(NSWorkspace.shared.frontmostApplication?.processIdentifier == cover.pid ? "the other app" : NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")"
         if state != last { ctx.log("+\(ms) ms: \(state)"); last = state }
         if sent < keys.count, Date().timeIntervalSince(opened) >= keys[sent].0 { FloatMouse.key(keys[sent].1); ctx.log("+\(ms) ms: key \(sent + 1) sent"); sent += 1 }
+        // 50 Hz real-time key-window and key-delivery observation loop over 3.0 s.
         try? await Task.sleep(nanoseconds: 20_000_000)
       }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 1.5, interval: 0.05) { cover.typed() == "abc" }
       let typed = cover.typed()
       ctx.log("the other app's field holds \"\(typed)\"; key presses Dew saw: \(dewKeys)")
       ctx.expect(keyAt.isEmpty, "the float doesn't take the keyboard as it opens", "key from +\(keyAt.first ?? -1) to +\(keyAt.last ?? -1) ms")
@@ -1741,9 +1786,11 @@ extension UISuites {
                    NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")
       }
       @MainActor func press(_ at: NSPoint) async {
-        await FloatMouse.move(to: at); await ctx.sleep(0.5)
-        FloatMouse.post(.leftMouseDown, at); try? await Task.sleep(nanoseconds: 80_000_000); FloatMouse.post(.leftMouseUp, at)
-        await ctx.sleep(1.0)
+        await FloatMouse.move(to: at)
+        await ctx.sleep(0.5)
+        FloatMouse.post(.leftMouseDown, at)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        FloatMouse.post(.leftMouseUp, at)
       }
       try await p.play()
       try await ctx.waitUntil("the session is a video's", timeout: 5) { p.tab.liveState.mediaSession?.hasVideo == true }
@@ -1756,27 +1803,41 @@ extension UISuites {
                  "\(NSStringFromClass(type(of: w))) style \(String(w.styleMask.rawValue, radix: 16))")
       let cover = try await E2EOtherAppWindow(ctx, NSRect(x: 40, y: 600, width: 400, height: 250))
       ctx.onCleanup { cover.close() }
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("other app in front", timeout: 3) {
+        NSWorkspace.shared.frontmostApplication != NSRunningApplication.current
+      }
       // Away from the float until its controls hide: the click below is a first click.
-      await FloatMouse.move(to: NSPoint(x: 60, y: 60)); await ctx.sleep(3.5)
+      await FloatMouse.move(to: NSPoint(x: 60, y: 60))
+      // wait for Chromium PiP controls to auto-hide so the next click is a true first click.
+      await ctx.sleep(3.5)
       let before = await paused()
       await press(NSPoint(x: w.frame.midX, y: w.frame.midY))
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { await paused() != before }
+      _ = await ctx.poll(timeout: 1) { NSWorkspace.shared.frontmostApplication == NSRunningApplication.current }
       ctx.expect(await paused() != before, "a first click on play / pause acts")
       otherInFront("a click on the float")
-      if await paused() { await press(NSPoint(x: w.frame.midX, y: w.frame.midY)) }
+      if await paused() {
+        await press(NSPoint(x: w.frame.midX, y: w.frame.midY))
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { !(await paused()) }
+      }
       let start = w.frame
       await FloatMouse.drag(from: NSPoint(x: start.minX + start.width * 0.25, y: start.maxY - start.height * 0.22), by: CGVector(dx: -90, dy: 60))
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { abs(w.frame.minX - start.minX) > 40 }
+      try await self.windowAtRest(ctx, "dragged float settled", in: w)
       ctx.expect(abs(w.frame.minX - start.minX) > 40, "a drag moves the float", "\(w.frame) from \(start)")
       otherInFront("a drag of the float")
       let sized = w.frame
       await FloatMouse.drag(from: NSPoint(x: sized.minX + 3, y: sized.minY + 3), by: CGVector(dx: -60, dy: -40))
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { w.frame.width > sized.width + 20 }
+      try await self.windowAtRest(ctx, "resized float settled", in: w)
       ctx.expect(w.frame.width > sized.width + 20, "a corner drag sizes the float", "\(Int(sized.width)) to \(Int(w.frame.width)) wide")
       otherInFront("a corner drag")
       // A click on the float gives it the keyboard (the other app still in front), for as long as the pointer stays on
       // it: the space bar and the arrows reach it.
       await press(NSPoint(x: w.frame.minX + w.frame.width * 0.25, y: w.frame.maxY - w.frame.height * 0.22))
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { w.isKeyWindow && NSEvent.pressedMouseButtons == 0 }
+      // Chromium PiP post-click focus settle so mouseUp and widget key focus land before Space.
+      await ctx.sleep(0.5)
       ctx.expect(w.isKeyWindow, "a click on the float gives it the keyboard", "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
       // Dew is still in the background (`NSApp.isActive` reads true now): another device's key request or an agent's
       // question is notified (`NeedsYou.notifies`, the gate both go through), since no needs-you card shows in a browser
@@ -1785,28 +1846,38 @@ extension UISuites {
                  "with the float's keyboard, a key request or an agent's question is notified, not a card",
                  "NSApp.isActive \(NSApp.isActive), card host \(p.app.services.needsYou.pickHost().map { "\($0)" } ?? "none")")
       let playing = await paused()
-      FloatMouse.key(49); await ctx.sleep(1.0)
+      FloatMouse.key(49)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { await paused() != playing }
       ctx.expect(await paused() != playing, "the space bar plays or pauses the floating video")
       // The arrows, on the video paused (the clip is 6 s and loops): where each seek went, read as it starts.
       _ = try? await ctx.js(p.browser, "(function () { const v = document.getElementById('a'); v.pause(); window.__seekTo = -1; v.addEventListener('seeking', function () { window.__seekTo = v.currentTime; }); v.currentTime = 0.5; return 1; })()")
-      await ctx.sleep(0.5)
-      FloatMouse.key(124); await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        (try? await ctx.js(p.browser, "document.getElementById('a').paused && !document.getElementById('a').seeking && Math.abs(document.getElementById('a').currentTime - 0.5) < 0.2")) == .bool(true)
+      }
+      FloatMouse.key(124)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { await seekTo() > 0.5 }
       let ahead = await seekTo()
       ctx.expect(ahead > 0.5, "→ skips the floating video ahead", "from 0.5 to \(ahead)")
       _ = try? await ctx.js(p.browser, "(function () { window.__seekTo = -1; document.getElementById('a').currentTime = 3; return 1; })()")
-      await ctx.sleep(0.5)
-      FloatMouse.key(123); await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        (try? await ctx.js(p.browser, "!document.getElementById('a').seeking && Math.abs(document.getElementById('a').currentTime - 3) < 0.2")) == .bool(true)
+      }
+      FloatMouse.key(123)
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { let t = await seekTo(); return t >= 0 && t < 3 }
       let back = await seekTo()
       ctx.expect(back >= 0 && back < 3, "← skips it back", "from 3 to \(back)")
       otherInFront("keys on the float")
       // A press held on the float past the idle time (below) keeps the keyboard there until it's let go.
       let held = NSPoint(x: w.frame.midX, y: w.frame.midY)
-      await FloatMouse.move(to: held); await ctx.sleep(0.5)
+      await FloatMouse.move(to: held)
+      // Chromium PiP hover settle before starting press-and-hold.
+      await ctx.sleep(0.5)
       FloatMouse.post(.leftMouseDown, held)
+      // hold past the keyboard hand-back idle timeout.
       await ctx.sleep(3.8)
       let keptHeld = w.isKeyWindow
       FloatMouse.post(.leftMouseUp, held)
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "after held press release", in: w)
       ctx.expect(keptHeld, "a press held on the float keeps the keyboard there past the idle time")
       cover.close()
 
@@ -1825,7 +1896,7 @@ extension UISuites {
           NSApp.hide(nil)
           try await ctx.waitUntil("\(how): Dew hidden", timeout: 5) { NSApp.isHidden }
         }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(how): float settled", in: w)
         // The float stays up minimized or hidden: these are the cases with no window of Dew's to hand the keyboard to.
         guard ctx.expect(w.isVisible, "\(how): the float stays up") else {
           if NSApp.isHidden { NSApp.unhideWithoutActivation() }
@@ -1843,6 +1914,7 @@ extension UISuites {
         let at = NSPoint(x: w.frame.midX, y: w.frame.midY)
         let clicked = Date()
         await press(at)
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { w.isKeyWindow }
         ctx.expect(w.isKeyWindow, "\(how): a click on the float gives it the keyboard",
                    "key window \(NSApp.keyWindow.map { NSStringFromClass(type(of: $0)) } ?? "none")")
         if how.hasPrefix("idle") {
@@ -1855,8 +1927,9 @@ extension UISuites {
         let backMs = Int(Date().timeIntervalSince(clicked) * 1000)
         ctx.expect(back, "\(how): the float gives the keyboard back", "still key \(backMs) ms after the click")
         let playing = await paused()
+        // 100 ms inter-keystroke typing cadence into the external app window.
         for key: CGKeyCode in [0, 11, 8] { FloatMouse.key(key); try? await Task.sleep(nanoseconds: 100_000_000) }
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { typer.typed() == "abc" }
         ctx.expect(typer.typed() == "abc", "\(how): keys typed then reach the app in front", "its field \"\(typer.typed())\"")
         ctx.expect(await paused() == playing, "\(how): the keys don't reach the float")
         otherInFront(how)
@@ -1905,8 +1978,7 @@ extension UISuites {
       _ = try await p.waitForCard()
       try await p.click("pip")
       try await ctx.waitUntil("floating", timeout: 8) { p.tab.liveState.isInPictureInPicture && float() != nil }
-      // Past the title the page's first float shows for its first 5 s: as it goes it hides the controls under a pointer
-      // resting there, so a press then drags the float instead (a fix of its own).
+      // wait past the 5 s title auto-hide on a page's first float.
       await ctx.sleep(5.5)
       let w = try ctx.unwrap(float(), "the float")
       let panel = NSClassFromString("DewNativeWidgetMacFramelessNSPanel") != nil
@@ -1916,7 +1988,9 @@ extension UISuites {
         if other { cover = try await E2EOtherAppWindow(ctx, NSRect(x: 40, y: 600, width: 400, height: 250)) } else {
           NSApp.activate(ignoringOtherApps: true); p.w.makeKeyAndOrderFront(nil)
         }
-        await ctx.sleep(1.0)
+        try await ctx.waitUntil("\(from): front app ready", timeout: 3) {
+          other ? (NSWorkspace.shared.frontmostApplication != NSRunningApplication.current) : (NSApp.isActive && p.w.isKeyWindow)
+        }
         for button in ["play / pause", "back 10 s", "forward 10 s"] {
           let f = w.frame
           let y = f.minY + f.height / 2 + 15
@@ -1924,26 +1998,35 @@ extension UISuites {
           let paused0 = await number("document.getElementById('a').paused ? 1 : 0")
           let seeks0 = await number("window.__seek.back + window.__seek.fwd + window.__seek.to")
           // Over the button first, as a person's pointer comes (the controls show on hover).
-          await FloatMouse.move(to: at); await ctx.sleep(0.8)
-          FloatMouse.post(.leftMouseDown, at); try? await Task.sleep(nanoseconds: 80_000_000); FloatMouse.post(.leftMouseUp, at)
-          await ctx.sleep(1.2)
+          await FloatMouse.move(to: at)
+          await ctx.sleep(0.8)
+          FloatMouse.post(.leftMouseDown, at)
+          try? await Task.sleep(nanoseconds: 80_000_000)
+          FloatMouse.post(.leftMouseUp, at)
           if button == "play / pause" {
+            _ = await ctx.poll(timeout: 2, interval: 0.05) { await number("document.getElementById('a').paused ? 1 : 0") != paused0 }
             ctx.expect(await number("document.getElementById('a').paused ? 1 : 0") != paused0, "\(from), \(button) plays or pauses the page")
             if await number("document.getElementById('a').paused ? 1 : 0") == 1 { _ = try? await ctx.js(p.browser, "document.getElementById('a').play(), 1") }
           } else {
+            _ = await ctx.poll(timeout: 2, interval: 0.05) { await number("window.__seek.back + window.__seek.fwd + window.__seek.to") > seeks0 }
             // The clip is 6 s and loops: the handler's asked offset, not the time after, says which way it went.
             let by = await number("window.__seek.by")
             ctx.expect(await number("window.__seek.back + window.__seek.fwd + window.__seek.to") > seeks0, "\(from), \(button) reaches the page's handler")
             ctx.expect(button == "back 10 s" ? by < 0 : by > 0, "\(from), \(button) seeks that way", "by \(by) s")
           }
+          _ = await ctx.poll(timeout: 1) {
+            !p.tab.liveState.isInPictureInPicture || float() !== w
+              || (other && panel && NSWorkspace.shared.frontmostApplication == NSRunningApplication.current)
+          }
           ctx.expect(p.tab.liveState.isInPictureInPicture && float() === w, "\(from), after \(button) the float stays (not closed and opened again)")
           if other && panel {
             ctx.expect(NSWorkspace.shared.frontmostApplication != NSRunningApplication.current, "\(from), after \(button) the other app stays in front")
           }
-          await FloatMouse.move(to: NSPoint(x: 60, y: 60)); await ctx.sleep(0.5)
+          await FloatMouse.move(to: NSPoint(x: 60, y: 60))
+          try await self.windowAtRest(ctx, "\(from): after \(button)", in: w)
         }
         cover?.close()
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(from): cover closed", in: p.w)
       }
     }
 
@@ -1967,9 +2050,12 @@ extension UISuites {
       for i in 1...15 {
         NSApp.activate(ignoringOtherApps: true); p.w.makeKeyAndOrderFront(nil)
         _ = await ctx.poll(timeout: 5, interval: 0.1) { NSApp.isActive && p.w.isKeyWindow }
-        if p.d.e2eActiveTabID() == p.other { try? await p.back(); await ctx.sleep(0.6) }
+        if p.d.e2eActiveTabID() == p.other {
+          try? await p.back()
+          _ = await ctx.poll(timeout: 3) { p.w.contentView.map { Self.layersAtRest(in: $0) } ?? true }
+        }
         if await paused() { try? await p.play() }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "press \(i): ready before cover", in: p.w)
         let video = try await pips.videoOnScreen(p.browser, id: "a")
         let cover = try await CoverWindow(ctx, video.insetBy(dx: -20, dy: -20))
         let floated = await ctx.poll(timeout: 8, interval: 0.05) { p.tab.liveState.isInPictureInPicture && !pips.windows().isEmpty }
@@ -1981,6 +2067,7 @@ extension UISuites {
         if i == 1 && timedFirst {
           // From just above the button: a short move, so the pointer is on it well before the 5 s, however wide the float.
           FloatMouse.post(.mouseMoved, NSPoint(x: at.x, y: at.y + 40))
+          // hold approaching and crossing the 5 s title auto-hide boundary.
           await ctx.sleep(max(0, 3.6 - since()))
           let moving = since()
           await FloatMouse.move(to: at)
@@ -1991,14 +2078,19 @@ extension UISuites {
           ctx.expect(still < 4.85 && pressing > 5.2, "press 1 comes onto the button before the float's 5 s and presses after them, without moving",
                      String(format: "on it %.2f s, pressed %.2f s", still, pressing))
         } else {
-          await ctx.sleep(0.8)
+          try await self.windowAtRest(ctx, "press \(i): float settled", in: w)
           let main = NSScreen.screens.first?.frame ?? .zero
-          FloatMouse.post(.mouseMoved, i % 2 == 1 ? NSPoint(x: main.midX, y: main.maxY - 12) : NSPoint(x: f.minX - 80, y: f.maxY + 40))
-          await ctx.sleep(0.4)
+          let startSpot = i % 2 == 1 ? NSPoint(x: main.midX, y: main.maxY - 12) : NSPoint(x: f.minX - 80, y: f.maxY + 40)
+          FloatMouse.post(.mouseMoved, startSpot)
+          _ = await ctx.poll(timeout: 0.4, interval: 0.02) {
+            hypot(NSEvent.mouseLocation.x - startSpot.x, NSEvent.mouseLocation.y - startSpot.y) < 4
+          }
           await FloatMouse.move(to: at)
           await ctx.sleep(0.6)
         }
-        FloatMouse.post(.leftMouseDown, at); try? await Task.sleep(nanoseconds: 80_000_000); FloatMouse.post(.leftMouseUp, at)
+        FloatMouse.post(.leftMouseDown, at)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        FloatMouse.post(.leftMouseUp, at)
         let start = Date()
         let ok = await ctx.poll(timeout: 6, interval: 0.02) {
           NSWorkspace.shared.frontmostApplication == .current && p.d.e2eActiveTabID() == p.id && !p.tab.liveState.isInPictureInPicture
@@ -2011,7 +2103,7 @@ extension UISuites {
         }
         cover.close()
         if p.tab.liveState.isInPictureInPicture { p.browser.exitPictureInPicture() }
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 4, interval: 0.05) { !p.tab.liveState.isInPictureInPicture && pips.windows().isEmpty }
       }
       let sorted = times.sorted()
       ctx.log("back to tab: \(times.count) back, missed \(failed); ms median \(sorted.isEmpty ? 0 : sorted[sorted.count / 2]) max \(sorted.last ?? 0)")
@@ -2031,7 +2123,7 @@ extension UISuites {
       if let list = E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) {
         E2EInput.scroll(dy: -list.height, at: NSPoint(x: list.midX, y: list.midY), in: w)
       }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "auto-pip setting scrolled", in: w)
       _ = ctx.capture(w, "auto-pip-setting")
     }
   }
@@ -2079,11 +2171,11 @@ struct AutoPictureInPictureScene {
   fileprivate func cardAndFloat(_ p: NowPlayingScene, timeout: TimeInterval = 5) async -> (card: TimeInterval?, float: TimeInterval?) {
     let start = Date()
     var card: TimeInterval?, float: TimeInterval?
-    while card == nil || float == nil, Date().timeIntervalSince(start) < timeout {
+    _ = await ctx.poll(timeout: timeout, interval: 0.02) {
       let now = Date().timeIntervalSince(start)
       if card == nil, p.app.nowPlaying.card?.id == p.tab.id { card = now }
       if float == nil, p.tab.liveState.isInPictureInPicture { float = now }
-      await ctx.sleep(0.02)
+      return card != nil && float != nil
     }
     return (card, float)
   }
@@ -2102,8 +2194,8 @@ struct AutoPictureInPictureScene {
 
   /// Nothing floats for `tab` well past the delay.
   func expectNone(_ tab: BrowserTab, _ what: String, wait: TimeInterval = AutoPictureInPicture.delay + 1.2) async {
-    await ctx.sleep(wait)
-    ctx.expect(!tab.liveState.isInPictureInPicture, what)
+    let floated = await ctx.poll(timeout: wait) { tab.liveState.isInPictureInPicture }
+    ctx.expect(!floated, what)
   }
 
   /// The page's video `id` on screen (AppKit's points, bottom-left origin).
@@ -2293,6 +2385,7 @@ final class CoverWindow {
     // each 50 ms turn), so Dew brought forward after isn't taken back.
     _ = await ctx.poll(timeout: 2, interval: 0.05) { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
     write("settled")
+    // wait across several 50 ms osascript loop turns so it reads "settled" before Dew reclaims focus.
     await ctx.sleep(0.2)
   }
 
@@ -2423,13 +2516,20 @@ private struct NowPlayingScene {
     try await ctx.waitUntil("on the media page", timeout: 5) { d.e2eActiveTabID() == id }
   }
 
+  /// Waits for the player card and sidebar animations to settle.
+  func cardAtRest(_ what: String = "player card settled") async throws {
+    try await UISuites().sidebarAtRest(ctx, what, in: w)
+    if let card = cardView() {
+      try await UISuites().waitViewAtRest(ctx, what) { card }
+    }
+  }
+
   @discardableResult
   func waitForCard(_ what: String = "the player card shows for the page") async throws -> NSRect {
     // At rest: the pointer wherever the last test left it isn't on the card.
     await pointerAway()
     try await ctx.waitUntil(what, timeout: 6) { cardFrame() != nil && app.nowPlaying.card?.id == tab.id }
-    // In place (it slides up from the sidebar's bottom edge).
-    await ctx.sleep(0.5)
+    try await cardAtRest("\(what) settled")
     return try ctx.unwrap(cardFrame(), "the card's frame")
   }
 
@@ -2461,7 +2561,7 @@ private struct NowPlayingScene {
       // A part of the grown card: the pointer on the card first.
       await E2EInput.hover(to: NSPoint(x: card.midX, y: card.minY + 19), in: w)
       try await ctx.waitUntil("the card grows to show its \(part)", timeout: 3) { self.frame("sidebar.nowPlaying.\(part)") != nil }
-      await ctx.sleep(0.3)
+      try await cardAtRest("grown card ready for \(part)")
     }
     let frame = try ctx.unwrap(self.frame("sidebar.nowPlaying.\(part)"), "the card's \(part)")
     let point = NSPoint(x: frame.midX, y: frame.midY)
@@ -2532,7 +2632,7 @@ final class NowPlayingWebSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the player card shows for it", timeout: 8) {
           E2EViewFrames.frame("sidebar.nowPlaying", in: w) != nil && app.nowPlaying.card?.id == tab.id
         }
-        await ctx.sleep(0.6)
+        try await UISuites().sidebarAtRest(ctx, "YouTube player card settled", in: w)
         let session = try ctx.unwrap(app.nowPlaying.card?.session, "the card's session")
         ctx.log("YouTube's session: title \"\(session.title)\" artist \"\(session.artist)\" next \(session.canGoNext) previous \(session.canGoPrevious)")
         ctx.expect(!session.title.isEmpty, "YouTube told the media session a title", "\"\(session.title)\"")
@@ -2541,7 +2641,7 @@ final class NowPlayingWebSuites: E2ESuiteProvider {
         let card = try ctx.unwrap(E2EViewFrames.frame("sidebar.nowPlaying", in: w), "the card")
         await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: w)
         try await ctx.waitUntil("the card grows with the pointer on it", timeout: 3) { E2EViewFrames.frame("sidebar.nowPlaying.open", in: w) != nil }
-        await ctx.sleep(0.4)
+        try await UISuites().sidebarAtRest(ctx, "YouTube grown card settled", in: w)
         ctx.expect(session.hasVideo && E2EViewFrames.frame("sidebar.nowPlaying.pip", in: w) != nil, "YouTube's video is offered Picture in Picture",
                    "hasVideo \(session.hasVideo)")
         _ = ctx.capture(w, "now-playing-youtube")
@@ -2627,6 +2727,7 @@ final class NowPlayingWebSuites: E2ESuiteProvider {
           if !wall.isEmpty { try ctx.skip("YouTube refuses this Mac: \"\(wall)\"") }
           if !began || !sawAd { try ctx.skip("YouTube showed no ad for this video today") }
           if switchDuringAd {
+            // playback dwell on the YouTube ad before switching away.
             await ctx.sleep(1)
             await d.e2eSelectTab(id: other)
             ctx.log("switched away during the ad")
@@ -2660,6 +2761,7 @@ final class NowPlayingWebSuites: E2ESuiteProvider {
             ctx.expect(after, "the video plays after the ad, with a media session", lastLine)
           }
           if !switchDuringAd {
+            // playback dwell on the YouTube video after the ad before switching away.
             await ctx.sleep(1)
             await d.e2eSelectTab(id: other)
             ctx.log("switched away once the video played")
@@ -2747,6 +2849,7 @@ private enum FloatMouse {
     for i in 1...n {
       let t = CGFloat(i) / CGFloat(n)
       post(.mouseMoved, NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t))
+      // 120 Hz real HID pointer motion cadence.
       try? await Task.sleep(nanoseconds: 8_000_000)
     }
     try? await Task.sleep(nanoseconds: 400_000_000)
@@ -2796,6 +2899,7 @@ private enum FloatMouse {
   static func drag(from p: NSPoint, by d: CGVector) async {
     await move(to: p)
     post(.leftMouseDown, p)
+    // 100 ms press-before-drag hold + 60 Hz real drag cadence.
     try? await Task.sleep(nanoseconds: 100_000_000)
     for i in 1...20 {
       let t = CGFloat(i) / 20
