@@ -3,6 +3,50 @@ import DewCore
 import Observation
 import ObjectiveC
 
+/// The observations of a view that's kept while nothing shows it (a hub page between visits, a closed panel's chat):
+/// those made while it `run`s, and those made while one of them runs (the views their changes make). While it's
+/// `held`, a change only marks the observation; `resume` runs each marked one once, so the view catches up with
+/// everything that changed meanwhile in one go, without the animation it was changed under.
+@MainActor
+final class ObservationScope {
+  /// The scope an observation made now belongs to.
+  fileprivate(set) static var current: ObservationScope?
+  /// Changes wait for `resume`.
+  var held = false
+  private var marked: [WeakObservation] = []
+
+  /// `body` with this the scope its new observations belong to.
+  func run<T>(_ body: () -> T) -> T {
+    let outer = Self.current
+    Self.current = self
+    defer { Self.current = outer }
+    return body()
+  }
+
+  /// `body` with no scope: what it makes is never held.
+  static func outside<T>(_ body: () -> T) -> T {
+    let outer = current
+    current = nil
+    defer { current = outer }
+    return body()
+  }
+
+  fileprivate func mark(_ observation: StateObservation) { marked.append(WeakObservation(value: observation)) }
+
+  /// Held no longer: each observation a change marked runs now, once.
+  func resume() {
+    held = false
+    let caught = marked
+    marked = []
+    run { for entry in caught { entry.value?.fireNow() } }
+  }
+
+  /// Tests only: observations a change marked while held.
+  var markedForTesting: Int { marked.count }
+}
+
+private struct WeakObservation { weak var value: StateObservation? }
+
 /// The app's update loop (docs/app-ui.md): a view reads the state it shows inside `read`; when any of it
 /// changes, `changed` runs once, later in the same run-loop turn, before AppKit lays out and Core Animation commits,
 /// with the animation the change was made under (`AnimationTransaction.current` at the time of the change, the app's
@@ -22,6 +66,9 @@ final class StateObservation {
   private let isNew: (() -> Bool)?
   /// For `init(value:…)`: takes what it reads now as what the view shows (`resync`).
   private let take: (() -> Void)?
+  /// The scope it was made in (`ObservationScope.current` at its first reading): held with it.
+  private var scope: ObservationScope?
+  private var scoped = false
 
   /// Starts observing: `read` runs now (registering what it reads), `changed` doesn't.
   init(read: @escaping @MainActor () -> Void, changed: @escaping @MainActor (Animation?) -> Void,
@@ -144,6 +191,10 @@ final class StateObservation {
 
   private func track() {
     guard !cancelled else { return }
+    if !scoped {
+      scoped = true
+      scope = ObservationScope.current
+    }
     Self.trackingDepth += 1
     defer { Self.trackingDepth -= 1 }
     withObservationTracking { read() } onChange: { [weak self] in
@@ -151,6 +202,7 @@ final class StateObservation {
       MainActor.assumeIsolated {
         guard let self, !self.cancelled, !self.pending else { return }
         self.pending = true
+        if let scope = self.scope, scope.held { return scope.mark(self) }
         self.motion = AnimationTransaction.current
         self.flags = AnimationTransaction.flags
         UpdateCycle.shared.enqueue { [weak self] in self?.fire() }
@@ -164,7 +216,17 @@ final class StateObservation {
 
   private func fire() {
     guard pending, !cancelled else { return }
+    // Held since it was queued: it waits for `resume` too, and catches up without the animation it was queued under.
+    if let scope, scope.held {
+      motion = nil
+      flags = []
+      return scope.mark(self)
+    }
     pending = false
+    // Views its change makes belong to its scope, and to none when it has none (not to a scope running around it).
+    let outerScope = ObservationScope.current
+    ObservationScope.current = scope
+    defer { ObservationScope.current = outerScope }
     let motion = self.motion
     self.motion = nil
     track()

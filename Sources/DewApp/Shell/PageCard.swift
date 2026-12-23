@@ -111,6 +111,21 @@ final class PageCard: NSView {
   private var dewPageShown: DewPage?
   /// The shown agent page's identity (`ShellExtras.agentPage`): another one is made in its place.
   private var dewPageAgentID: String?
+  /// The shown agent page's `keepsWhile`, and the scope its observations were made in, while it's one that keeps.
+  private var dewPageKeeps: (keepsWhile: @MainActor () -> Bool, scope: ObservationScope)?
+  /// A Dew Agent chat page left for a page that isn't Dew's (another workspace's): out of the window, its observations
+  /// held (`ObservationScope`), so it costs nothing while away; put back as it was when this card shows it again, and
+  /// caught up in that same update. Dropped when another Dew page shows here, or as soon as `keepsWhile` turns false
+  /// (its thread deleted: `watch`).
+  private var keptPage: (view: any DewPageView, clip: DewPageClip, page: DewPage, agentID: String,
+                         keeps: (keepsWhile: @MainActor () -> Bool, scope: ObservationScope), watch: StateObservation)?
+  /// Tests only: the page kept while away (`keptPage`).
+  var keptPageForTesting: NSView? { keptPage?.view }
+  /// Tests only: lets go of the kept page, so the next showing makes it again.
+  func dropKeptPageForTesting() {
+    keptPage?.watch.cancel()
+    keptPage = nil
+  }
   /// ⌘F's bar over the page's top, under the band, in its clip (`findClip`).
   private var findBar: FindBar?
   /// PaneContent's find bar's `ZStack(alignment: .top)…clipped().padding(.top, topInset)`: the page
@@ -1464,18 +1479,43 @@ final class PageCard: NSView {
     // Another agent page (another thread, a setup's live chat come or gone, the wall or a redirect): its own view.
     let otherAgent = dewPageView != nil && dewPageAgentID != agent?.identity
     if dewPageShown != page || made == nil || otherGame || otherAgent {
-      dewPageView?.removeFromSuperview()
+      if made == nil, let view = dewPageView, let clip = dewPageClip, let shown = dewPageShown, let id = dewPageAgentID,
+         let keeps = dewPageKeeps, keeps.keepsWhile() {
+        keepDewPage(view, clip: clip, page: shown, agentID: id, keeps: keeps)
+      } else {
+        dewPageView?.removeFromSuperview()
+        dewPageClip?.removeFromSuperview()
+      }
       dewPageView = nil
-      dewPageClip?.removeFromSuperview()
       dewPageClip = nil
       dewPageSettle?.invalidate()
       dewPageSettle = nil
       dewPageShown = nil
       dewPageAgentID = nil
+      dewPageKeeps = nil
     }
     guard let made else { return }
+    // The kept page shown again: back in the window as it was, inside its scope (what's made as it comes back is held
+    // with it until it's caught up). Any other Dew page here: the kept one goes.
+    var caughtUp: ObservationScope?
+    if dewPageView == nil, let kept = keptPage {
+      kept.watch.cancel()
+      keptPage = nil
+      if kept.page == page, kept.agentID == agent?.identity, let keepsWhile = agent?.keepsWhile, keepsWhile() {
+        kept.clip.frame = bounds
+        kept.keeps.scope.run { addSubview(kept.clip, positioned: .below, relativeTo: cover) }
+        dewPageClip = kept.clip
+        dewPageView = kept.view
+        dewPageShown = kept.page
+        dewPageAgentID = kept.agentID
+        dewPageKeeps = kept.keeps
+        caughtUp = kept.keeps.scope
+      }
+    }
     let view = dewPageView ?? {
-      let view = made()
+      // A page that keeps: its observations in a scope of their own, to be held while it's kept.
+      let keeps = agent?.keepsWhile.map { (keepsWhile: $0, scope: ObservationScope()) }
+      let view = keeps.map { $0.scope.run(made) } ?? made()
       let clip = DewPageClip()
       clip.frame = bounds
       addSubview(clip, positioned: .below, relativeTo: cover)
@@ -1484,12 +1524,30 @@ final class PageCard: NSView {
       dewPageView = view
       dewPageShown = page
       dewPageAgentID = agent?.identity
+      dewPageKeeps = keeps
       return view
     }()
     dewPageClip?.frame = bounds
     placeDewPage(view, in: bounds.size, animation: nil)
     view.setTopInset(bandHeight, animation: nil)
     view.cut(inset: peekInset, radius: contentRadius, animation: nil)
+    // Everything that changed while it was away, at its size now, before this frame.
+    caughtUp?.resume()
+  }
+
+  /// Keeps the chat page being left (`keptPage`): its observations held, out of the window, and watched for its thread.
+  private func keepDewPage(_ view: any DewPageView, clip: DewPageClip, page: DewPage, agentID: String,
+                           keeps: (keepsWhile: @MainActor () -> Bool, scope: ObservationScope)) {
+    keptPage?.watch.cancel()
+    keeps.scope.held = true
+    clip.removeFromSuperview()
+    let watch = ObservationScope.outside {
+      StateObservation(value: { keeps.keepsWhile() }, changed: { [weak self] _ in
+        guard let self, !keeps.keepsWhile(), self.keptPage?.clip === clip else { return }
+        self.keptPage = nil
+      })
+    }
+    keptPage = (view, clip, page, agentID, keeps, watch)
   }
 
   /// Dew's own page at the card's size (`size`). While the window grows to its frame (the card giving way to the browser),

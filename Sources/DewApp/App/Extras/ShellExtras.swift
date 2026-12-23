@@ -89,6 +89,9 @@ protocol PageReportOverlay: NSView {
 /// again (another thread, a setup's live chat come or gone, the wall or a redirect).
 struct AgentPageMaker {
   let identity: String
+  /// A page that can be kept while its card shows another workspace's page (`PageCard.keptPage`), for as long as this
+  /// says (its thread still here); nil for a page made again each time.
+  var keepsWhile: (@MainActor () -> Bool)?
   let make: @MainActor () -> any DewPageView
 }
 
