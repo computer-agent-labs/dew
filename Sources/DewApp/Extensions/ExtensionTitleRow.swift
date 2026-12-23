@@ -66,8 +66,16 @@ final class ExtensionPillCluster: NSView {
   /// ahead of it, over the pins it's covering or uncovering. 0 with no fold.
   private(set) var staysFrom: CGFloat = 0
 
-  /// Taking no clicks: fading into its row's "…" (`TitlePill`).
-  var inert = false
+  /// Taking no clicks: fading into its row's "…" (`TitlePill`). Its icons and puzzle are folded away from the start of
+  /// that fade, not only once it hides: the "…" is where popups hang from meanwhile (`TitlePill.reportFoldAnchor`), and
+  /// a frame they report on their way under the edge would take its place.
+  var inert = false {
+    didSet {
+      guard inert != oldValue else { return }
+      for view in icons.values { view.clusterFoldChanged() }
+      puzzle?.clusterFoldChanged()
+    }
+  }
   override func hitTest(_ point: NSPoint) -> NSView? { inert ? nil : super.hitTest(point) }
 
   /// Tears down every icon, puzzle, ghost, observation and anchor before moving or removing the cluster.
@@ -694,7 +702,10 @@ final class ExtensionIconButton: NSView {
 
   /// Hidden, or its cluster is (folded into its row's "…"): its frame goes, so a popup doesn't hang from where it last
   /// showed. A row hidden as a whole (the top bar hiding, a Peek's cover) keeps it: an open popup keeps pointing at it.
-  private var foldedAway: Bool { isHidden || superview?.isHidden == true }
+  private var foldedAway: Bool { isHidden || superview?.isHidden == true || (superview as? ExtensionPillCluster)?.inert == true }
+
+  /// Its cluster started or stopped fading into its row's "…" (`ExtensionPillCluster.inert`).
+  func clusterFoldChanged() { report() }
 
   override func viewDidHide() {
     super.viewDidHide()
@@ -1078,13 +1089,25 @@ final class ExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     watchAncestors()
   }
 
-  /// Hidden, or its cluster is (folded into its row's "…", whose own frame stands for it then): its frame goes. It reports
-  /// again from its next layout once it shows. A row hidden as a whole (the top bar hiding, a Peek's cover) keeps it: an
-  /// open popup keeps pointing at it.
-  private var foldedAway: Bool { isHidden || superview?.isHidden == true }
+  /// Hidden, or its cluster is, or is fading into its row's "…" (whose own frame stands for it then): its frame goes. It
+  /// reports again from its next layout once it shows. A row hidden as a whole (the top bar hiding, a Peek's cover) keeps
+  /// it: an open popup keeps pointing at it.
+  private var foldedAway: Bool {
+    isHidden || superview?.isHidden == true || (superview as? ExtensionPillCluster)?.inert == true
+  }
 
   override func viewDidHide() {
     super.viewDidHide()
+    dropFrameIfFoldedAway()
+  }
+
+  /// Its cluster started or stopped fading into its row's "…" (`ExtensionPillCluster.inert`).
+  func clusterFoldChanged() {
+    dropFrameIfFoldedAway()
+    needsLayout = true
+  }
+
+  private func dropFrameIfFoldedAway() {
     guard foldedAway else { return }
     if lastReported != nil { system.reportPuzzleFrame(nil, owner: owner) }
     lastReported = nil

@@ -641,8 +641,79 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: menu)
       try await ctx.waitUntil("Extensions opens the puzzle's list", timeout: 4) { shownWindow("extension.overflow.list") != nil }
       if let list = shownWindow("extension.overflow.list") { ctx.capture(list, "narrowest-side-page-extensions") }
-      await E2EInput.press(.escape, in: w)
+      // One opened from that list hangs its popup under the "…" that opened it, arrow and all, as it would under the puzzle.
+      let opened = made[1]
+      let tileID = "workspaceSettings.extension.\(opened.id)"
+      let tileWindow = try ctx.unwrap(shownWindow(tileID), "\(opened.name)'s tile in the list")
+      let tile = try ctx.unwrap(E2EViewFrames.frame(tileID, in: tileWindow), "\(opened.name)'s tile")
+      await E2EInput.click(at: NSPoint(x: tile.minX + 24, y: tile.minY + 16), in: tileWindow)
+      let dotsShown = try ctx.unwrap(E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w), "the side row's \"…\"")
+      let hangs = await ctx.poll(timeout: 10) {
+        guard system.popup?.extensionID == opened.id, let card = E2EViewFrames.frame("extension.popover", in: w) else { return false }
+        return card.maxY <= dotsShown.minY + 1 && dotsShown.minY - card.maxY < 24 && card.minX <= dotsShown.midX && dotsShown.midX <= card.maxX
+      }
+      if system.popup?.extensionID == opened.id { try? await self.taggedAtRest(ctx, "extension.popover", "the popup settled", in: w) }
+      ctx.capture(w, "narrowest-side-page-popup")
+      ctx.expect(hangs, "\(opened.name)'s popup hangs from the side row's \"…\"",
+                 "popup \(E2EViewFrames.frame("extension.popover", in: w).map(NSStringFromRect) ?? "none"), … \(NSStringFromRect(dotsShown))")
+      system.closePopup()
+      try await ctx.waitUntil("the popup closes", timeout: 3) { system.popup == nil }
+      if shownWindow("extension.overflow.list") != nil { await E2EInput.press(.escape, in: w) }
       try await ctx.waitUntil("the list closes", timeout: 3) { shownWindow("extension.overflow.list") == nil }
+
+      // Wide again, the extensions unfold: popups hang from the side row's puzzle again, not from the "…" that stood for it.
+      // Narrowed once more, the "…" takes it back. The puzzle sliding out under the edge, and then hidden, keeps nothing.
+      @MainActor func frameInWindow(_ id: String) -> CGRect? {
+        guard let view = UIAnchors.tagged(id, in: w)?.0, view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return nil }
+        let r = view.convert(view.bounds, to: nil)
+        return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+      }
+      @MainActor func popupsHang(from frame: CGRect?) -> Bool {
+        guard let frame, let anchor = system.puzzleFrame else { return false }
+        return abs(anchor.midX - frame.midX) <= 1 && abs(anchor.midY - frame.midY) <= 1
+      }
+      panel.dragDivider(to: 640)
+      panel.endDividerDrag()
+      try await ctx.waitUntil("unfolded, popups hang from the side row's puzzle again", timeout: 4) {
+        popupsHang(from: frameInWindow("extension.overflow.\(ids.ws)")) && made.contains { system.iconFrames[$0.id] != nil }
+      }
+      panel.dragDivider(to: RightPanelState.minWidth)
+      panel.endDividerDrag()
+      try await ctx.waitUntil("folded again, popups hang from the side row's \"…\" again", timeout: 4) {
+        popupsHang(from: frameInWindow("topbar.side.overflow.titleBar"))
+      }
+
+      // Turned back on its way in: widened while the extensions still slide under the edge, they come back out and report
+      // again, the puzzle as where popups hang from and each pinned icon that shows as its own.
+      let puzzleID = "extension.overflow.\(ids.ws)"
+      @MainActor func shownIconsReport() -> Bool {
+        let shown = made.filter { E2EViewFrames.frame("extension.pinned.\(ids.ws).\($0.id)", in: w) != nil }
+        return !shown.isEmpty && shown.allSatisfy { system.iconFrames[$0.id] != nil }
+      }
+      panel.dragDivider(to: 640)
+      panel.endDividerDrag()
+      try await ctx.waitUntil("unfolded, the puzzle and the icons that show report", timeout: 4) {
+        popupsHang(from: frameInWindow(puzzleID)) && shownIconsReport()
+      }
+      panel.dragDivider(to: RightPanelState.minWidth)
+      panel.endDividerDrag()
+      // (Read from the view tree: past the window's edge on its way, the cluster's tag isn't on screen.)
+      @MainActor func clusterLeaving(in view: NSView) -> Bool {
+        (view as? ExtensionPillCluster)?.inert == true || view.subviews.contains { clusterLeaving(in: $0) }
+      }
+      try await ctx.waitUntil("the extensions start sliding under the edge", timeout: 2) {
+        w.contentView.map(clusterLeaving) == true
+      }
+      panel.dragDivider(to: 640)
+      panel.endDividerDrag()
+      try await ctx.waitUntil("turned back, the puzzle and the icons that show report again", timeout: 4) {
+        popupsHang(from: frameInWindow(puzzleID)) && shownIconsReport()
+      }
+      panel.dragDivider(to: RightPanelState.minWidth)
+      panel.endDividerDrag()
+      try await ctx.waitUntil("folded once more, popups hang from the side row's \"…\"", timeout: 4) {
+        popupsHang(from: frameInWindow("topbar.side.overflow.titleBar"))
+      }
 
       // A right sidebar docked meanwhile takes the top bar's buttons into its header: the side row's "…" no longer lists
       // the ones it held for them.
