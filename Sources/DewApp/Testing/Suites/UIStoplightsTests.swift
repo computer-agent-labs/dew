@@ -149,6 +149,36 @@ extension UISuites {
       check("mini-window", "miniWindow", in: mini, left: nil, rowMidY: nil)
     }
 
+    // The rim at a light's left edge against its middle, read from the drawn picture: macOS's own close button is 0.72 on a
+    // 1x screen and 0.4 on a 2x one (macOS 27).
+    s.test("stoplights glass: the rim is as soft as macOS's on a 1x screen and crisp at 2x",
+           timeout: 30, requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let appearance = try ctx.unwrap(NSAppearance(named: .aqua), "light appearance")
+      let colors: [(String, NSColor)] = [("close", .accentComplement), ("minimize", Swatch.mandarin), ("full screen", .accentSide)]
+      for (name, color) in colors {
+        for scale in [1, 2] as [CGFloat] {
+          let image = try ctx.unwrap(StoplightGlass.image(color: color.cgColor(in: appearance), diameter: 14, dark: false, scale: scale), "picture")
+          ctx.expect(image.width == Int((14 + 2 * StoplightGlass.margin) * scale), "\(name) at \(Int(scale))x: at the screen's own pixels")
+          let bitmap = NSBitmapImageRep(cgImage: image)
+          @MainActor func brightness(_ x: Int) throws -> CGFloat {
+            let c = try ctx.unwrap(bitmap.colorAt(x: x, y: image.height / 2)?.usingColorSpace(.sRGB), "pixel")
+            let level = 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent
+            return level * c.alphaComponent + 0.9 * (1 - c.alphaComponent)   // over a light window
+          }
+          let rim = try brightness(Int(StoplightGlass.margin * scale)) / brightness(image.width / 2)
+          let line = String(format: "%.2f", rim)
+          ctx.log("\(name) at \(Int(scale))x: rim \(line) of the face")
+          if scale == 1 {
+            ctx.expect(rim >= 0.62 && rim <= 0.85, "\(name): a soft rim on a 1x screen", line)
+          } else {
+            ctx.expect(rim <= 0.6, "\(name): a crisp rim on a 2x screen", line)
+          }
+        }
+      }
+      _ = ctx.capture(w, "stoplights-glass")
+    }
+
     s.test("stoplight island: only the upper left corner reveals window controls over the page",
            timeout: 45, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (driver, window) = try await ctx.shell()

@@ -10,6 +10,9 @@ import AppKit
 /// - Both: a soft glow low in the middle, as light through a bead of glass.
 /// - In a window that isn't key, the same glass with no color: a pale gray, 30 to 40 % opaque, with the darker sides
 ///   (light), or white at 16 to 20 % with the light top and bottom (dark).
+/// - On a 1x screen, that picture averaged down: the rim's half-point halves are thinner than a pixel there, and drawn
+///   straight at 1x the dark outer half filled the whole edge pixel (half as bright as macOS's own), with loose dark
+///   pixels at the corners. The outer half is a third lighter there too, as macOS's own is.
 /// The picture is the light plus `margin` round it, for the shadow. Drawn once for each color, appearance, size and scale.
 // Design exception C1 (X18): the stoplights are glass, as macOS 27 draws its own window buttons, so the fade down the face,
 // the glow, the rim and the shadow are gradients (2026-12-07).
@@ -28,9 +31,39 @@ enum StoplightGlass {
     let key = [rgb.map { $0.map { String(format: "%.4f", $0) }.joined(separator: ",") } ?? "none",
                dark ? "dark" : "light", "\(diameter)", "\(scale)"].joined(separator: "|")
     if let image = cache[key] { return image }
-    guard let image = draw(rgb: rgb, diameter: diameter, dark: dark, scale: scale) else { return nil }
+    // A gradient is read once a pixel, at its middle, so the rim needs at least two pixels a point.
+    let detail = scale < 2 ? (2 / scale).rounded(.up) : 1
+    guard let drawn = draw(rgb: rgb, diameter: diameter, dark: dark, scale: scale * detail, rimStrength: detail > 1 ? 0.66 : 1),
+          let image = detail > 1 ? averaged(drawn, by: Int(detail)) : drawn else { return nil }
     cache[key] = image
     return image
+  }
+
+  /// `image` made `factor` times smaller, each pixel the plain average of the `factor` × `factor` it covers.
+  private static func averaged(_ image: CGImage, by factor: Int) -> CGImage? {
+    let (width, height) = (image.width / factor, image.height / factor)
+    func context(_ width: Int, _ height: Int) -> CGContext? {
+      CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    }
+    guard width > 0, height > 0, let from = context(width * factor, height * factor), let to = context(width, height) else { return nil }
+    from.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    guard let source = from.data?.assumingMemoryBound(to: UInt8.self), let target = to.data?.assumingMemoryBound(to: UInt8.self) else {
+      return nil
+    }
+    let count = factor * factor
+    for y in 0..<height {
+      for x in 0..<width {
+        for channel in 0..<4 {
+          var sum = 0
+          for dy in 0..<factor {
+            for dx in 0..<factor { sum += Int(source[((y * factor + dy) * width * factor + x * factor + dx) * 4 + channel]) }
+          }
+          target[(y * width + x) * 4 + channel] = UInt8((sum + count / 2) / count)
+        }
+      }
+    }
+    return to.makeImage()
   }
 
   /// The color's red, green and blue in Display P3, each held to 0...1.
@@ -103,7 +136,8 @@ enum StoplightGlass {
     CGGradient(colorsSpace: space, colors: stops.map(\.color) as CFArray, locations: stops.map(\.at))!
   }
 
-  private static func draw(rgb: [CGFloat]?, diameter: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+  /// `rimStrength`: how much of the rim's outer half shows, 1 for all of it.
+  private static func draw(rgb: [CGFloat]?, diameter: CGFloat, dark: Bool, scale: CGFloat, rimStrength: CGFloat) -> CGImage? {
     let side = diameter + 2 * margin
     let pixels = Int((side * scale).rounded())
     guard pixels > 0, let ctx = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -151,7 +185,7 @@ enum StoplightGlass {
     }
     // The rim: a line 1 pt in from the edge (its inner and outer halves), faded out away from the sides it shows on.
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-    let inner = recipe.rimInner, outer = recipe.rimOuter
+    let inner = recipe.rimInner, outer = (rgb: recipe.rimOuter.rgb, alpha: recipe.rimOuter.alpha * rimStrength)
     ctx.drawRadialGradient(gradient([(0, color(inner.rgb, 0)), (0.2, color(inner.rgb, inner.alpha)), (0.5, color(inner.rgb, inner.alpha)),
                                      (0.5, color(outer.rgb, outer.alpha)), (1, color(outer.rgb, outer.alpha))]),
                            startCenter: center, startRadius: radius - 1, endCenter: center, endRadius: radius,
