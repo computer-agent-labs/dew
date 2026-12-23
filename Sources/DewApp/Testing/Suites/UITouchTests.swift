@@ -174,8 +174,8 @@ struct E2ETouch {
   }
 }
 
-/// A direct touch at a point in the window, as AppKit would report it.
-private final class FakeTouch: NSTouch, @unchecked Sendable {
+/// A direct touch at a point in the window, as AppKit would report it (`UITouchChromeTests` too).
+final class FakeTouch: NSTouch, @unchecked Sendable {
   private let finger: NSNumber
   private let touchPhase: NSTouch.Phase
   private let windowPoint: NSPoint
@@ -193,7 +193,7 @@ private final class FakeTouch: NSTouch, @unchecked Sendable {
   override func location(in view: NSView?) -> NSPoint { view?.convert(windowPoint, from: nil) ?? windowPoint }
 }
 
-private final class FakeTouchEvent: NSEvent, @unchecked Sendable {
+final class FakeTouchEvent: NSEvent, @unchecked Sendable {
   private let fingers: Set<NSTouch>
 
   init(touches: [NSTouch]) {

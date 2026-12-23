@@ -2082,7 +2082,8 @@ final class LazySearch: NSView {
       }
       let showsHints = option.style == .standard && !option.disabled && highlighted
       // The ✕ under the pointer only (⌥⌘⌫ from the keyboard, ⌘⌫ with nothing typed before the caret).
-      let pointerOver = rowHovered || LazySearchRow.forceHover
+      // A finger has no hover (`TouchMode`): the highlighted row shows it at rest.
+      let pointerOver = rowHovered || LazySearchRow.forceHover || TouchChrome.fingerModeNow
       if showsHints, pointerOver, option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage {
         let button = removeButton ?? {
           let button = PageRemoveButton(app: owner?.app)
