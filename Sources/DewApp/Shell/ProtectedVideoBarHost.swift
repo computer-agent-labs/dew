@@ -2,11 +2,12 @@ import AppKit
 import DewCore
 
 /// WebKit routing's bar (`ProtectedVideoBarOverlay`, without a view): while its page shows here, the page's
-/// `ProtectedVideoBar` is Dew's glass toast, as a slow page's is. "This video can't play in Dew" with Open in Safari,
-/// Open in <another browser that plays protected video> (when one is installed: `WebKitRouting.otherBrowser()`), and
-/// Try in WebKit or Load in Chromium as the funnel offers, and Report once both engines failed (Dew's report form, with
-/// the site and what failed in each engine written in), on a row of its own (the toast's `moreActions`). Each bar
-/// its own toast; its buttons act only while that bar is up. The pane and the mini-window make one per page shown and
+/// `ProtectedVideoBar` is Dew's glass toast, as a slow page's is. "This video can't play in Dew" ("This video didn't
+/// play" while another engine is there to try) with two buttons at
+/// most, on one row: Report once both engines failed (Dew's report form, with the site and what failed in each engine
+/// written in), else Try in WebKit or Try in Chromium as the funnel offers (`ProtectedVideoBar.firstButton`), then Open
+/// in <the Mac's default browser, or Safari> (`WebKitRouting.outsideBrowser()`). Each bar its own toast; its buttons act
+/// only while that bar is up. The pane and the mini-window make one per page shown and
 /// `end()` it when the page stops showing there: its toast goes with it.
 @MainActor
 final class ProtectedVideoBarHost {
@@ -21,16 +22,21 @@ final class ProtectedVideoBarHost {
 
   // The bar's words, read by the E2E as `ProtectedVideoBarOverlay`'s statics.
   static let title = "This video can't play in Dew"
-  static let text = "Its protection doesn't work here. Open it in another browser."
-  static let stalledTitle = "This video isn't playing"
-  static func stalledText(_ offer: ProtectedVideoFunnel.BarOffer) -> String {
-    let other = offer.tryChromium ? "Load it in Chromium, or open" : offer.tryWebKit ? "Try it in WebKit, or open" : "Open"
-    return "Its license hasn't come. \(other) it in another browser."
+  static let text = "Its protection doesn't work here."
+  /// A failed video with another engine to try: the engine that failed, the other one on the button.
+  static let triedTitle = "This video didn't play"
+  static func triedText(failedIn engine: PageEngine) -> String {
+    "Its protection doesn't work in \(engine == .webkit ? "WebKit" : "Chromium")."
   }
-  static let bothFailedText = "It didn't play in Chromium or WebKit. Open it in another browser."
+  static let stalledTitle = "This video isn't playing"
+  static let stalledText = "Its license hasn't come."
+  static let bothFailedText = "It didn't play in Chromium or WebKit."
   static let report = "Report"
+  static let tryWebKit = "Try in WebKit"
+  static let tryChromium = "Try in Chromium"
+  static func open(_ browser: ProtectedVideoBrowser) -> String { "Open in \(browser.name)" }
   static let routingOffTitle = "This page is still in WebKit"
-  static let routingOffText = "Loading it in Chromium would lose what you typed or sent here."
+  static let routingOffText = "Reloading it would lose what you typed or sent here."
 
   init(app: AppState, tab: BrowserTab) {
     self.app = app
@@ -70,28 +76,30 @@ final class ProtectedVideoBarHost {
       { if tab.liveState.protectedVideoBar?.serial == serial { run() } }
     }
     let title: String, text: String
-    switch bar.reason {
-    case .failed: (title, text) = (Self.title, Self.text)
-    case .stalled: (title, text) = (Self.stalledTitle, Self.stalledText(bar.offer))
-    case .routingOff: (title, text) = (Self.routingOffTitle, Self.routingOffText)
-    case .bothFailed: (title, text) = (Self.title, Self.bothFailedText)
+    switch (bar.reason, bar.firstButton) {
+    case (.failed, .tryIn(let other)?): (title, text) = (Self.triedTitle, Self.triedText(failedIn: other == .webkit ? .chromium : .webkit))
+    case (.failed, _): (title, text) = (Self.title, Self.text)
+    case (.stalled, _): (title, text) = (Self.stalledTitle, Self.stalledText)
+    case (.routingOff, _): (title, text) = (Self.routingOffTitle, Self.routingOffText)
+    case (.bothFailed, _): (title, text) = (Self.title, Self.bothFailedText)
     }
-    var toast = Toast(id: Self.toastID(tab.id, serial: serial), title: title, text: text, icon: "play.slash", iconColorRole: .failure, sticky: true,
-                      showsDismissButton: true,
-                      action: Toast.Action(title: "Open in Safari", perform: act { _ = routing.openOutside(tab, bundleID: WebKitRouting.safariBundleID) }),
-                      secondaryAction: bar.otherBrowser.map { other in
-                        Toast.Action(title: "Open in \(other.name)", plain: true, perform: act { _ = routing.openOutside(tab, bundleID: other.bundleID) })
-                      })
-    if bar.offer.tryWebKit { toast.moreActions.append(Toast.Action(title: "Try in WebKit", plain: true, perform: act { routing.tryIn(tab, .webkit) })) }
-    if bar.offer.tryChromium {
-      toast.moreActions.append(Toast.Action(title: "Load in Chromium", plain: true, perform: act { routing.tryIn(tab, .chromium) }))
-    }
-    if bar.offer.report, let words = bar.reportText {
-      let app = self.app
-      toast.moreActions.append(Toast.Action(title: Self.report, plain: true, perform: act {
+    let outside = bar.outsideBrowser
+    let open = Toast.Action(title: Self.open(outside), perform: act { _ = routing.openOutside(tab, bundleID: outside.bundleID) })
+    let first: Toast.Action?
+    switch bar.firstButton {
+    case .report?:
+      let app = self.app, words = bar.reportText
+      first = Toast.Action(title: Self.report, plain: true, perform: act {
         app.commandSystem?.env.modals.present(.report(ReportRequest(kind: .problem, text: words)))
-      }))
+      })
+    case .tryIn(let engine)?:
+      first = Toast.Action(title: engine == .webkit ? Self.tryWebKit : Self.tryChromium, plain: true, perform: act { routing.tryIn(tab, engine) })
+    case nil:
+      first = nil
     }
+    // Two at most: the first, then Open in (its own, the toast's quieter second); Open in alone without one.
+    let toast = Toast(id: Self.toastID(tab.id, serial: serial), title: title, text: text, icon: "play.slash", iconColorRole: .failure, sticky: true,
+                      showsDismissButton: true, action: first ?? open, secondaryAction: first == nil ? nil : open)
     if let postedID { app.toasts.dismiss(id: postedID) }
     app.toasts.post(toast)
     postedSerial = bar.serial

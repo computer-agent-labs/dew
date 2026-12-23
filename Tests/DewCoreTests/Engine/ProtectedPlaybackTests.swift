@@ -121,29 +121,30 @@ final class ProtectedPlaybackTests: XCTestCase {
     XCTAssertNil(f.documentCommitted(page, engine: .webkit), "a document in another engine than the start: no bar of its own")
   }
 
-  /// The switch off (only the automatic switch: failures are still watched): nothing goes anywhere by itself, the bar
-  /// offers what would have, Report once both failed.
+  /// The switch off (only the automatic switch: failures are still watched): Dew starts nothing by itself, the bar offers
+  /// what would have; both failed undoes the person's own Try, back where the visit started with Report.
   func testAutomaticSwitchOffOffersInstead() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .chromium)
     XCTAssertEqual(f.failed(in: .chromium, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false, automatic: false), .showBar(.init(tryWebKit: true)))
     f.switched(to: .webkit)
     XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: false, automatic: false),
-                   .showBar(.init(tryChromium: true, report: true)), "Load in Chromium, not a switch by itself")
+                   .returnTo(.chromium), "both failed, off: back to Chromium")
+    XCTAssertEqual(f.documentCommitted(page, engine: .chromium), .init(report: true), "with Report there")
     var g = ProtectedVideoFunnel()
     g.documentCommitted(page, engine: .webkit)
     XCTAssertEqual(g.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false, automatic: false), .showBar(.init(tryChromium: true)),
                    "a listed WebKit page off: no reload by itself")
   }
 
-  /// Both failed with something typed: the bar offers the engine the visit started in, with Report.
-  func testBothFailedWithUnsavedInputOffersTheStartEngine() {
+  /// Both failed with something typed: it stays, with Report.
+  func testBothFailedWithUnsavedInputStaysWithReport() {
     var f = ProtectedVideoFunnel()
     f.documentCommitted(page, engine: .webkit)
     XCTAssertEqual(f.failed(in: .webkit, failure: .mediaError, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
     f.switched(to: .chromium)
     f.documentCommitted(page, engine: .chromium)
-    XCTAssertEqual(f.failed(in: .chromium, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: true), .showBar(.init(tryWebKit: true, report: true)))
+    XCTAssertEqual(f.failed(in: .chromium, failure: .mediaError, automaticWebKit: false, hasUnsavedInput: true), .showBar(.init(report: true)))
   }
 
   func testUnsavedInputHoldsTheSwitch() {

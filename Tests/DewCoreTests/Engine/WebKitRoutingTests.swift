@@ -786,6 +786,41 @@ final class WebKitRoutingTests: XCTestCase {
     }
   }
 
+  /// The bar's Open in: the Mac's default browser, any one (by its short name when listed), else Safari: when the default
+  /// is Dew (any build) or can't be found.
+  func testTheBarOpensInTheDefaultBrowserOrSafari() {
+    let names = ["com.kagi.kagimacOS": "Orion", "org.chromium.Chromium": "Chromium"]
+    let rows: [(name: String, default: String?, expected: String)] = [
+      ("default Brave", "com.brave.Browser", "Brave"),
+      ("default Edge: its short name", "com.microsoft.edgemac", "Edge"),
+      ("default Safari", "com.apple.Safari", "Safari"),
+      ("an unlisted default, by its own name", "com.kagi.kagimacOS", "Orion"),
+      ("the default's id in another case", "com.google.chrome", "Chrome"),
+      ("default Dew", "com.dewbrowser.macos", "Safari"),
+      ("default a Dew dev copy", "com.dewbrowser.macos.dev", "Safari"),
+      ("no default", nil, "Safari"),
+      ("a default with no name", "com.example.gone", "Safari"),
+    ]
+    for row in rows {
+      XCTAssertEqual(WebKitRouting.outsideBrowser(default: row.default, name: { names[$0] }).name, row.expected, row.name)
+    }
+  }
+
+  /// The bar's first button, before Open in: Report once both engines failed (over an engine to try), else the engine the
+  /// funnel offers, else none.
+  func testTheBarsFirstButton() {
+    let rows: [(name: String, offer: ProtectedVideoFunnel.BarOffer, report: String?, expected: ProtectedVideoBar.FirstButton?)] = [
+      ("Chromium failed", .init(tryWebKit: true), nil, .tryIn(.webkit)),
+      ("WebKit failed, the page stays", .init(tryChromium: true), nil, .tryIn(.chromium)),
+      ("both failed", .init(report: true), "words", .report),
+      ("nothing to try", .init(), nil, nil),
+    ]
+    for row in rows {
+      let bar = ProtectedVideoBar(offer: row.offer, outsideBrowser: WebKitRouting.safari, serial: 1, reportText: row.report)
+      XCTAssertEqual(bar.firstButton, row.expected, row.name)
+    }
+  }
+
   // MARK: The funnel
 
   func testWebKitFailureReloadsInChromiumAndIsSaved() async {
@@ -804,7 +839,8 @@ final class WebKitRoutingTests: XCTestCase {
     let bar = tab.liveState.protectedVideoBar
     XCTAssertEqual(bar?.reason, .bothFailed)
     XCTAssertEqual(bar?.offer, .init(report: true), "tried in both: no Try, Report")
-    XCTAssertEqual(bar?.otherBrowser?.name, "Chrome", "the bar's second browser")
+    XCTAssertEqual(bar?.outsideBrowser.name, "Safari", "Open in the default browser")
+    XCTAssertEqual(bar?.firstButton, .report, "Report, the only other button")
     XCTAssertEqual(bar?.reportText, "Protected video on netflix.com doesn't play in Dew. Chromium: key request refused. WebKit: playback error.",
                    "the site and the kinds, nothing else")
     page(tab).simulateNavigation(to: URL(string: "https://www.netflix.com/watch/1b")!, userGesture: true, isRedirect: false)
@@ -833,18 +869,22 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(tab.liveState.protectedVideoBar)
 
     // After WebKit failed on a listed site: both engines "failed", but an unanswered license never moves the page (it may
-    // be a player waiting for play); the bar offers WebKit, and goes when the license comes.
+    // be a player waiting for play); the bar offers Report, and goes when the license comes.
     let listed = await openTab("https://www.netflix.com/watch/1")
     report(listed, webKitFails)
     await settle()
     let c = page(listed)
     XCTAssertEqual(c.pageEngine, .chromium)
+    let left = URL(string: "https://www.netflix.com/watch/1")!
+    XCTAssertEqual(runtime.webKitRouting.backEngine(for: listed, url: left, was: .webkit, browser: c), .chromium)
     report(listed, unanswered)
     await settle()
     XCTAssertTrue(page(listed) === c, "no move")
-    XCTAssertEqual(listed.liveState.protectedVideoBar?.offer, .init(tryWebKit: true, report: true))
+    XCTAssertEqual(listed.liveState.protectedVideoBar?.offer, .init(report: true))
     report(listed, answered)
     XCTAssertNil(listed.liveState.protectedVideoBar)
+    XCTAssertEqual(runtime.webKitRouting.backEngine(for: listed, url: left, was: .webkit, browser: c), .chromium,
+                   "the license came: Back doesn't pick the engine that failed")
     // Another failure's bar stays: only the unanswered license's goes with its answer, even when a license went
     // unanswered after that failure and then came.
     let refused = await openTab("https://example.com/video/2")
@@ -887,8 +927,9 @@ final class WebKitRoutingTests: XCTestCase {
   }
 
   /// The switch off is only the automatic switch: Chromium's pages still watch, a failure shows the bar with Try in WebKit,
-  /// which works and keeps the visit in WebKit; WebKit failing too offers Load in Chromium and Report, never a switch by
-  /// itself. The next site is Chromium's.
+  /// which works and keeps the visit in WebKit; WebKit failing too undoes that Try: back in Chromium with Report (Dew
+  /// still starts no switch by itself). A page with something typed stays with Report, and its next load on the site is
+  /// Chromium's. The next site is Chromium's.
   func testOffStillWatchesAndTheBarOffersWebKit() async {
     runtime.preferences.playProtectedVideoWithWebKit = false
     runtime.webKitRouting.settingChanged()
@@ -905,13 +946,29 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertEqual(page(tab).pageEngine, .webkit, "the visit stays in WebKit")
     report(tab, webKitFails)
     await settle()
-    XCTAssertEqual(page(tab).pageEngine, .webkit, "off: no switch by itself")
+    XCTAssertEqual(page(tab).pageEngine, .chromium, "both failed, off: back where the visit started")
     XCTAssertEqual(tab.liveState.protectedVideoBar?.reason, .bothFailed)
-    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(tryChromium: true, report: true))
+    XCTAssertEqual(tab.liveState.protectedVideoBar?.offer, .init(report: true))
     XCTAssertFalse(runtime.webKitRouting.failures.failed(site: "netflix.com", profile: .shared), "off: nothing saved")
     page(tab).simulateNavigation(to: URL(string: "https://example.com/")!, userGesture: true, isRedirect: false)
     await settle()
     XCTAssertEqual(page(tab).pageEngine, .chromium, "another site: Chromium's, as off")
+    // Something typed: not loaded again, Report where it is; the Try's hold is over, so its next load on the site is
+    // Chromium's.
+    let typed = await openTab("https://www.netflix.com/watch/3")
+    report(typed, chromiumFails)
+    runtime.webKitRouting.tryIn(typed, .webkit)
+    await settle()
+    let k = page(typed)
+    XCTAssertEqual(k.pageEngine, .webkit)
+    k.simulateUserEdit()
+    report(typed, webKitFails)
+    await settle()
+    XCTAssertTrue(page(typed) === k, "typed: it stays")
+    XCTAssertEqual(typed.liveState.protectedVideoBar?.offer, .init(report: true))
+    k.simulateNavigation(to: URL(string: "https://www.netflix.com/watch/4")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertEqual(page(typed).pageEngine, .chromium, "its next load on the site: Chromium's")
   }
 
   /// A WebKit stall (no key for 15 s, no error; a refused license on a real service looks like this) goes to Chromium by

@@ -195,19 +195,20 @@ public enum ProtectedPlaybackClassifier {
 /// One visit's fallback funnel: WebKit fails on a page it
 /// was routed to → Dew loads it again in Chromium by itself (once per visit, after the unsaved-input check); an explicit
 /// error saves the site's WebKit failure, a stall (`webKitKeyWaitSeconds`) doesn't (`WebKitRouting.playbackReport`);
-/// Chromium fails → the bar (Open in Safari, Open in <another browser> as `WebKitRouting.otherBrowser()` picks, and Try in
-/// WebKit when the page wasn't tried in WebKit this visit). Both engines failed this visit → the page goes back to the
-/// engine it started the visit in (by itself only while the automatic switch is on and nothing would be lost; else the
-/// bar offers it), and the bar offers Report beside the other browsers. Never back to WebKit by itself before that; one
+/// Chromium fails → the bar (Try in WebKit when the page wasn't tried in WebKit this visit, and Open in the Mac's default
+/// browser, `WebKitRouting.outsideBrowser()`). Both engines failed this visit → the page goes back to the engine it
+/// started the visit in, the automatic switch on or off (off, that only undoes the person's own Try), unless something
+/// would be lost or the failure is a license nobody answered; the bar then offers Report. Never back to WebKit by
+/// itself before that; one
 /// switch per direction per visit; the bar once per attempt. A visit is a page's time on one site: it starts again when
 /// the page's main document commits on another site.
 public struct ProtectedVideoFunnel: Sendable, Equatable {
-  /// What the bar offers besides Open in Safari (always) and Open in <another browser> (`WebKitRouting.otherBrowser()`,
-  /// when one is installed).
+  /// What the bar may offer besides Open in <the default browser> (always): its first button is one of them
+  /// (`ProtectedVideoBar.firstButton`, Report first).
   public struct BarOffer: Sendable, Equatable {
     /// "Try in WebKit": a Chromium page not tried in WebKit this visit, or one whose visit started in WebKit.
     public var tryWebKit: Bool
-    /// "Load in Chromium": a WebKit page that stays (opened in WebKit by the person, or with unsaved input).
+    /// "Try in Chromium": a WebKit page that stays (opened in WebKit by the person, or with unsaved input).
     public var tryChromium: Bool
     /// "Report": both engines failed this visit.
     public var report: Bool
@@ -289,9 +290,10 @@ public struct ProtectedVideoFunnel: Sendable, Equatable {
 
   /// Protected playback failed in `engine` (`failure`: what failed, for the report). `automaticWebKit`: the page is in
   /// WebKit because the list (or a saved failure's absence) put it there, not the person's choice. `hasUnsavedInput`:
-  /// something typed would be lost (or a sign-in under way, or a form post's document): the bar with Load in Chromium
-  /// instead of a switch by itself. `automatic`: the automatic switch is on (Settings' "Engine" routes); off, nothing
-  /// switches by itself and the bar offers what would have.
+  /// something typed would be lost (or a sign-in under way, or a form post's document): the bar with Try in Chromium
+  /// instead of a switch by itself. `automatic`: the automatic switch is on (Settings' "Engine" routes); off, Dew starts
+  /// no switch by itself and the bar offers what would have, but both engines failing still goes back where the visit
+  /// started. An unanswered license (`.licenseUnanswered`: maybe a player waiting for play) never moves the page.
   public mutating func failed(in engine: PageEngine, failure: ProtectedPlaybackFailure, automaticWebKit: Bool,
                               hasUnsavedInput: Bool, automatic: Bool = true) -> Action {
     // An unanswered license never takes the place of a failure the engine named (a refused key request, a decode
@@ -300,34 +302,33 @@ public struct ProtectedVideoFunnel: Sendable, Equatable {
     if failure != .licenseUnanswered, failure != .stall { hadNamedFailure = true }
     if engine == .webkit {
       triedWebKit = true
-      if automatic, automaticWebKit, !switchedToChromium, !hasUnsavedInput {
+      if automatic, failure != .licenseUnanswered, automaticWebKit, !switchedToChromium, !hasUnsavedInput {
         switchedToChromium = true
         barShown = false
         return .reloadInChromium
       }
     }
-    if bothFailed { return bothEnginesFailed(in: engine, automatic: automatic, hasUnsavedInput: hasUnsavedInput) }
+    if bothFailed { return bothEnginesFailed(in: engine, moves: failure != .licenseUnanswered && !hasUnsavedInput) }
     switch engine {
     case .webkit:
-      // Load in Chromium unless the person chose this WebKit page after Chromium this visit (the list's, Back's too).
+      // Try in Chromium unless the person chose this WebKit page after Chromium this visit (the list's, Back's too).
       return bar(BarOffer(tryWebKit: false, tryChromium: !switchedToChromium || hasUnsavedInput || automaticWebKit))
     case .chromium:
       return bar(BarOffer(tryWebKit: !triedWebKit, tryChromium: false))
     }
   }
 
-  /// Back to the engine the visit started in, then the bar with Report; with nothing to go back to, or something a
-  /// reload would lose, or the automatic switch off, the bar offers it.
-  private mutating func bothEnginesFailed(in engine: PageEngine, automatic: Bool, hasUnsavedInput: Bool) -> Action {
+  /// Back to the engine the visit started in (`moves`: nothing a reload would lose, not an unanswered license), then the
+  /// bar with Report; otherwise, or with nothing to go back to, the bar with Report where it is.
+  private mutating func bothEnginesFailed(in engine: PageEngine, moves: Bool) -> Action {
     guard !barShown else { return .none }
     let start = startEngine ?? engine
-    if start != engine, automatic, !hasUnsavedInput {
+    if start != engine, moves {
       switched(to: start)
       pendingBar = BarOffer(report: true)
       return .returnTo(start)
     }
-    let back = start != engine
-    return bar(BarOffer(tryWebKit: back && start == .webkit, tryChromium: back && start == .chromium, report: true))
+    return bar(BarOffer(report: true))
   }
 
   private mutating func bar(_ offer: BarOffer) -> Action {

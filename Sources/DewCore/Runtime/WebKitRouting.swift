@@ -1,8 +1,9 @@
 import AppKit
 import Foundation
 
-/// Another browser on this Mac that can play protected video, offered beside Safari as "Open in <name>"
-/// (`WebKitRouting.otherBrowser()`): in a DRM-list page's menu and on the protected-video bar.
+/// A browser on this Mac to open a page in, as "Open in <name>": another browser that plays protected video, beside
+/// Safari in a DRM-list page's menu (`WebKitRouting.otherBrowser()`), and the Mac's default browser on the
+/// protected-video bar (`WebKitRouting.outsideBrowser()`).
 public struct ProtectedVideoBrowser: Equatable, Sendable {
   public let bundleID: String
   /// Short, for the label: "Edge", not "Microsoft Edge".
@@ -10,9 +11,9 @@ public struct ProtectedVideoBrowser: Equatable, Sendable {
   public init(bundleID: String, name: String) { self.bundleID = bundleID; self.name = name }
 }
 
-/// The bar over a page whose protected video can't play (the funnel's last step): "This video can't play in Dew", Open
-/// in Safari, Open in <another browser that plays protected video> (when one is installed), and Try in WebKit or Load in
-/// Chromium as the funnel offers.
+/// The bar over a page whose protected video can't play (the funnel's last step): "This video can't play in Dew" with two
+/// buttons at most, `firstButton` (Report, or Try in WebKit or Chromium as the funnel offers) and Open in
+/// <`outsideBrowser`>.
 public struct ProtectedVideoBar: Equatable, Sendable {
   public enum Reason: Sendable, Equatable {
     /// An explicit error (`ProtectedPlaybackClassifier`).
@@ -26,16 +27,33 @@ public struct ProtectedVideoBar: Equatable, Sendable {
   }
   public var offer: ProtectedVideoFunnel.BarOffer
   public var reason: Reason
-  /// The bar's second browser (`WebKitRouting.otherBrowser()`, when the bar came up); nil: none installed.
-  public var otherBrowser: ProtectedVideoBrowser?
+  /// Open in <this browser> (`WebKitRouting.outsideBrowser()`, when the bar came up): the Mac's default, or Safari.
+  public var outsideBrowser: ProtectedVideoBrowser
   /// Bumped for each bar: one shown again after it was dismissed is a new one. Its actions act only while it's up.
   public var serial: Int
   /// What Report puts in Dew's report form (`offer.report`): the site and what failed in each engine, nothing else
   /// (`WebKitRouting.reportText`).
   public var reportText: String?
-  public init(offer: ProtectedVideoFunnel.BarOffer, reason: Reason = .failed, otherBrowser: ProtectedVideoBrowser?, serial: Int,
+  public init(offer: ProtectedVideoFunnel.BarOffer, reason: Reason = .failed, outsideBrowser: ProtectedVideoBrowser, serial: Int,
               reportText: String? = nil) {
-    self.offer = offer; self.reason = reason; self.otherBrowser = otherBrowser; self.serial = serial; self.reportText = reportText
+    self.offer = offer; self.reason = reason; self.outsideBrowser = outsideBrowser; self.serial = serial; self.reportText = reportText
+  }
+
+  /// The button before Open in <`outsideBrowser`>.
+  public enum FirstButton: Equatable, Sendable {
+    /// Dew's report form, with the site and what failed in each engine written in (`reportText`).
+    case report
+    /// Try in WebKit / Try in Chromium: the page loaded again in that engine.
+    case tryIn(PageEngine)
+  }
+
+  /// Report once both engines failed (over an engine to try), else the engine the funnel offers; nil: Open in
+  /// <`outsideBrowser`> alone.
+  public var firstButton: FirstButton? {
+    if offer.report, reportText != nil { return .report }
+    if offer.tryWebKit { return .tryIn(.webkit) }
+    if offer.tryChromium { return .tryIn(.chromium) }
+    return nil
   }
 }
 
@@ -81,13 +99,20 @@ public final class WebKitRouting {
     /// The services (`WebKitPlaybackFailures.key`) whose cookie port this page tried: once per page (one that couldn't
     /// run is tried again by the next page entering the service).
     var portTried: Set<String> = []
-    /// The bar's Try in WebKit / Load in Chromium for this visit (its site): it wins over the site's saved choice until
+    /// The bar's Try in WebKit / Try in Chromium for this visit (its site): it wins over the site's saved choice until
     /// the visit ends, and isn't saved.
     var barChoice: (site: String, engine: PageEngine)?
   }
 
   /// An app with this bundle id is on this Mac (`otherBrowser()`). Tests set it.
   public var isInstalled: @MainActor (String) -> Bool = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+  /// An app's name for "Open in <name>", by its bundle id, or nil when it isn't on this Mac. Tests set it.
+  public var appName: @MainActor (String) -> String? = { bundleID in
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+    let info = Bundle(url: url)
+    let name = (info?.object(forInfoDictionaryKey: "CFBundleDisplayName") ?? info?.object(forInfoDictionaryKey: "CFBundleName")) as? String
+    return name ?? url.deletingPathExtension().lastPathComponent
+  }
   /// The bundle id of the app that opens web links (the person's default browser), or nil. Tests set it.
   public var defaultBrowser: @MainActor () -> String? = {
     guard let url = URL(string: "https://example.com"), let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
@@ -130,6 +155,25 @@ public final class WebKitRouting {
     if let defaultID, let browser = otherBrowsers.first(where: { $0.bundleID.caseInsensitiveCompare(defaultID) == .orderedSame }),
        installed(browser.bundleID) { return browser }
     return otherBrowsers.first { installed($0.bundleID) }
+  }
+
+  public static let safari = ProtectedVideoBrowser(bundleID: safariBundleID, name: "Safari")
+
+  /// The protected-video bar's Open in <name>: the Mac's default browser (by its short name when `otherBrowsers` has
+  /// it), or Safari when the default is Dew (any build) or can't be found. Read when a bar comes up.
+  public func outsideBrowser() -> ProtectedVideoBrowser { Self.outsideBrowser(default: defaultBrowser(), name: appName) }
+
+  static func outsideBrowser(default defaultID: String?, name: @MainActor (String) -> String?) -> ProtectedVideoBrowser {
+    guard let defaultID, !isDew(defaultID) else { return safari }
+    if let listed = (otherBrowsers + [safari]).first(where: { $0.bundleID.caseInsensitiveCompare(defaultID) == .orderedSame }) { return listed }
+    guard let name = name(defaultID), !name.isEmpty else { return safari }
+    return ProtectedVideoBrowser(bundleID: defaultID, name: name)
+  }
+
+  /// A build of Dew: its own bundle id or any of Dew's (`com.dewbrowser.…`: release, dev and test copies).
+  static func isDew(_ bundleID: String) -> Bool {
+    let id = bundleID.lowercased()
+    return id == "com.dewbrowser" || id.hasPrefix("com.dewbrowser.") || id == Bundle.main.bundleIdentifier?.lowercased()
   }
 
   init(runtime: TabRuntime, defaults: UserDefaults = .standard) {
@@ -295,7 +339,7 @@ public final class WebKitRouting {
       return nil
     }
     // The visit's switches hold within the visit (the site the page is on), never for the next site in the tab:
-    // - never back to WebKit by itself once it went to Chromium (a failure, the bar's Load in Chromium); a failure is
+    // - never back to WebKit by itself once it went to Chromium (a failure, the bar's Try in Chromium); a failure is
     //   also saved, so the next visit goes to Chromium too;
     // - the bar's Try in WebKit holds against the saved failure: only a saved choice (the menu) moves it.
     let visit = page.funnel
@@ -386,7 +430,7 @@ public final class WebKitRouting {
   }
 
   /// The switch changed (or the app started with it on). Off: every WebKit page loads its address again in Chromium (one holding what a reload would lose, typed, a
-  /// form post's document or one under way, or a sign-in or payment under way, shows the bar with Load in Chromium
+  /// form post's document or one under way, or a sign-in or payment under way, shows the bar with Try in Chromium
   /// instead, and goes at its next navigation once the sign-in or payment ended), WebKit pop-ups and Peeks close, and
   /// the bars and deferred loads and switches go.
   public func settingChanged() {
@@ -411,7 +455,7 @@ public final class WebKitRouting {
         pages[tab.id] = safe
         barSerial += 1
         tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: .init(tryChromium: true), reason: .routingOff,
-                                                            otherBrowser: otherBrowser(), serial: barSerial)
+                                                            outsideBrowser: outsideBrowser(), serial: barSerial)
         continue
       }
       runtime.switchEngine(tab, to: .chromium, url: url)
@@ -487,11 +531,14 @@ public final class WebKitRouting {
     // document a bodyless GET reached (a form post's isn't loaded again as a GET).
     let held = page.edited || page.lock.isHeld || !page.replayable
     // A license nobody answered may be a player waiting for the person to press play: the bar only, never a move (the
-    // license coming after all takes the bar away).
+    // license coming after all takes the bar away; the funnel knows).
     let action = page.funnel.failed(in: engine, failure: failure, automaticWebKit: page.automaticWebKit, hasUnsavedInput: held,
-                                    automatic: isOn && failure != .licenseUnanswered)
-    if case .returnTo(let start) = action {
-      // The visit's choice now: back in the engine it started in (Back and its next pages keep it, as the bar's).
+                                    automatic: isOn)
+    if failure != .licenseUnanswered, page.funnel.bothFailed, let start = page.funnel.startEngine {
+      // Both failed: the visit's choice is the engine it started in, the switch on or off (Back and its next pages keep
+      // it, as the bar's). That ends a Try in WebKit's hold (`keepsWhileOff`): a page kept for what a reload would lose
+      // loads its next page on the site, a reload too, there. Not for an unanswered license: it may still come (the
+      // funnel then drops it), and the visit's choice would be left on the engine that failed.
       page.automaticWebKit = false
       page.byChoiceSite = nil
       page.barChoice = page.funnel.site.map { (site: $0, engine: start) }
@@ -519,7 +566,7 @@ public final class WebKitRouting {
 
   private func showBar(_ offer: ProtectedVideoFunnel.BarOffer, reason: ProtectedVideoBar.Reason, on tab: BrowserTab) {
     barSerial += 1
-    tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: offer, reason: reason, otherBrowser: otherBrowser(), serial: barSerial,
+    tab.liveState.protectedVideoBar = ProtectedVideoBar(offer: offer, reason: reason, outsideBrowser: outsideBrowser(), serial: barSerial,
                                                         reportText: offer.report ? reportText(for: tab) : nil)
   }
 
@@ -566,8 +613,9 @@ public final class WebKitRouting {
     runtime.switchEngine(tab, to: d.engine, url: url)
   }
 
-  /// The bar's "Try in WebKit" / "Load in Chromium": once, not saved. Both work with the switch off too (it's only the
-  /// automatic switch): the page stays in that engine for the rest of the visit (`keepsWhileOff`).
+  /// The bar's "Try in WebKit" / "Try in Chromium": once, not saved. Both work with the switch off too (it's only the
+  /// automatic switch): the page stays in that engine for the rest of the visit (`keepsWhileOff`), until both engines
+  /// have failed (`playbackReport`).
   public func tryIn(_ tab: BrowserTab, _ engine: PageEngine) {
     guard watches || engine == .chromium, let browser = runtime.browser(for: tab), let url = pageAddress(tab, browser: browser) else { return }
     // The Chrome Web Store stays in Chromium (`EngineRouter.isExtensionStore`).
@@ -585,7 +633,7 @@ public final class WebKitRouting {
     runtime.switchEngine(tab, to: engine, url: url)
   }
 
-  /// Open in Safari / Open in <another browser>: the page's address in that app.
+  /// Open in Safari / Open in <another browser> / the bar's Open in <default browser>: the page's address in that app.
   @discardableResult
   public func openOutside(_ tab: BrowserTab, bundleID: String) -> Bool {
     guard let url = pageAddress(tab, browser: runtime.browser(for: tab)) else { return false }
