@@ -40,7 +40,7 @@ extension UISuites {
       }
       @MainActor func clearToasts() async throws {
         app.toasts.clearAll()
-        await ctx.sleep(1.2)   // a slide-out under way ends
+        await ctx.sleep(1.2)   // motion timing: a slide-out under way ends (the mini-window's page never comes to rest)
       }
       /// Done on a fresh link's page: its mini-window closes, `shows` takes the keyboard and shows the toast. Seconds
       /// since, from then on.
@@ -48,7 +48,7 @@ extension UISuites {
         let closing = try await openLink(name)
         closing.window.makeKeyAndOrderFront(nil)
         try await ctx.waitUntil("\(name): its mini-window is key", timeout: 3) { closing.window.isKeyWindow }
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.6)   // motion timing: its opening ends
         let t0 = e2eNowNs()
         env.markDone(.tab(closing.tab.id), source: .keyboardShortcut)
         try ctx.require(app.toasts.toasts.contains { $0.title == BrowserActions.markedAsDoneTitle }, "\(name): the Marked as done toast is up")
@@ -65,13 +65,13 @@ extension UISuites {
       try await clearToasts()
       let since = try await markDone("slides away", shows: held.window)
       var sliding = 0, lost = 0
-      while since() < 6 {
+      _ = await ctx.poll(timeout: max(0, 6 - since()), interval: 0.01) {
         if toastGone() {
-          guard let drawn = Self.toastWordsDrawn(in: content) else { break }
+          guard let drawn = Self.toastWordsDrawn(in: content) else { return true }
           sliding += 1
           if !drawn { lost += 1 }
         }
-        await ctx.sleep(0.01)
+        return false
       }
       ctx.expect(sliding > 0 && lost == 0, "the card keeps its words as it slides away", "\(lost) of \(sliding) reads without them")
 
@@ -90,7 +90,7 @@ extension UISuites {
         // Early in the slide, where it's still well above its end (0.15 s in, the spring has taken it ~95 % of the way).
         await ctx.sleep(turns ? 0.02 * pace : 0.15)
         midSlide?()
-        if midSlide != nil { await ctx.sleep(1.2) }   // the slide-out ends after the change
+        if midSlide != nil { await ctx.sleep(1.2) }   // motion timing: the slide-out ends after the change
         let before = Self.toastClipDrawnTop(in: content)
         let id = "e2e.toastWords.\(serial)"
         _ = app.toasts.post(Toast(id: id, title: "Back", text: "Up again", sticky: true))
@@ -102,7 +102,7 @@ extension UISuites {
           ctx.expect(jump.map { $0 <= 15 } == true, "\(label): the stack turns from where it's drawn",
                      "drawn at \(before.map { String(format: "%.1f", $0) } ?? "-") pt, then \(after.map { String(format: "%.1f", $0) } ?? "-") pt as the toast came")
         }
-        await ctx.sleep(1.2 * pace)   // its slide-in settles
+        await ctx.sleep(1.2 * pace)   // motion timing: its slide-in settles, on Motion's (slowed) clock
         let card = try ctx.unwrap(E2EViewFrames.frame("toast.\(id)", in: held.window), "\(label): the new toast's card")
         ctx.expect(content.bounds.contains(card), "\(label): its card rests inside the window", "\(NSStringFromRect(card)) in \(NSStringFromRect(content.bounds))")
         ctx.expect(Self.toastWordsDrawn(in: content) == true, "\(label): its words are drawn")
@@ -120,20 +120,20 @@ extension UISuites {
 
       // Closed mid-slide: the window goes, and the next toast shows in the main window, whole.
       try await clearToasts()
-      await ctx.sleep(3)   // the slow pass's motions end
+      await ctx.sleep(3)   // motion timing: the slow pass's motions end
       _ = try await markDone("closed mid-slide", shows: held.window)
       try await ctx.waitUntil("closed mid-slide: the toast goes", timeout: 4) { toastGone() }
       await ctx.sleep(0.15)
       app.actions.removeTab(held.tab, userInitiated: false, canUndo: false)
       try await ctx.waitUntil("closed mid-slide: its mini-window closes", timeout: 3) { !held.window.isVisible }
       w.makeKeyAndOrderFront(nil)
-      await ctx.sleep(1.2)
+      try await self.waitViewAtRest(ctx, "closed mid-slide: the main window settled") { w.contentView?.superview ?? w.contentView }
       _ = app.toasts.post(Toast(id: "e2e.toastWords.after", title: "After", sticky: true))
       ctx.onCleanup { app.toasts.dismiss(id: "e2e.toastWords.after") }
       try await ctx.waitUntil("closed mid-slide: the next toast shows in the main window", timeout: 3) {
         E2EViewFrames.frame("toast.e2e.toastWords.after", in: w) != nil
       }
-      await ctx.sleep(0.8)
+      try await self.waitViewAtRest(ctx, "closed mid-slide: the main window's toast settled") { w.contentView?.superview ?? w.contentView }
       ctx.expect(w.contentView.flatMap { Self.toastWordsDrawn(in: $0.superview ?? $0) } == true, "closed mid-slide: the main window's toast has its words")
     }
 
@@ -167,7 +167,7 @@ extension UISuites {
       ctx.expect(done.maxX <= keep.minX + 1 && keep.maxX <= chevron.minX + 1, "✓, then Keep in, then ⌄",
                  "\(NSStringFromRect(done)) \(NSStringFromRect(keep)) \(NSStringFromRect(chevron))")
       mini.makeKeyAndOrderFront(nil)
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the mini-window settled before its capture", in: mini)
       ctx.capture(mini, "external-mini-window-keep-in")
 
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: mini)
@@ -293,7 +293,7 @@ extension UISuites {
          let second = E2EViewFrames.frame("miniWindow.openIn.workspace.\(listed[1].id.uuidString)", in: list) {
         ctx.expect(first.minY > second.minY, "the page's workspace is the top row", "\(Int(first.minY)) vs \(Int(second.minY))")
       }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the workspace list settled before its capture", in: list)
       ctx.capture(list, "open-in-workspace-list")
       // Newly created, the target is near the end, below the fold (rows are built as they scroll in): the filter brings it up.
       try await ctx.waitUntil("its filter has the keyboard", timeout: 3) { list.isKeyWindow && list.firstResponder is NSTextView }
@@ -341,7 +341,7 @@ extension UISuites {
           let toast = "e2e.miniWindow.toast"
           _ = app.toasts.post(Toast(id: toast, title: "E2E toast", text: "In the mini-window", sticky: true))
           try await ctx.waitUntil("the toast shows in the key mini-window", timeout: 3) { E2EViewFrames.frame("toast.dismiss.\(toast)", in: mini) != nil }
-          await ctx.sleep(0.5)   // slide-in settles
+          try await self.windowAtRest(ctx, "the toast's slide-in settles", in: mini)
           ctx.capture(mini, "mini-window-toast")
           app.toasts.dismiss(id: toast)
         }
@@ -353,7 +353,7 @@ extension UISuites {
         try await ctx.waitUntil("\(control) closes the mini-window", timeout: 3) { d.e2eMiniWindow(tabID: popped) == nil }
         if control == "close light" {
           // Closed quietly, the page kept in its workspace; the main window stays on its page.
-          await ctx.sleep(0.4)
+          _ = await ctx.poll(timeout: 0.4) { d.e2eActiveTabID() != stay }
           ctx.expectEqual(d.e2eActiveTabID(), stay, "the close light: the main window stays on its page")
           ctx.expect(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: popped), "id")) != nil, "the close light: the page is kept")
           continue
@@ -407,7 +407,7 @@ extension UISuites {
       finder.activate()
       try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive }
       try await ctx.waitUntil("the main window is covered", timeout: 3) { !w.occlusionState.contains(.visible) }
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)  // real time: Chromium takes the main window as covered (its occlusion check runs on its own clock)
       delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("the bar has the keyboard", timeout: 3) {
         delegate.quickSearch.window?.isKeyWindow == true && delegate.quickSearch.window?.firstResponder is NSTextView
@@ -438,7 +438,7 @@ extension UISuites {
       ctx.env.registerOwnWindow(mini)
       try await ctx.waitUntil("the page is in the mini-window", timeout: 3) { browser.view.window === mini }
       try await ctx.waitUntil("the panel is gone", timeout: 3) { !delegate.quickSearch.isShown }
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)  // real time: Chromium's occlusion state catches up while the main window is still covered
 
       // Back to the main window (a click on it: Dew comes forward, the other app's window goes behind it), then a click
       // on the pane's "Page open in mini-window". A step of its own: the other app was in front only before it.
@@ -456,17 +456,17 @@ extension UISuites {
         // At once: a stale "covered" leaves it hidden for Chromium's 1 s occlusion delay, then occluded (which the harness's
         // flag shows as visible).
         try await ctx.waitUntil("the page knows it's shown", timeout: 0.5) { await shown() == "visible" }
-        await ctx.sleep(1.2)
+        _ = await ctx.poll(timeout: 1.2) { await shown() != "visible" }
         ctx.expectEqual(await shown(), "visible", "the page is still shown past that delay")
         let frames = try await ctx.js(browser, "window.__frames").double ?? 0
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { ((try? await ctx.js(browser, "window.__frames"))?.double ?? 0) > frames + 5 }
         let framesLater = try await ctx.js(browser, "window.__frames").double ?? 0
-        ctx.expect(framesLater > frames + 5, "the page draws", "\(Int(framesLater - frames)) frames in 0.5 s")
+        ctx.expect(framesLater > frames + 5, "the page draws within 0.5 s", "\(Int(framesLater - frames)) frames")
         let top = try await ctx.js(browser, "scrollY").double ?? 0
         let page = browser.view.convert(browser.view.bounds, to: nil)
         for _ in 0..<6 {
           E2EInput.scroll(dy: -120, at: NSPoint(x: page.midX, y: page.midY), in: w)
-          await ctx.sleep(0.05)
+          await ctx.sleep(0.05)  // pacing: wheel events apart, as a hand scrolls
         }
         try await ctx.waitUntil("the wheel scrolls the page", timeout: 3) { (try await ctx.js(browser, "scrollY").double ?? 0) > top + 100 }
       }

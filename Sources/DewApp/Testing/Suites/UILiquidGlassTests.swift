@@ -49,7 +49,7 @@ extension UISuites {
         }
       }
 
-      await ctx.sleep(0.8)
+      try await self.waitAppearance(ctx, in: w, dark: false)
       ctx.expect(app.palette.glassFrame, "the frame is glass on macOS 26, with no setting")
       // Max glass's desktop-picture glass (F, `--dew-glass-backdrop=wallpaper`, its default) never shows what's
       // behind the window: its frame glass is clear over the desktop picture, blurred and colored once, in a layer under
@@ -59,12 +59,12 @@ extension UISuites {
       let desktopPicture = UISuites.desktopPictureLayer(in: w)
       if desktopPicture != nil {
         app.showsStandInDesktop = false
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "the stand-in desktop taken away", in: w)
       }
       let glass = try strips("glass")
 
       app.forcesSolidFrame = true
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the solid frame settled", in: w)
       ctx.expect(!app.palette.glassFrame, "the solid frame")
       let solid = try strips("solid")
       let frameColor = app.palette.background.srgbRGBA(for: w.effectiveAppearance)
@@ -130,7 +130,7 @@ extension UISuites {
       // The page's own colors arrive after it shows (its top is measured once it has settled): wait for them, so they
       // don't replace the colors set below.
       try await ctx.waitUntil("the page's own top measured", timeout: 8) { browser.state.topEdgeSampled }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the page's own colors settled", in: w)
 
       /// The bottom margin's mean color (0–255) with `color` as the page's color.
       @MainActor func margin(_ color: String, solid: Bool, dark: Bool) async throws -> [Double] {
@@ -141,7 +141,7 @@ extension UISuites {
         tab.liveState.pageBackgroundColor = rgba
         let name = "\(color) \(solid ? "solid" : "glass")"
         try await ctx.waitUntil("\(name): the palette has the page color", timeout: 3) { app.palette.appliedPage?.sampledTop == rgba }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "\(name): the frame settled", in: w)
         ctx.expect(app.palette.glassFrame == !solid, "\(name): the frame is \(solid ? "solid" : "glass")")
         ctx.expect(w.effectiveAppearance.isDark == dark, "\(name): the window is \(dark ? "dark" : "light")")
         let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-fill-\(color)-\(solid ? "solid" : "glass")"), "\(name): window capture")
@@ -187,7 +187,7 @@ extension UISuites {
       try await ctx.waitUntil("focus mode with the sidebar and the top bar hidden", timeout: 4) {
         app.focus.focusMode && !app.layout.showLeftPanel && !app.layout.currentShowTopBar
       }
-      await ctx.sleep(1.2)   // the solid frame fades out (slowSmooth)
+      try await self.windowAtRest(ctx, "the solid frame fades out (slowSmooth)", in: w)
       ctx.expect(!app.palette.glassFrame, "the solid frame: not glass outside focus mode")
       let image = try ctx.unwrap(ctx.capture(w, "liquid-glass-focus"), "window capture")
       let width = w.frame.width, scale = CGFloat(image.width) / width
@@ -227,7 +227,7 @@ extension UISuites {
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
         let frame = scheme.title
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: mini, dark: scheme == .dark)
         ctx.expect(mini.effectiveAppearance.isDark == (scheme == .dark), "\(frame): the mini-window is \(scheme == .dark ? "dark" : "light")")
         let image = try ctx.unwrap(ctx.capture(mini, "liquid-glass-mini-\(scheme.rawValue)"), "mini-window capture")
         let width = mini.frame.width, scale = CGFloat(image.width) / width
@@ -282,7 +282,7 @@ extension UISuites {
       ctx.expect(window.frame.intersects(w.frame), "the mini-window lies over the browser window")
       ctx.expect(videoTab.liveState.isPlayingVideo, "the video still plays in the browser window")
 
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the mini-window settled over the video", in: window)
       ctx.log("the rule reads: \(MiniWindowVideoGlassWatch.shared.explain(window))")
       try await ctx.waitUntil("the mini-window lies on the desktop picture", timeout: 3) {
         MaxGlassWallpaperView.shown[window.windowNumber] != nil
@@ -293,7 +293,7 @@ extension UISuites {
       try await ctx.waitUntil("its glass clear on the picture", timeout: 2) { MaxGlassWindows.clearsOverDesktop(window) }
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: window, dark: scheme == .dark)
         let live = MiniWindowVideoGlass.liveBackdrops(in: window)
         ctx.log("\(scheme.title) on the picture: opaque \(window.isOpaque), live backdrops \(live), shadow \(window.hasShadow)")
         ctx.expect(window.isOpaque, "\(scheme.title): opaque on the picture")
@@ -383,7 +383,8 @@ extension UISuites {
     s.test("liquid glass: every glass in Dew's window is ours, never Apple's", requires: [.shellDriver]) { ctx in
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       let (_, w) = try await ctx.shell()
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, in: w)
+      _ = await ctx.poll(timeout: 0.8) { MaxGlassWallpaperView.shown[w.windowNumber] != nil }
       ctx.log("arm: \(MaxGlass.arm)")
       ctx.expect(MaxGlass.mode == .own, "the arm is our glass", MaxGlass.arm)
       let apple = UISuites.appleGlassLayers(in: w)
@@ -411,7 +412,7 @@ extension UISuites {
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.forcesSolidFrame = false
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         let name = "\(scheme.title), Increase Contrast"
         let apple = UISuites.appleGlassLayers(in: w)
         ctx.expect(apple.isEmpty, "\(name): no layer runs Apple's glass, no system material", apple.prefix(3).joined(separator: "; "))
@@ -433,7 +434,7 @@ extension UISuites {
         }
         let glass = try regions("glass")
         app.forcesSolidFrame = true
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "\(name): the solid frame settled", in: w)
         let solid = try regions("solid")
         app.forcesSolidFrame = false
         let image = try ctx.unwrap(desktop.layer.contents.map { $0 as! CGImage }, "\(name): the desktop picture")
@@ -482,7 +483,9 @@ extension UISuites {
       let article = try ctx.fixture("/text/article.html")   // a busy page: fine text across the card
       let t = try await ctx.workspace(d, "Blur", tree: [("article", [])], urls: [article])
       await d.e2eSelectWorkspace(id: t.ws)
-      await ctx.sleep(2.0)   // the article loads and paints
+      let page = try await ctx.readyBrowser(d, w, t["article"], fixtureReady: false)
+      if !ctx.runner.engineIsMock { try await ctx.waitForJS(page, "performance.getEntriesByName('first-contentful-paint').length > 0", timeout: 5) }
+      try await self.windowAtRest(ctx, "the article painted", in: w)
       // The busiest band of the page card (the sidebar is on the left), in window points from the bottom: the article's
       // text sits at its top on a tall window and fills more of a short one, so the band is picked with the blur off.
       let width = w.frame.width, height = w.frame.height
@@ -494,14 +497,14 @@ extension UISuites {
                               "\(name): the page region")
       }
       app.missionControlBlur = false
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the blur off", in: w)
       let first = try ctx.unwrap(ctx.capture(w, "mission-control-blur-pick"), "window capture to pick the band")
       let scores = bands.map { UISuites.fineContrast(first, $0, windowHeight: height, scale: CGFloat(first.width) / width) ?? 0 }
       rect = bands[scores.indices.max { scores[$0] < scores[$1] } ?? 0]
       ctx.log("the busiest band: \(rect) (\(scores.map { String(format: "%.2f", $0) }.joined(separator: " ")))")
       let off = try detail("off")
       app.missionControlBlur = true
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the blur on", in: w)
       let on = try detail("on")
       let apple = UISuites.appleGlassLayers(in: w)
       ctx.expect(apple.isEmpty, "the blur's glass is ours: no Apple's glass filter, no system material", apple.prefix(3).joined(separator: "; "))
@@ -515,7 +518,7 @@ extension UISuites {
       ctx.expect(on < off * 0.6, "with the blur on, the page's fine detail is mostly gone: not clear over the content",
                  String(format: "%.2f → %.2f", off, on))
       app.missionControlBlur = false
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the blur off again", in: w)
       let back = try detail("back")
       ctx.expect(back > off * 0.8, "with the blur off again, the page is sharp again", String(format: "%.2f → %.2f", off, back))
     }
@@ -541,7 +544,7 @@ extension UISuites {
       ctx.expect(MaxGlass.mode == .own, "the arm stays ours (never Apple's) where ours can't draw", MaxGlass.arm)
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         let dark = w.effectiveAppearance.isDark
         let name = "\(scheme.title) (\(reason))"
         let shown = try ctx.unwrap(MaxGlassWallpaperView.shown[w.windowNumber], "\(name): what the frame shows")

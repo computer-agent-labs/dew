@@ -31,7 +31,8 @@ extension UISuites {
       @MainActor func frame(_ name: String) -> NSRect? { E2EViewFrames.frame("\(name).\(tab.id.uuidString)", in: w) }
 
       let early = since.addingTimeInterval(18).timeIntervalSinceNow
-      if early > 0 { await ctx.sleep(early) }
+      // Real timer: nothing until SlowPage.threshold, watched up to 18 s in.
+      if early > 0 { _ = await ctx.poll(timeout: early) { live.slowPagePhase != .none || frame("content.slowPage") != nil } }
       ctx.expect(live.slowPagePhase == .none && frame("content.slowPage") == nil, "nothing said 18 s in")
       try await ctx.waitUntil("the empty page says it's still waiting", timeout: 10) {
         if case .waiting = live.slowPagePhase { return frame("slowPage.stop") != nil && frame("slowPage.tryAgain") != nil }
@@ -118,7 +119,8 @@ extension UISuites {
       // Hovered, the stack springs into its hover layout (`ToastStack`): the click waits for it to settle.
       let stopAtRest = try ctx.unwrap(E2EViewFrames.frame("toast.secondaryAction", in: w), "the toast's Stop")
       await E2EInput.hover(to: NSPoint(x: stopAtRest.midX, y: stopAtRest.midY), in: w)
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("hovered: the stack shows Clear all", timeout: 3) { app.toasts.isHovered && app.toasts.showsClearAll }
+      try await self.windowAtRest(ctx, "the toast stack in its hover layout", in: w)
       let stop = try ctx.unwrap(E2EViewFrames.frame("toast.secondaryAction", in: w), "the toast's Stop, hovered")
       await E2EInput.hover(to: NSPoint(x: stop.midX, y: stop.midY), in: w)
       await E2EInput.click(at: NSPoint(x: stop.midX, y: stop.midY), in: w)
@@ -139,7 +141,8 @@ extension UISuites {
       let content = try ctx.unwrap(w.contentView, "content view")
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)
       app.toasts.update(id: toastID) { $0.sticky = true }
-      await ctx.sleep(0.6)
+      try await ctx.waitUntil("the pointer off it: Clear all goes", timeout: 3) { !app.toasts.isHovered && !app.toasts.showsClearAll }
+      try await self.windowAtRest(ctx, "the stopped toast at rest", in: w)
       await Self.captureLightAndDark(ctx, app, w, "slow-page-toast-stopped")
       // Still held (as a hovered toast is): another page shown in the pane takes it away, with its Try Again for this
       // page (it once stayed over the other page).
@@ -149,7 +152,7 @@ extension UISuites {
       }
       try await ctx.clickRow(d, w, id)
       try await ctx.waitUntil("back on the page", timeout: 5) { ctx.isDisplayed(d, w, id) }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { toast() != nil }
       ctx.expect(toast() == nil, "no stopped toast put up again")
       ctx.expect(tab.title == "Nav B", "the page that was showing stays")
     }
@@ -165,7 +168,7 @@ extension UISuites {
       let live = tab.liveState
       ctx.onCleanup { app.runtime.stop(tab) }
       try await ctx.waitUntil("the main content is in", timeout: 15) { live.mainContentLoadedAt != nil && tab.title == "Main content" }
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { live.displayedLoadProgress == 1 && !live.displaysLoading }
       let b = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
       ctx.expect(b.state.isLoading && live.loadState.isLoading, "the engine still loads (the picture never arrives)", "\(live.loadState)")
       ctx.expectEqual(live.displayedLoadProgress, 1, "the pill is full")
@@ -207,9 +210,10 @@ extension UISuites {
       // Hidden: no retry while it doesn't show.
       try await ctx.clickRow(d, w, tree["other"])
       try await ctx.waitUntil("another page shows", timeout: 5) { d.e2eActiveTabID() == tree["other"] }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { !retry.isScheduled(tab.id) && live.navigationPendingSince == nil }
       let hiddenTries = retry.triesStarted
-      await ctx.sleep(3)
+      // Real-time soak past the 1 s retry window.
+      _ = await ctx.poll(timeout: 3) { retry.triesStarted != hiddenTries }
       ctx.expectEqual(retry.triesStarted, hiddenTries, "no retry while the page is hidden")
 
       // Shown: a retry 1 s later (the server still down); the card never leaves while it tries, the pill stays full. (It
@@ -257,7 +261,8 @@ extension UISuites {
       try await ctx.waitUntil("the error card again", timeout: 15) { live.loadState.error?.code == -102 }
       ctx.expect(await f.setComeback(up: true), "the server is back")
       let offlineTries = retry.triesStarted
-      await ctx.sleep(7)
+      // Real-time soak past Chromium's 1 s and 5 s auto-reload windows.
+      _ = await ctx.poll(timeout: 7) { live.loadState.error?.code != -102 || retry.triesStarted != offlineTries }
       ctx.expectEqual(live.loadState.error?.code, -102, "behind the card nothing else retried (Chromium's own retry would have, at 1 s and 5 s)")
       ctx.expectEqual(retry.triesStarted, offlineTries, "offline: no timed retry")
       let online = Date()
@@ -313,7 +318,7 @@ extension UISuites {
                                           noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: error.failedURL))
       ctx.expectEqual(content?.proceed, .continueAnyway, "Continue anyway")
       ctx.expect(!retry.tracks(tab.id), "a certificate warning isn't retried")
-      await ctx.sleep(0.8)  // its appearance
+      try await self.windowAtRest(ctx, "the warning card settled", in: w)
       ctx.capture(w, "error-card-starting-certificate-warning")
     }
   }
@@ -323,10 +328,10 @@ extension UISuites {
     let previous = app.preferences.colorScheme
     for scheme in [ColorSchemeSetting.light, .dark] {
       app.colorScheme = scheme
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 2) { hasAppearance(w, dark: scheme == .dark) && w.contentView.map { layersAtRest(in: $0) } ?? true }
       ctx.capture(w, "\(name)-\(scheme.rawValue)")
     }
     app.colorScheme = previous
-    await ctx.sleep(0.3)
+    _ = await ctx.poll(timeout: 1) { w.contentView.map { layersAtRest(in: $0) } ?? true }
   }
 }

@@ -65,7 +65,7 @@ extension UISuites {
       let redirect = try ctx.fixture("/redirect", ["to": "dew://extensions"])
       _ = try await ctx.js(b, "window.open(\(ctx.jsString(redirect.absoluteString))), 1", userGesture: true)
       _ = try await ctx.js(b, "location.href = 'dew://extensions', 1", userGesture: true)
-      await ctx.sleep(2)
+      _ = await ctx.poll(timeout: 2) { tab.url != own || b.state.url != own }
       let opened = app.library.workspaces.flatMap(\.tabs).filter { !before.contains($0.id) }
       ctx.log("pages the page opened: \(opened.map { $0.url?.absoluteString ?? "nil" })")
       ctx.expect(!opened.contains { EnginePages.isEnginePage($0.url) }, "no page it opened keeps dew://extensions",
@@ -149,7 +149,8 @@ extension UISuites {
       let hidden = await f.report("blocked.hide")
       ctx.expect(hidden == .string("persisted=false"), "the page before it unloaded, not kept in the back-forward cache", "\(hidden)")
       let ticks = await f.report("blocked.alive")
-      await ctx.sleep(1)
+      // Real timer: ten of the page's 100 ms ticks.
+      _ = await ctx.poll(timeout: 1, interval: 0.2) { await f.report("blocked.alive") != ticks }
       let later = await f.report("blocked.alive")
       ctx.expect(ticks == later && ticks != .null, "its timers stopped", "\(ticks) then \(later)")
       app.runtime.goBack(tab)
@@ -158,9 +159,9 @@ extension UISuites {
       app.runtime.goForward(tab)
       try await fails("Forward", b, tab, host: "history-sync-optin")
       app.runtime.reload(tab)
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { b.state.isLoading || b.state.lastError == nil }
       try await fails("Reload", b, tab, host: "history-sync-optin")
-      await ctx.sleep(0.5)  // the card's spring-in
+      try await self.windowAtRest(ctx, "the card settled", in: w)
       ctx.capture(w, "blocked page card typed")
 
       // Typed (as the command bar's Go to reads it) or sent as it is (`dew open`, Dew Agent, sync): every page, in the
@@ -193,7 +194,7 @@ extension UISuites {
         try await fails("a new page on \(page)", nb, newTab, host: host(page), shown: page.hasPrefix("chrome-untrusted:") ? URL(string: page) : nil)
         ctx.expect(!app.runtime.canGoBack(newTab), "\(page) as a new page: no Back")
         if page == "chrome://sync-confirmation" {
-          await ctx.sleep(0.5)
+          try await self.windowAtRest(ctx, "the card settled", in: w)
           ctx.capture(w, "blocked page card new page")
         }
       }
@@ -264,7 +265,7 @@ extension UISuites {
       let (_, miniTab, mini) = try await ctx.externalMiniWindow(d, "/tab", makeKey: false)  // drawn whether key or not
       let mb = try ctx.unwrap(d.e2eBrowser(tabID: miniTab.id.uuidString), "mini-window browser")
       try await ctx.waitUntil("the mini-window's page loaded", timeout: 10) { !mb.state.isLoading && mb.state.lastError == nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the mini-window settled", in: mini)
       // Dew's card in the mini-window's page: its emoji and accent button color the middle of the page, where Chromium's
       // gray error page (and the pale page before it) has nothing colorful. Counted on the window's own capture.
       @MainActor func colorfulPoints(_ image: CGImage?) -> Int {
@@ -282,7 +283,8 @@ extension UISuites {
       let pageBefore = colorfulPoints(E2ECapture.windowImage(mini))
       app.runtime.navigate(miniTab, to: try ctx.unwrap(URL(string: "chrome://managed-user-profile-notice"), "managed-user-profile-notice"))
       try await fails("in a mini-window", mb, miniTab, host: "managed-user-profile-notice")
-      await ctx.sleep(1)  // the card's spring-in
+      try await self.windowAtRest(ctx, "the card settled in the mini-window", in: mini)
+      _ = await ctx.poll(timeout: 1, interval: 0.1) { colorfulPoints(E2ECapture.windowImage(mini)) >= 20 }
       let withCard = colorfulPoints(ctx.capture(mini, "blocked page card mini-window"))
       ctx.log("mini-window: \(pageBefore) colorful points on the page before, \(withCard) with the card")
       ctx.expect(pageBefore >= 0 && pageBefore < 5 && withCard >= 20, "Dew's card shows in the mini-window",
@@ -335,7 +337,7 @@ extension UISuites {
         ctx.expectEqual(app.currentWorkspace?.primaryTab?.userFacingTitle, "Acknowledgements", "its title")
         ctx.expect(app.currentWorkspace?.primaryTab?.liveState.hasBrowser == false, "never loaded in the engine")
         _ = try await ctx.visibleControl("acknowledgements.section.dew", in: w, "Dew's components", timeout: 5)
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "the page settled", in: w)
         ctx.capture(w, "acknowledgements-page")
       }
 
@@ -347,7 +349,7 @@ extension UISuites {
         try await ctx.waitUntil("Sparkle's license under its row", timeout: 3) {
           E2EViewFrames.frame("acknowledgements.open.\(sparkle.id)", in: w) != nil
         }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "the license settled", in: w)
         ctx.capture(w, "acknowledgements-row-open")
         let again = try ctx.unwrap(E2EViewFrames.visibleFrame("acknowledgements.row.\(sparkle.id)", in: w), "Sparkle's row, still in sight")
         await E2EInput.click(at: NSPoint(x: again.midX, y: again.midY), in: w)
@@ -364,7 +366,7 @@ extension UISuites {
           _ = try await ctx.visibleControl("acknowledgements.row.rates.\(id)", in: w, "\(id)'s row", scrollingIn: "acknowledgements.page")
           ctx.expect(E2EViewFrames.frame("acknowledgements.rates.\(id)", in: w) == nil, "\(id): closed at first")
         }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "the rows settled", in: w)
         ctx.capture(w, "acknowledgements-currency-closed")
         for id in ids {
           let row = try await ctx.visibleControl("acknowledgements.row.rates.\(id)", in: w, "\(id)'s row")
@@ -372,7 +374,7 @@ extension UISuites {
           try await ctx.waitUntil("\(id): open", timeout: 3) { E2EViewFrames.frame("acknowledgements.rates.\(id)", in: w) != nil }
         }
         _ = try await ctx.visibleControl("acknowledgements.section.currency", in: w, "the currency section")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "the sources settled", in: w)
         ctx.capture(w, "acknowledgements-currency")
       }
 
@@ -390,7 +392,7 @@ extension UISuites {
           back = back || laterRows.contains { E2EViewFrames.visibleFrame($0, in: w) != nil }
           let start = Date()
           E2EInput.scroll(dy: back ? page.height * 0.25 : -page.height * 0.8, at: NSPoint(x: page.midX, y: page.midY), in: w)
-          await ctx.sleep(0.05)
+          await ctx.sleep(0.05)  // Measured: a wheel step's pace, its stall counted in `slowest`
           slowest = max(slowest, Date().timeIntervalSince(start))
         }
         return (E2EViewFrames.visibleFrame(id, in: w) != nil, slowest)
@@ -408,7 +410,7 @@ extension UISuites {
             let first = try ctx.unwrap(chromium.first, "Chromium's first")
             let reached = await scrollDown(to: "acknowledgements.row.\(first.id)", later: chromium.dropFirst(), steps: 200)
             ctx.expect(reached.reached, "Chromium's section reached, after Convex's crates")
-            await ctx.sleep(0.4)
+            try await self.windowAtRest(ctx, "the page settled", in: w)
             ctx.capture(w, "acknowledgements-chromium")
           }
           let later = chromium.drop { $0.id != entry.id }.dropFirst()
@@ -423,7 +425,7 @@ extension UISuites {
           let opened = Date().timeIntervalSince(clicked)
           ctx.log("\(name): open in \(Int(opened * 1000)) ms")
           ctx.expect(opened < 2, "\(name): open in under 2 s", "\(Int(opened * 1000)) ms")
-          await ctx.sleep(0.3)
+          try await self.windowAtRest(ctx, "the license settled", in: w)
           ctx.capture(w, "acknowledgements-long-\(name == "ScreenAI Library" ? "screenai" : "ndk")")
           let through = await scrollDown(to: "acknowledgements.piece.\(entry.id).\(pieces - 1)", later: later, steps: 600)
           ctx.log("\(name): slowest wheel step \(Int(through.slowest * 1000)) ms")
@@ -434,7 +436,7 @@ extension UISuites {
 
       try await ctx.step("the command bar's Acknowledgements goes to the open page, not a second one") {
         system.env.run(.openAcknowledgements)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { system.env.context.tabs.filter { DewPage.page($0.url) == .acknowledgements }.count != 1 }
         ctx.expectEqual(system.env.context.tabs.filter { DewPage.page($0.url) == .acknowledgements }.count, 1, "one page")
         ctx.expect(app.currentWorkspace?.primaryTab?.dewPage == .acknowledgements, "in front")
       }
@@ -507,7 +509,7 @@ extension UISuites {
         app.runtime.navigate(tab, to: url)
         try await fails("typed \(address)", url)
         if address.hasPrefix("devtools:") {
-          await ctx.sleep(0.5)  // the card's spring-in
+          try await self.windowAtRest(ctx, "the card settled", in: w)
           ctx.capture(w, "blocked page card devtools")
         }
       }
@@ -526,7 +528,7 @@ extension UISuites {
         try await fails("typed \(address)", url)
         ctx.expect(app.runtime.canGoBack(tab), "typed \(address): Back is on")
         if address == "chrome://kill" {
-          await ctx.sleep(0.5)
+          try await self.windowAtRest(ctx, "the card settled", in: w)
           ctx.capture(w, "blocked page card command")
           app.runtime.goBack(tab)
           try await ctx.waitUntil("Back: the web page", timeout: 8) { b.state.url == start && b.state.lastError == nil && !b.state.isLoading }
@@ -544,7 +546,7 @@ extension UISuites {
       b.setVisible(true)
       try await ctx.waitUntil("shown again: it loads again", timeout: 8) { !b.state.isDiscarded }
       try await fails("typed chrome://newtab, shown again after it was freed", newTab, host: "new-tab-page")
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { b.state.url?.absoluteString == "about:blank" || b.state.lastError?.code != code }
       ctx.expect(b.state.url?.absoluteString != "about:blank" && b.state.lastError?.code == code,
                  "shown again after it was freed: still the card, not a blank page", "\(b.state.url?.absoluteString ?? "nil")")
 
@@ -610,7 +612,7 @@ extension UISuites {
       ctx.expect(blank.tab.liveState.loadState.error == nil, "tabs.create({}): no card")
       ctx.expect(!app.runtime.canGoBack(blank.tab), "tabs.create({}): Back is off (Chrome's New Tab page never opened)")
       await d.e2eSelectTab(id: blank.tab.id.uuidString)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the blank tab settled", in: w)
       ctx.capture(w, "extension blank tab")
       await d.e2eSelectTab(id: id)
       _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-taburl'), " +
@@ -627,7 +629,7 @@ extension UISuites {
                               "(window.postMessage({type: 'dewprobe-request', what: 'update-tab', tabId: \(tabID), url: \(ctx.jsString(devtools))}, '*'), true)")
       let updated = JSONValue.parse(try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-updatetab')", timeout: 10).string ?? "")
       ctx.expect(updated["error"].string?.contains("devtools://") == true, "tabs.update '\(devtools)': Chromium refuses it", "\(updated)")
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { blank.browser.state.url?.absoluteString != "about:blank" || blank.browser.state.lastError != nil }
       ctx.expect(blank.browser.state.url?.absoluteString == "about:blank" && blank.browser.state.lastError == nil,
                  "tabs.update '\(devtools)': the tab stays blank", "\(blank.browser.state.url?.absoluteString ?? "nil")")
 
@@ -714,7 +716,7 @@ extension UISuites {
         }
         // A window or tab the extension made opens as a new page in front: bring this one back before looking.
         await d.e2eSelectTab(id: id)
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { b.view.window === w && b.state.url == c && d.e2eBrowser(tabID: id) === b }
         ctx.expect(b.view.window === w && b.state.url == c, "\(op): the page stays in Dew's window, on its address",
                    "window \(b.view.window.map { String(describing: type(of: $0)) } ?? "nil"), \(b.state.url?.absoluteString ?? "nil")")
         ctx.expect(d.e2eBrowser(tabID: id) === b, "\(op): the sidebar page still has its browser")
@@ -817,7 +819,7 @@ extension UISuites {
       }
 
       let fromDew = try await openSheet("⌘P") { b.printPage() }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the preview settled", in: fromDew)
       ctx.capture(fromDew, "print preview")
       // Left open while another page shows (a click in the sidebar) and another workspace: it hides with its page and
       // comes back with it, in front again. The clicks go to the sidebar's row as they are, with the sheet holding the
@@ -913,7 +915,7 @@ extension UISuites {
       }
       ctx.expect(window != nil, "DevTools' window shows")
       if let window {
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // Capture timing: DevTools' front end paints in the engine, nothing Dew can wait on
         ctx.capture(window, "devtools window")
         window.close()
       }

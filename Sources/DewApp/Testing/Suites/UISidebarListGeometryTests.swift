@@ -108,17 +108,17 @@ extension UISuites {
           // Another workspace's list first, so the hand-over is a real one.
           list.setWorkspace(otherWS)
           container.layoutSubtreeIfNeeded()
-          await ctx.sleep(0.1)
+          try await Self.listAtRest(ctx, container, "\(what): the other workspace's list at rest")
           // Short as the list is while its window comes up: handed the workspace, laid out there, scrolled to the page.
           container.setFrameSize(NSSize(width: full.width, height: height))
           list.setWorkspace(ws)
           container.layoutSubtreeIfNeeded()
-          if wait { await ctx.sleep(0.05) }
+          if wait { await ctx.sleep(0.05) }  // a turn at the short height: the case under test
           let shortOffset = container.scroll.contentView.bounds.minY
           // Its height comes, as the window's layout gives it.
           container.setFrameSize(full)
           container.superview?.needsLayout = true
-          await ctx.sleep(0.6)
+          try await Self.listAtRest(ctx, container, "\(what): at its height, the list at rest")
           let clip = container.scroll.contentView
           ctx.log("\(what): offset \(shortOffset) while short, \(clip.bounds.minY) at \(container.bounds.height) pt, label \(container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil")")
           ctx.capture(w, "geometry-short-\(Int(height))\(wait ? "-turn" : "")")
@@ -158,29 +158,32 @@ extension UISuites {
       }
       // (Held at 0 pt, the height the update relaunch's trace found, main ends at its top too: the hand-over's second scroll
       // finds the row above the empty view and takes the list's top. 46 pt is the height that leaves main 62 pt down.)
-      for (what, height, release) in [("hand-over", 46.0, 0.4), ("page in front changed", 46.0, 0.4),
-                                      ("page in front changed, grown mid-scroll", 46.0, 0.05)] {
+      for (what, height, midScroll) in [("hand-over", 46.0, false), ("page in front changed", 46.0, false),
+                                        ("page in front changed, grown mid-scroll", 46.0, true)] {
         app.actions.goToTab(middle)
-        await ctx.sleep(0.5)
+        try await Self.listAtRest(ctx, container, "\(what): the page further down in front")
         let full = container.frame.size
         hold(height, full: full)
-        await ctx.sleep(0.1)
+        try await Self.listAtRest(ctx, container, "\(what): held \(Int(height)) pt")
         if what.hasPrefix("hand-over") {
           list.setWorkspace(otherWS)
-          await ctx.sleep(0.1)
+          try await Self.listAtRest(ctx, container, "\(what): the other workspace's list")
           app.actions.goToTab(first)
           list.setWorkspace(ws)
         } else {
           app.actions.goToTab(first)
         }
-        await ctx.sleep(release)
+        if midScroll {
+          await ctx.sleep(0.05)  // grown 50 ms into the scroll: the case under test
+        } else {
+          try await Self.listAtRest(ctx, container, "\(what): scrolled while short")
+        }
         let short = (offset: container.scroll.contentView.bounds.minY, height: container.bounds.height,
                      label: container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil")
         hold(nil, full: full)
-        await ctx.sleep(0.6)
+        try await Self.listAtRest(ctx, container, "\(what): given its height, the list at rest")
         let clip = container.scroll.contentView
         ctx.log("\(what): while \(short.height) pt offset \(short.offset) label \(short.label); at \(container.bounds.height) pt offset \(clip.bounds.minY), label \(container.main.label.map { "\($0.top)/\($0.height)" } ?? "nil"), mask \(container.scroll.layer?.mask != nil)")
-        await ctx.sleep(0.3)
         ctx.capture(w, "geometry-held-\(what.replacingOccurrences(of: " ", with: "-"))\(off)")
         ctx.expectEqual(Self.drawnMismatches(list), [], "\(what): what the list draws is what it reads")
         ctx.expect(clip.bounds.minY < 0.5, "\(what): the list is at its top, its first page (in front) in view there", "offset \(clip.bounds.minY)")
@@ -194,24 +197,24 @@ extension UISuites {
       let sixth = try ctx.unwrap(main.order[safeIndex: 5].flatMap { UUID(uuidString: $0) }.flatMap(app.findTab), "the sixth page")
       for what in ["200 pt, hand-over", "200 pt, page in front changed, then shown again"] {
         app.actions.goToTab(middle)
-        await ctx.sleep(0.5)
+        try await Self.listAtRest(ctx, container, "\(what): the page further down in front")
         let full = container.frame.size
         hold(200, full: full)
-        await ctx.sleep(0.1)
+        try await Self.listAtRest(ctx, container, "\(what): held 200 pt")
         if what.hasSuffix("hand-over") {
           list.setWorkspace(otherWS)
-          await ctx.sleep(0.1)
+          try await Self.listAtRest(ctx, container, "\(what): the other workspace's list")
           app.actions.goToTab(sixth)
           list.setWorkspace(ws)
         } else {
           app.actions.goToTab(sixth)
-          await ctx.sleep(0.4)
+          try await Self.listAtRest(ctx, container, "\(what): scrolled to the sixth page")
           list.scrollToActive()
         }
-        await ctx.sleep(0.4)
+        try await Self.listAtRest(ctx, container, "\(what): held, the list at rest")
         let shortOffset = container.scroll.contentView.bounds.minY
         hold(nil, full: full)
-        await ctx.sleep(0.6)
+        try await Self.listAtRest(ctx, container, "\(what): given its height, the list at rest")
         let clip = container.scroll.contentView
         ctx.log("\(what): while held offset \(shortOffset); at \(container.bounds.height) pt offset \(clip.bounds.minY)")
         ctx.expect(shortOffset > 0.5, "\(what): held short, the list scrolled to show the page", "offset \(shortOffset)")
@@ -244,7 +247,7 @@ extension UISuites {
         t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
       if let first = t.order.first { await d.e2eSelectTab(id: first) }
-      await ctx.sleep(0.4)
+      try await Self.listAtRest(ctx, container, "the first page in front")
       for animated in [true, false] {
         let before = app.preferences.enableAnimations
         app.preferences.enableAnimations = animated
@@ -253,11 +256,13 @@ extension UISuites {
         await Self.personScrolls(container, in: w)
         ctx.expect(!list.followsFront, "the person's scroll ends following the page in front")
         table.scroll(NSPoint(x: 0, y: 400))
-        await ctx.sleep(0.4)
+        try await Self.listAtRest(ctx, container, "the list scrolled down")
         let page = try ctx.unwrap(UUID(uuidString: t.order[7]).flatMap(app.findTab), "the eighth page")
         app.actions.goToTab(page)
-        await ctx.sleep(0.8)
         let clip = container.scroll.contentView
+        // It stays: back at its top at any point in the old 0.8 s fails at once.
+        _ = await ctx.poll(timeout: 0.8) { clip.bounds.minY < 0.5 }
+        try await Self.listAtRest(ctx, container, "scrolled to the eighth page")
         let i = try ctx.unwrap(list.rowIndex(ofTab: page.id), "its row")
         let rect = table.rect(ofRow: i)
         let what = animated ? "animated" : "without animation"
@@ -269,12 +274,12 @@ extension UISuites {
         let offset = clip.bounds.minY
         let size = container.frame.size
         container.setFrameSize(NSSize(width: size.width - 20, height: size.height))
-        await ctx.sleep(0.2)
+        try await Self.listAtRest(ctx, container, "narrower, the list at rest")
         container.setFrameSize(size)
-        await ctx.sleep(0.4)
+        try await Self.listAtRest(ctx, container, "its width back, the list at rest")
         ctx.expect(abs(clip.bounds.minY - offset) < 0.5, "\(what): a resize leaves the list where it was", "\(offset) → \(clip.bounds.minY)")
         if let first = t.order.first { await d.e2eSelectTab(id: first) }
-        await ctx.sleep(0.3)
+        try await Self.listAtRest(ctx, container, "the first page in front again")
       }
     }
 
@@ -302,11 +307,11 @@ extension UISuites {
         t.order.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
       }
       let full = container.frame.size
-      @MainActor func hold(_ height: CGFloat?) async {
+      @MainActor func hold(_ height: CGFloat?) async throws {
         TabListContainerView.heldHeightForTests = height
         container.setFrameSize(full)
         container.superview?.needsLayout = true
-        await ctx.sleep(0.35)
+        try await Self.listAtRest(ctx, container, "held at \(height.map { "\(Int($0)) pt" } ?? "its height")")
       }
       @MainActor func inView(_ page: BrowserTab) -> (ok: Bool, at: String) {
         guard let i = list.rowIndex(ofTab: page.id), let (rowTable, row) = list.place(ofRow: i), rowTable === table else {
@@ -322,12 +327,12 @@ extension UISuites {
       }
       // A hand-over (another workspace, then this one), then the twelfth page brought to the front: in view at the top.
       await d.e2eSelectWorkspace(id: other.ws)
-      await ctx.sleep(0.3)
+      try await Self.listAtRest(ctx, container, "the other workspace's list")
       await d.e2eSelectWorkspace(id: t.ws)
       try await ctx.waitUntil("the list shows it", timeout: 3) { list.listedWorkspaceID == ws.id }
       let twelfth = try page(11)
       app.actions.goToTab(twelfth)
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the twelfth page in front")
       ctx.expect(off || list.followsFront, "following after the hand-over and the change of the page in front")
       ctx.expect(clip.bounds.minY < 0.5 && inView(twelfth).ok, "at the top, the page in front in view there", inView(twelfth).at)
 
@@ -335,17 +340,17 @@ extension UISuites {
       // Fails on main (off): the list keeps its offset and the page goes under the pinned New Page.
       @MainActor func handOver() async throws {
         await d.e2eSelectWorkspace(id: other.ws)
-        await ctx.sleep(0.3)
+        try await Self.listAtRest(ctx, container, "the other workspace's list")
         await d.e2eSelectWorkspace(id: t.ws)
         try await ctx.waitUntil("the list shows it again", timeout: 3) { list.listedWorkspaceID == ws.id }
-        await ctx.sleep(0.5)
+        try await Self.listAtRest(ctx, container, "handed over, the list at rest")
       }
       // 0. After a hand-over to a page in front far down (the list scrolled to show it at its foot), ↑ through the pages
       // (the action the key runs) while the page in front stays in view never scrolls the list: once the page in front
       // changes, the list doesn't move within the offsets that show it.
       let lower = try page(24)
       app.actions.goToTab(lower)
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the 25th page in front")
       try await handOver()
       let handedOver = clip.bounds.minY
       let twentySecond = try page(21)
@@ -354,7 +359,7 @@ extension UISuites {
       ctx.expect(inView(twentySecond).ok, "the 22nd page in view too, for the ↑ steps", inView(twentySecond).at)
       for step in 1...3 {
         app.actions.goToPreviousTab(in: ws)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { abs(clip.bounds.minY - handedOver) >= 0.5 }
         let front = try page(24 - step)
         ctx.expect(app.currentWorkspace?.activeTab === front, "↑ \(step): the page in front is page \(25 - step)")
         ctx.expect(abs(clip.bounds.minY - handedOver) < 0.5 && inView(front).ok, "↑ \(step): the list doesn't move, the page in front in view",
@@ -364,41 +369,41 @@ extension UISuites {
       // puts it (the smallest offset that shows the page, as after row 0's hand-over), not where 200 pt needed; one ↑ then
       // doesn't move it.
       app.actions.goToTab(lower)
-      await ctx.sleep(0.5)
-      await hold(200)
+      try await Self.listAtRest(ctx, container, "the 25th page in front")
+      try await hold(200)
       try await handOver()
       let held200 = clip.bounds.minY
-      await hold(nil)
+      try await hold(nil)
       let grown = clip.bounds.minY
       ctx.log("hand-over at 200 pt: offset \(held200) there, \(grown) at full height (a full-height hand-over: \(handedOver)); \(inView(lower).at)")
       ctx.expect(abs(grown - handedOver) < 0.5 && inView(lower).ok, "handed over at 200 pt, then its height: as a full-height hand-over puts it",
                  "offset \(grown), full-height hand-over \(handedOver)")
       app.actions.goToPreviousTab(in: ws)
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { abs(clip.bounds.minY - grown) >= 0.5 }
       let above = try page(23)
       ctx.expect(app.currentWorkspace?.activeTab === above && abs(clip.bounds.minY - grown) < 0.5 && inView(above).ok,
                  "then ↑: the list doesn't move, the page in front in view", "offset \(grown) → \(clip.bounds.minY); \(inView(above).at)")
 
       // The twelfth page in front, handed over: at the top for the next rows.
       app.actions.goToTab(twelfth)
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the twelfth page in front")
       try await handOver()
       ctx.expect(clip.bounds.minY < 0.5 && inView(twelfth).ok, "a hand-over with the twelfth page in front: at the top", inView(twelfth).at)
 
       var layouts = (SidebarCellCounters.listLayouts, SidebarCellCounters.tableLayouts)
       for height in [360.0, 260.0, 180.0] {
-        await hold(height)
+        try await hold(height)
         ctx.log("shorter, \(Int(height)) pt: \(inView(twelfth).at)")
         ctx.expect(inView(twelfth).ok, "\(Int(height)) pt: the page in front in view", inView(twelfth).at)
       }
       ctx.capture(w, "follow-shorter-180\(suffix)")
-      await hold(nil)
+      try await hold(nil)
       ctx.expect(clip.bounds.minY < 0.5, "its height back: the list at its top again", "offset \(clip.bounds.minY)")
       ctx.log("layout passes through the three heights and back: list \(SidebarCellCounters.listLayouts - layouts.0), tables \(SidebarCellCounters.tableLayouts - layouts.1)")
 
       // 2. Rows coming in above (pages opened under the tenth page), the page in front at the list's bottom edge: it
       // stays in view. Fails on main (off): the new rows push it under the pinned New Page.
-      await hold(260)
+      try await hold(260)
       let before = try ctx.unwrap(list.rowIndex(ofTab: twelfth.id), "its row")
       let parent = try ctx.unwrap(t.order[safeIndex: 9], "the tenth page")
       // Through the first one's row pass (its rows sliding, animations on), where the page in front is drawn, read from its
@@ -426,7 +431,7 @@ extension UISuites {
       var parentDrawn: [CGFloat] = []
       let sampleStart = CACurrentMediaTime()
       while CACurrentMediaTime() - sampleStart < 0.25 {
-        await ctx.sleep(0.006)
+        await ctx.sleep(0.006)  // a sample every 6 ms through the row pass (real time)
         if let y = drawnTop() { drawn.append(y) }
         if let y = drawnTop(parentTab) { parentDrawn.append(y) }
       }
@@ -443,11 +448,15 @@ extension UISuites {
           ctx.expect((parentSteps.max() ?? 0) < 20, "rows above: the rows above the new one slide up, no jump", "largest step \(parentSteps.max() ?? 0) pt")
         }
       }
+      var aboveIDs: [String] = []
       for n in 1...4 {
         let url = try ctx.fixture("/tab", ["n": "above\(n)"])
-        _ = await d.e2eCreateTab(url: url, workspaceID: t.ws, parentID: parent, select: false)
+        aboveIDs.append(await d.e2eCreateTab(url: url, workspaceID: t.ws, parentID: parent, select: false))
       }
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the new pages have rows", timeout: 3) {
+        aboveIDs.allSatisfy { UUID(uuidString: $0).flatMap(list.rowIndex(ofTab:)) != nil }
+      }
+      try await Self.listAtRest(ctx, container, "rows above, the list at rest")
       let after = try ctx.unwrap(list.rowIndex(ofTab: twelfth.id), "its row")
       ctx.log("rows above: the page's row \(before) → \(after); \(inView(twelfth).at)")
       ctx.expect(after > before, "the new rows came in above the page in front", "\(before) → \(after)")
@@ -456,47 +465,47 @@ extension UISuites {
 
       // 3–5. Each of these ends following: the list then stays where it is when it gets shorter. (They can't fail on
       // main, which never follows; they guard that following stops.)
-      @MainActor func staysPut(_ what: String) async {
+      @MainActor func staysPut(_ what: String) async throws {
         ctx.expect(!list.followsFront, "\(what): following ended")
         let offset = clip.bounds.minY
-        await hold(180)
+        try await hold(180)
         ctx.expect(abs(clip.bounds.minY - offset) < 0.5, "\(what): shorter, the list stays where it was", "\(offset) → \(clip.bounds.minY)")
-        await hold(260)
+        try await hold(260)
       }
       // 3. The person's scroll over the list (a trackpad's, with its phases).
       app.actions.goToTab(try page(10))
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the eleventh page in front")
       ctx.expect(off || list.followsFront, "following again after another change of the page in front")
       await Self.personScrolls(container, in: w)
-      await staysPut("the person's scroll")
+      try await staysPut("the person's scroll")
       // 4. A press on the list: a click on the page in front's row.
       app.actions.goToTab(twelfth)
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the twelfth page in front")
       if let i = list.rowIndex(ofTab: twelfth.id), inView(twelfth).ok {
         let r = table.rect(ofRow: i)
         await E2EInput.click(at: table.convert(NSPoint(x: r.midX, y: r.midY), to: nil), in: w)
-        await ctx.sleep(0.3)
-        await staysPut("a click on the list")
+        try await Self.listAtRest(ctx, container, "clicked, the list at rest")
+        try await staysPut("a click on the list")
       } else {
         ctx.expect(false, "the page in front in view to click", inView(twelfth).at)
       }
       // 5. Another row revealed (Lazy Search's Folders row: `scrollToFolder`).
       let folder = try ctx.unwrap(app.actions.createFolder(in: ws, name: "Follow folder"), "a folder")
       app.actions.goToTab(try page(9))
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the tenth page in front")
       list.scrollToFolder(folder.id)
-      await ctx.sleep(0.3)
-      await staysPut("a folder's reveal")
-      await hold(nil)
+      try await Self.listAtRest(ctx, container, "the folder revealed")
+      try await staysPut("a folder's reveal")
+      try await hold(nil)
 
       // What following costs a resize: each step (the list shorter by 8 pt, laid out and drawn) with the list following
       // the page in front (a scroll at each step) against the same steps with nothing following.
       app.actions.goToTab(twelfth)
-      await ctx.sleep(0.5)
+      try await Self.listAtRest(ctx, container, "the twelfth page in front")
       var costs: [Bool: (ms: Double, layouts: Int, follows: Int)] = [:]
       for following in [true, false] {
         if following { await d.e2eSelectWorkspace(id: other.ws); await d.e2eSelectWorkspace(id: t.ws); app.actions.goToTab(twelfth) } else { list.stopFollowing() }
-        await hold(nil)
+        try await hold(nil)
         layouts = (SidebarCellCounters.listLayouts, SidebarCellCounters.tableLayouts)
         let follows = SidebarCellCounters.frontFollows
         var ms = 0.0
@@ -510,7 +519,7 @@ extension UISuites {
         }
         costs[following] = (ms / 40, SidebarCellCounters.listLayouts - layouts.0 + SidebarCellCounters.tableLayouts - layouts.1,
                             SidebarCellCounters.frontFollows - follows)
-        await hold(nil)
+        try await hold(nil)
       }
       for (following, c) in costs.sorted(by: { $0.key && !$1.key }) {
         let name = following ? "following" : "not_following"
@@ -533,19 +542,20 @@ extension UISuites {
       let long = try await ctx.workspace(d, "Geometry long", tree: (1...40).map { ("l\($0)", []) })
       let short = try await ctx.workspace(d, "Geometry top", tree: [("first", (1...12).map { "k\($0)" })])
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      let container = try ctx.unwrap(list.container, "list container")
       // Far down in the long one, the first page in front in the other.
       await d.e2eSelectWorkspace(id: long.ws)
       if let last = long.order.last { await d.e2eSelectTab(id: last) }
-      await ctx.sleep(0.4)
+      try await Self.listAtRest(ctx, container, "the long one's last page in front")
       await d.e2eSelectWorkspace(id: short.ws)
       if let first = short.order.first { await d.e2eSelectTab(id: first) }
-      await ctx.sleep(0.4)
+      try await Self.listAtRest(ctx, container, "the other one's first page in front")
       let longWS = try ctx.unwrap(UUID(uuidString: long.ws).flatMap { app.library.workspace(withID: $0) }, "long")
       let shortWS = try ctx.unwrap(UUID(uuidString: short.ws).flatMap { app.library.workspace(withID: $0) }, "short")
       // Through the app (each settled), then several in one turn as a quick run of swipes lands them.
       for (n, id) in [long.ws, short.ws, long.ws, short.ws].enumerated() {
         await d.e2eSelectWorkspace(id: id)
-        await ctx.sleep(0.5)
+        try await Self.listAtRest(ctx, container, "switch \(n): the list at rest")
         ctx.expectEqual(Self.drawnMismatches(list), [], "switch \(n), settled")
       }
       for n in 0..<3 {
@@ -554,11 +564,18 @@ extension UISuites {
         if n == 1 { list.container?.layoutSubtreeIfNeeded() }
         list.setWorkspace(longWS)
         list.setWorkspace(shortWS)
-        await ctx.sleep(0.5)
+        try await Self.listAtRest(ctx, container, "four switches in a turn (\(n)): the list at rest")
         ctx.expectEqual(Self.drawnMismatches(list), [], "four switches in a turn (\(n)), on the one at its top")
         let offset = list.container?.scroll.contentView.bounds.minY ?? -1
         ctx.expect(offset < 0.5, "four switches in a turn (\(n)): the list at its top, its page in front in view there", "offset \(offset)")
       }
+    }
+  }
+
+  /// Waits until the list is still: its rows' slides done, its offset and size steady.
+  @MainActor static func listAtRest(_ ctx: E2EContext, _ container: TabListContainerView, _ what: String) async throws {
+    try await ctx.waitUntilSteady(what, timeout: 3) {
+      layersAtRest(in: container) ? NSRect(origin: container.scroll.contentView.bounds.origin, size: container.bounds.size) : nil
     }
   }
 

@@ -289,7 +289,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
 
         try await load(.denyWithSound)
         try await ctx.waitForJS(b, "__playing('muted') && window.__result.calledPlay === 'NotAllowedError'", timeout: 10)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) {
+          let first = try? await paused("sound"), second = try? await paused("called")
+          return first == false || second == false
+        }
         ctx.expect(try await paused("sound"), "Silent only: the video with sound waits")
         ctx.expect(try await paused("called"), "Silent only: play() with sound and no click is refused")
         ctx.log("Silent only, frames: \(try await frames())")
@@ -298,7 +301,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
 
         try await load(.deny)
         try await ctx.waitForJS(b, "window.__result.calledPlay === 'NotAllowedError'", timeout: 10)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) {
+          let first = try? await paused("muted"), second = try? await paused("sound")
+          return first == false || second == false
+        }
         ctx.expect(try await paused("muted"), "Never: the muted video waits too")
         ctx.expect(try await paused("sound"), "Never: the video with sound waits")
         ctx.log("Never, frames: \(try await frames())")
@@ -330,7 +336,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the site settings", timeout: 5) { ConnectionSpec.popover(w) != nil }
         let view = try ctx.unwrap(ConnectionSpec.popover(w), "the site settings")
         let window = try ctx.unwrap(view.window, "its window")
-        await ctx.sleep(0.4)  // its appearance
+        try await UISuites().windowAtRest(ctx, "the site settings faded in", in: window)
         E2EWindowHelpers.captureWithPopovers(ctx, w, "webkit-site-settings-ad-blocker")
         ctx.expect(E2EViewFrames.tagged("sitePreferences.adBlocker.webKit", in: window) != nil, "the row says Not on WebKit pages")
         ctx.expect(E2EViewFrames.tagged("sitePreferences.adBlocker", in: window) == nil, "no button for the blocker's pop-up")
@@ -388,8 +394,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await showMenu("webkit-tpc-site-row-blocked")
         ctx.expect(E2EViewFrames.frame("sitePreferences.thirdPartyCookies.webKit", in: menu) != nil, "the row's WebKit line")
 
+        _ = try await ctx.js(c.page, "window.__old = true")
         editor.setThirdPartyCookiesAllowed(true)
-        await ctx.sleep(1)  // the site's pages reload with it; then once more, from here
+        // The site's pages reload with it; then once more, from here.
+        try await ctx.waitForJS(c.page, "!window.__old && document.readyState === 'complete'", timeout: 15)
         try await c.reload()
         ctx.expect(!(try await c.frame("read")).cookie, "Allowed: a frame that doesn't ask stays blocked")
         let asked = try await c.requestStorageAccess(answering: nil)
@@ -402,8 +410,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         // Back to Blocked: WebKit's own yes goes too (else it answers the frame itself, "ok"), with the frame's site's mark
         // as used, so it refuses without a question until the person uses that site again; then Dew asks. (The site's
         // pages reload with the change, and the frame's load starts a new record of its site: its refusal is the check.)
+        _ = try await ctx.js(c.page, "window.__old = true")
         editor.setThirdPartyCookiesAllowed(false)
-        await ctx.sleep(1)
+        try await ctx.waitForJS(c.page, "!window.__old && document.readyState === 'complete'", timeout: 15)
         var blocked = CookiePage.Asked(result: "", questions: 0, kinds: [], pageHost: nil)
         _ = await ctx.poll(timeout: 15) {
           try? await c.reload()
@@ -502,7 +511,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           inspectorView(in: page.view) != nil
         }
         let inspector = try ctx.unwrap(inspectorView(in: page.view), "the inspector's view")
-        await ctx.sleep(1)
+        try await ctx.waitUntil("its front end is up", timeout: 10) {
+          (try? await inspector.evaluateJavaScript("document.readyState === 'complete' && !!(window.WI && WI.tabBrowser)")) as? Bool == true
+        }
         ctx.capture(try ctx.unwrap(inspector.window, "its window"), "webkit-inspector")
         // Typing in it is the inspector's: Dew's single keys and shortcuts don't run there.
         let window = try ctx.unwrap(inspector.window, "its window")
@@ -514,7 +525,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("its Console is the tab shown", timeout: 10) {
           (try? await inspector.evaluateJavaScript("WI.tabBrowser.selectedTabContentView.type")) as? String == "console"
         }
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.5)  // capture timing: the inspector's web view draws its Console
         ctx.capture(window, "webkit-inspector-console")
         // ⌥⌘I closes it docked (Chrome's).
         system.env.run(.showInspectorMain)
@@ -598,7 +609,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         _ = try await c.evaluateJavaScript("setTimeout(() => { location.href = \(Self.quoted(listed.absoluteString)); }, 0); 1")
         try await ctx.waitUntil("the listed address loads in a WebKit page", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
         let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
-        try await Task.sleep(for: .seconds(1.2))  // hidden a while (a hidden Chromium page's timer may have held the switch up to 1 s)
+        // Hidden a while (a hidden Chromium page's timer may have held the switch up to 1 s).
+        _ = await ctx.poll(timeout: 1.2) { c.view.superview == nil }
         let checks = page.paintChecks.map { "drew \($0.drew) in \($0.ms) ms" }
         ctx.log("hidden \(String(format: "%.2f", Date().timeIntervalSince(triggeredAt))) s: paint checks \(checks), awaits first draw \(page.state.awaitsFirstDraw), committed \(page.state.documentURL != nil)")
         ctx.expect(c.view.superview != nil, "hidden, the new page didn't draw: the old page stays meanwhile")
@@ -645,7 +657,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         _ = try await c.evaluateJavaScript("setTimeout(() => { location.href = \(Self.quoted(listed.absoluteString)); }, 0); 1")
         try await ctx.waitUntil("the listed address loads in a WebKit page", timeout: 15) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
         let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
-        try await Task.sleep(for: .seconds(1.2))  // hidden a while (a hidden Chromium page's timer may have held the switch up to 1 s)
+        // Hidden a while (a hidden Chromium page's timer may have held the switch up to 1 s).
+        _ = await ctx.poll(timeout: 1.2) { c.view.superview == nil }
         let checks = page.paintChecks.map { "drew \($0.drew) in \($0.ms) ms" }
         ctx.log("minimized \(String(format: "%.2f", Date().timeIntervalSince(triggeredAt))) s: paint checks \(checks), awaits first draw \(page.state.awaitsFirstDraw), committed \(page.state.documentURL != nil)")
         ctx.expect(c.view.superview != nil, "minimized, the new page didn't draw: the old page stays meanwhile")
@@ -779,7 +792,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
         let (tab, _) = try await Self.open(ctx, app, d, w, "/canvas/dark.html", alt: true)
         let webKit = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/dark.html"), in: .webkit)
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the dark WebKit page settled", in: w)
         let rect = webKit.view.convert(webKit.view.bounds, to: nil)
         guard let sampler = E2EScreenSampler(window: w, rect: rect) else {
           throw E2EEnvBlocked(description: "no screen sampler for this window")
@@ -794,7 +807,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let chromium = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/dark.html", alt: true), in: .chromium, alreadyGoing: true)
         ctx.expect(handoff < 2.5, "the old page went once the dark page drew, not at the 3 s backstop",
                    "\(String(format: "%.0f", handoff * 1000)) ms")
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.6)  // the sampler's window: captures past the handoff, read below
         let samples = sampler.stop()
         ctx.expect(chromium.pageEngine == .chromium, "back in Chromium")
         let after = samples.filter { $0.time >= t0 }
@@ -1087,7 +1100,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let url = try ctx.unwrap(b.state.url, "url")
         ctx.onCleanup { if let row = app.library.pagePreference(for: url) { row.engine = nil } }
         // The menu as it shows, at the window's backing scale (2x on physical Macs): a right-click in an empty part of
-        // the page, captured and closed (our own windows only: no Screen Recording grant).
+        // the page, captured and closed (our own windows only: no Screen Recording grant). A right-click before the
+        // Chromium page takes input opens no menu, and nothing here says when it does: a second.
         await ctx.sleep(1)
         let shot = await Self.captureContextMenu(ctx, w, "webkit-routing-menu-chromium-page") {
           await E2EInput.click(at: Self.emptyPoint(in: app.runtime.shownView(for: tab) ?? b.view), in: w, button: .right)
@@ -1096,7 +1110,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         // A right-click the page takes before it has drawn can open no menu: tried again, three times at most.
         var picked = false
         for attempt in 1...3 where !picked {
-          await ctx.sleep(attempt == 1 ? 0.5 : 1)
+          if attempt > 1 { await ctx.sleep(1) }  // a retry: the page hadn't taken the right-click yet
           DewEngineBootstrap.testAutoSelectNextContextMenu(b, title: "Open in WebKit")
           await E2EInput.click(at: try await ctx.windowPoint(for: "h1", handle: b), in: w, button: .right)
           picked = await ctx.poll(timeout: 5) { app.runtime.browser(for: tab)?.pageEngine == .webkit }
@@ -1113,7 +1127,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the WebKit page loaded and shows", timeout: 15) {
           !k.state.isLoading && k.state.url != nil && !k.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === k.view
         }
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the WebKit page settled", in: w)
         let webShot = await Self.captureContextMenu(ctx, w, "webkit-routing-menu-webkit-page") {
           await E2EInput.click(at: Self.emptyPoint(in: k.view), in: w, button: .right)
         }
@@ -1132,7 +1146,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the listed WebKit page loaded and shows", timeout: 15) {
           !listed.state.isLoading && !listed.state.awaitsFirstDraw && app.runtime.shownView(for: listedTab) === listed.view
         }
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the listed WebKit page settled", in: w)
         let listedWebShot = await Self.captureContextMenu(ctx, w, "webkit-routing-menu-webkit-drm-page") {
           await E2EInput.click(at: Self.emptyPoint(in: listed.view), in: w, button: .right)
         }
@@ -1145,7 +1159,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the listed Chromium page loaded and shows", timeout: 15) {
           !lc.state.isLoading && lc.state.url != nil && !lc.state.awaitsFirstDraw && app.runtime.shownView(for: listedTab) === lc.view
         }
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the new Chromium page takes a right-click a while after it draws (as above)
         let listedShot = await Self.captureContextMenu(ctx, w, "webkit-routing-menu-chromium-drm-page") {
           await E2EInput.click(at: Self.emptyPoint(in: lc.view), in: w, button: .right)
         }
@@ -1167,7 +1181,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the WebKit page loaded and shows", timeout: 15) {
           !k.state.isLoading && k.state.url != nil && !k.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === k.view
         }
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the WebKit page settled", in: w)
         _ = try await ctx.js(k, "getSelection().selectAllChildren(document.querySelector('h1')), true")
         let point = try await ctx.windowPoint(for: "h1", handle: k)
         // The selection as the menu reads it (as a Service would), once WebKit's app side has heard of it.
@@ -1206,13 +1220,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let failures = b.state.loadFailureCount
         let failedAt = Date()
         try await ctx.waitUntil("the card on screen", timeout: 2) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
-        var cardGone = 0
-        while Date().timeIntervalSince(failedAt) < 4 {
-          if tab.liveState.loadState.error == nil || E2EViewFrames.frame("content.errorPage", in: w) == nil { cardGone += 1 }
-          await ctx.sleep(0.02)
+        let cardWent = await ctx.poll(timeout: max(0, 4 - Date().timeIntervalSince(failedAt))) {
+          tab.liveState.loadState.error == nil || E2EViewFrames.frame("content.errorPage", in: w) == nil
         }
         ctx.expectEqual(b.state.loadFailureCount - failures, 1, "one try in the first 4 s (the 1 s one; the next is at 5 s)")
-        ctx.expectEqual(cardGone, 0, "the card stayed up through its try")
+        ctx.expect(!cardWent, "the card stayed up through its try")
         // On screen (its frame is read again below: the card scales in from nothing).
         _ = try await ctx.visibleControl("content.errorPage.openInChromium", in: w, "the card's Open in Chromium", timeout: 5)
         await Self.captureBoth(ctx, app, w, "error-card-open-in-chromium")
@@ -1233,7 +1245,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let up = await f.setComeback(up: true)
         ctx.expect(up, "the server is back")
         // The menu has closed and the card is in place: the button's frame now.
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the card in place", in: w)
         let button = try await ctx.visibleControl("content.errorPage.openInChromium", in: w, "the card's Open in Chromium", timeout: 5)
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
         let loaded = await ctx.poll(timeout: 20) {
@@ -1273,7 +1285,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           try await ctx.waitUntil("the card in the mini-window (\(name))", timeout: 5) {
             (E2EViewFrames.frame("content.errorPage", in: mini)?.width ?? 0) > 40
           }
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "the card settled (\(name))", in: mini)
           ctx.expectEqual(E2EViewFrames.frame("content.errorPage.openInChromium", in: mini) != nil, offersChromium,
                           "Open in Chromium on the card (\(name))")
           // The card is in the page's place: the page's view is out of the window, and none of its color shows in the
@@ -1298,13 +1310,13 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "browser (\(name))")
           ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit (\(name))")
           try await ctx.waitUntil("the page loaded (\(name))", timeout: 20) { !b.state.isLoading && b.state.documentURL != nil }
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 5, interval: 0.1) { pageColorShows(b)?.close(to: pageColor) == true }
           let before = pageColorShows(b)
           ctx.expect(before.map { $0.close(to: pageColor) } ?? false, "the page shows first (\(name))", "\(before.map(String.init(describing:)) ?? "no capture")")
           b.load(target)
           try await cardShows(tab, mini, name, offersChromium: name != "bad-host")
           app.actions.removeTab(tab, canUndo: false)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 1) { !mini.isVisible }
         }
         // A first load that fails: nothing under the card (the mini-window opens on the down address, listed too).
         app.preferences.localProjects = false
@@ -1347,11 +1359,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           }
           let up = await f.setComeback(up: true)
           ctx.expect(up, "the server is back")
-          await ctx.sleep(0.5)
+          try await UISuites().windowAtRest(ctx, "the card at rest (\(name))", in: w)
           let button = try await ctx.visibleControl("content.errorPage.action", in: w, "the card's Try Again", timeout: 5)
           await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
           let loaded = await ctx.poll(timeout: 10) { tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B" }
-          await ctx.sleep(1)
+          _ = await ctx.poll(timeout: 1) { app.runtime.browser(for: tab)?.state.awaitsFirstDraw == false }
           await UISuites.captureLightAndDark(ctx, app, w, "webkit-try-again-\(name)")
           if !loaded {
             let b = app.runtime.browser(for: tab)
@@ -1546,7 +1558,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         commands.env.run(.toggleDownloadsManager)
         ctx.onCleanup { if app.rightPanel.sideViewType == .downloadManager { commands.env.run(.toggleDownloadsManager) } }
         try await ctx.waitUntil("the downloads list shows", timeout: 5) { app.rightPanel.sideViewType == .downloadManager }
-        await ctx.sleep(0.8)
+        try await UISuites().windowAtRest(ctx, "the downloads list settled", in: w)
         _ = ctx.capture(w, "webkit-downloads-list")
 
         try await ctx.step("a slow one shows its progress; canceled, its part goes") {
@@ -1563,11 +1575,11 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           let file = folder.appendingPathComponent("e2e-large.bin")
           ctx.expect(FileManager.default.fileExists(atPath: file.path), "written under its name while under way")
           ctx.expect(!FileManager.default.fileExists(atPath: file.path + DownloadNaming.partialSuffix), "no part")
-          await ctx.sleep(0.5)
+          await ctx.sleep(0.5)  // capture timing: its row's progress, still moving
           _ = ctx.capture(w, "webkit-downloads-progress")
           running.item?.cancel()
           try await ctx.waitUntil("canceled", timeout: 5) { running.state == .cancelled }
-          await ctx.sleep(1)
+          _ = await ctx.poll(timeout: 1) { notices.count(file) > 0 }
           ctx.expect(!FileManager.default.fileExists(atPath: file.path), "what it wrote is removed: nothing saved")
           ctx.expectEqual(notices.count(file), 0, "no Dock bounce for a canceled one")
         }
@@ -1586,7 +1598,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           }
           try await ctx.waitUntil("the folder question", timeout: 10) { question() != nil }
           question()?.cancel(nil)
-          await ctx.sleep(1)
+          _ = await ctx.poll(timeout: 1) { !app.downloads.entries.allSatisfy { before.contains($0.id) } }
           ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "nothing in the downloads list")
           let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
           for dir in [folder, downloads] {
@@ -1608,7 +1620,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           // A click doesn't undo the answer: the page records it, so the check below never passes on a click that didn't land.
           try await Self.clickSeen(ctx, o, w, "a click on the page") { Self.emptyPoint(in: o.view) }
           try await Self.startUnclicked(ctx, o, "deny-3.txt")
-          await ctx.sleep(2)
+          _ = await ctx.poll(timeout: 2) {
+            !Self.downloadQuestions(app, other).isEmpty || !app.downloads.entries.allSatisfy { before.contains($0.id) }
+          }
           ctx.expect(Self.downloadQuestions(app, other).isEmpty, "not asked again")
           ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "nothing more in the list")
           for name in ["deny-2.txt", "deny-3.txt"] {
@@ -1632,7 +1646,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           let (kinds, notNow) = try Self.answerDownloadQuestion(ctx, app, allowTab, allow: false)
           ctx.expectEqual(kinds, [.multipleDownloads], "Download multiple files")
           ctx.expectEqual(notNow, "Not now", "the card's refusal")
-          await ctx.sleep(1)
+          _ = await ctx.poll(timeout: 1) { !app.downloads.entries.allSatisfy { before.contains($0.id) } }
           ctx.expect(app.downloads.entries.allSatisfy { before.contains($0.id) }, "Not now: auto-2.txt not saved")
           try await Self.startUnclicked(ctx, a, "auto-3.txt")
           try await ctx.waitUntil("asked again", timeout: 10) { Self.downloadQuestions(app, allowTab).count == 1 }
@@ -1767,7 +1781,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
                 // The list and the toast as a person sees them (a page's new workspace closes the list: shown again).
                 if app.rightPanel.sideViewType != .downloadManager { commands.env.run(.toggleDownloadsManager) }
                 try await ctx.waitUntil("the downloads list shows", timeout: 5) { app.rightPanel.sideViewType == .downloadManager }
-                await ctx.sleep(0.8)
+                try await UISuites().windowAtRest(ctx, "the downloads list settled", in: w)
                 _ = ctx.capture(w, "download-name-\(engine)-second")
               }
             }
@@ -1784,7 +1798,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
         try await ctx.waitUntil("the WebKit page shows", timeout: 15) { !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view }
         let page = try ctx.unwrap(b.state.url, "the page's address")
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the WebKit page settled", in: w)
         let point = try await Self.linkPoint(ctx, b, "plain")
         var picked: [String] = []
         let entry = try await Self.download(ctx, app, "plain.txt") {
@@ -1880,7 +1894,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         ctx.log("paused preload: \(last) (FairPlay proof while paused: \(proven))")
         // 10 s into the key wait, still paused: pressed play now, a clock counting the pause would run out ~5 s later.
-        if proven { try? await Task.sleep(for: .seconds(10)) }
+        if proven {
+          _ = await ctx.poll(timeout: 10) { app.runtime.browser(for: tab)?.pageEngine != .webkit || !failures.isEmpty }
+        }
         ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "paused: the key wait doesn't count")
         ctx.expect(failures.isEmpty, "nothing judged while paused", "\(failures.map(\.line))")
         _ = try? await Self.js(b, "(document.getElementById('v').play().catch(() => {}), true)")
@@ -1908,7 +1924,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("Dew's shortcut takes the video to Picture in Picture", timeout: 8) { tab.liveState.isInPictureInPicture }
         ctx.expectEqual(try await Self.js(b, "document.pictureInPictureElement ? document.pictureInPictureElement.id : null") as? String, "v",
                         "the page's video is in it")
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // capture timing: the system's Picture in Picture window comes in
         if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-pip") }
         app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
         try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
@@ -1919,7 +1935,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         b.exitPictureInPicture()
         try await ctx.waitUntil("✕ closes it", timeout: 8) { !tab.liveState.isInPictureInPicture }
         b.exitPictureInPicture()
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { tab.liveState.isInPictureInPicture }
         ctx.expect(!tab.liveState.isInPictureInPicture, "nothing opened it again")
         // A page that asks browsers not to offer it (`disablePictureInPicture`, as Netflix's player does): Dew's command
         // still takes the video: it is the person's own command.
@@ -1951,22 +1967,24 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         await d.e2eSelectTab(id: other)
         try await ctx.waitUntil("the video floats by itself", timeout: 8) { tab.liveState.isInPictureInPicture }
-        await ctx.sleep(1)
         // WebKit's floating window is the system's (another process's): it is on screen, and only a capture of the whole
         // screen by the system shows it (`captureScreen` leaves other processes' windows out).
-        let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-        ctx.expect(windows.contains { ($0[kCGWindowName as String] as? String) == "Picture in Picture" },
-                   "the system's Picture in Picture window is on screen")
+        @MainActor func systemPiPShown() -> Bool {
+          let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+          return windows.contains { ($0[kCGWindowName as String] as? String) == "Picture in Picture" }
+        }
+        _ = await ctx.poll(timeout: 2) { systemPiPShown() }
+        ctx.expect(systemPiPShown(), "the system's Picture in Picture window is on screen")
         pips.systemScreenshot("auto-pip-webkit")
         await d.e2eSelectTab(id: id)
         try await ctx.waitUntil("coming back closes it", timeout: 8) { !tab.liveState.isInPictureInPicture }
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { (try? await Self.js(b, "document.getElementById('a').paused")) as? Bool == true }
         ctx.expectEqual(try await Self.js(b, "document.getElementById('a').paused") as? Bool, false, "the video plays on in the page")
 
         // Out of sight: another app's window over the whole window, then back to Dew.
         let cover = try await CoverWindow(ctx, w.frame.insetBy(dx: -20, dy: -20))
         try await ctx.waitUntil("the hidden window's video floats", timeout: 6) { tab.liveState.isInPictureInPicture }
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.5)  // capture timing: the system's Picture in Picture window comes in
         pips.systemScreenshot("auto-pip-covered-webkit")
         cover.close()
         NSApp.activate(ignoringOtherApps: true)
@@ -1992,9 +2010,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         _ = try await Self.js(b, "(document.getElementById('v').disablePictureInPicture = true, true)")
         app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
         try await ctx.waitUntil("the protected video goes to Picture in Picture", timeout: 10) { tab.liveState.isInPictureInPicture }
-        await ctx.sleep(2)
+        await ctx.sleep(2)  // real time: playback in Picture in Picture settles before it's timed
         let t0 = (try await Self.js(b, "document.getElementById('v').currentTime") as? Double) ?? 0
-        await ctx.sleep(2)
+        await ctx.sleep(2)  // real time: the stretch of playback measured
         let t1 = (try await Self.js(b, "document.getElementById('v').currentTime") as? Double) ?? 0
         ctx.expect(t1 > t0 + 1, "and keeps playing there", "\(t0) → \(t1)")
         if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-fairplay-pip") }
@@ -2023,7 +2041,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(session.hasVideo && session.canGoNext && session.canGoPrevious, "a video, and the page's next and previous")
         await d.e2eSelectTab(id: tree["other"])
         try await ctx.waitUntil("the card shows for the WebKit page", timeout: 6) { app.nowPlaying.card?.id == tab.id }
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 1) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
         _ = ctx.capture(w, "webkit-player-card")
         app.nowPlaying.togglePlay()
         try await ctx.waitUntil("the card's pause pauses it", timeout: 5) { tab.liveState.mediaSession?.isPlaying == false }
@@ -2032,7 +2050,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("and its play plays it again", timeout: 5) { tab.liveState.mediaSession?.isPlaying == true }
         app.nowPlaying.togglePictureInPicture()
         try await ctx.waitUntil("the card's Picture in Picture", timeout: 8) { tab.liveState.isInPictureInPicture }
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // capture timing: the system's Picture in Picture window comes in
         if let screen = w.screen { _ = ctx.captureScreen(screen, "webkit-player-card-pip") }
         app.nowPlaying.togglePictureInPicture()
         try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
@@ -2057,7 +2075,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           try await ctx.waitUntil("\(name): the page in WebKit's own fullscreen window", timeout: 10) {
             tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && b.ownFullscreenWindow?.styleMask.contains(.fullScreen) == true
           }
-          await ctx.sleep(0.5)
+          try await ctx.waitUntil("\(name): WebKit's way in ended", timeout: 5) { page.webView.fullscreenState == .inFullscreen }
           return try ctx.unwrap(b.ownFullscreenWindow, "WebKit's window")
         }
         @MainActor func back(_ name: String) async throws {
@@ -2067,7 +2085,8 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           }
           ctx.expectEqual(try await Self.js(b, "!!document.fullscreenElement") as? Bool, false, "\(name): the page left fullscreen")
           ctx.expect(fullScreenWindows().isEmpty, "\(name): no window left in full screen")
-          await ctx.sleep(1)
+          try await ctx.waitUntil("\(name): WebKit's way out ended", timeout: 5) { page.webView.fullscreenState == .notInFullscreen }
+          try await UISuites().windowAtRest(ctx, "\(name): the window settled", in: w)
         }
 
         // While WebKit takes the page and gives it back, the browser window is never the video window for Dew's keys
@@ -2085,7 +2104,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(app.htmlFullscreenWindows.isEmpty, "the shell opened no window of its own")
         ctx.expectEqual(fullScreenWindows().count, 1, "one window in full screen")
         // The shell's window must not give up after 3 s and take the page out with it.
-        await ctx.sleep(4)
+        _ = await ctx.poll(timeout: 4) { !(tab.liveState.isFullscreen && fullScreenWindows().count == 1) }
         ctx.expect(tab.liveState.isFullscreen && fullScreenWindows().count == 1, "still in full screen after 4 s")
         ctx.expectEqual(fs.title, "HTML fullscreen", "WebKit's window is named after the page")
         ctx.expectEqual(app.commandSystem?.resolver.snapshot(for: fs).window, .other(htmlFullscreenTabID: tab.id),
@@ -2126,7 +2145,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         }
         await d.e2eSelectTab(id: tab.id.uuidString)
         try await ctx.waitUntil("back on it, the page shows in its pane", timeout: 5) { page.webView.window === w }
-        await ctx.sleep(1)
+        try await UISuites().windowAtRest(ctx, "back on it: the window settled", in: w)
         _ = ctx.capture(w, "webkit-fullscreen-after-pane-switch")
 
         // The same, then the browser window closes (`closeHTMLFullscreenWindows`, as its `windowWillClose` calls it):
@@ -2139,8 +2158,10 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow && b.ownFullscreenWindow == nil && fullScreenWindows().isEmpty
         }
         await d.e2eSelectTab(id: tab.id.uuidString)
-        try await ctx.waitUntil("back on it, the page shows in its pane", timeout: 5) { page.webView.window === w }
-        await ctx.sleep(1)
+        try await ctx.waitUntil("back on it, the page shows in its pane", timeout: 5) {
+          page.webView.window === w && page.webView.fullscreenState == .notInFullscreen
+        }
+        try await UISuites().windowAtRest(ctx, "back on it: the window settled", in: w)
 
         _ = try await enter("again")
         app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
@@ -2170,16 +2191,19 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ) { _ in MainActor.assumeIsolated { spaceChanges += 1 } }
         ctx.onCleanup {
           NSWorkspace.shared.notificationCenter.removeObserver(spaceToken)
-          if tab.liveState.isFullscreen { b.exitFullscreen(); await ctx.sleep(1.5) }
+          if tab.liveState.isFullscreen {
+            b.exitFullscreen()
+            _ = await ctx.poll(timeout: 3) { !tab.liveState.isFullscreen && page.webView.fullscreenState == .notInFullscreen }
+          }
           if w.styleMask.contains(.fullScreen) {
             w.toggleFullScreen(nil)
-            _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
-            await ctx.sleep(1)
+            _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) && !app.fullScreenTransitionUnderWay }
           }
         }
         await E2EInput.press("f", modifiers: [.control, .command], in: w)
         try await ctx.waitUntil("the browser window in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
-        await ctx.sleep(2)
+        try await ctx.waitUntil("its way into full screen ended", timeout: 5) { !app.fullScreenTransitionUnderWay }
+        try await UISuites().windowAtRest(ctx, "the full-screen window settled", in: w)
         try await ctx.env.ensureForeground(w)
         @MainActor func enter(_ name: String) async throws -> NSWindow {
           _ = try await Self.js(b, "document.getElementById('enter').click(), true")
@@ -2187,7 +2211,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
             tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && b.ownFullscreenWindow?.isVisible == true
           }
           let fs = try ctx.unwrap(b.ownFullscreenWindow, "WebKit's window")
-          await ctx.sleep(4)
+          _ = await ctx.poll(timeout: 4) { !(tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && fs.isVisible) }
           ctx.log("\(name): WebKit's window fs=\(fs.styleMask.contains(.fullScreen)) activeSpace=\(fs.isOnActiveSpace) frame=\(fs.frame) browser=\(w.frame) parent=\(fs.parent.map { $0 === w ? "browser" : "other" } ?? "none") spaceChanges=\(spaceChanges)")
           ctx.expect(tab.liveState.isFullscreen && tab.liveState.inEngineFullscreenWindow && fs.isVisible, "\(name): still in full screen after 4 s")
           ctx.expectEqual(try await Self.js(b, "!!document.fullscreenElement") as? Bool, true, "\(name): the page is in fullscreen")
@@ -2200,7 +2224,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
             !tab.liveState.isFullscreen && !tab.liveState.inFullscreenWindow && b.ownFullscreenWindow == nil && page.webView.superview === b.view
               && b.view.window === w
           }
-          await ctx.sleep(1.5)
+          _ = await ctx.poll(timeout: 1.5) { !(w.styleMask.contains(.fullScreen) && app.isFullScreen) }
           ctx.expect(w.styleMask.contains(.fullScreen) && app.isFullScreen, "\(name): the browser window is still in full screen")
           ctx.expect(w.isOnActiveSpace, "\(name): back in the browser window's Space")
         }
@@ -2266,7 +2290,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let reported = await ctx.poll(timeout: 4) { k.state.isEditableFocused }
         await E2EInput.type("jkdf", in: w)
         let typed = await ctx.poll(timeout: 4) { ((try? await ctx.js(k, "document.getElementById('text').value"))?.string ?? "") == "jkdf" }
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 1) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
         ctx.capture(w, "webkit-keys-typed-into-field")
         ctx.expect(reported, "the input: a field has the page's focus (isEditableFocused)")
         ctx.expect(typed, "the input took all four letters")
@@ -2317,7 +2341,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         @MainActor func settles(on name: String, _ what: String) async throws {
           let got = await ctx.poll(timeout: 8) { page() == name && !k.state.isLoading }
           try ctx.require(got, what, "on \(page()) (loading \(k.state.isLoading), back \(k.state.canGoBack)), \(tabCount()) pages, was \(tabs)")
-          await ctx.sleep(0.8)
+          _ = await ctx.poll(timeout: 0.8) { page() != name || tabCount() != tabs }
           ctx.expectEqual(page(), name, "\(what): and stays (no link followed)")
           ctx.expectEqual(tabCount(), tabs, "\(what): no page opened")
         }
@@ -2340,7 +2364,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           ctx.log("Back with nothing behind: Dew had no press (window key \(w.isKeyWindow), app active \(NSApp.isActive))\(attempt == 0 ? ": pressing once more" : "")")
         }
         if !handled { try ctx.fail("the Back press didn't reach Dew") }
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { page() != "a.html" || app.library.tab(withID: tab.id) == nil }
         ctx.expectEqual(page(), "a.html", "Back with nothing behind: the page stays")
         ctx.expect(app.library.tab(withID: tab.id) != nil, "and the page is still there")
         // Over a target=_blank link: Forward, and no page opens.
@@ -2387,7 +2411,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the page has the keyboard", timeout: 4) { (w.firstResponder as? NSView)?.isDescendant(of: k.view) == true }
         ctx.expect(!k.state.isEditableFocused, "no field is focused")
         await E2EInput.press(.delete, in: w)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { k.state.url != second || !k.state.canGoBack }
         ctx.expectEqual(k.state.url, second, "Delete outside a field: still on the page")
         ctx.expect(k.state.canGoBack, "and the first document is still behind it")
         await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: k), in: w)
@@ -2420,7 +2444,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
           // Clicked once the page shows again (a Peek closed, a page switched back).
           if d.e2eActiveTabID() != page { await d.e2eSelectTab(id: page) }
           try await ctx.waitUntil("\(step): the page shows", timeout: 6) { ctx.isDisplayed(d, w, page) && app.cards.windowTop == nil }
-          await ctx.sleep(0.3)
+          try await UISuites().windowAtRest(ctx, "\(step): the window settled", in: w)
           await E2EInput.click(at: try await ctx.windowPoint(for: selector, handle: k), in: w, button: button, modifiers: modifiers)
         }
         @MainActor func expectStayed(_ step: String) {
@@ -2582,7 +2606,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         try await click("window.open", "#wopen-listed")
         let child = try await newPage("window.open", after: before, engine: .chromium, via: "wopen-listed")
         try await ctx.waitForJS(child, "window.__result && window.__result.hasOpener === true", timeout: 5)
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { child.pageEngine != .chromium }
         ctx.expectEqual(child.pageEngine, .chromium, "window.open: stays in Chromium (a new page to the listed site would be WebKit)")
       }
 
@@ -2720,12 +2744,12 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         app.runtime.reload(tab)
         try await ctx.waitForJS(b, "!window.__before && typeof __answers === 'object' && document.readyState === 'complete'", timeout: 10)
         ctx.expectEqual(try await permission(), "granted", "the reloaded shared page: granted")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { (try? await ctx.js(privatePage, "Notification.permission"))?.string.map { $0 != "default" } == true }
         ctx.expectEqual(try await ctx.js(privatePage, "Notification.permission").string, "default",
                         "the private page: still default after the shared page navigated")
         let isolatedPage = try await otherPage(.isolated(id: profileTag))
         ctx.expectEqual(try await ctx.js(isolatedPage, "Notification.permission").string, "default", "an isolated profile's page: its own (nothing)")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { (try? await permission()).map { $0 != "granted" } == true }
         ctx.expectEqual(try await permission(), "granted", "the shared page: still granted after the isolated page navigated")
         step("profiles apart")
 
@@ -2903,7 +2927,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         @MainActor func free() async throws {
           try await ctx.clickRow(d, w, tree["other"])
           _ = try await ctx.readyBrowser(d, w, tree["other"], fixtureReady: false, timeout: 30)
-          await ctx.sleep(0.5)
+          try await ctx.waitUntil("the page is hidden", timeout: 5) { !app.runtime.visibleTabIDs.contains(tab.id) && !b.state.isLoading }
           ctx.expect(app.runtime.discard(tab), "the hidden WebKit page is freed in place")
           ctx.expect(tab.liveState.isDiscarded && tab.liveState.loadState == .notLoaded, "shown as unloaded")
           ctx.expect(app.runtime.browser(for: tab) === b, "the same page")
@@ -3142,7 +3166,6 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         asked.pageHost = request.pageURL?.host()
         if let capture {
           try await ctx.waitUntil("its card shows", timeout: 5) { self.app.runtime.shownView(for: self.tab) != nil }
-          await ctx.sleep(0.5)
           await WebKitRoutingE2ESuites.captureLightAndDark(ctx, app, w, capture, rebuild: nil)
         }
         let answers = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
@@ -3237,7 +3260,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         window.contentView = built
       }
       window.contentView?.layoutSubtreeIfNeeded()
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 2) {
+        UISuites.hasAppearance(window, dark: dark) && (window.contentView.map { UISuites.layersAtRest(in: $0) } ?? true)
+      }
       ctx.capture(window, "\(name)-\(dark ? "dark" : "light")")
       ctx.capture2x(rebuild != nil ? window.contentView : (window.contentView?.superview ?? window.contentView), "\(name)-\(dark ? "dark" : "light")-2x")
     }
@@ -3374,7 +3399,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     /// Heard once for `file` (the notice crosses the distributed center, so it's waited for), and not again.
     @MainActor func expectOne(_ ctx: E2EContext, for file: URL) async {
       _ = await ctx.poll(timeout: 3, interval: 0.05) { self.count(file) > 0 }
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3, interval: 0.05) { self.count(file) > 1 }
       ctx.expectEqual(count(file), 1, "the Dock bounces once for \(file.lastPathComponent)")
     }
   }
@@ -3639,7 +3664,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     _ = await ctx.poll(timeout: 6, interval: 0.1) { shot.done }
     watch.invalidate()
     fallback.invalidate()
-    await ctx.sleep(0.3)
+    _ = await ctx.poll(timeout: 1) { MenuShot.menuWindows().isEmpty }
     return (shot.titles, shot.saved)
   }
 
@@ -3652,6 +3677,15 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
 
     /// The context menu a page or Dew's error card shows now, as its engine or the card shows it.
     static var shownMenu: NSMenu? { DewEngineBootstrap.testShownContextMenu ?? DewWebView.shownMenu ?? ErrorPage.shownMenu }
+
+    /// This process's menu windows on screen.
+    static func menuWindows() -> [CGWindowID] {
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+      let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+      return info.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && (($0[kCGWindowLayer as String] as? Int) ?? 0) >= level }
+        .compactMap { ($0[kCGWindowNumber as String] as? NSNumber).map { CGWindowID($0.uint32Value) } }
+    }
 
     /// A menu is up: its picture in 0.6 s.
     func found(_ menu: NSMenu) {
@@ -3667,11 +3701,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       done = true
       let menu = MenuShot.shownMenu ?? candidate
       titles = menu?.items.filter { !$0.isSeparatorItem }.map(\.title) ?? []
-      let pid = ProcessInfo.processInfo.processIdentifier
-      let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
-      let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
-      let menus = info.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && (($0[kCGWindowLayer as String] as? Int) ?? 0) >= level }
-        .compactMap { ($0[kCGWindowNumber as String] as? NSNumber).map { CGWindowID($0.uint32Value) } }
+      let menus = MenuShot.menuWindows()
       if !menus.isEmpty, let image = WebKitRoutingE2ESuites.ownWindowsImage(menus + [CGWindowID(window.windowNumber)]),
          let png = E2ECapture.pngData(image) {
         ctx.log("\(name): \(image.width)x\(image.height) px, \(menus.count) menu window(s)")

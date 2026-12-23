@@ -66,7 +66,7 @@ extension UISuites {
         withdraw()
         ctx.expect(!guide.isActive, "the guide is gone")
         SystemPermission.statusOverride[.camera] = .granted
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { guide.isActive || result != nil }
         ctx.expect(!guide.isActive, "no Microphone pane after it")
         ctx.expect(result == nil, "nothing answered for a request that's gone")
       }
@@ -85,13 +85,14 @@ extension UISuites {
                                         site: URL(string: "https://meet.example"))
       app.modals.present(.mediaCapture(off, tabTitle: "Meet", isPrivate: false))
       try await ctx.waitUntil("the prompt says macOS has the camera off", timeout: 3) { note() != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the prompt settled", in: w)
       ctx.capture(w, "camera prompt - macOS has it off")
       app.cards.topList.dismiss()
+      try await ctx.waitUntil("the prompt gone", timeout: 3) { note() == nil }
       SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
       let on = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.camera], site: URL(string: "https://meet.example"))
       app.modals.present(.mediaCapture(on, tabTitle: "Meet", isPrivate: false))
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { note() != nil }
       ctx.expect(note() == nil, "nothing said when macOS allows it")
       app.cards.topList.dismiss()
       // Asked only about the microphone, the camera allowed by the site already but off in macOS: said too (an Allow
@@ -158,7 +159,7 @@ extension UISuites {
         alertUp = true
         on = true
         try await ctx.waitUntil("says to click Later", timeout: 2) { guide.phase == .granted && guide.asksForLater }
-        await ctx.sleep(3)
+        _ = await ctx.poll(timeout: 3) { !guide.isActive || granted != 1 }
         ctx.expect(guide.isActive && granted == 1, "waits while the alert is up")
         alertUp = false
         try await ctx.waitUntil("goes on once the alert is gone", timeout: 2) { granted == 2 && !guide.isActive }
@@ -168,7 +169,7 @@ extension UISuites {
         alertUp = false
         on = true
         try await ctx.waitUntil("the check", timeout: 2) { guide.phase == .granted }
-        await ctx.sleep(PermissionGuide.alertWait - 1)
+        _ = await ctx.poll(timeout: PermissionGuide.alertWait - 1) { !guide.isActive || guide.asksForLater }
         ctx.expect(guide.isActive && !guide.asksForLater, "still waiting for an alert")
         alertUp = true
         try await ctx.waitUntil("says to click Later", timeout: 1) { guide.asksForLater }
@@ -201,10 +202,10 @@ extension UISuites {
         try await ctx.waitUntil("says to click Later", timeout: 2) { guide.asksForLater }
         // The prompt fades out; the alert comes a moment later.
         alertUp = false
-        await ctx.sleep(0.25)
+        _ = await ctx.poll(timeout: 0.25) { !guide.isActive || granted != 5 }
         ctx.expect(guide.isActive && granted == 5, "still waits between the two")
         alertUp = true
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { !guide.isActive || granted != 5 }
         ctx.expect(guide.isActive && guide.asksForLater && granted == 5, "says Later over the alert")
         alertUp = false
         try await ctx.waitUntil("goes on once the alert is gone", timeout: 2) { granted == 6 && !guide.isActive }
@@ -319,6 +320,12 @@ extension UISuites {
       /// The ‹ shows only while guiding in System Settings: "Not now" and "Later" do the same elsewhere.
       @MainActor func hasBack() -> Bool { guide.window.map { E2EViewFrames.frame("permissionGuide.backFrame", in: $0) != nil } == true }
       @MainActor func settingsFrame() throws -> NSRect { try ctx.unwrap(SystemSettingsWindow.frame(), "System Settings' window") }
+      /// The pane loaded: System Settings' window and the strip docked to it hold still for half a second.
+      @MainActor func settingsSettled(_ what: String) async throws {
+        try await ctx.waitUntilSteady("\(what): the pane loaded, the window settled", timeout: 5, interval: 0.1, consecutiveReads: 6) {
+          SystemSettingsWindow.frame().flatMap { settings in guide.window.map { [settings, $0.frame] } }
+        }
+      }
       /// The strip from its own window, with where it sits. With `--e2e-capture-settings` also System Settings' window and
       /// the strip together, by window id (only those two windows): capturing another app's window makes macOS 26 ask to
       /// "bypass the system private window picker" until that's allowed, so only on request, and only when the run also
@@ -372,7 +379,7 @@ extension UISuites {
         ctx.expect(saidOpening, "Dew said System Settings was opening")
         ctx.expect(!shownUndocked, "the strip never showed before System Settings' window")
         ctx.expect(!app.toasts.visibleToasts.contains(where: { $0.id == PermissionGuide.openingToastID }), "the toast went with the strip")
-        await ctx.sleep(2.5)   // the pane loads; the window settles
+        try await settingsSettled("Full Disk Access")
         let settings = try settingsFrame()
         let panel = try ctx.unwrap(guide.window?.frame, "guide frame")
         let lowest = PermissionGuide.visibleFrame(around: settings).minY + PermissionGuide.stripInset
@@ -414,7 +421,8 @@ extension UISuites {
             let placed = PermissionGuide.placement(for: panel.size, in: settings)
             return abs(panel.minX - placed.minX) < 2 && abs(panel.minY - placed.minY) < 2
           }
-          // The window server shows the strip's move a frame or so later: a capture in the same tick has it where it was.
+          // Capture timing: the window server shows the strip's move a frame or so later, so a capture in the same tick has it
+          // where it was.
           await ctx.sleep(0.3)
           return try settingsFrame()
         }
@@ -458,7 +466,8 @@ extension UISuites {
         }
         on = true
         try await ctx.waitUntil("says to click Later", timeout: 3) { guide.phase == .granted && guide.asksForLater }
-        await ctx.sleep(1.4)   // the check's burst
+        // Through the check's burst: System Settings stays in front, nothing granted.
+        _ = await ctx.poll(timeout: 1.4) { granted || NSWorkspace.shared.frontmostApplication?.bundleIdentifier != SystemSettingsWindow.bundleID }
         try await dockedCapture("guide - Full Disk Access on, click Later")
         ctx.expect(guide.isActive && !granted && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == SystemSettingsWindow.bundleID,
                    "System Settings stays in front while the alert is up")
@@ -496,7 +505,7 @@ extension UISuites {
           guide.isDocked && guide.window?.isVisible == true
             && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == SystemSettingsWindow.bundleID
         }
-        await ctx.sleep(2.5)
+        try await settingsSettled("Camera")
         try await dockedCapture("guide on System Settings - Camera")
         ctx.expect(hasBack(), "the ‹ while guiding in System Settings")
         // Back to Dew another way than ‹ (⌘Tab, the Dock): the strip stays up in Dew, saying the switch is still off.
@@ -522,7 +531,7 @@ extension UISuites {
         SystemPermission.statusOverride = [.screenRecording: .denied]
         guide.present(PermissionGuide.Request(permission: .screenRecording))
         try await ctx.waitUntil("docked", timeout: 10) { guide.isDocked && guide.window?.isVisible == true }
-        await ctx.sleep(2.5)
+        try await settingsSettled("Screen Recording")
         try await dockedCapture("guide on System Settings - Screen Recording")
         // Back in Dew before macOS shows Dew the switch (its own "Later"): the reopen is offered there too.
         AppActivation.activate(ignoringOtherApps: true)
@@ -534,7 +543,7 @@ extension UISuites {
         try await ctx.waitUntil("docked again", timeout: 10) { guide.isDocked && !guide.waitingInDew }
         SystemPermission.statusOverride[.screenRecording] = .granted
         try await ctx.waitUntil("Quit & Reopen", timeout: 2) { guide.phase == .needsRelaunch }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "the strip says Quit & Reopen", in: try ctx.unwrap(guide.window, "the guide's window"))
         try await dockedCapture("guide - Quit and Reopen")
         ctx.expect(!hasBack(), "no ‹ beside Later")
         guide.cancel()

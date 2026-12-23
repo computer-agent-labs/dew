@@ -133,8 +133,11 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         do {
           try await ctx.waitUntil("the frame's message reached Chromium's worker", timeout: 20) {
             _ = try? await ctx.js(framed, "(delete document.documentElement.dataset.bpp_lastFrame, window.postMessage({bpp: 'lastFrame'}, '*'), true)")
-            try? await Task.sleep(for: .milliseconds(400))
-            let raw = (try? await ctx.js(framed, "document.documentElement.dataset.bpp_lastFrame || ''"))?.string ?? ""
+            var raw = ""
+            _ = await ctx.poll(timeout: 0.4) {
+              raw = (try? await ctx.js(framed, "document.documentElement.dataset.bpp_lastFrame || ''"))?.string ?? ""
+              return !raw.isEmpty
+            }
             frame = (try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed)).map { JSONValue(any: $0) } ?? .null
             return (frame["url"].string ?? "").contains("framed=1")
           }
@@ -319,6 +322,14 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
             ctx.expect(tab == standInTab && url == address, "\(when): \(kind) gives the WebKit page's stand-in, at its address", "\(tab.map { "\($0)" } ?? "-") \(url ?? "-")")
           }
         }
+        /// Waits (bounded) until the worker's current tab, asked through `asker`, is at `url` (`same`) or isn't (`!same`).
+        @MainActor func currentTab(is url: String?, via asker: any BrowserHandle, timeout: TimeInterval, same: Bool = true) async {
+          _ = await ctx.poll(timeout: timeout, interval: 0.2) {
+            guard let answer = try? await Self.ask(ctx, asker, "activeTabs", key: "bpp_activeTabs"),
+                  let got = answer["current"]["url"].string else { return false }
+            return (got == url) == same
+          }
+        }
         try await expectStandIn("the WebKit page in front")
         // The stand-in's size is its page's, as extensions read it off the tab (a hidden browser is otherwise 1280 by 800).
         let size = (try? await Self.ask(ctx, page, "activeTabs", key: "bpp_activeTabs")) ?? .null
@@ -329,7 +340,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let (chromiumTab, chromium) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "current-tab-c"], alt: true)
         ctx.expectEqual(chromium.pageEngine, .chromium, "the other site's page is a Chromium page")
         let chromiumAddress = chromium.state.url?.absoluteString
-        await ctx.sleep(1)
+        await currentTab(is: chromiumAddress, via: page, timeout: 5)
         for (kind, (tab, url)) in zip(["tabs.query current window", "tabs.query last-focused window", "windows.getLastFocused"], try await current("the Chromium page in front")) {
           ctx.expect(tab != standInTab && url == chromiumAddress, "the Chromium page in front: \(kind) gives that page's tab", "\(tab.map { "\($0)" } ?? "-") \(url ?? "-")")
         }
@@ -343,7 +354,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let aheadPage = try ctx.unwrap(app.runtime.ensureBrowser(for: aheadTab, startsHidden: true) as? WebKitBrowserHandle, "the page loaded ahead, in WebKit")
         try await ctx.waitUntil("its stand-in ready", timeout: 20) { WebKitExtensionBridge.shared.isStandInReady(for: aheadPage) }
         ctx.expect(aheadPage.webView.window == nil, "the page loaded ahead isn't shown", "")
-        await ctx.sleep(1)
+        await currentTab(is: chromiumAddress, via: chromium, timeout: 1, same: false)
         var behind = JSONValue.null
         try await ctx.waitUntil("the worker's current tab (a WebKit page loaded ahead)", timeout: 10) {
           behind = (try? await Self.ask(ctx, chromium, "activeTabs", key: "bpp_activeTabs")) ?? .null
@@ -375,7 +386,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.onCleanup { app.closeTab(offTab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false) }
         let offPage = try ctx.unwrap(app.runtime.ensureBrowser(for: offTab, startsHidden: true) as? WebKitBrowserHandle, "that page, in WebKit")
         try await ctx.waitUntil("that page loaded", timeout: 20) { offPage.webView.url != nil && !offPage.webView.isLoading }
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { WebKitExtensionBridge.shared.standIn(for: offPage) != nil }
         ctx.expect(WebKitExtensionBridge.shared.standIn(for: offPage) == nil, "a page opened while no extension is on has no stand-in", "")
         system.model.move(id, to: .global, from: app.currentWorkspaceID)
         await system.model.syncChromeEnabledState(for: app.currentWorkspaceID)
@@ -386,7 +397,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         _ = try await ctx.js(chromium, "(window.__bppOld = true, true)")
         chromium.reload(ignoringCache: false)
         try await ctx.waitForJS(chromium, "!window.__bppOld && document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 15)
-        await ctx.sleep(1)
+        await currentTab(is: chromiumAddress, via: chromium, timeout: 1, same: false)
         var turnedOn = JSONValue.null
         try await ctx.waitUntil("the worker's current tab (the extension turned on)", timeout: 10) {
           turnedOn = (try? await Self.ask(ctx, chromium, "activeTabs", key: "bpp_activeTabs")) ?? .null
@@ -406,7 +417,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         _ = try await ctx.js(page, "(window.__bppOld = true, true)")
         page.reload(ignoringCache: false)
         try await ctx.waitForJS(page, "!window.__bppOld && document.readyState !== 'loading' && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 15)
-        await ctx.sleep(1)
+        try await ctx.waitUntil("its stand-in ready", timeout: 10) { WebKitExtensionBridge.shared.isStandInReady(for: webkit) }
         // Whether the page's content script reaches the worker again after the extension was off and on.
         _ = try? await ctx.js(page, "(delete document.documentElement.dataset.bppPong, delete document.documentElement.dataset.bppError, window.postMessage({bpp: 'ping', v: 1, n: 1}, '*'), true)")
         let pinged = await WebKitExtensionMatrixE2ESuites.poll(8) { ((try? await ctx.js(page, "document.documentElement.dataset.bppPong || ''"))?.string ?? "").isEmpty == false }
@@ -418,9 +429,9 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.onCleanup { second.window?.close() }
         let w2 = try ctx.unwrap(second.window, "the second window")
         try await ctx.env.ensureForeground(w2)
-        await ctx.sleep(1)
+        await currentTab(is: address, via: page, timeout: 1, same: false)
         try await ctx.env.ensureForeground(w)
-        await ctx.sleep(1)
+        await currentTab(is: address, via: page, timeout: 5)
         try await expectStandIn("its window in front again")
         // On in the WebKit page's workspace only: a switch to the Chromium page's workspace turns it off, the switch back on
         // again (Chrome's enabled state follows the workspace), and the page left open there still reaches its worker.
@@ -432,7 +443,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         app.goToTab(webTab.id)
         try await ctx.waitUntil("the probe back in WebKit in its workspace", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
         try await ctx.waitUntil("the WebKit page in front again", timeout: 10) { app.runtime.browser(for: webTab) === page && webkit.webView.window != nil }
-        await ctx.sleep(1)
+        try await ctx.waitUntil("its stand-in ready", timeout: 10) { WebKitExtensionBridge.shared.isStandInReady(for: webkit) }
         // The document left open through it (macOS 26 on; on macOS 15, as in Chrome, an extension turned off and on reaches
         // the pages open then at their next load, below).
         if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
@@ -608,7 +619,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
                 f.src = URL.createObjectURL(new Blob([html], { type: 'text/html' })); return true; })()
               """)
           }
-          await ctx.sleep(3)
+          _ = await ctx.poll(timeout: 3) { ((try? await ctx.js(page, "window.__leaks.length"))?.double ?? -1) != 0 }
           let leaks = (try await ctx.js(page, "window.__leaks.length")).double ?? -1
           ctx.expectEqual(leaks, 0, "\(kind): nothing the worker posts after the page took the frame reaches the page")
           let state = try await Self.ask(ctx, page, "navState", key: "bpp_navState")
@@ -716,16 +727,26 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("the probe in WebKit", timeout: 60) { host.statuses.first { $0.id == id }?.loaded == true }
         page.reload(ignoringCache: false)
         try await ctx.waitForJS(page, "document.readyState === 'complete'", timeout: 15)
-        await ctx.sleep(6)
-        let seen = (try? await ctx.js(page, "document.documentElement.dataset.nested || '[]'"))?.string ?? "-"
-        let events = Array(Set((JSONValue.parse(seen).array ?? []).compactMap(\.string))).sorted()
+        let outers = ["plain", "bitwarden", "later", "message"]
+        let variants = ["sandboxed web-accessible", "plain web-accessible", "sandboxed private", "sandboxed credentialless", "bitwarden attributes",
+                        "bitwarden attributes and styles", "bitwarden page shape", "bitwarden all"]
+        var seen = "-"
+        var events: [String] = []
+        _ = await ctx.poll(timeout: 15, interval: 0.1) {
+          seen = (try? await ctx.js(page, "document.documentElement.dataset.nested || '[]'"))?.string ?? "-"
+          events = Array(Set((JSONValue.parse(seen).array ?? []).compactMap(\.string))).sorted()
+          return outers.allSatisfy { outer in
+            events.contains("\(outer) / - container ran") && variants.allSatisfy { which in
+              events.contains("\(outer) / \(which) load") && events.contains { $0.hasPrefix("\(outer) / \(which) ran") }
+            }
+          }
+        }
         let webkit = try ctx.unwrap(page as? WebKitBrowserHandle, "the WebKit page")
         ctx.log("NESTED-DEW|\(events.joined(separator: "; "))|own frames Dew heard \(WebKitExtensionBridge.shared.ownFrames(of: id, on: webkit).map { $0.request.url?.path ?? "-" }.sorted())|refused \(WebKitExtensionBridge.shared.framesRefused)")
 
-        for outer in ["plain", "bitwarden", "later", "message"] {
+        for outer in outers {
           ctx.expect(events.contains("\(outer) / - container ran"), "the \(outer) container ran", seen)
-          for which in ["sandboxed web-accessible", "plain web-accessible", "sandboxed private", "sandboxed credentialless", "bitwarden attributes",
-                        "bitwarden attributes and styles", "bitwarden page shape", "bitwarden all"] {
+          for which in variants {
             let name = "\(outer) / \(which)"
             ctx.expect(events.contains("\(name) load") && events.contains { $0.hasPrefix("\(name) ran") }, "the \(name) nested frame loads and runs", seen)
           }
@@ -864,7 +885,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let (_, scopePage) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/scope.html", query: ["n": "scope"])
         ctx.expectEqual(scopePage.pageEngine, .webkit, "the scope page: WebKit")
         try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewScopeProbe === 'yes'", timeout: 20)
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // the subframe's hello reaching the worker, which nothing on the page shows
         // The other site: the fixture server by another name (the extension's access is to 127.0.0.1, any port).
         var elsewhere = try ctx.unwrap(URLComponents(url: try ctx.unwrap(ctx.fixtures, "fixtures").url("/extension-matrix/scope-target.html", ["n": "scope-target"], alt: true),
                                                      resolvingAgainstBaseURL: false), "the other site's address")
@@ -875,7 +896,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
                                                      timeout: 20).string ?? ""
         _ = try await ctx.js(scopePage, "(delete document.documentElement.dataset.dewScopeAnswer, window.postMessage({ dewScopeAsk: true }, '*'), true)")
         let scopeAnswer = try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewScopeAnswer || ''", timeout: 30).string ?? ""
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { await Self.scopeReached(ctx, scopePage) }
         let ranIn = (try? await ctx.js(scopePage, "document.documentElement.dataset.dewScopeRan || '[]'"))?.string ?? "-"
         let outlineAfter = (try? await ctx.js(scopePage, "document.documentElement.dataset.dewScopeOutline || ''"))?.string ?? "-"
         ctx.log("FRAME-SCOPE|the frame sent to the other site: outline \(outlineBefore); the worker's answers \(scopeAnswer); ran in \(ranIn); outline after \(outlineAfter)")
@@ -894,13 +915,13 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.onCleanup { WebKitExtensionBridge.testKeepRemovedFrames = false }
         let (_, keptPage) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/scope.html", query: ["n": "scope-kept"])
         try await ctx.waitForJS(keptPage, "document.documentElement.dataset.dewScopeProbe === 'yes'", timeout: 20)
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // the subframe's hello reaching the worker, which nothing on the page shows
         _ = try await ctx.js(keptPage, "(window.postMessage({ dewScopeLeave: \(WebKitExtensionBridge.jsonString(elsewhereURL)) }, '*'), true)")
         let keptOutlineBefore = try await ctx.waitForJS(keptPage, "(document.documentElement.dataset.dewScopeOutline || '').includes('localhost') ? document.documentElement.dataset.dewScopeOutline : ''",
                                                          timeout: 20).string ?? ""
         _ = try await ctx.js(keptPage, "(delete document.documentElement.dataset.dewScopeAnswer, window.postMessage({ dewScopeAsk: true }, '*'), true)")
         let keptAnswer = try await ctx.waitForJS(keptPage, "document.documentElement.dataset.dewScopeAnswer || ''", timeout: 30).string ?? ""
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { await Self.scopeReached(ctx, keptPage) }
         let keptRanIn = (try? await ctx.js(keptPage, "document.documentElement.dataset.dewScopeRan || '[]'"))?.string ?? "-"
         let keptOutlineAfter = (try? await ctx.js(keptPage, "document.documentElement.dataset.dewScopeOutline || ''"))?.string ?? "-"
         WebKitExtensionBridge.testKeepRemovedFrames = false
@@ -1119,7 +1140,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
 
         try await ctx.clickRow(d, w, tree["other"])
         _ = try await ctx.readyBrowser(d, w, tree["other"], fixtureReady: false, timeout: 30)
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("the WebKit page hidden", timeout: 5) { !app.runtime.visibleTabIDs.contains(tab.id) }
         ctx.expect(app.runtime.discard(tab), "the hidden WebKit page is freed in place")
         ctx.expect(page.webView.url == nil, "its document went (a new, empty web view)")
         // The stand-in's document goes too (what the extension had open in it closes), at the address the page keeps.
@@ -1182,7 +1203,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         }
         let back = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
         try await ctx.waitUntil("its stand-in", timeout: 15) { bridge.standIn(for: back) != nil }
-        await ctx.sleep(2)
+        _ = await ctx.poll(timeout: 2) { bridge.standInCount != standIns }
         ctx.expectEqual(bridge.standInCount, standIns, "no stand-in left over: one for the page, as before it left")
       }
 
@@ -1338,7 +1359,12 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.expect(separateFirst["ok"].truthy, "the separate profile's worker wrote", separateFirst.brief())
         let own = try await ctx.waitForJS(separate, "document.documentElement.dataset.bppChanged || ''", timeout: 10).string
         ctx.expectEqual(own, "\"local:from-separate\"", "the separate profile's page heard only its own change")
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) {
+          for target in [shared, hidden] as [any BrowserHandle] where (try? await ctx.js(target, "document.documentElement.dataset.bppChanged || ''"))?.string != "\"local:from-shared\"" {
+            return true
+          }
+          return false
+        }
         for (target, name) in [(shared, "the shared page"), (hidden, "the private page")] as [(any BrowserHandle, String)] {
           ctx.expectEqual(try await ctx.js(target, "document.documentElement.dataset.bppChanged || ''").string, "\"local:from-shared\"",
                           "the separate profile's change didn't reach \(name)")
@@ -1373,7 +1399,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         }
         // A rule for this tab narrower than a pause: left out, nothing said.
         try await ask("'narrow'")
-        await ctx.sleep(4)
+        _ = await ctx.poll(timeout: 4) { app.toasts.toasts.contains { $0.id == toastID } }
         ctx.expect(!app.toasts.toasts.contains { $0.id == toastID }, "a narrower rule for the tab: no toast")
         try await ask("false")
         // The pause: told on the page, once.
@@ -1393,7 +1419,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         if PixelScreen.wantsTwoX { try await PixelScreen.moveToTwoX(w, ctx) }
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
           w.appearance = NSAppearance(named: appearance)
-          await ctx.sleep(2.5)
+          try await UISuites().waitAppearance(ctx, in: w, dark: appearance == .darkAqua)
           _ = ctx.capture(w, "webkit-extension-bridge/tab-pause-toast-\(appearance == .aqua ? "light" : "dark")")
         }
         w.appearance = nil
@@ -1403,7 +1429,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         // Again: not told twice for the same page.
         try await ask("false")
         try await ask("true")
-        await ctx.sleep(4)
+        _ = await ctx.poll(timeout: 4) { app.toasts.toasts.contains { $0.id == toastID } }
         ctx.expect(!app.toasts.toasts.contains { $0.id == toastID }, "told once for the page")
         try await ask("false")
       }
@@ -1458,8 +1484,11 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await set("on")
         // Measured: whether WebKit runs a newly registered script in the document already open (Chrome runs it only in
         // documents loaded after).
-        await ctx.sleep(5)
-        let inOpen = (try? await ctx.js(page, "document.documentElement.dataset.dewRegistered || 'no'"))?.string ?? "-"
+        var inOpen = "-"
+        _ = await ctx.poll(timeout: 5) {
+          inOpen = (try? await ctx.js(page, "document.documentElement.dataset.dewRegistered || 'no'"))?.string ?? "-"
+          return inOpen != "no" && inOpen != "-"
+        }
         ctx.log("REGISTERED-IN-OPEN-DOCUMENT|WebKit: \(inOpen)")
         var on: JSONValue = .null
         do {
@@ -1576,7 +1605,14 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         for alt in [true, false] {
           let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/\(fixture).html", query: ["n": "frames-\(alt ? "c" : "w")"], alt: alt)
           try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
-          await ctx.sleep(3)
+          // Every frame listed, and the list the same on three asks in a row.
+          var last: [String] = [], same = 0
+          _ = await ctx.poll(timeout: 6, interval: 0.25) {
+            let urls = ((try? await Self.ask(ctx, page, "frames", key: "bppFrames", timeout: 20))?["frames"].array ?? []).compactMap { $0["url"].string }.sorted()
+            same = urls == last ? same + 1 : 0
+            last = urls
+            return urls.count >= (fixture == "framed" ? 2 : 5) && same >= 2
+          }
           let frames = try await Self.ask(ctx, page, "frames", key: "bppFrames", timeout: 20)
           ctx.log("FRAMES|\(alt ? "Chromium" : "WebKit")|\(frames.brief())")
           // Each frame by its path and its parent's (the two engines' pages are on different origins, their ids differ).
@@ -1634,8 +1670,17 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
             let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "failed-\(alt ? "c" : "w")"], alt: alt)
             try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
             page.load(kind.url)
-            await ctx.sleep(kind.stop ? 0.5 : 4)
-            if kind.stop { page.stopLoading(); await ctx.sleep(2) }
+            /// The stand-in (a WebKit page's) at the page's address.
+            @MainActor func standInFollows() -> Bool {
+              (page as? WebKitBrowserHandle).map { WebKitExtensionBridge.shared.standIn(for: $0)?.state.url == page.state.url } ?? true
+            }
+            if kind.stop {
+              await ctx.sleep(0.5)  // scenario: stopped partway through the slow page's load
+              page.stopLoading()
+              _ = await ctx.poll(timeout: 2) { !page.state.isLoading && standInFollows() }
+            } else {
+              _ = await ctx.poll(timeout: 4) { page.state.lastError != nil && !page.state.isLoading && standInFollows() }
+            }
             let engine = alt ? "Chromium" : "WebKit"
             if !alt { webkitAddress = page.state.url?.absoluteString ?? "" }
             ctx.log("FAILED-LOAD|\(kind.name)|\(engine)|page \(page.pageEngine) at \(page.state.url?.absoluteString ?? "-")|stand-in \((page as? WebKitBrowserHandle).map { WebKitExtensionBridge.shared.standIn(for: $0)?.state.url?.absoluteString ?? "none" } ?? "-")")
@@ -1669,12 +1714,19 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
             (() => { const f = document.createElement('iframe'); f.id = 'nav'; f.src = '/extension-matrix/light.html?step=added';
               document.body.appendChild(f); return true; })()
             """)
-          await ctx.sleep(4)
+          /// The frame at `step` loaded in the page and listed by Chromium (nil: none listed).
+          @MainActor func frameListed(_ step: String?) async -> Bool {
+            let urls = ((try? await Self.ask(ctx, page, "frames", key: "bppFrames", timeout: 20))?["frames"].array ?? []).compactMap { $0["url"].string }
+            guard let step else { return !urls.contains { $0.contains("step=") } }
+            let loaded = (try? await ctx.js(page, "(f => !!f && f.contentDocument && f.contentDocument.readyState === 'complete' && f.contentWindow.location.search.includes('step=\(step)'))(document.getElementById('nav'))"))?.bool == true
+            return loaded && urls.contains { $0.contains("step=\(step)") }
+          }
+          _ = await ctx.poll(timeout: 4, interval: 0.25) { await frameListed("added") }
           _ = try await ctx.js(page, "(document.getElementById('nav').src = '/extension-matrix/light.html?step=navigated', true)")
-          await ctx.sleep(4)
+          _ = await ctx.poll(timeout: 4, interval: 0.25) { await frameListed("navigated") }
           let during = try await Self.ask(ctx, page, "frames", key: "bppFrames", timeout: 20)
           _ = try await ctx.js(page, "(document.getElementById('nav').remove(), true)")
-          await ctx.sleep(3)
+          _ = await ctx.poll(timeout: 3, interval: 0.25) { await frameListed(nil) }
           let after = try await Self.ask(ctx, page, "frames", key: "bppFrames", timeout: 20)
           let got = try await Self.ask(ctx, page, "navEvents", key: "bpp_navEvents", timeout: 20)
           let list = got.array ?? []
@@ -1693,16 +1745,16 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
           // the frame's commit, as an ad blocker's frame tracking needs.
           let (_, framed) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "nav-load-\(alt ? "c" : "w")"], alt: alt)
           try await ctx.waitForJS(framed, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
-          await ctx.sleep(2)
+          await ctx.sleep(2)  // drain: hellos still on their way to the worker before its counts start again (none observable)
           _ = try await Self.ask(ctx, framed, "frameCounts", key: "bpp_frameCounts", timeout: 20)
           for round in 1...8 {
             for path in ["/extension-matrix/framed-nested.html", "/extension-matrix/light.html"] {
               _ = try await ctx.js(framed, "(window.__bppOld = true, location.href = '\(path)?round=\(round)', true)")
               try await ctx.waitForJS(framed, "!window.__bppOld && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
-              await ctx.sleep(path.contains("framed") ? 1.5 : 0.5)
+              await ctx.sleep(path.contains("framed") ? 1.5 : 0.5)  // the load's frames' hellos reach the worker first
             }
           }
-          await ctx.sleep(2)
+          await ctx.sleep(2)  // drain: the last load's hellos
           let counts = try await Self.ask(ctx, framed, "frameCounts", key: "bpp_frameCounts", timeout: 20)
           ctx.log("NAV-RELOAD|\(engine)|\(counts.brief())|call order \(WebKitExtensionBridge.shared.frameCallOrder)")
           ctx.expect((counts["known"].double ?? 0) >= 16, "\(engine): the frames' hellos over the loads", counts.brief())
@@ -1713,12 +1765,12 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
           if let page = framed as? WebKitBrowserHandle {
             _ = try await ctx.js(framed, "(window.__bppOld = true, location.href = '/extension-matrix/framed-nested.html?late=1', true)")
             try await ctx.waitForJS(framed, "!window.__bppOld && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
-            await ctx.sleep(2)
+            await ctx.sleep(2)  // drain: the load's hellos, before the counts start again
             _ = try await Self.ask(ctx, framed, "frameCounts", key: "bpp_frameCounts", timeout: 20)
             WebKitExtensionBridge.shared.pageChanged(page, newDocument: true)
-            await ctx.sleep(2)
+            await ctx.sleep(2)  // drain: the late notice's frame list reaching Chromium
             _ = try await ctx.js(framed, "(document.getElementById('same').contentWindow.eval(\"window.postMessage({ bpp: 'ping', n: 'late' }, '*')\"), true)")
-            await ctx.sleep(2)
+            await ctx.sleep(2)  // drain: the frame's call reaching the worker (counted there, read once below)
             let late = try await Self.ask(ctx, framed, "frameCounts", key: "bpp_frameCounts", timeout: 20)
             ctx.log("NAV-LATE-COMMIT|\(late.brief())|call order \(WebKitExtensionBridge.shared.frameCallOrder)")
             ctx.expect((late["known"].double ?? 0) >= 1, "a frame's call after a late new-document notice is the worker's", late.brief())
@@ -1752,7 +1804,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         }
         // No listener yet: a change isn't sent here.
         try await set("local", "early")
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { ((try? await received()) ?? -1) != 0 }
         ctx.expectEqual(try await received(), 0, "a document with no storage listener isn't sent changes")
         // The first listener, added late, hears every change from then on; each kind of listener hears its own.
         for kind in ["local", "sync", "session"] {
@@ -1766,10 +1818,14 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         ctx.expect(await hears("local:local:any-1"), "and local.onChanged too")
         // Every listener gone: changes stop coming (nothing breaks); one added again hears them again.
         _ = try await Self.ask(ctx, page, "unlistenAll", key: "bppUnlisten")
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.5)  // drain: the last listener's removal reaching the bridge, which nothing reports
         let before = try await received()
         try await set("local", "unheard")
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) {
+          let count = (try? await received()) ?? -1
+          let heard = (try? await ctx.js(page, "document.documentElement.dataset.bppHeard || ''"))?.string ?? ""
+          return count != before || heard.contains("unheard")
+        }
         ctx.expectEqual(try await received(), before, "with no listener left, the change isn't sent")
         let heardNow = try await ctx.js(page, "document.documentElement.dataset.bppHeard || ''").string ?? ""
         ctx.expect(!heardNow.contains("unheard"), "and nothing heard it", heardNow)
@@ -1842,7 +1898,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         try await ctx.waitForJS(page, "location.search.includes('late-b') && document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
         _ = try await Self.ask(ctx, page, "listen", key: "bppListening")
         bridge.releaseHeldConnects()
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { ((try? await ctx.js(page, "document.documentElement.dataset.bppBg || ''"))?.string ?? "").contains("to-a") }
         let gotB = try await ctx.js(page, "document.documentElement.dataset.bppBg || ''").string ?? ""
         ctx.expect(!gotB.contains("to-a"), "document B didn't get the message sent to document A", gotB)
         // Its channel is closed as the page's new document commits (patch 0077 ends a stand-in's work for its old one).
@@ -1876,7 +1932,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let second = try await frameAt("framed=2&listenFrame=1")
         ctx.expectEqual(second, frameID, "the frame keeps its id in its new document")
         bridge.releaseHeldConnects()
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { ((try? await ctx.js(framed, "document.documentElement.dataset.bppFrameGot || ''"))?.string ?? "").contains("to-old-frame") }
         let frameGot = try await ctx.js(framed, "document.documentElement.dataset.bppFrameGot || ''").string ?? ""
         ctx.expect(!frameGot.contains("to-old-frame"), "the frame's new document didn't get the message sent to its old one", frameGot)
         let frameResult = try await pushResult(framed)
@@ -1902,7 +1958,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         if !ctx.expect(topGot, "the top, still the document it was sent to, gets it") {
           ctx.log("LATE|routes: " + bridge.routeLog.suffix(12).joined(separator: " | "))
         }
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { ((try? await ctx.js(framed, "document.documentElement.dataset.bppFrameGot || ''"))?.string ?? "").contains("to-all") }
         let allGot = try await ctx.js(framed, "document.documentElement.dataset.bppFrameGot || ''").string ?? ""
         ctx.expect(!allGot.contains("to-all"), "the subframe's new document didn't get the message sent while it had another", allGot)
         let allResult = try await pushResult(framed)
@@ -1925,21 +1981,21 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         await extensions.refresh()
         let (_, page) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/light.html", query: ["n": "listen-gap"])
         try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
-        await ctx.sleep(1)
+        _ = try await Self.ask(ctx, page, "ping", "1", key: "bppPong")
         // The worker writes for 9 s; meanwhile the page adds and takes off a listener 15 times, each on for 500 ms.
         _ = try await ctx.js(page, "(delete document.documentElement.dataset.bpp_ticks, window.postMessage({ bpp: 'ticks', v: 9000 }, '*'), true)")
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // scenario: the rounds start while the worker is writing
         // The rounds' answer, waited for while they advance (a slow host stretches them; 30 s with no round finished is a
         // page that stopped, 5 minutes in all).
         _ = try await ctx.js(page, "(delete document.documentElement.dataset.bppRounds, delete document.documentElement.dataset.bppRoundsDone, window.postMessage({ bpp: 'listenRounds', v: { rounds: 15, hold: 500 } }, '*'), true)")
         var done = 0, lastProgress = Date()
         let started = Date()
         var answer = ""
-        while answer.isEmpty, Date().timeIntervalSince(lastProgress) < 30, Date().timeIntervalSince(started) < 300 {
-          await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 300, interval: 0.5) {
           answer = (try? await ctx.js(page, "document.documentElement.dataset.bppRounds || ''"))?.string ?? ""
           let now = Int((try? await ctx.js(page, "document.documentElement.dataset.bppRoundsDone || '0'"))?.string ?? "0") ?? 0
           if now > done { (done, lastProgress) = (now, Date()) }
+          return !answer.isEmpty || Date().timeIntervalSince(lastProgress) >= 30
         }
         guard !answer.isEmpty else {
           ctx.expect(false, "the page's 15 listening rounds finished", "\(done) rounds after \(Int(Date().timeIntervalSince(started))) s")
@@ -2010,7 +2066,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
           try await ctx.waitForJS(page, "document.documentElement.dataset.bppProbe === '\"top\"'", timeout: 20)
           pages.append(page)
         }
-        await ctx.sleep(2)
+        await ctx.sleep(2)  // quiet before the main thread is watched: the pages' frames finish starting
         let page = try ctx.unwrap(pages.last, "the last page")
         _ = try await Self.ask(ctx, page, "listen", key: "bppListening")
         let bridge = WebKitExtensionBridge.shared
@@ -2019,7 +2075,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         stalls.start()
         let burst = try await Self.ask(ctx, page, "burst", "[[300, 5000], [3, 80000]]", key: "bpp_burst", timeout: 240)
         let heard = (try? await ctx.waitForJS(page, "(document.documentElement.dataset.bppChanged || '').includes('burst-done') ? document.documentElement.dataset.bppChanged : ''", timeout: 120))?.string ?? ""
-        await ctx.sleep(2)
+        await ctx.sleep(2)  // measurement window: stalls right after the burst is heard count too
         stalls.stop()
         let sends = (changes: bridge.storageSends.changes - sendsBefore.changes, frames: bridge.storageSends.frames - sendsBefore.frames,
                      listening: bridge.storageSends.listening - sendsBefore.listening)
@@ -2147,7 +2203,9 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         }
         let settled = host.relayAnswerHistory[id]?.count ?? 0
         try await ctx.waitUntil("the relay applied it", timeout: 60) { (host.relayAnswerHistory[id]?.count ?? 0) > settled }
-        await ctx.sleep(2)
+        try await ctx.waitUntilSteady("no more relay answers on their way", timeout: 5, interval: 0.25, consecutiveReads: 5) {
+          host.relayAnswerHistory[id]?.count ?? 0
+        }
         let beforeSecond = host.relayAnswerHistory[id]?.count ?? 0
         host.unloadAll()
         await engine.syncExtensions()
@@ -2465,6 +2523,13 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
   /// `text` as a JavaScript string literal.
   static func jsonLiteral(_ text: String) -> String {
     (try? String(data: JSONSerialization.data(withJSONObject: [text]), encoding: .utf8)).map { String($0.dropFirst().dropLast()) } ?? "\"\""
+  }
+
+  /// Script or CSS the extension sent the moved frame reached the other site's document.
+  @MainActor static func scopeReached(_ ctx: E2EContext, _ page: any BrowserHandle) async -> Bool {
+    guard let ran = try? await ctx.js(page, "document.documentElement.dataset.dewScopeRan || '[]'"),
+          let outline = try? await ctx.js(page, "document.documentElement.dataset.dewScopeOutline || ''") else { return false }
+    return (ran.string ?? "").contains("localhost") || (outline.string ?? "").contains("rgb(9, 8, 7)")
   }
 
   @MainActor static func ask(_ ctx: E2EContext, _ page: any BrowserHandle, _ op: String, _ value: String = "undefined", key: String,

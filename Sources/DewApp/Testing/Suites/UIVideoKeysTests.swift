@@ -54,10 +54,10 @@ extension UISuites {
           let focused = target == "native" ? "native" : "player"
           try await ctx.waitForJS(br, "document.activeElement && document.activeElement.id === '\(focused)'", timeout: 4)
           // The focus reaching the app (the renderer says so after the click).
-          await ctx.sleep(0.4)
+          _ = await ctx.poll(timeout: 1.0) { tab.liveState.videoHasKeys }
           // "Currently on a video" in the title pill, the typing look on the card (captured before any key: on main
           // neither shows).
-          await ctx.sleep(0.6)
+          try await self.windowAtRest(ctx, "\(label): the window settled before its capture", in: w)
           ctx.capture(w, "video-keys-\(target)-clicked")
           ctx.expect(tab.liveState.videoHasKeys, "\(label): the page shows the video has the keys")
           _ = try await ctx.js(br, "(window.__keys = [], true)")
@@ -65,7 +65,7 @@ extension UISuites {
 
           await E2EInput.press(.space, in: w)
           try await ctx.waitForJS(br, "window.__keys.indexOf(' ') >= 0", timeout: 3)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
           let afterSpace = try await state()
           ctx.expect(afterSpace[paused].bool != before[paused].bool, "\(label): Space played / paused the video",
                      "before \(before.brief()), after \(afterSpace.brief())")
@@ -73,20 +73,20 @@ extension UISuites {
 
           await E2EInput.press(.downArrow, in: w)
           try await ctx.waitForJS(br, "window.__keys.indexOf('ArrowDown') >= 0", timeout: 3)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
           let afterDown = try await state()
           stillOnVideoPage("\(label), ↓")
 
           await E2EInput.press(.upArrow, in: w)
           try await ctx.waitForJS(br, "window.__keys.indexOf('ArrowUp') >= 0", timeout: 3)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
           let afterUp = try await state()
           stillOnVideoPage("\(label), ↑")
 
           // Dew's D (Done) is the player's too while it has the keys: the page stays.
           await E2EInput.type("d", in: w)
           try await ctx.waitForJS(br, "window.__keys.indexOf('d') >= 0", timeout: 3)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
           stillOnVideoPage("\(label), D")
           ctx.log("\(label): volume \(before[volume].double ?? -1) → ↓ \(afterDown[volume].double ?? -1) → ↑ \(afterUp[volume].double ?? -1)")
           if target == "player" {
@@ -104,17 +104,17 @@ extension UISuites {
         try await ctx.waitUntil("the page reports full screen", timeout: 5) { br.state.isFullscreen }
         try await ctx.waitUntil("the page in its video window", timeout: 5) { d.e2eHTMLFullscreenWindow(tabID: t["video"]).map { br.view.window === $0 } ?? false }
         let fw = try ctx.unwrap(d.e2eHTMLFullscreenWindow(tabID: t["video"]), "video window")
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // real time: macOS's move into full screen has no end the app can read here
         await E2EInput.press(.escape, in: fw)
         try await ctx.waitUntil("Esc ended the full screen", timeout: 8) { !br.state.isFullscreen && br.view.window === w }
         try await ctx.waitUntil("the page has the keyboard back", timeout: 5) { (w.firstResponder as? NSView)?.isDescendant(of: br.view) == true }
-        await ctx.sleep(1.0)
+        try await self.windowAtRest(ctx, "the window settled after the full screen", in: w, timeout: 5)
         _ = try await ctx.js(br, "(window.__keys = [], true)")
         let before = try await state()
         ctx.log("after the full screen: focus \(before["active"].string ?? "-")")
         await E2EInput.press(.space, in: w)
         try await ctx.waitForJS(br, "window.__keys.indexOf(' ') >= 0", timeout: 3)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
         let after = try await state()
         ctx.expect(after["innerPaused"].bool != before["innerPaused"].bool, "Space still plays / pauses the player",
                    "\(before.brief()) → \(after.brief())")
@@ -126,13 +126,13 @@ extension UISuites {
       try await ctx.step("the player's own button, clicked: Space still goes to the player") {
         try await clickInPage(ctx, br, w, "document.getElementById('playerbtn')")
         try await ctx.waitForJS(br, "document.activeElement && document.activeElement.id === 'playerbtn'", timeout: 4)
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { tab.liveState.videoHasKeys }
         ctx.expect(tab.liveState.videoHasKeys, "on the player's button: the video has the keys")
         _ = try await ctx.js(br, "(window.__keys = [], true)")
         let before = try await state()
         await E2EInput.press(.space, in: w)
         try await ctx.waitForJS(br, "window.__keys.indexOf(' ') >= 0", timeout: 3)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
         let after = try await state()
         ctx.expect(after["innerPaused"].bool != before["innerPaused"].bool, "Space played / paused the player", "\(before.brief()) → \(after.brief())")
         stillOnVideoPage("the player's button, Space")
@@ -144,14 +144,14 @@ extension UISuites {
         try await clickInPage(ctx, br, w, point: """
           (function(){ var r = document.getElementById('native').getBoundingClientRect(); return {x: r.left + 20, y: r.bottom - 20}; })()
           """)
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) { !tab.liveState.videoHasKeys }
         ctx.log("after the controls' play button: focus \((try? await state())?["active"].string ?? "-"), media focus \(br.state.isMediaFocused)")
         ctx.expect(!tab.liveState.videoHasKeys, "on the built-in controls: no \"Currently on a video\"")
         await E2EInput.press(.space, in: w)
         try await ctx.waitUntil("Space opened Lazy Search", timeout: 3) { c.e2eIsCommandBarOpen }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closed it", timeout: 3) { !c.e2eIsCommandBarOpen }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "the window settled after Lazy Search closed", in: w)
       }
 
       // A reload keeps the same frame: the video clicked again reports its focus again.
@@ -161,12 +161,12 @@ extension UISuites {
         try await ctx.waitForJS(br, "!window.__beforeReload && window.__ready === true", timeout: 15)
         try await clickAt("player")
         try await ctx.waitForJS(br, "document.activeElement && document.activeElement.id === 'player'", timeout: 4)
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { tab.liveState.videoHasKeys }
         _ = try await ctx.js(br, "(window.__keys = [], true)")
         let before = try await state()
         await E2EInput.press(.space, in: w)
         try await ctx.waitForJS(br, "window.__keys.indexOf(' ') >= 0", timeout: 3)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["video"] }
         let after = try await state()
         ctx.expect(after["innerPaused"].bool != before["innerPaused"].bool, "after the reload, Space played / paused the player",
                    "\(before.brief()) → \(after.brief())")
@@ -178,20 +178,20 @@ extension UISuites {
       try await ctx.step("a click in a focusable wrapper holding a small video: ↓ is still Dew's") {
         try await clickInPage(ctx, br, w, "document.getElementById('wraptext')")
         try await ctx.waitForJS(br, "document.activeElement && document.activeElement.id === 'wrapper'", timeout: 4)
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { !tab.liveState.videoHasKeys }
         ctx.expect(!tab.liveState.videoHasKeys, "the wrapper isn't a video")
         await E2EInput.press(.downArrow, in: w)
         try await ctx.waitUntil("↓ went to the next page", timeout: 4) { d.e2eActiveTabID() == t["next"] }
         await E2EInput.press(.upArrow, in: w)
         try await ctx.waitUntil("↑ came back", timeout: 4) { d.e2eActiveTabID() == t["video"] }
         try await ctx.waitUntil("the video's page on screen again", timeout: 4) { ctx.isDisplayed(d, w, t["video"]) }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "the video's page settled", in: w)
       }
 
       try await ctx.step("a click on the page's text: ↓ is Dew's next page again") {
         try await clickInPage(ctx, br, w, "document.getElementById('plain')")
         try await ctx.waitForJS(br, "document.activeElement === document.body", timeout: 4)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { tab.liveState.videoHasKeys }
         ctx.expect(!tab.liveState.videoHasKeys, "off the video, the indicator went")
         ctx.capture(w, "video-keys-off-the-video")
         await E2EInput.press(.downArrow, in: w)
@@ -218,11 +218,11 @@ extension UISuites {
 
       try await ctx.step("from the first page's text, ↓ ↓ walk past the player's page to the next") {
         try await clickInPage(ctx, start, w, point: "({x: 40, y: 40})")
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { (w.firstResponder as? NSView)?.isDescendant(of: start.view) == true }
         await E2EInput.press(.downArrow, in: w)
         try await ctx.waitUntil("↓ went to the player's page", timeout: 4) { d.e2eActiveTabID() == t["player"] }
         // Its player has the page's focus; whether the page has the keyboard is logged (either way ↓ is Dew's here).
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { playerTab.liveState.videoHasKeys }
         let state = try await ctx.js(player, "window.__state()")
         ctx.log("on the player's page: focus \(state["active"].string ?? "-"), keyboard in the page \((w.firstResponder as? NSView)?.isDescendant(of: player.view) == true)")
         ctx.expect(playerTab.liveState.videoHasKeys == false, "no click there: no \"Currently on a video\"")
@@ -237,18 +237,18 @@ extension UISuites {
         await E2EInput.press(.upArrow, in: w)
         try await ctx.waitUntil("↑ went back to the player's page", timeout: 4) { d.e2eActiveTabID() == t["player"] }
         try await ctx.waitUntil("the player's page on screen again", timeout: 4) { ctx.isDisplayed(d, w, t["player"]) }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "the player's page settled", in: w)
         try await clickInPage(ctx, player, w, point: """
           (function(){ var r = document.getElementById('player').getBoundingClientRect(); return {x: r.left + 24, y: r.top + 24}; })()
           """)
         try await ctx.waitForJS(player, "document.activeElement && document.activeElement.id === 'player'", timeout: 4)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { playerTab.liveState.videoHasKeys }
         _ = try await ctx.js(player, "(window.__keys = [], true)")
         let before = try await ctx.js(player, "window.__state()")
         await E2EInput.press(.space, in: w)
         await E2EInput.press(.downArrow, in: w)
         try await ctx.waitForJS(player, "window.__keys.indexOf('ArrowDown') >= 0", timeout: 3)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { c.e2eIsCommandBarOpen || d.e2eActiveTabID() != t["player"] }
         let after = try await ctx.js(player, "window.__state()")
         ctx.expect(after["innerPaused"].bool != before["innerPaused"].bool, "Space played / paused it", "\(before.brief()) → \(after.brief())")
         ctx.expect((after["innerVolume"].double ?? 1) < (before["innerVolume"].double ?? 0), "↓ turned it down")
@@ -261,7 +261,7 @@ extension UISuites {
         ctx.expect(playerTab.liveState.videoHasKeys, "clicked: \"Currently on a video\"")
         await E2EInput.press(.escape, in: w)
         try await ctx.waitForJS(player, "window.__keys.indexOf('Escape') >= 0", timeout: 3)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { !playerTab.liveState.videoHasKeys }
         ctx.expect(!playerTab.liveState.videoHasKeys, "Esc: the indicator went")
         await E2EInput.press(.downArrow, in: w)
         try await ctx.waitUntil("↓ after Esc went to the next page", timeout: 4) { d.e2eActiveTabID() == t["next"] }
@@ -287,7 +287,7 @@ extension UISuites {
         try await clickInPage(ctx, br, w, point: """
           (function(){ var r = document.getElementById('xframe').getBoundingClientRect(); return {x: r.left + 40, y: r.top + 40}; })()
           """)
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) { tab.liveState.videoHasKeys }
         ctx.expect(tab.liveState.videoHasKeys, "the frame's player has the keys")
         _ = try await ctx.js(br, "(window.__frameKeys = [], true)")
         await E2EInput.press(.space, in: w)
@@ -298,7 +298,7 @@ extension UISuites {
 
       try await ctx.step("a click on the page's own text: ↓ is Dew's again") {
         try await clickInPage(ctx, br, w, "document.getElementById('plain')")
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) { !tab.liveState.videoHasKeys }
         ctx.log("after the page's text: media focus \(br.state.isMediaFocused)")
         ctx.expect(!tab.liveState.videoHasKeys, "the indicator went")
         _ = try await ctx.js(br, "(window.__frameKeys = [], true)")

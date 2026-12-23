@@ -67,7 +67,7 @@ extension UISuites {
     if NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty {
       try UISuites.launchServicesOpen(["-g", "-b", "com.apple.finder"])
       _ = await ctx.poll(timeout: 15) { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").isEmpty }
-      await ctx.sleep(2)
+      _ = await ctx.poll(timeout: 2) { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.isFinishedLaunching == true }
     }
     let finder = try ctx.unwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first, "Finder")
     let primary = try ctx.unwrap(NSScreen.screens.first, "primary display")
@@ -194,7 +194,22 @@ extension UISuites {
     try await ctx.waitUntil("Finder in front (\(label))", timeout: 8) {
       !NSApp.isActive && NSWorkspace.shared.frontmostApplication == self.finder && self.finderFrame() != nil
     }
-    await ctx.sleep(0.5)
+    try await ctx.waitUntilSteady("Finder's window settled (\(label))", timeout: 3) { self.finderFrame() }
+  }
+
+  /// Whether window `number` (the main window by default) is in front of Finder's front window now.
+  func overFinderNow(_ number: Int? = nil) -> Bool {
+    let now = WindowOrderSampler.showing()
+    guard let finderAt = now.firstIndex(where: { $0.pid == finder.processIdentifier }),
+          let at = now.firstIndex(where: { $0.number == (number ?? w.windowNumber) }) else { return false }
+    return at < finderAt
+  }
+
+  /// `window` done opening: its frame steady and its layers at rest.
+  func settled(_ label: String, _ window: NSWindow) async throws {
+    try await ctx.waitUntilSteady("\(label): the mini-window at rest", timeout: 3) {
+      window.contentView.flatMap { UISuites.layersAtRest(in: $0) ? window.frame : nil }
+    }
   }
 
   /// Finder's front window (AppKit coordinates).
@@ -268,6 +283,7 @@ extension UISuites {
       event?.flags = flags
       E2ERealInput.post(event)
     }
+    // Real key timing: macOS's app switcher needs ⌘ held before Tab, and Tab up before ⌘ up.
     key(0x37, true, .maskCommand)
     await ctx.sleep(0.08)
     key(0x30, true, .maskCommand)
@@ -304,16 +320,20 @@ extension UISuites {
       try await finderInFront(label)
       let target = finderOnMini ? miniOn.visibleFrame : w.frame
       moveFinderWindow(to: NSRect(x: (target.midX - 350).rounded(), y: (target.midY - 250).rounded(), width: 700, height: 500))
-      await ctx.sleep(0.6)
-      let finderAt = finderFrame()
-      let finderOn = NSScreen.screens.first { $0.frame.contains(NSPoint(x: finderAt?.midX ?? -1, y: finderAt?.midY ?? -1)) }
-      try ctx.require(finderOn.map { MiniWindowRegistry.isOn(finderOnMini ? miniOn : mainOn, $0) } ?? false, "\(label): Finder's window on its display")
+      func finderOn() -> NSScreen? {
+        let finderAt = finderFrame()
+        return NSScreen.screens.first { $0.frame.contains(NSPoint(x: finderAt?.midX ?? -1, y: finderAt?.midY ?? -1)) }
+      }
+      let wanted = finderOnMini ? miniOn : mainOn
+      _ = await ctx.poll(timeout: 3) { finderOn().map { MiniWindowRegistry.isOn(wanted, $0) } ?? false }
+      try await ctx.waitUntilSteady("\(label): Finder's window moved", timeout: 3) { self.finderFrame() }
+      try ctx.require(finderOn().map { MiniWindowRegistry.isOn(wanted, $0) } ?? false, "\(label): Finder's window on its display")
       warp(to: NSPoint(x: miniOn.frame.midX, y: miniOn.frame.midY))
       try await ctx.waitUntil("\(label): the pointer on the link's display", timeout: 3) { NSMouseInRect(NSEvent.mouseLocation, miniOn.frame, false) }
       begin()
       let url = try link("display")
       let (mini, tab) = try await openMini(label, url) { try UISuites.launchServicesOpen(["-a", dew, url.absoluteString]) }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { self.overFinderNow() }
       let samples = finish(label)
       let shown = overFinder(samples, w.windowNumber)
       ctx.expect(shown.isEmpty, "\(label): the main window never goes in front of Finder's window (1 ms sampling)", describe(shown))
@@ -356,7 +376,7 @@ extension UISuites {
         }
       }
       try await ctx.waitUntil("\(kind): app-modal", timeout: 10) { NSApp.modalWindow != nil }
-      await ctx.sleep(1)
+      try await ctx.waitUntilSteady("\(kind): shown", timeout: 5) { NSApp.modalWindow.flatMap { $0.isVisible ? $0.frame : nil } }
       if let modal = NSApp.modalWindow { extra[modal.windowNumber] = kind }
       try await finderInFront(kind, activate: false)
       let url = try link("modal")
@@ -364,7 +384,7 @@ extension UISuites {
       try UISuites.launchServicesOpen(["-a", dew, url.absoluteString])
       let opened = await ctx.poll(timeout: 4) { self.app.effects.miniWindowTabs.contains { $0.url == url } }
       if let tab = app.effects.miniWindowTabs.first(where: { $0.url == url }), let mini = d.e2eMiniWindow(tabID: tab.id.uuidString) { minis.append(mini) }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { self.overFinderNow() }
       let samples = finish(kind)
       let mini = minis.first
       let now = order()
@@ -382,7 +402,7 @@ extension UISuites {
       ctx.expect(!ActivationStandIn.isUp, "\(kind): the stand-in is gone")
       if let tab = app.effects.miniWindowTabs.first(where: { $0.url == url }) { try await close(kind, tab) }
       minis = []
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { !NSApp.windows.contains { $0.isVisible && self.extra[$0.windowNumber] == kind } }
     }
   }
 
@@ -469,7 +489,7 @@ extension UISuites {
       let typedTo = ActivationStandIn.keysSentOn
       let shortcut = round.keys.contains(esc)
       _ = await ctx.poll(timeout: ActivationStandIn.pageWait + 1.5) { log.keys.filter { round.keys.contains($0.key) }.count >= round.keys.count && !ActivationStandIn.waitsForPage }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { log.keys.filter { round.keys.contains($0.key) }.count > round.keys.count }
       onStandIn = nil
       finish(round.label)
       let theirs = log.keys.filter { round.keys.contains($0.key) }
@@ -538,7 +558,7 @@ extension UISuites {
       }
       let (mini, tab) = try await openMini(label, url) { try UISuites.launchServicesOpen(["-a", dew, url.absoluteString]) }
       try await ctx.waitUntil("\(label): the mini-window in front with the keyboard", timeout: 5) { NSApp.isActive && mini.isKeyWindow && !ActivationStandIn.isUp }
-      await ctx.sleep(0.8)
+      try await settled(label, mini)
       ctx.log("\(label) before: \(order().joined(separator: " > "))")
       begin()
       if label == "⌘W" {
@@ -553,7 +573,7 @@ extension UISuites {
       }
       try await ctx.waitUntil("\(label): the mini-window closes", timeout: 3) { self.d.e2eMiniWindow(tabID: tab.id.uuidString) == nil }
       let back = await ctx.poll(timeout: 3) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == self.finder }
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { self.overFinderNow() }
       let samples = finish(label)
       minis = []
       let shown = overFinder(samples, w.windowNumber)
@@ -605,7 +625,7 @@ extension UISuites {
       }
       let (mini, tab) = opened
       try await ctx.waitUntil("\(label): the mini-window in front with the keyboard", timeout: 5) { NSApp.isActive && mini.isKeyWindow && !ActivationStandIn.isUp }
-      await ctx.sleep(0.8)
+      try await settled(label, mini)
       ctx.log("\(label) before: \(order().joined(separator: " > "))")
       switch label {
       case pinnedFreed:
@@ -672,7 +692,7 @@ extension UISuites {
     begin()
     showPage(tab.id)
     let came = await ctx.poll(timeout: 5) { NSApp.isActive && mini.isKeyWindow }
-    await ctx.sleep(1)
+    _ = await ctx.poll(timeout: 1) { self.overFinderNow() }
     let samples = finish("mini-window's page")
     let shown = overFinder(samples, w.windowNumber)
     ctx.expect(came && overFinder(samples, mini.windowNumber).count > 0, "mini-window's page: its mini-window comes in front of Finder's with the keyboard",
@@ -740,7 +760,7 @@ extension UISuites {
         main = windows(pid).first { $0.size.width >= 1000 && $0.size.height >= 700 }?.number
         return main != nil
       }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { main.map { self.overFinderNow($0) } ?? false }
       let samples = finish(label)
       let mainNumber = try ctx.unwrap(main, "\(label): the launched Dew's main window")
       extra[mainNumber] = "launched main"
@@ -755,7 +775,7 @@ extension UISuites {
       begin()
       hid(13, [.maskCommand, .maskShift])
       let back = await ctx.poll(timeout: 4) { NSWorkspace.shared.frontmostApplication == self.finder }
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { self.overFinderNow(mainNumber) }
       let closing = finish("\(label): close")
       ctx.expect(back, "\(label): closing the mini-window gives Finder the keyboard back", "front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "none")")
       ctx.expect(overFinder(closing, mainNumber).isEmpty, "\(label): its main window still never goes in front of Finder's window", describe(overFinder(closing, mainNumber)))
@@ -764,7 +784,7 @@ extension UISuites {
         begin()
         await commandTab()
         _ = await ctx.poll(timeout: 4) { started.isActive }
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { self.overFinderNow(mainNumber) }
         finish("\(label): ⌘-Tab")
         let raised = WindowOrderSampler.showing()
         let finderAt = raised.firstIndex { $0.pid == finder.processIdentifier } ?? .max
@@ -775,7 +795,7 @@ extension UISuites {
       _ = await ctx.poll(timeout: 10) { started.isTerminated }
       if !started.isTerminated { started.forceTerminate() }
       copy = nil
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { launched() == nil }
     }
   }
 }

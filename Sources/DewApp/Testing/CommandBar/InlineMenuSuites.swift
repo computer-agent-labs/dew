@@ -77,7 +77,7 @@ extension CommandTrackSuites {
         try await ctx.focusField("q", in: popup, window: w)
         await ctx.typeKeys("pw", in: w)
         extensions.closePopup(returnToManager: false)
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("popup closed", timeout: 5) { extensions.popup == nil && popup.view.window == nil }
         try await open(a, "u", "tab A after popup")
       }
     }
@@ -134,14 +134,15 @@ extension CommandTrackSuites {
           // The click's activation lasts 5 s (its pings renew until then), then the lease's own length.
           let ended = await ctx.poll(timeout: seconds + 10) { state().leases == 0 && state().boosted == 0 }
           ctx.expect(ended, "the lease ended", "\(state())")
-          await ctx.sleep(6)
+          // Three of the page's 2 s pings: none may bring the lease back.
+          _ = await ctx.poll(timeout: 6) { state().leases != 0 || state().boosted != 0 }
           ctx.expect(state().leases == 0 && state().boosted == 0, "pings without the person's activation don't renew it", "\(state())")
         }
       }
       try await ctx.step("worker stopped (35 s without messages)") {
         // The menu frame goes too: its port would keep the worker busy, and a new one connects to the new worker.
         _ = try await ctx.js(br, "(clearInterval(window.__ping), document.activeElement && document.activeElement.blur(), document.querySelectorAll('dewprobe-menu').forEach(e => e.remove()), true)")
-        await ctx.sleep(35)  // an MV3 worker stops after 30 s idle
+        await ctx.sleep(35)  // real timer: an MV3 worker stops after 30 s idle, and nothing here reports it stopped
         let cold = try await openMenu("p", "cold")
         ctx.expect(cold["worker"].double != nil && cold["worker"].double != warm["worker"].double,
                    "the worker had stopped and started again for this menu", "warm \(warm["worker"].brief()), cold \(cold["worker"].brief())")

@@ -44,7 +44,7 @@ extension UISuites {
       _ = try await ctx.waitForJS(shown, "document.readyState === 'complete' && document.getElementById('v').readyState >= 2", timeout: 10)
       // Marks this document: the subpage must be the same one, not the address loaded again.
       _ = try await ctx.js(shown, "window.__peekDocument = 1, 1")
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "the Peek settled before its capture", in: w)
       ctx.capture(w, "before: the video in a Peek")
       let playedBefore = try await ctx.js(shown, "document.getElementById('v').currentTime").double ?? 0
       let pagesBefore = Set(app.library.allTabs.map(\.id))
@@ -72,7 +72,7 @@ extension UISuites {
       ctx.expect(try await ctx.js(shown, "document.fullscreenElement && document.fullscreenElement.id").string == "v", "the video is what's full screen")
       let playedNow = try await ctx.js(shown, "document.getElementById('v').currentTime").double ?? 0
       ctx.expect(playedNow >= playedBefore, "the video went on from where it was", "\(playedBefore) → \(playedNow)")
-      await ctx.sleep(1)
+      await ctx.sleep(1)  // real time: macOS's move into full screen has no end the app can read here
       ctx.capture(fw, "after: the video full screen")
 
       // Esc: out of full screen, the page stays the subpage it became.
@@ -83,7 +83,7 @@ extension UISuites {
       ctx.expect(app.library.allTabs.contains { $0 === page } && !page.liveState.pendingDeletion, "the subpage is still there")
       ctx.expect(page.parent === tab, "still under its page")
       ctx.expect(peek() == nil, "no Peek came back")
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the window settled after Esc", in: w)
       ctx.capture(w, "after Esc: the subpage")
     }
 
@@ -127,7 +127,7 @@ extension UISuites {
       let shown = try ctx.unwrap(peek(), "the Peek")
       _ = try await ctx.waitForJS(shown, "document.readyState === 'complete' && document.getElementById('v').readyState >= 2", timeout: 10)
       _ = try await ctx.js(shown, "window.__peekDocument = 1, 1")
-      await ctx.sleep(1)
+      try await self.windowAtRest(ctx, "the mini-window Peek settled before its capture", in: mini)
       ctx.capture(mini, "mini before: the video in a Peek")
 
       await E2EInput.click(at: try await ctx.windowPoint(for: "#video-fs", handle: shown), in: mini)
@@ -149,7 +149,7 @@ extension UISuites {
       }
       ctx.expect(try await ctx.js(shown, "window.__peekDocument === 1 && document.fullscreenElement && document.fullscreenElement.id").string == "v",
                  "the same document, its video full screen")
-      await ctx.sleep(1)
+      await ctx.sleep(1)  // real time: macOS's move into full screen has no end the app can read here
       ctx.capture(fw, "mini after: the video full screen")
 
       await E2EInput.press(.escape, in: fw)
@@ -158,7 +158,7 @@ extension UISuites {
       try await ctx.waitUntil("back in the main window", timeout: 5) { shown.view.window === w }
       ctx.expect(app.library.allTabs.contains { $0 === page } && page.parent === tab, "still the subpage")
       ctx.expect(d.e2eMiniWindow(tabID: tabID) == nil, "the mini-window didn't come back")
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the main window settled after Esc", in: w)
       ctx.capture(w, "mini after Esc: the subpage in the main window")
     }
 
@@ -249,6 +249,11 @@ extension UISuites {
         try await ctx.waitUntil(step, timeout: 6) { E2EViewFrames.frame(id, in: mini) != nil }
         return try ctx.unwrap(E2EViewFrames.frame(id, in: mini), step)
       }
+      /// Two animation frames in `h`'s page: it has painted since.
+      @MainActor func painted(_ h: any BrowserHandle) async throws {
+        _ = try await ctx.js(h, "(window.__painted = 0, requestAnimationFrame(() => requestAnimationFrame(() => { window.__painted = 1 })), 1)")
+        try await ctx.waitForJS(h, "window.__painted === 1", timeout: 3)
+      }
       /// The Peek (and `popup`, over it) still drawn in the mini-window under the question on top of its list, under the
       /// question's scrim: a click on them lands on the scrim.
       @MainActor func drawnUnderQuestion(_ popup: (any BrowserHandle)?, _ step: String) {
@@ -270,17 +275,17 @@ extension UISuites {
       // 1. The Peek's own alert: over the Peek, the Peek drawn under it; a click on the scrim (on the Peek) answers it.
       //    Drawn first: an alert stops its page before it paints.
       try await ctx.waitForJS(shown, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(1.0)
+      try await painted(shown)
       _ = try await ctx.js(shown, "(setTimeout(() => { alert('Leave the checkout?'); window.__peekAlerted = 1 }, 0), true)")
       _ = try await frame("1: the Peek's alert shows in the mini-window", "promptModal.button.Got it!")
       if case .jsDialog? = list()?.current {} else { ctx.expect(false, "1: the alert tops the mini-window's list") }
       drawnUnderQuestion(nil, "1")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "1: the alert settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-own-alert")
       await E2EInput.click(at: try onScrim(shown, "1"), in: mini)
       try await ctx.waitForJS(shown, "window.__peekAlerted === 1", timeout: 5)
       try await ctx.waitUntil("1: answered by the click beside it, the Peek on top again", timeout: 3) { topIs(shown) }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "1: the Peek settled after the alert", in: mini)
       ctx.capture(mini, "mini-peek-own-alert-answered")
 
       _ = try await ctx.js(shown, """
@@ -295,7 +300,8 @@ extension UISuites {
       try await ctx.waitUntil("the pop-up's page loads", timeout: 10) { pay.state.url?.query()?.contains("peek-popup") == true && !pay.state.isLoading }
       try await ctx.waitUntil("2: a click on the pop-up lands on it", timeout: 3) { hit(pay)?.isDescendant(of: pay.view) == true }
       try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(1.0)
+      try await painted(pay)
+      try await self.windowAtRest(ctx, "2: the pop-up settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-popup-over-peek")
       let card = pay.view.superview
 
@@ -317,7 +323,7 @@ extension UISuites {
       @MainActor func movesSeen(hovering spot: NSPoint) async -> Double {
         let before = (try? await ctx.js(shown, "window.__peekMoves || 0"))?.double ?? 0
         for dy in stride(from: -12.0, through: 12.0, by: 4.0) { await E2EInput.hover(to: NSPoint(x: spot.x, y: spot.y + dy), in: mini) }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { ((try? await ctx.js(shown, "window.__peekMoves || 0"))?.double ?? 0) > before }
         return ((try? await ctx.js(shown, "window.__peekMoves || 0"))?.double ?? 0) - before
       }
       /// A spot on the Peek's page beside the pop-ups' cards over it.
@@ -340,7 +346,7 @@ extension UISuites {
       let movesUnderPopup = await movesSeen(hovering: onPeek)
       ctx.expect(movesUnderPopup == 0, "2a: the pointer moving over the dimmed Peek doesn't reach its page", "\(movesUnderPopup) move(s) there")
       await E2EInput.click(at: onPeek, in: mini)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { await peekClicks() != 0 }
       ctx.capture(mini, "mini-peek-popup-click-on-peek")
       let clicks1 = await peekClicks()
       ctx.expect(clicks1 == 0, "2a: the click on the Peek never reached its page", "\(clicks1) press(es) there")
@@ -353,7 +359,7 @@ extension UISuites {
       let onCancel = sequence(first: hit(at: NSPoint(x: cancel.midX, y: cancel.midY)), next: { $0?.superview }).compactMap { $0 }
       ctx.expect(onCancel.contains { $0 is MiniWindowRoot.QuestionLayer } && !onCancel.contains { $0 is PopupStack },
                  "2a: a click on Cancel lands on the question's card, over the pop-up", onCancel.prefix(4).map { String(describing: type(of: $0)) }.joined(separator: " < "))
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "2a: Close pop-up? settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-popup-close-question-from-peek")
       // A window capture draws glass cards see-through; the screen's shows what's in front.
       if let screen = mini.screen { ctx.captureScreen(screen, "mini-peek-popup-close-question-from-peek-screen") }
@@ -373,12 +379,12 @@ extension UISuites {
       if case .confirmation(let c)? = list()?.current { ctx.expectEqual(c.title, "Close pop-up?", "2: the question") } else { ctx.expect(false, "2: Close pop-up? tops the mini-window's list") }
       drawnUnderQuestion(pay, "2")
       ctx.expect(pay.view.superview === card, "2: the same pop-up card under the question")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "2: Close pop-up? settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-popup-close-question")
       await E2EInput.click(at: try onScrim(pay, "2"), in: mini)
       try await ctx.waitUntil("2: the click on the scrim takes the question down, the pop-up on top", timeout: 3) { topIs(pay) }
       // The moment after: its page drawn at once (made again, it showed blank for a second or two).
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // capture timing: the moment after, not once it has settled
       ctx.capture(mini, "mini-peek-popup-after-close-question")
       ctx.expect(app.runtime.popupSource(of: pay) != nil, "2: the pop-up is still open")
       ctx.expect(pay.view.superview === card && pay.view.window === mini, "2: the same pop-up card, its page's view kept")
@@ -392,7 +398,7 @@ extension UISuites {
       let gotIt = try await frame("3: the pop-up's alert shows", "promptModal.button.Got it!")
       if case .jsDialog? = list()?.current {} else { ctx.expect(false, "3: the alert tops the mini-window's list") }
       drawnUnderQuestion(pay, "3")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "3: the alert settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-popup-alert")
       await E2EInput.click(at: NSPoint(x: gotIt.midX, y: gotIt.midY), in: mini)
       try await ctx.waitForJS(pay, "window.__alerted === 1", timeout: 5)
@@ -401,7 +407,7 @@ extension UISuites {
       app.effects.present(passkey: passkey, for: tab, asking: pay)
       let passkeyCancel = try await frame("3: the passkey card shows in the mini-window", "modal.passkey.button.Cancel")
       drawnUnderQuestion(pay, "3 passkey")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "3: the passkey card settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-popup-passkey")
       await E2EInput.click(at: NSPoint(x: passkeyCancel.midX, y: passkeyCancel.midY), in: mini)
       try await ctx.waitUntil("3: Cancel ends the passkey request, the pop-up on top again", timeout: 3) { passkey.isClosed && topIs(pay) }
@@ -410,7 +416,7 @@ extension UISuites {
       _ = try await frame("3: the pop-up's sign-in box shows in the mini-window", "promptModal.button.Log In")
       if case .httpAuth? = list()?.current {} else { ctx.expect(false, "3: the sign-in box tops the mini-window's list") }
       drawnUnderQuestion(pay, "3 sign-in")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "3: the sign-in box settled before its capture", in: mini)
       ctx.capture(mini, "mini-peek-popup-sign-in")
       await E2EInput.click(at: try onScrim(pay, "3"), in: mini)
       try await ctx.waitUntil("3: the click on the scrim answers the sign-in box, the pop-up on top again", timeout: 3) { topIs(pay) }
@@ -450,7 +456,8 @@ extension UISuites {
         return top === pay && pay.view.window === w
       }
       try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(1.0)
+      try await painted(pay)
+      try await self.windowAtRest(ctx, "the kept page's pop-up settled before its capture", in: w)
       ctx.capture(w, "mini peek kept: its pop-up over the kept page")
     }
 
@@ -523,7 +530,7 @@ extension UISuites {
       let pay = try ctx.unwrap(popup(), "the pop-up")
       try await ctx.waitUntil("the pop-up's page loads", timeout: 10) { pay.state.url?.query()?.contains("peek-popup") == true && !pay.state.isLoading }
       try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the pop-up settled before the click into it", in: mini)
       await E2EInput.click(at: try await ctx.windowPoint(for: "body", handle: pay), in: mini)
       try await PeekQuestionKeys.waitForKeyboard(ctx, mini, pay, "the pop-up's page")
       let pages: [(any BrowserHandle, String)] = [(b, "the mini-window's"), (shown, "the Peek's"), (pay, "the pop-up's")]

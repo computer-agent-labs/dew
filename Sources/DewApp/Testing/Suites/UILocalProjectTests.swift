@@ -84,7 +84,7 @@ extension UISuites {
       ctx.expect(card.frame.width > 300, "the card opens under the button", "\(card.frame)")
       ctx.expect(E2EViewFrames.frame("localProject.finder", in: card.window) != nil, "the card offers Finder")
       ctx.expect(E2EViewFrames.frame("localProject.terminal", in: card.window) != nil, "the card offers a terminal")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the card settled", in: card.window)
       ctx.capture(card.window, "local-project-card")
       ctx.capture(w, "local-project-card-window")
       await E2EInput.click(at: NSPoint(x: chip.midX, y: chip.midY), in: w)
@@ -104,20 +104,22 @@ extension UISuites {
       }
       _ = try await ctx.visibleControl("content.errorPage.openTerminal", in: w, "Open in Terminal")
       _ = try await ctx.visibleControl("content.errorPage.copyCommand", in: w, "Copy command")
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the refused page settled", in: w)
       ctx.capture(w, "local-project-refused")
       // The button says so, and keeps saying so after a fresh look (more than 3 s on, then a click looks again).
-      try await ctx.waitUntil("the button says the project isn't running", timeout: 3) {
+      @MainActor func notRunning() -> Bool {
         if case .notRunning? = app.localProjects.state(for: tab.url)?.state { return true }
         return false
       }
+      try await ctx.waitUntil("the button says the project isn't running", timeout: 3) { notRunning() }
       ctx.expect(tab.drawnTitle == "storefront", "the row keeps the project's name on the refused page", "\(tab.drawnTitle ?? "")")
-      await ctx.sleep(3.5)
+      // Past the 3 s a look stays fresh (`LocalProjects.freshFor`): it says so all the while.
+      _ = await ctx.poll(timeout: 3.5) { !notRunning() }
       let stopped = try await ctx.visibleControl("topbar.localProject", in: w, "project button while stopped")
       await E2EInput.click(at: NSPoint(x: stopped.midX, y: stopped.midY), in: w)
       let stoppedCard = try await E2EWindowHelpers.frameInAnyWindow(ctx, "localProject.notRunning.terminal", timeout: 5)
       ctx.expect(E2EViewFrames.frame("localProject.notRunning.copy", in: stoppedCard.window) != nil, "the card offers the command")
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { !notRunning() }
       if case .notRunning? = app.localProjects.state(for: tab.url)?.state {} else {
         ctx.expect(false, "a fresh look keeps it not running", "\(String(describing: app.localProjects.state(for: tab.url)?.state))")
       }
@@ -155,7 +157,8 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("content.errorPage.openTerminal", in: w) == nil, "no Open in Terminal with the switch off")
       ctx.expect(app.localProjects.state(for: tab.url) == nil, "no project state with the switch off")
       let checks = app.localProjects.portChecks
-      await ctx.sleep(2.5)
+      // The port watch would check each second: 2.5 s of none.
+      _ = await ctx.poll(timeout: 2.5) { app.localProjects.portChecks != checks }
       ctx.expect(app.localProjects.portChecks == checks, "no port check with the switch off", "\(app.localProjects.portChecks - checks) made")
       try await startServer()
       ctx.capture(w, "local-project-refused-switch-off")
@@ -203,20 +206,25 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: chip.midX, y: chip.midY), in: w)
       let phone = try await E2EWindowHelpers.frameInAnyWindow(ctx, "localProject.phone", timeout: 5)
       let card = phone.window
-      await ctx.sleep(0.6)
+      @MainActor func cardAtRest(_ what: String) async throws {
+        try await ctx.waitUntilSteady(what, timeout: 3) {
+          card.contentView.map { Self.layersAtRest(in: $0) } == true ? card.frame : nil
+        }
+      }
+      try await cardAtRest("the card settled")
       ctx.expect(E2EViewFrames.frame("localProject.qr", in: card) == nil, "no QR until asked")
       let closed = card.frame.height
       try await ctx.expectMotion(card, "pixel/local-projects/card/qr-open", of: "localProject.qr", "the QR's appearing", fade: .appears) {
         await E2EInput.click(at: NSPoint(x: phone.frame.midX, y: phone.frame.midY), in: card)
       }
-      await ctx.sleep(0.4)
+      try await cardAtRest("the card at its height with the QR")
       ctx.expect(card.frame.height > closed + 140, "the card grew by the QR", "\(closed) → \(card.frame.height)")
       ctx.capture(card, "local-project-card-qr")
       let row = try ctx.unwrap(E2EViewFrames.frame("localProject.phone", in: card), "the phone row")
       try await ctx.captureMotion(card, "pixel/local-projects/card/qr-close", appearance: "light", frames: [0, 15, 30, 45, 60, 90, 120, 150, 200, 300]) {
         await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: card)
       }
-      await ctx.sleep(0.4)
+      try await cardAtRest("the card back at its height")
       ctx.expect(E2EViewFrames.frame("localProject.qr", in: card) == nil, "the QR goes on a second click")
       ctx.expect(abs(card.frame.height - closed) < 1, "the card is back to its height", "\(closed) → \(card.frame.height)")
     }
@@ -275,7 +283,7 @@ extension UISuites {
       var foldedAt: CGFloat?
       for width in stride(from: CGFloat(1100), through: 600, by: -25) {
         w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: width, height: frameBefore.height), display: true)
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(Int(width)) pt: the top bar settled", in: w)
         // Its words' own frame; on a build without it (main), the title's less the favicon and its 4 pt.
         @MainActor func words(_ id: String) -> CGRect? {
           E2EViewFrames.frame("topbar.titleWords.\(id)", in: w)
@@ -308,7 +316,7 @@ extension UISuites {
       // From the "…" (at the width the button folded, where the "…" is on the main card): its row opens the project's card.
       if let foldedAt {
         w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: foldedAt, height: frameBefore.height), display: true)
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "at the width it folded: the top bar settled", in: w)
       }
       if foldedAt != nil, let more = E2EViewFrames.frame("topbar.overflow.titleBar", in: w) {
         await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
@@ -318,7 +326,9 @@ extension UISuites {
         ctx.expect(card.frame.width > 300, "the project's card opens from the …", "\(card.frame)")
         ctx.capture(w, "narrow/card-from-overflow")
         E2EInput.pressNow(.escape, in: card.window)
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("the card closes", timeout: 3) {
+          !NSApp.windows.contains { $0.isVisible && E2EViewFrames.frame("localProject.card", in: $0) != nil }
+        }
       }
       // The side page's pill: its project button in a "…" of its own when its title needs the room, listed there too.
       if E2EViewFrames.frame("topbar.side.localProject", in: w) == nil, let more = E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w) {
@@ -400,7 +410,7 @@ extension UISuites {
       // At its icon: its label is its icon's alone, whatever room the row had to start with.
       @MainActor func chipAtIcon() -> Bool { (chip() as? LocalProjectChip)?.label.map { $0 == $0.iconOnly } ?? false }
       try await ctx.waitUntil("the project button shows", timeout: 15) { chipShows() }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the top bar settled", in: w)
       ctx.log("home closed: \(inline().count) pinned inline, project button \(chipState())")
       // What the row shows: the pinned extensions inline and the project button's width (nil: in the "…"). The row folds
       // in design rule M14's order: while a pinned extension is inline, the project button shows, and once one has folded,
@@ -420,13 +430,13 @@ extension UISuites {
       }
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "the panel's home open, the row settled", in: w)
       var last = row("home open at \(Int(panel.width)) pt")
       // Wider until the project button folds: a narrower row never shows more than a wider one.
       var foldedAt: CGFloat? = last.chip == nil ? panel.width : nil
       for width in stride(from: panel.width + 20, through: panel.maxWidth, by: 20) where foldedAt == nil {
         panel.width = width
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "home at \(Int(width)) pt: the row settled", in: w)
         let now = row("home at \(Int(panel.width)) pt")
         ctx.expect(now.pins <= last.pins && (now.chip ?? 0) <= (last.chip ?? 0) + 0.5,
                    "home at \(Int(panel.width)) pt: the narrower row shows no more than the wider one",
@@ -437,7 +447,7 @@ extension UISuites {
       // Still shown at the panel's widest: the sidebar at its widest too.
       if foldedAt == nil {
         app.layout.leftPanelWidth = LayoutState.maxLeftPanelWidth
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "the sidebar at its widest: the row settled", in: w)
         let now = row("home at \(Int(panel.width)) pt, the sidebar at its widest")
         ctx.expect(now.pins <= last.pins && (now.chip ?? 0) <= (last.chip ?? 0) + 0.5,
                    "the sidebar at its widest: the narrower row shows no more than the wider one")
@@ -449,19 +459,19 @@ extension UISuites {
       let width = try ctx.unwrap(foldedAt, "the width it folded at")
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "the panel's home closed, the row settled", in: w)
       ctx.expect(chipShows(), "the panel's home closing brings the project button back out of the …", chipState())
       // Opening it again, at that width (its kept one now): the project button folds into the "…" on the move.
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home opens again", timeout: 5) { panel.showing }
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "the panel's home open again, the row settled", in: w)
       let opened = row("home opened again at \(Int(panel.width)) pt (folded at \(Int(width)))")
       ctx.expect(opened.chip == nil && opened.pins == 0,
                  "the panel's home opening folds the project button into the …, the pinned extensions already in the puzzle",
                  "\(opened.pins) pinned inline, project button \(chipState())")
       app.toggleSidePage()
       try await ctx.waitUntil("the panel's home closes again", timeout: 5) { !panel.isShowingOrOpening }
-      await ctx.sleep(1.0)
+      try await self.windowAtRest(ctx, "the panel's home closed again, the row settled", in: w)
       ctx.log("home closed: project button \(chipState())")
       ctx.expect(chipShows(), "closing it again brings the project button back out of the …", chipState())
     }

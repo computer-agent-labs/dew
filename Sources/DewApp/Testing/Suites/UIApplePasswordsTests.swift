@@ -20,6 +20,14 @@ private final class ICloudPasswordsStandIn {
   var removals = 0
 }
 
+/// The popovers over `window` at rest, their fades done, for a still.
+@MainActor private func popoversAtRest(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async throws {
+  for child in window.childWindows ?? [] where child.isVisible && child.contentView != nil {
+    try await UISuites().windowAtRest(ctx, "\(name): its popover at rest", in: child)
+    try await ctx.waitUntilSteady("\(name): its popover's fade done") { child.alphaValue }
+  }
+}
+
 final class UIApplePasswordsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("apple-passwords") { s in
@@ -72,20 +80,22 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
         }
         passwords.controller.storeDidChange()
+        let ui = UISuites()
         /// Light mode, for the review stills.
-        @MainActor func still(_ window: NSWindow, _ name: String) async {
-          // Settings' frosted backdrop takes longer than the window to follow a switch back from dark.
-          let switching = app.colorScheme != .light
+        @MainActor func still(_ window: NSWindow, _ name: String) async throws {
+          // Settings' frosted backdrop takes longer than the window to follow a switch back from dark: at rest first.
           app.colorScheme = .light
-          await ctx.sleep(switching ? 1.6 : 0.8)
+          try await ui.waitAppearance(ctx, in: window, dark: false)
+          try await popoversAtRest(ctx, window, name)
           E2EWindowHelpers.captureWithPopovers(ctx, window, name)
         }
         @MainActor func openSettings() async throws -> NSWindow {
           system.env.autofillSection = .passwords
           system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
           try await ctx.waitUntil("Settings", timeout: 5) { PreferencesView.sheets(for: system.env) != nil }
-          await ctx.sleep(1.2)
-          return try ctx.unwrap(PreferencesView.sheets(for: system.env)?.window, "Settings' window")
+          let sw = try ctx.unwrap(PreferencesView.sheets(for: system.env)?.window, "Settings' window")
+          try await ui.windowAtRest(ctx, "Settings open", in: sw)
+          return sw
         }
         /// Settings closed, and gone: a connect asked while it's still closing would open over it and close with it.
         @MainActor func closeSettings() async throws {
@@ -98,17 +108,16 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           PasswordsSystem.applePasswordsOffered = { false }
           var sw = try await openSettings()
           ctx.expect(E2EViewFrames.frame("preferences.button.applePasswords.connect", in: sw) == nil, "not where it refuses")
-          system.env.modals.dismiss()
-          await ctx.sleep(0.6)
+          try await closeSettings()
           PasswordsSystem.applePasswordsOffered = { true }
           sw = try await openSettings()
           settings = sw
           let connect = try await ctx.visibleControl("preferences.button.applePasswords.connect", in: sw, "Connect")
-          await still(sw, "apple-passwords-settings-connect")
+          try await still(sw, "apple-passwords-settings-connect")
           await E2EInput.click(at: NSPoint(x: connect.midX, y: connect.midY), in: sw)
           try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
           _ = try await ctx.visibleControl("applePasswords.code", in: sw, "the code field")
-          await still(sw, "apple-passwords-connect")
+          try await still(sw, "apple-passwords-connect")
           passwords.cancelConnectingApplePasswords()
           try await ctx.waitUntil("closed", timeout: 5) { passwords.connecting == nil }
           ctx.expect(!passwords.usesApplePasswords, "Cancel: not connected")
@@ -126,7 +135,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("wrong code", timeout: 5) { passwords.connecting?.step == .wrongCode }
           ctx.expectEqual(helper.codesShown, codes + 1, "a new code shown")
           ctx.expect(!passwords.usesApplePasswords, "still not connected")
-          await still(sw, "apple-passwords-connect-wrong-code")
+          try await still(sw, "apple-passwords-connect-wrong-code")
           // The wrong-code line moves nothing: Connect where it was, clear of the card's bottom edge.
           let button = try ctx.unwrap(E2EViewFrames.frame(ApplePasswordsConnectCard.connectID, in: sw), "the card's Connect")
           let card = try ctx.unwrap(E2EViewFrames.frames("contentModal.card", in: sw).first { $0.contains(NSPoint(x: button.midX, y: button.midY)) },
@@ -141,14 +150,14 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expect(passwords.controller.isActive, "Dew fills")
           // Settings' row changes as the dialog closes: no Touch ID wait it started asks with no words, which macOS ends
           // Dew for.
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { touchID.reasons.contains("") }
           ctx.log("Touch ID waits \(touchID.started), asked \(touchID.reasons.count)")
           ctx.expect(!touchID.reasons.contains(""), "no Touch ID wait asks with no reason")
           // The rest as E2E's own answers it.
           passwords.authenticator = savedAuthenticator
           _ = try await ctx.visibleControl("preferences.button.applePasswords.disconnect", in: sw, "Disconnect")
           ctx.expect(E2EViewFrames.frame("preferences.button.applePasswords.connect", in: sw) == nil, "no Connect once connected")
-          await still(sw, "apple-passwords-settings-row")
+          try await still(sw, "apple-passwords-settings-row")
           // Stay connected: on by default, and its switch reaches the store (the keeper's own rows are unit tests).
           let stayOn = app.preferences.passwordsStayConnected
           ctx.onCleanup { app.setBoolPreference(.passwordsStayConnected, stayOn) }
@@ -158,9 +167,9 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("Stay connected off", timeout: 3) {
             !app.preferences.passwordsStayConnected && !passwords.applePasswords.stayConnected
           }
-          await still(sw, "apple-passwords-settings-stay-off")
+          try await still(sw, "apple-passwords-settings-stay-off")
           app.colorScheme = .dark
-          await ctx.sleep(1.6)
+          try await ui.waitAppearance(ctx, in: sw, dark: true)
           E2EWindowHelpers.captureWithPopovers(ctx, sw, "apple-passwords-settings-stay-off-dark")
           // Read again: the switch to dark lays Settings out anew, Dew Keychain's list below the row included.
           let stayAgain = try await ctx.visibleControl("preferences.toggle.applePasswords.stayConnected", in: sw, "Stay connected")
@@ -200,9 +209,9 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
               passwords.controller.suggestions[tab]?.visible == true
                 && passwords.controller.suggestions[tab]?.credentials.map(\.username) == ["e2e-apple", "e2e-dew"]
             }
-            if helperAsks { await still(w, "apple-passwords-one-list") }
+            if helperAsks { try await still(w, "apple-passwords-one-list") }
             // Past the list's first moments and the highlight's rest, when a row's Touch ID wait would have started.
-            try await Task.sleep(for: .seconds(1.2))
+            _ = await ctx.poll(timeout: 1.2) { touchID.started != 0 }
             ctx.expectEqual(touchID.started, 0, "no Touch ID wait on the rows (helper asks: \(helperAsks))")
             passwords.controller.selectRow(tabID: tab, index: 0)
             try await ctx.waitForJS(browser, filled, timeout: 10)
@@ -242,11 +251,11 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
             watch()
             return helper.panels - before == panels && outcome()
           }
-          for _ in 0..<15 {
-            await ctx.sleep(0.1)
+          _ = await ctx.poll(timeout: 1.5, interval: 0.1) {
             watch()
+            return offered
           }
-          if let name { await still(w, name) }
+          if let name { try await still(w, name) }
           watch()
           ctx.expect(!offered, "no Dew offer (\(username))")
           ctx.expectEqual(helper.panels - before, panels, "Apple's panel asks (\(username))")
@@ -269,7 +278,10 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           defer { helper.keepsNothing = false }
           try await signInThroughPanel("e2e-apple-new", "e2e-apple-new-pass3", panels: 1, "Not Now answered") { true }
           // The check after the panel (and its one look again) has had its time.
-          await ctx.sleep(1.5)
+          _ = await ctx.poll(timeout: 1.5) {
+            (try? keychain.password(host: host, username: "e2e-apple-new")) != "e2e-apple-new-pass2"
+              || helper.logins[host]?.contains { $0.password == "e2e-apple-new-pass3" } == true
+          }
           ctx.expectEqual(try keychain.password(host: host, username: "e2e-apple-new"), "e2e-apple-new-pass2", "Dew's copy as it was")
           ctx.expect(helper.logins[host]?.contains { $0.password == "e2e-apple-new-pass3" } != true, "Apple's as it was")
         }
@@ -278,7 +290,9 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           helper.keepsNothing = true
           defer { helper.keepsNothing = false }
           try await signInThroughPanel("e2e-not-now", "e2e-not-now-pass", panels: 1, "Not Now answered") { true }
-          await ctx.sleep(1.5)
+          _ = await ctx.poll(timeout: 1.5) {
+            (try? keychain.password(host: host, username: "e2e-not-now")) != nil || helper.logins[host]?.contains { $0.username == "e2e-not-now" } == true
+          }
           ctx.expect((try? keychain.password(host: host, username: "e2e-not-now")) == nil, "not in Dew Keychain")
           ctx.expect(helper.logins[host]?.contains { $0.username == "e2e-not-now" } != true, "not in Apple Passwords")
           try await signInThroughPanel("e2e-not-now", "e2e-not-now-pass", panels: 0, "not sent again") { true }
@@ -308,7 +322,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           }
           ctx.expectEqual(try keychain.password(host: saveHost, username: "e2e-dew-only"), "e2e-dew-only-pass", "kept in Dew Keychain")
           ctx.expect(helper.logins[saveHost]?.contains { $0.username == "e2e-dew-only" } != true, "not in Apple Passwords")
-          await still(w, "apple-passwords-saved-in-dew-only")
+          try await still(w, "apple-passwords-saved-in-dew-only")
         }
 
         try await ctx.step("deleted in the Passwords app: Dew keeps its copy, marked, with Remove, and Dew Agent stops using it") {
@@ -323,7 +337,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expectEqual(try keychain.password(host: host, username: "e2e-apple"), "e2e-apple-pass", "kept")
           let sw = try await openSettings()
           let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
-          await still(sw, "apple-passwords-deleted-in-passwords-list")
+          try await still(sw, "apple-passwords-deleted-in-passwords-list")
           ctx.log("first row at \(row.frame)")
           system.env.modals.dismiss()
         }
@@ -334,8 +348,9 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           let card = "needsYou.card.\(NeedsYou.passwordRemoveID)"
           try await ctx.waitUntil("the card", timeout: 10) { E2EViewFrames.frame(card, in: w) != nil }
           _ = try await ctx.visibleControl("needsYou.passwordRemove.keep", in: w, "Keep")
-          await still(w, "apple-passwords-remove-icloud-card")
-          await ctx.sleep(0.7)  // past the card's guard
+          try await still(w, "apple-passwords-remove-icloud-card")
+          let needsYou = app.services.needsYou
+          try await ctx.waitUntil("past the card's guard", timeout: 3) { !needsYou.inGuard(NeedsYou.passwordRemoveID) }
           let keep = try await ctx.visibleControl("needsYou.passwordRemove.keep", in: w, "Keep")
           await E2EInput.click(at: NSPoint(x: keep.midX, y: keep.midY), in: w)
           try await ctx.waitUntil("gone", timeout: 5) { E2EViewFrames.frame(card, in: w) == nil }
@@ -363,7 +378,10 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expect(passwords.controller.allCredentials().contains { $0.username == "e2e-apple" }, "copies kept")
           _ = try await ctx.visibleControl("preferences.button.applePasswords.connect", in: sw, "Connect again")
           try await closeSettings()
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) {
+            extensions.iCloudPasswordsConnectAsking != nil
+              || E2EViewFrames.frame("needsYou.card.\(NeedsYou.passwordConnectID(.replaceExtension))", in: w) != nil
+          }
           ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no connect card after Disconnect, the extension still in")
           ctx.expect(E2EViewFrames.frame("needsYou.card.\(NeedsYou.passwordConnectID(.replaceExtension))", in: w) == nil, "none drawn")
         }
@@ -386,7 +404,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
                                   timeout: 5)
           try await clickInPage(ctx, browser, w, "document.getElementById('u')")
           try await ctx.waitUntil("the code to type", timeout: 10) { passwords.connecting?.step == .enterCode }
-          await still(w, "apple-passwords-connect-at-field")
+          try await still(w, "apple-passwords-connect-at-field")
           passwords.connecting?.submit(E2EAppleHelper.code)
           try await ctx.waitUntil("paired", timeout: 5) { passwords.applePasswordsPaired && passwords.connecting == nil }
           // No second click: the list opens on the field once its logins come (one only in the Passwords app among them).
@@ -400,7 +418,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("not paired", timeout: 5) { !passwords.applePasswordsPaired }
           try await ctx.waitForJS(browser, "(() => { document.getElementById('u').blur(); return true })()", timeout: 5)
           try await clickInPage(ctx, browser, w, "document.getElementById('u')")
-          await ctx.sleep(1.0)
+          _ = await ctx.poll(timeout: 1.0) { passwords.connecting != nil }
           ctx.expect(passwords.connecting == nil, "not asked twice in one launch")
         }
 
@@ -408,7 +426,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expect(!passwords.applePasswordsPaired && passwords.usesApplePasswords, "unpaired, still connected")
           let sw = try await openSettings()
           let connect = try await ctx.visibleControl("preferences.button.applePasswords.connect", in: sw, "Connect")
-          await still(sw, "apple-passwords-settings-not-connected")
+          try await still(sw, "apple-passwords-settings-not-connected")
           await E2EInput.click(at: NSPoint(x: connect.midX, y: connect.midY), in: sw)
           try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
           passwords.connecting?.submit(E2EAppleHelper.code)
@@ -465,19 +483,24 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           app.colorScheme = savedScheme
           system.env.modals.dismiss()
         }
+        let ui = UISuites()
         /// Light and dark, for review.
-        @MainActor func stills(_ name: String) async {
+        @MainActor func stills(_ name: String) async throws {
           for (scheme, look) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
             app.colorScheme = scheme
-            await ctx.sleep(1.0)
+            try await ui.waitAppearance(ctx, in: w, dark: scheme == .dark)
+            try await popoversAtRest(ctx, w, "\(name)-\(look)")
             E2EWindowHelpers.captureWithPopovers(ctx, w, "\(name)-\(look)")
           }
           app.colorScheme = .light
-          await ctx.sleep(0.6)
+          try await ui.waitAppearance(ctx, in: w, dark: false)
         }
         @MainActor func card(_ ask: ICloudPasswords.ConnectAsk) -> String { "needsYou.card.\(NeedsYou.passwordConnectID(ask))" }
+        let needsYou = app.services.needsYou
         @MainActor func click(_ control: String, _ label: String) async throws {
-          await ctx.sleep(0.7)  // past the card's guard
+          try await ctx.waitUntil("past the card's guard", timeout: 3) {
+            [ICloudPasswords.ConnectAsk.replaceExtension, .removedElsewhere].allSatisfy { !needsYou.inGuard(NeedsYou.passwordConnectID($0)) }
+          }
           let frame = try await ctx.visibleControl(control, in: w, label)
           await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
         }
@@ -494,18 +517,20 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
 
         try await ctx.step("another password manager the default: no card, nor while its pick installs; Dew Keychain picked in Settings: the card") {
           extensions.model.pickDefault(bitwarden, kind: .passwordManager)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { extensions.iCloudPasswordsConnectAsking != nil }
           ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick waits for its install")
           ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no card while another pick installs")
           extensions.model.cancelExpectedInstall(bitwarden)
           extensions.model.setDefaultPasswordManager(bitwarden)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) {
+            extensions.iCloudPasswordsConnectAsking != nil || E2EViewFrames.frame(card(.replaceExtension), in: w) != nil
+          }
           ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "no card while Dew Keychain doesn't fill")
           ctx.expect(E2EViewFrames.frame(card(.replaceExtension), in: w) == nil, "none drawn")
           extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
           try await ctx.waitUntil("the card", timeout: 10) { E2EViewFrames.frame(card(.replaceExtension), in: w) != nil }
           _ = try await ctx.visibleControl("needsYou.passwordConnect.quiet", in: w, "Keep extension")
-          await stills("icloud-connect-card")
+          try await stills("icloud-connect-card")
         }
 
         try await ctx.step("Connect, then Cancel in the code dialog: the card comes back, nothing removed") {
@@ -531,7 +556,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expectEqual(stand.removals, 1, "removed once")
           ctx.expect(!removeAsked, "no Remove card on the way")
           try await ctx.waitUntil("the card gone", timeout: 5) { E2EViewFrames.frame(card(.replaceExtension), in: w) == nil }
-          await stills("icloud-connect-toast")
+          try await stills("icloud-connect-toast")
           stand.installed = true
           extensions.passwordAppCardMayShow()
           ctx.expect(extensions.iCloudPasswordsConnectAsking == nil && !extensions.iCloudPasswordsRemoveAsking, "neither asks again")
@@ -561,7 +586,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("the card", timeout: 3) { alert()?.title == "Apple Passwords is already connected" }
           ctx.expectEqual(alert()?.buttons.map(\.title), ["Don't add", "Add anyway"], "its buttons")
           ctx.expectEqual(alert()?.buttons.map(\.shortcutEnabled), [true, false], "Esc isn't Add anyway's")
-          await stills("icloud-install-connected")
+          try await stills("icloud-install-connected")
           try ctx.unwrap(alert()?.buttons.first, "Don't add").action()
           ctx.expectEqual(request.answers, [false], "no, once")
           ctx.expect(system.env.modals.modal == nil, "closed")
@@ -571,12 +596,12 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           passwords.disconnectApplePasswords()
           try await ctx.waitUntil("disconnected", timeout: 5) { !passwords.usesApplePasswords }
           extensions.model.setRemovedByAnotherMac(id, true)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { extensions.iCloudPasswordsConnectAsking != nil }
           ctx.expect(extensions.iCloudPasswordsConnectAsking == nil, "Disconnect answered it")
           extensions.model.forgetPasswordAppCardDismissed(id)  // as on a Mac that never connected
           try await ctx.waitUntil("the card", timeout: 10) { E2EViewFrames.frame(card(.removedElsewhere), in: w) != nil }
           _ = try await ctx.visibleControl("needsYou.passwordConnect.quiet", in: w, "Not now")
-          await stills("icloud-connect-card-elsewhere")
+          try await stills("icloud-connect-card-elsewhere")
           try await click("needsYou.passwordConnect.quiet", "Not now")
           try await ctx.waitUntil("gone", timeout: 5) { E2EViewFrames.frame(card(.removedElsewhere), in: w) == nil }
           extensions.passwordAppCardMayShow()
@@ -591,7 +616,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           ctx.expectEqual(content.buttons.map(\.title), ["Connect", "Add anyway", "Cancel"], "its buttons")
           ctx.expectEqual(content.buttons.map(\.style), [.mainAction, .cancelAction, .cancelAction], "one filled main")
           ctx.expectEqual(content.buttons.map(\.shortcutEnabled), [true, false, true], "Esc is Cancel's")
-          await stills("icloud-install-connect")
+          try await stills("icloud-install-connect")
           try ctx.unwrap(content.buttons.first, "Connect").action()
           ctx.expectEqual(request.answers, [false], "the store: no, once")
           try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
@@ -674,15 +699,18 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
         }
         app.colorScheme = .light
+        let ui = UISuites()
         @MainActor func openSettings() async throws -> NSWindow {
           system.env.autofillSection = .passwords
           system.env.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: false)
           try await ctx.waitUntil("Settings", timeout: 5) { PreferencesView.sheets(for: system.env) != nil }
-          await ctx.sleep(1.6)
-          return try ctx.unwrap(PreferencesView.sheets(for: system.env)?.window, "Settings' window")
+          let sw = try ctx.unwrap(PreferencesView.sheets(for: system.env)?.window, "Settings' window")
+          try await ui.windowAtRest(ctx, "Settings open", in: sw)
+          return sw
         }
-        @MainActor func still(_ w: NSWindow, _ name: String) async {
-          await ctx.sleep(0.8)
+        @MainActor func still(_ w: NSWindow, _ name: String) async throws {
+          try await ui.windowAtRest(ctx, "\(name): at rest", in: w)
+          try await popoversAtRest(ctx, w, name)
           E2EWindowHelpers.captureWithPopovers(ctx, w, name)
         }
         @MainActor func connect(_ sw: NSWindow) async throws {
@@ -694,20 +722,20 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
 
         var sw = try await openSettings()
         try await ctx.step("not connected, the code, a wrong code, not answering") {
-          await still(sw, "ap-settings-1-not-connected")
+          try await still(sw, "ap-settings-1-not-connected")
           try await connect(sw)
           try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
-          await still(sw, "ap-settings-2-code")
+          try await still(sw, "ap-settings-2-code")
           passwords.connecting?.submit("111111")
           try await ctx.waitUntil("wrong code", timeout: 5) { passwords.connecting?.step == .wrongCode }
-          await still(sw, "ap-settings-3-wrong-code")
+          try await still(sw, "ap-settings-3-wrong-code")
           passwords.cancelConnectingApplePasswords()
           try await ctx.waitUntil("closed", timeout: 5) { passwords.connecting == nil }
-          await ctx.sleep(0.6)
+          try await ui.windowAtRest(ctx, "the code card closed", in: sw)
           helper.silent = true
           try await connect(sw)
           try await ctx.waitUntil("not answering", timeout: 5) { passwords.connecting?.step == .notAnswering }
-          await still(sw, "ap-settings-4-not-answering")
+          try await still(sw, "ap-settings-4-not-answering")
           helper.silent = false
           passwords.connecting?.start()
           try await ctx.waitUntil("the code to type", timeout: 5) { passwords.connecting?.step == .enterCode }
@@ -715,8 +743,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("connected", timeout: 5) { passwords.applePasswordsPaired && passwords.connecting == nil }
         }
         try await ctx.step("connected, then unpaired since Dew opened") {
-          await ctx.sleep(0.6)
-          await still(sw, "ap-settings-5-connected")
+          try await still(sw, "ap-settings-5-connected")
           system.env.modals.dismiss()
           try await ctx.waitUntil("Settings gone", timeout: 5) { PreferencesView.sheets(for: system.env) == nil }
           let appleOnly = "e2e-unpaired-apple-only"
@@ -729,7 +756,7 @@ final class UIApplePasswordsSuites: E2ESuiteProvider {
           try await ctx.waitUntil("not paired", timeout: 5) { !passwords.applePasswordsPaired && passwords.usesApplePasswords }
           ctx.expect(!passwords.controller.allCredentials().contains { $0.username == appleOnly }, "unpaired: gone from the list")
           sw = try await openSettings()
-          await still(sw, "ap-settings-6-unpaired")
+          try await still(sw, "ap-settings-6-unpaired")
         }
       }
     }]

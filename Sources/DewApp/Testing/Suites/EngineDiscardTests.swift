@@ -27,7 +27,7 @@ extension EngineSuites {
       await E2EInput.type("a note", in: br.window)
       try await ctx.waitForJS(br.handle, "document.getElementById('note').value === 'a note'")
       _ = try await ctx.js(br.handle, "(document.activeElement.blur(), scrollTo(0, 1500), scrollY)")
-      await ctx.sleep(2)
+      await ctx.sleep(2)  // real timer: the renderer hands the page state over a second after a change, unobservable here
       let pids = Set(await br.handle.rendererProcessIDs())
       try ctx.require(!pids.isEmpty, "the page's renderer")
 
@@ -104,11 +104,12 @@ extension EngineSuites {
       try await ctx.click("#draft", in: br)
       await E2EInput.type("shared draft", in: br.window)
       _ = try await ctx.js(br.handle, "(document.activeElement.blur(), scrollTo(0, 1200), scrollY)")
-      await ctx.sleep(2)
+      await ctx.sleep(2)  // real timer: the renderer hands the page state over a second after a change, unobservable here
       br.handle.setVisible(false)
       try await ctx.waitForJS(br.handle, "document.visibilityState === 'hidden'", timeout: 5)
       try ctx.require(br.handle.discard(), "freed")
-      await ctx.sleep(7)
+      // Past the 5 s after which the renderer reports the empty document's state: the renderer stays, the page freed.
+      _ = await ctx.poll(timeout: 7) { !pids.allSatisfy(ClosedWindowMemory.isRunning) || !br.state.isDiscarded || br.state.isLoading }
       ctx.expect(pids.allSatisfy(ClosedWindowMemory.isRunning), "the renderer stays for the live page")
       ctx.expect(br.state.isDiscarded && !br.state.isLoading, "still freed: the empty document it got there isn't a load")
       ctx.expectEqual(try await ctx.js(sharer.handle, "1 + 1").double, 2, "the live page is unaffected")
@@ -135,7 +136,8 @@ extension EngineSuites {
         br.handle.setVisible(false)
         try await ctx.waitForJS(br.handle, "document.visibilityState === 'hidden'", timeout: 5)
         try ctx.require(br.handle.discard(), "cycle \(cycle): freed")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { !br.state.isDiscarded || br.state.isLoading }
+        ctx.expect(br.state.isDiscarded && !br.state.isLoading, "cycle \(cycle): nothing loads it again while it's hidden")
         let shownAt = Date()
         br.handle.setVisible(true)
         br.handle.activate()
@@ -172,7 +174,8 @@ extension EngineSuites {
       br.handle.setVisible(false)
       try await ctx.waitForJS(br.handle, "document.visibilityState === 'hidden'", timeout: 5)
       try ctx.require(br.handle.discard(), "freed")
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { !br.state.isDiscarded || br.state.isLoading }
+      ctx.expect(br.state.isDiscarded && !br.state.isLoading, "nothing loads it again while it's hidden")
       br.handle.setVisible(true)
       br.handle.activate()
       try await ctx.waitForOwnSiteLoad(br, red)
@@ -201,7 +204,7 @@ extension EngineSuites {
         let answer = try await ctx.waitForJS(br.handle, "(a => a && JSON.parse(a))(document.documentElement.getAttribute('data-dewprobe-discard'))", timeout: 10)
         ctx.log("\(which): chrome.tabs.discard → \(answer.brief())")
         ctx.expect(answer["error"].string != nil && answer["discarded"] != .bool(true), "\(which): refused", answer.brief())
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { br.state.isDiscarded }
         ctx.expect(!br.state.isDiscarded, "\(which): not freed")
         ctx.expectEqual(try await ctx.js(br.handle, "window.__result.loadedAt").double, loadedAt, "\(which): the same document")
       }
@@ -248,18 +251,18 @@ extension EngineSuites {
       // and "nothing is measured before the commit" would pass with nothing to catch.
       setenv("DEW_ENGINE_TOP_SAMPLE_REUSE_FOR", "2", 1)
       ctx.onCleanup { unsetenv("DEW_ENGINE_TOP_SAMPLE_REUSE_FOR") }
-      await ctx.sleep(6)
+      await ctx.sleep(6)  // real timer: past both windows above
       _ = await f.get("/__next", ["path": "/theme", "delay": "4000"])
       let serial = br.state.topEdgeSample?.serial ?? 0
       br.handle.setVisible(true)
       br.handle.activate()
       var measured = false, otherColor: RGBA?
       let shownAt = Date()
-      while Date().timeIntervalSince(shownAt) < 3.5 {
+      _ = await ctx.poll(timeout: 3.5, interval: 0.05) {
         if (br.state.topEdgeSample?.serial ?? 0) > serial { measured = true }
         if let c = br.state.pageTopColor, !isRed(c) { otherColor = c }
         if let c = br.state.themeColor, !isRed(c) { otherColor = c }
-        await ctx.sleep(0.05)
+        return measured || otherColor != nil
       }
       ctx.expect(!measured, "nothing is measured before the page's new document commits")
       ctx.expect(otherColor == nil, "Magic's colors never take the empty document's", otherColor?.hex ?? "")
@@ -285,7 +288,7 @@ extension EngineSuites {
       ctx.log("failed: \(br.state.lastError.map { "\($0.code) \($0.description)" } ?? "")")
       _ = await f.get("/__next", ["path": "/nav/keep.html"])
       br.handle.setVisible(false)
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { (try? await ctx.js(br.handle, "document.visibilityState"))?.string == "hidden" }
       try ctx.require(br.handle.discard(), "freed")
       let shownAt = br.probe.stateEvents.count
       br.handle.setVisible(true)
@@ -317,7 +320,8 @@ extension EngineSuites {
       try await ctx.waitForJS(br.handle, "document.visibilityState === 'hidden'", timeout: 5)
       let freed = br.handle.discard()
       ctx.log("discard with DevTools open: \(freed ? "freed" : "refused")")
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { br.state.isDiscarded != freed || br.state.isLoading }
+      ctx.expect(br.state.isDiscarded == freed && !br.state.isLoading, "nothing loads it again while it's hidden")
       br.handle.setVisible(true)
       br.handle.activate()
       try await ctx.waitForOwnSiteLoad(br, page)

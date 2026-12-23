@@ -67,8 +67,8 @@ enum MemoryPressureE2E {
         if name == "frames" {
           let other = try ctx.fixture("/nav/b.html").absoluteString.replacingOccurrences(of: "127.0.0.1", with: "localhost")
           let base = ctx.jsString(other + "?f=")
-          _ = try await ctx.js(browser, "(() => { for (const n of [1, 2, 3]) { const f = document.createElement('iframe'); f.src = \(base) + n; document.body.append(f); } return true })()")
-          await ctx.sleep(2)
+          _ = try await ctx.js(browser, "(() => { for (const n of [1, 2, 3]) { const f = document.createElement('iframe'); f.src = \(base) + n; f.onload = () => { f.dataset.loaded = '1' }; document.body.append(f); } return true })()")
+          _ = try await ctx.waitForJS(browser, "document.querySelectorAll('iframe[data-loaded]').length === 3", timeout: 10)
         }
       }
     }
@@ -85,7 +85,10 @@ enum MemoryPressureE2E {
     let shown = try ctx.unwrap(app.library.tab(withID: UUID(uuidString: shownID)!), "shown page")
     added.tabs.append(shown)
     _ = try await ctx.readyBrowser(d, w, shownID)
-    await ctx.sleep(3)
+    try await ctx.waitUntil("the shown page on screen, the typed-in one hidden with its edits", timeout: 5) {
+      let c = runtime.suspensionCandidates
+      return c.contains { $0.id == shown.id && $0.isVisible } && c.contains { $0.id == typed.id && !$0.isVisible && $0.hasEdits }
+    }
 
     // Before: what each hidden page's renderers hold, and the app's processes.
     runtime.pressureMinimumHidden = 0
@@ -153,7 +156,7 @@ enum MemoryPressureE2E {
     let reasons = Dictionary(uniqueKeysWithValues: runtime.suspensionCandidates.map { ($0.id, SuspensionPolicy.pressureKeepReason($0, level: .critical)) })
     ctx.expect(remaining.allSatisfy { reasons[$0.id].flatMap { $0 } != nil }, "critical: every hidden page is freed but those kept for a reason",
                "\(remaining.count) left")
-    await ctx.sleep(15)
+    await ctx.sleep(15)  // measurement window: the app's footprint 15 s after the critical pass
     ClosedWindowMemory.sample(ctx, app, "pressure.after15")
     await ClosedWindowMemory.expectNoZombie(ctx, "pressure")
 
