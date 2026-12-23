@@ -660,7 +660,7 @@ final class TopBar: NSView, WindowMoveHolding {
   /// sidebar button, Ask Dew) take the arriving workspace's light or dark at the swipe's halfway point, with the
   /// sidebar's frame under them (`FrameBackground.glassLook`), and the window's again at its end (nil). A control on a
   /// page's band keeps the band's look (`segmentLook`): this only reaches those that take the window's.
-  func swipeLook(_ look: NSAppearance?, frame: NSColor? = nil) {
+  func swipeLook(_ look: NSAppearance?, frame: FrameBackground.End? = nil) {
     // Ask Dew's raised key draws its glass from the frame color under it (`EmbossedCard`): the arriving one's with the
     // look, or it drew the leaving frame's glass in the arriving light or dark.
     for button in [sidebarDewAgent, dewAgent] { button.keyBackgroundAhead(look == nil ? nil : frame) }

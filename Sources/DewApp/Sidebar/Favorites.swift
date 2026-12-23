@@ -478,8 +478,6 @@ final class Favorites: NSView {
       let dark = ColorMath.isDark(appearance)
       let radius = Metrics.tabRowCornerRadius
       Shapes.fill(chip, bounds, radius: radius)
-      let face = look.active ? app.palette.levels.raised : app.palette.levels.resting
-      chip.backgroundColor = face.cgColor(in: appearance)
       Shapes.fill(tint, bounds, radius: radius)
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
       // `favoriteTint`: the accent in Magic, else Main's color (the accent). Eased on `value: hovered || active` (and
@@ -492,16 +490,10 @@ final class Favorites: NSView {
       LayerMotion.replace(tint, "backgroundColor", to: fill.cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
-      // At rest, frosted glass: a faint light along its top, a hairline round it, no shadow and no key under it. The
-      // open one is raised, as the selected page's row.
-      let rests = !look.active
-      chip.borderWidth = rests ? 0.5 : 0
-      chip.borderColor = rests ? NSColor.line.cgColor(in: appearance) : nil
-      keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !rests, scale: scale, darkFoot: true)
-      let rim = app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance))
-      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true, scale: scale,
-                    peak: rests ? rim.peak * Emboss.restingPeak : nil, rim: rim,
-                    withShadow: !rests, frosted: rests)
+      // The open one has the key under it, as the selected page's row.
+      keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: look.active, scale: scale, darkFoot: true)
+      FavoriteTileFace.draw(chip: chip, emboss: emboss, in: bounds, open: look.active, levels: app.palette.levels,
+                            appearance: appearance, scale: scale)
       let icon = FaviconLoader.favoriteTileIconSize
       favicon.frame = CGRect(x: (bounds.width - icon) / 2, y: (bounds.height - icon) / 2, width: icon, height: icon)
       // On the tile's own top-right corner, across its edge, as on a page row's icon.
@@ -869,5 +861,23 @@ final class FavoritesPill: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
+  }
+}
+
+/// A favorite tile's face and its emboss, drawn the same by the list's tiles (`Favorites.Tile`) and a swipe's preview of
+/// them (`WorkspaceColumnPreview.PreviewFavorites`), so the list that takes over from a preview draws the same tiles. At
+/// rest, frosted glass: the levels' resting face, a faint light along its top, a hairline round it, no shadow (and no
+/// key under it, the tile's own). Open, raised, as the selected page's row.
+enum FavoriteTileFace {
+  @MainActor static func draw(chip: CALayer, emboss: Emboss, in rect: CGRect, open: Bool, levels: ThemeLevels,
+                              appearance: NSAppearance, scale: CGFloat) {
+    let dark = ColorMath.isDark(appearance)
+    let face = open ? levels.raised : levels.resting
+    chip.backgroundColor = face.cgColor(in: appearance)
+    chip.borderWidth = open ? 0 : 0.5
+    chip.borderColor = open ? nil : NSColor.line.cgColor(in: appearance)
+    let rim = levels.rim(dark: dark, on: face.rgba(for: appearance))
+    emboss.update(rect: rect, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: true, scale: scale,
+                  peak: open ? nil : rim.peak * Emboss.restingPeak, rim: rim, withShadow: open, frosted: !open)
   }
 }

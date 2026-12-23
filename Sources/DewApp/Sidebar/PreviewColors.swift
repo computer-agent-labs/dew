@@ -21,6 +21,10 @@ final class PreviewColors {
   private(set) var frameHighlight: NSColor?
   /// A lit pair's tile where the theme has no accent (`Palette.neutralSelection.tile`).
   private(set) var neutralTile: NSColor?
+  /// The window's levels once it's current (`Palette.levels`): during a chain's hold, the held pages', as the list
+  /// has them then. For the faces drawn from them on the frame: the favorites' resting glass, the selected page row's
+  /// top light. Written only when it changes.
+  private(set) var levels: ThemeLevels?
   /// The window's frame color and light or dark once it's current and its own pages show (`Palette.background`,
   /// `resolvedColorScheme`), for the swipe's blended background: during a chain's hold, its own pages', not the held
   /// ones', so the frame goes on to where the chain will settle. Read per frame by the swipe view only, never observed.
@@ -28,6 +32,8 @@ final class PreviewColors {
   @ObservationIgnored private(set) var frameDark = false
   /// How much of `frame` fills the glass then (`Palette.frameGlassFillOpacity`), for the blend's opacity.
   @ObservationIgnored private(set) var frameGlassFill = 0.0
+  /// The levels with `frame` (its palette's `Palette.levels`), for Ask Dew's key on it (`FrameBackground.End.levels`).
+  @ObservationIgnored private(set) var frameLevels: ThemeLevels?
 
   /// What the colors are made from, read in the preview's observation (compared there: only a change works them out).
   struct Inputs: Equatable {
@@ -178,6 +184,10 @@ final class PreviewColors {
       neutralTile = selection?.tile
       Self.writesForTesting += 1
     }
+    if levels != palette.levels {
+      levels = palette.levels
+      Self.writesForTesting += 1
+    }
     var framed = palette
     if let own = inputs.own {
       framed = ownPalette ?? Self.palette(inputs, app: app)
@@ -187,6 +197,7 @@ final class PreviewColors {
     frame = framed.background
     frameDark = framed.resolvedColorScheme == .dark
     frameGlassFill = framed.frameGlassFillOpacity(dark: frameDark)
+    frameLevels = framed.levels
   }
 
   private static func palette(_ inputs: Inputs, app: AppState) -> Palette {

@@ -233,6 +233,9 @@ final class FrameBackground: NSView {
     var color: NSColor
     var dark: Bool
     var glassFill: Double
+    /// The window's levels with it (`Palette.levels`), for a face drawn from them on the frame (Ask Dew's key); nil:
+    /// the palette's.
+    var levels: ThemeLevels?
   }
 
   /// The frame's color `progress` of the way from `from` (nil: its own now) to `to`, each with its light or dark: one
@@ -278,13 +281,14 @@ final class FrameBackground: NSView {
   /// (`frameGlassFillOpacity`), so a blend to a light frame from a dark one ends on the landed frame only over the light
   /// picture. One change, at the swipe's halfway point (`WorkspaceSwipeView.blendBackground`).
   private var glassAhead: Bool?
-  /// The frame color with that look (the arriving workspace's), for what draws from it on the frame.
-  private var frameAhead: NSColor?
+  /// The frame with that look (the arriving workspace's), for what draws from it on the frame.
+  private var frameAhead: End?
   /// The controls over the sidebar's top (the stoplights, the sidebar button, Ask Dew) switch with the glass under them
-  /// (`TopBar.swipeLook`), and Ask Dew's raised key takes `frame`, the frame color it sits on with that look.
-  func glassLook(dark: Bool?, frame: NSColor? = nil) {
+  /// (`TopBar.swipeLook`), and Ask Dew's raised key takes `frame`, the frame color it sits on with that look, and its
+  /// levels.
+  func glassLook(dark: Bool?, frame: End? = nil) {
     let frame = dark == nil ? nil : frame
-    guard glassAhead != dark || frameAhead !== frame else { return }
+    guard glassAhead != dark || frameAhead?.color !== frame?.color else { return }
     let lookChanged = glassAhead != dark
     glassAhead = dark
     frameAhead = frame

@@ -716,7 +716,7 @@ final class WorkspaceSwipeView: NSView {
       glassTurnedTo = nil
       if let from {
         blendFrame?.blend(from: nil, to: from, progress: 1)
-        blendFrame?.glassLook(dark: from.dark != windowDark ? from.dark : nil, frame: from.color)
+        blendFrame?.glassLook(dark: from.dark != windowDark ? from.dark : nil, frame: from)
       } else {
         blendFrame?.endBlend()
       }
@@ -729,7 +729,7 @@ final class WorkspaceSwipeView: NSView {
     let glassTurned = glassTurnedTo === target ? progress >= Self.lookBack : progress >= Self.lookAt
     glassTurnedTo = glassTurned ? target : nil
     let glassDark = glassTurned ? to.dark : from?.dark
-    blendFrame?.glassLook(dark: glassDark.flatMap { $0 != windowDark ? $0 : nil }, frame: glassTurned ? to.color : from?.color)
+    blendFrame?.glassLook(dark: glassDark.flatMap { $0 != windowDark ? $0 : nil }, frame: glassTurned ? to : from)
     if wantsLook, blendLooked !== target {
       let started = CACurrentMediaTime()
       let look: NSAppearance.Name = to.dark ? .darkAqua : .aqua
@@ -747,7 +747,7 @@ final class WorkspaceSwipeView: NSView {
   private func endBlend() {
     if let cover, let landed = cover.host.landedFrame {
       blendFrame?.blend(from: nil, to: landed, progress: 1)
-      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.shownAppearance) ? landed.dark : nil, frame: landed.color) }
+      if let window { blendFrame?.glassLook(dark: landed.dark != ColorMath.isDark(window.shownAppearance) ? landed.dark : nil, frame: landed) }
       return
     }
     if let heldHere, app.presentationHold != nil {
@@ -951,6 +951,7 @@ final class WorkspaceColumnPreview: NSView {
     if heldColors, let workspace {
       heldColors = false
       colors.apply(PreviewColors.inputs(app, workspace), app: app)
+      favorites?.levels = colors.levels
     }
     guard heldRows else { return }
     heldRows = false
@@ -999,7 +1000,7 @@ final class WorkspaceColumnPreview: NSView {
   /// For the blended background: the window's frame color, light or dark and glass fill once its workspace is current
   /// (`PreviewColors.frame`).
   var landedFrame: FrameBackground.End? {
-    colors.frame.map { FrameBackground.End(color: $0, dark: colors.frameDark, glassFill: colors.frameGlassFill) }
+    colors.frame.map { FrameBackground.End(color: $0, dark: colors.frameDark, glassFill: colors.frameGlassFill, levels: colors.frameLevels) }
   }
 
   /// The colors from `inputs`, held with its rows while it slides away as the column just left (`showHeldRows`). They
@@ -1008,6 +1009,7 @@ final class WorkspaceColumnPreview: NSView {
   private func applyColors(_ inputs: PreviewColors.Inputs) {
     guard !holdsWhatItShowed else { return heldColors = true }
     colors.apply(inputs, app: app)
+    favorites?.levels = colors.levels
     // Its theme or color changed, and so maybe its landed look: that look is owed, but nothing kept is dropped, as no
     // drawing reads a theme or color (their inks are the fixed text levels, light and dark by appearance).
     oweLookWarm()
@@ -1133,7 +1135,7 @@ final class WorkspaceColumnPreview: NSView {
   /// rows off screen keep what they drew, so they don't show it until it's on screen.
   var accentForTesting: String { colors.colors.map { $0.accent.rgba(for: effectiveAppearance).hex } ?? "-" }
 
-  /// Re-layouts theme-colored subviews (favorites' raised face and rim) when `palette.levels` changes without a scheme flip.
+  /// Re-layouts theme-colored subviews (the favorites' resting face and rim) when the levels change without a scheme flip.
   func refreshThemeColors() {
     favorites?.needsLayout = true
   }
@@ -1148,6 +1150,7 @@ final class WorkspaceColumnPreview: NSView {
     if shown.showsFavorites {
       let view = favorites ?? {
         let view = PreviewFavorites(app: app)
+        view.levels = colors.levels
         addSubview(view, positioned: .below, relativeTo: title)
         favorites = view
         return view
@@ -1384,14 +1387,18 @@ final class WorkspaceColumnPreview: NSView {
   // MARK: Pieces
 
   /// The favorites as `Favorites` draws them at rest, drawn only (`FavoritesSectionView` under `sidebarPreview`): no drop
-  /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the favorites'
-  /// emboss; a free place's dashed "+". None yet: not shown (the column's drop area comes in only for a drag).
+  /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on the resting glass (`Favorites.Tile`:
+  /// the levels' resting face, a hairline, a faint light along its top, no shadow or key), in the levels its workspace's
+  /// window will have (`PreviewColors.levels`), so the list that takes over from it at the landing draws the same tiles; a
+  /// free place's dashed "+". None yet: not shown (the column's drop area comes in only for a drag).
   final class PreviewFavorites: NSView {
     private let app: AppState
     /// The workspace's favorites and whether its set takes more, handed in by the preview (from its observation).
     private var favorites: [BrowserTab] = []
     private var edits = false
     private var shownOnce = false
+    /// Its workspace's window's levels (`PreviewColors.levels`); nil: the window's own.
+    var levels: ThemeLevels? { didSet { if levels != oldValue { needsLayout = true } } }
     private var tiles: [(chip: CALayer, emboss: Emboss, favicon: Favicon)] = []
     private let dashes = StillShapeLayer()
     private let plus = StillLayer()
@@ -1426,7 +1433,8 @@ final class WorkspaceColumnPreview: NSView {
       }
       while tiles.count < favorites.count {
         let chip = StillLayer()
-        chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        chip.actions = ["backgroundColor": NSNull(), "cornerRadius": NSNull(), "hidden": NSNull(), "bounds": NSNull(), "position": NSNull(),
+                        "borderWidth": NSNull(), "borderColor": NSNull()]
         let emboss = Emboss()
         layer?.addSublayer(emboss.shadow)
         layer?.addSublayer(chip)
@@ -1468,19 +1476,18 @@ final class WorkspaceColumnPreview: NSView {
       let shownColumns = FavoriteGrid.shownColumns(width: width)
       let frames = FavoriteGrid.frames(places: places, width: width, shownColumns: shownColumns)
       let radius = Metrics.tabRowCornerRadius
-      let face = app.palette.levels.raised
-      let rim = app.palette.levels.rim(dark: dark, on: face.rgba(for: appearance))
-      let faceCG = face.cgColor(in: appearance)
+      let levels = self.levels ?? app.palette.levels
       for (index, (_, tile)) in zip(favorites, tiles).enumerated() {
         let shown = index < frames.count && FavoriteGrid.isShown(place: index, places: places, shownColumns: shownColumns)
         tile.chip.isHidden = !shown
         tile.favicon.isHidden = !shown
-        tile.emboss.update(rect: shown ? frames[index] : .zero, cornerRadius: radius, dark: dark, isOn: shown,
-                           rim: shown ? rim : nil)
-        guard shown else { continue }
+        guard shown else {
+          tile.emboss.update(rect: .zero, cornerRadius: radius, dark: dark, isOn: false, rim: levels.rim(dark: dark))
+          continue
+        }
         let frame = frames[index]
         Shapes.fill(tile.chip, frame, radius: radius)
-        tile.chip.backgroundColor = faceCG
+        FavoriteTileFace.draw(chip: tile.chip, emboss: tile.emboss, in: frame, open: false, levels: levels, appearance: appearance, scale: scale)
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, disabled text on a line), when this set can take more.

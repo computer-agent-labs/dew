@@ -1432,6 +1432,9 @@ final class TabRow: NSView {
     var frameHighlight = NSColor.clear
     /// A hovered row's fill, the theme's raised face, flat.
     var glow = NSColor.clear
+    /// A swipe preview's embossed row: the levels its workspace's window will have (`PreviewColors.levels`), for its top
+    /// light; nil: the window's.
+    var ownLevels: ThemeLevels?
     var neutralPage: NSColor?
     var neutral = false
     var magicScheme = false
@@ -1731,6 +1734,7 @@ final class TabRow: NSView {
         frameHighlight = own?.frameHighlight ?? inputs?.frameHighlight ?? app.palette.frameHighlight
         if pill.fill == .hover { glow = app.palette.levels.raised }
       }
+      if pill.isEmbossed, let own { ownLevels = own.levels }
       if isThread, let own { threadAccent = own.colors?.accent }
     }
   }
@@ -2176,7 +2180,7 @@ final class TabRow: NSView {
     keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                    scale: edgeScale, darkFoot: true)
     // The theme's top light on the pill's face (its fill over the theme's background).
-    let rim = embossed ? app.palette.levels.rim(dark: ColorMath.isDark(appearance), on: fillShade.rgba(for: appearance)) : nil
+    let rim = embossed ? (shown.ownLevels ?? app.palette.levels).rim(dark: ColorMath.isDark(appearance), on: fillShade.rgba(for: appearance)) : nil
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                   scale: edgeScale, rim: rim)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot; none

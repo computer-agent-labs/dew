@@ -215,16 +215,22 @@ final class EmbossedCard: NSView {
     }
   }
 
-  /// During a workspace swipe past its halfway point, the frame color the card sits on is the arriving workspace's
-  /// (`TopBar.swipeLook`), ahead of the palette's; nil: the palette's.
-  var backgroundAhead: NSColor? {
-    didSet { if backgroundAhead !== oldValue { sync(Shown(app.palette)) } }
+  /// During a workspace swipe past its halfway point, the frame the card sits on is the arriving workspace's
+  /// (`TopBar.swipeLook`), ahead of the palette's: its color, and the levels its face is drawn from; nil: the palette's.
+  var frameAhead: FrameBackground.End? {
+    didSet {
+      guard frameAhead?.color !== oldValue?.color || frameAhead?.levels != oldValue?.levels else { return }
+      sync(Shown(app.palette))
+    }
   }
+
+  /// The levels its face is drawn from: the arriving workspace's during a swipe (`frameAhead`), else the palette's.
+  private var levels: ThemeLevels { frameAhead?.levels ?? app.palette.levels }
 
   /// The glass comes or goes with the palette here, not in layout.
   private func sync(_ new: Shown) {
     var new = new
-    if let backgroundAhead { new.background = backgroundAhead }
+    if let frameAhead { new.background = frameAhead.color }
     shown = new
     let frosted = frostedLook
     // Ask Dew's key has no glass of its own: a second glass over the sidebar's took the theme's color twice and lost the
@@ -364,7 +370,7 @@ final class EmbossedCard: NSView {
         // color: the frosted card's white recipe
         chip.fillColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
       } else {
-        chip.fillColor = (raisedKey ? app.palette.levels.resting : app.palette.levels.raised).cgColor(in: appearance)
+        chip.fillColor = (raisedKey ? levels.resting : levels.raised).cgColor(in: appearance)
       }
     }
     wash.isHidden = washColor == nil
@@ -394,12 +400,12 @@ final class EmbossedCard: NSView {
       let raised = LazySearchRaisedRow.face(background: look.background, incognito: look.incognito, dark: dark)
       face = seeThrough(raised.color, raised.opacity)
     } else if glass == nil {
-      face = (raisedKey ? app.palette.levels.resting : app.palette.levels.raised).rgba(for: appearance)
+      face = (raisedKey ? levels.resting : levels.raised).rgba(for: appearance)
     } else {
       face = seeThrough(look.background, Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp)
                           ?? Palette.glassFillOpacity(dark: dark))
     }
-    let rim = face.map { app.palette.levels.rim(dark: dark, on: $0) }
+    let rim = face.map { levels.rim(dark: dark, on: $0) }
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle,
                   peak: raisedKey ? rim.map { $0.peak * Emboss.restingPeak } : nil, rim: rim,
                   withShadow: !raisedKey, frosted: raisedKey)

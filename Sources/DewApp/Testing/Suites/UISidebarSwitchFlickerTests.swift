@@ -1213,6 +1213,12 @@ extension UISuites {
         NSApp.appearance = appearance
         app.colorScheme = scheme
       }
+      // Shared favorites, in both workspaces: their tiles are the preview's until the hand-off, then the list's.
+      let favoritesBefore = Set(app.library.allFavorites.map(\.id))
+      ctx.onCleanup { UISuites.removeFavorites(app, except: favoritesBefore) }
+      for path in ["/theme/green.html", "/theme/blue.html"] where app.actions.favoritePlacesLeft >= 1 {
+        _ = app.actions.addFavorite(url: try ctx.fixture(path), open: false)
+      }
       // Home: a green page and a night one. Projects (the next one): a red page and a cream one.
       let h = try await ctx.workspace(d, "Film Home", tree: [("h0", []), ("h1", [])],
                                       urls: [try ctx.fixture("/theme/green.html"), try ctx.fixture("/theme/night.html")])
@@ -1406,6 +1412,15 @@ extension UISuites {
         if [.slow, .back].contains(kind) {
           check(pageFlips == bandFlips, "the band changes light or dark in the frame its page does",
                 "page at \(pageFlips.map { at($0) }), band at \(bandFlips.map { at($0) })")
+        }
+        // A favorite's tile draws the same face in the preview's last frame and the list's first: the list doesn't take
+        // over with another look (a stretch of its face clear of its icon).
+        if kind == .plain, let tile = E2EViewFrames.frame("applets.tile.0", in: w),
+           let before = frames.last(where: { $0.time < handoff }), let after = frames.first(where: { $0.time >= handoff + 0.03 }) {
+          let face = NSRect(x: tile.minX + 3, y: tile.midY - 4, width: 6, height: 8)
+          let faces = [before, after].compactMap { E2EScreenSampler.mean(of: $0.image, part: face, of: shot, at: $0.time) }
+          check(faces.count == 2 && faces[0].distance(to: faces[1]) <= 6, "a favorite's tile has the same face before and after the hand-off",
+                faces.map(\.description).joined(separator: " → "))
         }
         let keyLight = reads.firstIndex(where: \.key)
         let keyFlips = reads.indices.dropFirst().filter { reads[$0].key != reads[$0 - 1].key }
