@@ -1340,7 +1340,7 @@ extension CommandTrackSuites {
         if fromPage {
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-          try await UISuites().windowAtRest(ctx, "page at rest", in: w)
+          await ctx.sleep(0.3)  // Past the 100 ms page refresh the switch asked for, which nothing here can see.
         }
         let delay: Double? = [0, 0.04, nil, nil][round / 2 % 4]
         let typed = "https://e2e-\(round).test/first-letter"
@@ -1462,7 +1462,7 @@ extension CommandTrackSuites {
           let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-          try await UISuites().windowAtRest(ctx, "page at rest", in: w)
+          await ctx.sleep(0.3)  // Past the 100 ms page refresh the switch asked for, which nothing here can see.
           for event in Self.keyEvents("l", modifiers: .command, in: w) + "abc".flatMap({ Self.keyEvents($0, in: w) }) {
             E2EInput.dispatch(event)
           }
@@ -1612,7 +1612,7 @@ extension CommandTrackSuites {
         if fromPage {
           await d.e2eSelectTab(id: pageID)
           try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-          try await UISuites().windowAtRest(ctx, "page at rest", in: w)
+          await ctx.sleep(0.3)  // Past the 100 ms page refresh the switch asked for, which nothing here can see.
         }
         let delay: Double? = [0, 0.04, nil][round % 3]
         let typed = "https://e2e-own-\(round).test/x"
@@ -2147,7 +2147,7 @@ extension CommandTrackSuites {
     async throws -> (frames: [(card: E2EScreenSampler.Sample, corner: E2EScreenSampler.Sample)], passes: [CommitPass]) {
     await d.e2eSelectTab(id: pageID)
     try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
-    try await UISuites().windowAtRest(ctx, "red page at rest", in: w)
+    await ctx.sleep(0.3)  // Past the 100 ms page refresh the switch asked for, which nothing here can see.
     let pageFrame = b.view.convert(b.view.bounds, to: nil)
     let corner = NSRect(x: pageFrame.minX + 20, y: pageFrame.minY + 20, width: 40, height: 40)
     // Left of the card (822 pt wide around its field), so the glass never covers it.
