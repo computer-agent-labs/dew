@@ -343,8 +343,6 @@ final class OnboardingSystem {
 
   /// The page changed: what it needs.
   func pageDidAppear() {
-    // Ready before the browser first shows its folders, off the main thread (`CarveBlurContext`).
-    CarveBlurContext.warm()
     cachedLaunchState = nil
     LaunchPrefetch.clearOnboardingState()
     if !model.completed {

@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import DewCore
 import QuartzCore
 
@@ -91,12 +90,6 @@ final class PressedInGlass: StillLayer {
       return image
     }
 
-    /// Core Image in sRGB (as the layers composite), only while drawing a picture.
-    private static let blurContext: CIContext = {
-      let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-      return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-    }()
-
     private static let pad = PressedInGlass.pad
     private static let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
@@ -156,9 +149,7 @@ final class PressedInGlass: StillLayer {
       c.drawLinearGradient(gradient, start: point(axis.start), end: point(axis.end),
                            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
       guard let sharp = c.makeImage() else { return nil }
-      let extent = CGRect(x: 0, y: 0, width: sharp.width, height: sharp.height)
-      let blurred = CIImage(cgImage: sharp).applyingGaussianBlur(sigma: Double(blur * scale))
-      return blurContext.createCGImage(blurred.cropped(to: extent), from: extent)
+      return PictureBlur.gaussian(sharp, sigma: Double(blur * scale))
     }
   }
 

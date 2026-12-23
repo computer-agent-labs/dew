@@ -1,10 +1,9 @@
 import CoreGraphics
-import CoreImage
 
 /// Shared bounded cache of horizontally 9-sliced (`contentsCenter`) carved-in card shadows (`CardSlice`): each slice is
 /// baked once at the narrowest width that holds both corners, their blurred edges, and a 2 pt stretchable middle, so
-/// live sidebar resizing, workspace switches, and folder opens share one picture per row shape instead of running
-/// Core Image's Gaussian blur per row and width.
+/// live sidebar resizing, workspace switches, and folder opens share one picture per row shape instead of blurring one
+/// per row and width.
 ///
 /// Slices narrower than both corners plus the stretchable middle fall back to an exact-width cached picture.
 @MainActor
@@ -89,7 +88,7 @@ public final class CardCarveSlice {
 
   /// Returns a cached (or freshly baked) 9-sliced carve for a card inside `bounds`, or `nil` when empty.
   public func slice(bounds: CGSize, lead: CGFloat, outerTop: CGFloat, outerBottom: CGFloat, top: Bool, bottom: Bool,
-                    cornerRadius: CGFloat, dark: Bool, scale: CGFloat, cut: Cut = .full, blurContext: CIContext) -> Slice? {
+                    cornerRadius: CGFloat, dark: Bool, scale: CGFloat, cut: Cut = .full) -> Slice? {
     guard bounds.width > 0, bounds.height > 0, bounds.width.isFinite, bounds.height.isFinite,
           scale > 0, scale.isFinite, lead.isFinite, outerTop.isFinite, outerBottom.isFinite,
           cornerRadius.isFinite else { return nil }
@@ -129,7 +128,7 @@ public final class CardCarveSlice {
       entries[key] = cached
       image = cached.image
     } else {
-      guard let baked = Self.renderSlice(key: key, blurContext: blurContext) else { return nil }
+      guard let baked = Self.renderSlice(key: key) else { return nil }
       if entries.count >= limit, let oldest = entries.min(by: { $0.value.tick < $1.value.tick })?.key {
         entries.removeValue(forKey: oldest)
       }
@@ -152,7 +151,7 @@ public final class CardCarveSlice {
     value == 0 ? 0 : value
   }
 
-  private nonisolated static func renderSlice(key: Key, blurContext: CIContext) -> CGImage? {
+  private nonisolated static func renderSlice(key: Key) -> CGImage? {
     let rectHeight = key.height - key.outerTop - key.outerBottom
     guard rectHeight > 0 else { return nil }
     let open: CGFloat = -8
@@ -174,8 +173,7 @@ public final class CardCarveSlice {
                              height: bakeRect.height - (key.top ? 0 : open) - (key.bottom ? 0 : open))
     let outline = path(outlineRect, top: topR, bottom: bottomR)
     let clip = path(bakeRect, top: topR, bottom: bottomR)
-    guard let raw = bake(size: canvasSize, scale: key.scale, outline: outline, clip: clip, ink: ink,
-                         blurContext: blurContext) else { return nil }
+    guard let raw = bake(size: canvasSize, scale: key.scale, outline: outline, clip: clip, ink: ink) else { return nil }
     guard key.alignedLead, key.leftPad > 0 else { return raw }
     let padPx = Int((key.leftPad * key.scale).rounded())
     let cropWidth = raw.width - padPx
@@ -184,12 +182,11 @@ public final class CardCarveSlice {
   }
 
   /// The carve as one picture, in the slice's own top-down points: the outline stroked 3 pt, blurred (`.blur(radius:
-  /// 1.6)`: Core Image's Gaussian with the radius as its sigma, see CardShadow), moved (`.offset(x: 0.6, y: 1.1)`, on
+  /// 1.6)`: a Gaussian with the radius as its sigma, `PictureBlur`), moved (`.offset(x: 0.6, y: 1.1)`, on
   /// whole pixels: 1 right and 1 down at 1x), then cut to the card's shape (`.mask(shape)`, not moved). Pixel sweep, 20
   /// Nov 2026: a Core Graphics shadow blur of twice the radius at the exact offset drew the carve wider and a level
   /// light along the card's top and left edges.
-  public nonisolated static func bake(size: CGSize, scale: CGFloat, outline: CGPath, clip: CGPath, ink: CGColor,
-                                      blurContext: CIContext) -> CGImage? {
+  public nonisolated static func bake(size: CGSize, scale: CGFloat, outline: CGPath, clip: CGPath, ink: CGColor) -> CGImage? {
     let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
     guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
     func context() -> CGContext? {
@@ -209,15 +206,13 @@ public final class CardCarveSlice {
     sharp.setStrokeColor(ink)
     sharp.strokePath()
     guard let stroke = sharp.makeImage() else { return nil }
-    let extent = CGRect(x: 0, y: 0, width: w, height: h)
-    let blurred = CIImage(cgImage: stroke).applyingGaussianBlur(sigma: Double(1.6 * scale))
-    guard let soft = blurContext.createCGImage(blurred.cropped(to: extent), from: extent), let out = context() else { return nil }
+    guard let soft = PictureBlur.gaussian(stroke, sigma: Double(1.6 * scale)), let out = context() else { return nil }
     out.addPath(clip)
     out.clip()
     // Back to the picture's own pixels (rows top-down, as `makeImage` gave them) to draw the blur unscaled.
     out.translateBy(x: 0, y: size.height)
     out.scaleBy(x: 1 / scale, y: -1 / scale)
-    out.draw(soft, in: extent)
+    out.draw(soft, in: CGRect(x: 0, y: 0, width: w, height: h))
     return out.makeImage()
   }
 

@@ -1,29 +1,5 @@
 import AppKit
-import CoreImage
 import DewCore
-
-/// The carve's blur context (`CardSlice.bakeCarve`). Its first use makes Core Image's Metal context and its blur: about
-/// 30 ms on the main thread in a Release build, which fell in the first sidebar layout after setup, in the window's
-/// growth to the browser.
-/// `warm()` makes them once off the main thread while setup shows.
-enum CarveBlurContext {
-  nonisolated(unsafe) static let shared: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
-
-  /// A small blur drawn once with it.
-  private static let warmed: Bool = {
-    let extent = CGRect(x: 0, y: 0, width: 8, height: 8)
-    // color: a warm-up blur, never drawn
-    let image = CIImage(color: .black).cropped(to: extent).applyingGaussianBlur(sigma: 3).cropped(to: extent)
-    return shared.createCGImage(image, from: extent) != nil
-  }()
-
-  static func warm() {
-    DispatchQueue.global(qos: .utility).async { _ = warmed }
-  }
-}
 
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
 /// a page's glow while hovered (flat); the folder's icon (open or closed outline in the accent icon ink, or its emoji or
@@ -929,8 +905,7 @@ final class CardSlice: NSView {
       carveShown = shown
       if let slice = CardCarveSlice.shared.slice(bounds: bounds.size, lead: lead, outerTop: outerTop,
                                                  outerBottom: outerBottom, top: edges.top, bottom: edges.bottom,
-                                                 cornerRadius: r, dark: dark, scale: scale, cut: cut,
-                                                 blurContext: Self.carveBlurContext) {
+                                                 cornerRadius: r, dark: dark, scale: scale, cut: cut) {
         if carve.contents as AnyObject? !== slice.image { carve.contents = slice.image }
         if carve.contentsScale != scale { carve.contentsScale = scale }
         if carve.contentsCenter != slice.center { carve.contentsCenter = slice.center }
@@ -968,10 +943,8 @@ final class CardSlice: NSView {
 
   /// The carve as one picture, in the slice's own top-down points (`CardCarveSlice.bake`).
   static func bakeCarve(size: CGSize, scale: CGFloat, outline: CGPath, clip: CGPath, ink: CGColor) -> CGImage? {
-    CardCarveSlice.bake(size: size, scale: scale, outline: outline, clip: clip, ink: ink, blurContext: carveBlurContext)
+    CardCarveSlice.bake(size: size, scale: scale, outline: outline, clip: clip, ink: ink)
   }
-
-  private static var carveBlurContext: CIContext { CarveBlurContext.shared }
 
   /// A rect with continuous corners only at the top or the bottom (`CardCarveSlice.path`).
   static func path(_ rect: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {

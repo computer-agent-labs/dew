@@ -1,15 +1,9 @@
 import CoreGraphics
-import CoreImage
 import XCTest
 @testable import DewCore
 
 @MainActor
 final class CardCarveSliceTests: XCTestCase {
-  private static let blurContext: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
-
   func testNineSliceMatchesFullBakePixelForPixel() throws {
     struct Case {
       let name: String
@@ -43,8 +37,7 @@ final class CardCarveSliceTests: XCTestCase {
         for item in cases {
           let slice = try XCTUnwrap(
             cache.slice(bounds: item.bounds, lead: item.lead, outerTop: item.outerTop, outerBottom: item.outerBottom,
-                        top: item.top, bottom: item.bottom, cornerRadius: item.cornerRadius, dark: dark, scale: scale,
-                        blurContext: Self.blurContext),
+                        top: item.top, bottom: item.bottom, cornerRadius: item.cornerRadius, dark: dark, scale: scale),
             "\(item.name) dark=\(dark) scale=\(scale)"
           )
           XCTAssertTrue(slice.stretchesAcross, "\(item.name) should stretch horizontally")
@@ -58,8 +51,8 @@ final class CardCarveSliceTests: XCTestCase {
           let reference = try XCTUnwrap(fullBakeReference(bounds: item.bounds, lead: item.lead, outerTop: item.outerTop,
                                                           outerBottom: item.outerBottom, top: item.top, bottom: item.bottom,
                                                           cornerRadius: item.cornerRadius, dark: dark, scale: scale))
-          // Core Graphics Float32 corner rasterization / Core Image Metal FP16 rounding across wide translations (e.g.
-          // 840 px at 2x) can flip an antialiased boundary pixel by 1 LSB (1/255).
+          // Core Graphics Float32 corner rasterization across wide translations (e.g. 840 px at 2x) can flip an
+          // antialiased boundary pixel by 1 LSB (1/255).
           let diff = maxChannelDifference(slice: slice, bounds: item.bounds, scale: scale, reference: reference)
           XCTAssertLessThanOrEqual(diff, 1, "\(item.name) dark=\(dark) scale=\(scale) differed by \(diff) levels")
         }
@@ -72,7 +65,7 @@ final class CardCarveSliceTests: XCTestCase {
     let cache = CardCarveSlice(limit: 64)
     func shadow(_ cut: CardCarveSlice.Cut, dark: Bool) throws -> Int {
       let slice = try XCTUnwrap(cache.slice(bounds: CGSize(width: 240, height: 40), lead: 0, outerTop: 0, outerBottom: 0, top: true,
-                                            bottom: true, cornerRadius: 14, dark: dark, scale: 2, cut: cut, blurContext: Self.blurContext))
+                                            bottom: true, cornerRadius: 14, dark: dark, scale: 2, cut: cut))
       let data = try XCTUnwrap(slice.image.dataProvider?.data as Data?)
       return data.enumerated().reduce(0) { $1.offset % 4 == 3 ? $0 + Int($1.element) : $0 }
     }
@@ -88,7 +81,7 @@ final class CardCarveSliceTests: XCTestCase {
     for width in [CGFloat(160), 200, 240, 280, 360, 480] {
       let slice = try XCTUnwrap(
         cache.slice(bounds: CGSize(width: width, height: 40), lead: 26, outerTop: 3, outerBottom: 0,
-                    top: true, bottom: false, cornerRadius: 14, dark: false, scale: 2, blurContext: Self.blurContext)
+                    top: true, bottom: false, cornerRadius: 14, dark: false, scale: 2)
       )
       XCTAssertTrue(slice.stretchesAcross)
       XCTAssertEqual(slice.frame, CGRect(x: 26, y: 0, width: width - 26, height: 40))
@@ -103,19 +96,19 @@ final class CardCarveSliceTests: XCTestCase {
     // Changing dark mode, corner radius, or lead==0 vs lead>=2 must produce distinct cached images.
     let darkSlice = try XCTUnwrap(
       cache.slice(bounds: CGSize(width: 260, height: 40), lead: 26, outerTop: 3, outerBottom: 0,
-                  top: true, bottom: false, cornerRadius: 14, dark: true, scale: 2, blurContext: Self.blurContext)
+                  top: true, bottom: false, cornerRadius: 14, dark: true, scale: 2)
     )
     XCTAssertFalse(darkSlice.image === firstImage)
 
     let radiusSlice = try XCTUnwrap(
       cache.slice(bounds: CGSize(width: 260, height: 40), lead: 26, outerTop: 3, outerBottom: 0,
-                  top: true, bottom: false, cornerRadius: 10, dark: false, scale: 2, blurContext: Self.blurContext)
+                  top: true, bottom: false, cornerRadius: 10, dark: false, scale: 2)
     )
     XCTAssertFalse(radiusSlice.image === firstImage)
 
     let zeroLeadSlice = try XCTUnwrap(
       cache.slice(bounds: CGSize(width: 260, height: 40), lead: 0, outerTop: 3, outerBottom: 0,
-                  top: true, bottom: false, cornerRadius: 14, dark: false, scale: 2, blurContext: Self.blurContext)
+                  top: true, bottom: false, cornerRadius: 14, dark: false, scale: 2)
     )
     XCTAssertFalse(zeroLeadSlice.image === firstImage)
     XCTAssertEqual(cache.count, 4)
@@ -131,7 +124,7 @@ final class CardCarveSliceTests: XCTestCase {
     for (bounds, lead, r) in narrowCases {
       let slice = try XCTUnwrap(
         cache.slice(bounds: bounds, lead: lead, outerTop: 0, outerBottom: 0, top: true, bottom: true,
-                    cornerRadius: r, dark: true, scale: 2, blurContext: Self.blurContext)
+                    cornerRadius: r, dark: true, scale: 2)
       )
       XCTAssertFalse(slice.stretchesAcross)
       XCTAssertEqual(slice.center, CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -146,8 +139,7 @@ final class CardCarveSliceTests: XCTestCase {
     func fetch(height: CGFloat) throws -> CGImage {
       try XCTUnwrap(
         cache.slice(bounds: CGSize(width: 240, height: height), lead: 26, outerTop: 0, outerBottom: 0,
-                    top: false, bottom: false, cornerRadius: 14, dark: false, scale: 2,
-                    blurContext: Self.blurContext)?.image
+                    top: false, bottom: false, cornerRadius: 14, dark: false, scale: 2)?.image
       )
     }
 
@@ -180,7 +172,7 @@ final class CardCarveSliceTests: XCTestCase {
     return CardCarveSlice.bake(size: bounds, scale: scale,
                                outline: CardCarveSlice.path(outlineRect, top: topR, bottom: bottomR),
                                clip: CardCarveSlice.path(rect, top: topR, bottom: bottomR),
-                               ink: ink, blurContext: Self.blurContext)
+                               ink: ink)
   }
 
   /// Maximum channel difference between columns inside the horizontal stretch band of `slice`.
