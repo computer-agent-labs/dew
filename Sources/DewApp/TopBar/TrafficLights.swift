@@ -277,28 +277,9 @@ final class TrafficLights: NSView {
       }
       LayerMotion.set(face, "opacity", to: isKey ? 1 : 0, animation: motion)
       LayerMotion.set(faceAway, "opacity", to: isKey ? 0 : 1, animation: motion)
-      // The glyph's ink fits a box half the light (the minus √2 times that, as wide as the others' diagonal), centered on
-      // it: the symbol drawn at the size that fits, at its own pixels (a 12 pt bitmap shrunk into the box came out soft,
-      // and fitting the image rather than its ink drew the × small inside its margins).
-      let box = symbol == "minus" ? (size.width / 2) * 2.squareRoot() : size.width / 2
-      let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .heavy, scale: .medium)
-      if let reference = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config),
-         let ink = IconGlyph.inkBounds(reference, key: "stoplight|\(symbol)", appearance: appearance), ink.width > 0, ink.height > 0 {
-        let pointSize = 12 * min(box / ink.width, box / ink.height)
-        // The ink's middle in the bitmap actually drawn, in its own pixels: AppKit doesn't scale a symbol's margins with
-        // its size, so the 12 pt image's middle, scaled, put the − a pixel high at 2x (macOS 27.2.1), and an ink box
-        // measured on a finer render of the image still put the × and arrows a pixel off at 2x.
-        if let image = SymbolImages.image(symbol, pointSize: pointSize, weight: .heavy, color: StoplightGlyph.ink, appearance: appearance,
-                                          scale: scale),
-           let drawnInk = IconGlyph.inkPixels(image.image) {
-          image.apply(to: glyph)
-          // The bitmap at its own pixels, so it isn't stretched by a fraction of one; the ink's middle (y down in the
-          // image) on the light's.
-          let pixels = CGSize(width: CGFloat(image.image.width) / scale, height: CGFloat(image.image.height) / scale)
-          let inkMid = CGPoint(x: drawnInk.midX / scale, y: drawnInk.midY / scale)
-          glyph.frame = Pixel.origin(CGRect(origin: CGPoint(x: size.width / 2 - inkMid.x, y: size.height / 2 - inkMid.y), size: pixels), scale: scale)
-        }
-      }
+      glyph.frame = bounds
+      glyph.contentsScale = scale
+      glyph.contents = size.width > 0 ? StoplightGlyph.image(symbol, diameter: size.width, appearance: appearance, scale: scale) : nil
       zoom?.frame = bounds
     }
 

@@ -40,7 +40,7 @@ enum StoplightGlass {
   }
 
   /// `image` made `factor` times smaller, each pixel the plain average of the `factor` × `factor` it covers.
-  private static func averaged(_ image: CGImage, by factor: Int) -> CGImage? {
+  static func averaged(_ image: CGImage, by factor: Int) -> CGImage? {
     let (width, height) = (image.width / factor, image.height / factor)
     func context(_ width: Int, _ height: Int) -> CGContext? {
       CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,

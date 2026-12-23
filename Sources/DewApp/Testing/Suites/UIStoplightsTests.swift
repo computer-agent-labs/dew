@@ -4,6 +4,12 @@
 import AppKit
 import DewCore
 
+/// A window that says it's on a screen of `scale` pixels a point, whatever screens the Mac has.
+private final class ScaledWindow: NSWindow {
+  var scale: CGFloat = 2
+  override var backingScaleFactor: CGFloat { scale }
+}
+
 extension E2EWindowHelpers {
   /// Every set of lights shown in `window` (the floating panel's and the band's under it both count; a copy kept laid
   /// out but faded out or hidden doesn't): close, minimize, full screen, in points from the window's top-left.
@@ -149,11 +155,70 @@ extension UISuites {
       check("mini-window", "miniWindow", in: mini, left: nil, rowMidY: nil)
     }
 
+    // The glyphs as the lights show them, read from the pixels they darken: macOS's own (macOS 27) are 7, 8 and 6 pt wide in
+    // a 14 pt light, their middle on the light's.
+    s.test("stoplights glyphs: in the middle of each light and as big as macOS's, at 1x and 2x",
+           timeout: 30, requires: [.shellDriver]) { ctx in
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      for scale in [1, 2] as [CGFloat] {
+        let lights = TrafficLights(app: app, prefix: "glyphs", isKey: { true }, close: {}, minimize: {})
+        lights.frame = CGRect(origin: CGPoint(x: 10, y: 10), size: lights.intrinsicContentSize)
+        let window = ScaledWindow(contentRect: CGRect(x: 0, y: 0, width: 120, height: 40), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.scale = scale
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView?.addSubview(lights)
+        window.contentView?.layoutSubtreeIfNeeded()
+        for (name, view) in zip(["close", "minimize", "full screen"], lights.subviews) {
+          let light = try ctx.unwrap(view as? TrafficLights.Light, "\(name) light")
+          let side = Int((light.bounds.width * scale).rounded())
+          /// The light over the window's gray, its rows from the top: its layers' pictures, each upright in its frame (y
+          /// down) as Core Animation shows them. The window is never shown, so there's nothing on screen to read, and
+          /// `render(in:)` of a light alone draws its pictures upside down.
+          @MainActor func brightness(glyph: Bool) throws -> [CGFloat] {
+            light.setHovered(glyph)
+            let c = try ctx.unwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), "bitmap")
+            c.setFillColor(gray: 0.9, alpha: 1)
+            c.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            c.scaleBy(x: scale, y: scale)
+            for layer in light.layer?.sublayers ?? [] where layer.opacity > 0 {
+              guard let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { continue }
+              c.setAlpha(CGFloat(layer.opacity))
+              c.draw(contents as! CGImage, in: CGRect(x: layer.frame.minX, y: light.bounds.height - layer.frame.maxY,
+                                                      width: layer.frame.width, height: layer.frame.height))
+            }
+            let picture = try ctx.unwrap(c.makeImage(), "picture")
+            if glyph, let png = E2ECapture.pngData(picture) { ctx.attach(png, name: "stoplights-glyph-\(E2EContext.slug(name))-\(Int(scale))x.png") }
+            let bytes = try ctx.unwrap(c.data, "pixels").assumingMemoryBound(to: UInt8.self)
+            return (0..<side * side).map { 0.3 * CGFloat(bytes[$0 * 4]) + 0.59 * CGFloat(bytes[$0 * 4 + 1]) + 0.11 * CGFloat(bytes[$0 * 4 + 2]) }
+          }
+          let plain = try brightness(glyph: false), lit = try brightness(glyph: true)
+          let ink = zip(plain, lit).map { max(0, 1 - $1 / max($0, 1)) }
+          let total = ink.reduce(0, +), strongest = ink.max() ?? 0
+          guard ctx.expect(strongest > 0.2, "\(name) at \(Int(scale))x: the glyph shows", String(format: "%.2f", strongest)) else { continue }
+          // Points from the light's middle (pixels' own middles), and the columns at least a quarter covered.
+          let x = (ink.enumerated().reduce(0) { $0 + $1.element * (CGFloat($1.offset % side) + 0.5) } / total - CGFloat(side) / 2) / scale
+          let y = (ink.enumerated().reduce(0) { $0 + $1.element * (CGFloat($1.offset / side) + 0.5) } / total - CGFloat(side) / 2) / scale
+          let columns = (0..<side).filter { column in (0..<side).contains { ink[$0 * side + column] > strongest / 4 } }
+          let width = CGFloat((columns.last ?? 0) - (columns.first ?? 0) + 1) / scale
+          let line = String(format: "%@ at %dx: middle %.2f, %.2f pt off, %.1f pt wide", name, Int(scale), x, y, width)
+          ctx.log(line)
+          ctx.expect(abs(x) <= 0.1 && abs(y) <= 0.1, "\(name) at \(Int(scale))x: the glyph is in the light's middle", line)
+          let widest = light.bounds.width * (name == "full screen" ? 3.0 / 7 : 4.0 / 7)
+          // Up to a pixel wider at 1x: whole pixels, as many each side of the middle.
+          ctx.expect(width <= widest + 1 && width >= widest - 1.5, "\(name) at \(Int(scale))x: the glyph is macOS's size", line)
+        }
+      }
+    }
+
     // The rim at a light's left edge against its middle, read from the drawn picture: macOS's own close button is 0.72 on a
     // 1x screen and 0.4 on a 2x one (macOS 27).
     s.test("stoplights glass: the rim is as soft as macOS's on a 1x screen and crisp at 2x",
            timeout: 30, requires: [.shellDriver]) { ctx in
-      let (_, w) = try await ctx.shell()
+      _ = try await ctx.shell()
       let appearance = try ctx.unwrap(NSAppearance(named: .aqua), "light appearance")
       let colors: [(String, NSColor)] = [("close", .accentComplement), ("minimize", Swatch.mandarin), ("full screen", .accentSide)]
       for (name, color) in colors {
@@ -176,7 +241,6 @@ extension UISuites {
           }
         }
       }
-      _ = ctx.capture(w, "stoplights-glass")
     }
 
     s.test("stoplight island: only the upper left corner reveals window controls over the page",
