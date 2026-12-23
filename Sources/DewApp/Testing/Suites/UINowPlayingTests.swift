@@ -997,7 +997,7 @@ extension UISuites {
       ctx.expect(NSRect(origin: coverOrigin, size: coverSize).insetBy(dx: 5, dy: 5).contains(miniVideo),
                  "the video lies under the cover, clear of the sliver")
       cover.move(to: coverOrigin)
-      _ = await ctx.poll(timeout: 2, interval: 0.05) {
+      try await ctx.waitUntil("the other app's window over the video", timeout: 2, poll: 0.05) {
         let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         return list.contains { info in
           guard (info[kCGWindowOwnerPID as String] as? Int32) == cover.pid,
@@ -1006,6 +1006,7 @@ extension UISuites {
           return abs(rect.minX - coverOrigin.x) <= 4
         }
       }
+      _ = await ctx.poll(timeout: 0.8) { !mini.occlusionState.contains(.visible) }
       ctx.expect(mini.occlusionState.contains(.visible), "a sliver of the mini-window still shows")
       let covered = NSRect(origin: coverOrigin, size: coverSize).insetBy(dx: -10, dy: -10)
       // In the sidebar, clear of its rows and card: the page's own place shows "Page open in mini-window", whose click

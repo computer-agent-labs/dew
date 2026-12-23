@@ -300,9 +300,9 @@ extension UISuites {
       for opening in [true, false] {
         app.toggleSplitScreen()
         try await ctx.waitUntil("⌘→ \(opening ? "opened" : "closed")", timeout: 2) {
-          app.rightPanel.showing == opening && (sideHost.map { $0.phase == (opening ? .shown : .hidden) } ?? true)
+          app.rightPanel.showing == opening
         }
-        try await self.windowAtRest(ctx, "animations-off \(opening ? "open" : "close") settled", in: w)
+        await ctx.sleep(0.05)  // Far shorter than the slide: a card that still slides is caught on its way.
         if let sideHost {
           ctx.expect(sideHost.phase == (opening ? .shown : .hidden), "animations off: the side card is \(opening ? "there" : "gone") at once",
                      "\(sideHost.phase)")

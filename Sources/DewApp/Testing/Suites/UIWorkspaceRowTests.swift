@@ -949,7 +949,8 @@ extension UISuites {
       row.debugSwipe(token, amount: -0.66, ended: true)
       try await ctx.waitUntil("landed on the light workspace", timeout: 5) { app.currentWorkspace === spaces[1] }
       try await ctx.waitUntil("handed off", timeout: 5) { !row.swipe.isActive && row.swipe.view?.isCovered != true }
-      try await self.windowAtRest(ctx, "post-handoff settled", in: w)
+      // Past the 100 ms page refresh a landing asks for: a second attach would come with it.
+      _ = await ctx.poll(timeout: 0.5) { ShellPerfCounters.browserAttaches > 1 }
       let attaches = ShellPerfCounters.browserAttaches
       ShellPerfCounters.enabled = false
       ctx.log("landing: \(attaches) attach(es)")

@@ -897,6 +897,7 @@ extension CommandTrackSuites {
       for state in states {
         if system.env.settings.settings.shortcutMappingMode != state.mode { system.env.setMappingMode(state.mode) }
         system.env.settings.settings.enableSingleKeyShortcuts = state.singleKeys
+        _ = await ctx.poll(timeout: 0.6) { !b.state.isEditableFocused }
         try await UISuites().windowAtRest(ctx, "typing ring \(state.name) at rest", in: w)
         ctx.expectEqual(app.showsTypingIndicator, state.shows, "\(state.name): ring and typing icon \(state.shows ? "shown" : "hidden")")
         ctx.expect(b.state.isEditableFocused, "\(state.name): the field is still focused (tracking unchanged)")
@@ -2170,7 +2171,7 @@ extension CommandTrackSuites {
     let opened = await ctx.poll(timeout: 3) { c.e2eIsCommandBarOpen }
     if opened {
       _ = await ctx.poll(timeout: 2) { system.monitor.lastCommandBarOpening?.commitPoint != nil }
-      try await UISuites().windowAtRest(ctx, "command bar on screen", in: w)
+      await ctx.sleep(0.4)  // Frames past the 100 ms page refresh: the page left behind must not come back in them.
     }
     for observer in observers { CFRunLoopObserverInvalidate(observer) }
     let samples = sampler.stop()
