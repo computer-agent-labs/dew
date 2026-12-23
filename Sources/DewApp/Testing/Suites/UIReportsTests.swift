@@ -157,6 +157,9 @@ extension UISuites {
       await backend.reports.refresh()
 
       @MainActor func thread(_ code: String, ready id: String) async throws {
+        // The thread before can have the same button: gone first.
+        env.modals.dismiss()
+        try await ctx.waitUntil("the thread before gone", timeout: 3) { E2EViewFrames.taggedView(id, in: w) == nil }
         env.modals.present(.reports(code: code))
         try await ctx.waitUntil("the thread's buttons", timeout: 5) { E2EViewFrames.taggedView(id, in: w) != nil }
         try await self.windowAtRest(ctx, "report thread settled", in: w)

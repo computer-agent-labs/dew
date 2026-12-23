@@ -55,7 +55,7 @@ extension CommandTrackSuites {
       ctx.metric("lazysearch_typing.root_layout_ms_per_key", samples: keys.map(\.rootMs))
 
       // The results settled: the list and the shadow fit them.
-      _ = try await ctx.waitUntilSteady("results settled", timeout: 5, interval: 0.05, consecutiveReads: 3) {
+      _ = try await ctx.waitUntilSteady("results settled", timeout: 5, interval: 0.15, consecutiveReads: 3) {
         model.flatOptions.map(\.id)
       }
       try await UISuites().windowAtRest(ctx, "Lazy Search card settled", in: w)

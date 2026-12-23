@@ -601,6 +601,8 @@ extension UISuites {
       ctx.expect(app.runtime.isPrivate(tab), "the page is private")
       // Turning private makes the page's browser again: let it settle before the error goes on it.
       _ = try await ctx.readyBrowser(d, w, id)
+      // A load that ends after it would clear the error.
+      try await ctx.waitUntil("the private page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
       try await self.windowAtRest(ctx, "private browser settled", in: w)
       tab.liveState.loadState = .loaded(offline)
       let secret = try await RaccoonE2E.open(ctx, w)
@@ -729,7 +731,10 @@ extension UISuites {
           await RaccoonE2E.js(web, "String(typeof window.__raccoonState === 'function' && typeof window.__dew === 'object')") == "true"
         }
         let dealt = await RaccoonE2E.js(web, "String(window.__dew.rows) + ' ' + Array.from(window.__dew.tabs || []).join(',')") ?? "nil"
-        try await self.sidebarAtRest(ctx, "sidebar at rest (\(when))", in: w)
+        // The list's scroll moves no layer animation: its rows' places, still for half a second.
+        try await ctx.waitUntilSteady("the rows hold still (\(when))", consecutiveReads: 11) {
+          pages.map { UIAnchors.visibleFrame("tabRow.row.\($0.id.uuidString)", in: w) }
+        }
         try await ctx.waitUntil("the game told its rows (\(when))", timeout: 5) {
           app.raccoonLayer?.rowsOnScreenNow() == (1 << RaccoonGame.tabCount) - 1 && app.raccoonLayer?.isDark == true
         }

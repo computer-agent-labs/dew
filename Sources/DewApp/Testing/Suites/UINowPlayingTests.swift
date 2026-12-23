@@ -1824,7 +1824,7 @@ extension UISuites {
       let start = w.frame
       await FloatMouse.drag(from: NSPoint(x: start.minX + start.width * 0.25, y: start.maxY - start.height * 0.22), by: CGVector(dx: -90, dy: 60))
       _ = await ctx.poll(timeout: 2, interval: 0.05) { abs(w.frame.minX - start.minX) > 40 }
-      try await self.windowAtRest(ctx, "dragged float settled", in: w)
+      try await ctx.waitUntilSteady("the dragged float holds still") { w.frame }
       ctx.expect(abs(w.frame.minX - start.minX) > 40, "a drag moves the float", "\(w.frame) from \(start)")
       otherInFront("a drag of the float")
       let sized = w.frame

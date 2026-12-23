@@ -390,6 +390,8 @@ extension UISuites {
       for sideWidth in stride(from: CGFloat(260), through: app.rightPanel.maxWidth, by: 20) {
         app.rightPanel.width = sideWidth
         try await self.windowAtRest(ctx, "side width \(Int(sideWidth)) settled", in: w)
+        // The buttons fold in a later layout, with nothing in motion.
+        try await ctx.waitUntilSteady("side width \(Int(sideWidth)): the title's room", interval: 0.1) { [E2EViewFrames.frame("topbar.titleArea", in: w)] }
         guard let room = E2EViewFrames.frame("topbar.titleArea", in: w)?.width else { continue }
         let ownOut = own.filter { shown("topbar.button.own.\($0.rawValue)") }
         if shown("topbar.overflow.titleBar") && !sawTitleFold {
@@ -947,6 +949,9 @@ extension UISuites {
           app.layout.showLeftPanel = true
           app.layout.leftPanelWidth = 350
           try await self.windowAtRest(ctx, "width \(Int(width)) sidebar", in: w)
+          try await ctx.waitUntilSteady("width \(Int(width)): the right-hand buttons", interval: 0.1) {
+            ["topbar.overflow.topBar", "topbar.focusMode", "topbar.dewAgent", "topbar.splitScreen"].map { E2EViewFrames.frames($0, in: w) }
+          }
           let sidebar = docked ? "docked" : "floating"
           ctx.expect(app.layout.showLeftPanel && app.layout.leftPanelFloatingEnabled == !docked && app.layout.leftPanelWidth == 350,
                      "at \(Int(width)) pt the 350 pt sidebar is shown \(sidebar)")
@@ -1291,11 +1296,11 @@ extension UISuites {
       @MainActor func settled(at width: CGFloat) async -> String {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
         var first = folds(), still = 0
-        _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        _ = await ctx.poll(timeout: 2, interval: 0.1) {
           let now = folds()
           still = now == first ? still + 1 : 0
           first = now
-          return still >= 3
+          return still > 3
         }
         return first
       }
@@ -1315,13 +1320,13 @@ extension UISuites {
         w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: width, height: frame.height), display: true)
         // Settled first (in a background run a resize can take a few frames to reach the bar): then it must hold.
         var first = folds(), still = 0
-        _ = await ctx.poll(timeout: 2, interval: 0.05) {
+        _ = await ctx.poll(timeout: 2, interval: 0.1) {
           let now = folds()
           still = now == first ? still + 1 : 0
           first = now
-          return still >= 3
+          return still > 3
         }
-        if still < 3 { try ctx.fail("at \(Int(width)) pt what folds never settled") }
+        if still <= 3 { try ctx.fail("at \(Int(width)) pt what folds never settled") }
         states.insert(first)
         var drifted: String?
         _ = await ctx.poll(timeout: 0.5, interval: 0.05) {
@@ -1949,7 +1954,7 @@ extension UISuites {
       try await ctx.waitUntil("c on the Side", timeout: 3) { app.library.tab(withID: c)?.displayInSideView == true }
       // Its row moves under the Side header as the split screen opens: hovered where it settled.
       await away()
-      try await self.windowAtRest(ctx, "c moved to Side", in: w)
+      try await ctx.waitUntilSteady("c's row under the Side header", interval: 0.1) { await ctx.rowFrame(d, c.uuidString) }
       try await hover(c)
       try await ctx.waitUntil("c's own on the Side", timeout: 3) { own(link, c) != nil }
       NSPasteboard.general.clearContents()
@@ -2436,12 +2441,7 @@ extension E2EContext {
   /// `clickRow` once the row holds still: a spec before may have left the sidebar sliding back in (focus mode turned off
   /// in its cleanup), and a click at where the row was misses it.
   func clickSettledRow(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) async throws {
-    var last = await rowFrame(d, id)
-    _ = await poll(timeout: 3, interval: 0.05) {
-      let now = await self.rowFrame(d, id)
-      defer { last = now }
-      return now != nil && now == last
-    }
+    try await waitUntilSteady("the row holds still", timeout: 3, interval: 0.1) { await self.rowFrame(d, id) }
     try await clickRow(d, w, id)
   }
 }

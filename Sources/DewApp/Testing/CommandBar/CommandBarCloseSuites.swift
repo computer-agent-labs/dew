@@ -90,6 +90,8 @@ extension CommandTrackSuites {
           if round == 1 { openStill = try region("close-rows-\(arm)-bar-up") }
 
           let box = Box()
+          // No layout left over from the bar opening, or it counts as the close's.
+          try await ctx.waitUntilSteady("\(arm): no layouts left", interval: 0.1) { [SidebarCellCounters.layouts, SidebarCellCounters.rootLayouts] }
           let base = (rows: SidebarCellCounters.layouts, rowMs: SidebarCellCounters.layoutMs,
                       roots: SidebarCellCounters.rootLayouts, rootMs: SidebarCellCounters.rootLayoutMs)
           let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue

@@ -1783,13 +1783,13 @@ extension UISuites {
         let bar = try ctx.unwrap(E2EViewFrames.visibleFrame("newPageSearch.bar", in: w), "the New Page's own field")
         ctx.expect(line.minY >= bar.maxY - 1, "the line sits over the New Page's field, not on it", "line \(line), bar \(bar)")
         ctx.capture(w, "tips tour step 1 Lazy Search's line")
-        let appearance = NSApp.appearance
+        let appearance = NSApp.appearance, wasDark = Self.hasAppearance(w, dark: true)
         NSApp.appearance = NSAppearance(named: .darkAqua)
         try await self.waitAppearance(ctx, in: w, dark: true)
         try await self.windowAtRest(ctx, "Lazy Search tour line dark settled", in: w)
         ctx.capture(w, "tips tour step 1 Lazy Search's line dark")
         NSApp.appearance = appearance
-        try await self.waitAppearance(ctx, in: w, dark: appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        try await self.waitAppearance(ctx, in: w, dark: wasDark)
         try await ctx.waitUntil("its panel leaves the screen", timeout: 3) { cardPanel(w) == nil }
         let wanted = try await pickPageTwo(ctx, system, w, playground: home)
         // Self-performed step advances straight to `.done` without a ✓ + Next gate.
