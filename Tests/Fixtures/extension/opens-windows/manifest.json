@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Dew E2E Opens Windows",
   "version": "1.0",
-  "description": "E2E fixture: its popup and its side panel open windows with window.open and keep hold of them.",
+  "description": "E2E fixture: its popup and its side panel open windows, with window.open and from links, and keep hold of them.",
   "permissions": ["sidePanel"],
   "action": {
     "default_popup": "popup.html",

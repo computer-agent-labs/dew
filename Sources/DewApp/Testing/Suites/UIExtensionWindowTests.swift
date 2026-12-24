@@ -43,6 +43,39 @@ extension UISuites {
         return try ctx.unwrap(extensions.popup?.handle, "popup")
       }
 
+      /// A real click on one of its links, once the page holds still.
+      @MainActor func click(_ link: String, to url: String? = nil, in page: any BrowserHandle, _ modifiers: NSEvent.ModifierFlags = []) async throws {
+        try await ctx.waitForJS(page, "typeof window.setLinks === 'function'")
+        _ = try await ctx.js(page, "(setLinks(\(ctx.jsString(url ?? provider))), true)")
+        try await ctx.waitForFrames(page)
+        let point = try await ctx.waitUntilSteady("\(link) holds still") { try await ctx.windowPoint(for: link, handle: page) }
+        await E2EInput.click(at: point, in: try ctx.unwrap(page.view.window, "its window"), modifiers: modifiers)
+      }
+      /// The one page a click opened, loaded. In front, unless the check leaves that open (`anywhere`).
+      @MainActor func opened(_ what: String, anywhere: Bool = false) async throws -> any BrowserHandle {
+        try await ctx.waitUntil("\(what): a page", timeout: 10) { ws.tabs.contains { $0.url?.absoluteString == provider } }
+        let tab = try ctx.unwrap(ws.tabs.first { $0.url?.absoluteString == provider }, what)
+        if !anywhere { try await ctx.waitUntil("\(what): in front", timeout: 5) { d.e2eActiveTabID() == tab.id.uuidString } }
+        try await ctx.waitUntil("\(what): its browser", timeout: 10) { d.e2eBrowser(tabID: tab.id.uuidString) != nil }
+        let page = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), what)
+        try await ctx.waitForJS(page, "typeof window.finish === 'function'", timeout: 10)
+        if !anywhere { try await ctx.waitForFrames(page) }  // a page behind draws none
+        ctx.expectEqual(ws.tabs.count, 2, "\(what): one page")
+        ctx.expect(ctx.popupCards(app).isEmpty, "\(what): no card")
+        return page
+      }
+      @MainActor func closeOpened() async throws {
+        for tab in ws.tabs where tab.id.uuidString != t["a"] { await d.e2eCloseTab(id: tab.id.uuidString) }
+        try await ctx.waitUntil("only the first page", timeout: 5) { ws.tabs.count == 1 }
+        try await ctx.clickSettledRow(d, w, t["a"])
+      }
+      // As in Chrome: a link to a window by name, or one that says so, gives the page its opener. A ⌘- or ⇧-click never does.
+      let links: [(what: String, link: String, modifiers: NSEvent.ModifierFlags, opener: Bool)] = [
+        ("a link with rel=opener", "#opener", [], true), ("a link to a named window", "#named", [], true),
+        ("a plain link", "#plain", [], false), ("a ⌘-clicked link", "#opener", .command, false),
+        ("a ⇧-clicked link", "#opener", .shift, false),
+      ]
+
       try await ctx.step("the popup: a sized window is a card, and the popup closes") {
         try await open(from: try await popup(), "{sized: true}")
         let window = try await card("the popup's window")
@@ -79,6 +112,17 @@ extension UISuites {
         try await ctx.clickSettledRow(d, w, t["a"])
       }
 
+      try await ctx.step("the popup: a clicked link is a page, and the popup closes") {
+        // Its page's opener isn't checked: with the popup closed, the page reads none either way.
+        for (what, link, modifiers, _) in links {
+          try await click(link, in: try await popup(), modifiers)
+          _ = try await opened(what, anywhere: modifiers == .command)
+          try await ctx.waitUntil("\(what): the popup closed", timeout: 5) { extensions.popup == nil }
+          if link == "#named" { ctx.capture(w, "popup-link") }
+          try await closeOpened()
+        }
+      }
+
       let setUp = try await popup()
       try await ctx.waitForJS(setUp, "typeof window.openWindow === 'function'")
       _ = try await ctx.js(setUp, "chrome.runtime.sendMessage({panelOnClick: true}).catch(() => {}).then(() => true)")
@@ -108,6 +152,36 @@ extension UISuites {
         _ = try await ctx.waitForJS(panel, "seen.closed && !seen.answer", timeout: 5)
         ctx.expect(extensions.sidePanels.shown?.handle === panel, "the panel stays")
         ctx.expectEqual(ws.tabs.count, 1, "no page left behind")
+      }
+      try await ctx.step("the side panel: a page from its link has its opener, and answers it, only where Chrome gives one") {
+        for (what, link, modifiers, opener) in links {
+          try await click(link, in: panel, modifiers)
+          let page = try await opened(what, anywhere: modifiers == .command)
+          ctx.expectEqual(try await ctx.js(page, "window.opener !== null").bool, opener, "\(what): its opener")
+          ctx.expect(extensions.sidePanels.shown?.handle === panel, "\(what): the panel stays")
+          if link == "#named" { ctx.capture(w, "panel-link") }
+          if opener {
+            _ = try? await ctx.js(page, "(finish(), true)", userGesture: true, timeout: 3)
+            _ = try await ctx.waitForJS(panel, "seen.answer === 'code-42'", timeout: 5)
+          }
+          try await closeOpened()
+        }
+      }
+      try await ctx.step("the side panel: a named window's link, clicked again, loads in the window already open and brings it to the front") {
+        try await click("#named", in: panel)
+        let page = try await opened("a named window")
+        let tab = d.e2eActiveTabID()
+        try await ctx.clickSettledRow(d, w, t["a"])
+        try await ctx.waitUntil("the first page in front", timeout: 5) { d.e2eActiveTabID() == t["a"] }
+        try await click("#named", to: provider + "?again", in: panel)
+        try await ctx.waitUntil("the named window in front", timeout: 10) { d.e2eActiveTabID() == tab }
+        try await ctx.waitForJS(page, "location.search === '?again' && typeof window.finish === 'function'", timeout: 10)
+        ctx.expectEqual(ws.tabs.count, 2, "no second page")
+        try await ctx.waitForFrames(page)
+        ctx.capture(w, "panel-named-again")
+        _ = try? await ctx.js(page, "(finish(), true)", userGesture: true, timeout: 3)
+        _ = try await ctx.waitForJS(panel, "seen.answer === 'code-42'", timeout: 5)
+        try await closeOpened()
       }
     }
   }

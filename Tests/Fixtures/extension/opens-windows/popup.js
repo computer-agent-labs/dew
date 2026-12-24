@@ -11,3 +11,8 @@ window.openWindow = (url, {sized, later, closing}) => {
   if (later) setTimeout(() => { w.location.href = url; }, later);
   const timer = setInterval(() => { if (w.closed) { clearInterval(timer); seen.closed = true; } }, 50);
 };
+// Where its links go. What a window opened from one posts back is in `seen.answer`, as for window.open.
+window.setLinks = (url) => {
+  seen = {};
+  for (const a of document.querySelectorAll('a')) a.href = url;
+};
