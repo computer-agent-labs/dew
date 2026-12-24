@@ -33,6 +33,10 @@ final class HarnessEntry: NSObject, HarnessHooks {
 
   func trackPointer(_ event: NSEvent) { E2EVirtualPointer.track(event) }
 
+  func postedInBackground(_ event: NSEvent) -> Bool {
+    E2EBackground.enabled && WindowInput.dispatchLog.suffix(128).contains { $0.keyboard && abs($0.timestamp - event.timestamp) < 0.000_001 }
+  }
+
   func leakReferenceTrace(_ addresses: [String]) -> String { E2ELeakTrace.referenceTrace(addresses) }
 
   func registerCommandDriver(_ system: CommandSystem) { system.registerE2EDriverIfNeeded() }

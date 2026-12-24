@@ -1443,6 +1443,61 @@ extension UISuites {
       try await ctx.waitUntil("and it's gone", timeout: 3) { (await state()["questions"] as? [String])?.isEmpty ?? true }
     }
 
+    // With Dew behind another app its window is never key, and the bar held the keys sent to it until it was: an agent's
+    // letters came up when the person next brought Dew forward. Runs in front too, where nothing waits.
+    s.test("dew cli: ui key types into a New Page's search and Lazy Search with Dew behind another app; a person's key there waits",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func text() -> String? { env.currentLazySearchModel()?.searchText }
+      let tree = try await ctx.workspace(d, "Agent keys", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      ctx.onCleanup { env.modals.dismiss() }
+      let page = try ctx.unwrap(tree["a"], "the page")
+      for command in ["newPage", "lazySearch"] {
+        await d.e2eSelectTab(id: page)
+        try await ctx.waitUntil("\(command): the page shown", timeout: 10) { ctx.isDisplayed(d, w, page) }
+        ctx.expectEqual(await dew("run", command).status, 0, "dew run \(command)")
+        try await ctx.waitUntil("\(command): its field has the focus", timeout: 5) {
+          w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+        }
+        ctx.expectEqual(await dew("ui", "key", "x y z").status, 0, "\(command): dew ui key")
+        _ = await ctx.poll(timeout: 2) { text() == "xyz" }
+        ctx.expectEqual(text(), "xyz", "\(command): the keys are in the field, in order")
+        if !w.isKeyWindow {
+          // A person's key: posted with none of an agent's marks (`WindowInput`).
+          let key = try ctx.unwrap(E2EInput.keyEvent(.keyDown, key: try ctx.unwrap(E2EInput.Key.character("p"), "p"), modifiers: [], in: w), "a key")
+          NSApp.postEvent(key, atStart: false)
+          _ = await ctx.poll(timeout: 0.5) { text() != "xyz" }
+          ctx.expectEqual(await dew("ui", "key", "w").status, 0, "\(command): dew ui key after it")
+          _ = await ctx.poll(timeout: 2) { text() == "xyzw" }
+          ctx.expectEqual(text(), "xyzw", "\(command): the agent's next key is in; the person's still waits")
+        }
+        env.modals.dismiss()
+      }
+
+      // Keys sent in the turn that opens it, before its field has the focus: held, then handed over. As `dew ui key` sends
+      // them to a window that isn't key (marked, straight to the window), so only a command's own mark says whose they are.
+      await d.e2eSelectTab(id: page)
+      try await ctx.waitUntil("the page shown again", timeout: 10) { ctx.isDisplayed(d, w, page) }
+      let monitor = try ctx.unwrap(app.commandSystem?.monitor, "the keyboard monitor")
+      let held = monitor.heldForCommandBar, released = monitor.releasedForCommandBar
+      await AgentInput.during {
+        env.run(.lazySearch)
+        for event in "early".flatMap({ CommandTrackSuites.keyEvents($0, in: w) }) {
+          WindowInput.noteSentByAgent(event)
+          w.sendEvent(event)
+        }
+      }
+      _ = await ctx.poll(timeout: 2) { text() == "early" }
+      ctx.expectEqual(text(), "early", "keys sent before the field had the focus, in order")
+      ctx.expect(monitor.heldForCommandBar - held >= 5, "all five were held", "\(monitor.heldForCommandBar - held) events")
+      ctx.expectEqual(monitor.releasedForCommandBar - released, monitor.heldForCommandBar - held, "and every one handed over")
+    }
+
     // The person's pointer resting where the bar's rows open while an agent opens the bar and types: the rows come in
     // under the pointer, and the first row keeps the highlight (before, the row under the pointer took it once the list's
     // 0.2 s block had run out, and ⏎ opened that row). Down moves it as usual; the pointer's first move highlights the row

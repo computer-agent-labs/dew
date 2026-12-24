@@ -15,6 +15,8 @@ enum CommandBarFieldRegistry {
   /// The field of the presentation (`ModalCenter.modalID`) took the keyboard (`KeyboardMonitor` hands it the keys typed
   /// while the bar was opening).
   static var fieldTookKeyboard: ((_ session: UUID?) -> Void)?
+  /// It has the focus, but its window isn't key yet (Dew behind another app): enough for the keys an agent sends it.
+  static var fieldTookFocus: ((_ session: UUID?) -> Void)?
   /// The presentation is still the one showing (a field kept for a dismissed or replaced bar never takes the keyboard).
   static var isCurrentSession: (_ session: UUID?) -> Bool = { _ in true }
   /// The text was first edited in the field of the presentation (`KeyboardMonitor`'s opening timings).
@@ -102,6 +104,7 @@ final class NavigableNSTextField: NSTextField {
       CommandBarFieldRegistry.fieldTookKeyboard?(commandBarSession)
       return
     }
+    CommandBarFieldRegistry.fieldTookFocus?(commandBarSession)
     guard keyWindowObserver == nil else { return }
     keyWindowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {

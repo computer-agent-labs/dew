@@ -226,6 +226,7 @@ final class CommandSystem {
   func uninstall() {
     monitor.uninstall()
     CommandBarFieldRegistry.fieldTookKeyboard = nil
+    CommandBarFieldRegistry.fieldTookFocus = nil
     CommandBarFieldRegistry.fieldDidEdit = nil
     CommandBarFieldRegistry.isCurrentSession = { _ in true }
     viewWarmUp.cancel()

@@ -253,6 +253,7 @@ final class KeyboardMonitor {
       }
     })
     CommandBarFieldRegistry.fieldTookKeyboard = { [weak self] session in self?.commandBarFieldTookKeyboard(session) }
+    CommandBarFieldRegistry.fieldTookFocus = { [weak self] session in self?.commandBarFieldTookFocus(session) }
     CommandBarFieldRegistry.fieldDidEdit = { [weak self] session in self?.commandBarFieldDidEdit(session) }
     CommandBarFieldRegistry.isCurrentSession = { [weak self] session in
       guard let session, let modals = self?.pipeline.env.modals else { return true }
@@ -614,6 +615,9 @@ final class KeyboardMonitor {
   private var commandBarTypeAhead: (modalID: UUID, events: [NSEvent])?
   /// The presentation whose field has taken the keyboard.
   private var focusedCommandBarID: UUID?
+  /// The presentation whose field has the focus in a window that isn't key: an agent's keys go to it already
+  /// (`isForCommandBarWindow`).
+  private var agentKeysCommandBarID: UUID?
   /// Keys held for the command bar, handed to its field, and dropped with a bar that didn't open (E2E diagnostics).
   private(set) var heldForCommandBar = 0
   private(set) var releasedForCommandBar = 0
@@ -645,7 +649,8 @@ final class KeyboardMonitor {
     }
     let modals = pipeline.env.modals
     guard modals.modal?.isLazySearch == true, focusedCommandBarID != modals.modalID,
-          let window = event.window ?? NSApp.keyWindow, showsCommandBar(in: window) else { return false }
+          let window = event.window ?? NSApp.keyWindow, showsCommandBar(in: window),
+          !(agentKeysCommandBarID == modals.modalID && isForCommandBarWindow(event)) else { return false }
     heldForCommandBar += 1
     if lastCommandBarOpening?.session == modals.modalID { lastCommandBarOpening?.heldForField += 1 }
     holdForCommandBar([event])
@@ -759,6 +764,28 @@ final class KeyboardMonitor {
     guard let held, held.modalID == modals.modalID else { return }
     releasedForCommandBar += held.events.count
     repost(held.events)
+  }
+
+  /// The field has the focus, its window not key: the agent's held keys go to it, the person's wait on.
+  private func commandBarFieldTookFocus(_ session: UUID?) {
+    let modals = pipeline.env.modals
+    guard modals.modal?.isLazySearch == true, session == nil || session == modals.modalID else { return }
+    agentKeysCommandBarID = modals.modalID
+    guard let held = commandBarTypeAhead, held.modalID == modals.modalID else { return }
+    let agents = held.events.filter(isForCommandBarWindow)
+    commandBarTypeAhead?.events.removeAll(where: isForCommandBarWindow)
+    releasedForCommandBar += agents.count
+    repost(agents)
+  }
+
+  /// A key a `dew` command sent to the command bar's own window: it can't reach another window, so it needn't wait for
+  /// this one to be key. The person's go to whatever is key, so theirs wait.
+  private func isForCommandBarWindow(_ event: NSEvent) -> Bool {
+    guard let window = event.window, window === CommandBarFieldRegistry.field?.window else { return false }
+#if DEW_E2E
+    if Harness.hooks?.postedInBackground(event) == true { return true }
+#endif
+    return WindowInput.isAgents(event)
   }
 
   /// Back to the front of the event queue, in order: they come through the monitors again, now as typed.

@@ -25,6 +25,9 @@ protocol HarnessHooks: AnyObject {
   func runScriptedImport(spec: String, importer: ImportSystem, app: AppState, reportDirectory: URL)
   /// Every pointer event the app takes, for background mode's own pointer (`E2EVirtualPointer`).
   func trackPointer(_ event: NSEvent)
+  /// A key a background test run posted (`WindowInput.dispatchLog`): its windows are never key, so it stands for one
+  /// that reached its window.
+  func postedInBackground(_ event: NSEvent) -> Bool
   /// What still holds an account's objects after a switch, by address (`E2ELeakTrace`).
   func leakReferenceTrace(_ addresses: [String]) -> String
   /// The E2E command driver, in an E2E run (`E2ECommandDriver`).

@@ -10,13 +10,13 @@ typealias E2EInput = WindowInput
 extension WindowInput {
   /// Recent injected events (monotonic time, keyboard or not): the runner uses them to tell whether a failing step
   /// depended on the foreground (key / mouse input needs the app active and the window key).
-  static private(set) var dispatchLog: [(ns: UInt64, keyboard: Bool)] = []
+  static private(set) var dispatchLog: [(ns: UInt64, keyboard: Bool, timestamp: TimeInterval)] = []
 
   /// Starts `dispatchLog`.
   static func logDispatches() {
     onDispatch = { event in
       let keyboard = [.keyDown, .keyUp, .flagsChanged].contains(event.type)
-      dispatchLog.append((e2eNowNs(), keyboard))
+      dispatchLog.append((e2eNowNs(), keyboard, event.timestamp))
       if dispatchLog.count > 20_000 { dispatchLog.removeFirst(10_000) }
     }
   }

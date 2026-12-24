@@ -1593,6 +1593,37 @@ extension CommandTrackSuites {
       await d.e2eCloseTab(id: pageID)
     }
 
+    s.test("command bar: a person's keys typed before the bar's window is key wait for it, then land in order", timeout: 60,
+           requires: web.union([.foreground])) { ctx in
+      let (_, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let monitor = system.monitor
+      let other = NSWindow(contentRect: NSRect(x: w.frame.midX, y: w.frame.midY, width: 240, height: 120), styleMask: [.titled],
+                           backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      ctx.env.registerOwnWindow(other)
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        other.close()
+        w.makeKeyAndOrderFront(nil)
+      }
+      other.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("another window is key", timeout: 3) { other.isKeyWindow && !w.isKeyWindow }
+      system.env.modals.present(.lazySearch(LazySearchRequest()))
+      try await ctx.waitUntil("the bar's field has the focus, its window not key", timeout: 3) {
+        w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true && !w.isKeyWindow
+      }
+      @MainActor func text() -> String? { system.env.currentLazySearchModel()?.searchText }
+      let held = monitor.heldForCommandBar
+      await E2EInput.type("abc", in: w)
+      _ = await ctx.poll(timeout: 0.5) { text() != "" }
+      ctx.expectEqual(text(), "", "nothing in the field while another window is key")
+      ctx.expect(monitor.heldForCommandBar > held && !w.isKeyWindow, "the keys wait", "held \(monitor.heldForCommandBar - held)")
+      w.makeKeyAndOrderFront(nil)
+      _ = await ctx.poll(timeout: 2) { text() == "abc" }
+      ctx.expectEqual(text(), "abc", "its window key: the keys land, in order")
+    }
+
     // ⌘T's New Page hides the page left behind once the window has committed its first frame: that frame
     // goes out without the hide's work, and must not show the old page. On a red page, as the window server shows the
     // window: no frame from the card's first on has red beside it, in place and deferred; then the page's view is hidden.
@@ -1677,7 +1708,7 @@ extension CommandTrackSuites {
     // search's field, what's typed kept, and in Modern leaves and brings back that search; in Modern, Space opens the
     // floating bar too. ⇧⌘T reopens a closed page in both, as in Chrome.
     s.test("command bar: ⌘J opens the quick search over a page and closes it again in Classic and Modern, ⌘T the New Page's own search (⌘J there: Classic stays in its field, Modern leaves and brings it back), Space the quick search in Modern",
-           timeout: 120, requires: web.union([.foreground])) { ctx in
+           timeout: 120, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
