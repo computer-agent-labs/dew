@@ -116,17 +116,18 @@ final class GuidePlayer {
     windowClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: app.window, queue: .main) {
       [weak self] _ in MainActor.assumeIsolated { self?.end() }
     }
-    // Nothing runs while Dew is in the back: the timer stops, and starts again when it's in front.
+    // Nothing runs while Dew is in the back: the timer stops, and starts again when it's in front. Dew in front is
+    // `PanelKeyboard.appIsActive`: a test run that counts Dew as in front keeps the guide going when AppKit resigns it.
     appActivity = [
       NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.pause() }
+        MainActor.assumeIsolated { if !PanelKeyboard.appIsActive { self?.pause() } }
       },
       NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.resume() }
       },
     ]
     begin(0)
-    if NSApp.isActive { resume() } else { pause() }
+    if PanelKeyboard.appIsActive { resume() } else { pause() }
   }
 
   /// 6 times a second: the conditions, finding the control, drawing. While a mouse button is down it runs 30 times a
@@ -201,9 +202,10 @@ final class GuidePlayer {
 
   /// Esc ends the guide only when nothing else would take it: in the guide's window while it's key, with no Dew panel
   /// open (Lazy Search, Settings, a sheet close first), no field with the keyboard (a rename, Find, a popover's name) and
-  /// not the page (its own Esc, a video). Otherwise it goes on as if there were no guide.
+  /// not the page (its own Esc, a video). Otherwise it goes on as if there were no guide. Key as the window's controller
+  /// has it (`AppState.isKeyWindow`), which a test run counting Dew as in front gives the window it brings forward.
   private func escapeEndsGuide(_ event: NSEvent) -> Bool {
-    guard let app, let env, let window = app.window, event.window === window, window.isKeyWindow, env.modals.modal == nil else { return false }
+    guard let app, let env, let window = app.window, event.window === window, app.isKeyWindow, env.modals.modal == nil else { return false }
     let responder = window.firstResponder
     if responder is NSText { return false }
     if let view = responder as? NSView {
@@ -276,7 +278,7 @@ final class GuidePlayer {
     }
     guard !card.finished, stepIndex < guide.steps.count else { return }
     // Paused while Dew isn't in front (or the window is minimized): nothing moves on, nothing is drawn.
-    guard NSApp.isActive, window.isVisible, !window.isMiniaturized else {
+    guard PanelKeyboard.appIsActive, window.isVisible, !window.isMiniaturized else {
       markWindow?.orderOut(nil)
       cardPanel?.orderOut(nil)
       pointedAt = nil

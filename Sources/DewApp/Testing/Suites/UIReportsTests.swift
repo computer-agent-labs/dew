@@ -200,7 +200,7 @@ extension UISuites {
     }
 
     s.test("reports: a Dew team reply's Show me opens Settings at the switch and points at it as the Dew team, with its ✓ once it's flipped; a sidebar control shows in a hidden sidebar; a button this version doesn't know is a line above the others; a reply's buttons sit side by side at one width, trailing, their titles whole",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

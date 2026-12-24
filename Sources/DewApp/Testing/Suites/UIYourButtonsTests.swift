@@ -2386,9 +2386,10 @@ extension UISuites {
     }
 
     // A built-in keeps its guide anchor wherever it's moved (`ButtonLayout.BuiltIn.anchorID`): a guide pointing at Ask
-    // Dew Agent boxes it in the title pill, then in the sidebar's row. The player draws only while Dew is in front.
+    // Dew Agent boxes it in the title pill, then in the sidebar's row. The player draws only while Dew is in front, which
+    // a background run counts it as (`PanelKeyboard.appIsActive`).
     s.test("your buttons: a guide's box finds Ask Dew moved into the title pill and into the sidebar's row",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

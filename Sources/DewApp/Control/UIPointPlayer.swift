@@ -199,7 +199,7 @@ final class UIPointPlayer {
     let held = NSEvent.pressedMouseButtons != 0
     if held != fast { schedule(fast: held) }
     for entry in book.entries {
-      guard let app = apps[entry.window]?.app, let window = app.window, NSApp.isActive, window.isVisible, !window.isMiniaturized else {
+      guard let app = apps[entry.window]?.app, let window = app.window, PanelKeyboard.appIsActive, window.isVisible, !window.isMiniaturized else {
         hide(entry.key)
         continue
       }
