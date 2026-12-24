@@ -46,14 +46,14 @@ extension UISuites {
       app.setBoolPreference(.showUrlInTitleBar, true)
       app.sidebarPlacement = .right
       try await ctx.waitUntil("right sidebar", timeout: 5) { (frame("sidebar")?.midX ?? 0) > w.frame.width / 2 }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "right sidebar settled", in: w)
       ctx.capture(w, "sidebar-address-before")
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
       env.modals.present(.accountPreferences(.appearance))
       let choice = try await ctx.visibleControl("preferences.addressBar.sidebar", in: w, "Sidebar card", scrollingIn: "preferences.appearance.list")
       await E2EInput.click(at: CGPoint(x: choice.midX, y: choice.midY), in: w)
       try await ctx.waitUntil("selected sidebar card", timeout: 4) { app.preferences.addressBarInSidebar }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "settings settled", in: w)
       ctx.capture(w, "sidebar-address-settings")
       env.modals.dismiss()
       let model = try ctx.unwrap(app.extensions?.model, "extensions")
@@ -70,7 +70,7 @@ extension UISuites {
           let navOK = back.minY >= area.maxY && back.maxY <= toggle.minY
           return navOK && area.width > 32 && column.contains(area) && (column.midX > w.frame.width / 2) == (position == .right)
         }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "address in the sidebar settled", in: w)
         let geometry = ShellGeometry(.shell(of: app, windowSize: w.frame.size))
         ctx.expect(!geometry.showsTopBarMainSegment && !geometry.input.topBarDocked, "the page has no top bar")
         if position == .right {
@@ -91,7 +91,7 @@ extension UISuites {
       for position in [SidebarPlacement.right, .left] {
         app.sidebarPlacement = position
         app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "sidebar \(position.rawValue) at its default width", in: w)
         let divider = try ctx.unwrap(frame("sidebar.divider"), "resize handle")
         let direction: CGFloat = position == .right ? 1 : -1
         let from = NSPoint(x: divider.midX + direction * 2, y: divider.midY)
@@ -114,7 +114,7 @@ extension UISuites {
         let released = ProcessInfo.processInfo.systemUptime
         ctx.expect(tableWidths.count == 1, "narrowing the sidebar clips its list without reflowing rows")
         ctx.expect(list.main.scroll.frame.width == list.bounds.width, "the rows fit the list on release")
-        await ctx.sleep(0.7)
+        await ctx.sleep(0.7)  // the release's card steps and the page's final fit, counted by the probe
         probe.stop()
         ctx.log("Sidebar \(position.rawValue) card steps \(probe.cardSteps), page resizes \(probe.resizes), drag region rebuilds \(rebuilt)")
         ctx.expect(probe.cardSteps > 1 && probe.resizes <= probe.cardSteps + 1, "at most one resize per card step and one final fit")
@@ -134,7 +134,7 @@ extension UISuites {
       app.sidebarPlacement = .right
       for width in [350, 260, 225, 180] {
         app.layout.leftPanelWidth = CGFloat(width)
-        await ctx.sleep(0.35)
+        try await self.windowAtRest(ctx, "sidebar at \(width) pt", in: w)
         let nav = try ctx.unwrap(frame("topbar.back"), "back at \(width)")
         let title = try ctx.unwrap(frame("topbar.titleArea"), "address at \(width)")
         let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "toggle at \(width)")
@@ -146,16 +146,16 @@ extension UISuites {
         ctx.capture(w, "sidebar-right-w\(width)")
       }
       app.layout.leftPanelWidth = Metrics.sidebarDefaultWidth
-      await ctx.sleep(0.35)
+      try await self.windowAtRest(ctx, "sidebar at its default width", in: w)
       // Capture edge-to-edge (auto-hide top bar) with stoplights & URL in right sidebar.
       app.setBoolPreference(.enableAutoHideTopbar, true)
-      await ctx.sleep(0.45)
+      try await self.windowAtRest(ctx, "top bar auto-hidden", in: w)
       ctx.capture(w, "sidebar-right-edge")
       app.setBoolPreference(.enableAutoHideTopbar, false)
-      await ctx.sleep(0.35)
+      try await self.windowAtRest(ctx, "top bar back", in: w)
       for mode in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = mode
-        await ctx.sleep(0.6)
+        try await self.waitAppearance(ctx, in: w, dark: mode == .dark)
         ctx.capture(w, "sidebar-address-\(mode.rawValue)")
       }
       // The top-right corner can be covered by macOS notifications.
@@ -220,7 +220,9 @@ extension UISuites {
         app.setTopBarShowing(false)
       }
       await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height - 0.5), in: w)
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) {
+        app.layout.showTopBar || app.chrome.topBarShowing || frame("topbar.titleArea") != nil
+      }
       ctx.expect(!app.layout.showTopBar && !app.chrome.topBarShowing && frame("topbar.titleArea") == nil,
                  "top-edge hover cannot move the address")
       for position in [SidebarPlacement.left, .right] {
@@ -228,7 +230,7 @@ extension UISuites {
         let edge = position == .right ? w.frame.width - 0.5 : 0.5
         for _ in 0..<3 where !app.layout.showLeftPanel {
           await E2EInput.hover(to: CGPoint(x: edge, y: w.frame.height / 2), in: w)
-          await ctx.sleep(0.12)
+          _ = await ctx.poll(timeout: 0.12) { app.layout.showLeftPanel }
         }
         try await ctx.waitUntil("edge reveals the address and navigation inside the floating sidebar", timeout: 4) {
           guard let column = frame("sidebar"), let address = frame("topbar.titleArea"),
@@ -236,7 +238,7 @@ extension UISuites {
           return app.focus.focusMode && app.layout.showLeftPanel && !app.chrome.topBarShowing
             && column.contains(address) && column.contains(back) && page.midX > column.minX && page.midX < column.maxX
         }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "floating sidebar out", in: w)
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "focus-address-\(position.rawValue)")
         app.layout.showingExtensionPopover = true
         await E2EInput.hover(to: CGPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
@@ -392,7 +394,7 @@ extension UISuites {
         try await ctx.waitUntil("the sidebar is \(Int(width)) pt", timeout: 3) {
           frame("sidebar").map { abs($0.maxX - width) < 0.5 } == true && frame("topbar.dewAgent") != nil
         }
-        await ctx.sleep(0.2)
+        try await self.windowAtRest(ctx, "the row at \(Int(width)) pt", in: w)
         // The sidebar button and Ask Dew, the row's last, whole: Ask Dew its words on its key wherever they fit (with
         // Lazy Search's button gone, from 240 pt), its glyph on it where they don't (the narrowest sidebar), never
         // squeezed between. The glyph's key is a fixed plate and gap, so swapping the glyph never changes the fold.
@@ -441,7 +443,7 @@ extension UISuites {
       try await ctx.waitUntil("the drop area shows at 350 pt", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.maxLeftPanelWidth) < 0.5 } == true && line() != nil
       }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the drop area at 350 pt", in: w)
       let start = try ctx.unwrap(line(), "Main's drop area")
       ctx.expect(abs(start.row - start.text) < 0.5, "at 350 pt its row fits its text", "row \(start.row), text \(start.text)")
 
@@ -449,7 +451,7 @@ extension UISuites {
       var heights = Set<CGFloat>(), wrong: [String] = []
       for x in Array(stride(from: high, through: low, by: -1)) + Array(stride(from: low, through: high, by: 1)) {
         app.sidebar.liveResizeWidth = CGFloat(x)
-        await ctx.sleep(1.0 / 60)
+        await ctx.sleep(1.0 / 60)  // a drag's pace: one width a frame
         guard let now = line() else { continue }
         heights.insert(now.text)
         if abs(now.row - now.text) >= 0.5 { wrong.append("\(x) pt (table \(Int(now.table))): row \(now.row), text \(now.text)") }
@@ -465,7 +467,7 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar sprang to 180 pt", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
       }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the spring settled at 180 pt", in: w)
       let end = try ctx.unwrap(line(), "Main's drop area at 180 pt")
       ctx.expect(abs(end.row - end.text) < 0.5, "after the release at 180 pt its row fits its text", "row \(end.row), text \(end.text)")
       _ = ctx.capture(w, "drop-area-narrow")
@@ -510,7 +512,7 @@ extension UISuites {
       // An update: the card takes the bottom place, the list (and its pinned row) above it.
       app.readyUpdateVersion = "9.9.9"
       try await ctx.waitUntil("the update card shows", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady", in: w) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the update card settled", in: w)
       let card = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card")
       let pushed = try ctx.unwrap(pill(container.main), "pinned pill over the card")
       ctx.log("update card \(card), pinned pill \(pushed)")
@@ -554,7 +556,7 @@ extension UISuites {
       try await ctx.waitUntil("the sidebar is at its narrowest", timeout: 3) {
         E2EViewFrames.frame("sidebar", in: w).map { abs($0.maxX - LayoutState.minLeftPanelWidth) < 0.5 } == true
       }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the sidebar settled at its narrowest", in: w)
       let narrow = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card at the narrowest")
       let column = try ctx.unwrap(pill(container.main), "pinned pill at the narrowest").insetBy(dx: TabListContainerView.bleed, dy: 0)
       ctx.expect(narrow.minX >= column.minX - 0.5 && narrow.maxX <= column.maxX + 0.5, "at the narrowest the card stays in the pages' column",
@@ -578,7 +580,7 @@ extension UISuites {
       ctx.onCleanup { app.crashNote = noteBefore; app.services.updateCardAnswering = false; app.readyUpdateVersion = nil }
       app.crashNote = CrashNote(kind: .pageCrashed, runLaunchedAt: Date())
       app.readyUpdateVersion = "9.9.9"
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { E2EViewFrames.frame("sidebar.updateReady", in: w) != nil }
       ctx.expect(E2EViewFrames.frame("sidebar.updateReady", in: w) == nil, "the crash note keeps its place over Update ready")
       app.services.updateCardAnswering = true
       try await ctx.waitUntil("Check for updates' answer takes the crash note's place", timeout: 3) {
@@ -589,7 +591,7 @@ extension UISuites {
       app.updateCardState = .downloading(version: "9.9.10")
       try await ctx.waitUntil("Restart's Downloading… in the card", timeout: 3) { E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) != nil }
       app.services.updateCardAnswering = false
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 0.8) { E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) == nil }
       ctx.expect(E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) != nil,
                  "Downloading… keeps the place when the answer's hold ends (the crash note doesn't take it back)")
       app.updateCardState = .ready
@@ -613,11 +615,11 @@ extension UISuites {
         app.layout.updateHoldsSidebar && E2EViewFrames.frame("sidebar.updateReady.spinner", in: w) != nil
       }
       // A slow check: Checking… past the 5 s keeps it out until the answer.
-      await ctx.sleep(6)
+      _ = await ctx.poll(timeout: 6) { !(app.layout.updateHoldsSidebar && app.services.updateCardAnswering) }
       ctx.expect(app.layout.updateHoldsSidebar && app.services.updateCardAnswering, "Checking… for 6 s keeps the sidebar held out")
       app.updateCardState = .upToDate(version: "9.9.9")
       reveal.cardChanged(to: .upToDate(version: "9.9.9"))
-      await ctx.sleep(4)
+      _ = await ctx.poll(timeout: 4) { !app.layout.updateHoldsSidebar }
       ctx.expect(app.layout.updateHoldsSidebar, "the answer holds it out for the full time (4 s after it)")
       app.updateCardState = .ready
       reveal.cardChanged(to: .ready)
@@ -629,7 +631,7 @@ extension UISuites {
       let mainClip = container.main.scroll.contentView, table = try ctx.unwrap(container.main.scroll.documentView as? NSTableView, "Main's table")
       mainClip.scroll(to: NSPoint(x: mainClip.bounds.minX, y: table.rect(ofRow: table.numberOfRows - 1).maxY - mainClip.bounds.height))
       container.main.scroll.reflectScrolledClipView(mainClip)
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "Main scrolled to its end", in: w)
       let height = container.main.frame.height
       let last = try ctx.unwrap(await ctx.rowFrame(d, order(.main).last ?? ""), "the last page's row")
       let drag = await E2EDragGesture.begin(at: NSPoint(x: last.minX + last.width * 0.3, y: last.midY), in: w)
@@ -641,12 +643,12 @@ extension UISuites {
                  "\(height) before, \(container.main.frame.height) now, list \(container.bounds.height)")
       await drag.release()
       try await ctx.waitUntil("the page is let go", timeout: 3) { app.sidebar.tabDrag == nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the drop settled", in: w)
 
       // A short Side section under a long Main: whole, on the list's bottom edge, its New Side Page row in the bottom place.
       for id in o.suffix(2) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       try await ctx.waitUntil("two pages in the Side section", timeout: 5) { order(.side).count == 2 && container.sideTop != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the Side section settled", in: w)
       if let top = container.sideTop, let rows = container.side.scroll.documentView as? NSTableView {
         let end = top + rows.rect(ofRow: rows.numberOfRows - 1).maxY
         ctx.expect(abs(end - container.bounds.height) < 0.5, "a short Side section ends on the list's bottom edge",
@@ -660,7 +662,7 @@ extension UISuites {
       }
       // The split screen's page may have scrolled the Side section to its end, where New Side Page is in its own place:
       // back to its top.
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the long Side section settled", in: w)
       let clip = container.side.scroll.contentView
       clip.scroll(to: .zero)
       container.side.scroll.reflectScrolledClipView(clip)
@@ -785,7 +787,7 @@ extension UISuites {
       try await ctx.waitUntil("no ⋯ off the title", timeout: 2) { E2EViewFrames.frame("workspaceTitle.more", in: w) == nil }
       await E2EInput.hover(to: center(title), in: w)
       try await ctx.waitUntil("the ⋯ on the hovered title", timeout: 2) { E2EViewFrames.frame("workspaceTitle.more", in: w) != nil }
-      await ctx.sleep(0.25)
+      try await self.windowAtRest(ctx, "the ⋯ settled", in: w)
       let more = try ctx.unwrap(E2EViewFrames.frame("workspaceTitle.more", in: w), "the ⋯")
       ctx.expect(more.maxX <= title.maxX + 0.5, "the ⋯ at the title's end", "⋯ \(more), title \(title)")
       // The tagged frame has the title's 5 pt above and below the box: near the box's own corner.
@@ -813,7 +815,8 @@ extension UISuites {
       try await ctx.waitUntil("the icon picker shows", timeout: 3) {
         ws.liveState.editingAttribute == .icon && E2EViewFrames.frame("workspaceSettings.iconPicker", in: p3) != nil
       }
-      await ctx.sleep(0.4)
+      try await ctx.waitUntilSteady("the popover at the picker's size") { p3.frame }
+      try await self.windowAtRest(ctx, "the icon picker settled", in: p3)
       // The picker takes the settings section's place, the popover as wide and taller for it (the settings alone end
       // under their extension tiles).
       ctx.expect(abs(p3.frame.width - settingsSize.width) < 1 && p3.frame.height >= settingsSize.height - 1,
@@ -825,7 +828,8 @@ extension UISuites {
 
       // A click on the title closes the popover (it doesn't reopen).
       await E2EInput.click(at: center(title), in: w)
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the popover closes", timeout: 2) { popover() == nil && ws.liveState.editingAttribute == nil }
+      _ = await ctx.poll(timeout: 0.5) { popover() != nil || ws.liveState.editingAttribute != nil }
       ctx.expect(popover() == nil && ws.liveState.editingAttribute == nil, "a click on the title closes the popover")
     }
   }

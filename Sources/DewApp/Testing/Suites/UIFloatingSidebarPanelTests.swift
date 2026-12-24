@@ -71,7 +71,7 @@ extension UISuites {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
         try await action()
-        await ctx.sleep(settle)
+        await ctx.sleep(settle)  // the frames sampled through the motion's end
       }
       /// The panel, when any of it is in the window.
       @MainActor func panel() -> NSRect? { sidebar().flatMap { $0.maxX > 0 ? $0 : nil } }
@@ -87,7 +87,8 @@ extension UISuites {
         let mode = focusMode ? "focus mode" : "collapsed"
         if focusMode {
           app.setFocusMode(true)
-          await ctx.sleep(1.2)
+          _ = await ctx.poll(timeout: 1.2) { !layout.showLeftPanel && layout.leftPanelFloatingEnabled && panel() == nil }
+          try await self.windowAtRest(ctx, "\(mode): hidden, settled", in: w)
         } else if let docked = sidebar(), !layout.leftPanelFloatingEnabled, layout.showLeftPanel {
           // Hiding the docked column: it slides out at its own size; it never takes the panel's on the way.
           let sizes = Sizes()
@@ -102,7 +103,8 @@ extension UISuites {
         } else {
           ctx.log("\(mode): the sidebar wasn't docked and shown at the start: the docked hide isn't checked")
           app.setLeftPanel(showing: false, floating: true)
-          await ctx.sleep(1.2)
+          _ = await ctx.poll(timeout: 1.2) { !layout.showLeftPanel && layout.leftPanelFloatingEnabled && panel() == nil }
+          try await self.windowAtRest(ctx, "\(mode): hidden, settled", in: w)
         }
         ctx.expect(!layout.showLeftPanel && layout.leftPanelFloatingEnabled, "\(mode): the sidebar is hidden")
         ctx.expect(panel() == nil && sidebar() != nil, "\(mode): hidden, the panel is past the window's left edge (still mounted)",
@@ -144,7 +146,7 @@ extension UISuites {
           } else if edgeWorks {
             for _ in 0..<3 where !layout.showLeftPanel {
               await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
-              await ctx.sleep(0.12)
+              _ = await ctx.poll(timeout: 0.12) { layout.showLeftPanel }
             }
             try await ctx.waitUntil("\(mode): the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
             byEdge = true
@@ -203,7 +205,7 @@ extension UISuites {
           env.setOverrideMode(false)
         } else if byEdge {
           await E2EInput.hover(to: NSPoint(x: width + inset / 2, y: height / 2), in: w)
-          await ctx.sleep(0.4)
+          _ = await ctx.poll(timeout: 0.4) { !layout.showLeftPanel }
           ctx.expect(layout.showLeftPanel, "\(mode): the pointer on the panel's right end keeps it open")
           await E2EInput.hover(to: NSPoint(x: beside + 200, y: height / 2), in: w)
         } else {
@@ -214,7 +216,7 @@ extension UISuites {
         try await ctx.waitUntil("\(mode): the panel is past the window's edge", timeout: 2) { panel() == nil }
         ctx.expectEqual(card(), cardBefore, "\(mode): the page's card is where it was")
         if focusMode { app.setFocusMode(false) }
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "\(mode): done, settled", in: w)
       }
     }
 
@@ -236,13 +238,15 @@ extension UISuites {
         NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
       }
       app.setLeftPanel(showing: false, floating: true)
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+      try await self.windowAtRest(ctx, "the sidebar hidden, settled", in: w)
       workspace.liveState.editingAttribute = .settings
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 0.8) { popover() != nil }
       ctx.expect(popover() == nil, "hidden: no popover yet", popover().map { NSStringFromRect($0.frame) } ?? "")
       withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
       try await ctx.waitUntil("shown: Workspace Settings opens", timeout: 3) { popover() != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the sidebar out", in: w)
+      try await ctx.waitUntilSteady("the popover in place") { popover()?.frame }
       let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "workspace title")
       let titleOnScreen = w.convertToScreen(title)
       let frame = try ctx.unwrap(popover(), "popover").frame
@@ -299,13 +303,14 @@ extension UISuites {
                                 ("divider", divider.id, "dividerRow.\(divider.id.uuidString)")] {
         app.setLeftPanel(showing: false, floating: true)
         try await ctx.env.ensureForeground(w)
-        await ctx.sleep(0.8)
+        try await ctx.waitUntil("\(what): the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+        try await self.windowAtRest(ctx, "\(what): the sidebar hidden, settled", in: w)
         for _ in 0..<3 where !layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
-          await ctx.sleep(0.12)
+          _ = await ctx.poll(timeout: 0.12) { layout.showLeftPanel }
         }
         try await ctx.waitUntil("\(what): the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(what): the floating sidebar out", in: w)
         let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "the \(what)'s row")
         await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
         // A move off the panel to the key window, then at once what its menu's Change Icon asks (`Menus`): the hover's
@@ -316,7 +321,7 @@ extension UISuites {
         try await ctx.waitUntil("\(what): the picker opens", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
         ctx.expect(layout.showingLeftPanelPopover, "\(what): the picker holds the sidebar")
         // Past the hover's 100 ms, before any other move: the hide set off before the picker opened didn't run.
-        await ctx.sleep(0.25)
+        _ = await ctx.poll(timeout: 0.25) { !(layout.showLeftPanel && layout.sidebarVisible) }
         ctx.expect(layout.showLeftPanel && layout.sidebarVisible, "\(what): the hide set off before it opened didn't run")
         shot("icon-picker-\(what)-opened")
         let (pw, iconsTab) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the \(what)'s picker")
@@ -325,19 +330,21 @@ extension UISuites {
         let onTab = pw.convertPoint(toScreen: NSPoint(x: iconsTab.midX, y: iconsTab.midY))
         await E2EInput.hover(to: w.convertPoint(fromScreen: onTab), in: w)
         await E2EInput.hover(to: NSPoint(x: iconsTab.midX, y: iconsTab.midY), in: pw)
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // the pointer rests on the tab before the click, as a hand's does
         await E2EInput.click(at: NSPoint(x: iconsTab.midX, y: iconsTab.midY), in: pw)
         let symbols = {
           let values = E2EViewFrames.ids(prefix: prefix, in: pw).map { $0.dropFirst(prefix.count) }
           return !values.isEmpty && values.allSatisfy { $0.allSatisfy(\.isASCII) }
         }
         try await ctx.waitUntil("\(what): the click switches to the Icons tab", timeout: 2) { symbols() }
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { windowShowing("iconPicker.tab.Icons")?.0 !== pw || !layout.sidebarVisible }
         ctx.expect(windowShowing("iconPicker.tab.Icons")?.0 === pw, "\(what): the picker is still open after the tab switch")
         ctx.expect(layout.sidebarVisible, "\(what): the sidebar is still out after the tab switch")
         // Over the page, far from the sidebar: still held.
         await E2EInput.hover(to: away, in: w)
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) {
+          !(layout.showLeftPanel && layout.sidebarVisible) || windowShowing("iconPicker.tab.Icons") == nil
+        }
         ctx.expect(layout.showLeftPanel && layout.sidebarVisible, "\(what): the sidebar stays out while the picker is open")
         ctx.expect(windowShowing("iconPicker.tab.Icons") != nil, "\(what): the picker stays open")
         shot("icon-picker-\(what)-icons-tab-pointer-on-page")
@@ -371,7 +378,8 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Floating icon real", tree: [("r1", []), ("r2", [])])
       for name in ["r2", "r1"] {
         try await ctx.clickRow(d, w, t[name])
-        await ctx.sleep(1.0)
+        _ = try await ctx.readyBrowser(d, w, t[name], fixtureReady: false)
+        try await self.windowAtRest(ctx, "\(name) shown", in: w)
       }
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
       let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
@@ -385,7 +393,8 @@ extension UISuites {
       let folder = try ctx.unwrap(workspace.folders.first, "the folder")
       app.setLeftPanel(showing: false, floating: true)
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+      try await self.windowAtRest(ctx, "the sidebar hidden, settled", in: w)
       let screenHeight = try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY
       /// A real pointer event at `point` in `window` (through the window server).
       @MainActor func post(_ type: CGEventType, _ point: NSPoint, in window: NSWindow, button: CGMouseButton = .left) {
@@ -398,13 +407,13 @@ extension UISuites {
         for i in 1...steps {
           let k = CGFloat(i) / CGFloat(steps)
           post(.mouseMoved, NSPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k), in: window)
-          await ctx.sleep(1.0 / 60)
+          await ctx.sleep(1.0 / 60)  // a hand's pace: 60 moves a second
         }
       }
       @MainActor func key(_ code: CGKeyCode) async {
         for down in [true, false] {
           E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
-          await ctx.sleep(0.03)
+          await ctx.sleep(0.03)  // a key's press and release, as typed
         }
       }
       let content = try ctx.unwrap(w.contentView, "content view")
@@ -413,11 +422,11 @@ extension UISuites {
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
       await glide(from: middle, to: NSPoint(x: 0.5, y: height / 2), in: w)
       try await ctx.waitUntil("the real pointer at the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the floating sidebar out", in: w)
       let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
       let onRow = NSPoint(x: row.midX, y: row.midY)
       await glide(from: NSPoint(x: 0.5, y: height / 2), to: onRow, in: w)
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // the pointer rests on the row before the right-click, as a hand's does
       let tracking = MenuTracking()
       let observers = [
         NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { _ in
@@ -432,14 +441,14 @@ extension UISuites {
       ]
       ctx.onCleanup { observers.forEach { NotificationCenter.default.removeObserver($0) } }
       post(.rightMouseDown, onRow, in: w, button: .right)
-      await ctx.sleep(0.05)
+      await ctx.sleep(0.05)  // a click's press and release
       post(.rightMouseUp, onRow, in: w, button: .right)
       try await ctx.waitUntil("the folder's menu opens", timeout: 3) { tracking.began }
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // macOS's menu tracking takes keys once it has drawn (nothing in the app says when)
       // "Ch" picks Change Icon by type-select (Copy All Links is the other C), Return runs it.
       await key(8)
       await key(4)
-      await ctx.sleep(0.2)
+      await ctx.sleep(0.2)  // type-select picks the row before Return
       await key(36)
       do {
         try await ctx.waitUntil("Change Icon opens the picker", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
@@ -454,7 +463,7 @@ extension UISuites {
           """)
         throw error
       }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the picker settled", in: try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the picker").0)
       let (pw, iconsTab) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the picker")
       let tabInW = w.convertPoint(fromScreen: pw.convertPoint(toScreen: NSPoint(x: iconsTab.midX, y: iconsTab.midY)))
       // As reported: down the sidebar over a page's row first, resting there (its hover card comes), then over to
@@ -466,12 +475,12 @@ extension UISuites {
       try await ctx.waitUntil("resting on page r2's row brings its hover card", timeout: 3) {
         NSApp.windows.contains { $0.isVisible && $0 is PageHoverCardWindow }
       }
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // resting on the row with its hover card up
       await glide(from: onPage, to: tabInW, in: w, steps: 30)
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // the pointer rests on the tab before the click, as a hand's does
       ctx.log("before the click: picker key \(pw.isKeyWindow), main key \(w.isKeyWindow), sidebar shown \(layout.showLeftPanel) visible \(layout.sidebarVisible)")
       post(.leftMouseDown, tabInW, in: w)
-      await ctx.sleep(0.06)
+      await ctx.sleep(0.06)  // a click's press and release
       post(.leftMouseUp, tabInW, in: w)
       let prefix = "workspaceSettings.iconCell."
       let symbols = {
@@ -479,13 +488,15 @@ extension UISuites {
         return !values.isEmpty && values.allSatisfy { $0.allSatisfy(\.isASCII) }
       }
       _ = await ctx.poll(timeout: 1) { symbols() }
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) {
+        windowShowing("iconPicker.tab.Icons")?.0 !== pw || !symbols() || !layout.sidebarVisible
+      }
       ctx.log("after the click: picker shown \(windowShowing("iconPicker.tab.Icons") != nil), Icons tab \(symbols()), sidebar shown \(layout.showLeftPanel) visible \(layout.sidebarVisible)")
       ctx.expect(windowShowing("iconPicker.tab.Icons")?.0 === pw, "the picker is still open after a real click on its Icons tab")
       ctx.expect(symbols(), "the click switched to the Icons tab")
       ctx.expect(layout.sidebarVisible, "the sidebar is still out after the click")
       await glide(from: tabInW, to: NSPoint(x: content.bounds.maxX - 60, y: height / 2), in: w)
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 0.8) { windowShowing("iconPicker.tab.Icons") == nil || !layout.sidebarVisible }
       ctx.expect(windowShowing("iconPicker.tab.Icons") != nil && layout.sidebarVisible, "with the pointer over the page, both stay")
       await key(53)
       try await ctx.waitUntil("Esc closes the picker", timeout: 3) { windowShowing("iconPicker.tab.Icons") == nil }
@@ -962,7 +973,7 @@ extension UISuites {
           try await ctx.waitUntil("\(way): the dock's motion is over", timeout: 3) {
             (onRight ? abs(sidebar.frame.maxX - windowWidth) : abs(sidebar.frame.minX)) <= 0.5 && still()
           }
-          await ctx.sleep(0.1)
+          await ctx.sleep(0.1)  // a last sample past the motion's end
         } catch {
           CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
           throw error
@@ -1062,7 +1073,7 @@ extension UISuites {
         layout.leftPanelWidth = Metrics.sidebarDefaultWidth
         app.setLeftPanel(showing: false, floating: true)
         try await ctx.waitUntil("\(side): hidden", timeout: 3) { !layout.showLeftPanel && layout.leftPanelFloatingEnabled }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(side): hidden, settled", in: w)
         for _ in 0..<3 where !layout.showLeftPanel {
           await E2EInput.hover(to: NSPoint(x: x(0.5), y: height / 2), in: w)
           _ = await ctx.poll(timeout: 0.6) { layout.showLeftPanel }
@@ -1072,7 +1083,7 @@ extension UISuites {
         try await ctx.waitUntil("\(side): the panel, at the docked column's width, has the divider on its edge", timeout: 3) {
           divider().map { abs($0.midX - x(inset + Metrics.sidebarDefaultWidth)) < 0.5 && $0.height > 200 } == true
         }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(side): the panel out, settled", in: w)
         let edge = try ctx.unwrap(divider(), "the panel's divider")
 
         // The left side's hover and drags, filmed (the window stream, as the docking test's) for a look: its frames go in
@@ -1086,7 +1097,7 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: edge.midX, y: y), in: w)
         await E2EInput.hover(to: outward(NSPoint(x: edge.midX, y: y), 3), in: w)
         _ = await ctx.poll(timeout: 2) { pill() != nil }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { !out() }
         ctx.capture(w, "floating-divider-hover-\(side.rawValue)")
         ctx.expect(out(), "\(side): the pointer on the edge's outer half keeps the panel out")
         if let pill = pill() {
@@ -1121,7 +1132,7 @@ extension UISuites {
 
         // Wider, past the widest and well onto the page: the panel stays out at every step, a move off it mid-drag
         // included, and the release springs back to the widest.
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(side): the narrower panel settled", in: w)
         let wideEdge = try ctx.unwrap(divider(), "the narrower panel's divider")
         let wideStart = outward(NSPoint(x: wideEdge.midX, y: y), -2)
         let offPanel = outward(wideStart, 160, dy: 80)
@@ -1130,7 +1141,7 @@ extension UISuites {
           if !out() || !layout.sidebarVisible { seen.hidden.append(step) }
           guard step == 50 else { return }
           if let move = E2EInput.mouseEvent(.mouseMoved, at: point, in: w) { E2EInput.dispatch(move, via: .send) }
-          await ctx.sleep(0.25)
+          await ctx.sleep(0.25)  // the drag held off the panel a moment
           if !out() { seen.hidden.append(step) }
           ctx.capture(w, "floating-divider-past-widest-\(side.rawValue)")
         }
@@ -1141,7 +1152,7 @@ extension UISuites {
         }
         ctx.expect(out(), "\(side): released off the panel, it's still out until the pointer next moves")
         if let stream {
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.3)  // the film's post-roll
           let frames = await stream.stop().filter { $0.time >= filmStart }
           var times: [String] = []
           for (i, frame) in frames.enumerated() {

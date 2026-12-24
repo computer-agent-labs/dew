@@ -32,10 +32,10 @@ extension UISuites {
         try ctx.require(after != before && inFolder() && FolderLayout.folder(of: x) == nil && x.parent == nil,
                         "x is loose, not right after the folder, which holds p and its subpage c")
         app.sidebarPlacement = placement
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "\(edge): the strip in place", in: w)
         app.sidebar.stripDropDown = folder.id
         try await ctx.waitUntil("the folder's drawer with p and c", timeout: 3) { row(p) != nil && row(c) != nil }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(edge): the drawer open", in: w)
         let space = try ctx.unwrap(drag.space, "the strip's space")
         /// The drawer's list in the window, where it hangs now (it follows its pill along the bar).
         @MainActor func list() throws -> NSRect { try ctx.unwrap(drag.drawerViewport.map { space.convert($0, to: nil) }, "the drawer's list") }
@@ -50,11 +50,11 @@ extension UISuites {
         @MainActor func letGo(_ place: String, above cTop: CGFloat) async throws {
           app.sidebar.stripDropDown = folder.id
           try await ctx.waitUntil("\(edge), \(place): the folder's drawer", timeout: 3) { row(p) != nil && row(c) != nil && drag.lifted == nil }
-          await ctx.sleep(0.4)
+          try await self.windowAtRest(ctx, "\(edge), \(place): the drawer open", in: w)
           let g = try await r.lift(x.id)
           try ctx.require(drag.lifted?.entry.id == x.id && !drag.handedOff, "\(edge), \(place): x is lifted from the bar")
           // (The bar's pills close up round x's place, and the drawer goes with its pill: aimed where it hangs now.)
-          await ctx.sleep(0.4)
+          try await self.windowAtRest(ctx, "\(edge), \(place): the bar closed up round x", in: w)
           let at = NSPoint(x: (try list()).minX + 25, y: (try ctx.unwrap(row(c), "c's row, x lifted")).maxY + cTop)
           let up = try ctx.unwrap(E2EInput.mouseEvent(.leftMouseUp, at: at, in: w, pressure: 0), "mouse-up \(place)")
           let undo = app.undoChangeCount
@@ -80,36 +80,36 @@ extension UISuites {
         app.actions.goToTab(k)
         app.sidebar.stripDropDown = folder.id
         try await ctx.waitUntil("\(edge): the folder's drawer again", timeout: 3) { row(p) != nil && row(c) != nil && drag.lifted == nil }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(edge): the drawer open again", in: w)
         let line = try ctx.unwrap(row(c), "c's row")
         let top = try ctx.unwrap(row(p), "p's row")
         let dots = try ctx.unwrap(UIScenarios.views(of: StripSubpageDots.self, in: content).filter(\.drawnForTesting)
           .map { $0.convert($0.bounds, to: nil) }.first { abs($0.midY - line.midY) < 1 }, "c's dots")
         let onDots = NSPoint(x: dots.midX, y: dots.midY)
         await E2EInput.hover(to: NSPoint(x: top.minX + 80, y: top.midY), in: w)
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the pointer rests off the drawer before it comes onto c's dots
         await E2EInput.hover(to: onDots, in: w)
-        for _ in 0..<40 where done(c) == nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { done(c) != nil }
         ctx.expect(done(c) != nil, "\(edge): the pointer on c's dots is on c's row: its ✓ shows")
         await E2EInput.hover(to: NSPoint(x: top.minX + 80, y: top.midY), in: w)
-        for _ in 0..<40 where done(c) != nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { done(c) == nil }
         ctx.expect(done(c) == nil, "\(edge): off c's line its ✓ goes")
         // (The row is 6 pt into the list and its dots' slot starts 5 pt on, since the rows lost their caret's room,
         // 2026-12-08: 8 pt in is before the dots.)
         let before12 = NSPoint(x: (try list()).minX + 8, y: line.midY)
         await E2EInput.hover(to: before12, in: w)
-        for _ in 0..<40 where done(c) == nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { done(c) != nil }
         ctx.expect(done(c) != nil, "\(edge): in the room before its dots the pointer is on c's row too")
         try await PageRowStills.both(ctx, w, "line-hover-\(edge)", prepare: {
           await E2EInput.hover(to: NSPoint(x: before12.x + 1, y: before12.y), in: w)
         })
         await E2EInput.click(at: onDots, in: w)
-        for _ in 0..<40 where ws.primaryTab !== c { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { ws.primaryTab === c }
         ctx.expect(ws.primaryTab === c && app.sidebar.stripDropDown == folder.id, "\(edge): a click on c's dots goes to c, the drawer staying")
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // a pause after the click, so the pull starts a press of its own
         let pull = await E2EDragGesture.begin(at: onDots, in: w)
         await pull.move(to: NSPoint(x: onDots.x, y: onDots.y - 12), duration: 0.1)
-        for _ in 0..<40 where drag.lifted?.entry.id != c.id { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { drag.lifted?.entry.id == c.id }
         ctx.expect(drag.lifted?.entry.id == c.id, "\(edge): c is picked up by its dots")
         // Let go at its own place, well across the row: p's subpage still, nothing to undo.
         let kept = app.undoChangeCount
@@ -152,11 +152,10 @@ extension UISuites {
         @MainActor func slotSettles(_ what: String) async throws -> Bool {
           try await ctx.waitUntil("\(edge), \(what): the slot shows", timeout: 3) { slot() != nil }
           var last: NSRect?
-          for _ in 0..<30 {
+          _ = await ctx.poll(timeout: 1.5, interval: 0.05) {
             let now = slot()
-            if now != nil, now == last { break }
-            last = now
-            await ctx.sleep(0.05)
+            defer { last = now }
+            return now != nil && now == last
           }
           return try ctx.unwrap(slotIndented(), "\(edge), \(what): the slot")
         }
@@ -165,13 +164,13 @@ extension UISuites {
           try await ctx.waitUntil("\(edge): the folder's drawer with p, c and q", timeout: 3) {
             row(p) != nil && row(c) != nil && row(q) != nil && drag.lifted == nil
           }
-          await ctx.sleep(0.5)
+          try await self.windowAtRest(ctx, "\(edge): the drawer open", in: w)
         }
         let before = order()
         try ctx.require(c.parent === p && pages() == [p.id, c.id, q.id] && FolderLayout.folder(of: x) == nil && x.parent == nil,
                         "the folder holds p, its subpage c, and q; x is loose")
         app.sidebarPlacement = placement
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "\(edge): the strip in place", in: w)
         try await open()
         let whole = try line()
         let level = (try across(0.42) - whole.minX) / whole.width
@@ -221,14 +220,14 @@ extension UISuites {
           try await open()
           let g = try await r.lift(x.id)
           try ctx.require(drag.lifted?.entry.id == x.id && !drag.handedOff, "\(edge), \(what): x is lifted from the bar")
-          await ctx.sleep(0.4)
+          try await self.windowAtRest(ctx, "\(edge), \(what): the bar closed up round x", in: w)
           // At the bottom, into the drawer by its title row first, steeply off the bar: q's row is the one nearest the
           // bar there, and a flat path to it runs along the bar and moves its pills (and the drawer with them).
           if placement == .bottom {
             let frame = try ctx.unwrap(E2EViewFrames.visibleFrame("strip.drawer", in: w), "the drawer")
             let rows = try ctx.unwrap(drag.drawerViewport.flatMap { viewport in drag.space.map { $0.convert(viewport, to: nil) } }, "the drawer's list")
             await g.move(to: NSPoint(x: frame.midX, y: (rows.maxY + frame.maxY) / 2), duration: 0.2)
-            await ctx.sleep(0.4)
+            await ctx.sleep(0.4)  // held on the title row before going on down
           }
           @MainActor func underQ() -> Bool {
             drag.carriedSession?.draggedPosition.map { $0.tab === q && !$0.above } == true && slot() != nil
@@ -238,9 +237,9 @@ extension UISuites {
           for _ in 0..<2 where !underQ() {
             let under = try ctx.unwrap(row(q), "q's row, x carried")
             await g.move(to: NSPoint(x: try across(0.8), y: under.minY + under.height * 0.15), duration: 0.25)
-            await ctx.sleep(0.5)
+            _ = await ctx.poll(timeout: 0.5, interval: 0.05) { underQ() }
           }
-          for _ in 0..<60 where !underQ() { await ctx.sleep(0.05) }
+          _ = await ctx.poll(timeout: 3, interval: 0.05) { underQ() }
           let found = drag.carriedSession?.draggedPosition
           try ctx.require(underQ(), "\(edge), \(what): the slot under q",
                           "target \(StripPillDragProbe.target), slot row \(drag.slotRow.map { "\($0)" } ?? "none"), place \(found.map { "\($0.above ? "above" : "under") \($0.tab === q ? "q" : $0.tab === p ? "p" : $0.tab === c ? "c" : "another")" } ?? "none"), slot \(slot().map { "\($0)" } ?? "none"), q's row \(row(q).map { "\($0)" } ?? "none"), pointer \(g.position), drawer \(app.sidebar.stripDropDown == folder.id ? "open" : "closed"), last targets \(StripPillDragProbe.trace.suffix(8).map { String($0.prefix(40)) })")
@@ -248,12 +247,12 @@ extension UISuites {
           try ctx.require(under, "\(edge), \(what): far across q's row the slot under it is a subpage's")
           let place = try ctx.unwrap(slot(), "the slot under q")
           await g.move(to: NSPoint(x: try across(0.8), y: place.midY), duration: 0.15)
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.3)  // held on the slot before it's read
           let onSlot = try await slotSettles(what)
           try ctx.require(onSlot && drag.carriedSession?.draggedPosition?.tab === q,
                           "\(edge), \(what): on its slot, still a subpage's under q")
           await g.move(to: NSPoint(x: try across(0.42), y: (try ctx.unwrap(slot(), "the slot under q")).midY), duration: 0.2)
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.3)  // held there before the caller lets go or looks
           return g
         }
         @MainActor func letGo(_ g: E2EDragGesture, _ what: String) async throws {
@@ -286,7 +285,7 @@ extension UISuites {
           ctx.onCleanup { app.colorScheme = scheme }
           for look in [ColorSchemeSetting.light, .dark] {
             app.colorScheme = look
-            await ctx.sleep(1.2)
+            try await self.waitAppearance(ctx, in: w, dark: look == .dark)
             let held = try await carry("the slot's still, \(look.rawValue)")
             let shot = "slot-level-\(look.rawValue)"
             if let image = E2ECapture.screenImage(in: w.frame), let png = E2ECapture.pngData(image) {
@@ -325,7 +324,7 @@ extension UISuites {
         app.actions.renameTab(p, as: "A page with quite a long title")
         app.actions.goToTab(p)
         app.sidebarPlacement = placement
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "\(edge): the strip in place", in: w)
         @MainActor func pill(_ id: UUID) -> StripPill? {
           UIScenarios.views(of: StripPill.self, in: content).first { $0.entry?.id == id && $0.kind == .strip && !$0.isHiddenOrHasHiddenAncestor }
         }
@@ -363,12 +362,12 @@ extension UISuites {
           for (open, symbol) in [(true, "chevron.up"), (false, "chevron.down")] {
             let count = try ctx.unwrap(pill.countFrameForTesting, "\(edge): \(what) count")
             await E2EInput.click(at: NSPoint(x: count.midX, y: count.midY), in: w)
-            for _ in 0..<40 where (app.sidebar.stripDropDown == id) != open { await ctx.sleep(0.05) }
+            _ = await ctx.poll(timeout: 2, interval: 0.05) { (app.sidebar.stripDropDown == id) == open }
             ctx.expect((app.sidebar.stripDropDown == id) == open, "\(edge): a click on \(what) count \(open ? "opens" : "closes") its drawer")
-            for _ in 0..<40 where pill.chevronForTesting?.symbol != symbol { await ctx.sleep(0.05) }
+            _ = await ctx.poll(timeout: 2, interval: 0.05) { pill.chevronForTesting?.symbol == symbol }
             ctx.expectEqual(pill.chevronForTesting?.symbol, symbol, "\(edge): \(what) chevron is \(open ? "up while its drawer is open" : "down again once it's closed")")
             if open, id == folder.id {
-              await ctx.sleep(0.4)
+              try await self.windowAtRest(ctx, "\(edge): the folder's drawer open", in: w)
               try await PageRowStills.both(ctx, w, "folder-chevron-open-\(edge)")
             }
           }
@@ -379,13 +378,13 @@ extension UISuites {
         // Short of room for its own name, the count alone, by the page pill's rule.
         app.actions.renameFolder(folder, as: "A folder with a name far too long for its pill")
         app.actions.renameTab(a, as: "A page with a title far too long for its pill")
-        for _ in 0..<40 where folderPill.chevronForTesting != nil || pagePill.chevronForTesting != nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { folderPill.chevronForTesting == nil && pagePill.chevronForTesting == nil }
         ctx.expect(folderPill.chevronForTesting == nil && folderPill.countFrameForTesting != nil,
                    "\(edge): a folder whose own name has no room shows its count alone")
         ctx.expect(pagePill.chevronForTesting == nil && pagePill.countFrameForTesting != nil,
                    "\(edge): as a page whose title has no room does")
         app.actions.renameFolder(folder, as: folderName)
-        for _ in 0..<40 where folderPill.chevronForTesting == nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { folderPill.chevronForTesting != nil }
         ctx.expect(folderPill.chevronForTesting != nil, "\(edge): its name short again, the folder's chevron is back")
       }
     }
@@ -417,7 +416,7 @@ extension UISuites {
                         "the folder holds p, its subpage c shown under it, and q")
         app.actions.goToTab(k)
         app.sidebarPlacement = placement
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "\(edge): the strip in place", in: w)
 
         // A row's first hover (its caret is made on it): the favicon turns away and the caret turns in after it, both
         // about the slot's middle, as on every later hover and as the column's slot (made with no face
@@ -435,9 +434,9 @@ extension UISuites {
             app.colorScheme = look
             app.sidebar.stripDropDown = folder.id
             try await ctx.waitUntil("\(what): the folder's drawer with p and q", timeout: 3) { row(p) != nil && row(q) != nil }
-            await ctx.sleep(1.2)
+            try await self.waitAppearance(ctx, in: w, dark: look == .dark)
             await E2EInput.hover(to: try onTitle(q), in: w)
-            await ctx.sleep(0.4)
+            try await self.windowAtRest(ctx, "\(what): the pointer on q", in: w)
             let fresh = try ctx.unwrap(view(p), "\(what): p's row's view")
             try ctx.require(!fresh.caretMadeForTesting, "\(what): p's caret isn't made before its row's first hover")
             let atRest = try ctx.unwrap(fresh.faviconFrameForTesting, "\(what): p's favicon at rest")
@@ -461,7 +460,7 @@ extension UISuites {
                   // The window as it's drawn now (as `PageRowStills` takes it where the screen isn't captured).
                   if let name { E2EWindowHelpers.captureWithPopovers(ctx, w, name) }
                 }
-                await ctx.sleep(0.02)
+                await ctx.sleep(0.02)  // a sample each frame
               }
               return samples
             }
@@ -496,12 +495,11 @@ extension UISuites {
             // The pointer off and on again: the first turn was this later one's, each face leaning as far off the slot's
             // middle on its way.
             await E2EInput.hover(to: try onTitle(q), in: w)
-            for _ in 0..<60 {
+            _ = await ctx.poll(timeout: 3, interval: 0.05) {
               let now = fresh.slotFacesForTesting
-              if now.caret == nil, let favicon = now.favicon, favicon.width > atRest.width - 0.6 { break }
-              await ctx.sleep(0.05)
+              return now.caret == nil && now.favicon.map { $0.width > atRest.width - 0.6 } == true
             }
-            await ctx.sleep(0.3)
+            try await self.windowAtRest(ctx, "\(what): p's favicon back", in: w)
             let later = try await hoverTurn(still: nil)
             ctx.log("\(what): p's next hover, the same: \(frames(later))")
             let leans = (favicon: lean(samples.map { $0.favicon }, of: atRest.width), caret: lean(samples.map { $0.caret }, of: RowSize.iconSlot))
@@ -515,24 +513,24 @@ extension UISuites {
             await E2EInput.hover(to: try onTitle(q), in: w)
             app.sidebar.stripDropDown = nil
             try await ctx.waitUntil("\(what): the drawer closed, its rows gone", timeout: 3) { view(p) == nil && row(p) == nil }
-            await ctx.sleep(0.4)
+            try await self.windowAtRest(ctx, "\(what): the drawer closed", in: w)
           }
           app.colorScheme = scheme
-          await ctx.sleep(0.6)
+          try await self.windowAtRest(ctx, "\(edge): the look back", in: w)
         } else {
           ctx.log("\(edge): animations are off here: the first hover's turn isn't checked (nothing turns)")
         }
 
         app.sidebar.stripDropDown = folder.id
         try await ctx.waitUntil("\(edge): the folder's drawer with p, c and q", timeout: 3) { row(p) != nil && row(c) != nil && row(q) != nil }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(edge): the drawer open", in: w)
         let (pView, cView, qView) = (try ctx.unwrap(view(p), "p's row's view"), try ctx.unwrap(view(c), "c's row's view"),
                                      try ctx.unwrap(view(q), "q's row's view"))
 
         // At rest (the pointer on q, a page without subpages): no chevron on any row; the favicons in one column at the
         // pill's padding, a subpage's row and favicon one column indent in, its dots under its parent's favicon.
         await E2EInput.hover(to: try onTitle(q), in: w)
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "\(edge): the pointer on q", in: w)
         let (pRow, cRow, qRow) = (try ctx.unwrap(row(p), "p's row"), try ctx.unwrap(row(c), "c's row"), try ctx.unwrap(row(q), "q's row"))
         ctx.expect(pView.chevronForTesting == nil, "\(edge): at rest p's row shows no chevron",
                    "drawn at \(pView.chevronForTesting.map { "\($0.frame)" } ?? "nowhere")")
@@ -567,10 +565,10 @@ extension UISuites {
         // in the column's icon slot box, turned down while c shows.
         @MainActor func hoverP(_ nudge: CGFloat = 0) async throws {
           await E2EInput.hover(to: try onTitle(p, nudge), in: w)
-          for _ in 0..<40 where pView.chevronForTesting == nil || pView.faviconFrameForTesting != nil { await ctx.sleep(0.05) }
+          _ = await ctx.poll(timeout: 2, interval: 0.05) { pView.chevronForTesting != nil && pView.faviconFrameForTesting == nil }
         }
         try await hoverP()
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(edge): p hovered", in: w)
         ctx.expect(pView.faviconFrameForTesting == nil, "\(edge): hovered, p's favicon gives its place to the chevron",
                    "the favicon still drawn at \(pView.faviconFrameForTesting.map { "\($0)" } ?? "nowhere")")
         let hovered = try ctx.unwrap(pView.chevronForTesting, "\(edge): p's chevron under the pointer")
@@ -590,33 +588,33 @@ extension UISuites {
           let mark = try ctx.unwrap(pView.chevronForTesting, "\(edge): p's chevron \(what)")
           let slot = NSPoint(x: mark.frame.midX, y: mark.frame.midY)
           await E2EInput.hover(to: slot, in: w)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { pView.chevronForTesting == nil }
           ctx.expect(pView.chevronForTesting != nil, "\(edge): the chevron stays with the pointer on it, \(what)")
           await E2EInput.click(at: slot, in: w)
         }
         try await clickChevron("to fold")
-        for _ in 0..<40 where !p.collapseChildren || row(c) != nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { p.collapseChildren && row(c) == nil }
         ctx.expect(p.collapseChildren && row(c) == nil, "\(edge): a click on the chevron folds c into p",
                    "folded \(p.collapseChildren), c's row \(row(c).map { "\($0)" } ?? "gone")")
         ctx.expect(ws.primaryTab === k && app.sidebar.stripDropDown == folder.id, "\(edge): the page shown stays k, the drawer open")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(edge): c folded into p", in: w)
         try await hoverP()
-        for _ in 0..<40 where pView.chevronForTesting?.open != false { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { pView.chevronForTesting?.open == false }
         ctx.expect(pView.chevronForTesting?.open == false, "\(edge): folded, the chevron under the pointer is turned back")
         ctx.expect(pView.faviconFrameForTesting == nil, "\(edge): folded and hovered, still in the favicon's place")
         try await PageRowStills.both(ctx, w, "row-chevron-folded-\(edge)", prepare: { try await hoverP(1) })
         try await clickChevron("to unfold")
-        for _ in 0..<40 where p.collapseChildren || row(c) == nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { !p.collapseChildren && row(c) != nil }
         ctx.expect(!p.collapseChildren && row(c) != nil, "\(edge): another click shows c again")
         ctx.expect(c.parent === p && ws.primaryTab === k, "\(edge): c is still p's subpage, k the page shown")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(edge): c shown again", in: w)
         try await hoverP()
-        for _ in 0..<40 where pView.chevronForTesting?.open != true { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { pView.chevronForTesting?.open == true }
         ctx.expect(pView.chevronForTesting?.open == true, "\(edge): and the chevron is turned down again")
 
         // The pointer off p's row: its favicon again, where it stood.
         await E2EInput.hover(to: try onTitle(q), in: w)
-        for _ in 0..<40 where pView.chevronForTesting != nil || pView.faviconFrameForTesting == nil { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 2, interval: 0.05) { pView.chevronForTesting == nil && pView.faviconFrameForTesting != nil }
         ctx.expect(pView.chevronForTesting == nil, "\(edge): the pointer off p's row, its chevron goes")
         ctx.expect(pView.faviconFrameForTesting.map { abs($0.midX - rest.midX) < 0.6 } == true, "\(edge): and its favicon is back where it stood")
         app.sidebar.stripDropDown = nil
@@ -674,17 +672,18 @@ extension UISuites {
                    "dots \(at), a's favicon \(parentIcon), a1's row \(sub)")
         // The pane with the keyboard: Main's, where a1 is shown; then Side's.
         ws.liveState.focusedOn = .primary
-        for _ in 0..<20 where !dots.activeForTesting { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 1, interval: 0.05) { dots.activeForTesting }
         ctx.expect(dots.activeForTesting, "\(list), \(name): the keyboard in Main, a1's dots are the active row's")
         ws.liveState.focusedOn = .secondary
-        for _ in 0..<20 where dots.activeForTesting { await ctx.sleep(0.05) }
+        _ = await ctx.poll(timeout: 1, interval: 0.05) { !dots.activeForTesting }
         ctx.expect(!dots.activeForTesting, "\(list), \(name): the keyboard in Side, a1's dots are no longer the active row's")
         if name == TextSize.default.title {
-          await ctx.sleep(0.3)
+          try await self.windowAtRest(ctx, "\(list), \(name): the keyboard in Side", in: w)
           try await PageRowStills.both(ctx, w, "side-keys-\(list)")
         }
         ws.liveState.focusedOn = .primary
-        await ctx.sleep(0.2)
+        _ = await ctx.poll(timeout: 1, interval: 0.05) { dots.activeForTesting }
+        try await self.windowAtRest(ctx, "\(list), \(name): the keyboard back in Main", in: w)
         if name == TextSize.largest.title { try await PageRowStills.both(ctx, w, "largest-\(list)") }
       }
       for textSize in TextSize.allCases {
@@ -692,17 +691,17 @@ extension UISuites {
         app.textSize = textSize
         app.sidebar.stripDropDown = a.id
         try await ctx.waitUntil("\(name): a's drawer with a1", timeout: 3) { self.drawerLine(a, in: w) != nil && self.drawerLine(a1, in: w) != nil }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "\(name): a's drawer open", in: w)
         try await check("drawer", name, parent: drawerRow(a), sub: drawerRow(a1))
         app.sidebar.stripDropDown = SidebarUIState.stripAllPagesID
         try await ctx.waitUntil("\(name): All Pages with a and a1", timeout: 3) { listRow(a) != nil && listRow(a1) != nil }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "\(name): All Pages open", in: w)
         let (listParent, listSub) = (try ctx.unwrap(listRow(a), "a's row in All Pages"), try ctx.unwrap(listRow(a1), "a1's row in All Pages"))
         ctx.expect(abs(listSub.minX - listParent.minX - RowSize.subIndent) < 0.5, "allpages, \(name): a1's row is one column indent in from a's",
                    "\(listSub.minX - listParent.minX) pt, the column's \(RowSize.subIndent)")
         try await check("allpages", name, parent: listRowView(a), sub: listRowView(a1))
         app.sidebar.stripDropDown = nil
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(name): All Pages closed", in: w)
       }
     }
 
@@ -717,7 +716,7 @@ extension UISuites {
       app.actions.togglePin(pp, notify: false)
       app.sidebar.stripDropDown = pp.id
       try await ctx.waitUntil("the pinned page's drawer", timeout: 3) { self.drawerLine(pp, in: w) != nil && self.drawerLine(ps, in: w) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the pinned page's drawer open", in: w)
       let row = try ctx.unwrap(self.drawerLine(pp, in: w), "the pinned page's row")
       let view = try ctx.unwrap(UIScenarios.views(of: StripDrawerRow.self, in: content).first { $0.tab === pp && !$0.isHiddenOrHasHiddenAncestor },
                                 "the pinned page's row's view")
@@ -725,7 +724,7 @@ extension UISuites {
       ctx.expect(done(pp) == nil, "no ✓ at rest")
       await E2EInput.hover(to: NSPoint(x: row.minX + 70, y: row.midY), in: w)
       try await ctx.waitUntil("the pinned page's ✓ under the pointer", timeout: 3) { done(pp) != nil }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "the pinned page's row hovered", in: w)
       let (tick, pin) = (try ctx.unwrap(done(pp), "the ✓"), try ctx.unwrap(view.pinFrameForTesting, "the pin, the row hovered"))
       ctx.expect(abs(pin.minX - rest.minX) < 0.5 && abs(pin.maxX - rest.maxX) < 0.5, "the pin keeps its place at the row's end as ✓ shows",
                  "at rest \(rest), hovered \(pin)")
@@ -747,15 +746,15 @@ extension UISuites {
       let sub = try ctx.unwrap(self.drawerLine(ps, in: w), "the subpage's row")
       await E2EInput.hover(to: NSPoint(x: sub.minX + 70, y: sub.midY), in: w)
       try await ctx.waitUntil("the subpage's ✓ under the pointer", timeout: 3) { done(ps) != nil && done(pp) == nil }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "the subpage's row hovered", in: w)
       let end = try ctx.unwrap(done(ps), "an unpinned row's ✓")
       app.preferences.buttonLayout = hidden
-      for _ in 0..<40 where view.pinFrameForTesting != nil { await ctx.sleep(0.05) }
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { view.pinFrameForTesting == nil }
       ctx.expect(view.pinFrameForTesting == nil, "Pin hidden from page rows, the pinned row draws no pin",
                  "drawn at \(view.pinFrameForTesting.map { "\($0)" } ?? "nowhere")")
       await E2EInput.hover(to: NSPoint(x: row.minX + 72, y: row.midY), in: w)
       try await ctx.waitUntil("the pinned page's ✓ under the pointer, Pin hidden", timeout: 3) { done(pp) != nil }
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "the pinned page's row hovered, Pin hidden", in: w)
       let alone = try ctx.unwrap(done(pp), "the ✓, Pin hidden")
       ctx.expect(abs(alone.minX - end.minX) < 0.5 && abs(alone.maxX - end.maxX) < 0.5,
                  "Pin hidden, the pinned row's ✓ keeps the row's end, where an unpinned row's stands", "✓ \(alone), an unpinned row's \(end)")
@@ -764,17 +763,17 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: row.minX + 73, y: row.midY), in: w)
       })
       app.preferences.buttonLayout = savedLayout
-      for _ in 0..<40 where view.pinFrameForTesting == nil { await ctx.sleep(0.05) }
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { view.pinFrameForTesting != nil }
       ctx.expect(view.pinFrameForTesting != nil, "Pin shown on page rows again, the pinned row's pin is back")
       app.sidebar.stripDropDown = nil
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the pinned page's drawer closed", in: w)
 
       // The folder's ✓ on its title row under the pointer goes while the folder is renamed (from its pill's menu), as
       // the column's folder row hides its actions then, and comes back after.
       @MainActor func folderDone() -> NSRect? { E2EViewFrames.visibleFrame("strip.drawer.done", in: w) }
       app.sidebar.stripDropDown = folder.id
       try await ctx.waitUntil("the folder's drawer", timeout: 3) { E2EViewFrames.frame("strip.drawer", in: w) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the folder's drawer open", in: w)
       let drawer = try ctx.unwrap(E2EViewFrames.frame("strip.drawer", in: w), "the drawer")
       let name = try ctx.unwrap(UIScenarios.views(of: NSTextField.self, in: content)
         .filter { $0.stringValue == folder.displayName && !$0.isHiddenOrHasHiddenAncestor }.map { $0.convert($0.bounds, to: nil) }
@@ -782,7 +781,7 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: name.minX + 20, y: name.midY), in: w)
       try await ctx.waitUntil("the folder's ✓ on the title row under the pointer", timeout: 3) { folderDone() != nil }
       app.sidebar.renamingFolderItemID = folder.id
-      for _ in 0..<40 where folderDone() != nil { await ctx.sleep(0.05) }
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { folderDone() == nil }
       ctx.expect(folderDone() == nil, "while the folder is renamed its title row shows no ✓")
       ctx.expect(app.sidebar.stripDropDown == folder.id, "the drawer stays open through the rename")
       try await PageRowStills.both(ctx, w, "folder-rename", prepare: {
@@ -790,7 +789,7 @@ extension UISuites {
       })
       app.sidebar.renamingFolderItemID = nil
       await E2EInput.hover(to: NSPoint(x: name.minX + 22, y: name.midY), in: w)
-      for _ in 0..<40 where folderDone() == nil { await ctx.sleep(0.05) }
+      _ = await ctx.poll(timeout: 2, interval: 0.05) { folderDone() != nil }
       ctx.expect(folderDone() != nil, "the rename over, the ✓ is back under the pointer")
       app.sidebar.stripDropDown = nil
     }

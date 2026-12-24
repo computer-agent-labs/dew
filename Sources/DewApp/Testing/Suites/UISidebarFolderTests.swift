@@ -68,7 +68,7 @@ extension UISuites {
       app.actions.moveTab(a, relativeTo: c, isAbove: false)
       FolderLayout.normalize(workspace)
       try await ctx.waitUntil("a under the folder", timeout: 3) { ctx.order(d, t.ws).last == t["a"] }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "a under the folder", in: w)
       let r3 = try await ctx.dragOnto(d, w, t["a"], onto: {
         list.rows.firstIndex { $0.debugID == "create.main" }.flatMap { i in list.table.map { $0.convert($0.rect(ofRow: i), to: nil) } }
       }, label: "the New Page row", lighting: "createPage")
@@ -77,7 +77,7 @@ extension UISuites {
       await ctx.afterDrop(d, r3, "onto the New Page row")
 
       // 4. The folder's icon where a page's favicon is; on its card, its pages one subpage indent right of it.
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "dropped onto the New Page row", in: w)
       let icon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
       let bRow = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
       let faviconX = bRow.minX + Metrics.subTabIndent + Metrics.tabPadding + Metrics.leftIconWidth / 2
@@ -94,7 +94,7 @@ extension UISuites {
       app.actions.goToTab(c)
       try await ctx.waitUntil("the shown page peeks out", timeout: 2) { d.e2eSidebarRowFrame(tabID: t["c"]) != nil }
       ctx.expect(d.e2eSidebarRowFrame(tabID: t["b"]) == nil, "the others stay in")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the shown page peeks out", in: w)
       ctx.capture(w, "folders-closed-peek")
 
       // 6. ✓ asks first; Return marks its pages as done and removes it; one Undo brings everything back.
@@ -147,7 +147,7 @@ extension UISuites {
       ctx.expectEqual(shown(), ["Work", opened.id.uuidString, t.order[2]], "right below the folder")
       ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[0].id, pages[1].id], "the folder keeps only its pages")
       try await ctx.waitUntil("its row under the folder", timeout: 3) { d.e2eSidebarRowFrame(tabID: opened.id.uuidString) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "its row under the folder", in: w)
       ctx.capture(w, "folders-lazy-search-opens-below")
     }
 
@@ -195,14 +195,14 @@ extension UISuites {
       }
       let inFolder = try ctx.unwrap(workspace.primaryTab, "the New Page")
       try await ctx.waitUntil("its row in the folder", timeout: 3) { d.e2eSidebarRowFrame(tabID: inFolder.id.uuidString) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "its row in the folder", in: w)
       ctx.capture(w, "folders-new-page-in-folder-before-address")
       let first = try await enterAddress("in-folder")
       ctx.expect(first === inFolder, "loaded in the New Page itself")
       ctx.expect(FolderLayout.folder(of: first) === folder, "in the folder")
       ctx.expectEqual(FolderLayout.pages(in: folder).map(\.id), [pages[0].id, first.id], "after the folder's page, where its New Page was")
       ctx.expectEqual(shown(), ["Work", t.order[1], t.order[2]], "nothing new outside the folder")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the address loaded in the folder", in: w)
       ctx.capture(w, "folders-new-page-in-folder-after-address")
 
       // 2. A New Page dragged down the list, below b: what its bar opens stays there.
@@ -211,12 +211,12 @@ extension UISuites {
       ctx.expectEqual(shown(), ["Work", t.order[1], dragged.id.uuidString, t.order[2]], "the New Page below b")
       app.openCommandBar?(CommandBarRequest(mode: .newPage(inSide: false)))
       try await ctx.waitUntil("its row below b", timeout: 3) { d.e2eSidebarRowFrame(tabID: dragged.id.uuidString) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "its row below b", in: w)
       ctx.capture(w, "folders-new-page-dragged-down-before-address")
       let second = try await enterAddress("dragged-down")
       ctx.expect(second === dragged, "loaded in the New Page itself")
       ctx.expectEqual(shown(), ["Work", t.order[1], second.id.uuidString, t.order[2]], "where the New Page was, below b")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the address loaded below b", in: w)
       ctx.capture(w, "folders-new-page-dragged-down-after-address")
 
       // 3. A pinned folder's New Page: unpinned while it's a New Page, it takes the folder's pin with its first address,
@@ -232,7 +232,7 @@ extension UISuites {
       ctx.expect(FolderLayout.folder(of: third) === pinned, "in the pinned folder")
       ctx.expect(third.pinned, "still pinned")
       ctx.expectEqual(third.pinnedURL, third.url, "its first address is its pinned one")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the address loaded in the pinned folder", in: w)
       ctx.capture(w, "folders-new-page-pinned-folder-after-address")
 
       // 4. New Side Page (⇧⌘T's action), an address entered on its bar: the Side pane goes from the New Page to the page,
@@ -252,7 +252,7 @@ extension UISuites {
       try await ctx.waitUntil("the Side page loaded", timeout: 20) {
         !sideBrowser.state.isLoading && sideBrowser.state.url?.path == "/tab"
       }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the Side page loaded", in: w)
       ctx.capture(w, "folders-new-page-side-after-address")
     }
 
@@ -277,7 +277,7 @@ extension UISuites {
       guard case .divider(let divider)? = app.actions.group([pages[2]]) else { try ctx.fail("a divider in it") }
       ctx.expectEqual(folder.dividers, [divider], "grouped inside the folder: a divider there")
       try await ctx.waitUntil("the divider's row", timeout: 3) { E2EViewFrames.frame("dividerRow.\(divider.id.uuidString)", in: w) != nil }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the divider's row", in: w)
       ctx.capture(w, "folders-divider")
 
       // A closed divider takes a page dropped on it, at its end: the page shows there while it's dragged, as in any slot.
@@ -339,7 +339,7 @@ extension UISuites {
       ctx.expectEqual(FolderLayout.pages(in: first).map(\.id), [pages[0].id, pages[2].id, pages[1].id], "right there")
       ctx.expectEqual(FolderLayout.divider(of: pages[2])?.name, "Second", "its page under it")
       ctx.expect(FolderLayout.divider(of: pages[1]) == nil, "not the page under it")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the folder in the folder", in: w)
       ctx.capture(w, "folders-folder-into-folder")
       await d.e2eUndo()
       try await ctx.waitUntil("Undo makes it a folder again", timeout: 3) { Set(workspace.folders.map(\.name)) == ["First", "Second"] }
@@ -374,7 +374,7 @@ extension UISuites {
         folder.workspace === workspace && target.folders.isEmpty && ctx.order(d, t.ws) == inFolder + [t["c"]]
           && FolderLayout.pages(in: folder).map(\.id.uuidString) == inFolder
       }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the folder before the move", in: w)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "folders-move-before")
 
       // 1. Its menu: "Move to" lists the workspace, then Create new workspace; picking it moves the folder there whole.
@@ -390,7 +390,7 @@ extension UISuites {
       ctx.expect(folder.name == "Trip" && folder.icon == "🧭", "its name and icon")
       ctx.expectEqual(app.library.currentWorkspace?.id.uuidString, t.ws, "you stay where you are")
       ctx.expectEqual(workspace.primaryTab?.id.uuidString, t["c"], "the page outside the folder is shown, not an empty pane")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the folder moved away", in: w)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "folders-move-source-after")
       await d.e2eUndo()
       try await ctx.waitUntil("one Undo brings it back", timeout: 3) { back() }
@@ -401,7 +401,7 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       let workspaceRow = try ctx.unwrap(app.workspaceRow, "the workspace row")
       try await ctx.waitUntil("the folder's row, the workspace row on", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the folder's row, the workspace row on", in: w)
       let folderRow = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the folder's row")
       let icon = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "the box at the bottom left")
       let onIcon = NSPoint(x: icon.midX, y: icon.midY)
@@ -420,7 +420,7 @@ extension UISuites {
       try await ctx.waitUntil("dropped on the tile, the folder is there whole", timeout: 3) { arrived() }
       await d.e2eSelectWorkspace(id: there.ws)
       try await ctx.waitUntil("the target shown", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the target shown", in: w)
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "folders-move-target-after")
       await d.e2eSelectWorkspace(id: t.ws)
       await d.e2eUndo()
@@ -455,7 +455,7 @@ extension UISuites {
       @MainActor func key(_ code: CGKeyCode) async {
         for down in [true, false] {
           E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
-          await ctx.sleep(0.03)
+          await ctx.sleep(0.03)  // a key's pace
         }
       }
       let open = OpenMenus()
@@ -477,19 +477,19 @@ extension UISuites {
       }
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(1.2)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the folder's row")
         let onRow = NSPoint(x: row.midX, y: row.midY)
         post(.mouseMoved, onRow)
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the pointer rests on the row before the right-click
         post(.rightMouseDown, onRow)
-        await ctx.sleep(0.05)
+        await ctx.sleep(0.05)  // the press held a moment, as a click is
         post(.rightMouseUp, onRow)
         try await ctx.waitUntil("the folder's menu opens (\(scheme.rawValue))", timeout: 3) { open.menus.count == 1 }
         let menu = try ctx.unwrap(open.menus.first, "the folder's menu")
         for _ in 0..<40 where menu.highlightedItem?.title != "Move to" {
           await key(125)
-          await ctx.sleep(0.05)
+          await ctx.sleep(0.05)  // the menu tracks in its own loop: a key at a time
         }
         try ctx.require(menu.highlightedItem?.title == "Move to", "the arrow keys reach Move to",
                         menu.highlightedItem?.title ?? "nothing highlighted")
@@ -501,7 +501,7 @@ extension UISuites {
         ctx.expect(titles.contains { $0.contains("Reading") } && titles.contains { $0.contains("Work") }
                      && titles.last == "Create new workspace",
                    "the workspaces, then Create new workspace", "\(titles)")
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.5)  // the menu's tracking loop draws it before the screen shot
         _ = ctx.captureScreen(screen, "folders-move-to-menu-\(scheme.rawValue)")
         menu.cancelTracking()
         try await ctx.waitUntil("the menu closes", timeout: 3) { open.menus.isEmpty }
@@ -530,7 +530,7 @@ extension UISuites {
       try ctx.require(lit, "the folder over Drop here to lock lights it")
       try await ctx.waitUntil("the folder is locked", timeout: 3) { folder.isPinned }
       ctx.expect(PinnedSection.isShown(in: workspace), "above the hairline")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the folder locked", in: w)
       ctx.capture(w, "folders-empty-folder-locked-by-drag")
       await d.e2eUndo()
       try await ctx.waitUntil("Undo unlocks it", timeout: 3) { !folder.isPinned }
@@ -561,7 +561,7 @@ extension UISuites {
       try await ctx.dragOnto(d, w, t["g"], onto: { E2EViewFrames.frame(tag, in: w) }, label: "the closed folder's row, top", fromTop: 0.15,
                              lighting: nil)
       try await ctx.waitUntil("g right above the folder", timeout: 3) { FolderLayout.folder(of: g) == nil && shown() == ["g", "Folder"] }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "g above the folder", in: w)
       ctx.capture(w, "folders-closed-folder-page-out-above")
       await d.e2eUndo()
       try await ctx.waitUntil("Undo puts it back in", timeout: 3) { FolderLayout.folder(of: g) === folder }
@@ -570,7 +570,7 @@ extension UISuites {
       try await ctx.dragOnto(d, w, t["g"], onto: { E2EViewFrames.frame(tag, in: w) }, label: "the closed folder's row, bottom", fromTop: 0.85,
                              lighting: nil)
       try await ctx.waitUntil("g right after the folder", timeout: 3) { FolderLayout.folder(of: g) == nil && shown() == ["Folder", "g"] }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "g after the folder", in: w)
       ctx.capture(w, "folders-closed-folder-page-out-below")
       await d.e2eUndo()
       try await ctx.waitUntil("Undo puts it back in", timeout: 3) { FolderLayout.folder(of: g) === folder }
@@ -578,7 +578,7 @@ extension UISuites {
       // 3. Its row's middle: into it, so it stays.
       try await ctx.dragOnto(d, w, t["g"], onto: { E2EViewFrames.frame(tag, in: w) }, label: "the closed folder's row, middle", fromTop: 0.5,
                              lighting: nil)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { FolderLayout.folder(of: g) !== folder }
       ctx.expect(FolderLayout.folder(of: g) === folder, "still in the folder")
     }
 
@@ -624,7 +624,7 @@ extension UISuites {
         let start = NSPoint(x: row.minX + row.width * 0.6 - 12, y: row.midY)
         let gesture = await E2EDragGesture.begin(at: NSPoint(x: start.x + 12, y: start.y), in: w)
         await gesture.move(to: start, duration: 0.1)
-        await ctx.sleep(0.35)
+        await ctx.sleep(0.35)  // held still so the drag picks the row up
         @MainActor func refY() -> CGFloat { reference().map { $0.maxY - $0.height * fromTop } ?? start.y }
         for _ in 1...4 {
           await gesture.move(to: NSPoint(x: start.x, y: refY()), duration: 0.05)
@@ -637,7 +637,7 @@ extension UISuites {
           if app.sidebar.tabDrag?.leavesFolder == true { out = true; break }
         }
         if let name {
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
           ctx.capture(w, name)
         }
         await gesture.release()
@@ -712,7 +712,7 @@ extension UISuites {
         let row = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: id), "the row")
         let g = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.4, y: row.midY), in: w)
         await g.move(to: NSPoint(x: row.minX + row.width * 0.4 + 12, y: row.midY + 2), duration: 0.1)
-        await ctx.sleep(0.35)
+        await ctx.sleep(0.35)  // held still so the drag picks the row up
         return g
       }
 
@@ -723,7 +723,7 @@ extension UISuites {
       try await ctx.waitUntil("only a's row shows: b's slot undrawn", timeout: 2) {
         E2EViewFrames.frame("tabRow.attachTarget.\(a.id.uuidString)", in: w) != nil && slotRow(b)?.slotOutlineDrawnForTesting == false
       }
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.2) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
       ctx.capture(w, "folders-hold-page-row")
 
       // 2. On to the open folder's row, held: that row lit instead, b's slot still undrawn; let go, b at its end.
@@ -734,7 +734,7 @@ extension UISuites {
           && E2EViewFrames.frame("tabRow.attachTarget.\(a.id.uuidString)", in: w) == nil
           && slotRow(b)?.slotOutlineDrawnForTesting == false
       }
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.2) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
       ctx.capture(w, "folders-hold-open-folder")
       await g.release()
       try await ctx.waitUntil("b at the open folder's end", timeout: 3) { FolderLayout.pages(in: open) == [c, dd, b] }
@@ -747,7 +747,7 @@ extension UISuites {
       try await ctx.waitUntil("only the closed folder's row shows", timeout: 2) {
         E2EViewFrames.frame("folderRow.holdTarget.\(closed.id.uuidString)", in: w) != nil && slotRow(a)?.slotOutlineDrawnForTesting == false
       }
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.2) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
       ctx.capture(w, "folders-hold-closed-folder")
       await g.release()
       try await ctx.waitUntil("a at the closed folder's end", timeout: 3) { FolderLayout.pages(in: closed) == [e, f, a] }
@@ -759,7 +759,7 @@ extension UISuites {
       g = try await pickUp(t["g1"])
       lit = await hold(g, onto: { folderRow(open) }) { app.sidebar.tabDrag?.folderTarget === open }
       try ctx.require(lit, "the open folder's row lights for g1")
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.2) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
       ctx.capture(w, "folders-hold-subpage-dots")
       ctx.expect(slotRow(g1)?.slotOutlineDrawnForTesting == false && slotRow(g1)?.subpageDotsDrawnForTesting == false,
                  "held: g1's slot and its dots undrawn")
@@ -803,7 +803,7 @@ extension UISuites {
                                           capture: nil) { slot(above: "a") && (d as? E2EShellAdapter)?.dragHoveredTarget() == nil }
       try ctx.require(shows, "its row shows under l")
       try await ctx.waitUntil("it's locked, under l", timeout: 3) { folder.isPinned && shown() == ["l", "Empty", "a", "b"] }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "locked under l", in: w)
       ctx.capture(w, "folders-empty-folder-locked-under-l")
 
       // 3. Onto New Page: first under the hairline, unpinned.
@@ -849,7 +849,7 @@ extension UISuites {
       try await ctx.waitUntil("the rows", timeout: 3) {
         rows() == ["w", "F", "p", "x"] && E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil
       }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the rows", in: w)
       try await ctx.env.ensureForeground(w)
 
       let wRow = try ctx.unwrap(await ctx.rowFrame(d, o[0]), "row w")
@@ -911,7 +911,7 @@ extension UISuites {
         await g.release()
         recorder?.pointer(at: g.position)
         _ = await ctx.poll(timeout: 1.5, interval: 0.01) { d.e2eDragProjection() == nil }
-        await ctx.sleep(0.5)
+        try await self.windowAtRest(ctx, "the drop settled", in: w)
         return before
       }
 
@@ -966,7 +966,7 @@ extension UISuites {
       }
       ctx.expectEqual(FolderLayout.pages(under: divider).map(\.id), [pages[2].id], "only its own page")
       ctx.expect(FolderLayout.divider(of: pages[1]) == nil, "b stays loose")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the divider moved", in: w)
       ctx.capture(w, "folders-divider-moved")
       ctx.checkTree(d, "after a divider was dragged")
 
@@ -981,7 +981,7 @@ extension UISuites {
       ctx.expectEqual(FolderLayout.pages(in: made).map(\.id), [pages[2].id], "with its page")
       ctx.expect(folder.dividers.isEmpty, "gone from the folder")
       ctx.expectEqual(ctx.order(d, t.ws), [o[0], o[1], o[3], o[2]], "below the last page")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the divider made a folder", in: w)
       ctx.capture(w, "folders-divider-to-folder")
       await d.e2eUndo()
       try await ctx.waitUntil("Undo makes it a divider again", timeout: 3) { workspace.folders == [folder] && folder.dividers == [divider] }
@@ -1009,7 +1009,7 @@ extension UISuites {
       try await ctx.waitUntil("the dividers' rows", timeout: 3) {
         E2EViewFrames.frame("dividerRow.\(later.id.uuidString)", in: w) != nil
       }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the dividers' rows", in: w)
       ctx.capture(w, "divider-box")
 
       // Found: the caret's hover box ran past the divider's pill and over its dashes. Like a page's caret, its box
@@ -1021,7 +1021,7 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame(caretTag, in: w) == nil, "at rest, a divider shows no caret")
       await E2EInput.hover(to: NSPoint(x: row.maxX - FolderMetrics.cardInset - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: row.midY), in: w)
       try await ctx.waitUntil("the divider's caret on hover", timeout: 2) { E2EViewFrames.frame(caretTag, in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the divider's caret on hover", in: w)
       let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
       let pill = row.insetBy(dx: 0, dy: RowSize.pillInset)
       let caretHeight = RowSize.pill - 2 * RowSize.pillPadding
@@ -1031,7 +1031,7 @@ extension UISuites {
       // Hovered, a divider shows a folder row's ⋯ between its dashes and its caret.
       let optionsTag = "dividerRow.options.\(reading.id.uuidString)"
       try await ctx.waitUntil("the divider's ⋯ on hover", timeout: 2) { E2EViewFrames.frame(optionsTag, in: w) != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the divider's ⋯ on hover", in: w)
       let options = try ctx.unwrap(E2EViewFrames.frame(optionsTag, in: w), "Reading's ⋯")
       let caretNow = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "Reading's caret")
       ctx.expect(pill.contains(options) && options.maxX <= caretNow.minX + 0.5, "the ⋯ sits in the pill, before the caret",
@@ -1042,7 +1042,8 @@ extension UISuites {
       // rest the icon shows; hovered, the caret takes its place, as a page's favicon turns into its caret.
       let folderIcon = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "Work's icon")
       await E2EInput.hover(to: NSPoint(x: folderIcon.midX, y: folderIcon.midY), in: w)
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w) != nil }
+      try await self.windowAtRest(ctx, "Work's caret on hover", in: w)
       let folderCaret = try ctx.unwrap(E2EViewFrames.frame("folderRow.caret.\(folder.id.uuidString)", in: w), "Work's caret")
       ctx.expect(abs(folderCaret.midX - folderIcon.midX) <= 0.5, "hovered, the caret sits where the folder's icon was",
                  "\(folderCaret) and \(folderIcon)")
@@ -1057,22 +1058,28 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame(optionsTag, in: w) == nil, "the divider's ⋯ goes with the pointer")
       ctx.expect(E2EViewFrames.frame(caretTag, in: w) == nil, "the divider's caret goes with the pointer")
       await E2EInput.hover(to: NSPoint(x: (w.contentView?.bounds.maxX ?? 0) - 40, y: row.midY), in: w)
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the pointer off the rows", in: w)
 
       // A page dragged between Reading's two pages: the dashed outline where it lands. (Onto the lower half of the first:
       // the drag's rows move the list two rows down as it starts, which puts the second page's upper half right where
       // the page was picked up, and there it keeps its own place, `DragController.pickUpBand`.)
       try await ctx.dragOnto(d, w, o[4], onto: { d.e2eSidebarRowFrame(tabID: o[1]) }, label: "b's lower half", fromTop: 0.75,
-                             lighting: nil, midDrag: { await ctx.sleep(0.4); ctx.capture(w, "drag-page-into-divider") })
+                             lighting: nil, midDrag: {
+                               _ = await ctx.poll(timeout: 0.4) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
+                               ctx.capture(w, "drag-page-into-divider")
+                             })
       try await ctx.waitUntil("Spec in Reading", timeout: 3) { FolderLayout.membership(of: pages[4])?.dividerID == reading.id }
       // Later dragged right above Reading: its row dashed where it lands.
       try await ctx.dragRow(d, w, tagged: "dividerRow.\(later.id.uuidString)", onto: { E2EViewFrames.frame("dividerRow.\(reading.id.uuidString)", in: w) },
                             fromTop: 0.2, until: { d.e2eDragProjection()?.anchorTabID == o[1] },
-                            midDrag: { await ctx.sleep(0.4); ctx.capture(w, "drag-divider-above-divider") })
+                            midDrag: {
+                              _ = await ctx.poll(timeout: 0.4) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
+                              ctx.capture(w, "drag-divider-above-divider")
+                            })
       try await ctx.waitUntil("Later above Reading", timeout: 3) { folder.dividers == [later, reading] }
       ctx.expectEqual(pages.map { FolderLayout.membership(of: $0)?.dividerID }, [nil, reading.id, reading.id, nil, reading.id, later.id, nil],
                       "each divider keeps only its own pages")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "Later above Reading", in: w)
       ctx.capture(w, "divider-moved-above")
     }
 
@@ -1092,7 +1099,7 @@ extension UISuites {
       // 1. Its first page goes to the split screen; 2. the folder is dragged below the last page meanwhile.
       app.actions.toggleTabInSideView(pages[0])
       try await ctx.waitUntil("a in the split screen", timeout: 3) { pages[0].displayInSideView }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "a in the split screen", in: w)
       try await ctx.dragFolder(d, w, folder, onto: { d.e2eSidebarRowFrame(tabID: o[2]) }, fromTop: 0.8) {
         d.e2eDragProjection().map { $0.anchorTabID == o[2] && !$0.above } ?? false
       }
@@ -1107,7 +1114,7 @@ extension UISuites {
         guard let a = d.e2eSidebarRowFrame(tabID: o[0]), let e = d.e2eSidebarRowFrame(tabID: o[2]) else { return false }
         return a.maxY <= e.minY
       }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "back from the split screen", in: w)
       ctx.capture(w, "folders-back-from-split")
       ctx.checkTree(d, "after a page came back from the split screen")
     }
@@ -1136,7 +1143,7 @@ extension UISuites {
         // gets them).
         let tag = id == folder.id ? "folderRow.\(id.uuidString)" : "dividerRow.\(id.uuidString)"
         try await ctx.waitUntil("the row on screen", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "the row on screen", in: w)
         let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the row")
         @MainActor func collapsed() -> Bool { id == folder.id ? folder.isCollapsed : divider.isCollapsed }
         let before = collapsed()
@@ -1144,7 +1151,7 @@ extension UISuites {
         try await ctx.waitUntil("the rename field has the keys", timeout: 3) { editing() }
         await E2EInput.press("a", modifiers: .command, in: w)
         await E2EInput.type(text, in: w)
-        await ctx.sleep(0.2)
+        _ = await ctx.poll(timeout: 0.2) { collapsed() != before }
         // The row's button opens or closes it on each click's release, so the double-click's two cancel out: it stays as
         // open or closed as it was, and only the rename starts.
         ctx.expectEqual(collapsed(), before, "a double-click on the name leaves it \(before ? "closed" : "open")")
@@ -1168,7 +1175,7 @@ extension UISuites {
       let opened = RenameSession.opened
       await E2EInput.click(at: NSPoint(x: page.minX + min(70, page.width / 3), y: page.midY), in: w, clickCount: 2)
       try await ctx.waitUntil("a double-click on a's row opens a rename field", timeout: 3) { RenameSession.opened != opened }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "a's rename field", in: w)
       ctx.capture(w, "page-rename-after-folder-rename")
       // Not typed on when it closed: the keys would go to the window, where letters are Dew's shortcuts.
       guard app.sidebar.renamingTabID == pages[0].id else {
@@ -1221,14 +1228,14 @@ extension UISuites {
       }
       await away()
       try await ctx.waitUntil("p, q and the folder at rest, their icons showing and no caret", timeout: 3) { atRest() }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the rows at rest", in: w)
       ctx.capture(w, "carets-at-rest")
       // Hovered: each page's favicon turns into its caret (p's sub-page hidden, q's shown).
       for (name, tab) in [("p", p), ("q", q)] {
         let frame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t[name]), "\(name)'s row")
         await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
         try await ctx.waitUntil("hovered, \(name)'s favicon turns into its caret", timeout: 2) { row(tab)?.drawnForTesting.face == "caret" }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(name) hovered", in: w)
         ctx.capture(w, "caret-hovered-\(name)")
       }
       // The folder: its icon in the pages' icon line, the caret in its place while hovered.
@@ -1244,7 +1251,7 @@ extension UISuites {
       let caret = try ctx.unwrap(E2EViewFrames.frame(caretTag, in: w), "the folder's caret")
       ctx.expect(abs(caret.midX - icon.midX) <= 0.5 && abs(caret.midY - icon.midY) <= 1, "the caret sits where the icon was",
                  "\(caret) and \(icon)")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the folder hovered", in: w)
       ctx.capture(w, "caret-hovered-folder")
       // The pointer gone, the icons come back.
       await away()
@@ -1266,7 +1273,7 @@ extension UISuites {
       for emoji in ["🏛", "🌲"] {
         app.actions.setIcon(emoji, for: folder)
         try await ctx.waitUntil("the folder's icon", timeout: 3) { E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w) != nil }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "the folder's icon", in: w)
         // Measured once the rows are still: the first page of a workspace brings the line in above New Page, then the
         // folder's row comes in, and while its page slides down under it the page's favicon is within the 6 pt.
         // Measured from our own window by its id (`windowImage`): no grant, no macOS prompt, and the window server's
@@ -1290,7 +1297,7 @@ extension UISuites {
         func same(_ a: CGSize, _ b: CGSize) -> Bool { a.width >= b.width - 1 && a.height >= b.height - 1 }
         var real = CGSize.zero, whole = CGSize.zero
         for attempt in 0..<12 {
-          if attempt > 0 { await ctx.sleep(0.15) }
+          if attempt > 0 { await ctx.sleep(0.15) }  // a moment between tries
           let measured = try ink(try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window"))
           real = try ctx.unwrap(measured.real, "\(emoji)'s ink on screen")
           whole = measured.whole
@@ -1311,7 +1318,7 @@ extension UISuites {
         } else {
           var onScreen: CGSize?, why = "no picture of the screen"
           for attempt in 0..<12 {
-            if attempt > 0 { await ctx.sleep(0.15) }
+            if attempt > 0 { await ctx.sleep(0.15) }  // a moment between tries
             guard let image = E2ECapture.screenImage(in: w.frame) else { why = "no picture of the screen"; continue }
             do { onScreen = try ink(image).real; why = onScreen == nil ? "no ink in the screen's picture" : why } catch {
               onScreen = nil; why = "the screen's picture couldn't be measured: \(error)"
@@ -1385,7 +1392,7 @@ extension UISuites {
       try await ctx.waitUntil("e in the folder", timeout: 3) { FolderLayout.folder(of: pages[3]) === folder }
       ctx.expect(app.sidebar.dropIn == nil, "no drop-in held")
       ctx.expect(!previewShown(), "the preview gone at once")
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { FolderDropIn.landings(of: folder.id, app) > landings + 1 }
       ctx.expectEqual(FolderDropIn.landings(of: folder.id, app), landings + 1, "no bounce")
       await stillBurst?.finish(ctx, name: "folders-drop-in-still-frame")
       await ctx.afterDrop(d, still, "onto a closed folder, animations off", persisted: true)
@@ -1412,7 +1419,7 @@ extension UISuites {
       @MainActor func hoverAway() async throws {
         let aRow = try ctx.unwrap(await ctx.rowFrame(d, t["a"]), "row a")
         await E2EInput.hover(to: NSPoint(x: aRow.midX, y: aRow.midY), in: w)
-        await ctx.sleep(0.1)
+        await ctx.sleep(0.1)  // the pointer rests off the folder
       }
       @MainActor func hoverFolder() async throws {
         let row = try ctx.unwrap(E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w), "the folder's row")
@@ -1421,14 +1428,14 @@ extension UISuites {
 
       // 1. Resting on it: nothing at first, the peek after about half a second, beside the row.
       try await hoverFolder()
-      await ctx.sleep(0.25)
+      _ = await ctx.poll(timeout: 0.25) { app.sidebar.peekItemID != nil }
       ctx.expect(app.sidebar.peekItemID == nil, "not at once")
       try await ctx.waitUntil("the peek", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
       let peek = try ctx.unwrap(peekWindow(), "the peek's window")
       // The bubble, in its window's room for its shadow.
       ctx.expect(peek.frame.minX + Self.peekMargin >= w.frame.minX + (E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w)?.maxX ?? 0) - 4,
                  "beside the row", "peek \(peek.frame), window \(w.frame)")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the peek shown", in: peek)
       ctx.capture(peek, "folder-peek")
 
       // 2. Typing the last page's name: the first match picked; Return shows it, the folder stays closed with it in view.
@@ -1452,11 +1459,11 @@ extension UISuites {
       try await hoverAway()
       try await hoverFolder()
       try await ctx.waitUntil("the peek again", timeout: 3) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the peek shown again", in: try ctx.unwrap(peekWindow(), "the peek"))
       await E2EInput.press(.escape, in: try ctx.unwrap(peekWindow(), "the peek"))
       try await ctx.waitUntil("Esc closes it", timeout: 2) { app.sidebar.peekItemID == nil }
       try await hoverFolder()
-      await ctx.sleep(0.9)
+      _ = await ctx.poll(timeout: 0.9) { app.sidebar.peekItemID != nil }
       ctx.expect(app.sidebar.peekItemID == nil, "not back while the pointer stays on the row")
 
       // 4. Away and back, it peeks again; leaving the row (not into the peek) closes it.
@@ -1482,7 +1489,7 @@ extension UISuites {
       try await hoverAway()
       await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
       try await ctx.waitUntil("the ✓'s tooltip, coming straight onto it", timeout: 2) { tooltip()?.rows.first?.title == doneTip }
-      await ctx.sleep(0.7)
+      _ = await ctx.poll(timeout: 0.7) { app.sidebar.peekItemID != nil || peekWindow() != nil }
       ctx.expect(app.sidebar.peekItemID == nil && peekWindow() == nil, "no peek while the pointer rests on the ✓")
       // Off the ✓ onto the row's name, the peek comes; onto the ✓ it steps aside, and back on the name it is back,
       // the pointer never leaving the row.
@@ -1499,7 +1506,7 @@ extension UISuites {
       try await ctx.waitUntil("leaving closes it", timeout: 2) { app.sidebar.peekItemID == nil }
       try await ctx.waitUntil("the button's tooltip shows after the peek", timeout: 2) { tooltip()?.rows.first?.title == toggleTip }
       // Back on the row after that, it peeks again: the pointer had left it.
-      await ctx.sleep(0.2)
+      await ctx.sleep(0.2)  // the pointer rests on the button before coming back
       try await hoverFolder()
       try await ctx.waitUntil("back on the row after leaving, the peek again", timeout: 3) { app.sidebar.peekItemID == folder.id }
       try await hoverAway()
@@ -1507,8 +1514,10 @@ extension UISuites {
 
       // 5. An open folder never peeks, and its ✓ has its tooltip.
       folder.isCollapsed = false
+      try await ctx.waitUntil("the folder open in the sidebar", timeout: 2) { d.e2eSidebarRowFrame(tabID: t["b"]) != nil }
+      try await self.windowAtRest(ctx, "the open folder laid out", in: w)
       try await hoverFolder()
-      await ctx.sleep(0.9)
+      _ = await ctx.poll(timeout: 0.9) { app.sidebar.peekItemID != nil || peekWindow() != nil }
       ctx.expect(app.sidebar.peekItemID == nil && peekWindow() == nil, "no peek on an open folder")
       done = try ctx.unwrap(E2EViewFrames.visibleFrame(doneID, in: w), "the open folder's ✓")
       await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
@@ -1547,25 +1556,25 @@ extension UISuites {
       }
       let rRow = try ctx.unwrap(await ctx.rowFrame(d, t["r"]), "row r")
       await E2EInput.hover(to: NSPoint(x: rRow.midX, y: rRow.midY), in: w)
-      await ctx.sleep(0.1)
+      await ctx.sleep(0.1)  // the pointer rests off the folder
       let row = try ctx.unwrap(E2EViewFrames.frame(rowID, in: w), "the folder's row")
       let spot = NSPoint(x: row.minX + row.width * 0.4, y: row.midY)
       await E2EInput.hover(to: spot, in: w)
       try await ctx.waitUntil("the row hovered", timeout: 2) { app.sidebar.hoveredFolderItemID == folder.id }
-      await ctx.sleep(0.7)
+      _ = await ctx.poll(timeout: 0.7) { app.sidebar.peekItemID != nil }
       ctx.expect(app.sidebar.peekItemID == nil, "no peek while it's open")
 
       // A click closes it, the pointer staying on the row: the peek.
       await E2EInput.click(at: spot, in: w)
       try await ctx.waitUntil("the click closed it", timeout: 2) { folder.isCollapsed }
       try await ctx.waitUntil("the peek", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the peek shown", in: try ctx.unwrap(peekWindow(), "the peek's window"))
       ctx.capture(try ctx.unwrap(peekWindow(), "the peek's window"), "folder-peek-locked")
 
       // A click opens it again, the pointer still there: the peek goes. Another closes it: the peek is back.
       await E2EInput.click(at: spot, in: w)
       try await ctx.waitUntil("open, the peek gone", timeout: 2) { !folder.isCollapsed && app.sidebar.peekItemID == nil && peekWindow() == nil }
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // a pause before the next click
       await E2EInput.click(at: spot, in: w)
       try await ctx.waitUntil("closed again", timeout: 2) { folder.isCollapsed }
       try await ctx.waitUntil("the peek again", timeout: 2) { app.sidebar.peekItemID == folder.id && peekWindow() != nil }
@@ -1852,7 +1861,7 @@ final class E2EFrameBurst: @unchecked Sendable {
         let t0 = CACurrentMediaTime()
         if let image = capture(flipped, 1 << 0, 0, 1 << 3)?.takeRetainedValue() { burst.add(t0 - start, image) }
         let spent = CACurrentMediaTime() - t0
-        if spent < 1.0 / 60 { try? await Task.sleep(for: .seconds(1.0 / 60 - spent)) }
+        if spent < 1.0 / 60 { try? await Task.sleep(for: .seconds(1.0 / 60 - spent)) }  // a frame each 60th of a second
       }
     }
     return burst

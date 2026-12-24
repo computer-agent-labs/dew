@@ -26,15 +26,15 @@ extension UISuites {
     }
 
     /// What shows now, in light then dark.
-    @MainActor func captureBoth(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, _ name: String) async {
+    @MainActor func captureBoth(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, _ name: String) async throws {
       let previous = app.preferences.colorScheme
       for (scheme, label) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         ctx.capture(w, "\(name)-\(label)")
       }
       app.colorScheme = previous
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 2) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
     }
 
     @MainActor func crash(_ handle: any BrowserHandle) {
@@ -81,21 +81,21 @@ extension UISuites {
       let band = tab.liveState.toolbarAppearance
       let point = middle(of: b)
       _ = try await ctx.js(b, "stickFor(100000)")
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // the page sticks on its own timer 50 ms on: the click below must find it stuck
       let stuckAt = Date()
       // An input the page never takes starts the engine's hang monitor (15 s).
       await E2EInput.click(at: point, in: w)
       try await ctx.waitUntil("the card shows", timeout: 30) { tab.liveState.trouble == .notResponding }
       ctx.metric("trouble.not_responding_card_after", Date().timeIntervalSince(stuckAt) * 1000)
-      await ctx.sleep(0.4)
-      await captureBoth(ctx, app, w, "not-responding")
+      try await self.windowAtRest(ctx, "the card shown", in: w)
+      try await captureBoth(ctx, app, w, "not-responding")
       ctx.expect(tab.liveState.toolbarAppearance == band, "the band keeps the page's color, never the frost's",
                  "\(String(describing: band)) → \(String(describing: tab.liveState.toolbarAppearance))")
 
       try await clickCard(ctx, w, "wait", tree["stuck"])
       try await ctx.waitUntil("Wait hides the card", timeout: 3) { tab.liveState.trouble == nil }
       let waitedAt = Date()
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the card hidden", in: w)
       ctx.capture(w, "not-responding-after-wait")
       try await ctx.waitUntil("asked once more, still stuck", timeout: 30) { tab.liveState.trouble == .notResponding }
       let again = Date().timeIntervalSince(waitedAt)
@@ -111,7 +111,8 @@ extension UISuites {
       try await ctx.clickRow(d, w, tree["other"])
       _ = try await ctx.readyBrowser(d, w, tree["other"])
       try await ctx.clickRow(d, w, tree["stuck"])
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the stuck page is shown again", timeout: 3) { app.runtime.visibleTabIDs.contains(tab.id) }
+      try await self.windowAtRest(ctx, "the stuck page shown again", in: w)
       await E2EInput.click(at: point, in: w)
       let askedAfterSwitch = await ctx.poll(timeout: 18) { tab.liveState.trouble != nil }
       ctx.expect(!askedAfterSwitch, "switching away and back doesn't ask again")
@@ -125,7 +126,7 @@ extension UISuites {
       try await ctx.waitUntil("a new spell asks again", timeout: 30) { tab.liveState.trouble == .notResponding }
       try await ctx.waitUntil("the frost goes when it answers", timeout: 30) { tab.liveState.trouble == nil }
       ctx.expect(!tab.liveState.isCrashed && d.e2eBrowser(tabID: tree["stuck"]) === b, "nothing was ended")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the frost gone", in: w)
       ctx.capture(w, "not-responding-answered")
     }
 
@@ -159,7 +160,8 @@ extension UISuites {
       let other = try await ctx.readyBrowser(d, w, tree["other"])
       ctx.expectEqual(other.state.title, "Nav B", "another page opens")
       try await ctx.clickRow(d, w, tree["stuck"])
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the stuck page is shown again", timeout: 3) { app.runtime.visibleTabIDs.contains(tab.id) }
+      _ = await ctx.poll(timeout: 0.5) { tab.liveState.trouble != .notResponding }
       ctx.expect(tab.liveState.trouble == .notResponding, "shown again, still stuck: its card is still there")
 
       var sawCrashCard = false
@@ -173,7 +175,7 @@ extension UISuites {
       ctx.expect(!sawCrashCard, "no crash card: Dew ended it")
       ctx.expectEqual(pageCrashes, 0, "not counted as a page crash")
       ctx.expect(tab.liveState.canGoBack, "Back is there")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "reloaded page shown", in: w)
       ctx.capture(w, "not-responding-reloaded")
       app.runtime.goBack(tab)
       try await ctx.waitUntil("Back goes to the page before", timeout: 10) {
@@ -202,7 +204,7 @@ extension UISuites {
       let after = Date().timeIntervalSince(clickedAt)
       ctx.metric("trouble.click_freezes_card_after", after * 1000)
       ctx.expect(after > 12, "after the 15 s wait, not before", "\(after) s")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the card shown", in: w)
       try await clickCard(ctx, w, "reload", tree["page"])
       try await ctx.waitUntil("reloaded in place", timeout: 20) {
         d.e2eBrowser(tabID: tree["page"]) === b && !b.state.isCrashed && !b.state.isLoading && b.state.url?.path == stuck.path
@@ -240,7 +242,7 @@ extension UISuites {
       let after = Date().timeIntervalSince(clickedAt)
       ctx.metric("trouble.answer_on_its_way_card_after", after * 1000)
       ctx.expect(after > 12, "after the 15 s wait, not before", "\(after) s")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the card shown", in: w)
       try await clickCard(ctx, w, "reload", tree["page"])
       try await ctx.waitUntil("reloaded in place", timeout: 20) {
         d.e2eBrowser(tabID: tree["page"]) === b && !b.state.isCrashed && !b.state.isLoading && tab.liveState.trouble == nil
@@ -291,7 +293,11 @@ extension UISuites {
         return d.e2eBrowser(tabID: tree["stuck"]) === b && !b.state.isCrashed && !b.state.isLoading && tab.liveState.trouble == nil
           && openedBrowser.state.isCrashed
       }
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) {
+        let now = String(describing: opened.liveState.trouble)
+        if openedStates.last != now { openedStates.append(now) }
+        return pageCrashes != 0 || opened.liveState.trouble != nil
+      }
       ctx.expectEqual(pageCrashes, 0, "neither page counted as crashed")
       ctx.expect(opened.liveState.trouble == nil && openedStates.allSatisfy { $0 == "nil" }, "the other page: no crash card",
                  openedStates.joined(separator: " → "))
@@ -385,20 +391,20 @@ extension UISuites {
       ctx.expect(d.e2eBrowser(tabID: tree["crash"]) === b, "not recreated")
       ctx.expect(tab.liveState.toolbarAppearance == band, "the band keeps the page's color",
                  "\(String(describing: band)) → \(String(describing: tab.liveState.toolbarAppearance))")
-      await ctx.sleep(0.4)
-      await captureBoth(ctx, app, w, "crashed")
+      try await self.windowAtRest(ctx, "the crash card shown", in: w)
+      try await captureBoth(ctx, app, w, "crashed")
       // What the page's own view shows after the crash, without Dew's cover (does it keep its last frame?).
       let picture = tab.liveState.troublePicture
       tab.liveState.trouble = nil
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the cover gone", in: w)
       ctx.capture(w, "crashed-page-view-uncovered")
       tab.liveState.trouble = .crashed(again: false)
       // No picture of the page: the error page's look.
       tab.liveState.troublePicture = nil
-      await ctx.sleep(0.4)
-      await captureBoth(ctx, app, w, "crashed-no-picture")
+      try await self.windowAtRest(ctx, "the card without a picture", in: w)
+      try await captureBoth(ctx, app, w, "crashed-no-picture")
       tab.liveState.troublePicture = picture
-      await ctx.sleep(0.5)  // the card drawn again before its button is looked up
+      try await self.windowAtRest(ctx, "the card drawn again before its button is looked up", in: w)
 
       try await clickCard(ctx, w, "reload", tree["crash"])
       try await ctx.waitUntil("reloaded in place", timeout: 20) {
@@ -412,15 +418,15 @@ extension UISuites {
       // Crashing again within 30 s of that reload: it says so, with Go Back.
       crash(b)
       try await ctx.waitUntil("it says it crashed again", timeout: 10) { tab.liveState.trouble == .crashed(again: true) }
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { !(tab.liveState.isCrashed && b.state.isCrashed) }
       ctx.expect(tab.liveState.isCrashed && b.state.isCrashed, "not reloaded by itself")
-      await captureBoth(ctx, app, w, "crashed-again")
+      try await captureBoth(ctx, app, w, "crashed-again")
       let againPicture = tab.liveState.troublePicture
       tab.liveState.troublePicture = nil
-      await ctx.sleep(0.4)
-      await captureBoth(ctx, app, w, "crashed-again-no-picture")
+      try await self.windowAtRest(ctx, "the card without a picture", in: w)
+      try await captureBoth(ctx, app, w, "crashed-again-no-picture")
       tab.liveState.troublePicture = againPicture
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the card drawn again before its button is looked up", in: w)
       try await clickCard(ctx, w, "goBack", tree["crash"])
       try await ctx.waitUntil("Go Back goes to the page before", timeout: 15) {
         b.state.url?.path == "/nav/a.html" && !b.state.isLoading && !b.state.isCrashed && tab.liveState.trouble == nil
@@ -447,13 +453,13 @@ extension UISuites {
       // Later than this script's own answer, which the alert would otherwise hold up.
       _ = try await ctx.js(b, "(setTimeout(function () { document.getElementById('alert').click(); }, 200), true)")
       try await ctx.waitUntil("its alert shows", timeout: 5) { alertShows() }
-      await ctx.sleep(0.4)
-      await captureBoth(ctx, app, w, "webkit-alert")
+      try await self.windowAtRest(ctx, "its alert shown", in: w)
+      try await captureBoth(ctx, app, w, "webkit-alert")
 
       kill(pid, SIGKILL)
       try await ctx.waitUntil("the crash card shows", timeout: 10) { tab.liveState.trouble == .crashed(again: false) }
-      await ctx.sleep(0.6)
-      await captureBoth(ctx, app, w, "webkit-alert-crashed")
+      try await self.windowAtRest(ctx, "the crash card shown", in: w)
+      try await captureBoth(ctx, app, w, "webkit-alert-crashed")
       ctx.expect(!alertShows(), "its alert went with its process")
       ctx.expect(cards.current == nil, "no other card of the page's shows over it")
     }
@@ -487,7 +493,7 @@ extension UISuites {
           try await ctx.waitUntil("\(tag): the crash card shows", timeout: 10) {
             if case .crashed = tab.liveState.trouble { return true } else { return false }
           }
-          await ctx.sleep(0.6)
+          try await self.windowAtRest(ctx, "\(tag): the crash card shown", in: w)
         }
         /// The page's window with the file panel over it (a window capture alone leaves the panel out).
         @MainActor func captureWithPanels(_ name: String) {
@@ -516,7 +522,7 @@ extension UISuites {
           b.load(auth)
           try await ctx.waitUntil("\(tag): its sign-in card shows", timeout: 15) { signIn() != nil }
           let asked = try ctx.unwrap(signIn(), "\(tag): the sign-in")
-          await ctx.sleep(0.6)
+          try await self.windowAtRest(ctx, "\(tag): both cards shown", in: w)
           ctx.capture(w, "cards-\(tag)-before-crash")
           try await killPage(tab, b)
           ctx.expect(location() == nil, "\(tag): its location card went with its process")
@@ -525,10 +531,10 @@ extension UISuites {
                      "\(tag): the sign-in, with Dew Keychain beside it, answered (Cancel)", String(describing: type(of: asked)))
           // The sign-in's navigation doesn't go on to its server's 401 page once answered: the crash card stays.
           var left: String?
-          for _ in 0..<30 where left == nil {
+          _ = await ctx.poll(timeout: 3, interval: 0.1) {
             if case .crashed = tab.liveState.trouble {} else { left = "the crash card went" }
             if b.state.documentURL?.path == auth.path { left = "the sign-in's page committed" }
-            await ctx.sleep(0.1)
+            return left != nil
           }
           ctx.expect(left == nil, "\(tag): the crash card stays 3 s after the sign-in is answered", left ?? "")
           ctx.capture(w, "cards-\(tag)-crashed")
@@ -549,7 +555,9 @@ extension UISuites {
           try await ctx.waitForJS(b, "document.readyState === 'complete'", timeout: 10)
           _ = try await ctx.js(b, chooser, userGesture: true)
           try await ctx.waitUntil("\(tag): the next page's chooser shows the panel (the first was answered)", timeout: 20) { !panels().isEmpty }
-          await ctx.sleep(1)
+          try await ctx.waitUntilSteady("\(tag): the file panel settled") {
+            panels().isEmpty ? nil : panels().map { "\($0.frame) \($0.alphaValue)" }
+          }
           captureWithPanels("file-panel-\(tag)-before-crash")
           try await killPage(tab, b)
           let gone = await ctx.poll(timeout: 5) { panels().isEmpty }
@@ -567,7 +575,7 @@ extension UISuites {
           try await ctx.waitUntil("\(tag): it plays, with sound", timeout: 15) {
             b.state.mediaSession?.isPlaying == true && tab.liveState.isAudible
           }
-          await ctx.sleep(1)
+          try await self.windowAtRest(ctx, "\(tag): its row shows its sound", in: w)
           ctx.capture(w, "media-\(tag)-before-crash")
           try await killPage(tab, b)
           ctx.capture(w, "media-\(tag)-crashed")
@@ -597,7 +605,7 @@ extension UISuites {
 
       crash(b)
       try await ctx.waitUntil("the hidden page's renderer crashed", timeout: 10) { tab.liveState.isCrashed }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { tab.liveState.trouble != nil }
       ctx.expect(tab.liveState.trouble == nil, "hidden: no card, it reloads when shown")
       var states: [String] = []
       try await ctx.clickRow(d, w, tree["hidden"])
@@ -611,7 +619,7 @@ extension UISuites {
       ctx.expect(!states.contains { $0.contains("crashed") }, "no crash card", states.joined(separator: " → "))
       try await ctx.waitForJS(b, "window.__ready === true", timeout: 10)
       ctx.expect(tab.liveState.canGoBack, "Back still works")
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "reloaded page shown", in: w)
       ctx.capture(w, "crashed-while-hidden-reloaded")
 
       // A page Dew freed to save memory: in place when the engine can (its renderer ends normally), else its
@@ -625,14 +633,14 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, tree["freed"])
       try await ctx.clickRow(d, w, tree["shown"])
       _ = try await ctx.readyBrowser(d, w, tree["shown"])
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the page to free is hidden", timeout: 3) { !app.runtime.visibleTabIDs.contains(freed.id) }
       if app.runtime.keepsHistoryWhenFreeing {
         ctx.expect(app.runtime.discard(freed), "freed in place")
       } else {
         ctx.log("this engine frees a page by closing its browser (no Chromium patch 0009)")
         app.runtime.unload(freed)
       }
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { freed.liveState.isCrashed || freed.liveState.trouble != nil }
       ctx.expect(!freed.liveState.isCrashed && freed.liveState.trouble == nil, "freed: not crashed")
       var freedStates: [String] = []
       try await ctx.clickRow(d, w, tree["freed"])

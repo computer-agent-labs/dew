@@ -28,12 +28,12 @@ final class DewAccountSuites: E2ESuiteProvider {
   /// Until the window's frame stops changing (its grow back after a sign-in).
   @MainActor
   static func waitForWindowToSettle(_ w: NSWindow, _ ctx: E2EContext) async {
-    var last = w.frame
+    var last: NSRect?
     var stable = 0
-    for _ in 0..<40 where stable < 4 {
-      await ctx.sleep(0.1)
+    _ = await ctx.poll(timeout: 4, interval: 0.1) {
       stable = w.frame == last ? stable + 1 : 0
       last = w.frame
+      return stable >= 4
     }
   }
 
@@ -59,7 +59,7 @@ final class DewAccountSuites: E2ESuiteProvider {
     SyntheticInput.mouse(.rightMouseDown, at: point, in: window, post: true)
     SyntheticInput.mouse(.rightMouseUp, at: point, in: window, post: true)
     _ = await ctx.poll(timeout: 2) { seen.titles != nil }
-    await ctx.sleep(0.3)
+    await ctx.sleep(0.3)  // the menu's own tracking loop ends before the next event
     return seen.titles
   }
 
@@ -88,12 +88,12 @@ final class DewAccountSuites: E2ESuiteProvider {
 
   /// `name`-light and `name`-dark, the app's appearance set back after.
   @MainActor
-  static func captureLightAndDark(_ ctx: E2EContext, _ w: NSWindow, _ name: String) async {
+  static func captureLightAndDark(_ ctx: E2EContext, _ w: NSWindow, _ name: String) async throws {
     let was = NSApp.appearance
     defer { NSApp.appearance = was }
     for (look, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
       NSApp.appearance = NSAppearance(named: look)
-      await ctx.sleep(0.4)
+      try await UISuites().waitAppearance(ctx, in: w, dark: look == .darkAqua)
       ctx.capture(w, "\(name)-\(suffix)")
     }
   }
@@ -182,7 +182,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let request = NavigationRequest(url: way, isMainFrame: true, userGesture: false, isRedirect: true, transition: "link")
         ctx.expectEqual(window.browser(handle, decidePolicyFor: request), .cancel, "the way back is caught, not loaded")
         window.cancel()
-        await ctx.sleep(0.1)
+        _ = await ctx.poll(timeout: 0.1) { answers.count != 1 }
         ctx.expectEqual(answers.count, 1, "queued callback after cancellation is ignored")
         if case .failure(let error) = answers.first {
           ctx.expectEqual(error as? DewAPIError, .invalidInput("Google sign-in was canceled."), "cancellation is preserved")
@@ -440,7 +440,7 @@ final class DewAccountSuites: E2ESuiteProvider {
 
         _ = try await browser.evaluateJavaScript(
           "(() => { const f = document.createElement('iframe'); f.style.display = 'none'; f.src = '\(first.absoluteString)'; document.body.appendChild(f); return true; })()")
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { backend.account.signInStep != .idle }
         ctx.expectEqual(backend.account.signInStep, .idle, "a hidden iframe's link is ignored (no question, no server call)")
         ctx.expect(try await E2EDew.requests(ctx, path: "/v1/auth/email/link-info").isEmpty, "the link wasn't even checked")
 
@@ -453,9 +453,9 @@ final class DewAccountSuites: E2ESuiteProvider {
         }
         try await ctx.env.ensureForeground(w)
         await E2EInput.press(.returnKey, in: w)
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // past the confirm button's one-second wait before it takes input
         await E2EInput.press(.returnKey, in: w)
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { backend.account.profile?.email != "victim@example.com" }
         ctx.expectEqual(backend.account.profile?.email, "victim@example.com", "⏎ doesn't accept: still signed in as the user")
         ctx.capture(w, "signin-confirm-link")
       }
@@ -520,7 +520,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.requiresSignIn, "Escape cannot skip sign-in")
         for scheme in [ColorSchemeSetting.light, .dark] {
           app.colorScheme = scheme
-          await ctx.sleep(1.2)
+          try await UISuites().waitAppearance(ctx, in: w, dark: scheme == .dark)
           ctx.capture(w, "signin-card-\(scheme.rawValue)")
         }
         app.colorScheme = oldScheme
@@ -604,18 +604,18 @@ final class DewAccountSuites: E2ESuiteProvider {
         // workspace row and the Locked section; each picture is taken again with it on, "-classic".
         let oldClassic = app.preferences.classicSidebar
         app.setBoolPreference(.classicSidebar, false)
-        @MainActor func capture(_ name: String, scheme: (ColorSchemeSetting) -> Void) async {
+        @MainActor func capture(_ name: String, scheme: (ColorSchemeSetting) -> Void) async throws {
           for classic in [false, true] {
             app.setBoolPreference(.classicSidebar, classic)
             for mode in [ColorSchemeSetting.light, .dark] {
               scheme(mode)
-              await ctx.sleep(1.2)
+              try await UISuites().waitAppearance(ctx, in: w, dark: mode == .dark)
               ctx.capture(w, "\(name)-\(mode.rawValue)\(classic ? "-classic" : "")")
             }
           }
           app.setBoolPreference(.classicSidebar, false)
           scheme(.light)
-          await ctx.sleep(0.6)
+          try await UISuites().waitAppearance(ctx, in: w, dark: false)
         }
         await Self.waitForWindowToSettle(w, ctx)
         let frame = w.frame
@@ -648,7 +648,7 @@ final class DewAccountSuites: E2ESuiteProvider {
                    "email \(field), skip \(skip)")
         let footer = try await ctx.visibleControl("signin.privacyPolicy", in: w, "footer")
         ctx.expect(skip.minY > footer.maxY, "Skip for now stays clear of the footer", "skip \(skip), footer \(footer)")
-        await capture("signin-skip") { app.colorScheme = $0 }
+        try await capture("signin-skip") { app.colorScheme = $0 }
 
         // Skip for now: setup, signed out (a setup waiting behind the card, as at a first launch).
         var setup = try Self.makeSetup(app, dock: RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
@@ -663,8 +663,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         if app.services.defaults !== app.services.machineDefaults {
           ctx.expect(app.services.machineDefaults.object(forKey: AppServices.signInSkippedKey) == nil, "not in the Mac's settings")
         }
-        @MainActor func shots(_ name: String) async { await capture(name) { setup.colorScheme = $0 } }
-        await shots("setup-skipped-import")
+        @MainActor func shots(_ name: String) async throws { try await capture(name) { setup.colorScheme = $0 } }
+        try await shots("setup-skipped-import")
 
         // The agents page without an account, in a build that has it (`OnboardingModel.leftOut`).
         if !setup.model.leftOut().contains(.agents) { try await SetupFlowAgents.signedOut?(setup, w, ctx) }
@@ -674,11 +674,11 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync")
         ctx.expectEqual(setup.model.step, setup.model.path.firstIndex(of: .sync).map { $0 + 1 }, "Sync's dot")
         try await ctx.waitUntil("Sync starts off with no account", timeout: 2) { !setup.syncOn }
-        await shots("setup-sync-off")
+        try await shots("setup-sync-off")
         try await Self.click("setup.sync.toggle", "Sync's switch", in: w, ctx)
         try await ctx.waitUntil("Sync on", timeout: 2) { setup.syncOn }
         ctx.expect(sync.autoSync.isEmpty, "only a choice until Continue")
-        await shots("setup-sync-on")
+        try await shots("setup-sync-on")
 
         // Continue: the sign-in card, saying what needs the account, with Not now.
         try await Self.click("setup.primary", "Continue", in: w, ctx)
@@ -686,7 +686,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.requiresSignIn && app.services.setupAsksSignIn, "the card asks for an account")
         ctx.expect(E2EViewFrames.frame("signin.skip", in: w) == nil, "Not now, not Skip for now")
         ctx.expectEqual(setup.model.page, .sync, "setup waits on Sync")
-        await capture("setup-signin-ask") { app.colorScheme = $0 }
+        try await capture("setup-signin-ask") { app.colorScheme = $0 }
 
         // A failed sign-in keeps Not now, at the error's end.
         let askEmail = try await ctx.visibleControl("signin.email", in: w, "the card's email")
@@ -696,7 +696,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("signin.error", in: w, "the error", timeout: 5)
         let notNowBesideError = try await ctx.visibleControl("signin.notNow", in: w, "Not now beside the error")
         ctx.expect(notNowBesideError.minY != notNow.minY || notNowBesideError.minX != notNow.minX, "Not now moved to the error's line")
-        await ctx.sleep(0.6)
+        try await UISuites().windowAtRest(ctx, "the error shown", in: w)
         ctx.capture(w, "setup-signin-ask-error")
 
         // Not now: AI and Sync off, on past Sync.
@@ -704,7 +704,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "on past Sync", timeout: 5)
         ctx.expect(!app.requiresSignIn && !app.services.setupAsksSignIn, "the card went")
         ctx.expect(!setup.aiOn && !setup.syncOn && sync.autoSync.isEmpty && !backend.account.isSignedIn, "AI and Sync off, still no account")
-        await shots("setup-after-not-now")
+        try await shots("setup-after-not-now")
 
         // Both off: Sync's Continue goes on without asking.
         setup.model.go(to: .sync)
@@ -744,7 +744,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           _ = try await ctx.visibleControl("setup.page.sync", in: w, "Sync, AI on")
           try await Self.click("setup.primary", "Continue", in: w, ctx)
           let email = try await ctx.visibleControl("signin.email", in: w, "the card's email", timeout: 5)
-          await capture("setup-signin-ask-ai-only") { app.colorScheme = $0 }
+          try await capture("setup-signin-ask-ai-only") { app.colorScheme = $0 }
           await E2EInput.click(at: NSPoint(x: email.midX, y: email.midY), in: w)
           await E2EInput.press("a", modifiers: .command, in: w)  // what the failed try left, replaced
           await E2EInput.type("setup-ask@example.com", in: w)
@@ -759,7 +759,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           // A new address: a new account, so its name first, still on the card.
           let name = try await ctx.visibleControl("signin.name", in: w, "Name", timeout: 5)
           ctx.expect(backend.account.isSignedIn && app.requiresSignIn, "signed in, the name before setup goes on")
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { setup.model.page != .sync }
           ctx.expectEqual(setup.model.page, .sync, "setup waits on Sync until the name is given")
           ctx.expect(sync.autoSync.isEmpty, "nothing applied before the name")
           await E2EInput.click(at: NSPoint(x: name.midX, y: name.midY), in: w)
@@ -769,7 +769,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "signed in: on past Sync", timeout: 10)
           ctx.expect(!app.requiresSignIn && !app.services.setupAsksSignIn && setup.aiOn, "signed in, AI kept on")
           ctx.expect(!sync.autoSync.contains(.session), "Sync was off: still off after signing in")
-          await shots("setup-after-sign-in")
+          try await shots("setup-after-sign-in")
           setup.model.complete()
           try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
         }
@@ -849,13 +849,13 @@ final class DewAccountSuites: E2ESuiteProvider {
         let narrow = NSRect(x: frame.minX, y: frame.minY, width: 800, height: 700)
         w.setFrame(narrow, display: true)
         await Self.waitForWindowToSettle(w, ctx)
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // past the window's settle pass (0.4 s after its last step)
         ShellPerfCounters.enabled = true
         backend.account.logOut()
         app.onboarding = nil
         app.enforcesAccountGate = true
         try await Self.waitForCard(w, controller, ctx)
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.5)  // past the card's settle pass (0.4 s after its last step)
         let before = ShellPerfCounters.pageResizes
         app.enforcesAccountGate = false
         try await ctx.waitUntil("the card goes", timeout: 5) { !controller.showsSignInCard }
@@ -906,7 +906,7 @@ final class DewAccountSuites: E2ESuiteProvider {
           if w.styleMask.contains(.fullScreen) {
             w.toggleFullScreen(nil)
             _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
-            await ctx.sleep(1)
+            await ctx.sleep(1)  // the Space's own transition ends
           }
           w.setFrame(frame, display: true)
           await Self.waitForWindowToSettle(w, ctx)
@@ -914,7 +914,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         try await ctx.env.ensureForeground(w)
         w.toggleFullScreen(nil)
         try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // the Space's own transition ends
 
         backend.account.logOut()
         app.onboarding = nil
@@ -930,13 +930,13 @@ final class DewAccountSuites: E2ESuiteProvider {
 
         app.enforcesAccountGate = false
         try await ctx.waitUntil("back in full screen", timeout: 10) { w.styleMask.contains(.fullScreen) && !controller.showsSignInCard }
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // the Space's own transition ends
         let green = try ctx.unwrap(w.titleBarZoomButton, "the title bar's zoom button")
         ctx.expect(!green.isHiddenOrHasHiddenAncestor && green.isEnabled, "back in full screen, the title bar has the green button",
                    "hidden \(green.isHidden), enabled \(green.isEnabled)")
         let screen = try ctx.unwrap(w.screen, "the window's screen")
         await E2EInput.hover(to: w.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: w)
-        await ctx.sleep(1.5)
+        await ctx.sleep(1.5)  // macOS's own delay before the title bar slides down
         ctx.captureScreen(screen, "full-screen-title-bar-after-sign-in")
       }
 
@@ -987,7 +987,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let page = try await ctx.visibleControl("signin.appleEmbedded", in: w, "Apple's page in the card")
         ctx.expect(page.minX > apple.maxX, "Apple's page takes the preview's place on the right")
         ctx.expect(!NSApp.windows.contains { $0.title == "Sign in with Apple" && $0.isVisible }, "welcome Apple flow has no separate window")
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "Apple's page in the card", in: w)
         ctx.capture(w, "signin-card-apple")
         try await ctx.waitUntil("Apple signs in from the sign-in card", timeout: 10) { backend.account.isSignedIn }
         ctx.expectEqual(backend.account.profile?.email, "welcome-apple@example.com", "Apple account")
@@ -1046,7 +1046,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         _ = try await ctx.visibleControl("account.name", in: w, "the account's name")
         ctx.expect(E2EViewFrames.frame("account.plan", in: w) == nil && E2EViewFrames.frame("account.membership", in: w) == nil,
                    "no membership: Dew has no plans")
-        await ctx.sleep(0.3)
+        try await UISuites().windowAtRest(ctx, "Account shown", in: w)
         ctx.capture(w, "account-signed-in")
       }
 
@@ -1095,7 +1095,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         await E2EInput.click(at: NSPoint(x: apple.midX, y: apple.midY), in: w)
         try await ctx.waitUntil("the Apple window opened", timeout: 5) { NSApp.windows.contains { $0.title == "Sign in with Apple" && $0.isVisible } }
         if let appleWindow = NSApp.windows.first(where: { $0.title == "Sign in with Apple" }) {
-          await ctx.sleep(0.8)
+          try await UISuites().windowAtRest(ctx, "the Apple window shown", in: appleWindow)
           ctx.capture(appleWindow, "signin-apple-window")
         }
         try await ctx.waitUntil("signed in through Apple", timeout: 10) { backend.account.isSignedIn }
@@ -1150,7 +1150,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         let line3 = try await askLine("Settings › Sync")
         ctx.expectEqual(line3, "Sync needs a Dew account.", "Sync on in Settings says Sync needs it")
         ctx.expect(sync.autoSync.contains(.session) && E2EViewFrames.frame("preferences.sheet.signIn", in: w) != nil, "the choice kept; the card over Settings")
-        await ctx.sleep(0.8)
+        try await UISuites().windowAtRest(ctx, "the card over Settings", in: w)
         ctx.capture(w, "signin-ask-settings-sync")
       }
 
@@ -1247,7 +1247,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.capture(w, "account-delete-confirmation")
         // ⏎ is not the delete key: only a click deletes.
         await E2EInput.press(.returnKey, in: w)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { !backend.account.isSignedIn }
         ctx.expect(backend.account.isSignedIn, "⏎ doesn't delete the account")
         let confirm = try ctx.unwrap(E2EViewFrames.frame("modal.button.Delete account", in: w), "the Delete account button")
         await E2EInput.click(at: NSPoint(x: confirm.midX, y: confirm.midY), in: w)
@@ -1294,7 +1294,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         }
         var field = try await openDialog()
         ctx.expectEqual(field.value, "Old Name", "the field holds the account's name")
-        await Self.captureLightAndDark(ctx, w, "account-change-name-dialog")
+        try await Self.captureLightAndDark(ctx, w, "account-change-name-dialog")
         // Cancel, then Esc: the name stays, and nothing goes to the server.
         let cancel = try ctx.unwrap(E2EViewFrames.frame("modal.button.Cancel", in: w), "Cancel")
         field.value = "Not Saved"
@@ -1311,7 +1311,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         field.value = "   "
         var button = try save()
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { dialog() == nil }
         ctx.expect(dialog() != nil, "an empty name isn't saved: the dialog stays")
         field.value = "Old Name"
         button = try save()
@@ -1326,15 +1326,15 @@ final class DewAccountSuites: E2ESuiteProvider {
         button = try save()
         let cancelButton = try ctx.unwrap(E2EViewFrames.frame("modal.button.Cancel", in: w), "Cancel")
         await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the save under way
         env.modals.clickOut(keyboardShortcut: true)
         env.modals.clickOut(keyboardShortcut: false)
         await E2EInput.click(at: NSPoint(x: cancelButton.midX, y: cancelButton.midY), in: w)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { dialog() == nil }
         ctx.expect(dialog() != nil, "Esc, a click outside and Cancel wait while the name is being saved")
         let buttonsOn = ["Save", "Cancel"].map { (Self.tagged("modal.button.\($0)", in: w) as? PromptCard.ActionButton)?.isEnabled }
         ctx.expectEqual(buttonsOn, [false, false], "Save and Cancel are dimmed while the name is being saved")
-        await Self.captureLightAndDark(ctx, w, "account-change-name-saving")
+        try await Self.captureLightAndDark(ctx, w, "account-change-name-saving")
         try await ctx.waitUntil("saved: the dialog closed, Settings stays on Account", timeout: 8) { dialog() == nil && onAccount() }
         try await E2EDew.mock(ctx, "POST", "/__mock/hold-me", body: ["ms": 0])
         ctx.expectEqual(backend.account.profile?.name, "New Name", "the account's name, trimmed")
@@ -1344,11 +1344,11 @@ final class DewAccountSuites: E2ESuiteProvider {
         }
         await backend.account.checkIn()
         ctx.expectEqual(backend.account.profile?.name, "New Name", "the server keeps it")
-        await Self.captureLightAndDark(ctx, w, "account-renamed")
+        try await Self.captureLightAndDark(ctx, w, "account-renamed")
         // The new account's own "How should we call you?" (outside Settings), for review: its text whole.
         env.modals.present(.askForName)
         try await ctx.waitUntil("\"How should we call you?\" shows", timeout: 3) { dialog() != nil }
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "\"How should we call you?\" shown", in: w)
         ctx.capture(w, "account-ask-for-name")
       }
 
@@ -1380,7 +1380,8 @@ final class DewAccountSuites: E2ESuiteProvider {
         let rest = frames()
         ctx.capture(w, "account-email-rest")
         email.mouseEntered(with: event)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { clipboardShows() }
+        try await UISuites().windowAtRest(ctx, "the email hovered", in: w)
         let hovered = frames()
         ctx.capture(w, "account-email-hovered")
         ctx.log("name at rest \(String(describing: rest.name)), hovered \(String(describing: hovered.name)); email at rest \(rest.email), hovered \(hovered.email)")
@@ -1407,7 +1408,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(env.row(.signIn) == nil, "no sign-in command while signed in")
         env.run(.showAccountInformation)
         try await ctx.waitUntil("Account information shows", timeout: 3) { env.modals.modal == .profileView }
-        await ctx.sleep(0.4)
+        try await UISuites().windowAtRest(ctx, "Account information shown", in: w)
         ctx.capture(w, "account-information")
         env.modals.dismiss()
       }
@@ -1502,7 +1503,7 @@ extension DewAccountSuites {
     let probe = NSView(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
     shell.addSubview(probe)
     ctx.onCleanup { probe.removeFromSuperview() }
-    await ctx.sleep(0.3)
+    _ = await ctx.poll(timeout: 0.3) { corner.isHiddenOrHasHiddenAncestor && probe.isHiddenOrHasHiddenAncestor }
     ctx.expect(corner.isHiddenOrHasHiddenAncestor && probe.isHiddenOrHasHiddenAncestor,
                "made under the card, the corner and a view of the shell are out of sight")
     if pillShown { await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w) }
@@ -1531,7 +1532,7 @@ extension DewAccountSuites {
     ctx.expect(!targets.isEmpty && targets.allSatisfy { $0.isHiddenOrHasHiddenAncestor }, "no drag: the drop targets stay hidden")
     // Settled, the root lays out no more (the shell's views ask it for a layout through their parent).
     let layouts = SidebarCellCounters.rootLayouts
-    await ctx.sleep(1)
+    await ctx.sleep(1)  // the second the layouts are counted over
     ctx.expect(SidebarCellCounters.rootLayouts - layouts <= 2, "settled, the root lays out at most twice in a second",
                "\(SidebarCellCounters.rootLayouts - layouts) root layouts")
     ctx.capture(w, afterSetup ? "setup-card-gone-shell-back" : "welcome-card-gone-shell-back")
@@ -1582,20 +1583,23 @@ extension DewAccountSuites {
         return "\(type(of: view)) \(String(format: "%.1f", opacity))"
       }
     }
-    @MainActor func settle() async { await ctx.sleep(0.8) }
+    @MainActor func settle() async throws {
+      try await ctx.waitUntil("the held hide over", timeout: 3) { (w.contentView as? RootView)?.holdsHideForTesting != true }
+      try await UISuites().windowAtRest(ctx, "the shell settled", in: w)
+    }
     app.setLeftPanel(showing: true, floating: false)
     try await ctx.waitUntil("the sidebar is docked and shown", timeout: 3) { sidebar.isShownOnScreen }
     Motion.reduceMotionOverride = true
-    await settle()
+    try await settle()
     for (change, shows) in [("hide", false), ("show", true)] {
       // The change with no card, and back: how it leaves the sidebar and the top bar.
       let before = drawn()
       env.run(.toggleLeftPanel)
-      await settle()
+      try await settle()
       let expected = drawn()
       try ctx.require(sidebar.isShownOnScreen == shows, "\(change): ⌘S \(change)s the sidebar with no card")
       env.run(.toggleLeftPanel)
-      await settle()
+      try await settle()
       ctx.expect(drawn() == before, "\(change): ⌘S again puts it back", "\(drawn()) vs \(before)")
 
       // The change again, the card coming while it fades.
@@ -1621,7 +1625,7 @@ extension DewAccountSuites {
       if setup { app.onboarding = nil } else { _ = try await E2EDew.signIn(ctx) }
       try await ctx.waitUntil("\(change): the card gone", timeout: 10) { !app.showsWelcomeCard }
       await Self.waitForWindowToSettle(w, ctx)
-      await settle()
+      try await settle()
       ctx.log("\(change): window \(w.frame), was \(frame)")
       ctx.expect(sidebar.isShownOnScreen == shows && drawn() == expected,
                  "\(change): after the card, the sidebar and the top bar are as the change leaves them", "\(drawn()) vs \(expected)")
@@ -1696,7 +1700,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("the sidebar is docked and shown, the hold over", timeout: 5) {
         sidebar.isShownOnScreen && !root.holdsHideForTesting && shellShown()
       }
-      await ctx.sleep(0.8)
+      try await UISuites().windowAtRest(ctx, "the shell settled", in: w)
     }
     let kind = setup ? "setup" : "sign-in"
     try await reset()
@@ -1777,11 +1781,12 @@ extension DewAccountSuites {
     }
 
     // Mission Control opening and closing over the card.
+    @MainActor func inSight() -> Bool { !shell.isHidden || E2EViewFrames.frame("signin.welcomeWindow", in: w) == nil }
     app.missionControlBlur = true
-    await ctx.sleep(0.4)
+    _ = await ctx.poll(timeout: 0.4) { inSight() }
     outOfSight("Mission Control open")
     app.missionControlBlur = false
-    await ctx.sleep(0.4)
+    _ = await ctx.poll(timeout: 0.4) { inSight() }
     outOfSight("Mission Control closed")
     ctx.capture(w, "welcome-card-after-mission-control")
 

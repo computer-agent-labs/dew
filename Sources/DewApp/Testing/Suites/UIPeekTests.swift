@@ -74,7 +74,7 @@ extension UISuites {
       let first = try await open("#blank", "target=_blank")
       ctx.expect(children().isEmpty && ctx.order(d, ws).count == 1, "no page added")
       try await ctx.waitUntil("it opened like an eye: its mask is gone", timeout: 3) { first.view.superview?.layer?.mask == nil }
-      try await Task.sleep(for: .milliseconds(400))   // the buttons' slide and the page's shrink settle
+      try await self.windowAtRest(ctx, "the buttons' slide and the page's shrink settle", in: w)
       let card = first.view.convert(first.view.bounds, to: nil)
       let close = try ctx.unwrap(E2EViewFrames.frame("peek.close", in: w), "close button")
       ctx.expect(close.minX > card.maxX, "the buttons are on the card's right", "card \(card) close \(close)")
@@ -93,7 +93,7 @@ extension UISuites {
                  "the page didn't move or resize", "page \(b.view.convert(b.view.bounds, to: nil)) was \(restingPage)")
       ctx.expect(abs(card.minY - (resting.minY - ShellGeometry.cardOutlineInset)) < 1, "the Peek is flush with the card's bottom as it was",
                  "card \(card) resting \(resting)")
-      try await Task.sleep(for: .milliseconds(1500))
+      _ = await ctx.poll(timeout: 1.5) { abs(cutBack().width - gutter) >= 0.6 }
       ctx.expect(abs(cutBack().width - gutter) < 0.6, "still cut back while the Peek is open", "\(cutBack())")
       ctx.capture(w, "peek-open")
 
@@ -225,7 +225,7 @@ extension UISuites {
       system.env.run(.recentPageNext, keyboardShortcut: true)
       try await ctx.waitUntil("⌃Tab: the switcher shows", timeout: 3) { system.env.recentPages.isOpen }
       system.env.recentPages.cancel()
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !(peek() === switched && ctx.isDisplayed(d, w, page)) }
       ctx.expect(peek() === switched && ctx.isDisplayed(d, w, page), "the switcher called off: the Peek stays over its page")
       await E2EInput.press(.tab, modifiers: .control, in: w)
       try await ctx.waitUntil("⌃Tab: another page shows", timeout: 4) { d.e2eActiveTabID() != page }
@@ -238,7 +238,7 @@ extension UISuites {
       await E2EInput.press("z", in: w)
       try await ctx.waitUntil("Undo: back on the locked page", timeout: 4) { d.e2eActiveTabID() == page && ctx.isDisplayed(d, w, page) }
       try await ctx.waitUntil("Undo: the Peek is back over it", timeout: 6) { peek()?.state.url?.path == "/popup/child.html" }
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { !(peek() != nil && app.focusedTab?.id.uuidString == page) }
       ctx.expect(peek() != nil && app.focusedTab?.id.uuidString == page, "Undo: the Peek stays over its page, which has the keyboard")
       await E2EInput.press("t", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘T: the Peek closed", timeout: 4) { peek() == nil && app.cards.top == nil }
@@ -288,7 +288,7 @@ extension UISuites {
       // keyboard once it has gone (its going gives it back to the side page it was opened from).
       await d.e2eSelectTab(id: page)
       try await ctx.waitUntil("the main page gone to: the Peek over the side page closed", timeout: 3) { peek() == nil && app.cards.top == nil }
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)  // past where its going would give the keyboard back to the side page
       let mainHasKeys = app.focusedTab?.id.uuidString == page
         && app.browserHandle(containing: w.firstResponder ?? w).map { $0 === d.e2eBrowser(tabID: page) } == true
       ctx.expect(mainHasKeys, "the main page gone to has the keyboard",
@@ -304,11 +304,11 @@ extension UISuites {
       try await ctx.waitUntil("the split closed again: the Peek closed", timeout: 4) { peek() == nil && app.displayedSecondaryTab == nil }
       app.undo()
       app.effects.setSplitScreen(open: false)   // the open called off before its step
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { peek() != nil }
       ctx.expect(peek() == nil, "the split's open called off: the Peek doesn't come back")
       app.effects.setSplitScreen(open: true)
       try await ctx.waitUntil("the split opens again", timeout: 4) { app.displayedSecondaryTab?.id.uuidString == sidePage }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { peek() != nil }
       ctx.expect(peek() == nil, "nor later, when the side page shows")
     }
 
@@ -440,7 +440,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, other)
       try await parkedAway(late, "before the switch goes off")
       app.preferences.keepPeekOpen = false
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !PeekParking.isParked(tab.id) }
       ctx.expect(PeekParking.isParked(tab.id), "turned off: the waiting Peek stays")
       try await ctx.clickRow(d, w, page)
       try await back(late, "turned off, back on its page")
@@ -554,25 +554,25 @@ extension UISuites {
       try await dress(p, "Your trip to Tokyo", "T", "#f59e0b", "Flight AT 837, San Francisco to Tokyo. Departs 11:05 AM, seat 32A.")
       try await dress(b, "Inbox", "A", "#0ea5e9", inboxLine)   // its link clicked: the test page's links go too
       try await ctx.waitUntil("the Peek's icon on its face", timeout: 6) { inbox.liveState.peekFace?.image != nil }
-      await ctx.sleep(0.6)
-      @MainActor func shoot(_ name: String) async {
+      try await self.windowAtRest(ctx, "the Peek's face settled", in: w)
+      @MainActor func shoot(_ name: String) async throws {
         for (look, label) in [(ColorSchemeSetting.light, "light"), (.dark, "dark")] {
           app.colorScheme = look
-          await ctx.sleep(1.0)
+          try await self.waitAppearance(ctx, in: w, dark: look == .dark)
           ctx.capture(w, "badge-\(name)-\(label)")
         }
         app.colorScheme = scheme
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 2) { w.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
       }
-      await shoot("peek-open")
+      try await shoot("peek-open")
       // Away to another page: the Peek waits, its page's row shows it. The Mail favorite with a Peek too (the same face, a
       // look only: its badge reads the face as a row's does, shown as a waiting one's).
       try await ctx.clickRow(d, w, t["roadmap"])
       try await ctx.waitUntil("parked with its page", timeout: 4) { peek() == nil && PeekParking.isParked(inbox.id) }
       PeekBadge.shownForShots.insert(mail.id)
       mail.liveState.peekFace = inbox.liveState.peekFace
-      await ctx.sleep(0.6)
-      await shoot("kept")
+      try await self.windowAtRest(ctx, "parked, its row badged", in: w)
+      try await shoot("kept")
       // Its switch in Settings › Pages & Links.
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       env.modals.present(.accountPreferences(.pagesAndLinks))
@@ -582,8 +582,8 @@ extension UISuites {
       if let list = E2EViewFrames.frame("preferences.pagesAndLinks.list", in: w) {
         E2EInput.scroll(dy: -160, at: NSPoint(x: list.midX, y: list.midY), in: w)
       }
-      await ctx.sleep(0.6)
-      await shoot("setting")
+      try await self.windowAtRest(ctx, "the setting scrolled into view", in: w)
+      try await shoot("setting")
       env.modals.dismiss()
     }
 
@@ -641,7 +641,7 @@ extension UISuites {
       /// Opens it (`step`; `open` clicks or undoes) and checks it: shown, made when the arm says, loaded where it opened.
       @MainActor func opened(_ step: String, _ open: () async -> Void) async throws -> Double {
         try await ctx.waitUntil("\(step): the page is whole", timeout: 3) { whole() && peek() == nil }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(step): the page settled", in: w)
         firstCommit = nil
         madeURL = nil
         let t0 = CACurrentMediaTime()
@@ -668,7 +668,7 @@ extension UISuites {
         }
         try await ctx.waitUntil("\(step): its buttons show", timeout: 3) { E2EViewFrames.frame("peek.close", in: w) != nil }
         try await ctx.waitUntil("\(step): it opened like an eye: its mask is gone", timeout: 3) { p.view.superview?.layer?.mask == nil }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(step): the Peek settled", in: w)
         // The page fills its card; Chromium's view fills the page (made at the card's size, or resized to it).
         let card = p.view.convert(p.view.bounds, to: nil)
         let container = try ctx.unwrap(b.view.superview, "the locked page's container")
@@ -734,7 +734,7 @@ extension UISuites {
         let timer = E2EFrameTimer()
         timer.start(on: try ctx.unwrap(w.contentView, "content view"))
         try await open()
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the frames timed through the opening
         let frames = timer.stop()
         return (frames.max() ?? 0, frames.reduce(0) { $0 + max(0, $1 - timer.refreshMs) })
       }
@@ -790,7 +790,7 @@ extension UISuites {
       await E2EInput.click(at: point, in: w)
       try await ctx.waitUntil("Peek shows for the tooltip", timeout: 6) { peek() != nil }
       try await ctx.waitUntil("its buttons show", timeout: 3) { E2EViewFrames.frame("peek.keep", in: w) != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the Peek and its buttons settled", in: w)
       let keep = try ctx.unwrap(E2EViewFrames.frame("peek.keep", in: w), "keep button")
       let hovered = CACurrentMediaTime()
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: w)
@@ -813,7 +813,7 @@ extension UISuites {
                  "on the button's left, level with it", "bubble \(bubble) button \(keepOnScreen)")
       // Faded in: the bubble beside Peek's buttons. Our own windows only (the bubble's and the main window): a capture of
       // the screen asks macOS for screen-capture approval, which a new build's first run raised on the test Macs.
-      await ctx.sleep(0.25)
+      if let tipWindow = tip() { try await self.windowAtRest(ctx, "the tooltip faded in", in: tipWindow) }
       if let tipWindow = tip(), let image = E2ECapture.windowsImage([CGWindowID(tipWindow.windowNumber), CGWindowID(w.windowNumber)]),
          let png = E2ECapture.pngData(image) {
         ctx.attach(png, name: "tooltip-peek-keep.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
@@ -926,7 +926,7 @@ extension UISuites {
       @MainActor func movesSeen(_ h: any BrowserHandle, hovering spot: NSPoint) async -> Double {
         let before = (try? await ctx.js(h, "window.__peekMoves || 0"))?.double ?? 0
         for dx in stride(from: -24.0, through: 24.0, by: 6.0) { await E2EInput.hover(to: NSPoint(x: spot.x + dx, y: spot.y), in: w) }
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // the moves reach the page, if they do, before its count is read
         return ((try? await ctx.js(h, "window.__peekMoves || 0"))?.double ?? 0) - before
       }
       @MainActor func openPeek(_ step: String) async throws -> any BrowserHandle {
@@ -939,7 +939,7 @@ extension UISuites {
         try await ctx.waitUntil("\(step): it opened", timeout: 3) {
           p.view.superview?.layer?.mask == nil && E2EViewFrames.frame("peek.close", in: w) != nil
         }
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(step): the Peek settled", in: w)
         // A button opening a pop-up the size Apple Pay's code window asks for, as its SDK does in its "window" mode.
         _ = try await ctx.js(p, """
           (() => { const a = document.createElement('button'); a.id = 'pay'; a.textContent = 'Pay'; a.style.cssText = 'font-size:28px;padding:16px';
@@ -970,6 +970,13 @@ extension UISuites {
         return h
       }
 
+      /// `h`'s page has drawn frames (an alert stops its page before it paints), and the window has settled.
+      @MainActor func painted(_ h: any BrowserHandle, _ what: String) async throws {
+        _ = try await ctx.js(h, "(window.__frames = 0, (function f() { window.__frames++; requestAnimationFrame(f) })(), true)")
+        try await ctx.waitForJS(h, "window.__frames > 2", timeout: 3)
+        try await self.windowAtRest(ctx, "\(what) drawn", in: w)
+      }
+
       // 1. Opened from the Peek's page: over the Peek, in its list, the Peek still drawn under it; the page still
       //    links to its Peek (a click on its row brings that back), not to the pop-up.
       let p = try await openPeek("1")
@@ -979,7 +986,7 @@ extension UISuites {
       //     the Peek, out of sight, the Peek's page stopped meanwhile).
       // Drawn first: an alert stops its page before it paints.
       try await ctx.waitForJS(p, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(1.0)
+      try await painted(p, "1a: the Peek's page")
       _ = try await ctx.js(p, "(setTimeout(() => { alert('Leave the checkout?'); window.__peekAlerted = 1 }, 0), true)")
       let peekGotIt = try await frame("1a: the Peek's alert shows", "promptModal.button.Got it!")
       if case .jsDialog? = app.modals.current {} else { ctx.expect(false, "1a: the alert tops the window's list") }
@@ -988,7 +995,7 @@ extension UISuites {
                  "1a: directly over the Peek")
       ctx.expect(!onTop(p), "1a: a click on the Peek goes to the alert's dim")
       ctx.expect(PageCards.existingPresenter(for: tab.id)?.current == nil, "1a: nothing on the page under the Peek")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "1a: the alert settled", in: w)
       ctx.capture(w, "peek-own-alert")
       await E2EInput.click(at: NSPoint(x: peekGotIt.midX, y: peekGotIt.midY), in: w)
       try await ctx.waitForJS(p, "window.__peekAlerted === 1", timeout: 5)
@@ -1001,7 +1008,7 @@ extension UISuites {
       try await ctx.waitUntil("1: a click on the pop-up lands on it, not the Peek", timeout: 3) { onTop(first) }
       ctx.expect(app.runtime.popupHandle(for: tab) === p, "1: the page still links to its Peek")
       try await ctx.waitForJS(first, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(1.0)
+      try await painted(first, "1: the pop-up's page")
       ctx.capture(w, "peek-popup-over-peek")
       // The page's row clicked meanwhile: its Peek isn't brought back over the pop-up.
       app.clickTabRow(tab, favoriteOpen: false)
@@ -1025,7 +1032,7 @@ extension UISuites {
       let movesUnderPopup = await movesSeen(p, hovering: onPeek)
       ctx.expect(movesUnderPopup == 0, "1b: the pointer moving over the dimmed Peek doesn't reach its page", "\(movesUnderPopup) move(s) there")
       await E2EInput.click(at: onPeek, in: w)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5, interval: 0.1) { await peekClicks(p) != 0 }
       ctx.capture(w, "peek-popup-click-on-peek")
       let clicks1 = await peekClicks(p)
       ctx.expect(clicks1 == 0, "1b: the click on the Peek never reached its page", "\(clicks1) press(es) there")
@@ -1034,11 +1041,11 @@ extension UISuites {
       drawnUnderQuestion(first, "1b")
       // The Peek's own dim stays under the question's.
       peekDimmed(onPeek, "1b under Close pop-up?")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "1b: the question settled", in: w)
       ctx.capture(w, "peek-popup-close-question")
       await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
       try await ctx.waitUntil("1b: Cancel takes the question down, the pop-up on top", timeout: 3) { topIs(first) }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "1b: the question gone", in: w)
       ctx.capture(w, "peek-popup-after-cancel")
       ctx.expect(first.view.superview === card, "1b: the same pop-up card, its page's view kept")
       try await ctx.waitUntil("1b: a click on the pop-up lands on it again", timeout: 3) { onTop(first) }
@@ -1061,7 +1068,7 @@ extension UISuites {
       let gotIt = try await frame("1c: the pop-up's alert shows", "promptModal.button.Got it!")
       if case .jsDialog? = app.modals.current {} else { ctx.expect(false, "1c: the alert tops the window's list") }
       drawnUnderQuestion(first, "1c")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "1c: the alert settled", in: w)
       ctx.capture(w, "peek-popup-alert-over-peek")
       await E2EInput.click(at: NSPoint(x: gotIt.midX, y: gotIt.midY), in: w)
       try await ctx.waitForJS(first, "window.__alerted === 1", timeout: 5)
@@ -1070,7 +1077,7 @@ extension UISuites {
       app.effects.present(passkey: passkey, for: tab, asking: first)
       let passkeyCancel = try await frame("1c: the passkey card shows", "modal.passkey.button.Cancel")
       drawnUnderQuestion(first, "1c passkey")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "1c: the passkey card settled", in: w)
       ctx.capture(w, "peek-popup-passkey-over-peek")
       await E2EInput.click(at: NSPoint(x: passkeyCancel.midX, y: passkeyCancel.midY), in: w)
       try await ctx.waitUntil("1c: Cancel ends the passkey request, the pop-up on top again", timeout: 3) { passkey.isClosed && topIs(first) }
@@ -1084,7 +1091,7 @@ extension UISuites {
         if case .httpAuth? = app.modals.current { return true } else { return false }
       }
       drawnUnderQuestion(first, "1d")
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "1d: the sign-in box settled", in: w)
       @MainActor func inPassword() -> Bool { (w.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
       await E2EInput.type("peek", in: w)
       await E2EInput.press(.tab, in: w)
@@ -1129,7 +1136,7 @@ extension UISuites {
       // The hover probe sees moves once nothing covers the Peek (so its 0 in 1b meant something).
       let movesUncovered = await movesSeen(p, hovering: onPeekAgain)
       ctx.expect(movesUncovered > 0, "2b: the pointer moving over the Peek reaches its page again", "\(movesUncovered) move(s) there")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "2b: the pop-up gone", in: w)
       ctx.capture(w, "peek-popup-closed-by-yes")
 
       // 3. The Peek closes (its ✓) while a pop-up of its page's is up: the pop-up closes with it, nothing left on the page.
@@ -1141,7 +1148,8 @@ extension UISuites {
       app.effects.present(httpAuth: reused, for: tab, asking: p)
       try await ctx.waitUntil("3: the Peek's sign-in box shows", timeout: 3) { app.modals.current.map(isReused) == true }
       if let box = app.modals.all.first(where: isReused) { app.modals.remove(id: box.id) }
-      await ctx.sleep(0.2)
+      try await ctx.waitUntil("3: the Peek's sign-in box taken off", timeout: 2) { !app.modals.all.contains(where: isReused) }
+      try await self.windowAtRest(ctx, "3: the Peek's sign-in box gone", in: w)
       app.effects.present(httpAuth: reused, for: tab)
       ctx.expect(PageCards.existingPresenter(for: tab.id)?.all.contains(where: isReused) == true, "3: the same request asked by the page: on its list")
       let second = try await openPopup(from: p, "3")
@@ -1152,12 +1160,14 @@ extension UISuites {
         app.runtime.popupSource(of: second) == nil && app.modals.all.isEmpty
       }
       ctx.expect(!pageHasPopupCard(tab.id), "3: no pop-up left on the page")
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) {
+        !(PageCards.existingPresenter(for: tab.id)?.all.contains(where: isReused) == true && reused.answers == 0)
+      }
       ctx.expect(PageCards.existingPresenter(for: tab.id)?.all.contains(where: isReused) == true && reused.answers == 0,
                  "3: the page's own sign-in box is still there, unanswered, after the Peek closed", "answers \(reused.answers)")
       if let list = PageCards.existingPresenter(for: tab.id), let box = list.all.first(where: isReused) { list.remove(id: box.id) }
       ctx.expect(app.runtime.popupHandle(for: tab) == nil, "3: the page links to nothing")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "3: the Peek and its pop-up gone", in: w)
       ctx.capture(w, "peek-closed-with-popup")
 
       // 4. Kept as a page (⌥→) with a pop-up up: the pop-up is the kept page's, over it. A sign-in box the Peek's page
@@ -1183,7 +1193,7 @@ extension UISuites {
       try await ctx.waitUntil("4: it shows over the kept page", timeout: 4) { pageHasPopupCard(keptTab.id) && onTop(third) }
       ctx.expect(!pageHasPopupCard(tab.id), "4: nothing on the page the Peek was over")
       try await ctx.waitForJS(third, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(1.0)
+      try await painted(third, "4: the kept page's pop-up")
       ctx.capture(w, "peek-kept-popup-on-page")
     }
 
@@ -1229,7 +1239,7 @@ extension UISuites {
       let p = try ctx.unwrap(peek(), "the Peek")
       try await ctx.waitUntil("its page loads", timeout: 10) { p.state.url?.path == "/popup/child.html" && !p.state.isLoading }
       try await ctx.waitUntil("it opened", timeout: 3) { p.view.superview?.layer?.mask == nil && E2EViewFrames.frame("peek.close", in: w) != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the Peek settled", in: w)
 
       // 1. An agent's box comes up in the corner while the Peek's page has the keyboard: it covers nothing there, and the
       //    keyboard stays (it was a question over the Peek for a moment, as it went in the window's list).
@@ -1240,7 +1250,7 @@ extension UISuites {
       app.modals.present(box)
       ctx.expect(app.modals.isInCorner(box), "1: the agent's box is in the corner")
       ctx.expect(PeekQuestionKeys.holds(w, p), "1: the Peek's page keeps the keyboard as the agent's box comes up")
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !PeekQuestionKeys.holds(w, p) }
       try await PeekQuestionKeys.letterBack(ctx, w, p, "1: with the agent's box up")
       app.modals.remove(id: box.id)
       ModalPresenter.answerDefault(box)
@@ -1257,7 +1267,8 @@ extension UISuites {
       let pay = try ctx.unwrap(popup(), "2: the pop-up")
       try await ctx.waitUntil("2: the pop-up's page loads", timeout: 10) { pay.state.url?.query()?.contains("peek-popup") == true && !pay.state.isLoading }
       try await ctx.waitForJS(pay, "document.visibilityState === 'visible'", timeout: 3)
-      await ctx.sleep(0.5)
+      try await ctx.waitForJS(pay, "performance.getEntriesByName('first-contentful-paint').length > 0", timeout: 3)
+      try await self.windowAtRest(ctx, "2: the pop-up settled", in: w)
       await E2EInput.click(at: try await ctx.windowPoint(for: "body", handle: pay), in: w)
       try await PeekQuestionKeys.waitForKeyboard(ctx, w, pay, "2: the pop-up's page")
       let pages: [(any BrowserHandle, String)] = [(b, "the page under the Peek's"), (p, "the Peek's"), (pay, "the pop-up's")]
@@ -1333,7 +1344,10 @@ enum PeekQuestionKeys {
     try await arm(ctx, pages.map(\.0))
     let ran = env.lastExecutedCommandID
     await E2EInput.type("c", in: window)
-    await ctx.sleep(0.6)
+    _ = await ctx.poll(timeout: 0.6, interval: 0.1) {
+      for (h, _) in pages where (try? await got(ctx, h)) != "" { return true }
+      return false
+    }
     for (h, name) in pages {
       ctx.expectEqual(try await got(ctx, h), "", "\(step): a letter typed at the question doesn't reach \(name) page")
     }

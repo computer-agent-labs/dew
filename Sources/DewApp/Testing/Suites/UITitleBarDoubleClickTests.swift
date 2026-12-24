@@ -33,7 +33,7 @@ extension UISuites {
         app.workspaceRowSettingChanged()
       }
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
 
       // The control: a posted double-click as the window server sends one (the second click's count 2, as the probes'
       // second press within the double-click time carries) on the top bar's empty strip in the title-bar strip zooms the
@@ -47,7 +47,7 @@ extension UISuites {
         }
         let small = home.insetBy(dx: home.width / 6, dy: home.height / 6)
         w.setFrame(small, display: true)
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "the smaller window settled", in: w)
         let frame = try ctx.unwrap(w.contentView?.superview, "the window's frame")
         let y = (w.contentLayoutRect.maxY + w.frame.height) / 2
         let strip = try ctx.unwrap(stride(from: w.frame.width / 2, to: w.frame.width - 20, by: 4).map { NSPoint(x: $0, y: y) }
@@ -57,7 +57,7 @@ extension UISuites {
                    "the control: a posted double-click on the empty strip zooms the window", "\(small) → \(w.frame)")
         if w.isZoomed { w.zoom(nil) }
         w.setFrame(home, display: true)
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "the window back home", in: w)
       }
 
       @MainActor func settingsWindow() -> NSWindow? {
@@ -84,7 +84,7 @@ extension UISuites {
       await PopoverToggleProbe(ctx: ctx, w: w, name: "workspace title ⋯", at: {
         await E2EInput.hover(to: try title(), in: w)
         _ = await ctx.poll(timeout: 2) { E2EViewFrames.frame("workspaceTitle.more", in: w) != nil }
-        await ctx.sleep(0.25)
+        try await self.windowAtRest(ctx, "the ⋯ settled", in: w)
         let more = try ctx.unwrap(E2EViewFrames.frame("workspaceTitle.more", in: w), "the ⋯")
         let at = NSPoint(x: more.midX, y: more.midY)
         await E2EInput.hover(to: at, in: w)
@@ -93,7 +93,7 @@ extension UISuites {
 
       // With the workspace row on: the row title's ⋯, and the sidebar's corner + (its create menu).
       try workspaceRowOn(ctx, app)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the workspace row settled", in: w)
       await PopoverToggleProbe(ctx: ctx, w: w, name: "workspace row ⋯", at: {
         let more = try await ctx.visibleControl("workspaceRow.settings", in: w, "the row title's ⋯")
         let at = NSPoint(x: more.midX, y: more.midY)
@@ -125,7 +125,7 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       _ = try await ctx.workspace(d, "Fade", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
       let before = Set(app.library.workspaces.map(\.id))
       ctx.onCleanup {
         for made in app.library.workspaces where !before.contains(made.id) { app.actions.deleteWorkspace(made, undoable: false) }
@@ -135,8 +135,8 @@ extension UISuites {
       await E2EInput.hover(to: plusAt, in: w)
       await E2EInput.click(at: plusAt, in: w)
       try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
-      await ctx.sleep(0.4)
       let menu = try ctx.unwrap(windowShowing("sidebar.createMenu")?.0, "the menu's window")
+      try await self.windowAtRest(ctx, "the menu settled", in: menu)
       let row = try ctx.unwrap(E2EViewFrames.frame("sidebar.createMenu.workspace", in: menu), "New Workspace")
       ctx.expect(menu.isKeyWindow, "the open menu has the keyboard")
 
@@ -148,7 +148,7 @@ extension UISuites {
       let at = NSPoint(x: row.midX, y: row.midY)
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
         if let e = E2EInput.mouseEvent(type, at: at, in: menu, pressure: type == .leftMouseDown ? 1 : 0) { E2EInput.dispatch(e) }
-        if type == .leftMouseDown { await ctx.sleep(0.01) }
+        if type == .leftMouseDown { await ctx.sleep(0.01) }  // a click's press and release, 10 ms apart
       }
       let stillUp = menu.isVisible
       ctx.log("closing: on screen \(fading) (alpha \(menu.alphaValue)), menu key \(keys.menu), window key \(keys.window); still up after the click \(stillUp)")
@@ -158,7 +158,7 @@ extension UISuites {
                  "menu key \(keys.menu), window key \(keys.window)")
       ctx.expect(await ctx.poll(timeout: 2) { windowShowing("sidebar.createMenu") == nil && !app.layout.showingSidebarCreateMenu },
                  "then it's gone")
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 0.8) { Set(app.library.workspaces.map(\.id)) != before }
       ctx.expect(Set(app.library.workspaces.map(\.id)) == before, "the click on the fading menu ran nothing (no new workspace)")
     }
 
@@ -195,7 +195,7 @@ extension UISuites {
       }
       ctx.log("a \"…\" at \(Int(w.frame.width)) pt: top bar \(shown("topbar.overflow.topBar")), title bar \(shown("topbar.overflow.titleBar"))")
       try await ctx.waitUntil("a \"…\" shows", timeout: 2) { folded() }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the \"…\" settled", in: w)
       let id = shown("topbar.overflow.topBar") ? "topbar.overflow.topBar" : "topbar.overflow.titleBar"
       @MainActor func list() -> NSWindow? {
         NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("buttonOverflow.editButtons", in: $0) != nil }
@@ -258,7 +258,7 @@ extension UISuites {
         if app.layout.showLeftPanel != sidebar { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
       }
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.5)   // back has scaled in
+      try await self.windowAtRest(ctx, "back has scaled in", in: w)
       let strip = w.contentLayoutRect.maxY   // the title-bar strip is above it
       ctx.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString), title-bar strip \(w.frame.height - strip) pt")
       @MainActor func moved() -> String { "window \(start) → \(w.frame)" }
@@ -274,7 +274,7 @@ extension UISuites {
         let ran = await ctx.poll(timeout: 3) { acted() }
         ctx.log("\(what) at \(control), pressed at \(at) (\(hit)): ran \(ran), \(moved())")
         ctx.expect(ran, "\(what): the click runs it")
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { w.frame != start }
         ctx.expect(w.frame == start, "\(what): the window stays", moved())
         w.setFrame(start, display: true)
       }
@@ -282,7 +282,7 @@ extension UISuites {
       try await press("topbar.sidebarToggle", "the sidebar button") { app.layout.showLeftPanel != sidebar }
       app.layout.toggleLeftPanel(focusMode: app.focus.focusMode)
       try await ctx.waitUntil("the sidebar is back", timeout: 3) { app.layout.showLeftPanel == sidebar }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the sidebar back, settled", in: w)
       // Back takes no first click (a click on it in an inactive window only brings the window forward): last, in front.
       try await ctx.env.ensureForeground(w)
       try await press("topbar.back", "back") { tab.liveState.canGoForward }
@@ -457,14 +457,15 @@ extension UISuites {
       @MainActor func floatingIn(_ tag: String, inSidebar: Bool) async throws {
         app.setFocusMode(false)
         app.setLeftPanel(showing: true, floating: false)
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("\(tag): docked first", timeout: 3) { app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled }
+        try await self.windowAtRest(ctx, "\(tag): docked, settled", in: w)
         // In Focus with the address in the sidebar (a collapsed docked sidebar enters it).
         if inSidebar { app.setFocusMode(true) }
         app.setLeftPanel(showing: true, floating: true)
         try await ctx.waitUntil("\(tag): the floating panel is in", timeout: 3) {
           app.layout.showLeftPanel && app.layout.leftPanelFloatingEnabled && (main?.isShellMoving != true)
         }
-        await ctx.sleep(0.9)
+        try await self.windowAtRest(ctx, "\(tag): the floating panel settled", in: w)
         try await ctx.env.ensureForeground(w)
       }
       let pinned: @MainActor () -> Bool = { app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled }
@@ -476,23 +477,23 @@ extension UISuites {
         app.setBoolPreference(.addressBarInSidebar, inSidebar)
         try await floatingIn(tag, inSidebar: inSidebar)
         try await pressToggle("\(tag): the floating panel's sidebar button", acted: pinned)
-        await ctx.sleep(0.15)
+        await ctx.sleep(0.15)  // the press 0.15 s after it pinned
         try await pressToggle("\(tag): the docked sidebar's button 0.15 s after it pinned") { !app.layout.showLeftPanel }
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "\(tag): hidden, settled", in: w)
         try await floatingIn(tag, inSidebar: inSidebar)
         try await pressToggle("\(tag): the floating panel's sidebar button, again", acted: pinned)
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the press 1 s after it pinned
         try await pressToggle("\(tag): the docked sidebar's button 1 s after it pinned, the pointer still", still: true) {
           !app.layout.showLeftPanel
         }
-        await ctx.sleep(0.8)
+        try await self.windowAtRest(ctx, "\(tag): hidden again, settled", in: w)
       }
       app.setBoolPreference(.enableAnimations, animations)
       app.setFocusMode(focus)
       app.setBoolPreference(.addressBarInSidebar, sidebarAddress)
       app.sidebarPlacement = placement
       savedLayout.restore(app.layout)
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the layout restored", in: w)
 
       /// A spot of the top bar's empty strip, in the title-bar strip.
       @MainActor func emptyStrip() throws -> NSPoint {
@@ -515,14 +516,14 @@ extension UISuites {
             return event
           }
           await RealPointer.press(at: point, in: w, wobble: 40)
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { followed() }
           if let monitor { NSEvent.removeMonitor(monitor) }
           let under = NSWindow.windowNumber(at: w.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0)
           ctx.log("drag \(attempt) from \(point): \(downs) mouse-down(s) in the app, window there \(under) (this one \(w.windowNumber)), "
                   + "moved by (\(w.frame.minX - start.minX), \(w.frame.minY - start.minY))")
           if followed() || downs > 0 || attempt == 2 { return }
           w.setFrame(start, display: true)
-          await ctx.sleep(3)
+          await ctx.sleep(3)  // a fresh try, well past the last one's press
         }
       }
       // A drag there moves the window with the pointer.
@@ -532,7 +533,7 @@ extension UISuites {
       // A double-click there zooms it (from a frame smaller than the screen's).
       let small = start.insetBy(dx: start.width / 6, dy: start.height / 6)
       w.setFrame(small, display: true)
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the smaller window settled", in: w)
       await RealPointer.doubleClick(at: try emptyStrip(), in: w)
       ctx.expect(await ctx.poll(timeout: 3) { w.isZoomed && w.frame.width > small.width }, "a double-click on the empty strip zooms the window",
                  "window \(small) → \(w.frame)")
@@ -544,7 +545,7 @@ extension UISuites {
       app.layout.autoHideTopBar = true
       app.layout.showTopBar = false
       try await ctx.waitUntil("the top bar hides", timeout: 3) { E2EViewFrames.frame("topbar.buttons", in: w) == nil }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the top bar hidden, settled", in: w)
       // 6 pt down: the top 4 pt are the window frame's own edge, which drags the window whatever is under it.
       let margin = NSPoint(x: w.frame.width * 0.6, y: w.frame.height - ShellGeometry.margin * 0.75)
       ctx.log("the hidden bar's margin at \(margin): \(w.contentView?.superview?.hitTest(margin).map { "\(type(of: $0))".prefix(40) } ?? "-")")
@@ -555,10 +556,11 @@ extension UISuites {
       // just under it as the bar comes in (about 0.2 s on, its motion not settled) still moves the window.
       w.setFrame(start, display: true)
       app.layout.showTopBar = false
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("the top bar hidden again", timeout: 3) { E2EViewFrames.frame("topbar.buttons", in: w) == nil }
+      try await self.windowAtRest(ctx, "the top bar hidden again, settled", in: w)
       let edge = NSPoint(x: margin.x, y: w.frame.height - 0.5)
       RealPointer.move(to: NSPoint(x: edge.x, y: edge.y - 40), in: w)
-      await ctx.sleep(0.2)
+      await ctx.sleep(0.2)  // the pointer's pace up to the edge
       RealPointer.move(to: edge, in: w)
       try await ctx.waitUntil("the top edge reveals the top bar", timeout: 2) { app.layout.showTopBar }
       await drag(from: margin)   // its press 0.15 s after its move there
@@ -600,7 +602,7 @@ extension UISuites {
       try await firstClick("the sidebar button", at: middle(toggle)) { app.layout.showLeftPanel != sidebar }
       app.layout.toggleLeftPanel(focusMode: app.focus.focusMode)
       try await ctx.waitUntil("the sidebar is back", timeout: 3) { app.layout.showLeftPanel == sidebar }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the sidebar back, settled", in: w)
 
       let link = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.button.link", in: w), "the pill's Copy link")
       try await firstClick("the pill's Copy link", at: middle(link)) { app.toasts.toasts.contains { $0.title == "Copied link" } }
@@ -610,14 +612,14 @@ extension UISuites {
       // title doesn't: the click only brings the window forward.
       if app.layout.showLeftPanel { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
       try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !app.layout.showLeftPanel }
-      await ctx.sleep(0.8)
+      try await self.windowAtRest(ctx, "the sidebar hidden, settled", in: w)
       let title = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.title.\(tabID)", in: w), "the page's title")
       let crumb = NSPoint(x: title.minX - 9, y: title.midY)
       other.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the main window isn't key", timeout: 3) { !w.isKeyWindow }
       let hit = w.contentView?.superview?.hitTest(crumb).map { "\(type(of: $0))".prefix(40) } ?? "-"
       await E2EInput.click(at: crumb, in: w)
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { app.layout.showLeftPanel || commands.e2eIsCommandBarOpen }
       ctx.log("the workspace breadcrumb at \(crumb) (\(hit)): sidebar \(app.layout.showLeftPanel), command bar \(commands.e2eIsCommandBarOpen)")
       ctx.expect(!app.layout.showLeftPanel && !commands.e2eIsCommandBarOpen, "the workspace breadcrumb takes no first click in the main window",
                  String(hit))
@@ -642,7 +644,7 @@ extension UISuites {
       ctx.onCleanup { mini.setFrame(start, display: true) }
       try await ctx.env.ensureForeground(mini)
       mini.makeKeyAndOrderFront(nil)
-      await ctx.sleep(0.5)   // back has scaled in
+      try await self.windowAtRest(ctx, "back has scaled in", in: mini)
       let strip = mini.contentLayoutRect.maxY   // the title-bar strip is above it
       ctx.log("macOS \(ProcessInfo.processInfo.operatingSystemVersionString), title-bar strip \(mini.frame.height - strip) pt")
       @MainActor func moved() -> String { "window \(start) → \(mini.frame)" }
@@ -659,7 +661,7 @@ extension UISuites {
         let ran = await ctx.poll(timeout: 3) { acted() }
         ctx.log("\(what) at \(control), pressed at \(at) (\(under)): ran \(ran), \(moved())")
         ctx.expect(ran, "\(what): the click runs it")
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { mini.frame != start }
         ctx.expect(mini.frame == start, "\(what): the window stays", moved())
         mini.setFrame(start, display: true)
       }
@@ -667,7 +669,8 @@ extension UISuites {
       list.close()
       try await ctx.waitUntil("the list closed", timeout: 3) { list.phase == .hidden }
       mini.makeKeyAndOrderFront(nil)
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
+      try await self.windowAtRest(ctx, "the mini-window settled", in: mini)
       try await press("miniWindow.back", "back") { tab.liveState.canGoForward }
       // The title, with the same wobble: it edits the address (a mini-window's title drags from 6 pt).
       mini.makeKeyAndOrderFront(nil)
@@ -675,16 +678,17 @@ extension UISuites {
       await E2EInput.press(.escape, in: mini)
       try await ctx.waitUntil("the address editing closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
       mini.makeKeyAndOrderFront(nil)
-      await ctx.sleep(0.4)
+      try await ctx.waitUntil("the mini-window is key again", timeout: 3) { mini.isKeyWindow }
+      try await self.windowAtRest(ctx, "the mini-window settled again", in: mini)
 
       /// The window moved as the pointer did: 40 pt right and 40 pt down, within 2 pt (no second drag on top of the first).
       @MainActor func followed() -> Bool { abs(mini.frame.minX - start.minX - 40) <= 2 && abs(mini.frame.minY - start.minY + 40) <= 2 }
       @MainActor func drag(_ what: String, from point: NSPoint) async {
         mini.setFrame(start, display: true)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 2) { mini.contentView.map { UISuites.layersAtRest(in: $0) } ?? true }
         let under = hit(point)
         await RealPointer.press(at: point, in: mini, wobble: 40)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { followed() }
         ctx.log("drag on \(what) from \(point) (\(under)): moved by (\(mini.frame.minX - start.minX), \(mini.frame.minY - start.minY))")
         ctx.expect(followed(), "a drag on \(what) moves the window with the pointer, 40 pt each way", moved())
       }
@@ -710,7 +714,7 @@ extension UISuites {
         mini.setFrame(start, display: true)
         main.makeKey()   // Key: a browser window, not a keyboard-taking panel
         try await ctx.waitUntil("the mini-window isn't key", timeout: 3) { !mini.isKeyWindow }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "the inactive mini-window settled", in: mini)
       }
       try await inactive()
       await drag("an inactive mini-window's title", from: titleAt)
@@ -725,7 +729,7 @@ extension UISuites {
 
       // A double-click on the header's empty strip zooms it (from a frame smaller than the screen's).
       mini.setFrame(start, display: true)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the mini-window back at its frame", in: mini)
       await RealPointer.doubleClick(at: try emptyHeader(y: (strip + mini.frame.height) / 2 - 2), in: mini)
       ctx.expect(await ctx.poll(timeout: 3) { mini.isZoomed && mini.frame.width > start.width }, "a double-click on the header's empty strip zooms the window",
                  "window \(start) → \(mini.frame)")
@@ -831,11 +835,11 @@ struct PopoverToggleProbe {
       await ctx.sleep(0.5)
       await E2EInput.click(at: try await at(), in: w)
       ctx.expect(await ctx.poll(timeout: 3) { opened() }, "\(name): the first click opens it", state())
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)  // the second click as a person's, once it's open (not within its fade: that's below)
       await E2EInput.click(at: try await at(), in: w)
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.6)  // its fade out, whole: closed() is read once it's done
       ctx.expect(closed(), "\(name): a second click on it closes it", state())
-      await ctx.sleep(0.2)
+      await ctx.sleep(0.2)  // with the 0.6 s above, past the buttons' "just closed" guard (0.3 s)
       await E2EInput.click(at: try await at(), in: w)
       ctx.expect(await ctx.poll(timeout: 3) { opened() }, "\(name): a third click opens it again", state())
       staysPut(before, "open, closed and open again")
@@ -845,26 +849,26 @@ struct PopoverToggleProbe {
       // the double-click time, so the second carries a click count of 2, as the window server would give it: the kind of
       // pair macOS reads as a title-bar double-click (the control above).
       await reset()
-      await ctx.sleep(0.5)
+      await ctx.sleep(0.5)  // past the buttons' "just closed" guards (0.3 s)
       let p = try await at()
       @MainActor func press(_ clickCount: Int) async {
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
           if let e = E2EInput.mouseEvent(type, at: p, in: w, clickCount: clickCount, pressure: type == .leftMouseDown ? 1 : 0) {
             E2EInput.dispatch(e)
           }
-          if type == .leftMouseDown { await ctx.sleep(0.01) }
+          if type == .leftMouseDown { await ctx.sleep(0.01) }  // a press and its release, 10 ms apart
         }
       }
       await press(1)
       _ = await ctx.poll(timeout: 2, interval: 0.002) { window() != nil }
       let during = state()
       await press(2)
-      await ctx.sleep(1.0)
+      await ctx.sleep(1.0)  // whatever the two presses started, finished: read the state it rests in
       let isOpen = opened(), isClosed = closed()
       ctx.log("\(name): second click while it opened (then: \(during)); a second on: \(state())")
       ctx.expect(isOpen || isClosed, "\(name): a click while it opens leaves it open or closed, never half", state())
       staysPut(before, "two presses within the double-click time")
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // past the buttons' "just closed" guard (0.3 s)
       await E2EInput.click(at: try await at(), in: w)
       let toggled = await ctx.poll(timeout: 3) { isOpen ? closed() : opened() }
       ctx.expect(toggled, "\(name): and the next click \(isOpen ? "closes" : "opens") it", state())

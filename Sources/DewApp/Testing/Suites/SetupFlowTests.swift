@@ -28,11 +28,11 @@ extension DewAccountSuites {
   @MainActor
   /// Runs `body` with Classic sidebar off (the workspace row and the Locked section, as a new account's app has them),
   /// then puts it back. Automated runs start that way too; a test that turned it on before gets it off here.
-  static func withWorkspaceRow(_ app: AppState, _ body: () async throws -> Void) async throws {
+  static func withWorkspaceRow(_ app: AppState, in w: NSWindow, _ ctx: E2EContext, _ body: () async throws -> Void) async throws {
     let was = app.preferences.classicSidebar
     app.setBoolPreference(.classicSidebar, false)
     defer { app.setBoolPreference(.classicSidebar, was) }
-    try await Task.sleep(for: .milliseconds(500))
+    try await UISuites().windowAtRest(ctx, "the workspace row drawn", in: w)
     try await body()
   }
 
@@ -69,7 +69,7 @@ extension DewAccountSuites {
     _ = try await ctx.visibleControl("setup.page.look.custom", in: w, "Look's theme picker")
     _ = try await ctx.visibleControl("setup.look.picker", in: w, "the theme picker")
     // The column has slid in.
-    try await Task.sleep(for: .milliseconds(600))
+    try await UISuites().windowAtRest(ctx, "the theme picker's column in", in: w)
     return (app, w, setup)
   }
 
@@ -257,7 +257,7 @@ extension DewAccountSuites {
       let installer = try ctx.unwrap(flow.installer, "its extensions installing")
       try await ctx.waitUntil("its extension added", timeout: 10) { installer.isFinished }
       ctx.expectEqual(setup.importRows.first { $0.id == "extensions" }?.count, "1", "the Extensions row counts it")
-      await ctx.sleep(0.4) // the page shows the count
+      try await UISuites().windowAtRest(ctx, "the page shows the count", in: w)
       ctx.expect(!(app.commandSystem?.env.context.tabs ?? []).contains { $0.url?.host == "chromewebstore.google.com" },
                  "no store page behind the setup")
       // The page before fades out with its chevron.
@@ -279,7 +279,7 @@ extension DewAccountSuites {
       ctx.expect(flow.folderCount == 2, "counted for their page", "\(flow.folderCount)")
       ctx.capture(w, "setup-import-done")
       // A new account's sidebar (Classic sidebar off): the preview has the workspace row, its tags in reach.
-      try await Self.withWorkspaceRow(app) {
+      try await Self.withWorkspaceRow(app, in: w, ctx) {
         ctx.expect(setup.previewSpec.workspaceRow, "the preview draws the workspace row")
         ctx.capture(w, "setup-import-done-row")
       }
@@ -308,7 +308,7 @@ extension DewAccountSuites {
       ctx.capture(w, "setup-apple-passwords-row")
       try await Self.click("setup.basics.passwords", "Passwords", in: w, ctx)
       try await ctx.waitUntil("the password managers open in Dew's glass", timeout: 3) { windowShowing("setup.passwordsMenu") != nil }
-      await ctx.sleep(0.35)
+      if let (menu, _) = windowShowing("setup.passwordsMenu") { try await UISuites().windowAtRest(ctx, "the password managers shown", in: menu) }
       ctx.capture(w, "setup-browsing-passwords")
       if let (mw, _) = windowShowing("setup.passwordsMenu") {
         _ = ctx.capture(mw, "setup-browsing-passwords-menu")
@@ -316,11 +316,12 @@ extension DewAccountSuites {
         let scheme = app.preferences.colorScheme
         for look in [ColorSchemeSetting.light, .dark] {
           app.colorScheme = look
-          await ctx.sleep(0.8)
+          // The menu keeps the setup window's appearance; only its fill follows the app's look.
+          try await UISuites().windowAtRest(ctx, "the menu's rows in \(look.rawValue)", in: mw)
           _ = ctx.capture(mw, "setup-browsing-passwords-menu-\(look.rawValue)")
         }
         app.colorScheme = scheme
-        await ctx.sleep(0.5)
+        try await UISuites().windowAtRest(ctx, "the look back", in: w)
       }
       let (rw, row) = try ctx.unwrap(windowShowing("setup.passwordsMenu.\(ExtensionDefaults.off)"), "\"No password manager\" is a choice")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
@@ -349,7 +350,7 @@ extension DewAccountSuites {
         }
         for look in [ColorSchemeSetting.light, .dark] {
           setup.colorScheme = look
-          await ctx.sleep(0.4)
+          try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
           ctx.capture(w, "setup-passwords-bitwarden-\(look.rawValue)")
         }
         setup.colorScheme = .light
@@ -383,7 +384,7 @@ extension DewAccountSuites {
                  "no Light or Dark tile")
       try await Self.click("setup.look.system", "System", in: w, ctx)
       try await ctx.waitUntil("System applies", timeout: 2) { app.preferences.colorScheme == .system }
-      try await Task.sleep(for: .milliseconds(400))
+      try await UISuites().windowAtRest(ctx, "System applied", in: w)
       ctx.capture(w, "setup-look")
       // Personal: its tile picks Custom and puts the theme picker in the column; Back returns to the tiles.
       let oldTheme = app.preferences.customTheme
@@ -393,16 +394,16 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.look.custom", in: w, "Look's theme picker")
       _ = try await ctx.visibleControl("setup.look.picker", in: w, "the theme picker")
       // The columns cross-fade: the capture waits for it.
-      try await Task.sleep(for: .milliseconds(700))
+      try await UISuites().windowAtRest(ctx, "the columns cross-faded", in: w)
       ctx.capture(w, "setup-look-custom")
       setup.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[4])
       try await ctx.waitUntil("the picker's colors are the theme's", timeout: 2) {
         app.preferences.customTheme.uses(CustomTheme.gradientPresets[4])
       }
-      try await Task.sleep(for: .milliseconds(700))
+      try await UISuites().windowAtRest(ctx, "the gradient applied", in: w)
       ctx.capture(w, "setup-look-custom-gradient")
       setup.customTheme.appearance = .dark
-      try await Task.sleep(for: .milliseconds(1000))
+      try await UISuites().windowAtRest(ctx, "the gradient in dark", in: w)
       ctx.capture(w, "setup-look-custom-gradient-dark")
       setup.customTheme.appearance = .auto
       try await Self.click("setup.later", "Defer from Personal", in: w, ctx)
@@ -412,7 +413,7 @@ extension DewAccountSuites {
       try await Self.click("setup.back", "See the other looks", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.look", in: w, "Look's tiles again")
       ctx.expectEqual(app.preferences.colorScheme, .custom, "Personal stays picked")
-      try await Task.sleep(for: .milliseconds(700))
+      try await UISuites().windowAtRest(ctx, "Look's tiles back", in: w)
       ctx.capture(w, "setup-look-custom-picked")
       app.customTheme = oldTheme
       try await Self.click("setup.look.magic", "Magic", in: w, ctx)
@@ -429,7 +430,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("Luna is the pick", timeout: 2) { icons.choice == .luna }
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
+        try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
         ctx.capture(w, "setup-appicon-\(look.rawValue)")
       }
       setup.colorScheme = .light
@@ -445,19 +446,19 @@ extension DewAccountSuites {
       try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
       ctx.expect(setup.previewSpec.page == .adDemo && !setup.previewSpec.adBlocked && extensions.currentAdBlocker == ExtensionDefaults.off,
                  "the ad page, with the blocker off")
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
       ctx.expect(E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil, "the ad stays until they turn the blocker on")
       try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
       try await ctx.waitUntil("on: the ad pops", timeout: 4) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
       ctx.expect(setup.adBlockerOn, "on is saved")
       let blockerBefore = extensions.currentAdBlocker
       // Settled: the bits gone, the text closed up, the note showing.
-      await ctx.sleep(0.7)
+      try await UISuites().windowAtRest(ctx, "the ad's bits gone", in: w)
       ctx.capture(w, "setup-browsing-clean")
       try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
       try await ctx.waitUntil("off: the ad comes back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
       ctx.expect(!setup.adBlockerOn && extensions.currentAdBlocker == ExtensionDefaults.off, "off is saved")
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "the ad back", in: w)
       ctx.capture(w, "setup-browsing-ad")
       try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
       // Mid-burst: most of the way blown up.
@@ -472,7 +473,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("off: back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
       try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
       try await ctx.waitUntil("on, Reduce Motion: it fades away", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) == nil }
-      await ctx.sleep(0.4)
+      try await UISuites().windowAtRest(ctx, "the ad faded", in: w)
       ctx.capture(w, "setup-browsing-reduced-motion")
       Motion.reduceMotionOverride = nil
       ctx.expectEqual(extensions.currentAdBlocker, blockerBefore, "and the same blocker again")
@@ -481,7 +482,7 @@ extension DewAccountSuites {
       if ProcessInfo.processInfo.environment["DEW_SETUP_AD_CLIP"] != nil {
         try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
         try await ctx.waitUntil("off: back", timeout: 2) { E2EViewFrames.frame("setup.adDemo.ad", in: w) != nil }
-        await ctx.sleep(1)
+        try await UISuites().windowAtRest(ctx, "the ad back", in: w)
         let saved = Motion.factor
         let slow = 5.0
         Motion.factor = saved * slow
@@ -492,7 +493,7 @@ extension DewAccountSuites {
         try await Self.click("setup.basics.adBlocker", "the ad blocker's switch", in: w, ctx)
         while Date().timeIntervalSince(start) < 2.6 * slow * saved {
           if let image = WindowServerCapture.windowImage(w) { frames.append((Int(Date().timeIntervalSince(start) / slow * 1000), image)) }
-          await ctx.sleep(0.02)
+          await ctx.sleep(0.02)  // a frame each 20 ms of the clip
         }
         Motion.factor = saved
         // Only the preview (the page's ad), in the window's pixels.
@@ -518,7 +519,7 @@ extension DewAccountSuites {
       ctx.expectEqual(env.settings.settings.shortcutMappingMode, .classic, "shortcut mode")
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
+        try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
         ctx.capture(w, "setup-browsing-\(look.rawValue)")
       }
       setup.colorScheme = .light
@@ -533,7 +534,7 @@ extension DewAccountSuites {
       ctx.expect(setup.syncOn, "the switch starts on")
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
+        try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
         ctx.capture(w, "setup-sync-on-\(look.rawValue)")
       }
       setup.colorScheme = .light
@@ -542,7 +543,7 @@ extension DewAccountSuites {
       ctx.expectEqual(backend.sync?.autoSync ?? [], syncBefore, "off on the page: auto-sync untouched until Continue")
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
+        try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
         ctx.capture(w, "setup-sync-off-\(look.rawValue)")
       }
       setup.colorScheme = .light
@@ -571,11 +572,11 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.page.defaultBrowser.usageStats", in: w, "What Dew shares")
       _ = try await ctx.visibleControl("setup.usageStats.list", in: w, "what's sent")
       ctx.expectEqual(setup.model.page, .defaultBrowser, "What Dew shares is inside the step")
-      try await Task.sleep(for: .milliseconds(700))
+      try await UISuites().windowAtRest(ctx, "What Dew shares shown", in: w)
       ctx.capture(w, "setup-usage-stats-off")
       try await Self.click("setup.usageStats.switch", "Share usage stats' switch", in: w, ctx)
       try await ctx.waitUntil("the switch turns it back on", timeout: 2) { app.preferences.shareUsageStats }
-      try await Task.sleep(for: .milliseconds(400))
+      try await UISuites().windowAtRest(ctx, "the switch on", in: w)
       ctx.capture(w, "setup-usage-stats")
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "the chevron goes back to the step")
@@ -588,7 +589,7 @@ extension DewAccountSuites {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
       } else {
         ctx.expect(E2EViewFrames.frame("setup.currentDefault", in: w) != nil, "the current default browser is named")
-        await ctx.sleep(0.45)
+        try await UISuites().windowAtRest(ctx, "Make it the default shown", in: w)
         ctx.capture(w, "setup-default-browser")
         try await Self.click("setup.notNow", "Not now", in: w, ctx)
       }
@@ -599,7 +600,7 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.memberName", in: w, "the member card's name")
       _ = try await ctx.visibleControl("setup.keepInDock", in: w, "Keep Dew in the Dock")
       ctx.expect(setup.keepInDock, "Keep in Dock is ticked")
-      await ctx.sleep(0.45)
+      try await UISuites().windowAtRest(ctx, "Welcome shown", in: w)
       ctx.capture(w, "setup-welcome")
       // Through the growth to the browser, small-window mode stays as the browser's frame has it: the card's width on the
       // first steps (under the threshold) hid the sidebar and showed it again mid-growth.
@@ -622,7 +623,7 @@ extension DewAccountSuites {
       try await ctx.waitUntil("their page in front", timeout: 5) { app.currentWorkspace?.primaryTab?.dewPage == .unpackedExtensions }
       ctx.expect(extensions.unpackedRecord.openedAfterSetup, "remembered as opened")
       _ = try await ctx.visibleControl("unpacked.list", in: w, "the page's rows", timeout: 5)
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "the page's rows shown", in: w)
       ctx.capture(w, "setup-unpacked-page")
       extensions.openUnpackedExtensionsPageAfterSetup()
       ctx.expectEqual((app.commandSystem?.env.context.tabs ?? []).filter { DewPage.page($0.url) == .unpackedExtensions }.count, 1,
@@ -659,7 +660,7 @@ extension DewAccountSuites {
       ctx.expectEqual(setup.model.step, 2, "Pick your apps is the second step")
       ctx.expect(setup.importSummary == nil && app.library.workspaces.allSatisfy { workspace in restore.workspaces.contains { $0 === workspace } }, "nothing was imported")
       // The preview zooms in on the favorites as the page comes.
-      try await Task.sleep(for: .milliseconds(400))
+      try await UISuites().windowAtRest(ctx, "the preview zoomed in", in: w)
       ctx.expect(E2EViewFrames.frame("setup.skipApps", in: w) == nil, "Favorites has one action")
       if setup.pickedApps.isEmpty { ctx.expectEqual(setup.favoritesAction, "Not now", "Nothing picked") }
       ctx.capture(w, "setup-apps")
@@ -689,7 +690,7 @@ extension DewAccountSuites {
       // The picks on the zoomed preview's tiles, in each look, then Light again.
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
-        try await Task.sleep(for: .milliseconds(400))
+        try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
         ctx.capture(w, "setup-apps-picked-\(look.rawValue)")
       }
       setup.colorScheme = .light
@@ -748,7 +749,7 @@ extension DewAccountSuites {
       let first = BrowserLibrary.defaultFavoriteLimit - places
       // The preview zooms in on the favorites as the page comes.
       try await ctx.waitUntil("the applets' places on the preview", timeout: 3) { E2EViewFrames.frame("setup.slot.5", in: w) != nil }
-      try await Task.sleep(for: .milliseconds(400))
+      try await UISuites().windowAtRest(ctx, "the preview zoomed in", in: w)
       let film = E2EVideoRecorder.isRequested
         ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("setup-apps-drag-video")) : nil
       @MainActor func center(_ id: String, _ what: String) async throws -> NSPoint {
@@ -768,7 +769,7 @@ extension DewAccountSuites {
         try await over?()
         await gesture.release()
         // The tile's copy settles (into its place, or back) before the next.
-        try await Task.sleep(for: .milliseconds(350))
+        try await UISuites().windowAtRest(ctx, "the tile's copy settled", in: w)
       }
       @MainActor func shown() -> [SetupPreviewSpec.Icon?] { Array(setup.previewSpec.favorites.dropFirst(first)) }
       /// The dragged copy fills place `slot` (its frame the place's, within 2 pt).
@@ -783,11 +784,11 @@ extension DewAccountSuites {
       @MainActor func captureLooks(_ name: String) async throws {
         for look in [ColorSchemeSetting.light, .dark] {
           setup.colorScheme = look
-          try await Task.sleep(for: .milliseconds(400))
+          try await UISuites().waitAppearance(ctx, in: w, dark: look == .dark)
           ctx.capture(w, "\(name)-\(look.rawValue)")
         }
         setup.colorScheme = .light
-        try await Task.sleep(for: .milliseconds(200))
+        try await UISuites().waitAppearance(ctx, in: w, dark: false)
       }
       setup.colorScheme = .light
 
@@ -837,7 +838,7 @@ extension DewAccountSuites {
         ctx.expectEqual(unlit, [], "crossing the gap, a place shows it at every step")
         await gesture.hover(0.2)
         await gesture.release()
-        try await Task.sleep(for: .milliseconds(350))
+        try await UISuites().windowAtRest(ctx, "the tile's copy settled", in: w)
       }
       ctx.expectEqual(setup.pickedApps, ["notion", "linear", "github"], "Notion moved to the first place")
       let column = try await center("setup.appsCount", "the picks' count")
@@ -857,7 +858,7 @@ extension DewAccountSuites {
         ctx.expect(copy.map { abs($0.width - slackTile.width) <= 2 && abs($0.height - slackTile.height) <= 2 && $0.contains(column) } ?? false,
                    "off the places: the copy is the tile's size, under the pointer (\(copy.map { "\($0)" } ?? "none"))")
         await gesture.release()
-        try await Task.sleep(for: .milliseconds(350))
+        try await UISuites().windowAtRest(ctx, "the tile's copy settled", in: w)
       }
       ctx.expectEqual(setup.pickedApps, ["notion", "linear", "github"], "dropped off the places: nothing picked")
       if first > 0 {
@@ -903,7 +904,8 @@ extension DewAccountSuites {
         ctx.expect(setup.pickDrag == nil, "the drag ended with its page")
         await gesture.hover(0.1)
         await gesture.release()
-        try await Task.sleep(for: .milliseconds(350))
+        try await UISuites().windowAtRest(ctx, "the tile's copy settled", in: w)
+        _ = await ctx.poll(timeout: 0.35) { E2EViewFrames.frame("setup.appDrag", in: w) == nil }
         ctx.expect(E2EViewFrames.frame("setup.appDrag", in: w) == nil, "no copy of Slack's tile left over the setup")
         ctx.expectEqual(setup.pickedApps, ["notion", "github"], "let go on the next page: nothing dropped")
       }
@@ -911,7 +913,7 @@ extension DewAccountSuites {
       // Back, GitHub dragged onto Notion's place: Continue puts the pinned pages in that order.
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps again")
-      try await Task.sleep(for: .milliseconds(400))
+      try await UISuites().windowAtRest(ctx, "Pick your apps shown again", in: w)
       try await drag("github", toSlot: first)
       ctx.expectEqual(setup.pickedApps, ["github", "notion"], "GitHub in Notion's place")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
@@ -943,16 +945,16 @@ extension DewAccountSuites {
       try await Self.waitForSetupCard(w, app, ctx)
       try await Self.click("setup.startFresh", "Start fresh", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.apps", in: w, "Pick your apps")
-      try await Task.sleep(for: .milliseconds(500))
+      try await UISuites().windowAtRest(ctx, "Pick your apps shown", in: w)
       @MainActor func doubleClick(_ id: String, _ what: String) async throws {
         let frame = try await ctx.visibleControl(id, in: w, what)
         await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w, clickCount: 2)
-        try await Task.sleep(for: .milliseconds(700))
+        try await UISuites().windowAtRest(ctx, "the page's move after \(what)", in: w)
       }
       try await doubleClick("setup.primary", "Continue on Pick your apps")
       ctx.expectEqual(setup.model.page, .passwords, "a double-click on Continue moves one page")
       setup.model.go(to: .appIcon)
-      try await Task.sleep(for: .milliseconds(500))
+      try await UISuites().windowAtRest(ctx, "Search your way shown", in: w)
       try await doubleClick("setup.primary", "Continue on Search your way")
       ctx.expectEqual(setup.model.page, .browsing, "a double-click on Continue moves one page: Browse in peace")
       try await doubleClick("setup.back", "Back on Browse in peace")
@@ -1010,7 +1012,7 @@ extension DewAccountSuites {
         let gesture = await E2EDragGesture.begin(at: from, in: w)
         await gesture.move(to: NSPoint(x: from.x + d, y: from.y - d / 2), duration: 0.5) { recorder?.pointer(at: $0) }
         await gesture.release()
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { changes(before, app.preferences.customTheme) }
         ctx.expect(changes(before, app.preferences.customTheme), "a drag on \(id) changes the theme")
         ctx.expect(w.frame == start, "a drag on \(id) leaves the window where it is", "\(start) → \(w.frame)")
       }
@@ -1027,7 +1029,7 @@ extension DewAccountSuites {
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real drags needed") }
       let (app, w, _) = try await Self.openPersonalLook(ctx, email: "setup-pointer@example.com")
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await UISuites().windowAtRest(ctx, "the window in front", in: w)
       let start = w.frame
       ctx.onCleanup { w.setFrame(start, display: true) }
       let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: Self.aroundWindow(w), fps: 30, seconds: 15) : nil
@@ -1040,18 +1042,18 @@ extension DewAccountSuites {
         let control = try await ctx.visibleControl(id, in: w, id)
         let before = app.preferences.customTheme
         await RealPointer.press(at: Self.dragStart(id, control), in: w, wobble: 40)
-        await ctx.sleep(0.4)
+        _ = await ctx.poll(timeout: 0.4) { w.frame != start }
         ctx.expect(changes(before, app.preferences.customTheme), "a drag on \(id) changes the theme")
         ctx.expect(w.frame == start, "a drag on \(id) leaves the window where it is", moved())
         w.setFrame(start, display: true)
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the pointer rests between drags
       }
       // The card's left margin: the window follows the pointer, 40 pt each way.
       let card = try await ctx.visibleControl("setup.card", in: w, "the setup card")
       let margin = NSPoint(x: card.minX + 12, y: card.midY)
       @MainActor func followed() -> Bool { abs(w.frame.minX - start.minX - 40) <= 2 && abs(w.frame.minY - start.minY + 40) <= 2 }
       await RealPointer.press(at: margin, in: w, wobble: 40)
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { followed() }
       ctx.expect(followed(), "a drag on the card's empty space moves the window with the pointer, 40 pt each way", moved())
 
       // The same with the Finder in front and Dew's window still over it: the drag moves the window and brings Dew
@@ -1128,7 +1130,9 @@ extension DewAccountSuites {
       setup.model.go(to: .browsing)
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
       // Past the rest before a pop: a blocker that starts on but isn't theirs would have popped the ad by now.
-      await ctx.sleep(2)
+      _ = await ctx.poll(timeout: 2) {
+        PreviewAdPage.popped || !setup.adBlockerOn || extensions.currentAdBlocker != ExtensionDefaults.builtIn
+      }
       ctx.expect(setup.adBlockerOn && extensions.currentAdBlocker == ExtensionDefaults.builtIn, "starts on, the import's copy coming",
                  extensions.currentAdBlocker)
       ctx.expect(setup.previewSpec.page == .adDemo && setup.previewSpec.adBlocked, "the ad page, with the blocker on")
@@ -1221,7 +1225,7 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("setup.landscape.\(look.landscape.rawValue)", in: w, "the account's landscape on the card")
       _ = try await ctx.visibleControl("setup.window.\(look.window.rawValue)", in: w, "the account's window shape on the card")
       // The page's slide in settled, so the capture shows Welcome, not the page it left.
-      await ctx.sleep(0.6)
+      try await UISuites().windowAtRest(ctx, "Welcome slid in", in: w)
       ctx.capture(w, "setup-welcome-mascot")
       setup.model.complete()
       try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
@@ -1235,7 +1239,7 @@ extension DewAccountSuites {
       let card = try await ctx.visibleControl("account.memberCard", in: w, "the member card in Settings › Account")
       let name = try await ctx.visibleControl("account.name", in: w, "who they are")
       ctx.expect(card.maxX < name.minX, "the card stands left of the groups", "card \(card), name \(name)")
-      await ctx.sleep(0.4)
+      try await UISuites().windowAtRest(ctx, "Settings › Account shown", in: w)
       ctx.capture(w, "account-mascot")
       // Download: a click saves the card's picture where downloads go, as a 512 × 848 px PNG named for them.
       let context = try ctx.unwrap(app.commandSystem?.env.context, "the command context")
@@ -1481,7 +1485,7 @@ extension DewAccountSuites {
       try await Self.click("setup.primary", "Make Dew my default", in: w, ctx)
       try await ctx.waitUntil("macOS is asking", timeout: 3) { setup.askingForDefault && answer != nil }
       try await Self.click("setup.back", "Back", in: w, ctx)
-      try await Task.sleep(for: .milliseconds(400))
+      _ = await ctx.poll(timeout: 0.4) { setup.model.page != .defaultBrowser }
       ctx.expectEqual(setup.model.page, .defaultBrowser, "Back waits while macOS asks")
       ctx.expect(setup.previewSpec.overlay == .macOSAsking,
                  "the preview's picture of the prompt gives way to the dimmed window while the real one is up",
@@ -1579,7 +1583,7 @@ extension DewAccountSuites {
       // The user closes the folder panel without Authorize.
       importer.authorizeFolder = { folder, _ in
         asked.append(folder)
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.8)  // the panel up a moment before it's closed
         return false
       }
       let chrome = importer.locator.dataDirectory(for: .chrome)
@@ -1773,7 +1777,7 @@ extension DewAccountSuites {
       _ = try await ctx.visibleControl("import.row.sigmaos", in: w, "SigmaOS's row, before More browsers", timeout: 5)
       try await shot("import-sigmaos-chooser")
       importer.dismiss()
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "the import closed", in: w)
       // With Touch ID: its heads-up says so.
       ImportSystem.canUseTouchID = { true }
       ctx.expectEqual(ImportSystem.touchIDHeadsUp().title, "Your Mac will ask for Touch ID", "Touch ID's heads-up")
@@ -1788,7 +1792,7 @@ extension DewAccountSuites {
       ctx.expectEqual(asked.count, 1, "no second Authorize panel")
       try await shot("import-sigmaos-what")
       importer.dismiss()
-      await ctx.sleep(0.5)
+      try await UISuites().windowAtRest(ctx, "the import closed", in: w)
 
       // Taken back since (App Protection, or Privacy & Security): the pick's listing is refused, not asked. The heads-up
       // comes back, nothing is read, and the read is forgotten.
@@ -1865,7 +1869,7 @@ extension DewAccountSuites {
 
       try await Self.click("setup.back", "Back", in: w, ctx)
       _ = try await ctx.visibleControl("setup.page.import.pick", in: w, "the browsers again")
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { setup.model.importStage != .pick }
       ctx.expectEqual(setup.model.importStage, .pick, "the browsers stay (the page doesn't follow the flow back)")
       ctx.expect(flow.access != .waitingForBrowserData, "the wait stopped", "\(flow.access)")
 
@@ -1880,7 +1884,7 @@ extension DewAccountSuites {
       ctx.expect(app.onboarding === setup, "setup is still up after signing back in")
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
-      await ctx.sleep(1.5)
+      _ = await ctx.poll(timeout: 1.5) { flow.stage == .importing || flow.summary != nil }
       ctx.expect(flow.stage != .importing && flow.summary == nil, "nothing came in by itself", "\(flow.stage)")
       ctx.expectEqual(flow.problem?.kind, .cancelled, "the page says the import was canceled (Try again brings it)")
 
@@ -2086,9 +2090,9 @@ extension DewAccountSuites {
         for step in 0..<8 {
           let phase: NSEvent.Phase = step == 0 ? .began : (step == 7 ? .ended : .changed)
           E2EInput.scroll(dy: -60, at: scrollPoint, in: w, phase: phase)
-          await ctx.sleep(0.04)
+          await ctx.sleep(0.04)  // a trackpad's pace
         }
-        await ctx.sleep(0.25)
+        await ctx.sleep(0.25)  // a pause between swipes
       }
       let seventh = eightProfiles[6]
       let eighth = eightProfiles[7]
@@ -2096,7 +2100,7 @@ extension DewAccountSuites {
         (E2EViewFrames.visibleFrame("setup.importProfile.\(seventh.name)", in: w).map { $0.height >= 20 } ?? false)
           && (E2EViewFrames.visibleFrame("setup.importProfile.\(eighth.name)", in: w).map { $0.height >= 20 } ?? false)
       }
-      await ctx.sleep(0.35)
+      try await UISuites().windowAtRest(ctx, "8p scrolled, settled", in: w)
       let barEnd = try ctx.unwrap(E2EViewFrames.frame("setup.importProfiles.scrollbar", in: w), "8p end scroll bar")
       ctx.log("profiles-8-scrolled: barEnd=\(NSStringFromRect(barEnd))")
       ctx.expect(barEnd.minY < barTop.minY - 50, "scroll bar moves to bottom of track",
@@ -2117,10 +2121,11 @@ extension DewAccountSuites {
       var walked: [String] = []
       for _ in 0..<(expected.count + 2) {
         await E2EInput.press(.tab, in: w)
-        await ctx.sleep(0.35)
+        _ = await ctx.poll(timeout: 0.35) { focusedLabel() != walked.last }
         let label = focusedLabel() ?? "none"
         walked.append(label)
         if let profile = eightProfiles.first(where: { label.contains($0.name) }) {
+          _ = await ctx.poll(timeout: 0.35) { (E2EViewFrames.visibleFrame("setup.importProfile.\(profile.name)", in: w)?.height ?? 0) >= 43 }
           let shown = E2EViewFrames.visibleFrame("setup.importProfile.\(profile.name)", in: w)
           ctx.expect((shown?.height ?? 0) >= 43, "Tab on \(profile.name): the row shows whole", shown.map(NSStringFromRect) ?? "not shown")
         }
@@ -2135,9 +2140,9 @@ extension DewAccountSuites {
                  "Tab from Continue goes round to Back", "\(walked)")
       // Shift-Tab goes back one, round from Back to Continue.
       let last = try ctx.unwrap(walked.last.flatMap { label in expected.firstIndex { label.contains($0) } }, "the walk ends on a stop")
-      await E2EInput.press(.tab, modifiers: .shift, in: w)
-      await ctx.sleep(0.35)
       let previous = expected[(last + expected.count - 1) % expected.count]
+      await E2EInput.press(.tab, modifiers: .shift, in: w)
+      _ = await ctx.poll(timeout: 0.35) { focusedLabel()?.contains(previous) == true }
       ctx.expect(focusedLabel()?.contains(previous) == true, "Shift-Tab from \(expected[last]) goes to \(previous)", focusedLabel() ?? "none")
     }
   }

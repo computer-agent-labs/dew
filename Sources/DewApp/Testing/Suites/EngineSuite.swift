@@ -105,9 +105,9 @@ final class EngineSuites: E2ESuiteProvider {
         other.host = "localhost"  // a site of its own (the fixtures are on 127.0.0.1)
         br.handle.load(try ctx.unwrap(other.url, "the other site's address"))
         var host = ""
-        for _ in 0..<50 where host != "localhost" {
-          await ctx.sleep(0.2)
+        _ = await ctx.poll(timeout: 10, interval: 0.2) {
           host = (try? await ctx.js(br.handle, "location.hostname").string) ?? ""
+          return host == "localhost"
         }
         ctx.expectEqual(host, "localhost", "the other site loaded")
         let otherSite = try await rate()
@@ -138,7 +138,7 @@ final class EngineSuites: E2ESuiteProvider {
         let br = try await ctx.openBrowser(try ctx.fixture("/engine/basic.html", ["via": "hz-launch"]))
         ctx.onCleanup { br.handle.close(force: true); br.host.close() }
         @MainActor func rate() async throws -> Double {
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.3)  // the change reaches the renderer, and its next frame
           return try await ctx.js(br.handle, """
             (async () => await new Promise(done => {
               let frames = 0; const t0 = performance.now();
@@ -180,7 +180,7 @@ final class EngineSuites: E2ESuiteProvider {
           }
           if ok { reached += 1 }
           ctx.log("click \(i) \(sel): \(ok ? "reached" : "LOST") hitTest=\(hit.map { String(describing: type(of: $0)) } ?? "nil") key=\(NSApp.keyWindow === br.window) firstResponder=\(br.window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-          await ctx.sleep(0.25)
+          await ctx.sleep(0.25)  // a pause between clicks
         }
         ctx.metric("input.clicks_reached", Double(reached), unit: "count")
         ctx.expectEqual(reached, targets.count, "every click reached the page")
@@ -267,7 +267,7 @@ final class EngineSuites: E2ESuiteProvider {
           try await ctx.click("#hash", in: br)
           try await ctx.waitUntil("url fragment #section", timeout: 5) { br.state.url?.fragment == "section" }
           _ = try? await ctx.js(br.handle, "(window.scrollTo(0, 0), true)")   // #section is 1400 px down; #push is at the top
-          await ctx.sleep(0.2)
+          await ctx.sleep(0.2)  // the scroll reaches the screen before the click
           try await ctx.click("#push", in: br)
           let pushed = await ctx.poll(timeout: 5) { br.state.url?.query == "pushed=1" && br.state.title == "Nav B pushed" }
           let page = try await ctx.js(br.handle, "({href: location.href, title: document.title, pushed: window.__result.pushed || false})")
@@ -304,7 +304,7 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.expect(!r.isRedirect, "not a redirect")
           ctx.log("transition: \(r.transition)")
         }
-        await ctx.sleep(0.8)
+        _ = await ctx.poll(timeout: 0.8) { br.state.url?.path != "/nav/a.html" }
         ctx.expectEqual(br.state.url?.path, "/nav/a.html", "canceled navigation did not commit")
         br.probe.navigationPolicy = { _ in .allow }
         br.handle.load(try ctx.fixture("/stress/iframes", ["n": "2"]))
@@ -359,7 +359,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(br.state.documentURL?.absoluteString, url.absoluteString, "the failed address itself committed")
         ctx.expect(br.probe.mainDocumentStarts > starts, "the retry committed a document")
         try await ctx.waitUntil("its main content is in", timeout: 10) { br.state.mainContentLoadedAt != nil && br.state.title == "Main content" }
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { !br.state.isLoading || br.state.lastError != nil }
         ctx.expect(br.state.isLoading && br.state.lastError == nil, "still loading (its picture never comes), and no error")
       }
 
@@ -377,12 +377,7 @@ final class EngineSuites: E2ESuiteProvider {
             let starts = br.probe.mainDocumentStarts
             let events = br.probe.stateEvents.count
             // Chromium retries at +1 s and +5 s (the page is visible); each retry fails again.
-            var kept = true
-            let until = Date().addingTimeInterval(watch)
-            while Date() < until {
-              if br.state.lastError?.code != code { kept = false }
-              await ctx.sleep(0.05)
-            }
+            let kept = !(await ctx.poll(timeout: watch, interval: 0.05) { br.state.lastError?.code != code })
             let retries = zip(br.probe.stateEvents.dropFirst(events), br.probe.stateEvents.dropFirst(events + 1)).filter { !$0.0.state.isLoading && $0.1.state.isLoading }.count
             ctx.log("\(name): \(retries) retries seen while watching \(Int(watch)) s")
             ctx.expect(kept, "the error stayed through Chromium's retries")
@@ -408,7 +403,7 @@ final class EngineSuites: E2ESuiteProvider {
           let url = f.url("/engine/main-content.html")
           br.handle.load(url)
           try await ctx.waitUntil("main content in", timeout: 10) { br.state.documentURL?.path == url.path && br.state.mainContentLoadedAt != nil }
-          await ctx.sleep(1)
+          _ = await ctx.poll(timeout: 1) { !br.state.isLoading }
           ctx.expect(br.state.isLoading, "still loading (isLoading unchanged by the signal)")
           ctx.expect(br.state.navigationPendingSince == nil, "committed")
         }
@@ -418,7 +413,7 @@ final class EngineSuites: E2ESuiteProvider {
           try await ctx.waitUntil("committed", timeout: 10) { br.state.documentURL?.path == "/slow-body" }
           let committed = Date()
           ctx.expect(br.state.mainContentLoadedAt == nil, "reset at the commit: the previous page's doesn't count")
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) { br.state.mainContentLoadedAt != nil }
           ctx.expect(br.state.mainContentLoadedAt == nil, "not before DOMContentLoaded")
           try await ctx.waitUntil("main content in", timeout: 10) { br.state.mainContentLoadedAt != nil }
           ctx.metric("load.slow_body.main_content_after_commit", Date().timeIntervalSince(committed) * 1000)
@@ -433,7 +428,7 @@ final class EngineSuites: E2ESuiteProvider {
           try await ctx.waitUntil("the page fired its own DOMContentLoaded", timeout: 10) {
             (try? await ctx.js(br.handle, "window.__early !== undefined"))?.bool == true
           }
-          await ctx.sleep(0.3)
+          _ = await ctx.poll(timeout: 0.3) { br.state.mainContentLoadedAt != nil }
           ctx.expect(br.state.mainContentLoadedAt == nil, "the page's own events didn't count (its parser is still held)")
           let opened = Date()
           await f.setGate("early-dcl", closed: false)
@@ -464,7 +459,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.step("a new browser's first page from a slow server: the about:blank it starts with doesn't end the wait") {
           let fresh = try await ctx.openBrowser(f.url("/slow", ["ms": "1500"]), waitForLoad: false)
           try await ctx.waitUntil("pending", timeout: 5) { fresh.state.navigationPendingSince != nil }
-          await ctx.sleep(0.8)
+          _ = await ctx.poll(timeout: 0.8) { fresh.state.navigationPendingSince == nil || fresh.state.documentURL?.path == "/slow" }
           ctx.expect(fresh.state.navigationPendingSince != nil && fresh.state.documentURL?.path != "/slow",
                      "still pending while the server hasn't answered", "document \(fresh.state.documentURL?.absoluteString ?? "nil")")
           try await ctx.waitUntil("committed", timeout: 10) { fresh.state.documentURL?.path == "/slow" }
@@ -488,7 +483,7 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.expectEqual(href, url.absoluteString, "a script runs in the page, not in the empty document before it")
           ctx.expectEqual(try? await ctx.js(fresh.handle, "(localStorage.setItem('first-page', '1'), localStorage.getItem('first-page'))").string,
                           "1", "its storage opens")
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { await f.hits(url.path) - before > 1 || fresh.probe.mainDocumentStarts > 1 }
           let beforeDocument = fresh.probe.stateEvents.prefix { $0.state.documentURL?.path != url.path }
           ctx.expect(!beforeDocument.contains { !$0.state.isLoading }, "never read as not loading before its document came",
                      "\(beforeDocument.map { "\($0.state.isLoading ? "loading" : "not loading") \($0.state.url?.path ?? "nil")" })")
@@ -506,7 +501,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.step("a server that never answers, stopped: not pending any more") {
           br.handle.load(f.url("/hang"))
           try await ctx.waitUntil("pending", timeout: 5) { br.state.navigationPendingSince != nil }
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { br.state.navigationPendingSince == nil }
           ctx.expect(br.state.navigationPendingSince != nil, "still pending")
           br.handle.stopLoading()
           try await ctx.waitUntil("not pending", timeout: 5) { br.state.navigationPendingSince == nil }
@@ -637,7 +632,7 @@ final class EngineSuites: E2ESuiteProvider {
         br.handle.exitPictureInPicture()
         try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
         br.handle.exitPictureInPicture()
-        await ctx.sleep(1)
+        _ = await ctx.poll(timeout: 1) { (try? await ctx.js(br.handle, "window.__result.inPip")) == .bool(true) }
         ctx.expect(try await ctx.js(br.handle, "window.__result.inPip") == .bool(false), "closing again opens nothing")
       }
 
@@ -712,7 +707,7 @@ final class EngineSuites: E2ESuiteProvider {
           try ctx.fail("element entered fullscreen after a real click (enterError=\(r["enterError"].brief()), fullscreenError=\(r["fullscreenError"].brief()), state.isFullscreen=\(br.state.isFullscreen))")
         }
         try await ctx.waitUntil("state.isFullscreen", timeout: 5) { br.state.isFullscreen }
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.8)  // the Space's own transition ends
         let vp = try await ctx.js(br.handle, "window.__result.viewport")
         ctx.log("fullscreen viewport \(vp.brief())")
         ctx.capture(br.window, "fullscreen")
@@ -842,9 +837,9 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.click("#popout", in: br)
         try await ctx.waitForJS(br.handle, "window.__result.poppedOut === true || window.__result.popoutError", timeout: 10)
         ctx.expect(try await ctx.js(br.handle, "window.__result.poppedOut") == .bool(true), "remote tile popped out (Document PiP)")
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the popped-out tile's first frames come
         let frames1 = try await ctx.js(br.handle, "window.__result.remoteFrames").int ?? 0
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the second its frames are counted over
         let frames2 = try await ctx.js(br.handle, "window.__result.remoteFrames").int ?? 0
         ctx.expect(frames2 > frames1, "call keeps running while popped out", "\(frames1) → \(frames2)")
         if let pip { ctx.capture(pip.window, "meet-docpip") }
@@ -913,7 +908,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__ready === true && new URLSearchParams(location.search).get('mode') === 'short'", timeout: 10)
         _ = try await ctx.js(br.handle, "document.getElementById('play').click(), true", userGesture: true)
         try await ctx.waitUntil("the short sound is heard", timeout: 8) { br.state.isAudible }
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { br.state.mediaSession != nil }
         ctx.expect(br.state.mediaSession == nil, "a 3 s sound is no session")
 
         // A handler the page took in its very first script, before anything else ran, is heard too.
@@ -1041,7 +1036,7 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "__playing('muted') && window.__result.calledPlay === 'NotAllowedError' && \(framesReport)",
                                 timeout: 10)
         try await ctx.waitForJS(br.handle, "__frame('cross', 'muted') && __frame('sandboxed', 'muted')", timeout: 10)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { (try? await paused("sound")) == false }
         ctx.expect(try await paused("sound"), "Silent only: the video with sound waits")
         ctx.expect(try await paused("called"), "Silent only: play() with sound and no click is refused")
         for frame in ["cross", "sandboxed"] {
@@ -1053,7 +1048,7 @@ final class EngineSuites: E2ESuiteProvider {
 
         try await load(.deny)
         try await ctx.waitForJS(br.handle, "window.__result.calledPlay === 'NotAllowedError' && \(framesReport)", timeout: 10)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { (try? await paused("muted")) == false }
         ctx.expect(try await paused("muted"), "Never: the muted video waits too")
         ctx.expect(try await paused("sound"), "Never: the video with sound waits")
         for frame in ["cross", "sandboxed"] {
@@ -1068,7 +1063,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.engine.setDefaultContentSetting(autoplay, value: PagePreference.Permission.denyWithSound.contentSettingValue)
         try await load("default-silent-only")
         try await ctx.waitForJS(br.handle, "__playing('muted') && window.__result.calledPlay === 'NotAllowedError'", timeout: 10)
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { (try? await paused("sound")) == false }
         ctx.expect(try await paused("sound"), "Default Silent only: the video with sound waits")
       }
 
@@ -1105,7 +1100,7 @@ final class EngineSuites: E2ESuiteProvider {
         item.pause()
         try await ctx.waitUntil("paused", timeout: 5) { item.state == .paused }
         let r1 = item.receivedBytes
-        await ctx.sleep(1.2)
+        _ = await ctx.poll(timeout: 1.2) { item.receivedBytes - r1 >= 600_000 }
         ctx.expect(item.receivedBytes - r1 < 600_000, "no significant progress while paused", "\(item.receivedBytes - r1)")
         item.resume()
         try await ctx.waitUntil("resumed progress", timeout: 10) { item.state == .inProgress && item.receivedBytes > r1 + 500_000 }
@@ -1215,7 +1210,7 @@ final class EngineSuites: E2ESuiteProvider {
         br.handle.load(try ctx.fixture("/nav/a.html"))
         try await ctx.waitUntil("another address asked", timeout: 8) { br.probe.dialogs.count > asked }
         ctx.expectEqual(br.probe.dialogs.last.map { "\($0.kind) reload=\($0.isReload)" }, "beforeUnload reload=false", "asked for leaving")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { br.state.url?.path == "/nav/a.html" }
         try await ctx.waitForJS(br.handle, "window.__result.beforeunloadArmed === true", timeout: 3)
 
         // A close the app makes asks nothing (it asked first, or doesn't ask).
@@ -1223,7 +1218,7 @@ final class EngineSuites: E2ESuiteProvider {
         br.probe.holdsDialogs = true
         br.handle.close(force: false)
         try await ctx.waitUntil("closed at once", timeout: 8) { br.probe.closed == 1 }
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { br.probe.dialogs.count != asked }
         ctx.expectEqual(br.probe.dialogs.count, asked, "nothing asked")
       }
 
@@ -1355,7 +1350,7 @@ final class EngineSuites: E2ESuiteProvider {
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
         let marker = "e2e-console-\(UUID().uuidString)"
         _ = try await ctx.js(br.handle, "(console.log(\(ctx.jsString(marker))), true)")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) { text(log).contains(marker) }
         #if DEBUG
         ctx.expect(text(log).contains(marker), "a development build logs the page's console")
         #else
@@ -1438,7 +1433,9 @@ final class EngineSuites: E2ESuiteProvider {
         await E2EInput.press("k", modifiers: .command, in: br.window)   // consumed
         await E2EInput.press("l", modifiers: .command, in: br.window)   // not consumed
         try await ctx.waitForJS(br.handle, "(window.__result.keyLog||[]).filter(e => e.type === 'keydown').length >= 4", timeout: 5)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) {
+          br.probe.keyEvents.dropFirst(before).contains { $0.type == .keyDown && !$0.isPreDispatch && ($0.characters == "j" || $0.characters == "k") }
+        }
         let ev = br.probe.keyEvents.dropFirst(before).filter { $0.type == .keyDown }
         let post = ev.filter { !$0.isPreDispatch }
         ctx.expect(!post.contains { $0.characters == "j" }, "consumed 'j' not reported as unhandled", "\(post.map(\.characters))")
@@ -1461,15 +1458,15 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.onCleanup { br.probe.handleKeys = { _ in false } }
         let l = try ctx.unwrap(E2EInput.Key.character("l"), "key l")
         if let down = E2EInput.keyEvent(.keyDown, key: l, modifiers: .command, in: br.window) { E2EInput.dispatch(down) }
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the key held a moment
         br.window.makeFirstResponder(nil)
         if let up = E2EInput.keyEvent(.keyUp, key: l, modifiers: .command, in: br.window) { E2EInput.dispatch(up) }
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the key up reaches the page
         br.probe.handleKeys = { _ in false }
         try await ctx.click("#text", in: br)
         await E2EInput.type("hello", in: br.window)
         try await ctx.waitForJS(br.handle, "document.getElementById('text').value.length >= 4", timeout: 5)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { (try? await ctx.js(br.handle, "document.getElementById('text').value").string) == "hello" }
         let value = try await ctx.js(br.handle, "document.getElementById('text').value").string
         let consumed = br.probe.keyEvents.contains { $0.isPreDispatch && $0.type == .keyDown && $0.characters == "l" && $0.modifiers.contains(.command) }
         let keys = try await ctx.js(br.handle, "__keys.join(' ')").string ?? ""
@@ -1529,14 +1526,19 @@ final class EngineSuites: E2ESuiteProvider {
       // MARK: Rendering (pixel checks need --in-process-gpu)
       s.test("render: reparented content paints in our window; default background is white; resize", requires: web.union([.inProcessGPU, .captures])) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/theme/red.html"))
-        await ctx.sleep(0.5)
+        @MainActor func painted(_ what: String) async throws {
+          _ = try await ctx.js(br.handle, "(window.__frames = 0, (function f() { window.__frames++; requestAnimationFrame(f) })(), true)")
+          try await ctx.waitForJS(br.handle, "window.__frames > 2", timeout: 3)
+          try await UISuites().windowAtRest(ctx, "\(what) drawn", in: br.window)
+        }
+        try await painted("the red page")
         let img = try ctx.unwrap(ctx.capture(br.window, "red-band"), "capture")
         let v = br.handle.view
         let band = E2ECapture.pixel(in: v, at: NSPoint(x: 100, y: v.isFlipped ? 40 : v.bounds.height - 40), image: img)
         ctx.expect(band?.close(to: E2ECapture.Pixel(hex: "ff0000"), tolerance: 20) ?? false, "top band is red", band?.description ?? "nil")
         br.handle.load(try ctx.fixture("/nav/persist.html"))
         try await ctx.waitForLoad(br, url: try ctx.fixture("/nav/persist.html"))
-        await ctx.sleep(0.5)
+        try await painted("the unstyled page")
         let img2 = try ctx.unwrap(ctx.capture(br.window, "default-background"), "capture 2")
         let bg = E2ECapture.pixel(in: br.handle.view, at: NSPoint(x: br.handle.view.bounds.width - 30, y: 30), image: img2)
         ctx.expect(bg?.close(to: E2ECapture.Pixel(hex: "ffffff"), tolerance: 6) ?? false, "unstyled page background is white", bg?.description ?? "nil")
@@ -1719,7 +1721,7 @@ final class EngineSuites: E2ESuiteProvider {
             (() => { const w = \(frame).contentWindow; w.history.pushState({}, '', '?pushed'); w.location.hash = 'moved';
               history.pushState({}, '', location.pathname + '?pushed'); location.hash = 'moved'; return true; })()
             """)
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { (try? await ctx.js(br.handle, counts).string) != once }
           ctx.expectEqual(try await ctx.js(br.handle, counts).string ?? "?", once, "runs after pushState and fragment changes")
         }
 
@@ -1727,14 +1729,14 @@ final class EngineSuites: E2ESuiteProvider {
           let away = f.url("/bfcache", ["color": "305080"])
           br.handle.load(away)
           try await ctx.waitForLoad(br, url: away)
-          await ctx.sleep(0.3)
+          await ctx.sleep(0.3)  // the page it left goes into the back-forward cache
           br.handle.goBack()
           try await ctx.waitUntil("back on the page", timeout: 10) { br.handle.state.url?.path == url.path && !br.handle.state.isLoading }
           let restored = await ctx.poll(timeout: 5) {
             (try? await ctx.js(br.handle, "window.__shows >= 2 && window.__persisted === true"))?.bool == true
           }
           try ctx.require(restored, "restored from the back-forward cache", "the page was loaded again instead")
-          await ctx.sleep(0.5)
+          _ = await ctx.poll(timeout: 0.5) { (try? await ctx.js(br.handle, counts).string) != once }
           ctx.expectEqual(try await ctx.js(br.handle, counts).string ?? "?", once, "runs after the restore")
         }
       }
@@ -1814,7 +1816,7 @@ final class EngineSuites: E2ESuiteProvider {
             hidden.handle.setVisible(false)
             shown.handle.setVisible(true)
             shown.handle.activate()
-            await ctx.sleep(0.4)
+            await ctx.sleep(0.4)  // the visibility change reaches Chromium
             _ = try await ctx.js(shown.handle, "delete window.__result.probe, true")
             try await ctx.click("#probe", in: shown)
             let p = try await ctx.waitForJS(shown.handle, "window.__result.probe", timeout: 25)   // SW guards each query with 2–3 s timeouts
@@ -2119,14 +2121,8 @@ final class EngineSuites: E2ESuiteProvider {
         page.handle.close(force: true)
         let check = try await ctx.openBrowser(origin.appendingPathComponent("page.html"))
         try await ctx.waitForJS(check.handle, "window.__result && window.__result.ready === true", timeout: 10)
-        for _ in 0..<10 {
-          let track = try await ctx.js(check.handle, "window.__track()").string
-          guard track == "live" else {
-            ctx.expectEqual(track, "live", "the recorder's track stays live with the extension's pages closed")
-            break
-          }
-          try await Task.sleep(nanoseconds: 300_000_000)
-        }
+        _ = await ctx.poll(timeout: 3, interval: 0.3) { (try? await ctx.js(check.handle, "window.__track()").string) != "live" }
+        ctx.expectEqual(try await ctx.js(check.handle, "window.__track()").string, "live", "the recorder's track stays live with the extension's pages closed")
         check.handle.close(force: true)
       }
 
@@ -2479,7 +2475,7 @@ final class EngineSuites: E2ESuiteProvider {
         let point = try await ctx.windowPoint(for: "#target", in: br)
         let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
         _ = try await ctx.js(br.handle, "stickFor(0)")
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // the page's loop starts (on a 50 ms timer)
         let stuckAt = Date()
         // An input the page never takes starts the hang monitor.
         await E2EInput.click(at: point, in: br.window)
@@ -2488,7 +2484,9 @@ final class EngineSuites: E2ESuiteProvider {
         let firstAfter = first.at.timeIntervalSince(stuckAt)
         ctx.metric("hang.first_report", firstAfter * 1000)
         ctx.expect(firstAfter > 12, "after the hang delay (15 s), not before", "\(firstAfter) s")
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) {
+          NSApp.windows.contains { !windows.contains(ObjectIdentifier($0)) && String(describing: type(of: $0)).contains("NativeWidget") }
+        }
         // Chrome's dialogs are views widgets (NativeWidgetMacNSWindow); CEF's own browser windows are CefNSWindow.
         let opened = NSApp.windows.filter { !windows.contains(ObjectIdentifier($0)) }.map { String(describing: type(of: $0)) }
         ctx.log("windows opened meanwhile: \(opened)")
@@ -2547,7 +2545,7 @@ final class EngineSuites: E2ESuiteProvider {
         let br = try await ctx.openBrowser(try ctx.fixture("/stuck/index.html"))
         let point = try await ctx.windowPoint(for: "#target", in: br)
         _ = try await ctx.js(br.handle, "stickFor(22000)")
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // the page's loop starts (on a 50 ms timer)
         await E2EInput.click(at: point, in: br.window)
         try await ctx.waitUntil("reported not responding", timeout: 30) { !br.probe.unresponsive.isEmpty }
         try await ctx.waitUntil("reported responsive once its script ends", timeout: 20) { br.probe.responsiveReports > 0 }
@@ -2578,16 +2576,16 @@ final class EngineSuites: E2ESuiteProvider {
         if both.count < 2 { try ctx.envBlocked("the frame shares the page's renderer (no site isolation)") }
 
         _ = try await ctx.js(br.handle, "(document.getElementById('other').contentWindow.postMessage({stickFor: 3000}, '*'), true)")
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.4)  // the frame's loop starts
         let frameStuck = Set(await br.handle.rendererProcessIDs())
         ctx.expectEqual(frameStuck.sorted(), both.sorted(), "the stuck frame's renderer is still listed")
-        await ctx.sleep(3.5)
+        await ctx.sleep(3.5)  // the frame's 3 s loop ends
 
         _ = try await ctx.js(br.handle, "stickFor(3000)")
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.4)  // the page's loop starts
         let mainStuck = Set(await br.handle.rendererProcessIDs())
         ctx.expectEqual(mainStuck.sorted(), both.sorted(), "the stuck page's own renderer is still listed")
-        await ctx.sleep(3.5)
+        await ctx.sleep(3.5)  // the page's 3 s loop ends
         let after = Set(await br.handle.rendererProcessIDs())
         ctx.expectEqual(after.sorted(), both.sorted(), "both answer again")
       }

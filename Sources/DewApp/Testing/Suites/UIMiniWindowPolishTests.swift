@@ -115,7 +115,7 @@ extension UISuites {
                  "\(NSStringFromRect(done)) \(NSStringFromRect(popIn))")
       ctx.expect(E2EViewFrames.frame("miniWindow.openIn.list.\(tabID)", in: mini) == nil, "no ⌄ for a page from the sidebar")
       ctx.expect(E2EViewFrames.frame("miniWindow.openIn.\(tabID)", in: mini) == nil, "no \"Keep in\" either")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the mini-window's header drawn", in: mini)
       ctx.capture(mini, "mini-window-popped-out-header")
     }
 
@@ -152,7 +152,7 @@ extension UISuites {
         ctx.expect(words.minY >= pill.minY - 0.5 && words.maxY <= pill.maxY + 0.5, "\(id): the words sit inside their row",
                    "words \(NSStringFromRect(words)), row \(NSStringFromRect(pill))")
       }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the title pill drawn", in: w)
       wordsFit("topbar.titleWords.\(tabID)", in: w, row: "topbar.titleBar")
       ctx.capture(w, "title-line-breaks-main-window")
 
@@ -163,7 +163,7 @@ extension UISuites {
       ctx.onCleanup { returnPage(tabID) }
       mini.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the mini-window's title", timeout: 3) { E2EViewFrames.frame("miniWindow.titleWords.\(tabID)", in: mini) != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the mini-window's title drawn", in: mini)
       wordsFit("miniWindow.titleWords.\(tabID)", in: mini, row: "miniWindow.titleBar.\(tabID)")
       ctx.capture(mini, "title-line-breaks-mini-window")
     }
@@ -227,7 +227,7 @@ extension UISuites {
       }
       ctx.expect(!CommandModalLayer.showsContent(system.env.modals), "not in the main window")
       try await ctx.waitUntil("the bar's field has the keyboard", timeout: 3) { mini.firstResponder is NSTextView }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the bar in the mini-window", in: mini)
       ctx.capture(mini, "mini-window-edit-address")
 
       let blue = try ctx.fixture("/theme/blue.html")
@@ -279,7 +279,7 @@ extension UISuites {
       try await ctx.waitUntil("the command bar shows in the browser window", timeout: 3) {
         system.env.modals.modal?.isLazySearch == true && CommandModalLayer.showsContent(system.env.modals)
       }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the bar in the browser window", in: w)
       if let screen = w.screen { ctx.captureScreen(screen, "mini-window-cmd-k-browser-window") }
       try await ctx.waitUntil("the browser window has the keyboard, in front of the mini-window", timeout: 3) {
         w.isKeyWindow && (NSApp.orderedWindows.firstIndex(of: w) ?? .max) < (NSApp.orderedWindows.firstIndex(of: mini) ?? .max)
@@ -303,7 +303,7 @@ extension UISuites {
         return false
       }
       try await ctx.waitUntil("⌘,: the browser window has the keyboard", timeout: 3) { w.isKeyWindow }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "Settings in the browser window", in: w)
       if let screen = w.screen { ctx.captureScreen(screen, "mini-window-settings-browser-window") }
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
@@ -324,7 +324,7 @@ extension UISuites {
       ctx.expect(system.env.modals.presentedFromMiniWindowTabID == nil, "leaving the browser window forgot the way back")
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { !w.isKeyWindow || mini.isKeyWindow }
       ctx.expect(w.isKeyWindow && !mini.isKeyWindow, "Esc after leaving and coming back: the browser window keeps the keyboard")
       ctx.expect((NSApp.orderedWindows.firstIndex(of: w) ?? .max) < (NSApp.orderedWindows.firstIndex(of: mini) ?? .max),
                  "Esc after leaving and coming back: the browser window stays in front of the mini-window")
@@ -337,7 +337,7 @@ extension UISuites {
         if case .accountPreferences? = system.env.modals.modal { return w.isKeyWindow && CommandModalLayer.showsContent(system.env.modals) }
         return false
       }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "Settings in the browser window again", in: w)
       @MainActor func settingsView(in view: NSView) -> NSView? {
         if view.accessibilityIdentifier() == "preferences" { return view }
         return view.subviews.lazy.compactMap(settingsView(in:)).first
@@ -352,10 +352,10 @@ extension UISuites {
       popover.contentSize = inside.view.frame.size
       popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
       try await ctx.waitUntil("the popover over Settings has the keyboard", timeout: 3) { NSApp.keyWindow?.parent === w }
-      await ctx.sleep(0.3)
+      if let shown = NSApp.keyWindow { try await self.windowAtRest(ctx, "the popover over Settings shown", in: shown) }
       popover.close()
       try await ctx.waitUntil("closed: the browser window has the keyboard again", timeout: 3) { w.isKeyWindow }
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { system.env.modals.presentedFromMiniWindowTabID == nil }
       ctx.expect(system.env.modals.presentedFromMiniWindowTabID != nil, "a popover over Settings isn't leaving the window")
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes Settings", timeout: 3) { system.env.modals.modal == nil }
@@ -365,7 +365,7 @@ extension UISuites {
       system.env.performMenuCommand(.lazySearchCommands, keyEvent: nil)
       try await ctx.waitUntil("⌘K again: the browser window has the keyboard", timeout: 3) { w.isKeyWindow && system.env.modals.modal != nil }
       system.env.modals.dismiss()
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !w.isKeyWindow || mini.isKeyWindow }
       ctx.expect(w.isKeyWindow && !mini.isKeyWindow, "closed by a pick: the browser window keeps the keyboard")
     }
 
@@ -390,7 +390,7 @@ extension UISuites {
       ctx.env.registerOwnWindow(list)
       try await ctx.waitUntil("its filter has the keyboard", timeout: 3) { list.isKeyWindow && list.firstResponder is NSTextView }
       await E2EInput.type(String(marker.suffix(6)), in: list)
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the list filtered", in: list)
       ctx.capture(list, "mini-window-workspace-list-filtered")
       await E2EInput.press(.returnKey, in: list)
       try await ctx.waitUntil("↩ moved the page there and closed the mini-window", timeout: 3) {
@@ -415,7 +415,7 @@ extension UISuites {
       try await ctx.waitUntil("the mini-window is key", timeout: 3) { mini.isKeyWindow }
       mini.makeFirstResponder(nil)
       await E2EInput.press("m", in: mini)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { (mini.windowController as? MiniWindowController)?.state.showWorkspaceList == true }
       ctx.expect((mini.windowController as? MiniWindowController)?.state.showWorkspaceList == false, "no workspace list")
       ctx.expect(E2EDrivers.commands?.e2ePresentedModalID == nil, "no Move page in the main window")
       ctx.expect(d.e2eMiniWindow(tabID: tabID) != nil, "the mini-window stays")
@@ -520,7 +520,7 @@ extension UISuites {
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
       let id = tab.id.uuidString
       try await ctx.waitUntil("the tip shows", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the tip shown", in: mini)
       ctx.capture(mini, "mini-window-external-tip")
       let dismiss = try await ctx.visibleControl("miniWindow.tip.dismiss", in: mini, "×")
       await E2EInput.click(at: NSPoint(x: dismiss.midX, y: dismiss.midY), in: mini)
@@ -528,7 +528,7 @@ extension UISuites {
       ctx.expect(app.tips.isSeen(.miniWindowLinks), "remembered as shown")
 
       let (_, second, secondMini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { E2EViewFrames.frame("miniWindow.tip.\(second.id.uuidString)", in: secondMini) != nil }
       ctx.expect(E2EViewFrames.frame("miniWindow.tip.\(second.id.uuidString)", in: secondMini) == nil, "not again")
     }
 
@@ -546,7 +546,7 @@ extension UISuites {
       app.performBackendAction(.resetNudges)
       ctx.expect(app.preferences.enableNudges, "Reset tips turns Tips back on")
       try await ctx.waitUntil("“Tips will show again”", timeout: 3) { app.toasts.visibleToasts.contains { $0.title == "Tips will show again" } }
-      await ctx.sleep(0.6)   // slide-in settles
+      try await self.windowAtRest(ctx, "the toast slid in", in: w)
       ctx.capture(w, "reset-tips-toast")
       ctx.expect(app.tips.shouldShow(.miniWindowLinks), "every tip shows again")
 
@@ -559,16 +559,16 @@ extension UISuites {
           if let e = E2EInput.mouseEvent(type, at: middle, in: w) { E2EInput.dispatch(e) }
         }
       }
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 0.2) { app.tips.stored.active != nil }
       ctx.expect(app.tips.stored.active == nil, "dew ui's click isn't the person's use")
       await E2EInput.click(at: middle, in: w)
-      await ctx.sleep(0.2)
+      _ = await ctx.poll(timeout: 1) { app.tips.stored.active != nil }
       let active = app.tips.stored.active.map { Date(timeIntervalSince1970: $0) }
       ctx.expect(active.map { Calendar.current.isDateInToday($0) } == true, "a click notes today")
 
       app.preferences.enableNudges = false
       let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html", makeKey: false)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { E2EViewFrames.frame("miniWindow.tip.\(tab.id.uuidString)", in: mini) != nil }
       ctx.expect(E2EViewFrames.frame("miniWindow.tip.\(tab.id.uuidString)", in: mini) == nil, "Tips off: no tip")
       ctx.expect(!app.tips.isSeen(.miniWindowLinks), "and it isn't marked seen")
     }
@@ -597,7 +597,7 @@ extension UISuites {
       await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: mini)
       try await ctx.waitUntil("the pop-up's card shows", timeout: 5) { questions.current?.isPopup == true }
       try await ctx.waitUntil("the tip steps aside", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) == nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the card without the tip", in: mini)
       ctx.capture(mini, "mini-window-card-no-tip")
 
       guard case .popup(let handle, _)? = questions.current else { try ctx.fail("no pop-up to close") }
@@ -645,7 +645,7 @@ extension UISuites {
                  "the panel is the bar's size and its shadow's", "panel \(NSStringFromRect(panel.frame)), × \(NSStringFromRect(field))")
       ctx.expect(!CommandModalLayer.showsContent(system.env.modals), "not in the main window")
       ctx.expect(app.effects.miniWindowTabs.count == minis, "no mini-window yet")
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the panel drawn", in: panel)
       ctx.capture(panel, "quick-search-panel")
       await E2EInput.press(.escape, in: panel)
       try await ctx.waitUntil("Esc closes it", timeout: 3) { !delegate.quickSearch.isShown && system.env.modals.modal == nil }
@@ -654,7 +654,7 @@ extension UISuites {
       // Its × closes it too.
       delegate.showQuickSearch(personAsked: true)
       try await ctx.waitUntil("shown again for the ×", timeout: 3) { barShown() }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the panel shown again", in: panel)
       ctx.log("again: panel \(NSStringFromRect(panel.frame)), content \(NSStringFromRect(panel.contentView?.frame ?? .zero)); bar \(String(describing: delegate.quickSearch.barSize))")
       let close = try await ctx.visibleControl("lazySearch.close", in: panel, "×")
       await E2EInput.hover(to: NSPoint(x: close.midX, y: close.midY), in: panel)
@@ -705,7 +705,9 @@ extension UISuites {
       let inset = QuickSearchPanel.cornerInset
       for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         NSApp.appearance = NSAppearance(named: appearance)
-        await ctx.sleep(0.4)
+        try await ctx.waitUntil("the app in \(name)", timeout: 3) {
+          NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == appearance
+        }
         for showing in ["first", "next"] {
           if showing == "first", let panel = delegate.quickSearch.window {
             panel.setFrame(NSRect(origin: panel.frame.origin, size: CGSize(width: QuickSearchPanel.barWidth, height: QuickSearchPanel.fieldHeight)),
@@ -718,7 +720,8 @@ extension UISuites {
           let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
           ctx.env.registerOwnWindow(panel)
           // Its rows in, the panel at the card's size.
-          await ctx.sleep(0.6)
+          _ = try await ctx.waitUntilSteady("the panel at the card's size (\(showing), \(name))", consecutiveReads: 6) { panel.frame }
+          try await self.windowAtRest(ctx, "the card drawn (\(showing), \(name))", in: panel)
           let content = try ctx.unwrap(panel.contentView, "the panel's view").bounds
           let card = try ctx.unwrap(E2EViewFrames.frames("lazySearch.card", in: panel).first, "the card (\(showing), \(name))")
           let detail = "card \(NSStringFromRect(card)), panel's view \(NSStringFromRect(content)), panel \(NSStringFromRect(panel.frame))"
@@ -770,7 +773,7 @@ extension UISuites {
                  "Dew isn't brought forward (the other app stays in front, Dew's windows behind it)",
                  NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")
       ctx.expect(system.env.modals.modal?.isQuickSearch == true, "the bar")
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { tipShown() }
       ctx.expect(!tipShown(), "no Dew tip shows with the bar")
       // Where it shows on the desktop (the request): Dew's other windows made see-through for the shot, as the
       // app in front would cover them (the capture can't draw other apps' windows). Not ordered out: the last browser
@@ -780,14 +783,14 @@ extension UISuites {
         let others = NSApp.windows.filter { $0.isVisible && $0 !== panel && $0.alphaValue > 0 }
         others.forEach { $0.alphaValue = 0 }
         ctx.onCleanup { others.forEach { $0.alphaValue = 1 } }
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.4)  // the window server draws the desktop without them before the screen shot
         // The bar's own window, drawn in-process (`E2ECapture.drawnWindowImage`): a whole-screen capture raised macOS 27's
         // Screen Recording prompt and sealed the run INVALID. The desktop and the bar's glass backdrop aren't in it; the
         // shot is kept for a look, nothing reads it. A whole-screen shot: `--e2e-screen-capture` (`captureScreen`).
         ctx.capture(panel, "quick-search-on-desktop", drawn: true)
         ctx.captureScreen(screen, "quick-search-on-desktop-screen")
         await E2EInput.type("github", in: panel)
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.8)  // the bar's results for the typed text come in
         ctx.capture(panel, "quick-search-on-desktop-typed", drawn: true)
         ctx.captureScreen(screen, "quick-search-on-desktop-typed-screen")
         others.forEach { $0.alphaValue = 1 }
@@ -826,7 +829,7 @@ extension UISuites {
         open.arguments = ["-b", other.bundleIdentifier ?? "com.apple.finder"]
         try open.run()
         try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == other }
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the other app's activation settles
       }
 
       // A link from another app: the mini-window comes to the front.
@@ -845,7 +848,7 @@ extension UISuites {
       ctx.env.registerOwnWindow(linkMini)
       let linkFront = await ctx.poll(timeout: 3) { inFront(linkMini) }
       // Still there once activation has settled (macOS brought the main window forward over it).
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { !inFront(linkMini) }
       trace.finish()
       ctx.expect(linkFront && inFront(linkMini), "the link's mini-window comes and stays in front with the keyboard, Dew in front")
       app.actions.removeTab(linkTab, canUndo: false)
@@ -869,7 +872,7 @@ extension UISuites {
       let pickedMini = try ctx.unwrap(d.e2eMiniWindow(tabID: pickedTab.id.uuidString), "the picked page's mini-window")
       ctx.env.registerOwnWindow(pickedMini)
       let pickedFront = await ctx.poll(timeout: 3) { inFront(pickedMini) }
-      await ctx.sleep(0.6)
+      _ = await ctx.poll(timeout: 0.6) { !inFront(pickedMini) }
       trace.finish()
       ctx.expect(pickedFront && inFront(pickedMini), "the picked page's mini-window comes and stays in front with the keyboard, Dew in front")
       ctx.expect(!delegate.quickSearch.isShown, "the bar is gone")
@@ -913,7 +916,7 @@ extension UISuites {
         open.arguments = ["-b", other.bundleIdentifier ?? "com.apple.finder"]
         try open.run()
         try await ctx.waitUntil("another app is in front", timeout: 5) { !NSApp.isActive && NSWorkspace.shared.frontmostApplication == other }
-        await ctx.sleep(1)
+        await ctx.sleep(1)  // the other app's activation settles
       }
 
       // D a moment after the page shows (a fixture's address, a page already open in another workspace), then D typed
@@ -956,7 +959,7 @@ extension UISuites {
         let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
         ctx.env.registerOwnWindow(panel)
         await E2EInput.type(typed, in: panel)
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.6)  // the bar's results for the typed text come in before ↩
         let trace = FrontTrace(ctx, label)
         if fast {
           for type in [NSEvent.EventType.keyDown, .keyUp] {
@@ -984,7 +987,7 @@ extension UISuites {
             newPage().map { isDone($0) || d.e2eMiniWindow(tabID: $0.id.uuidString) == nil } == true || isDone(mainTab) || isDone(otherTab)
           }
           // Room for a key that went to the wrong window to show there (D twice: the second D).
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) { isDone(mainTab) || isDone(otherTab) }
         }
         let pickedTab = newPage()
         let picked = try ctx.unwrap(pickedTab, "the picked page")
@@ -1001,7 +1004,9 @@ extension UISuites {
           let pageFocused = await ctx.poll(timeout: 2) { (mini.firstResponder as? NSView)?.isDescendant(of: page.view) == true }
           ctx.expect(pageFocused, "\(label): its page has the keyboard", mini.firstResponder.map { "\(type(of: $0))" } ?? "none")
           if let key { await LagInput.press(done, in: key) }
-          await ctx.sleep(0.6)
+          _ = await ctx.poll(timeout: 0.6) {
+            isDone(picked) || d.e2eMiniWindow(tabID: picked.id.uuidString) == nil || isDone(mainTab) || isDone(otherTab)
+          }
         }
         trace.finish()
         ctx.log("\(label): main page done \(isDone(mainTab)), picked page done \(isDone(picked)), its mini-window open \(d.e2eMiniWindow(tabID: picked.id.uuidString) != nil), key \(NSApp.keyWindow.map { "\(type(of: $0))" } ?? "none")")
@@ -1022,7 +1027,7 @@ extension UISuites {
       }
       let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
       await E2EInput.type(try fixtureAddress(), in: panel)
-      await ctx.sleep(0.6)
+      await ctx.sleep(0.6)  // the bar's results for the typed address come in before ↩
       for type in [NSEvent.EventType.keyDown, .keyUp] {
         if let event = E2EInput.keyEvent(type, key: .returnKey, modifiers: [], in: panel) { E2EInput.dispatch(event, via: .post) }
       }
@@ -1038,6 +1043,8 @@ extension UISuites {
       try await ctx.waitUntil("the page shows in the mini-window", timeout: 10) {
         d.e2eBrowser(tabID: edited.id.uuidString).map { $0.view.window === mini && !$0.state.isLoading } == true
       }
+      // With another app in front, the keyboard passes through the window and the page as the page shows, then
+      // comes back to the field: the check reads where it ends up, a second on.
       await ctx.sleep(1)
       ctx.expect(mini.firstResponder is NSTextView, "the address field keeps the keyboard once the page shows",
                  mini.firstResponder.map { "\(type(of: $0))" } ?? "none")
@@ -1078,9 +1085,9 @@ extension UISuites {
         let frame = try ctx.unwrap(E2EViewFrames.frame(control, in: window), control)
         window.makeKeyAndOrderFront(nil)
         await E2EInput.hover(to: neutral, in: window)
-        await ctx.sleep(0.2)
+        await ctx.sleep(0.2)  // the pointer rests off the control first
         await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: window)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { isHand(NSCursor.current) || isHand(NSCursor.currentSystem) }
         let current = NSCursor.current, system = NSCursor.currentSystem
         // What's under the pointer: the top window there and the view it hits (what would set the cursor).
         let point = NSPoint(x: frame.midX, y: frame.midY)
@@ -1123,7 +1130,7 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: light.midX, y: light.midY), in: mini)
       await E2EInput.click(at: NSPoint(x: light.midX, y: light.midY), in: mini)
       try await ctx.waitUntil("the mini-window closes", timeout: 3) { d.e2eMiniWindow(tabID: id) == nil }
-      await ctx.sleep(0.4)
+      _ = await ctx.poll(timeout: 0.4) { app.library.tab(withID: tab.id) == nil || tab.workspace !== workspace || d.e2eActiveTabID() != before }
       ctx.expect(app.library.tab(withID: tab.id) != nil && tab.workspace === workspace, "the page is kept in its workspace")
       ctx.expectEqual(d.e2eActiveTabID(), before, "the main window stays on its page")
       _ = w

@@ -57,11 +57,11 @@ extension UISuites {
       ctx.log("card \(Int(card.width))×\(Int(card.height)) pt")
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         ctx.capture(w, "crash-note-app-\(scheme.rawValue)")
       }
       app.colorScheme = .light
-      await ctx.sleep(0.5)
+      try await self.waitAppearance(ctx, in: w, dark: false)
 
       let button = try ctx.unwrap(E2EViewFrames.frame("sidebar.crashNote.showReport", in: w), "Show report")
       await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
@@ -87,7 +87,7 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("sidebar.crashNote.showReport", in: w) == nil, "no Show report: no report")
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.colorScheme = scheme
-        await ctx.sleep(0.8)
+        try await self.waitAppearance(ctx, in: w, dark: scheme == .dark)
         ctx.capture(w, "crash-note-page-\(scheme.rawValue)")
       }
       let close = try ctx.unwrap(E2EViewFrames.frame("sidebar.crashNote.close", in: w), "✕")
@@ -132,7 +132,7 @@ extension UISuites {
 
         try await ctx.clickRow(d, w, ids["o"])
         _ = try await ctx.readyBrowser(d, w, ids["o"])
-        await ctx.sleep(0.5)
+        try await ctx.waitUntil("the page is hidden", timeout: 3) { !app.runtime.visibleTabIDs.contains(tab.id) }
         // The page's next load is held 2.5 s, so the picture shows a while.
         _ = try? await URLSession.shared.data(from: try ctx.fixture("/__next", ["path": page.path, "delay": "2500"]))
         ctx.expect(app.runtime.freeHiddenPage(tab), "freed")
@@ -142,10 +142,10 @@ extension UISuites {
         try await ctx.clickRow(d, w, ids["t"])
         try await ctx.waitUntil("the picture shows", timeout: 2) { tab.liveState.comeback?.phase == .coming }
         ctx.log("\(scheme.rawValue): the picture shows \(Int((ProcessInfo.processInfo.systemUptime - shownAt) * 1000)) ms after the click, decoded in \(String(format: "%.1f", ComebackPictureNSView.lastDecodeMillis)) ms")
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { tab.liveState.comeback?.phase != .coming }
         ctx.expectEqual(tab.liveState.comeback?.phase, .coming, "still loading behind it")
         ctx.capture(w, "comeback-picture-sweep-\(scheme.rawValue)")
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.4)  // the sweep 0.4 s on, for the second shot
         ctx.capture(w, "comeback-picture-sweep-later-\(scheme.rawValue)")
         try await ctx.waitUntil("it hands over to the live page", timeout: 15) { tab.liveState.comeback?.phase != .coming }
         let handedOver = ProcessInfo.processInfo.systemUptime - shownAt
@@ -181,7 +181,7 @@ extension UISuites {
       try await ctx.waitUntil("the page's picture is taken", timeout: 10) { comebacks.pictures.picture(for: tab.id)?.isOf(tab.url) == true }
       try await ctx.clickRow(d, w, ids["o"])
       _ = try await ctx.readyBrowser(d, w, ids["o"])
-      await ctx.sleep(0.5)
+      try await ctx.waitUntil("the page is hidden", timeout: 3) { !app.runtime.visibleTabIDs.contains(tab.id) }
       // Its next load is held 6 s: the comeback would last that long.
       _ = try? await URLSession.shared.data(from: try ctx.fixture("/__next", ["path": page.path, "delay": "6000"]))
       ctx.expect(app.runtime.freeHiddenPage(tab), "freed")
@@ -214,12 +214,12 @@ extension UISuites {
       try await ctx.clickRow(d, w, ids["t"])
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       try await ctx.waitUntil("the page's first picture", timeout: 10) { comebacks.pictures.picture(for: tab.id)?.isOf(tab.url) == true }
-      await ctx.sleep(3.5)
+      await ctx.sleep(3.5)  // past the 3 s between two pictures of a page (Timing.minInterval)
       let before = comebacks.stats.captures, settles = browser.state.scrollSettles
       _ = try await browser.evaluateJavaScript("window.scrollBy(0, 400); 1")
       try await ctx.waitUntil("the page reports the scroll ended", timeout: 3) { browser.state.scrollSettles > settles }
       try await ctx.waitUntil("one picture once it ended", timeout: 5) { comebacks.stats.captures == before + 1 }
-      await ctx.sleep(3)
+      _ = await ctx.poll(timeout: 3) { comebacks.stats.captures != before + 1 }
       ctx.expectEqual(comebacks.stats.captures, before + 1, "one picture for one scroll")
       ctx.expectEqual(comebacks.pictures.picture(for: tab.id)?.atTop, false, "taken scrolled down")
     }
@@ -240,7 +240,10 @@ extension UISuites {
       // frames then come at 4–8 a second whether pictures are on or off, which is the system's throttling, not a picture's.
       let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "E2E frame timing")
       defer { ProcessInfo.processInfo.endActivity(awake) }
-      await ctx.sleep(2.5)  // its first picture (shown, no picture yet) is taken
+      let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")), "page")
+      try await ctx.waitUntil("its first picture (shown, no picture yet) is taken", timeout: 10) {
+        comebacks.pictures.picture(for: tab.id) != nil
+      }
       @MainActor func frames(_ window: Double, scroll: Bool) async throws -> (Frames, captures: Int) {
         let before = comebacks.stats.captures
         _ = try await browser.evaluateJavaScript("window.__markFrames()")
@@ -279,7 +282,7 @@ extension UISuites {
       let frame = browser.view.convert(browser.view.bounds, to: nil)
       for _ in 0..<3 {
         await E2EInput.smoothScroll(dy: -120, at: NSPoint(x: frame.midX, y: frame.midY), in: w, duration: 0.4)
-        await ctx.sleep(3)
+        _ = await ctx.poll(timeout: 3) { comebacks.stats.captures != before }
       }
       ctx.expect(tab.liveState.hasVideo, "still playing")
       ctx.expectEqual(comebacks.stats.captures - before, 0, "no picture while the video plays")
@@ -299,7 +302,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, ids["t"])
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       let capturer = try ctx.unwrap(browser as? PagePictureCapturing, "engine takes pictures")
-      await ctx.sleep(2)
+      await ctx.sleep(2)  // the page's first paints done before the stalls are measured
       @MainActor func stall(_ work: @MainActor () async -> Void) async -> Double {
         let probe = Probe()
         probe.last = ProcessInfo.processInfo.systemUptime

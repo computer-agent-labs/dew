@@ -63,12 +63,12 @@ extension UISuites {
       for i in 0..<2 { app.actions.togglePin(try page(sd, i), notify: false) }
       app.actions.toggleTabInSideView(try page(sd, 5))
       app.actions.goToTab(try page(sd, 2))
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the workspaces made", in: w)
 
       var results: [SwitchFilm.Result] = []
       @MainActor func go(_ to: Workspace) async { app.actions.goToWorkspace(to) }
       // Visited once each first: the switches below are to workspaces already drawn this launch.
-      for t in [wa, wb, wn, wsd, wa] { await go(t); await ctx.sleep(0.4) }
+      for t in [wa, wb, wn, wsd, wa] { await go(t); try await self.windowAtRest(ctx, "\(t.title ?? "-") drawn", in: w) }
 
       results.append(try await film.record("tile-A-to-B", to: wb) { await go(wb) })
       results.append(try await film.record("tile-B-to-A", to: wa) { await go(wa) })
@@ -97,7 +97,7 @@ extension UISuites {
       // recorded for the eye, not checked frame by frame. Mid-slide, the previews' line starts with the pin, as the
       // list's does with pinned pages above it (it was drawn without it, so the pin went for the slide and came back).
       if let row = app.workspaceRow {
-        await go(wa); await ctx.sleep(0.5)
+        await go(wa); try await self.windowAtRest(ctx, "on A", in: w)
         let visible = app.library.visibleWorkspacesInThisWindow
         if let i = visible.firstIndex(where: { $0 === wa }), i + 1 < visible.count {
           let target = visible[i + 1]
@@ -136,9 +136,9 @@ extension UISuites {
       // as the rows), into a workspace with pinned pages and one with a Side section.
       for (label, setting) in [("dark", ColorSchemeSetting.dark), ("magic", .magic)] {
         app.colorScheme = setting
-        await go(wa); await ctx.sleep(1.2)
+        await go(wa); try await self.windowAtRest(ctx, "\(label): on A", in: w)
         results.append(try await film.record("\(label)-A-to-B", to: wb) { await go(wb) })
-        await go(wa); await ctx.sleep(0.6)
+        await go(wa); try await self.windowAtRest(ctx, "\(label): on A again", in: w)
         results.append(try await film.record("\(label)-A-to-S", to: wsd) { await go(wsd) })
         results.append(try await film.record("\(label)-S-to-A", to: wa) { await go(wa) })
       }
@@ -146,7 +146,7 @@ extension UISuites {
 
       // Classic sidebar: the workspace column, the pinned pages in the list without the Pinned section.
       await ctx.classicSidebarOn()
-      await go(wa); await ctx.sleep(0.6)
+      await go(wa); try await self.windowAtRest(ctx, "classic: on A", in: w)
       results.append(try await film.record("classic-A-to-B", to: wb) { await go(wb) })
       results.append(try await film.record("classic-B-to-N", to: wn) { await go(wn) })
       results.append(try await film.record("classic-N-to-A", to: wa) { await go(wa) })
@@ -194,14 +194,14 @@ extension UISuites {
           pinned.append(tab)
         }
         app.actions.goToTab(try page(t, 4))
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "the page in front", in: w)
       }
       // Unloaded, as after a relaunch: their rows draw the icon kept for their icon's address.
       for tab in pinned {
         app.runtime.unload(tab)
         tab.liveState.faviconImage = nil
       }
-      for t in [wa, wb, wa] { await go(t); await ctx.sleep(0.4) }
+      for t in [wa, wb, wa] { await go(t); try await self.windowAtRest(ctx, "\(t.title ?? "-") drawn", in: w) }
       try await ctx.waitUntil("the pinned pages aren't loaded", timeout: 5) { pinned.allSatisfy { !$0.liveState.hasBrowser } }
       try await ctx.waitUntil("the pinned pages' icons are on disk", timeout: 5) {
         pinned.allSatisfy { FaviconLoader.shared.diskCache?.load($0.faviconURL!) != nil }
@@ -211,7 +211,7 @@ extension UISuites {
       // that don't exist: nothing is fetched, each lookup ends at once.
       let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dew-icons-\(UUID().uuidString)")
       for i in 0..<600 { _ = FaviconLoader.shared.offlineEntry(for: scratch.appendingPathComponent("\(i).png")) }
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // the lookups' own work ends
 
       var results: [SwitchFilm.Result] = []
       results.append(try await film.record("icons-A-to-B", to: wb) { await go(wb) })
@@ -229,7 +229,7 @@ extension UISuites {
     // workspace's order, and a Side section keeps the title's distance to the list.
     s.test("sidebar: a swipe's preview of a workspace with a Side section shows the pages pinned since it was built above Main's line",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
-      let (d, _) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       let row: WorkspaceRowController = app.workspaceRow
@@ -258,7 +258,7 @@ extension UISuites {
       let folder = try ctx.unwrap(app.actions.createFolder(in: projects, name: "Reading"), "folder")
       app.actions.move([try page("f1"), try page("f2"), try page("after")], into: folder)
       app.actions.takeOutOfFolder([try page("after")])
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the folder made", in: w)
       let names = Dictionary(uniqueKeysWithValues: p.byName.map { ($0.value, $0.key) })
       @MainActor func listRows() -> [String] {
         SidebarRowsBuilder.rows(for: projects, drag: nil, hidesCreatePage: app.preferences.buttonLayout.hides(.newPageRow))
@@ -289,7 +289,7 @@ extension UISuites {
           view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id
         }
         try change()
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(name): changed", in: w)
         let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
         for step in 1...12 {
           row.debugSwipe(token, amount: -0.05 * CGFloat(step))
@@ -544,7 +544,7 @@ extension UISuites {
           return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == next.id
         }
         try ctx.require(built, "\(name): the previews built, \(next.title) next")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(name): \(next.title ?? "-") next", in: w)
       }
       /// A swipe on to the next workspace: `mid` at two fifths of the way, then let go, to `release`.
       @MainActor func drag(_ token: UUID, release: CGFloat = -1, mid: @MainActor () -> Void = {}) async {
@@ -588,7 +588,7 @@ extension UISuites {
       @MainActor func sideHasKeys(_ space: Workspace, _ side: BrowserTab, _ name: String) async throws {
         await d.e2eSelectWorkspace(id: space.id.uuidString)
         app.actions.goToTab(side)
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { space.liveState.focusedOn == .secondary && space.secondaryTab === side }
         try ctx.require(space.liveState.focusedOn == .secondary && space.secondaryTab === side,
                         "\(name): \(space.title)'s Side page has the keyboard", "\(space.liveState.focusedOn)")
       }
@@ -625,7 +625,7 @@ extension UISuites {
       let atThird = await handedOff("chain, Third", third) { row.swipe.isActive || row.swipe.view?.isCovered == true }
       try ctx.require(app.currentWorkspace === third, "chain: landed on Third")
       try await ctx.waitUntil("chain: the chain settles", timeout: 5) { app.presentationHold == nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "chain: settled", in: w)
       let settled = lit(third, preview: false)
       ctx.expect(settled == atThird, "chain: once the chain settles the list lights what it did as Third landed",
                  "landed: \(readable(atThird)); settled: \(readable(settled))")
@@ -635,7 +635,7 @@ extension UISuites {
       app.actions.move([p0], into: folder)
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.goToTab(p0)
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "folder: the page in front", in: w)
       try ctx.require(FolderLayout.folder(of: p0) === folder && projects.primaryTab === p0, "folder: Projects' page in front is in the folder")
       try await swipeCase("folder")
 
@@ -648,7 +648,7 @@ extension UISuites {
       app.actions.toggleTabInSideView(p2)
       app.actions.toggleTabInSideView(p2)
       app.actions.goToTab(p0)
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "side: the page in front", in: w)
       try ctx.require(app.currentWorkspace === projects && app.splitScreenShowsSideTab && projects.secondaryTab === p2,
                       "side-left: on Projects, its Side page shown")
       try await ready("side-left", next: third)
@@ -658,7 +658,7 @@ extension UISuites {
       await drag(chain, release: -0.75)
       let caught = try ctx.unwrap(row.debugBeginSwipe(), "side-left: the second swipe began")
       try ctx.require(app.currentWorkspace === third && !app.splitScreenShowsSideTab, "side-left: Third landed mid-chain, the split screen closed")
-      await ctx.sleep(0.1)
+      await ctx.sleep(0.1)  // mid-chain, still sliding
       let sliding = lit(projects, preview: true)
       ctx.expect(sliding.count >= 3 && sliding == shown, "side-left: Projects' column sliding away keeps its Side page lit as it showed it",
                  "before \(readable(shown)); sliding away \(readable(sliding))")
@@ -717,7 +717,7 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.toggleTabInSideView(try page(p, 1))
       app.actions.goToTab(try page(p, 0))
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the page in front", in: w)
 
       /// The colors `space`'s rows draw: each page row's pill (`p0`…), each section title (`label:main`, `label:side`)
       /// and its symbol (`symbol:main`, `symbol:side`), as its swipe preview draws them or, with `preview` false, the
@@ -769,7 +769,7 @@ extension UISuites {
           return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == to.id
         }
         try ctx.require(built, "\(name): the previews built, \(to.title) next")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(name): the previews built", in: w)
         let token = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the swipe began")
         var mid: [String: String] = [:]
         for step in 1...12 {
@@ -808,11 +808,11 @@ extension UISuites {
       // …Projects' white page in front, which has no colors of its own: it keeps the colors the window has.
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.goToTab(try page(p, 2))
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "Projects' white page in front", in: w)
       try await swipeCase("magic-white", from: home, to: projects)
       await d.e2eSelectWorkspace(id: p.ws)
       app.actions.goToTab(try page(p, 0))
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "Projects' page in front", in: w)
       // …and a quick chain from Home: the swipe to Projects is caught still settling, Projects lands with the panes held
       // for the chain (the window's colors stay those of the pages they still show), and the chain goes on to Third.
       // At each landing the preview standing in draws in the colors the list has.
@@ -822,7 +822,7 @@ extension UISuites {
         return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == projects.id
       }
       try ctx.require(chainReady, "chain: the previews built, Projects next")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "chain: the previews built", in: w)
       @MainActor func chainStep(_ step: String, _ space: Workspace, busy: @MainActor () -> Bool) async {
         var standing: [String: String] = [:]
         let started = ProcessInfo.processInfo.systemUptime
@@ -873,7 +873,7 @@ extension UISuites {
         return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == third.id && app.rightPanel.showing
       }
       try ctx.require(waiting, "re-reads: on Projects, its Side page shown, the previews built")
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "re-reads: the previews built", in: w)
       let (rebuilds, applies) = (WorkspaceColumnPreview.rebuildsForTesting, PreviewColors.appliesForTesting)
       let start = app.rightPanel.width
       for step in 1...20 {
@@ -881,14 +881,14 @@ extension UISuites {
         await ctx.sleep(0.016)
       }
       app.rightPanel.dividerDragging = false
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // late re-reads counted too
       let dragged = (WorkspaceColumnPreview.rebuildsForTesting - rebuilds, PreviewColors.appliesForTesting - applies)
       ctx.log("re-reads: a divider drag of 20 steps: \(dragged.0) rebuilds, \(dragged.1) colors worked out")
       ctx.expect(dragged == (0, 0), "re-reads: a divider drag builds no preview again and works out no colors", "\(dragged)")
       // Under Magic, where a preview's colors come from its workspace's page in front.
       app.colorScheme = .magic
       try await ctx.waitUntil("re-reads: Magic's previews settled", timeout: 5) { row.swipe.view?.previewsSettledForTesting == true }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "re-reads: Magic's previews", in: w)
       let (beforeLoad, writesBefore) = ((WorkspaceColumnPreview.rebuildsForTesting, PreviewColors.appliesForTesting), PreviewColors.writesForTesting)
       let t0 = try page(t, 0)
       let blue = t0.liveState.themeColor
@@ -900,7 +900,7 @@ extension UISuites {
       app.runtime.navigate(t0, to: try ctx.fixture("/theme/green.html"))
       let loaded = await ctx.poll(timeout: 10) { t0.title?.contains("green") == true }
       try ctx.require(loaded, "re-reads: Third's page loaded the green page", t0.title ?? "-")
-      await ctx.sleep(1)
+      _ = await ctx.poll(timeout: 1) { WorkspaceColumnPreview.rebuildsForTesting > beforeLoad.0 || PreviewColors.appliesForTesting - beforeLoad.1 > 3 }
       ctx.log("re-reads: Third's page's theme color \(t0.liveState.themeColor == blue ? "kept" : "changed") as it loaded; after: \(told())")
       let loading = (WorkspaceColumnPreview.rebuildsForTesting - beforeLoad.0, PreviewColors.appliesForTesting - beforeLoad.1)
       let writes = PreviewColors.writesForTesting - writesBefore
@@ -917,7 +917,7 @@ extension UISuites {
         try await ctx.waitUntil("drawings, \(step): the previews drawn ahead", timeout: 5) {
           row.swipe.view?.previewsWarmForTesting == true
         }
-        await ctx.sleep(0.3)
+        _ = try await ctx.waitUntilSteady("drawings, \(step): no more drawn ahead", interval: 0.1) { WorkspaceColumnPreview.drawsForTesting }
         return WorkspaceColumnPreview.drawsForTesting
       }
       // On the Dark theme and back: each preview then keeps both looks, whichever its colors land in.
@@ -962,14 +962,14 @@ extension UISuites {
           return view.previewsSettledForTesting && view.debugPreviewID(at: 1) == next.id && !frame.isBlending
         }
         try ctx.require(built, "\(name): on \(from.title), \(next.title) next, the frame not blending")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "\(name): the frame not blending", in: w)
       }
       @MainActor func looks() -> Int { SwitchCost.stats["blend.appearance"]?.count ?? 0 }
       @MainActor func settled(_ name: String) async throws {
         try await ctx.waitUntil("\(name): the frame is the palette's again", timeout: 5) {
           !row.swipe.isActive && row.swipe.view?.isCovered != true && app.presentationHold == nil && !frame.isBlending
         }
-        await ctx.sleep(0.3)
+        try await self.windowAtRest(ctx, "\(name): the frame settled", in: w)
         w.contentView?.layoutSubtreeIfNeeded()
         ctx.expect(frame.colorForTesting.hasSuffix(paletteHex()),
                    "\(name): the frame ends on the palette's color", "frame \(frame.colorForTesting), palette \(paletteHex())")
@@ -1142,7 +1142,7 @@ extension UISuites {
         return view.previewsSettledForTesting && view.debugPreviewID(at: -1) == blendLight.id && !frame.isBlending
       }
       try ctx.require(flashReady, "blend-flash: on the green one, the light one before it, the frame not blending")
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // settled before the stream starts
       let flashStream = E2EWindowStream.isAvailable ? try await E2EWindowStream.start(w, maxFrames: 600) : nil
       if let flashStream {
         ctx.onCleanup { _ = await flashStream.stop() }
@@ -1235,7 +1235,7 @@ extension UISuites {
         swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
       }
       w.displayIfNeeded()
-      await ctx.sleep(0.1)
+      _ = await ctx.poll(timeout: 0.1) { swipeView.debugPreviewHasTrackingAreasForTesting(at: -2) != false }
       ctx.expect(swipeView.debugPreviewHasTrackingAreasForTesting(at: -2) == false,
                  "recycle: unchanged resumed preview owns no tracking areas")
       let homeAccentBefore = swipeView.debugPreviewAccent(of: home.id)
@@ -1252,7 +1252,7 @@ extension UISuites {
         swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
       }
       w.displayIfNeeded()
-      await ctx.sleep(0.1)
+      try await self.windowAtRest(ctx, "recycle: drawn", in: w)
       let homeRowsAfter = swipeView.debugPreviewRows(at: -2) ?? []
       let homeAccentAfter = swipeView.debugPreviewAccent(of: home.id)
       ctx.expect(homeRowsAfter != homeRowsBefore && swipeView.debugPreviewLineHasPin(at: -2) == true,
@@ -1278,7 +1278,7 @@ extension UISuites {
         swipeView.previewsSettledForTesting && swipeView.debugPreviewID(at: -2) == home.id && !swipeView.debugIsRecycledForTesting(home.id)
       }
       w.displayIfNeeded()
-      await ctx.sleep(0.1)
+      try await self.windowAtRest(ctx, "recycle: drawn", in: w)
       let rowHeightAfter = try ctx.unwrap(swipeView.debugPreviewPageRowHeightForTesting(at: -2), "recycle: page row height after text size")
       ctx.expect(abs(rowHeightAfter - rowHeightBefore) >= 1 && abs(rowHeightAfter - RowSize.pitch) < 1,
                  "recycle: resumed preview updates row height after text size change while parked",
@@ -1313,7 +1313,7 @@ extension UISuites {
         app.currentWorkspace === home && swipeView.previewsSettledForTesting && swipeView.debugPreviewMismatch(height: 1) != nil
       }
       w.displayIfNeeded()
-      await ctx.sleep(0.1)
+      try await self.windowAtRest(ctx, "recycle: drawn", in: w)
       let schemeMismatch = try ctx.unwrap(swipeView.debugPreviewMismatch(height: 260), "recycle: scheme-change preview mismatch")
       ctx.log("recycle scheme change (dark->light): preview vs real column \(String(format: "%.2f", schemeMismatch * 100)) % differ")
       ctx.expect(schemeMismatch < 0.02, "recycle: preview resumed after scheme change matches the real column (\(String(format: "%.2f", schemeMismatch * 100)) % differ)")
@@ -1441,12 +1441,12 @@ extension UISuites {
         let view = try ctx.unwrap(row.swipe.view, "the swipe view")
         let content = try ctx.unwrap(w.contentView, "content view").bounds
         await E2EInput.hover(to: NSPoint(x: content.maxX - 60, y: content.midY), in: w)
-        await ctx.sleep(0.6)
+        await ctx.sleep(0.6)  // the pointer's hover-out settles before the stream starts
         let leftDark = ColorMath.isDark(w.effectiveAppearance)
         let stream = try await E2EWindowStream.start(w, maxFrames: 600)
         ctx.onCleanup { _ = await stream.stop() }
         try await ctx.waitUntil("\(name): the stream's first frame", timeout: 3) { stream.frameCount > 0 }
-        await ctx.sleep(0.25)
+        await ctx.sleep(0.25)  // the stream's pre-roll
         let servers = [parts[0].1, parts[2].1].compactMap { E2EScreenSampler(window: w, rect: $0) }
         SwitchCost.reset()
         let holds = app.presentationHolds
@@ -1481,7 +1481,7 @@ extension UISuites {
           if kind == .chain {
             try await ctx.waitUntil("\(name): landed on Projects", timeout: 3) { app.currentWorkspace === projects }
           } else {
-            await ctx.sleep(0.03)
+            await ctx.sleep(0.03)  // mid-swipe, still on its way
             try ctx.require(app.currentWorkspace === home, "\(name): the swipe still on its way to Projects")
           }
           let back = try ctx.unwrap(row.debugBeginSwipe(), "\(name): the second swipe began")
@@ -1500,7 +1500,7 @@ extension UISuites {
         let lands = [.plain, .failed, .slow].contains(kind) ? projects : home
         try ctx.require(app.currentWorkspace === lands, "\(name): landed on \(lands.title ?? "-")")
         if kind == .heldChain { ctx.expect(app.presentationHolds > holds, "\(name): the chain held the panes") }
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.8)  // the stream's post-roll
         sampling.cancel()
         ctx.log("\(name): the left segment's look " + looks.changes.map { String(format: "%@ at %+.0f ms", $0.dark ? "dark" : "light", ($0.time - t0) * 1000) }
           .joined(separator: ", "))
@@ -1654,7 +1654,7 @@ extension UISuites {
       for (t, i) in [(p, 1), (h, 1)] {
         await d.e2eSelectWorkspace(id: t.ws)
         app.actions.goToTab(try page(t, i))
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "the page in front", in: w)
       }
       // The controls over the sidebar change at halfway, with the sidebar, and keep that look as the page lands: a single
       // swipe, a quick chain back the moment it lands and one back before it lands (held), and a swipe
@@ -1675,7 +1675,7 @@ extension UISuites {
         parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "shapes", value: String(shapes))]
         try ctx.unwrap(app.runtime.browser(for: slow), "Projects' page").load(try ctx.unwrap(parts.url, "the slow page's address"))
         try await ctx.waitUntil("Projects' slow page loaded", timeout: 10) { slow.liveState.themeColor?.hex == "FEFCF4" }
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "the slow page drawn", in: w)
         try await filmed("magic-dark-to-slow-page-\(shapes)", .slow, checked: true)
         try ctx.unwrap(app.runtime.browser(for: slow), "Projects' page").load(try ctx.fixture("/theme/cream.html"))
         try await ctx.waitUntil("Projects' page back on cream", timeout: 10) { slow.liveState.themeColor?.hex == "FFFDF6" }
@@ -1685,12 +1685,12 @@ extension UISuites {
       let refused = ctx.fixtures?.refusedOrigin ?? URL(string: "http://127.0.0.1:1/")!
       try ctx.unwrap(app.runtime.browser(for: failing), "Projects' page").load(refused)
       try await ctx.waitUntil("Projects' page failed to load", timeout: 10) { failing.liveState.loadError != nil }
-      await ctx.sleep(0.6)
+      try await self.windowAtRest(ctx, "the load error drawn", in: w)
       try await filmed("magic-dark-to-load-error", .failed, checked: true)
       for (t, i) in [(p, 0), (h, 0)] {
         await d.e2eSelectWorkspace(id: t.ws)
         app.actions.goToTab(try page(t, i))
-        await ctx.sleep(0.6)
+        try await self.windowAtRest(ctx, "the page in front", in: w)
       }
       // Projects with Personal colors of its own, Home on the app's theme: Light, then Dark.
       projects.theme = CustomTheme.default.taking(CustomTheme.colorPresets[3])
@@ -1811,15 +1811,15 @@ private struct FilmRead { let time: TimeInterval; let page: Bool; let band: Bool
     // The pointer over the page, off the sidebar: no hover changes a row while it's recorded.
     let content = try ctx.unwrap(w.contentView, "content view").bounds
     await E2EInput.hover(to: NSPoint(x: content.maxX - 60, y: content.midY), in: w)
-    await ctx.sleep(0.6)
+    await ctx.sleep(0.6)  // the pointer's hover-out settles before the stream starts
     let stream = try await E2EWindowStream.start(w, maxFrames: 220)
     ctx.onCleanup { _ = await stream.stop() }
     try await ctx.waitUntil("\(name): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
-    await ctx.sleep(0.12)
+    await ctx.sleep(0.12)  // the stream's pre-roll
     let t0 = ProcessInfo.processInfo.systemUptime
     try await act()
     try await ctx.waitUntil("\(name): the switch landed", timeout: 5) { app.currentWorkspace === target }
-    await ctx.sleep(0.9)
+    await ctx.sleep(0.9)  // the stream's post-roll
     let rawFrames = await stream.stop()
     let stats = stream.stats
     let frames = rawFrames.filter { $0.contentScale == 1 }

@@ -19,14 +19,14 @@ import DewCore
   let middle = NSScreen.screens.first.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) } ?? .zero
   E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: middle, mouseButton: .left))
   for down in [true, false] { E2ERealInput.post(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: down)) }
-  await ctx.sleep(1.2)
+  _ = await ctx.poll(timeout: 1.2) { overlays.diagnostics().contains("state=none") }
   if !overlays.diagnostics().contains("state=none") {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     p.arguments = ["-a", "Mission Control"]
     try? p.run()
     p.waitUntilExit()
-    await ctx.sleep(1.5)
+    _ = await ctx.poll(timeout: 1.5) { overlays.diagnostics().contains("state=none") }
   }
   ctx.log("after closing: \(overlays.diagnostics())")
 }
@@ -45,7 +45,10 @@ extension UISuites {
       let article = try ctx.fixture("/text/article.html")
       let t = try await ctx.workspace(d, "Research", tree: [("notes", []), ("popped", [])], urls: [article, article])
       await d.e2eSelectWorkspace(id: t.ws)
-      await ctx.sleep(2.0)   // the article loads and paints
+      await d.e2eSelectTab(id: t["notes"])
+      let notes = try await ctx.readyBrowser(d, w, t["notes"], fixtureReady: false)
+      try await ctx.waitForJS(notes, "performance.getEntriesByName('first-contentful-paint').length > 0", timeout: 10)
+      try await self.windowAtRest(ctx, "the article painted", in: w)
       let research = try ctx.unwrap(app.currentWorkspace, "Research")
       research.title = "Research"
       research.icon = "🔭"
@@ -58,16 +61,18 @@ extension UISuites {
       }
 
       /// Dew's Light or Dark look (the overlay takes the window's colors), on a Mac in the same appearance.
-      @MainActor func setDark(_ dark: Bool) async {
+      @MainActor func setDark(_ dark: Bool, _ extra: [NSWindow] = []) async throws {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         app.colorScheme = dark ? .dark : .light
-        await ctx.sleep(0.6)
+        try await self.waitAppearance(ctx, in: w, dark: dark, extra: extra)
       }
 
       // One window. The page's focus settles first (a control reading over the same wait, with no overlay).
-      await ctx.sleep(0.8)
+      try await ctx.waitUntilSteady("the page's focus settled", interval: 0.1, consecutiveReads: 4) {
+        w.firstResponder.map { ObjectIdentifier($0) }
+      }
       let settled = w.firstResponder
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // the control: as long as the overlay's own reading below
       let responder = w.firstResponder
       @MainActor func describe(_ r: NSResponder?) -> String { r.map { "\(type(of: $0))" } ?? "nil" }
       ctx.log("first responder: \(describe(settled)), 0.3 s later \(describe(responder))")
@@ -89,7 +94,7 @@ extension UISuites {
       ctx.expect(overlay.cutLines.isEmpty, "\"Dew is here\" shows in full, no \"…\"", "cut: \(overlay.cutLines)")
       ctx.expect(overlay.hitTest(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY)) == nil, "the pointer goes through it")
       ctx.expect(overlay.superview === w.contentView?.superview && overlay.frame == w.contentView?.frame, "it covers the window's content, over it")
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { w.firstResponder !== responder || w.isKeyWindow != wasKey || w.frame != frame }
       // From the top of the window down (its frame view, where the card is), the page's center is still the page: the
       // card and the blur over the content take no clicks.
       if let page, let frameView = w.contentView?.superview {
@@ -103,9 +108,9 @@ extension UISuites {
       ctx.expect(w.isKeyWindow == wasKey, "key window as it was")
       ctx.expect(w.frame == frame, "the window isn't resized")
       if let page { ctx.expect(page.window === w && page.frame == pageFrame, "the page is the same, not resized", "\(String(describing: pageFrame)) → \(page.frame)") }
-      await setDark(false)
+      try await setDark(false)
       ctx.capture(w, "mission-control-overlay-one-window-light")
-      await setDark(true)
+      try await setDark(true)
       ctx.capture(w, "mission-control-overlay-one-window-dark")
       overlays.forced = false
       try await ctx.waitUntil("the overlay goes", timeout: 2) { overlays.overlay(on: w) == nil && !(w.contentView?.superview?.subviews.contains { $0 is MissionControlOverlayView } ?? false) }
@@ -133,7 +138,7 @@ extension UISuites {
       ctx.expect(overlays.overlay(on: w)?.lines.workspaceTitle == "Research", "the first window: its workspace", "\(String(describing: overlays.overlay(on: w)?.lines))")
       ctx.expect(overlays.overlay(on: w2)?.lines.workspaceTitle == "Writing", "the second window: its workspace")
       ctx.expect(overlays.overlay(on: mini)?.lines.workspaceTitle == "Research", "the mini-window: its page's workspace")
-      await ctx.sleep(1.5)
+      for window in [w, w2, mini] { try await self.windowAtRest(ctx, "the overlays settled", in: window) }
       /// Every window's title and workspace line in full (`size`: which window sizes, for the log).
       @MainActor func expectWhole(_ size: String) {
         for (name, window) in [("first window", w), ("second window", w2), ("mini-window", mini)] {
@@ -142,7 +147,7 @@ extension UISuites {
         }
       }
       for dark in [false, true] {
-        await setDark(dark)
+        try await setDark(dark, [w2, mini])
         let look = dark ? "dark" : "light"
         expectWhole(look)
         ctx.capture(w, "mission-control-overlay-two-windows-first-\(look)")
@@ -157,10 +162,10 @@ extension UISuites {
         let content = window.frameRect(forContentRect: NSRect(origin: .zero, size: minimum))
         window.setFrame(NSRect(origin: window.frame.origin, size: content.size), display: true)
       }
-      await ctx.sleep(0.6)
+      for window in [w, mini] { try await self.windowAtRest(ctx, "at the smallest size", in: window) }
       ctx.log("smallest: window \(w.contentView?.frame.size ?? .zero), mini-window \(mini.contentView?.frame.size ?? .zero)")
       for dark in [false, true] {
-        await setDark(dark)
+        try await setDark(dark, [mini])
         let look = dark ? "dark" : "light"
         expectWhole("smallest, \(look)")
         ctx.capture(w, "mission-control-overlay-smallest-window-\(look)")
@@ -170,9 +175,9 @@ extension UISuites {
       if PixelScreen.wantsTwoX {
         try await PixelScreen.moveToTwoX(w, ctx)
         try await PixelScreen.moveToTwoX(mini, ctx)
-        await ctx.sleep(0.6)
+        for window in [w, mini] { try await self.windowAtRest(ctx, "on the 2x screen", in: window) }
         for dark in [false, true] {
-          await setDark(dark)
+          try await setDark(dark, [mini])
           let look = dark ? "dark" : "light"
           expectWhole("smallest at 2x, \(look)")
           ctx.capture(w, "mission-control-overlay-smallest-window-2x-\(look)")
@@ -188,7 +193,7 @@ extension UISuites {
       try await ctx.waitUntil("the overlay shows the long name", timeout: 2) { overlays.overlay(on: mini)?.lines.workspaceTitle == longName }
       let cut = overlays.overlay(on: mini)?.cutLines ?? []
       ctx.expect(cut == ["workspace"], "a too-long workspace name is cut short; the title isn't", "cut: \(cut)")
-      await ctx.sleep(0.5)   // the old overlay faded out, the new one in
+      try await self.windowAtRest(ctx, "the old overlay faded out, the new one in", in: mini)
       ctx.capture(mini, "mission-control-overlay-smallest-mini-window-long-workspace")
       research.title = "Research"
       overlays.forced = false
@@ -232,10 +237,10 @@ extension UISuites {
         ctx.log("\(name) events:\n" + overlays.events.joined(separator: "\n"))
         overlays.recordsEvents = true   // clears
       }
-      @MainActor func look(dark: Bool) async {
+      @MainActor func look(dark: Bool, _ extra: [NSWindow] = []) async throws {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         app.colorScheme = dark ? .dark : .light
-        await ctx.sleep(0.6)
+        try await self.waitAppearance(ctx, in: w, dark: dark, extra: extra)
       }
       @MainActor func run(_ path: String, _ args: [String] = []) {
         let p = Process()
@@ -272,7 +277,7 @@ extension UISuites {
           throw error
         }
         ctx.log(String(format: "%@: shown %.0f ms after the open command", name, (CACurrentMediaTime() - start) * 1000))
-        await ctx.sleep(0.8)
+        await ctx.sleep(0.8)  // Mission Control's own opening animation, for the screen shot
         screenshot("mission-control-\(name)")
         // The window's own surface, which is what its thumbnail shows (no Screen Recording needed: works in the VMs too).
         ctx.capture(w, "mission-control-\(name)-window-surface")
@@ -294,7 +299,7 @@ extension UISuites {
         run("/usr/bin/open", ["-a", "Mission Control"])
         try await ctx.waitUntil("\(name): the overlay goes as it closes", timeout: 2) { !overlays.isShown }
         ctx.log(String(format: "%@: hidden %.0f ms after the close command", name, (CACurrentMediaTime() - closing) * 1000))
-        await ctx.sleep(1.5)
+        _ = await ctx.poll(timeout: 1.5) { overlays.isShown }
         ctx.expect(!overlays.isShown, "\(name): still gone once it has closed")
         expectNoShowAfterHide(name, since: mark)
         let keyAfter = NSApp.keyWindow.map { "\(type(of: $0))#\($0.windowNumber)" } ?? "none"
@@ -315,14 +320,14 @@ extension UISuites {
       // On macOS 27 Mission Control gives the front to Finder, and an activation still on its way when it opens (this
       // one) ends it at once: let it land first.
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(1.5)
+      await ctx.sleep(1.5)  // macOS's activation lands (nothing in the app says when)
 
       // Switched off in Settings (the default): Mission Control opens with no overlay, and the window list isn't read.
       app.setBoolPreference(.missionControlOverlay, false)
       let checksWhileOff = overlays.checkCount
       run("/usr/bin/open", ["-a", "Mission Control"])
       try await ctx.waitUntil("switched off: Mission Control opens", timeout: 3) { overlays.diagnostics().contains("state=missionControl") }
-      await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 1.0) { overlays.isShown || overlays.checkCount != checksWhileOff }
       ctx.expect(!overlays.isShown, "switched off: no overlay", overlays.diagnostics())
       ctx.expect(overlays.checkCount == checksWhileOff, "switched off: the window list wasn't read",
                  "\(overlays.checkCount - checksWhileOff) checks")
@@ -331,23 +336,23 @@ extension UISuites {
       try await ctx.waitUntil("switched off: Mission Control closes", timeout: 3) { overlays.diagnostics().contains("state=none") }
       app.setBoolPreference(.missionControlOverlay, true)
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(1.5)
+      await ctx.sleep(1.5)  // macOS's activation lands (nothing in the app says when)
 
-      await look(dark: false)
+      try await look(dark: false)
       try await missionControl("one-window-light")
-      await look(dark: true)
+      try await look(dark: true)
       try await missionControl("one-window-dark")
 
       // Not App Exposé, not Show Desktop.
       @MainActor func notInAppExposeOrShowDesktop(_ tag: String) async {
         for (name, arg) in [("app-expose", "2"), ("show-desktop", "1")] {
           run(mc, [arg])
-          await ctx.sleep(1.2)
+          _ = await ctx.poll(timeout: 1.2) { overlays.isShown }
           ctx.expect(!overlays.isShown, "\(tag)\(name): no overlay", overlays.diagnostics())
           ctx.log("\(tag)\(name): \(overlays.diagnostics())")
           screenshot("mission-control-not-\(tag)\(name)")
           run(mc, [arg])
-          await ctx.sleep(1.2)
+          await ctx.sleep(1.2)  // macOS's own animation back out, before the next one
         }
       }
       await notInAppExposeOrShowDesktop("")
@@ -368,10 +373,10 @@ extension UISuites {
       ctx.env.registerOwnWindow(mini)
       cleanups.append { app.services.miniWindows.close(tabID: UUID(uuidString: popped)!) }
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(1.5)
-      await look(dark: false)
+      await ctx.sleep(1.5)  // macOS's activation lands (nothing in the app says when)
+      try await look(dark: false, [w2, mini])
       try await missionControl("windows-light", expectWorkspace: [w: "Research", w2: "Writing", mini: "Research"])
-      await look(dark: true)
+      try await look(dark: true, [w2, mini])
       try await missionControl("windows-dark", expectWorkspace: [w: "Research", w2: "Writing", mini: "Research"])
 
       // Mission Control lays its windows out again while it stays open (a window closes; the pointer opens the Spaces
@@ -385,15 +390,16 @@ extension UISuites {
           let t = CGFloat(i) / 12
           let p = CGPoint(x: start.x + (point.x - start.x) * t, y: start.y + (point.y - start.y) * t)
           E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left))
-          await ctx.sleep(0.02)
+          await ctx.sleep(0.02)  // the pointer's pace
         }
       }
       overlays.recordsEvents = true
       run("/usr/bin/open", ["-a", "Mission Control"])
       try await ctx.waitUntil("relayout: the overlay shows", timeout: 2) { overlays.overlay(on: w) != nil }
-      await ctx.sleep(0.8)
+      await ctx.sleep(0.8)  // Mission Control's own opening animation, for the screen shot
       screenshot("mission-control-relayout-before")
       w2.close()
+      // Mission Control lays the other windows out again (its own animation): their overlays hide and come back.
       await ctx.sleep(1.5)
       ctx.expect(open(), "relayout: Mission Control is still open after a window closed", overlays.diagnostics())
       ctx.expect(overlays.overlay(on: w) != nil && overlays.overlay(on: mini) != nil,
@@ -401,20 +407,20 @@ extension UISuites {
       screenshot("mission-control-relayout-window-closed")
       let screen = NSScreen.screens.first?.frame ?? .zero
       await movePointer(to: CGPoint(x: screen.midX, y: 4))
-      await ctx.sleep(1.5)
+      await ctx.sleep(1.5)  // Mission Control opens its Spaces bar (its own animation)
       ctx.expect(open(), "relayout: Mission Control is still open with the pointer on the Spaces bar", overlays.diagnostics())
       ctx.expect(overlays.overlay(on: w) != nil, "relayout: with the pointer on the Spaces bar, the overlay is there", overlays.diagnostics())
       ctx.log("relayout: Spaces bar: \(overlays.diagnostics())")
       screenshot("mission-control-relayout-spaces-bar")
       await movePointer(to: CGPoint(x: screen.midX, y: screen.midY))
-      await ctx.sleep(1.0)
+      await ctx.sleep(1.0)  // Mission Control folds its Spaces bar away (its own animation)
       ctx.expect(overlays.overlay(on: w) != nil, "relayout: pointer back down, the overlay is there", overlays.diagnostics())
       dumpEvents("relayout")
       let relayoutMark = overlays.events.count
       if !overlays.diagnostics().contains("state=none") { run("/usr/bin/open", ["-a", "Mission Control"]) }
       try await ctx.waitUntil("relayout: the overlay goes as it closes", timeout: 2) { !overlays.isShown }
       try await ctx.waitUntil("relayout: Mission Control has closed", timeout: 3) { overlays.diagnostics().contains("state=none") }
-      await ctx.sleep(1.0)
+      _ = await ctx.poll(timeout: 1.0) { overlays.isShown }
       expectNoShowAfterHide("relayout", since: relayoutMark)
       ctx.log("relayout: after closing: \(overlays.diagnostics())")
 
@@ -507,7 +513,7 @@ extension UISuites {
       let frameBefore = w.frame
       let windowsBefore = windowManagerWindows()
       _ = run("/usr/bin/defaults", ["write", "com.apple.WindowManager", "GloballyEnabled", "-bool", "true"])
-      await ctx.sleep(2.5)
+      await ctx.sleep(2.5)  // Stage Manager lays the windows out (WindowManager's, not the app's)
       let windowsAfter = windowManagerWindows()
       ctx.log("Stage Manager was \(previous.isEmpty ? "unset" : previous); WindowManager windows before \(windowsBefore), after \(windowsAfter); window \(frameBefore) → \(w.frame)")
       // Its strip's windows (WindowManager's, just off the screen's left edge) show it took: else this proves nothing.
@@ -520,13 +526,14 @@ extension UISuites {
       var seen: Set<String> = []
       for step in 0..<3 {
         if step == 1 { _ = run("/usr/bin/open", ["-a", "Finder"]) } else { try? await ctx.env.ensureForeground(w) }
-        for _ in 0..<15 {
-          await ctx.sleep(0.1)
+        var shown: String?
+        _ = await ctx.poll(timeout: 1.5, interval: 0.1) {
           let d = overlays.diagnostics()
           if let r = d.range(of: "state=") { seen.insert(String(d[r.upperBound...].prefix { $0 != " " })) }
-          ctx.expect(!overlays.isShown, "Stage Manager: no overlay outside Mission Control", d)
-          if overlays.isShown { break }
+          if overlays.isShown { shown = d }
+          return shown != nil
         }
+        ctx.expect(shown == nil, "Stage Manager: no overlay outside Mission Control", shown ?? overlays.diagnostics())
       }
       ctx.log("Stage Manager: states seen \(seen.sorted()); events:\n" + overlays.events.joined(separator: "\n"))
       ctx.expect(seen == ["none"], "Stage Manager reads as nothing at all (not Mission Control, App Exposé or Show Desktop)", "\(seen)")

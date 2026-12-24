@@ -19,7 +19,7 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       _ = try await ctx.workspace(d, "Create menu", tree: [("c1", [])])
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
       ctx.expectEqual(WorkspaceRowSlots.plan(app, width: app.workspaceRow.rowFrame.width).order, WorkspaceRowSlots.regular(app).map(\.id),
                       "the row holds only the workspaces (no \"+\")")
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
@@ -39,7 +39,7 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("the menu opens", timeout: 3) { menuShown() && app.layout.showingSidebarCreateMenu }
-        await ctx.sleep(0.35)
+        try await self.windowAtRest(ctx, "the menu settled", in: try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu").0)
       }
 
       // The pointer still on the "×" with the menu open: still the hand (`HeldPointingHand`), at once and a moment later.
@@ -67,7 +67,7 @@ extension UISuites {
         try await open()
         guard let watch else { break }
         let atOnce = (handShown(), shown())
-        await ctx.sleep(0.6)
+        _ = await ctx.poll(timeout: 0.6) { !handShown() }
         let later = (handShown(), shown())
         ctx.log("the hand's try: \(watch.timeline(since: clicked))")
         guard watch.outsideResets(since: clicked) > 0 else {
@@ -86,14 +86,14 @@ extension UISuites {
                 + "\(Int(KeyFocusWatch.ownWindow * 1000)) ms): the menu closed and opened again")
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("a click on × closes it (to try again)", timeout: 3) { !menuShown() && !app.layout.showingSidebarCreateMenu }
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // past the + button's "just closed" guard (0.3 s)
       }
       watch?.stop()
       ctx.expect(app.layout.showingLeftPanelPopover, "it holds a floating sidebar open")
       if watch != nil {
         // Off the "×" onto the bare bar between the corners, the menu still open: the arrow again.
         await E2EInput.hover(to: NSPoint(x: (allWorkspaces.maxX + plus.minX) / 2, y: plus.midY), in: w)
-        await ctx.sleep(0.3)
+        _ = await ctx.poll(timeout: 0.3) { !handShown() }
         ctx.expect(!handShown(), "the arrow once the pointer leaves it", "current \(shown())")
         await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
       }
@@ -106,7 +106,7 @@ extension UISuites {
       // The "×" closes it, and that click doesn't open it again.
       await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
       try await ctx.waitUntil("a click on × closes it", timeout: 3) { !menuShown() && !app.layout.showingSidebarCreateMenu }
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 0.5) { menuShown() }
       ctx.expect(!menuShown(), "and it stays closed")
       ctx.expect(!app.layout.showingLeftPanelPopover, "nothing holds the sidebar any more")
 
@@ -114,7 +114,7 @@ extension UISuites {
       let (mw, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
       await E2EInput.press(.escape, in: mw)
       try await ctx.waitUntil("Esc closes it", timeout: 3) { !menuShown() && !app.layout.showingSidebarCreateMenu }
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // past the + button's "just closed" guard (0.3 s)
 
       // New Workspace: a new one, current, its title being edited (as the row's "+" did).
       try await open()
@@ -143,14 +143,14 @@ extension UISuites {
       let home = try await ctx.workspace(d, "Icon picker size", tree: [("i1", [])])
       await d.e2eSelectTab(id: home["i1"])
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
 
       for (round, delay) in [0.0, 0.05, 0.15, 0.4, 1.0].enumerated() {
         let before = Set(app.library.workspaces.map(\.id))
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu.workspace") != nil }
-        await ctx.sleep(0.35)
+        try await self.windowAtRest(ctx, "the menu settled", in: try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "the menu").0)
         let (rw, row) = try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "New Workspace")
         await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
         try await ctx.waitUntil("a new workspace, its settings open", timeout: 4) {
@@ -168,14 +168,15 @@ extension UISuites {
           defer { last = now }
           return now != nil && now == last
         }
-        await ctx.sleep(delay)
+        await ctx.sleep(delay)  // the round's own wait before the click
         let (pw, icon) = try ctx.unwrap(windowShowing("workspaceSettings.icon"), "the icon button")
         let settingsHeight = pw.frame.height
         await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: pw)
         try await ctx.waitUntil("the icon picker shows", timeout: 3) {
           created.liveState.editingAttribute == .icon && E2EViewFrames.frame("workspaceSettings.iconPicker", in: pw) != nil
         }
-        await ctx.sleep(0.5)
+        try await ctx.waitUntilSteady("the popover at the picker's size") { pw.frame }
+        try await self.windowAtRest(ctx, "the icon picker settled", in: pw)
         let bounds = try ctx.unwrap(pw.contentView?.bounds, "the popover's content")
         let name = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.name", in: pw), "the name field")
         let picker = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.iconPicker", in: pw), "the picker")
@@ -194,7 +195,7 @@ extension UISuites {
         try await ctx.waitUntil("back on the first workspace", timeout: 4) {
           d.e2eCurrentWorkspaceID() == home.ws && windowShowing("workspaceSettings.icon") == nil
         }
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // past the + button's "just closed" guard (0.3 s)
       }
     }
 
@@ -206,12 +207,12 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Create keys", tree: [("k1", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
       await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
       try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
-      await ctx.sleep(0.35)
       let (mw, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+      try await self.windowAtRest(ctx, "the menu settled", in: mw)
       ctx.expect(mw.isKeyWindow, "the menu has the keyboard")
       // New Workspace, Incognito, Folder: ↓ three times; ↑ then ↓
       // come back to it.
@@ -225,7 +226,7 @@ extension UISuites {
       ctx.expect(windowShowing("sidebar.createMenu") == nil && !app.layout.showingSidebarCreateMenu, "the menu is gone")
       app.sidebar.renamingFolderItemID = nil
       try await ctx.waitUntil("the menu's popover is gone", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
-      await ctx.sleep(0.4)
+      await ctx.sleep(0.4)  // past the + button's "just closed" guard (0.3 s)
 
       // Space and the keypad's Enter run the lit row too.
       let keypadEnter = E2EInput.Key(keyCode: UInt16(kVK_ANSI_KeypadEnter), characters: "\u{3}",
@@ -233,8 +234,8 @@ extension UISuites {
       for (name, key) in [("Space", E2EInput.Key.space), ("the keypad's Enter", keypadEnter)] {
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("the menu opens for \(name)", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
-        await ctx.sleep(0.35)
         let (keysWindow, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+        try await self.windowAtRest(ctx, "the menu settled for \(name)", in: keysWindow)
         for _ in 0..<3 { await E2EInput.press(.downArrow, in: keysWindow) }
         let count = workspace.folders.count
         await E2EInput.press(key, in: keysWindow)
@@ -242,7 +243,7 @@ extension UISuites {
         try await ctx.waitUntil("its name is being edited", timeout: 3) { app.sidebar.renamingFolderItemID != nil }
         app.sidebar.renamingFolderItemID = nil
         try await ctx.waitUntil("the menu is gone after \(name)", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.4)  // past the + button's "just closed" guard (0.3 s)
       }
 
       // Agent hub: its folders are its threads', so New Folder is off.
@@ -265,13 +266,13 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
       _ = try await ctx.workspace(d, "Create hover", tree: [("h1", [])])
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the workspace settled", in: w)
       for opening in 1...3 {
         let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("the menu opens (\(opening))", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
-        await ctx.sleep(0.5)
         let (mw, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+        try await self.windowAtRest(ctx, "the menu settled (\(opening))", in: mw)
         let lit = { E2EViewFrames.frame("sidebar.createMenu.lit", in: mw) }
         for item in SidebarCreateMenu.Item.allCases where item.isEnabled(in: app) {
           let row = try ctx.unwrap(E2EViewFrames.frame("sidebar.createMenu.\(item)", in: mw), "the \(item) row")
@@ -291,7 +292,7 @@ extension UISuites {
         let close = try await ctx.visibleControl("sidebar.create", in: w, "the ×")
         await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
         try await ctx.waitUntil("the menu closes (\(opening))", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
-        await ctx.sleep(0.4)
+        await ctx.sleep(0.4)  // past the + button's "just closed" guard (0.3 s)
       }
     }
 
@@ -307,15 +308,16 @@ extension UISuites {
       _ = try await ctx.workspace(d, "Create floating", tree: [("f1", [])])
       app.setLeftPanel(showing: false, floating: true)
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.8)
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !layout.showLeftPanel }
+      try await self.windowAtRest(ctx, "the sidebar hidden, settled", in: w)
       let content = try ctx.unwrap(w.contentView, "content view")
       let height = content.bounds.height
       for _ in 0..<3 where !layout.showLeftPanel {
         await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
-        await ctx.sleep(0.12)
+        _ = await ctx.poll(timeout: 0.12) { layout.showLeftPanel }
       }
       try await ctx.waitUntil("the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the floating sidebar out", in: w)
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the floating sidebar's corner +")
       await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
       await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
@@ -323,10 +325,10 @@ extension UISuites {
       // Into the menu, then out over the page, far from the sidebar.
       let (mw, menuFrame) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu")
       await E2EInput.hover(to: NSPoint(x: menuFrame.midX, y: menuFrame.midY), in: mw)
-      await ctx.sleep(0.3)
+      await ctx.sleep(0.3)  // the pointer rests in the menu before it goes out over the page
       let away = NSPoint(x: content.bounds.maxX - 60, y: height / 2)
       await E2EInput.hover(to: away, in: w)
-      await ctx.sleep(0.8)
+      _ = await ctx.poll(timeout: 0.8) { !layout.showLeftPanel }
       ctx.expect(layout.showLeftPanel, "the sidebar stays out while the menu is open")
       _ = ctx.capture(w, "sidebar-create-menu-floating")
       await E2EInput.press(.escape, in: mw)
@@ -363,7 +365,7 @@ extension UISuites {
       // `DeferredPicks`, unit-tested.)
       let (mine0, other0) = (mine.folders.count, other.folders.count)
       SidebarCreateButton.run(.folder, in: first)
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { other.folders.count != other0 || mine.folders.count != mine0 }
       ctx.expectEqual(other.folders.count, other0, "no folder in the active (second) window")
       ctx.expectEqual(mine.folders.count, mine0, "nor in the first, not the active one")
 
@@ -377,7 +379,7 @@ extension UISuites {
       first.sidebar.renamingFolderItemID = nil
 
       // The menu opened in the first window and the second brought forward: AppKit closes it, and no sidebar stays held.
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "the first window settled", in: w)
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the first window's corner +")
       await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
       try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
@@ -401,16 +403,16 @@ extension UISuites {
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
       let t = try await ctx.workspace(d, "Create drop", tree: [("A", []), ("B", [])])
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
       let target = try ctx.unwrap(app.sidebar.dropFrames.newWorkspaceButton, "the \"+\" drop target")
       ctx.expect(app.sidebar.dropFrames.newWorkspaceButtonPinned, "pinned: it never scrolls away")
       row.iconClicked()
       try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the row open, settled", in: w)
       ctx.expectEqual(app.sidebar.dropFrames.newWorkspaceButton, target, "the open row leaves it alone")
       row.iconClicked()
       try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
-      await ctx.sleep(0.3)
+      try await self.windowAtRest(ctx, "the row closed, settled", in: w)
       ctx.expectEqual(app.sidebar.dropFrames.newWorkspaceButton, target, "the closed row leaves it alone")
 
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
@@ -440,7 +442,7 @@ extension UISuites {
       let homeWorkspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == home.ws }, "the first workspace")
       await d.e2eSelectTab(id: home["h1"])
       try await ctx.env.ensureForeground(w)
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "in front, settled", in: w)
       // The first workspace's page counts the presses, releases and clicks it gets.
       let homePage = try ctx.unwrap(d.e2eBrowser(tabID: home["h1"]), "the first workspace's page")
       _ = try await ctx.js(homePage, """
@@ -458,7 +460,7 @@ extension UISuites {
       @MainActor func newWorkspace() async throws -> Workspace {
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu.workspace") != nil }
-        await ctx.sleep(0.35)
+        try await self.windowAtRest(ctx, "the menu settled", in: try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "the menu").0)
         let (rw, row) = try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "New Workspace")
         await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
         try await ctx.waitUntil("a new workspace, current, its settings open", timeout: 4) {
@@ -467,7 +469,7 @@ extension UISuites {
         let created = try ctx.unwrap(app.currentWorkspace, "the new workspace")
         ctx.onCleanup { if app.library.workspaces.contains(created) { app.actions.deleteWorkspace(created, undoable: false) } }
         ctx.expect(created.liveState.editingAttribute == .title, "its title is being edited")
-        await ctx.sleep(0.4)
+        try await self.windowAtRest(ctx, "its settings settled", in: try ctx.unwrap(windowShowing("workspaceSettings.name"), "its settings").0)
         return created
       }
 
@@ -489,7 +491,7 @@ extension UISuites {
         ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before.union(kept), "no workspace left over")
         // Gone once its close has faded out (75 ms, `DewPopover.close`): waited for, not checked inside the fade.
         ctx.expect(await ctx.poll(timeout: 2) { windowShowing("workspaceSettings.name") == nil }, "the settings are gone")
-        await ctx.sleep(0.3)
+        await ctx.sleep(0.3)  // past the + button's "just closed" guard (0.3 s)
       }
 
       // Esc, as before.
@@ -501,15 +503,17 @@ extension UISuites {
       let byClick = try await newWorkspace()
       _ = ctx.capture(w, "new-workspace-settings-open")
       await E2EInput.click(at: away, in: w)
-      await ctx.sleep(0.5)
+      _ = await ctx.poll(timeout: 2) { windowShowing("workspaceSettings.name") == nil }
+      try await self.windowAtRest(ctx, "clicked out, settled", in: w)
       _ = ctx.capture(w, "new-workspace-click-out")
       try await expectCancelled(byClick, "a click outside")
       ctx.expectEqual(try await pagePresses(), 0, "the click that canceled it never reaches the page that comes back")
 
       // A name typed and not yet saved: the click keeps the workspace, named.
       let named = try await newWorkspace()
-      await E2EInput.type("Kept by name", in: try await focusedName())
-      await ctx.sleep(0.2)
+      let namePopover = try await focusedName()
+      await E2EInput.type("Kept by name", in: namePopover)
+      try await ctx.waitUntil("the name typed", timeout: 2) { (namePopover.firstResponder as? NSTextView)?.string == "Kept by name" }
       await E2EInput.click(at: away, in: w)
       try await ctx.waitUntil("the settings close, the workspace stays with the typed name", timeout: 4) {
         windowShowing("workspaceSettings.name") == nil && named.title == "Kept by name"
@@ -532,10 +536,10 @@ extension UISuites {
       // A page put in it while the settings are open: the click keeps it, unnamed.
       let used = try await newWorkspace()
       let page = try ctx.unwrap(app.actions.createTab(in: used, url: try ctx.fixture("/nav/a.html")), "a page in it")
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "the page put in it", in: w)
       await E2EInput.click(at: away, in: w)
       try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !app.library.workspaces.contains(used) || !used.tabs.contains(page) }
       ctx.expect(app.library.workspaces.contains(used) && used.tabs.contains(page), "a workspace in use isn't canceled")
       kept.insert(used.id)
       app.actions.goToWorkspace(homeWorkspace)
@@ -544,7 +548,9 @@ extension UISuites {
       /// The click that canceled it opened no settings, the previous workspace's included (its release lands on the
       /// title or ⋯ now showing that workspace).
       @MainActor func expectNoSettings(_ how: String) async {
-        await ctx.sleep(0.5)
+        _ = await ctx.poll(timeout: 0.5) {
+          windowShowing("workspaceSettings.name") != nil || homeWorkspace.liveState.editingAttribute != nil
+        }
         ctx.expect(windowShowing("workspaceSettings.name") == nil && homeWorkspace.liveState.editingAttribute == nil,
                    "\(how) opens no settings")
       }
@@ -559,10 +565,10 @@ extension UISuites {
       // A setting changed in the popover (its icon): the click keeps it.
       let iconed = try await newWorkspace()
       iconed.icon = "star.fill"
-      await ctx.sleep(0.2)
+      try await self.windowAtRest(ctx, "the icon set", in: w)
       await E2EInput.click(at: away, in: w)
       try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !app.library.workspaces.contains(iconed) }
       ctx.expect(app.library.workspaces.contains(iconed), "a workspace given an icon isn't canceled")
       kept.insert(iconed.id)
       app.actions.goToWorkspace(homeWorkspace)
@@ -573,10 +579,10 @@ extension UISuites {
       ctx.onCleanup { if app.library.workspaces.contains(older) { app.actions.deleteWorkspace(older, undoable: false) } }
       older.liveState.editingAttribute = .settings
       try await ctx.waitUntil("its settings open", timeout: 4) { windowShowing("workspaceSettings.name") != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "its settings settled", in: try ctx.unwrap(windowShowing("workspaceSettings.name"), "its settings").0)
       await E2EInput.click(at: away, in: w)
       try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { !app.library.workspaces.contains(older) }
       ctx.expect(app.library.workspaces.contains(older), "settings opened later never cancel a workspace")
       kept.insert(older.id)
       app.actions.goToWorkspace(homeWorkspace)
@@ -586,13 +592,13 @@ extension UISuites {
       // the click opens nothing after.
       app.preferences.enableWorkspaceRow = false
       app.workspaceRowSettingChanged()
-      await ctx.sleep(0.5)
+      try await self.windowAtRest(ctx, "the workspace row off, settled", in: w)
       let fresh = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
       ctx.onCleanup { if app.library.workspaces.contains(fresh) { app.actions.deleteWorkspace(fresh, undoable: false) } }
       try await ctx.waitUntil("its settings open beside the column's title", timeout: 4) {
         windowShowing("workspaceSettings.name") != nil
       }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "its settings settled", in: try ctx.unwrap(windowShowing("workspaceSettings.name"), "its settings").0)
       let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the column's title")
       await E2EInput.click(at: NSPoint(x: title.minX + 40, y: title.midY), in: w)
       try await expectCancelled(fresh, "a click on the column's title")
@@ -602,18 +608,18 @@ extension UISuites {
       let freshAgain = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
       ctx.onCleanup { if app.library.workspaces.contains(freshAgain) { app.actions.deleteWorkspace(freshAgain, undoable: false) } }
       try await ctx.waitUntil("its settings open", timeout: 4) { windowShowing("workspaceSettings.name") != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "its settings settled", in: try ctx.unwrap(windowShowing("workspaceSettings.name"), "its settings").0)
       let tile = try ctx.unwrap(d.e2eWorkspaceTileFrame(workspaceID: named.id.uuidString), "the named workspace's tile")
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       try await expectCancelled(freshAgain, "a click on another workspace's tile")
-      await ctx.sleep(0.3)
+      _ = await ctx.poll(timeout: 0.3) { d.e2eCurrentWorkspaceID() != home.ws }
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), home.ws, "the click doesn't go on to switch to the tile's workspace")
 
       // Settings of a workspace in use (opened later) closed by a click on another workspace's tile: the click goes
       // through and switches to it.
       homeWorkspace.liveState.editingAttribute = .settings
       try await ctx.waitUntil("the first workspace's settings open", timeout: 4) { windowShowing("workspaceSettings.name") != nil }
-      await ctx.sleep(0.4)
+      try await self.windowAtRest(ctx, "its settings settled", in: try ctx.unwrap(windowShowing("workspaceSettings.name"), "its settings").0)
       let tileAgain = try ctx.unwrap(d.e2eWorkspaceTileFrame(workspaceID: named.id.uuidString), "the named workspace's tile")
       await E2EInput.click(at: NSPoint(x: tileAgain.midX, y: tileAgain.midY), in: w)
       try await ctx.waitUntil("a click that only closes the settings goes on to switch workspace", timeout: 4) {
