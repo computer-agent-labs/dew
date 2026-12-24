@@ -6,7 +6,7 @@ import DewCore
 
 extension UISuites {
   func addExtensionWindowTests(_ s: E2ESuite) {
-    s.test("extension windows: its side panel keeps the window it opens, its popup's shows as it closes", timeout: 90,
+    s.test("extension windows: its side panel keeps the window it opens, its popup's shows as it closes", timeout: 120,
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -109,6 +109,46 @@ extension UISuites {
         ctx.expectEqual(ws.tabs.count, 2, "one page")
         ctx.expect(ctx.popupCards(app).isEmpty, "no card")
         for tab in ws.tabs where tab.url?.absoluteString == provider { await d.e2eCloseTab(id: tab.id.uuidString) }
+        try await ctx.clickSettledRow(d, w, t["a"])
+      }
+      try await ctx.step("the popup is gone before Dew has its window, closed by its page or by Dew: the window shows; that of an ordinary page closing itself goes with it") {
+        setenv("DEW_ENGINE_POPUP_HANDOVER_DELAY_MS", "1000", 1)
+        defer { unsetenv("DEW_ENGINE_POPUP_HANDOVER_DELAY_MS") }
+        for byDew in [false, true] {
+          let who = byDew ? "closed by Dew" : "closed by its page"
+          for sized in [true, false] {
+            let page = try await popup()
+            try await open(from: page, "{sized: \(sized), closing: \(!byDew)}")
+            if byDew {
+              ctx.expect(extensions.popup?.handle === page, "\(who): still open as its window is made")
+              extensions.closePopup()
+              let late = page.delegate?.browser(page, willOpen: URL(string: provider), disposition: .newBackgroundTab, features: PopupFeatures(),
+                                                userGesture: true)
+              ctx.expectEqual(late, .block, "\(who): it opens nothing more")
+            }
+            if sized {
+              let window = try await card("\(who), sized")
+              ctx.expectEqual(ws.tabs.count, 1, "\(who), sized: no page beside the card")
+              ctx.closeCard(window, app)
+              try await ctx.waitUntil("the card gone", timeout: 5) { ctx.popupCards(app).isEmpty }
+            } else {
+              _ = try await opened("\(who), no size")
+              try await closeOpened()
+            }
+            try await ctx.waitUntil("\(who): the popup closed", timeout: 5) { extensions.popup == nil }
+          }
+        }
+
+        let opener = await d.e2eCreateTab(url: try ctx.fixture("/nav/b.html"), workspaceID: t.ws, parentID: nil, select: true)
+        try await ctx.waitUntil("its browser", timeout: 10) { d.e2eBrowser(tabID: opener) != nil }
+        let page = try ctx.unwrap(d.e2eBrowser(tabID: opener), "its browser")
+        try await ctx.waitForJS(page, "document.readyState === 'complete'")
+        let closed = Set(app.actions.recentlyClosed.map(\.id))
+        _ = try? await ctx.js(page, "(window.open(\(ctx.jsString(provider)), 'provider'), window.close(), true)", userGesture: true, timeout: 3)
+        try await ctx.waitUntil("the page closed itself", timeout: 5) { !ws.tabs.contains { $0.id.uuidString == opener } }
+        // Kept, it would reach Dew before its page's tab goes, be that page's subpage and close with it, into the closed pages.
+        ctx.expectEqual(app.actions.recentlyClosed.filter { !closed.contains($0.id) }.map(\.id.uuidString), [opener], "a closed page's window: never Dew's")
+        ctx.expectEqual(ws.tabs.count, 1, "a closed page's window: no page")
         try await ctx.clickSettledRow(d, w, t["a"])
       }
 

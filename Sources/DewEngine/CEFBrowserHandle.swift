@@ -730,6 +730,10 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     delegate?.browser(self, didOpenChild: h, disposition: Self.disposition(disposition), features: Self.features(features))
   }
 
+  func browserKeepsOpenedWindows(whenClosed browser: DewBrowser) -> Bool {
+    delegate?.browserKeepsOpenedWindowsWhenClosed(self) ?? false
+  }
+
   func browser(_ browser: DewBrowser, opensURLInNewPage url: URL, disposition: DewDisposition) -> Bool {
     delegate?.browser(self, opensLinkInNewPage: url, disposition: Self.disposition(disposition)) ?? false
   }

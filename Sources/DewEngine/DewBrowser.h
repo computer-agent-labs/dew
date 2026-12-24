@@ -44,6 +44,9 @@ NS_SWIFT_UI_ACTOR
     didOpenChild:(DewBrowser*)child
      disposition:(DewDisposition)disposition
         features:(DewPopupFeatures*)features;
+/// Asked as the browser closes with windows of its page's made but not handed over yet. YES: each still arrives through
+/// `didOpenChild`, before `browserDidRequestClose` and `browserDidClose`; NO: they close with it.
+- (BOOL)browserKeepsOpenedWindowsWhenClosed:(DewBrowser*)browser;
 /// A link Chromium opens by its address with no `window.opener` (`OnOpenURLFromTab`: a ⌘-, ⇧-, ⌘⌥- or middle-click),
 /// after `willOpenURL` allowed it. YES: the app opened it as a page of its own; NO: the browser makes it its child.
 - (BOOL)browser:(DewBrowser*)browser opensURLInNewPage:(NSURL*)url disposition:(DewDisposition)disposition;

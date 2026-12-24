@@ -1319,6 +1319,10 @@ public struct ExtensionOpener: Equatable, Sendable {
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision
   /// A child browser created by the page (window.open / target=_blank). The app decides where it lives.
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)
+  /// Asked as `browser` closes with a window of its page's made but not handed over yet. True: the window still arrives
+  /// via `didOpenChild`, before `browserDidRequestClose` and `browserDidClose` (an extension's popup, which closes as its
+  /// window opens). False: it closes with its opener. Not asked as the engine quits or switches accounts: it closes.
+  func browserKeepsOpenedWindowsWhenClosed(_ browser: any BrowserHandle) -> Bool
   /// A link clicked with a modifier (⌘, ⇧, ⌘⌥, the middle button) that the engine offers the app rather than opening
   /// a child itself, after `willOpen` allowed it: WebKit asks it as a navigation of the page; Chromium opens it by its
   /// address (`OnOpenURLFromTab`). It has no `window.opener`, so the app may open it as a new page of its own would

@@ -9,6 +9,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) {}
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision { .allow }
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {}
+  func browserKeepsOpenedWindowsWhenClosed(_ browser: any BrowserHandle) -> Bool { false }
   func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool { false }
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
   func browser(_ browser: any BrowserHandle, siteSettingsFor url: URL) -> PageSiteSettings { PageSiteSettings() }

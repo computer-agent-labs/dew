@@ -2530,12 +2530,19 @@ static NSString* DewSiteOfURL(NSURL* url) {
   DewBrowser* opener = self.opener;
   __weak DewBrowser* weakSelf = self;
   // Deferred attach: hand control back to Chromium before the app mutates its model.
-  dispatch_async(dispatch_get_main_queue(), ^{
+  void (^handOver)(void) = ^{
     DewBrowser* child = weakSelf;
     if (child && !child.isClosed) {
       [opener popupChildReady:child];
     }
-  });
+  };
+  // Tests only: a longer gap, so that the opener closes inside it.
+  const char* delay = getenv("DEW_ENGINE_POPUP_HANDOVER_DELAY_MS");
+  if (const int ms = delay ? atoi(delay) : 0; ms > 0) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), dispatch_get_main_queue(), handOver);
+  } else {
+    dispatch_async(dispatch_get_main_queue(), handOver);
+  }
 }
 
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser {
@@ -2966,9 +2973,7 @@ static NSString* DewSiteOfURL(NSURL* url) {
 
 - (void)popupChildReady:(DewBrowser*)child {
   if (_closed) {
-    // The opener closed first, and its pending popups with it (-onBeforeClose): never handed to the app as a tab.
-    [child close:YES];
-    return;
+    return;  // the opener closed first: -onBeforeClose handed the child over, or closed it
   }
   for (auto it = _pendingPopups.begin(); it != _pendingPopups.end(); ++it) {
     if (it->second.child == child) {
@@ -4887,10 +4892,21 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   // The handle may outlive the browser (the app releases it later): don't keep its profile alive (a private page's
   // off-the-record context is released once its last browser closed).
   _requestContext = nullptr;
-  for (auto& it : _pendingPopups) {
-    [it.second.child close:YES];
+  // Windows its page opened that the app doesn't have yet close with it, except where the app keeps them (an extension's
+  // popup closes as its window opens): those Chromium has made are handed over below, once this browser is torn down.
+  std::map<int, PendingPopup> pendingPopups;
+  pendingPopups.swap(_pendingPopups);
+  std::vector<PendingPopup> keptPopups;
+  const BOOL keepsPopups =
+      !pendingPopups.empty() && !_engine.isQuitting && [self.delegate browserKeepsOpenedWindowsWhenClosed:self];
+  for (auto& it : pendingPopups) {
+    DewBrowser* child = it.second.child;
+    if (keepsPopups && child->_browserView && child->_cefBrowser && !child->_closeRequestedByApp) {
+      keptPopups.push_back(it.second);
+    } else {
+      [child close:YES];
+    }
   }
-  _pendingPopups.clear();
   // Asked before the browser was ever created (closed while being made, an aborted popup): answered now, with no browser.
   [self runAfterCreate];
   // Patch 0041: debounce a browser-process memory reclaim (PartitionAlloc superpages, Skia caches, malloc zones)
@@ -4936,6 +4952,10 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     });
   }
   id<DewBrowserDelegate> delegate = self.delegate;
+  for (auto& popup : keptPopups) {
+    Log("browser %ld: its window %ld is the app's as it closes", (long)_handleIdentifier, (long)popup.child.handleIdentifier);
+    [delegate browser:self didOpenChild:popup.child disposition:popup.disposition features:popup.features];
+  }
   if (!_closeRequestedByApp) {
     [delegate browserDidRequestClose:self];
   }

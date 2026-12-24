@@ -1290,6 +1290,9 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
   weak var page: (any BrowserHandle)?
   /// Chromium's auto-resize reported a size: it follows the page live, the script measurement isn't needed.
   private var autoSized = false
+  /// Itself, from the first window its page opens until its browser closed: Dew lets go of it as it closes the popup, and
+  /// a window Chromium was still making then arrives after that.
+  private var keptForWindows: ExtensionPopupDelegate?
 
   init(system: ExtensionsSystem, extensionID: String, page: any BrowserHandle) {
     self.system = system
@@ -1299,14 +1302,14 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
 
   /// The camera or microphone (a recorder asking from its popup): Dew's card on the page, as Chrome asks over the popup.
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
-    guard let system else { request.respond(allowed: [], remember: false); return }
+    guard let system, isShown(browser) else { request.respond(allowed: [], remember: false); return }
     system.askMediaCapture(request, browser, page)
   }
 
   func browserDidUpdateState(_ browser: any BrowserHandle, changed: BrowserState.Fields) {
     if changed.contains(.preferredSize), let size = browser.state.preferredContentSize {
       autoSized = true
-      system?.popupContentSizeDidChange(size)
+      if isShown(browser) { system?.popupContentSizeDidChange(size) }
     }
     guard changed.contains(.loading), !browser.state.isLoading, !autoSized else { return }
     measure(browser)
@@ -1328,7 +1331,14 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
     }
   }
 
-  func browserDidRequestClose(_ browser: any BrowserHandle) { system?.closePopup(returnToManager: true, refocusPage: true) }
+  func browserDidRequestClose(_ browser: any BrowserHandle) {
+    if isShown(browser) { system?.closePopup(returnToManager: true, refocusPage: true) }
+  }
+
+  func browserDidClose(_ browser: any BrowserHandle) { keptForWindows = nil }
+
+  /// Its popup is still the one open (closed, another may be by now).
+  private func isShown(_ browser: any BrowserHandle) -> Bool { system?.popup?.handle === browser }
 
   /// The popup's keys go to Dew as a page's do: a ⌘ key its field didn't take reaches the Edit menu (⌘A, ⌘C, ⌘X, ⌘V, ⌘Z,
   /// ⇧⌘Z), which nothing else hands it to (`KeyboardMonitor.handleEngineKeyEvent`), or runs Dew's shortcut; one that
@@ -1352,8 +1362,9 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
   }
 
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
-    guard let system else { return .block }
+    guard let system, isShown(browser) else { return .block }  // closed by Dew: only windows it opened before that still come
     if system.runtime?.keepsWindow(openedBy: browser, over: system.activeBrowser() ?? page, url: url, disposition: disposition) == true {
+      keptForWindows = self
       return .allow
     }
     // Other links from a popup open as a Dew tab in the current workspace and the popup closes.
@@ -1363,13 +1374,26 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
     return .handled
   }
 
+  /// Its page may close itself in the turn it opens a window, before Dew has it: the window stays.
+  func browserKeepsOpenedWindowsWhenClosed(_ browser: any BrowserHandle) -> Bool { true }
+
   /// The popup closes once its window is there, never while Chromium is still making it.
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
     guard let system, let runtime = system.runtime else { child.close(force: true); return }
+    guard isShown(browser) else {
+      // Dew closed the popup before its window came. A private page's or another profile's goes when that page has: it
+      // would open a private workspace, or land in another one.
+      if browser.profile != .shared, page.flatMap(runtime.askingTab(for:)) == nil {
+        child.close(force: true)
+      } else {
+        runtime.extensionPageOpened(child, disposition: disposition, features: features)
+      }
+      return
+    }
     // A centered popup is its window's modal: gone first, or the new card would cover it and it would stay, empty.
     if system.popup?.placement == .center { system.closePopup() }
     runtime.extensionPageOpened(child, disposition: disposition, features: features)
-    system.closePopup()
+    if isShown(browser) { system.closePopup() }
   }
 }
 
