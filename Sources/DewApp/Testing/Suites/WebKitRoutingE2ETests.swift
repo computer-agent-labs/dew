@@ -547,16 +547,31 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(switched, "the listed address loads in a WebKit page")
         let t0 = Date()
         let page = try ctx.unwrap(app.runtime.browser(for: tab) as? WebKitBrowserHandle, "the WebKit page")
-        ctx.expect(c.view.window != nil, "the Chromium page stays on screen meanwhile")
-        let released = await ctx.poll(timeout: 6, interval: 0.01) { c.view.superview == nil }
-        let after = Date().timeIntervalSince(t0)
-        ctx.expect(released, "the cover went")
+        // What the next frame shows: this check can run between the switch and the end of its run-loop turn, before the
+        // turn's view updates put the new page's view (holding the old page on top) in the window.
+        UpdateCycle.shared.flush()
+        w.layoutIfNeeded()
+        ctx.expect(c.view.window === w, "the Chromium page stays on screen meanwhile")
+        // When the new page's paint check first saw it draw, and when the old page went: together (it went because the new
+        // page drew), and before the 3 s backstop, the only time limit: a new page that hasn't drawn by then fails.
+        var drewAt: Date?, releasedAt: Date?
+        let deadline = t0.addingTimeInterval(6)
+        while releasedAt == nil, Date() < deadline {
+          if drewAt == nil, page.paintChecks.contains(where: \.drew) { drewAt = Date() }
+          if c.view.superview == nil { releasedAt = Date() } else { try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        let after = (releasedAt ?? Date()).timeIntervalSince(t0)
+        ctx.expect(releasedAt != nil, "the cover went")
         try await ctx.waitUntil("the paint check answered", timeout: 3) { !page.paintChecks.isEmpty }
         let check = try ctx.unwrap(page.paintChecks.first, "paint check")
-        ctx.log("switch: cover released \(String(format: "%.2f", after)) s after the switch; paint check drew \(check.drew), \(check.ms) ms")
+        let sinceDraw: TimeInterval? = { guard let r = releasedAt, let d = drewAt else { return nil }; return r.timeIntervalSince(d) }()
+        ctx.log("switch: cover released \(String(format: "%.2f", after)) s after the switch; paint check drew \(check.drew), \(check.ms) ms; "
+                + (sinceDraw.map { String(format: "released %.3f s after it drew", $0) } ?? "released with no draw seen"))
         ctx.metric("webkit_routing.switch_cover_release_s", after, unit: "s")
         ctx.expect(check.drew, "the new page's paint check saw two frames drawn", "\(check.ms) ms")
-        ctx.expect(after < 2.5, "released by the new page's draw, before the 3 s backstop", String(format: "%.2f s", after))
+        ctx.expect(sinceDraw.map { $0 < 0.1 } == true, "released by the new page's draw",
+                   sinceDraw.map { String(format: "%.3f s after it drew", $0) } ?? "no draw seen before it went")
+        ctx.expect(after < 3.0, "before the 3 s backstop", String(format: "%.2f s", after))
       }
 
       // Hidden (another tab shown, or the window minimized), the new WebKit page can't draw, and the page it left stays.
