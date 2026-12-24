@@ -585,7 +585,8 @@ final class OnboardingSystem {
     if let browser = pending?.browser ?? sources.first(where: \.hasData)?.browser {
       select(browser, types: pending?.types, checksAccess: false)
     }
-    if pending != nil {
+    if let pending {
+      flow.excludedProfiles = pending.excludedProfiles ?? []
       model.importStage = .what
       bringItOver()
     }
@@ -644,6 +645,7 @@ final class OnboardingSystem {
       startFresh()
       return
     }
+    flow.confirmProfiles()
     model.importStage = .what
   }
 
@@ -722,6 +724,7 @@ final class OnboardingSystem {
           if Self.stage(of: flow) != .done { continue }
         }
         if self.model.importStage != stage { self.model.importStage = stage }
+        if stage == .profiles { return }
         if stage == .done { self.updatePath() }
         if flow.stage == .finished, flow.progress == nil {
           if stage == .done, !self.importHasIssue {
@@ -749,6 +752,7 @@ final class OnboardingSystem {
   /// The page's stage for the flow's state: bringing it over (or checking with macOS), the recorded outcome (even when
   /// nothing came over), else what comes over (with its heads-up, the wait for a switch, or a pre-read problem).
   static func stage(of flow: ImportFlow) -> OnboardingImportStage {
+    if flow.stage == .profiles { return .profiles }
     let waitingForAccess = flow.access == .authorizingFolder
       || flow.access == .waitingForBrowserData
       || flow.access == .waitingForFullDiskAccess

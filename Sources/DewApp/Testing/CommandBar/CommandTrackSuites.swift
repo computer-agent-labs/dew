@@ -3149,9 +3149,9 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("import: Chrome's data kept by macOS, two profiles → Authorize on its folder, both profiles come over, no System Settings; again, counted on the pick with no panel", timeout: 90,
+      s.test("import: Chrome's data kept by macOS, two profiles → Authorize on its folder, choose Personal only, no System Settings; again, counted on the pick with no panel", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
-        _ = try await ctx.commandTrackShell()
+        let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -3162,18 +3162,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
         let home = try FixtureChromeHome.make()
         let chrome = home.appendingPathComponent("Library/Application Support/Google/Chrome")
-        // A second profile, "Work", with two bookmarks of its own.
-        let work = chrome.appendingPathComponent("Profile 1")
-        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        try JSONSerialization.data(withJSONObject: ["roots": [
-          "bookmark_bar": ["type": "folder", "name": "Bookmarks bar", "children": [
-            ["type": "url", "name": "Work wiki", "url": "https://wiki.work-e2e.example.com/"],
-            ["type": "url", "name": "Work board", "url": "https://board.work-e2e.example.com/"],
-          ]],
-        ]]).write(to: work.appendingPathComponent("Bookmarks"))
-        try JSONSerialization.data(withJSONObject: ["profile": ["info_cache": ["Default": ["name": "Personal"], "Profile 1": ["name": "Work"]],
-                                                                "profiles_order": ["Default", "Profile 1"]]])
-          .write(to: chrome.appendingPathComponent("Local State"))
+        try FixtureChromeHome.addWorkProfile(to: chrome)
         let originalLocator = importer.locator
         let originalOpener = importer.openSystemSettings
         let originalAuthorize = importer.authorizeFolder
@@ -3207,13 +3196,45 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read yet")
         flow.selectedTypes = [.bookmarks]
         importer.startImport(flow)
+        try await ctx.waitUntil("profiles after Authorize", timeout: 20) { flow.stage == .profiles || flow.stage == .finished }
+        ctx.expectEqual(flow.stage, .profiles, "choose before importing")
+        ctx.expect(flow.summary == nil && flow.progress == nil, "nothing imported")
+        try await ctx.waitUntil("profiles on screen") { E2EViewFrames.frame("import.profiles", in: w) != nil }
+        try await UISuites().windowAtRest(ctx, "profiles settled", in: w)
+        ctx.capture(w, "import-chrome-authorized-profiles")
+        ctx.expectEqual(flow.includedProfiles.count, 2, "both ticked initially")
+        let work = try ctx.unwrap(flow.profiles.first { $0.name == "Work" }, "Work")
+        importer.toggleProfile(work, in: flow)
+        importer.continueFromProfiles(flow)
+        ctx.expectEqual(flow.stage, .confirm, "confirm Personal's data")
+        try await ctx.waitUntil("data on screen") { E2EViewFrames.frame("import.items", in: w) != nil }
+        try await UISuites().windowAtRest(ctx, "Personal settled", in: w)
+        ctx.capture(w, "import-chrome-personal")
+        importer.startImport(flow)
         try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
         ctx.expectEqual(asked, 1, "one panel")
         ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
-        // Work's pages are its own (Personal's may be on Shelves already from another spec): only reading Work brings them.
-        ctx.expect(app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!)
-                     && app.library.isShelved(URL(string: "https://board.work-e2e.example.com/")!),
-                   "Work's bookmarks came over too", "\(flow.summary?.bookmarks ?? 0) new")
+        ctx.expect(app.library.isShelved(URL(string: "https://tracker.example.com/")!), "Personal imported")
+        ctx.expect(!app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!)
+                     && !app.library.isShelved(URL(string: "https://board.work-e2e.example.com/")!),
+                   "Work stayed out")
+        ctx.expectEqual(Set(app.library.profiles.map(\.id)), profilesBefore, "no Work profile")
+        // The same choice across Quit & Reopen. The restored flow must wait for review even
+        // if a click arrives before the new count finishes.
+        importer.keepForRelaunch(flow)
+        importer.dismiss()
+        try await ctx.waitUntil("closed before resume", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
+        importer.resumePendingImport()
+        try await ctx.waitUntil("resumed modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+        let resumed = try ctx.unwrap(importer.currentFlow, "resumed flow")
+        if resumed.access != .ready { importer.startImport(resumed) }
+        try await ctx.waitUntil("review on resume", timeout: 20) { resumed.stage == .profiles || resumed.stage == .finished }
+        ctx.expectEqual(resumed.stage, .profiles, "no automatic import on resume")
+        ctx.expectEqual(resumed.includedProfiles.map(\.name), ["Personal"], "Work stays unticked after reopening")
+        importer.continueFromProfiles(resumed)
+        importer.startImport(resumed)
+        try await ctx.waitUntil("retried", timeout: 20) { resumed.stage == .finished }
+        ctx.expectEqual(Set(app.library.profiles.map(\.id)), profilesBefore, "retry kept Work out")
         // Importing again (or another account on this Mac): the folder is authorized already, so picking Chrome counts
         // it like any browser, with no heads-up, and the import needs no panel.
         importer.dismiss()
@@ -3225,13 +3246,20 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(again.upcomingPrompts.isEmpty, "no heads-up", "\(again.upcomingPrompts)")
         ctx.expectEqual(again.profiles.count, 2, "both profiles listed")
         again.selectedTypes = [.bookmarks]
+        importer.goBack(again)
+        ctx.expectEqual(again.stage, .profiles, "readable profiles available before confirmation")
+        importer.continueFromProfiles(again)
         importer.startImport(again)
         try await ctx.waitUntil("imported again", timeout: 20) { again.stage == .finished }
         ctx.expectEqual(asked, 1, "no panel the second time")
         ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
         // A pick that isn't the person's (Setup's of the default browser) lists nothing, even with the folder readable.
+        importer.select(.chrome, in: again)
+        let oldCheck = again.accessCheck
+        importer.select(.safari, in: again, checksAccess: false)
         importer.select(.chrome, in: again, checksAccess: false)
-        _ = await ctx.poll(timeout: 0.8) { again.access != .needsBrowserData || again.scan != nil || again.scanning }
+        await oldCheck?.value
+        ctx.expect(again.excludedProfiles.isEmpty && again.reviewedProfiles.isEmpty, "a new source starts fresh")
         ctx.expectEqual(again.access, .needsBrowserData, "not listed: still waits for the go-on")
         ctx.expect(again.scan == nil && !again.scanning, "not counted")
       }

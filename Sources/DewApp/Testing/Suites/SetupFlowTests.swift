@@ -1554,7 +1554,9 @@ extension DewAccountSuites {
 
     s.test("setup: Chrome's data kept by macOS → its folder's Authorize panel; closed, the page offers Files & Folders, waits, then goes on",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
-      guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+      let protects = ImportBrowser.macOSProtectsBrowserData
+      ImportBrowser.macOSProtectsBrowserData = true
+      ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap(E2EDew.app, "app")
       let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
@@ -1583,6 +1585,8 @@ extension DewAccountSuites {
         return false
       }
       let chrome = importer.locator.dataDirectory(for: .chrome)
+      try FixtureChromeHome.addWorkProfile(to: chrome)
+      let profilesBefore = Set(app.library.profiles.map(\.id))
       try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
       try await ctx.env.ensureForeground(w)
@@ -1621,7 +1625,26 @@ extension DewAccountSuites {
       ctx.capture(w, "setup-chrome-waiting")
       try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path)
       NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+      try await ctx.waitUntil("profiles after Settings", timeout: 30) {
+        setup.model.importStage == .profiles || setup.model.importStage == .done
+      }
+      ctx.expectEqual(setup.model.importStage, .profiles, "choose before importing")
+      ctx.expect(flow.summary == nil && flow.progress == nil, "nothing imported")
+      _ = try await ctx.visibleControl("setup.page.import.profiles", in: w, "Pick your profiles")
+      try await UISuites().windowAtRest(ctx, "profiles settled", in: w)
+      ctx.capture(w, "setup-chrome-authorized-profiles")
+      let work = try ctx.unwrap(flow.profiles.first { $0.name == "Work" }, "Work")
+      try await Self.click("setup.importProfile.\(work.name)", "untick Work", in: w, ctx)
+      try await ctx.waitUntil("Work unticked") { !setup.isProfileOn(work) }
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "What comes over")
+      try await UISuites().windowAtRest(ctx, "Personal settled", in: w)
+      ctx.expectEqual(flow.includedProfiles.map(\.name), ["Personal"], "only Personal")
+      ctx.capture(w, "setup-chrome-personal")
+      try await Self.click("setup.primary", "Bring it over", in: w, ctx)
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
+      ctx.expectEqual(Set(app.library.profiles.map(\.id)), profilesBefore, "no Work profile")
+      ctx.expect(!app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!), "no Work wiki")
       ctx.expect((flow.summary?.historyItems ?? 0) > 0, "history came in")
       ctx.expectEqual(setup.model.stepCount, Self.dots(setup, apps: favoritesBefore == 0), "Chrome brings no applets: Pick your apps unless the profile has some")
     }
@@ -1809,7 +1832,9 @@ extension DewAccountSuites {
     // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
     s.test("setup: back, signing out (even signing back in) or going on while it waits for a switch stops the wait; nothing comes in behind",
            requires: [.fixtures, .shellDriver, .foreground]) { ctx in
-      guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
+      let protects = ImportBrowser.macOSProtectsBrowserData
+      ImportBrowser.macOSProtectsBrowserData = true
+      ctx.onCleanup { ImportBrowser.macOSProtectsBrowserData = protects }
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
       let (_, w) = try await ctx.shell()
