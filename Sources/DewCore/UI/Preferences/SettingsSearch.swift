@@ -147,7 +147,6 @@ public enum SettingsSearch {
                           keywords: "memory ram sleep tabs free idle minutes hours timeout", revealedBy: "settings.unload-unused-pages"),
     "ask-before-keep-loaded": Extra(group: "Performance", subtitle: "Off once you choose Keep loaded and don't ask again.",
                                     keywords: "keep loaded warning ask again battery"),
-    "fade-unloaded-icons": Extra(group: "Performance", keywords: "loaded"),
     "high-refresh-rate": Extra(group: "Performance", subtitle: "On ProMotion displays.", keywords: "fps promotion battery"),
     "hardware-video-on-youtube": Extra(group: "Performance", keywords: "av1 battery"),
     "preload-top-sites": Extra(group: "Lazy Search",

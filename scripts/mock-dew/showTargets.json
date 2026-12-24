@@ -662,12 +662,6 @@
       "place" : "Settings › Advanced › Performance"
     },
     {
-      "description" : "Fade icons of unloaded pages, in Settings › Advanced.",
-      "id" : "settings.fade-unloaded-icons",
-      "name" : "Fade icons of unloaded pages",
-      "place" : "Settings › Advanced › Performance"
-    },
-    {
       "description" : "High refresh rate (120 FPS), in Settings › Advanced.",
       "id" : "settings.high-refresh-rate",
       "name" : "High refresh rate (120 FPS)",

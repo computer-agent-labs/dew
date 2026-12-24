@@ -58,7 +58,6 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.pagePreviews, "page previews are on by default")
     XCTAssertFalse(prefs.missionControlOverlay, "\"Dew is here\" in Mission Control is off until turned on")
     XCTAssertFalse(prefs.orderedPinnedTabList)
-    XCTAssertTrue(prefs.onlyColorLoadedTabIcons)
     XCTAssertTrue(prefs.enableAutomaticPageSuspension)
     XCTAssertEqual(prefs.pageUnloadDelay, PageUnloadDelay.standardOnThisMac, "Unload after: this Mac's default (testUnloadAfterDefaults…)")
     XCTAssertFalse(prefs.showURLInTitleBar)
@@ -144,7 +143,7 @@ final class PreferencesParityTests: XCTestCase {
       .enableAutoHideTopbar: K.enableAutoHideTopBar, .enableAnimations: K.enableAnimations, .reduceHints: K.reduceHints,
       .pagePreviews: K.pagePreviews, .missionControlOverlay: K.missionControlOverlay,
       .orderedPinnedTabList: K.orderedPinnedTabList, .showUrlInTitleBar: K.showURLInTitleBar,
-      .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
+      .enableNudges: K.enableNudges,
       .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .preloadTopSites: K.preloadTopSites, .askBeforeKeepingLoaded: K.askBeforeKeepingLoaded,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
@@ -429,9 +428,11 @@ final class PreferencesParityTests: XCTestCase {
     }
   }
 
-  /// Settings that are gone: the Liquid Glass switch and slider, Glass Window Background.
+  /// Settings that are gone: the Liquid Glass switch and slider, Glass Window Background, the fade of unloaded
+  /// pages' icons.
   func testRetiredSettingsAreRemoved() {
-    let retired: [String: Any] = ["liquidGlass": false, "liquidGlassTint": 0.8, "glassBackground": true]
+    let retired: [String: Any] = ["liquidGlass": false, "liquidGlassTint": 0.8, "glassBackground": true,
+                                  "onlyColorLoadedTabIcons": true]
     for (key, value) in retired { defaults.set(value, forKey: key) }
     _ = Preferences(defaults: defaults)
     for key in retired.keys { XCTAssertNil(defaults.object(forKey: key), key) }

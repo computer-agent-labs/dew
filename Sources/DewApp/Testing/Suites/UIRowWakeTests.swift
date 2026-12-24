@@ -509,7 +509,7 @@ extension UISuites {
       try await ctx.waitUntil("the copies off screen, not observing", timeout: 3) { parked() }
 
       // What's changed on p and q here, put back after; a swipe left open let go.
-      let saved = (onlyColorLoaded: app.preferences.onlyColorLoadedTabIcons, pLoad: p.liveState.loadState,
+      let saved = (pLoad: p.liveState.loadState,
                    pContent: p.liveState.mainContentLoadedAt, pPending: p.liveState.navigationPendingSince, qLoad: q.liveState.loadState,
                    pCollapsed: p.collapseChildren, pPinned: p.pinned, pPinnedURL: p.pinnedURL)
       ctx.onCleanup {
@@ -523,7 +523,6 @@ extension UISuites {
         p.liveState.mainContentLoadedAt = saved.pContent
         p.liveState.navigationPendingSince = saved.pPending
         q.liveState.loadState = saved.qLoad
-        app.preferences.onlyColorLoadedTabIcons = saved.onlyColorLoaded
       }
       /// A swipe begun (the copies come on screen and are laid out for its first frame before it returns).
       @MainActor func begin() throws -> UUID {
@@ -535,8 +534,7 @@ extension UISuites {
         try await ctx.waitUntil("the copies off screen again, not observing", timeout: 3) { parked() }
       }
 
-      // On screen once: p loading at 30 %, q not loaded (its icon faded: only loaded pages' icons in color).
-      app.preferences.onlyColorLoadedTabIcons = true
+      // On screen once: p loading at 30 %, q not loaded.
       p.liveState.mainContentLoadedAt = nil
       p.liveState.navigationPendingSince = nil
       p.liveState.loadState = .loading(0.3)

@@ -1274,7 +1274,6 @@ enum GeneralPreferences {
                                           if !on, AgentInput.refuse(DewSettings.askBeforeKeepLoadedRefusal) { return }
                                           ctx.setBoolPreference(.askBeforeKeepingLoaded, on)
                                         })),
-          Settings.Row(title: "Fade icons of unloaded pages", control: pref(.onlyColorLoadedTabIcons)),
           // Off, Always or When plugged in (`HighRefreshRate`). It switches at once on an engine with
           // Chromium patch 0027; otherwise it asks for a restart.
           Settings.Row(title: "High refresh rate (120 FPS)", subtitle: "On ProMotion displays.",

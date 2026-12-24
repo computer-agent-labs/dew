@@ -26,8 +26,6 @@ public final class Preferences {
   /// Pinned tabs are kept ahead of unpinned ones within each sibling group (default off). Only while Classic sidebar is on:
   /// otherwise the Pinned section does it (`PinnedSection`).
   public var orderedPinnedTabList: Bool { didSet { defaults.set(orderedPinnedTabList, forKey: Keys.orderedPinnedTabList) } }
-  /// "Only Color Loaded Page Icons" (Advanced): unloaded tabs render faded, desaturated favicons (default on).
-  public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
   public var enableAutomaticPageSuspension: Bool { didSet { defaults.set(enableAutomaticPageSuspension, forKey: Keys.enableAutomaticPageSuspension) } }
   /// Settings › Advanced "Unload after": how long a page you left stays loaded before automatic suspension frees it
   /// (`PageUnloadDelay`; unless picked, 12 hours, or 1 hour on a Mac with 8 GB or less). This Mac's own, as the switch is.
@@ -487,7 +485,6 @@ public final class Preferences {
     customTheme = defaults.data(forKey: Keys.customTheme).flatMap { try? JSONDecoder().decode(CustomTheme.self, from: $0) } ?? .default
     enableAnimations = defaults.object(forKey: Keys.enableAnimations) as? Bool ?? true
     orderedPinnedTabList = defaults.object(forKey: Keys.orderedPinnedTabList) as? Bool ?? false
-    onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
     enableAutomaticPageSuspension = defaults.object(forKey: Keys.enableAutomaticPageSuspension) as? Bool ?? true
     pageUnloadDelay = (defaults.object(forKey: Keys.pageUnloadDelay) as? Int).map(PageUnloadDelay.init(nearest:)) ?? .standardOnThisMac
     askBeforeKeepingLoaded = defaults.object(forKey: Keys.askBeforeKeepingLoaded) as? Bool ?? true
@@ -546,8 +543,8 @@ public final class Preferences {
     appsOpenedWithoutAsking = defaults.stringArray(forKey: Keys.appsOpenedWithoutAsking) ?? []
     buttonLayout = ButtonLayout(storage: defaults.dictionary(forKey: Keys.buttonLayout)) ?? .standard
     // Retired keys earlier builds wrote: the "Liquid Glass" setting (the glass is on wherever macOS has it), the
-    // test builds' Liquid Glass slider and the Glass Window Background switch.
-    for key in ["liquidGlass", "liquidGlassTint", "glassBackground"] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
+    // test builds' Liquid Glass slider, the Glass Window Background switch and the fade of unloaded pages' icons.
+    for key in ["liquidGlass", "liquidGlassTint", "glassBackground", "onlyColorLoadedTabIcons"] where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
   }
 
   /// The user's Downloads folder (the default download location).
@@ -584,7 +581,6 @@ public final class Preferences {
     case .stoplightIsland: return stoplightIsland
     case .showUrlInTitleBar: return showURLInTitleBar
     case .enableNudges: return enableNudges
-    case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
     case .preloadTopSites: return preloadTopSites
     case .askBeforeKeepingLoaded: return askBeforeKeepingLoaded
@@ -629,7 +625,6 @@ public final class Preferences {
     case .stoplightIsland: stoplightIsland = value
     case .showUrlInTitleBar: showURLInTitleBar = value
     case .enableNudges: enableNudges = value
-    case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
     case .preloadTopSites: preloadTopSites = value
     case .askBeforeKeepingLoaded: askBeforeKeepingLoaded = value
@@ -684,7 +679,6 @@ public final class Preferences {
     public static let customTheme = "customTheme"
     public static let enableAnimations = "enableAnimations"
     public static let orderedPinnedTabList = "orderedPinnedTabList"
-    public static let onlyColorLoadedTabIcons = "onlyColorLoadedTabIcons"
     public static let enableAutomaticPageSuspension = "enableAutomaticPageSuspension"
     /// "Unload after"'s seconds (`PageUnloadDelay`).
     public static let pageUnloadDelay = "pageUnloadDelay"

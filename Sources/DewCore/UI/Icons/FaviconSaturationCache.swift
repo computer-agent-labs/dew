@@ -1,6 +1,6 @@
 import AppKit
 
-/// Shared bounded cache of CPU-saturated favicon images (`Favicon.setSaturation`): pooled rows recycled during
+/// Shared bounded cache of CPU-saturated favicon images (`Favicon.saturation`): pooled rows recycled during
 /// scrolling or workspace switches, and multiple tabs sharing one `NSImage`, hit the same saturated `CGImage` instead
 /// of re-running the per-pixel Rec. 709 pass on the main thread.
 ///

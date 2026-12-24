@@ -68,13 +68,10 @@ final class Favicon: NSView {
   private let imageLayer = StillLayer()
   private let plate = StillLayer()
   private var observation: StateObservation?
-  /// `.saturation(x)` on the icon (`TabRowIcon`'s 1.1 shown, 0.2 faded; 1 is none), drawn into its picture by Core Image
-  /// once per picture instead of a filter on the layer: a layer filter sent every commit with the row in it through Core
-  /// Image, at rest too (a panel opening hitched 7 times with the row filters, once without). A change eases as a
-  /// cross-fade between the two pictures, the same colors as the filter's eased value: saturation is a straight mix of
-  /// the picture and its gray.
-  private(set) var saturation: CGFloat = 1
-  private var saturationMotion: Animation?
+  /// `.saturation(x)` on the icon (a page row's 1.1; 1 is none), drawn into its picture by Core Image once per picture
+  /// instead of a filter on the layer: a layer filter sent every commit with the row in it through Core Image, at rest too
+  /// (a panel opening hitched 7 times with the row filters, once without).
+  var saturation: CGFloat = 1 { didSet { if saturation != oldValue { needsLayout = true } } }
 
   /// In the title pill (an image there): its menu, the pill's context menu. Elsewhere it's no element (a row's favicon
   /// is part of the row's button).
@@ -114,13 +111,6 @@ final class Favicon: NSView {
     guard tab !== self.tab || feed !== self.feed else { return }
     self.feed = feed
     if tab !== self.tab { self.tab = tab } else { observe() }
-  }
-
-  func setSaturation(_ value: CGFloat, animation: Animation?) {
-    guard value != saturation else { return }
-    saturation = value
-    saturationMotion = animation
-    needsLayout = true
   }
 
   /// What it shows, read in its observation: `layout()` reads only this.
@@ -288,17 +278,10 @@ final class Favicon: NSView {
     return contents
   }
 
-  /// The picture in (only when it's a different one), eased as a cross-fade when the saturation just changed on an
-  /// animation.
+  /// The picture in (only when it's a different one).
   private func setContents(_ contents: Any?) {
-    let motion = saturationMotion
-    saturationMotion = nil
     guard (imageLayer.contents as AnyObject?) !== (contents as AnyObject?) else { return }
-    guard let motion, imageLayer.contents != nil, let contents else {
-      imageLayer.contents = contents
-      return
-    }
-    LayerMotion.replace(imageLayer, "contents", to: contents, animation: motion)
+    imageLayer.contents = contents
   }
 
   /// `source` (or `make()`'s picture) at `saturation`, as SwiftUI's `.saturation` shows it: shared across favicons and

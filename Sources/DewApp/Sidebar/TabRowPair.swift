@@ -49,7 +49,7 @@ struct PairShown: Equatable {
     static func == (a: PageRef, b: PageRef) -> Bool { a.page === b.page }
   }
   var title: String
-  /// The pair is in the window's panes, the split screen open (the side page's title at full color).
+  /// The pair is in the window's panes, the split screen open (the side page at full strength).
   var shownInPanes = false
   /// …and the side pane has the keyboard (its rename nudge).
   var inFront = false
@@ -75,6 +75,10 @@ struct PairShown: Equatable {
   var neutralTile: NSColor?
   /// Select mode in the workspace (no rename).
   var selectMode = false
+  /// The side page is picked in select mode.
+  var selected = false
+  /// Its icon and title at full strength (`PageRowDim`), as the main page's (`TabRow.Shown.lit`).
+  var lit: Bool { shownInPanes || selected }
   /// The page row's buttons as the person set them (`PageRowLayout`, the row's own reading): the side half's ⋯, pin and
   /// ✓ in that order or hidden, its rename hint hidden; the person's own in its menu.
   var pageRow = PageRowLayout()
@@ -113,6 +117,7 @@ struct PairShown: Equatable {
       self.neutralTile = neutralTile.map { $0() } ?? app.palette.neutralSelection?.tile
     }
     selectMode = space.map { !$0.selection.isEmpty } ?? workspace.isSelectMode
+    selected = selectMode && (space.map { $0.selection.contains(ObjectIdentifier(side)) } ?? workspace.liveState.selection.contains(side))
     self.pageRow = pageRow
   }
 }
@@ -169,6 +174,10 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
   private(set) var side: BrowserTab
   private let favicon: Favicon
   private let title = Label(labelWithString: "")
+  /// Its icon's opacity and its title's ink, as laid out (`TabRow.quietLookForTesting`'s, for the side half).
+  var quietLookForTesting: (icon: CGFloat, ink: NSColor?) {
+    (favicon.alphaValue, title.attributedStringValue.length == 0 ? nil : title.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+  }
   private var nudge: Label?
   private var nudgeShown = false
   private var moreButton: TabActionButton?
@@ -388,8 +397,9 @@ final class PairSideHalf: NSView, NSTextFieldDelegate {
                                                                      height: fieldHeight))
     }
     let struck = hoveringDone && hovering
-    let color = shown.shownInPanes ? NSColor.textPrimary : .textSecondary
-    let titleLook = TitleLook(text: shown.title, struck: struck, full: shown.shownInPanes)
+    let color = PageRowDim.ink(lit: shown.lit)
+    favicon.alphaValue = PageRowDim.icon(lit: shown.lit)
+    let titleLook = TitleLook(text: shown.title, struck: struck, full: shown.lit)
     if titleLook != shownTitleLook {
       shownTitleLook = titleLook
       let paragraph = NSMutableParagraphStyle()

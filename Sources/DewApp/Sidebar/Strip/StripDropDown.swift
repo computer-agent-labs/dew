@@ -1474,6 +1474,8 @@ final class StripPagesList: NSView {
     private let mainTile = StillLayer()
     private let sideTile = StillLayer()
     private var sideLit = false
+    /// The side page is on screen: the split screen shows it.
+    private var sideOnScreen = false
     private var pressedSide = false
     private var activating = StripActivatingPress()
     /// The row's own page (a pair's main page): its right half is the side page's.
@@ -1488,7 +1490,7 @@ final class StripPagesList: NSView {
         guard carriedLook != oldValue else { return }
         alphaValue = carriedLook == .row ? 0.5 : 1
         let half: CGFloat = carriedLook == .sideHalf ? 0.5 : 1
-        sideFavicon.alphaValue = half
+        needsLayout = true   // the side icon's own opacity
         sideTitle.alphaValue = half
         sideTile.opacity = Float(half)
       }
@@ -1533,6 +1535,7 @@ final class StripPagesList: NSView {
     private var pressed = false
     private var observation: StateObservation?
     private var isShown = false
+    private var isThread = false
     private var pane = StripColors.Pane()
     /// The active row of the list, as the column tells it (`BrowserTab.isActiveInTabList`): its dots' look.
     private var isActive = false
@@ -1630,9 +1633,11 @@ final class StripPagesList: NSView {
       sideFavicon.tab = nil
       side = nil
       isShown = false
+      isThread = false
       pane = StripColors.Pane()
       isActive = false
       sideLit = false
+      sideOnScreen = false
       subpage = false
       hovering = false
       pressed = false
@@ -1665,11 +1670,13 @@ final class StripPagesList: NSView {
     private func sync() {
       let ws = tab.workspace
       side = tab.displayInSideView ? nil : ws?.attachedSide(of: tab)
+      isThread = tab.dewPage == .agentThread
       isShown = ws?.primaryTab === tab || ws?.secondaryTab === tab || (side.map { ws?.secondaryTab === $0 } ?? false)
       pane = isShown ? StripColors.pane(of: tab, app) : StripColors.Pane()
       // The dots are the active row's only in the pane that has the keyboard, as the column's (2026-12-07).
       isActive = tab.isActiveInTabList(favoriteOpen: app.activeFavorite != nil)
-      sideLit = side.map { ws?.secondaryTab === $0 && app.splitScreenShowsSideTab && ws?.liveState.focusedOn == .secondary } ?? false
+      sideOnScreen = side.map { ws?.secondaryTab === $0 && app.splitScreenShowsSideTab } ?? false
+      sideLit = sideOnScreen && ws?.liveState.focusedOn == .secondary
       title.stringValue = tab.titleForTabRow
       sideTitle.stringValue = side?.titleForTabRow ?? ""
       sideFavicon.tab = side
@@ -1691,6 +1698,11 @@ final class StripPagesList: NSView {
       let color: NSColor = isShown ? StripColors.selected(app, pane) : hovering ? (pressed ? app.palette.levels.background4Glass : StripColors.hover(app)) : .clear
       fill.backgroundColor = color.cgColor(in: appearance)
       StripColors.hairline(fill, hovering && !isShown && !pressed, appearance)
+      let lit = isShown && !pane.offScreen
+      favicon.alphaValue = PageRowDim.icon(lit: lit, thread: isThread)
+      title.textColor = PageRowDim.ink(lit: lit)
+      sideFavicon.alphaValue = PageRowDim.icon(lit: sideOnScreen) * (carriedLook == .sideHalf ? 0.5 : 1)
+      sideTitle.textColor = PageRowDim.ink(lit: sideOnScreen)
       let raised = isShown && !pane.offScreen && !pressed
       let dark = ColorMath.isDark(appearance)
       let scale = window?.backingScaleFactor ?? 2

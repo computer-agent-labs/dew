@@ -175,9 +175,7 @@ final class TabRow: NSView {
   private var pressRelease: DispatchWorkItem?
   private static let minPress: TimeInterval = 0.09
   private static let pressTravel = CGSize(width: 0.5, height: 1)
-  private var faviconActive: Bool?
-  /// The icon's look last changed while Dew was unseen and not in front (`UnseenRowFade`): its next layout takes it at once.
-  private var faviconChangedUnseen = false
+  private var iconLit: Bool?
   /// Takes the title's hover filter off once it has eased back to zero.
   private var titleFilterOff: DispatchWorkItem?
   // MARK: A pair's row (`TabRowPair.swift`), each made the first time a pair shows
@@ -1185,7 +1183,7 @@ final class TabRow: NSView {
     self.cellCurrent = cellCurrent
     self.inputs = inputs
     favicon.show(tab, feed: feed)
-    faviconActive = nil
+    iconLit = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     // Another page in the cell: the hover's leftovers go (`onChange(of: tab.id)`).
     hoverIntent.reset()
@@ -1439,8 +1437,7 @@ final class TabRow: NSView {
   }
 
   /// What the row shows, read from the page and the app in the row's observation and kept: `layout()` and its parts
-  /// read only this (TabRow's inputs, worked out as it uses them). The loading's progress is apart (`fillProgress`):
-  /// only whether it has loaded at all is here.
+  /// read only this (TabRow's inputs, worked out as it uses them). The loading's progress is apart (`fillProgress`).
   private struct Shown: Equatable {
     var pill = TabRowPill(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: false, favoriteOpen: false,
                           sideShown: false, hovered: false, isDragPlaceholder: false)
@@ -1448,7 +1445,7 @@ final class TabRow: NSView {
     var hovered = false
     /// On the pill's left third (the grip).
     var gripHovered = false
-    /// The shown page (the title's dim, the hover's brightness, the icon's look); its pill doesn't always change with it.
+    /// The shown page (the hover's brightness); its pill doesn't always change with it.
     var highlighted = false
     /// The active one in this window's list (`isActiveInTabList`).
     var activeInList = false
@@ -1475,8 +1472,9 @@ final class TabRow: NSView {
     var dragHeld = false
     /// The dragged row in a slot: the slot's depth (`draggedIsSubTab`), nil otherwise (the list's).
     var slotSubTab: Bool?
-    /// `TabRowIcon.showActive`.
-    var faviconActive = true
+    /// The page shown, or picked in select mode: its icon and title at full strength, every other row's a step quieter
+    /// (`PageRowDim`).
+    var lit = true
     var renaming = false
     /// The tour's Done step or the Mark pages done tip points at this page's ✓ (`HintSystem.showsDoneForRow`).
     var tourDone = false
@@ -1491,8 +1489,6 @@ final class TabRow: NSView {
     var emoji: String?
     /// The report's title, else `drawnRowTitle` (a dev template's title drawn as its project's).
     var title = ""
-    /// Loaded once (or a dew:// page): the title at full color.
-    var loaded = false
     /// A page that closes by itself or a new page, unpinned.
     var italic = false
     var pinned = false
@@ -1636,8 +1632,6 @@ final class TabRow: NSView {
       // The page's title, address, favicon and load as the list's feed took them (`TabRow.feed`; observed there, not
       // on the page), else the page's own.
       let fed = row.fed, titleFed = row.titleFed
-      let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
-      faviconActive = !(common?.onlyColorLoadedTabIcons ?? app.preferences.onlyColorLoadedTabIcons) || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
       // Only the list's own row renames its page (TabRow's `!preview`): a swipe preview's copy (the current
       // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
       renaming = !row.drawOnly && (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
@@ -1656,6 +1650,7 @@ final class TabRow: NSView {
           parentSelected = tab.parent.map { chosen.contains($0) } ?? false
         }
       }
+      lit = highlighted || selected
       collapsed = tab.collapseChildren
       visibleChildren = tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count
       let report = tab.liveState.pageReport
@@ -1667,7 +1662,6 @@ final class TabRow: NSView {
       // still opens its page on a click, and its tooltip keeps the page's name.
       title = tab.liveState.takenByRaccoon ? TabRow.raccoonTrash(tab)
         : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.drawnRowTitle
-      loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
       pinned = tab.pinned
       pinnable = PinnedSection.canPin(tab)
       italic = !tab.pinned && (titleFed?.isNewPage ?? tab.isNewPage)
@@ -1710,8 +1704,6 @@ final class TabRow: NSView {
         hubChat = AgentHub.chatRow(tab)
         // An Activity entry: its agent's note, Dew's line or its pages' titles (`AgentHub.activityName`), not its chat's name.
         if let name = hubChat?.name { title = name }
-        // An agent thread's icon carries its own state (gray at rest, the accent working or waiting).
-        faviconActive = true
       }
       // The switch first (one flag every row reads, which flips rarely): only with it on does a row read its page's profile.
       ownProfile = app.library.shownOwnProfile(of: tab)
@@ -1833,9 +1825,6 @@ final class TabRow: NSView {
     // Its tooltips' `rowHovered` reads `shown.hovered`, which their own observations can't follow: told here as it
     // changes, the title's whole-title reveal and the controls' hints go with the row's hover and come back with it.
     didSet {
-      // The icon's fade is decided as its look changes: a page freed while Dew is unseen takes its new look at once
-      // even when the row is laid out only once Dew shows again.
-      if shown.faviconActive != oldValue.faviconActive { faviconChangedUnseen = !UnseenRowFade.plays }
       if Self.anchorsActions(shown) != Self.anchorsActions(oldValue) { anchorActions() }
       // Always sync SlotHand with the current row's hover state (reuse clears SlotHand before a hovered->hovered handoff).
       slotHand?.setActive(shown.hovered)
@@ -1851,6 +1840,10 @@ final class TabRow: NSView {
   func drawsStaleDepth(card: SidebarRow.CardEdges?) -> Bool { AgentHub.drawsAsSubTab(tab, card: card) != isSubTab }
   /// E2E: whether the row draws its page as a subpage (indented, with the connector).
   var drawnAsSubpageForTesting: Bool { shownIsSubTab }
+  /// Its icon's opacity, its title's ink and its title's own opacity, as laid out.
+  var quietLookForTesting: (icon: Float?, ink: NSColor?, title: Float?) { (favicon.layer?.opacity, title.textColor, title.layer?.opacity) }
+  /// A pair's side half, the same.
+  var sideQuietLookForTesting: (icon: CGFloat, ink: NSColor?)? { pairHalf?.quietLookForTesting }
   var subpageDotsDrawnForTesting: Bool { !subTabDots.isHidden && subTabDots.opacity > 0 }
 
   // MARK: State (TabRow's)
@@ -2074,7 +2067,7 @@ final class TabRow: NSView {
     titleBrightness = nil
     forgetTitleHighlight()
     backAfterShown = nil
-    faviconActive = nil
+    iconLit = nil
     endLeaving()
     shownFace = nil
     drawsAsIs = true
@@ -2085,7 +2078,7 @@ final class TabRow: NSView {
   /// and the pin as they are, with no crossfade from what the row showed before (another page's title, an unpinned
   /// page's outline). A fade still running from before ends now.
   private func forgetTitleHighlight() {
-    titleHighlighted = nil
+    titleLit = nil
     title.layer?.removeAnimation(forKey: "dew.title.dim")
     count?.layer?.removeAnimation(forKey: "dew.title.dim")
     pinButton?.forgetShown()
@@ -2286,14 +2279,13 @@ final class TabRow: NSView {
     let pinWidth = dragged ? 0 : layoutActions(pillRect: pillRect, end: contentEnd,
                                                titleStart: slot.maxX + Metrics.tabPadding + afterWidth)
     for button in madeActions where dragged { button.isHidden = true }
-    // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
+    // The title: 13 pt, 5 pt after the slot; a step quieter unless it's the shown page (`PageRowDim`); italic for a page
     // that closes by itself or a new page.
     let textTally = LaunchTally.begin()
-    let loaded = shown.loaded
     // The title eases its dim over 0.1 s as the row becomes or stops being the shown page (while
     // `UnseenRowFade.plays`): on a page switch the two rows' titles fade. A crossfade of the
     // title's drawing over the same curve; with the same glyphs it is the opacity's ease.
-    if let was = titleHighlighted, was != shown.highlighted, UnseenRowFade.plays,
+    if let was = titleLit, was != shown.lit, UnseenRowFade.plays,
        let fade = AnimationPolicy.app(.easeInOut(duration: 0.1)) {
       let transition = CATransition()
       transition.duration = fade.duration  // motion: `fade` is AnimationPolicy.app's (the app's length) above
@@ -2302,18 +2294,14 @@ final class TabRow: NSView {
       title.layer?.add(transition, forKey: "dew.title.dim")
       countLabel(transition)
     }
-    titleHighlighted = shown.highlighted
-    setTitle(shown.title, italic: shown.italic, loaded: loaded)
-    let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
+    titleLit = shown.lit
+    setTitle(shown.title, italic: shown.italic)
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding + afterWidth
     // The label draws its text 2 pt in from its frame (`Label`): framed 2 pt early, its text starts at `textX` (pixel
     // sweep: the titles were 2 px right of where the layout puts them).
     title.frame = CGRect(x: textX - 2, y: pillRect.midY - textHeight / 2,
                          width: max(0, contentEnd - pinWidth - 7 - textX + 2), height: textHeight)
-    // An archived thread's row quieter than a live one's: you can tell where it lives.
-    let threadDim: CGFloat = shown.archivedThread ? 0.6 : 1
-    if title.alphaValue != threadDim { title.alphaValue = threadDim }
     // A thread's chat in Agents: ✋ or its unread dot on the row's trailing edge, where the title's room
     // ends (the pill's 5 pt and the title's 7 pt). Made the first time a thread's row
     // shows.
@@ -2352,7 +2340,7 @@ final class TabRow: NSView {
     let renameHeight = DewType.height(16)
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - renameHeight / 2, width: renameWidth, height: renameHeight))
     layoutNudge(textX: textX, pillRect: pillRect, end: contentEnd, appearance: appearance)
-    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, gray, 3 pt closer), as dim as the title. A hub
+    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, gray, 3 pt closer), as quiet as it. A hub
     // chat folded: "· N pages", its open card's count (`FolderCountLabel`).
     let hubPages = shown.hubChat.flatMap { $0.folded && $0.pages > 0 ? $0.pages : nil }
     let children = hubPages ?? shown.visibleChildren
@@ -2384,7 +2372,7 @@ final class TabRow: NSView {
         let words = "(\(children) page\(children == 1 ? "" : "s"))"
         if count.stringValue != words { count.stringValue = words }
       }
-      count.alphaValue = dim
+      count.alphaValue = titleOpacity
       countWidth = count.intrinsicContentSize.width - 4 + 8 - 3
       title.frame.size.width = max(0, title.frame.width - countWidth)
     }
@@ -2548,7 +2536,7 @@ final class TabRow: NSView {
     guard let room = titleRoom, !shown.renaming, !shown.dragged else { return false }
     let shown = self.shown
     let height = title.frame.height
-    setTitle(shown.title, italic: shown.italic, loaded: shown.loaded)
+    setTitle(shown.title, italic: shown.italic)
     guard ceil(title.intrinsicContentSize.height) == height else { return false }
     noteLaidOut()
     title.frame.size.width = min(room, title.intrinsicContentSize.width)
@@ -2574,43 +2562,33 @@ final class TabRow: NSView {
   /// The title strikes through: its ✓ hovered, its parent's ✓ hovered, or Clean up hovered.
   private var titleStruck: Bool { (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes }
 
-  /// `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text, as dim as
-  /// the title (70 % once loaded unless it's the shown page).
+  /// The title's opacity: full, its ink alone making it quieter off the shown page (`PageRowDim.ink`). An archived
+  /// thread's keeps the primary ink at 70 %, quieter than a live one's.
+  private var titleOpacity: CGFloat { shown.archivedThread && !shown.lit ? 0.7 : 1 }
+
+  /// `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text, which the
+  /// strikethrough keeps at `titleOpacity`.
   private func updateStrike(appearance: NSAppearance) {
-    let dim: CGFloat = shown.loaded && !shown.highlighted ? 0.7 : 1
     let drawn = titleStruck && !shown.dragged && !shown.renaming
     SidebarCellCounters.noteTitle(tab.id, struck: drawn)
-    strike.update(drawn, over: title, color: .textSecondary, baseOpacity: dim, appearance: appearance)
+    strike.update(drawn, over: title, color: .textSecondary, baseOpacity: titleOpacity, appearance: appearance)
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
 
   static var rowFilters: Bool { LaunchMeasure.coreImage }
 
-  /// `TabRowIcon.showActive`: the Advanced setting fades the icons of pages that aren't loaded (and new pages), unless
-  /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s, or comes at once
-  /// while Dew is unseen and not in front (`UnseenRowFade`).
+  /// The icon keeps its colors on every row, loaded or not, and is a step quieter unless the row is the shown page
+  /// (`PageRowDim`), easing with the title (0.1 s) while `UnseenRowFade.plays`. An agent thread's icon carries its own
+  /// state (gray at rest, the accent working or waiting), so it isn't dimmed.
   private func layoutFaviconLook() {
     SidebarRowRenderCounters.note(.icon, tab.id)   // the icon's redraw
-    let active = shown.faviconActive
-    guard active != faviconActive, let layer = favicon.layer else { return }
-    let first = faviconActive == nil
-    faviconActive = active
-    let unseen = faviconChangedUnseen
-    faviconChangedUnseen = false
-    // No fade while Dew is unseen and not in front (`UnseenRowFade`): the row takes its new look at once.
-    let motion = first || unseen || !UnseenRowFade.plays ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
-    let recording = !first && UnseenRowFade.iconLooksForTesting != nil
-    let keysBefore = recording ? Set(layer.animationKeys() ?? []) : []
-    // Drawn into the icon's picture (`Favicon.setSaturation`), not a filter on the layer.
-    favicon.setSaturation(active ? 1.1 : 0.2, animation: motion)
-    LayerMotion.set(layer, "opacity", to: active ? 1 : 0.35, animation: motion)
-    if recording {
-      // Tests: the opacity motion this change added to the icon's layer, as Core Animation has it.
-      let added = (layer.animationKeys() ?? []).filter { $0.hasPrefix("dew.opacity") && !keysBefore.contains($0) }
-      let seconds = added.compactMap { layer.animation(forKey: $0) }.map { $0.duration / Double($0.speed == 0 ? 1 : $0.speed) }.max()
-      UnseenRowFade.iconLooksForTesting?.append(.init(page: tab.id, gray: !active, fadeSeconds: seconds))
-    }
+    let lit = shown.lit || shown.isThread
+    guard lit != iconLit, let layer = favicon.layer else { return }
+    let motion = iconLit == nil || !UnseenRowFade.plays ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1))
+    iconLit = lit
+    favicon.saturation = 1.1
+    LayerMotion.set(layer, "opacity", to: PageRowDim.icon(lit: lit), animation: motion)
   }
 
   /// The sub-page indicator: five rows of 2 pt dots 2 pt apart (18 pt square) centered in the 25 pt slot 5 pt in: one
@@ -3188,7 +3166,7 @@ final class TabRow: NSView {
   /// The title's words, face and color, set only when one of them changed (`setIfChanged`): setting a field's words,
   /// the same ones too, lays the window out again.
   /// Whether the title was last laid out as the shown page's (its dim's ease runs when that changes).
-  private var titleHighlighted: Bool?
+  private var titleLit: Bool?
 
   /// The "(N pages)" after the title fades with it.
   private func countLabel(_ transition: CATransition) {
@@ -3197,13 +3175,15 @@ final class TabRow: NSView {
     count.layer?.add(transition, forKey: "dew.title.dim")
   }
 
-  private func setTitle(_ text: String, italic: Bool, loaded: Bool) {
+  private func setTitle(_ text: String, italic: Bool) {
     // The title's look, worked out (`UISidebarRowUpdateTests`).
     SidebarRowRenderCounters.note(.title, tab.id)
-    let now = TitleLook(text: text, italic: italic, loaded: loaded, isThread: shown.isThread, agentName: shown.threadAgentName)
+    // An archived thread's title is dimmed whole already (`titleOpacity`): not twice.
+    let lit = shown.lit || shown.archivedThread
+    let now = TitleLook(text: text, italic: italic, lit: lit, isThread: shown.isThread, agentName: shown.threadAgentName)
     guard now != titleLook else { return }
     if now.italic != titleLook?.italic { DewType.track(title, 13, italic: italic) }
-    let color: NSColor = loaded ? .textPrimary : .textSecondary
+    let color = PageRowDim.ink(lit: lit)
     if now.isThread {
       // A thread's chat in Agents: its name alone, no "<Agent> · " (its icon
       // says which agent); the agent's name in its tooltip and VoiceOver label.
@@ -3212,7 +3192,7 @@ final class TabRow: NSView {
       title.attributedStringValue = NSAttributedString(string: words, attributes: [.font: font, .foregroundColor: color])
     } else {
       if now.text != titleLook?.text || titleLook?.isThread == true { title.stringValue = text }
-      if now.loaded != titleLook?.loaded || titleLook?.isThread == true { title.textColor = color }
+      if now.lit != titleLook?.lit || titleLook?.isThread == true { title.textColor = color }
     }
     titleLook = now
   }
@@ -3220,7 +3200,7 @@ final class TabRow: NSView {
   private struct TitleLook: Equatable {
     var text: String
     var italic: Bool
-    var loaded: Bool
+    var lit: Bool
     var isThread = false
     var agentName: String?
     /// The Text size it was set at: a thread's attributed name is made again at a new one.

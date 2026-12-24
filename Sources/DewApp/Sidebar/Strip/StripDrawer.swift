@@ -753,6 +753,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
   private struct Look: Equatable {
     var title = ""
     var shown = false
+    var isThread = false
     var pane = StripColors.Pane()
     /// Its pin is drawn: pinned, and Pin not hidden from page rows (`ButtonLayout.BuiltIn.pagePin`). Hidden, a pinned
     /// row draws none and its ✓ keeps the row's end, as the column's row draws none at rest or hovered
@@ -765,6 +766,8 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     var renaming = false
     var side: UUID?
     var sideTitle = ""
+    /// The side page is on screen: the split screen shows it.
+    var sideOnScreen = false
     var sideLit = false
     /// ✓ may show: not hidden from page rows (`ButtonLayout.BuiltIn.pageDone`), nothing dragged.
     var doneAllowed = true
@@ -882,6 +885,7 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     guard let tab else { return l }
     let ws = tab.workspace
     l.title = tab.titleForTabRow
+    l.isThread = tab.dewPage == .agentThread
     l.shown = ws?.primaryTab === tab || ws?.secondaryTab === tab
     if l.shown { l.pane = StripColors.pane(of: tab, app) }
     if case .member(_, let subs, _, _) = entry.kind { l.hasSubs = !subs.isEmpty }
@@ -893,7 +897,8 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
       l.side = side.id
       l.sideTitle = side.titleForTabRow
       l.shown = l.shown || ws?.secondaryTab === side
-      l.sideLit = ws?.secondaryTab === side && app.splitScreenShowsSideTab && ws?.liveState.focusedOn == .secondary
+      l.sideOnScreen = ws?.secondaryTab === side && app.splitScreenShowsSideTab
+      l.sideLit = l.sideOnScreen && ws?.liveState.focusedOn == .secondary
     }
     let layout = PageRowLayout(app.preferences.buttonLayout)
     l.pinned = tab.pinned && layout.shows(.pagePin)
@@ -959,6 +964,11 @@ final class StripDrawerRow: NSView, NSTextFieldDelegate {
     let color: NSColor = look.shown ? StripColors.selected(app, look.pane) : hovering ? (pressed ? app.palette.levels.background4Glass : StripColors.hover(app)) : .clear
     fill.backgroundColor = color.cgColor(in: appearance)
     StripColors.hairline(fill, hovering && !look.shown && !pressed, appearance)
+    let lit = look.shown && !look.pane.offScreen
+    favicon.alphaValue = PageRowDim.icon(lit: lit, thread: look.isThread)
+    title.textColor = PageRowDim.ink(lit: lit)
+    sideFavicon.alphaValue = PageRowDim.icon(lit: look.sideOnScreen)
+    sideTitle.textColor = PageRowDim.ink(lit: look.sideOnScreen)
     let raised = look.shown && !look.pane.offScreen && !pressed && !look.dropIn && !look.foldTarget
     let dark = ColorMath.isDark(appearance)
     keyEdge.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: dark, isOn: raised, scale: scale, darkFoot: true)

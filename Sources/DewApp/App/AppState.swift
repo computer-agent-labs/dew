@@ -1498,7 +1498,7 @@ final class AppState {
         for app in allWindows { app.seedWorkspaceSidePageMemoryIfOpen() }
       }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
-         .showUrlInTitleBar, .addressBarInSidebar, .stoplightIsland, .onlyColorLoadedTabIcons, .peekFavoriteLinks,
+         .showUrlInTitleBar, .addressBarInSidebar, .stoplightIsland, .peekFavoriteLinks,
          .peekPinnedPageLinks, .keepPeekOpen, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers, .continueAgentsAfterRestarts,
          .agentsFullAccess, .askBeforeKeepingLoaded, .closeSidePageOnNavigation, .multipleEmptyPages:
       break

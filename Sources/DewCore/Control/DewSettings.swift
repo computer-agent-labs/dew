@@ -281,7 +281,6 @@ public enum DewSettings {
     .bool("unload-unused-pages", section: "Advanced", title: "Unload unused pages", .enableAutomaticPageSuspension),
     unloadAfter,
     askBeforeKeepLoaded,
-    .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     highRefreshRate,
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
     .bool("preload-top-sites", section: "General", title: "Preload top sites while typing", .preloadTopSites),
@@ -682,7 +681,7 @@ public enum DewSettings {
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier", "same-key-for-focus-mode",
     "quit-protection", "expert-mode", "blur-behind-search",
-    "unload-unused-pages", "unload-after", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
+    "unload-unused-pages", "unload-after", "high-refresh-rate", "hardware-video-on-youtube",
     "tidy-instructions", "site-search", "site-search-built-in", "mission-control-labels", "auto-collapse-ask-dew",
     "favorite-rows",
   ]).union(siteSettingKeys)

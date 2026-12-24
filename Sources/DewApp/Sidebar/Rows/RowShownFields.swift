@@ -6,7 +6,7 @@ import QuartzCore
 // A page row's fields as the sidebar list's feed takes them (`SidebarRowFeed`, TabListTable.swift), and the rows'
 // render counters (`UISidebarRowUpdateTests`), for the page rows (TabRow) and the shared list.
 
-/// What a page's row shows of the fields its loads change: its title, address, favicon and whether it's loaded.
+/// What a page's row shows of the fields its loads change: its title, address and favicon.
 /// Read from the page when the list gives the row its cell, and then once per display frame at
 /// most, as the page changes (`SidebarRowFeed`): a page sending its address, title, favicon and load start in four run
 /// loop turns of one frame draws its row once, with what it sent last. Each field is set only when it changed, so only
@@ -25,7 +25,6 @@ final class RowShownFields {
     var isBlank: Bool
     var faviconURL: URL?
     var faviconImage: NSImage?
-    var notLoaded: Bool
     var isLiveLoading: Bool
     var isPrivate: Bool
 
@@ -41,7 +40,6 @@ final class RowShownFields {
       faviconImage = tab.liveState.faviconImage
       // The stored flags (`TabLiveState.updateLoadDisplay`), not `loadState`/`loadPhase`: keeps the offline-only
       // favicon guard through the navigation's first full load while ignoring later subframe loads.
-      notLoaded = tab.liveState.isNotLoaded
       isLiveLoading = tab.liveState.hasBrowser && tab.liveState.isInitialLoadActive
       isPrivate = tab.isPrivatePage
     }
@@ -56,7 +54,6 @@ final class RowShownFields {
       if isNativePage != other.isNativePage || isNewPage != other.isNewPage || isBlank != other.isBlank { out.append("kind") }
       if faviconURL != other.faviconURL { out.append("favicon address") }
       if faviconImage !== other.faviconImage { out.append("favicon") }
-      if notLoaded != other.notLoaded { out.append("loaded") }
       if isPrivate != other.isPrivate { out.append("private") }
       return out
     }
@@ -76,7 +73,6 @@ final class RowShownFields {
   private(set) var isBlank: Bool
   private(set) var faviconURL: URL?
   private(set) var faviconImage: NSImage?
-  private(set) var notLoaded: Bool
   private(set) var isLiveLoading: Bool
   private(set) var isPrivate: Bool
 
@@ -93,7 +89,6 @@ final class RowShownFields {
     isBlank = v.isBlank
     faviconURL = v.faviconURL
     faviconImage = v.faviconImage
-    notLoaded = v.notLoaded
     isLiveLoading = v.isLiveLoading
     isPrivate = v.isPrivate
   }
@@ -113,7 +108,6 @@ final class RowShownFields {
     if isBlank != v.isBlank { isBlank = v.isBlank }
     if faviconURL != v.faviconURL { faviconURL = v.faviconURL }
     if faviconImage !== v.faviconImage { faviconImage = v.faviconImage }
-    if notLoaded != v.notLoaded { notLoaded = v.notLoaded }
     if isLiveLoading != v.isLiveLoading { isLiveLoading = v.isLiveLoading }
     if isPrivate != v.isPrivate { isPrivate = v.isPrivate }
     return true

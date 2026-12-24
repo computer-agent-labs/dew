@@ -99,6 +99,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     var accentIcon: NSColor = .accentMain
     var shownPage: ObjectIdentifier?
     var iconPage: BrowserTab?
+    /// Its icon is an agent thread's (`PageRowDim.icon`).
+    var isThread = false
     var isFolder = false
     var folderIcon: String?
     var pinnedPage = false
@@ -116,6 +118,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     /// The side half: a paired side page.
     var side: BrowserTab?
     var sideTitle = ""
+    /// The side page is on screen: a shown pair with the split screen open.
+    var sideOnScreen = false
     /// A page held over it long enough: a folder of the two on letting go, so its icon is a folder's already (the
     /// column's held row's icon flips the same way).
     var foldTarget = false
@@ -131,7 +135,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     static func == (a: Look, b: Look) -> Bool {
       a.title == b.title && a.ownName == b.ownName && a.accessibleTitle == b.accessibleTitle && a.shownPage == b.shownPage && a.iconPage === b.iconPage
         && a.isFolder == b.isFolder && a.folderIcon == b.folderIcon && a.pinnedPage == b.pinnedPage && a.pinnedIcon == b.pinnedIcon && a.hasCount == b.hasCount
-        && a.count == b.count && a.chevron == b.chevron && a.dropIn == b.dropIn && a.side === b.side && a.sideTitle == b.sideTitle
+        && a.count == b.count && a.chevron == b.chevron && a.dropIn == b.dropIn && a.side === b.side && a.sideTitle == b.sideTitle && a.sideOnScreen == b.sideOnScreen
+        && a.isThread == b.isThread
         && a.foldTarget == b.foldTarget && a.renaming == b.renaming && a.pickerShown == b.pickerShown
         && a.selectedTint == b.selectedTint && a.pane == b.pane && a.hoverTint == b.hoverTint && a.accent == b.accent
         && a.sideLit == b.sideLit && a.accentAlt == b.accentAlt && a.accentIcon == b.accentIcon && a.struck == b.struck && a.landings == b.landings
@@ -385,6 +390,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
         l.accessibleTitle = page.pinned ? "Pinned page \(l.title)" : l.title
       }
       l.iconPage = shown ?? page
+      l.isThread = l.iconPage?.dewPage == .agentThread
       l.count = subpages.count
       let isSub: Bool = { if case .member(_, _, _, true) = entry.kind { return true } else { return false } }()
       l.hasCount = !subpages.isEmpty && !isSub && kind != .drawer
@@ -392,6 +398,7 @@ final class StripPill: NSView, NSTextFieldDelegate {
       if !page.displayInSideView, let side = page.workspace?.attachedSide(of: page) {
         l.side = side
         l.sideTitle = side.titleForTabRow
+        if shown != nil { l.sideOnScreen = app.splitScreenShowsSideTab && page.workspace?.secondaryTab === side }
         if owner != nil {
           l.sideLit = pushedSideLit
         } else if let ws = page.workspace {
@@ -601,6 +608,13 @@ final class StripPill: NSView, NSTextFieldDelegate {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let selected = l.shownPage != nil
+    // A page that isn't shown is a step quieter, as its row in the column: a side page too while the split screen is
+    // closed. A folder keeps its look.
+    let lit = l.isFolder || selected && !l.pane.offScreen
+    favicon.alphaValue = PageRowDim.icon(lit: lit, thread: l.isThread)
+    title.textColor = PageRowDim.ink(lit: lit)
+    sideFavicon.alphaValue = PageRowDim.icon(lit: l.sideOnScreen)
+    sideTitle.textColor = PageRowDim.ink(lit: l.sideOnScreen)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer?.masksToBounds = false
@@ -911,6 +925,11 @@ extension StripPill {
   var chevronForTesting: (symbol: String, frame: NSRect)? {
     guard !chevron.isHidden, !capsule.isHidden, !isHiddenOrHasHiddenAncestor else { return nil }
     return (look.chevron, convert(chevron.frame, to: nil))
+  }
+
+  /// Its icon's opacity and its title's ink, and a pair's side page's.
+  var quietLooksForTesting: [(icon: CGFloat, ink: NSColor?)] {
+    [(favicon.alphaValue, title.textColor), (sideFavicon.alphaValue, sideTitle.textColor)]
   }
 
   /// The count's capsule in the window, for the strip's E2E; nil with no count.

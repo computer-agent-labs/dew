@@ -75,6 +75,149 @@ extension UISuites {
       trace.stop()
     }
 
+    s.test("sidebar: pages you aren't on are a step quieter, their icons in color, and unloading one changes nothing in its row",
+           requires: [.shellDriver, .fixtures, .captures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let green = E2ECapture.Pixel(hex: "16a34a")
+      let t = try await ctx.workspace(d, "Quiet rows", tree: [("icon", []), ("other", [])],
+                                      urls: [try ctx.fixture("/favicon/page", ["mode": "drawn", "color": "16a34a"]), try ctx.fixture("/nav/a.html")])
+      let page = try ctx.unwrap(UUID(uuidString: t["icon"]).flatMap(app.library.tab(withID:)), "icon page")
+      let other = try ctx.unwrap(UUID(uuidString: t["other"]).flatMap(app.library.tab(withID:)), "other page")
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+      app.actions.goToTab(page)
+      try await ctx.waitUntil("the page drew its icon", timeout: 10) { page.liveState.faviconImage != nil && page.faviconURL?.scheme == "data" }
+
+      // The icon's center and, 4 pt left of the icon, what's behind it, from one capture of the window. A top-level row's
+      // icon starts `tabContentInset` in from the row's edge, centered on the row.
+      var last: (icon: E2ECapture.Pixel, behind: E2ECapture.Pixel)?
+      @MainActor func sample() -> (icon: E2ECapture.Pixel, behind: E2ECapture.Pixel)? {
+        guard let row = d.e2eSidebarRowFrame(tabID: page.id.uuidString), let image = E2ECapture.windowImage(w) else { return nil }
+        let scale = CGFloat(image.width) / w.frame.width, x = row.minX + Metrics.tabContentInset, y = w.frame.height - row.midY
+        guard let icon = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x + Metrics.faviconSize / 2, y: y), scale: scale),
+              let behind = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x - 4, y: y), scale: scale) else { return nil }
+        last = (icon, behind)
+        return last
+      }
+      /// The icon is the green at the quiet row's opacity over what's behind it: dimmed, its color kept.
+      @MainActor func quiet() -> Bool {
+        guard let s = sample() else { return false }
+        let share = PageRowDim.icon(lit: false)
+        func mixed(_ top: Int, _ under: Int) -> Int { Int((CGFloat(top) * share + CGFloat(under) * (1 - share)).rounded()) }
+        let expected = (r: mixed(green.r, s.behind.r), g: mixed(green.g, s.behind.g), b: mixed(green.b, s.behind.b))
+        return abs(s.icon.r - expected.r) <= 24 && abs(s.icon.g - expected.g) <= 24 && abs(s.icon.b - expected.b) <= 24
+      }
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { sample()?.icon.close(to: green, tolerance: 24) == true },
+                 "the shown page's icon at full strength", "\(String(describing: last))")
+
+      app.actions.goToTab(other)
+      try await ctx.waitUntil("the other page is current and loaded", timeout: 10) { other.liveState.loadState == .loaded(nil) }
+      ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { quiet() }, "loaded, not shown: its icon dimmed, in color", "\(String(describing: last))")
+      let row = try ctx.unwrap(Self.firstDescendant(of: TabRow.self, in: content) { !$0.isPreview && $0.window === w && $0.tab === page }, "its row")
+      let loaded = row.quietLookForTesting
+      ctx.expect(loaded.icon == Float(PageRowDim.icon(lit: false)) && loaded.ink == PageRowDim.ink(lit: false) && loaded.title == 1,
+                 "its row takes the quiet look, its title by its ink alone",
+                 "\(loaded)")
+      ctx.capture(w, "quiet-row-loaded")
+
+      app.runtime.unload(page)
+      ctx.expect(page.liveState.loadState == .notLoaded && page.faviconURL != nil, "the page is unloaded and keeps its icon")
+      await ctx.sleep(0.8)
+      ctx.expect(quiet(), "unloaded: its icon as it was, not grayed", "\(String(describing: last))")
+      let unloaded = row.quietLookForTesting
+      ctx.expect(unloaded.icon == loaded.icon && unloaded.ink == loaded.ink && unloaded.title == loaded.title,
+                 "unloaded: the same icon strength and title", "\(unloaded)")
+      ctx.capture(w, "quiet-row-unloaded")
+    }
+
+    s.test("sidebar: a pair's halves are at full strength while they're on screen or picked, in the column and the strip",
+           requires: [.shellDriver, .fixtures, .captures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Quiet pair", tree: [("main", []), ("side", []), ("other", [])])
+      @MainActor func page(_ name: String) throws -> BrowserTab {
+        try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
+      }
+      let main = try page("main"), side = try page("side"), other = try page("other")
+      let ws = try ctx.unwrap(main.workspace, "workspace"), content = try ctx.unwrap(w.contentView, "content view")
+      let placement = app.sidebarPlacement
+      ctx.onCleanup { app.sidebarPlacement = placement; ws.liveState.selection = [] }
+      await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+      try ctx.require(app.actions.attach(side, to: main), "paired")
+
+      var last = "not drawn"
+      /// The main and the side half lit or quiet, as the column's row or the strip's pill has them laid out.
+      @MainActor func halves(_ mainLit: Bool, _ sideLit: Bool) -> Bool {
+        var looks: [(icon: CGFloat, ink: NSColor?)] = []
+        if app.sidebarPlacement == .top {
+          looks = Self.firstDescendant(of: StripPill.self, in: content) { !$0.isHiddenOrHasHiddenAncestor && $0.entry?.id == main.id }?.quietLooksForTesting ?? []
+        } else if let row = Self.firstDescendant(of: TabRow.self, in: content, where: { !$0.isPreview && $0.window === w && $0.tab === main }),
+                  let sideLook = row.sideQuietLookForTesting {
+          let look = row.quietLookForTesting
+          looks = [(CGFloat(look.icon ?? 0), look.ink), sideLook]
+        }
+        last = "\(looks)"
+        return looks.count == 2 && zip(looks, [mainLit, sideLit]).allSatisfy { look, lit in
+          abs(look.icon - PageRowDim.icon(lit: lit)) < 0.01 && look.ink == PageRowDim.ink(lit: lit)
+        }
+      }
+      @MainActor func expect(_ mainLit: Bool, _ sideLit: Bool, _ what: String) async {
+        ctx.expect(await ctx.poll(timeout: 3, interval: 0.1) { halves(mainLit, sideLit) }, "\(app.sidebarPlacement): \(what)", last)
+      }
+      for place in [SidebarPlacement.left, .top] {
+        app.sidebarPlacement = place
+        app.actions.goToTab(main)
+        try await ctx.waitUntil("the pair is on screen", timeout: 5) { ws.secondaryTab === side && app.effects.isSplitScreenOpen }
+        await expect(true, true, "both on screen: both at full strength")
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("the split screen closed", timeout: 3) { !app.rightPanel.isShowingOrOpening }
+        await expect(true, false, "the split screen closed: the side page a step quieter")
+        ctx.capture(w, "quiet-pair-closed-\(place)")
+        app.toggleSplitScreen()
+        try await ctx.waitUntil("the split screen open again", timeout: 3) { ws.secondaryTab === side && app.effects.isSplitScreenOpen }
+        await expect(true, true, "open again: both back at full strength")
+        app.actions.goToTab(other)
+        await expect(false, false, "another page shown: both a step quieter")
+        ctx.capture(w, "quiet-pair-\(place)")
+      }
+      app.sidebarPlacement = .left
+      ws.liveState.selection = [side]
+      await expect(false, true, "the side page picked: it alone at full strength")
+      ws.liveState.selection = []
+      await expect(false, false, "nothing picked: both a step quieter again")
+    }
+
+    s.test("sidebar at the top: an agent thread that isn't shown keeps its icon's strength, its title a step quieter",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      _ = try await ctx.workspace(d, "Thread icons", tree: [("page", [])])
+      let workspace = try ctx.unwrap(app.currentWorkspace, "workspace"), content = try ctx.unwrap(w.contentView, "content view")
+      let placement = app.sidebarPlacement
+      let threads = ["One", "Two"].map {
+        AgentThread(title: $0, sourceWorkspaceID: workspace.id, sourceProfileID: BrowserProfile.personalID, surface: .panel)
+      }
+      ctx.onCleanup {
+        app.sidebarPlacement = placement
+        app.actions.goToWorkspace(workspace)
+        for thread in threads { app.actions.deleteAgentThread(thread.id) }
+      }
+      guard let one = app.actions.openAgentThread(threads[0]), let two = app.actions.openAgentThread(threads[1]) else {
+        try ctx.skip("no Agents thread could be made here")
+      }
+      app.sidebarPlacement = .top
+      app.actions.goToWorkspace(app.actions.ensureAgents())
+      app.actions.goToTab(two)
+      var last = "not drawn"
+      ctx.expect(await ctx.poll(timeout: 5, interval: 0.1) {
+        guard let look = Self.firstDescendant(of: StripPill.self, in: content, where: { !$0.isHiddenOrHasHiddenAncestor && $0.entry?.id == one.id })?
+          .quietLooksForTesting.first else { return false }
+        last = "\(look)"
+        return look.icon == 1 && look.ink == PageRowDim.ink(lit: false)
+      }, "the other thread's pill: its icon at full strength, its title quieter", last)
+    }
+
     s.test("sidebar: a page row looks the same with its tap button as with the old button: plain, selected, hovered and loading",
            requires: [.shellDriver, .fixtures, .captures]) { ctx in
       let (d, w) = try await ctx.shell()

@@ -443,8 +443,6 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case pagePreviews
   /// "Dew is here" in Mission Control (`MissionControlOverlays`): off by default. Per Mac.
   case missionControlOverlay
-  /// "Only Color Loaded Page Icons", shown in Advanced.
-  case onlyColorLoadedTabIcons
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
   case preferHardwareVideoOnYouTube
   /// Settings › Advanced › Performance: preload top Lazy Search site matches in Dew's spare browser while typing.

@@ -29,7 +29,6 @@ final class RowInputs {
   /// What every page row reads, the same for all of them (settings, rename and keyboard mode — rare writes).
   struct Common: Equatable {
     var magicScheme = false
-    var onlyColorLoadedTabIcons = false
     var pinnedSectionEnabled = false
     var renamingTabID: UUID?
     /// `FullKeyboardAccess.shared.isOn`.
@@ -215,7 +214,6 @@ final class RowInputs {
     let appPalette = app.palette
     var common = Common()
     common.magicScheme = app.effectiveTheme.setting == .magic
-    common.onlyColorLoadedTabIcons = app.preferences.onlyColorLoadedTabIcons
     common.pinnedSectionEnabled = app.preferences.pinnedSectionEnabled
     common.renamingTabID = app.sidebar.renamingTabID
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
