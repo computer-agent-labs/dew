@@ -239,7 +239,7 @@ extension UISuites {
     // editing set its text again, which started the debounced search from the top, so Return searched again (left
     // unanswered for the same text) instead of stepping. The count is the page's: the match it names is the one shown.
     s.test("find bar: Return and › step to the next match, ⇧Return to the previous; the page shows the match counted", timeout: 60,
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Find steps", tree: [("t", [])], urls: [try ctx.fixture("/find/far.html")])
@@ -321,7 +321,7 @@ extension UISuites {
     }
 
     s.test("find bar: switching between two pages with their bars open leaves the keys in the page", timeout: 60,
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let words = try ctx.fixture("/find/words.html")
@@ -456,7 +456,7 @@ extension UISuites {
     // Split view: the side page's find field acts on the side page, as the side page's own field does. ⌘W from it is
     // done with the side page, not the main one (the find field had no pane: Dew's commands took the main page).
     s.test("find bar: ⌘W from a side page's find field is done with the side page", timeout: 60,
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

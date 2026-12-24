@@ -122,7 +122,7 @@ extension UISuites {
     }
 
     s.test("mini-window: closed from its \"Open in\" ⌄ list (a link from another app), it leaves no window behind",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")

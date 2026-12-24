@@ -424,7 +424,7 @@ extension UISuites {
     // The fresh side New Page a closing window leaves behind went, and closed the split screen of
     // the window that became active.
     s.test("windows: closing a window with a fresh side New Page keeps the other window's split screen", timeout: 60,
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
@@ -508,7 +508,7 @@ extension UISuites {
     // "Current workspace only" counted the windows' workspaces only when a page loaded or a window
     // switched workspace, not when a window opened or closed.
     s.test("windows: notifications from the current workspace only: a page another window shows isn't muted, and is again once it closes",
-           timeout: 60, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
@@ -538,7 +538,7 @@ extension UISuites {
 
     // A launch that asked for sign-in (or onboarding) never opened the saved windows.
     s.test("windows: the saved windows wait for sign-in, then open behind the first", timeout: 40,
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")
@@ -607,7 +607,7 @@ extension UISuites {
     // A favorite open in one window lit its tile in every window showing its set, and
     // stayed open there when its workspace went to another profile from another window.
     s.test("windows: an applet open in another window is lit there only, and closes there when its workspace changes profile",
-           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let windows = try ctx.unwrap(first.services.windows, "windows")

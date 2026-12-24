@@ -6,9 +6,9 @@ import DewCore
 
 extension UISuites {
   func addTopStripPlacementTests(_ s: E2ESuite) {
-    let requirements: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let requirements: Set<E2ERequirement> = [.shellDriver, .fixtures]
     addTopStripPickupAndChooserRegressions(s, requires: requirements)
-    addTopStripVerticalReturns(s, requires: requirements)
+    addTopStripVerticalReturns(s, requires: requirements.union([.foreground]))
 
     for placement in [SidebarPlacement.top, .bottom] {
       for folder in [true, false] {

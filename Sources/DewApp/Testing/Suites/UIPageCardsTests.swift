@@ -61,7 +61,7 @@ extension UISuites {
 
 
     s.test("page cards: in split view each page's card shows over its own page, both at once; the other page takes clicks; a question and an alert fit the narrowest side pane",
-           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Page cards split", tree: [("main", []), ("side", [])],
@@ -158,7 +158,7 @@ extension UISuites {
     // longer pause first (two misses in 100), a click after the pause lands on the card and answers it, the next opens
     // the alert again from the page, and the quick clicks after went to the first card's view, gone.
     s.test("page cards: clicking on and on at an alert's button answers its alert, as a first click would, also when the clicks began on an earlier alert's card: the main page and the side page",
-           timeout: 150, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Page cards quick clicks", tree: [("main", []), ("side", [])],
@@ -658,7 +658,7 @@ extension UISuites {
     }
 
     s.test("page cards: Return goes to the card on top: the window's own over a page's alert; dew ui isn't refused for a hidden page's question",
-           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { [self] ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")

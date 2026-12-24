@@ -6,7 +6,7 @@ import DewCore
 
 extension UISuites {
   func addTopStripPickupAndChooserRegressions(_ s: E2ESuite, requires: Set<E2ERequirement>) {
-    addStripOfferOwnershipAndPinTests(s, requires: requires)
+    addStripOfferOwnershipAndPinTests(s, requires: requires.union([.foreground]))
     for placement in [SidebarPlacement.top, .bottom] {
       s.test("sidebar at the top and bottom, drawer release directly on Main at the \(placement) edge", timeout: 60, requires: requires) { ctx in
         let t = try await self.topStrip(ctx, tree: [("p1", ["child"]), ("p2", []), ("side", [])], folder: [])

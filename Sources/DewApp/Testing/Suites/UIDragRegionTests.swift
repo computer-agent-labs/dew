@@ -11,7 +11,7 @@ import DewCore
 /// the stoplights go through WindowServer, which posted events never reach: those are a hand check.
 extension UISuites {
   func addDragRegionTests(_ s: E2ESuite) {
-    let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]
+    let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
     s.test("drag regions at rest: a switch and a page change rebuild them once after the frame, never in a loop; focus lands as before",
            timeout: 180, requires: req) { ctx in

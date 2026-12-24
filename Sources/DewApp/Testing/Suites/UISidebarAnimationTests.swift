@@ -12,7 +12,7 @@ import DewCore
 /// falls monotonically) and wait a bounded time for the final state, which is also checked on the screen image.
 extension UISuites {
   func addSidebarAnimationTests(_ s: E2ESuite) {
-    s.test("sidebar: a reordered row slides from its old place to its new one", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("sidebar: a reordered row slides from its old place to its new one", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -245,7 +245,7 @@ extension UISuites {
       ctx.expect(abs(buttonTable.rect(ofRow: buttonRow).minY - buttonRect.minY) < 1, "the button stays in its place")
     }
 
-    s.test("drag: the split-screen drop target fades in over the main card and fades out after the drop", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("drag: the split-screen drop target fades in over the main card and fades out after the drop", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

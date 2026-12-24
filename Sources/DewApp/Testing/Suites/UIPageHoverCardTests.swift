@@ -12,7 +12,7 @@ import DewCore
 extension UISuites {
   func addPageHoverCardTests(_ s: E2ESuite) {
     s.test("page previews: resting on a row brings its card past the sidebar, halfway down the row, with its picture; it moves to the next row; none for the page on screen; no picture for an unloaded page, nor once its page unloads; a row's button, a click and leaving take it away; none when turned off",
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let wasOn = app.preferences.pagePreviews
@@ -246,7 +246,7 @@ extension UISuites {
 
     // Pinned pages get the same preview card as page rows.
     s.test("page previews: resting on a pinned page's tile brings its card past the sidebar, level with the tile, with the picture Dew kept of it and no title tooltip; leaving takes it away; no picture while it's unloaded; none while it's on screen",
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let wasOn = app.preferences.pagePreviews

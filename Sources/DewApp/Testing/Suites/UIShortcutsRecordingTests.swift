@@ -12,9 +12,9 @@ import DewCore
 extension UISuites {
   func addShortcutsRecordingTests(_ s: E2ESuite) {
     s.test("shortcuts: recording keys in Settings › Shortcuts (new, replace, duplicate, a clash, Esc) while the pointer sweeps the rows and the popover and the list scrolls keeps the app answering",
-           timeout: 300, requires: [.shellDriver, .foreground]) { ctx in
+           timeout: 300, requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
-      // Clicks on Settings' controls and the recorded keys need the app in front (`clickSettingsSwitch` specs too).
+      // Clicks on Settings' controls and the recorded keys go to the window brought forward (`clickSettingsSwitch` specs too).
       try await ctx.env.ensureForeground(w)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       let store = env.shortcuts
@@ -385,7 +385,7 @@ extension UISuites {
     // Every letter typed in Search shortcuts lands: the AppKit page built its search row again on each letter, which took
     // the field out of the window and the keys from it after the first one.
     s.test("shortcuts: typing in Search shortcuts keeps the keys in the field, every letter lands and filters the list",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       try await ctx.env.ensureForeground(w)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -593,8 +593,8 @@ extension UISuites {
 
     // On Classic with single keys off, New incognito workspace's ⇧W showed as two square caps
     // beside ⌃W and ⇧⌘N, more prominent than its neighbors, and nothing said it was off. It's the same chip, dimmed,
-    // and says why on hover. Foreground: a tooltip shows only while Dew is the active app (`DewToolTipAnchor`).
-    s.test("shortcuts: an off key in Settings › Shortcuts is dimmed and says why on hover", requires: [.shellDriver, .foreground]) { ctx in
+    // and says why on hover.
+    s.test("shortcuts: an off key in Settings › Shortcuts is dimmed and says why on hover", requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       try await ctx.env.ensureForeground(w)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")

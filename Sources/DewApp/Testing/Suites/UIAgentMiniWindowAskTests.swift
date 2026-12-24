@@ -187,7 +187,7 @@ extension UISuites {
     // Keys typed into the banner's reply field go to the field, not to the mini-window's one-key shortcuts (D marks the
     // page done and closes the window): every letter, typed as the person types.
     s.test("agent: a reply typed into a question's banner in a mini-window reaches its field (every letter; no one-key shortcut fires, the window stays open)",
-           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       try requireOneAgentAcrossCommands(ctx)
       let page = try await cursorPage(ctx, "Mini reply", fixture: "/agent/point.html")
       let (app, tab, id, dew, env) = (page.app, page.tab, page.id, page.dew, page.env)

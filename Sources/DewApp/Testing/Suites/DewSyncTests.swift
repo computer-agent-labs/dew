@@ -15,7 +15,7 @@ final class DewSyncSuites: E2ESuiteProvider {
       s.summary = "Sync: live records both ways (structure, history, settings) and the Sync tiles — mock server"
 
       s.test("preferences: Syncing's tiles set auto-sync (real clicks); the Auto-sync modal",
-             requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+             requires: [.fixtures, .shellDriver]) { ctx in
         try Self.refusePrivateRun(ctx)
         try await E2EDew.resetMock(ctx)
         let (_, w) = try await ctx.shell()

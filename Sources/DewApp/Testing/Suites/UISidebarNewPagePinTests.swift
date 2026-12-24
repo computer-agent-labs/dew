@@ -11,7 +11,7 @@ import DewCore
 extension UISuites {
   func addNewPagePinTests(_ s: E2ESuite) {
     s.test("sidebar: the New Page button is the first row under the hairline, sticks to the top edge when scrolled past, and a new page opens right under it",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

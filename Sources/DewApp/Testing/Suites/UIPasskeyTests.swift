@@ -152,7 +152,7 @@ extension UISuites {
     // The real thing: Chromium's request, Dew's card. A security key request on a test Mac (no key): Dew's "insert
     // your security key" card, no Chromium window, and Cancel fails the page's call.
     s.test("prompts: a site's security key request shows Dew's card, not Chromium's dialog; Cancel fails it (patch 0029)",
-           timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       if DewEngineBootstrap.diagnostics(ctx.engine)["passkeyDialog"] as? Bool != true {
         try ctx.envBlocked("this engine has no Chromium patch 0029 (passkeys in Dew's own card)")
       }

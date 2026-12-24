@@ -14,7 +14,7 @@ import DewEngine
 extension UISuites {
   func addPageContextMenuTests(_ s: E2ESuite) {
     s.test("page menu: a link opens as a subpage, in the split screen or as a separate page; a linked image adds its own items",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Page menu", tree: [("page", [])])
@@ -109,7 +109,7 @@ extension UISuites {
     }
 
     s.test("page menu: a selection's Search item names the person's engine and sits after Copy, in a field too, or is Go to for an address; it opens the results as a subpage, switched to",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let settings = try ctx.unwrap(app.commandSystem?.env.settings, "command settings")

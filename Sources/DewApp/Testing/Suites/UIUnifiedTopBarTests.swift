@@ -803,7 +803,7 @@ extension UISuites {
     }
 
     s.test("unified top bar: a page's top is measured again once a resize or zoom settles, never during it",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Resize", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])

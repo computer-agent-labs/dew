@@ -205,7 +205,7 @@ extension UISuites {
     }
 
     s.test("settings: theme pictures look like the live copy in Light and Dark", timeout: 90,
-           requires: shell.union([.foreground, .captures])) { ctx in
+           requires: shell.union([.captures])) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if SettingsLookPictures.liveFromEnvironment { try ctx.skip("DEW_SETTINGS_LIVE_PREVIEWS=1: no stills to compare") }
       let (_, w) = try await ctx.shell()

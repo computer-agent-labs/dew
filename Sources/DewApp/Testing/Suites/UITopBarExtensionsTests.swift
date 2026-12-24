@@ -36,7 +36,7 @@ extension UISuites {
 
   func addTopBarExtensionsTests(_ s: E2ESuite) {
     s.test("topbar extensions: pinned ones sit before Copy link; a 4th and 5th pin show as icons leftmost and move none of the others",
-           requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.extensions, "extensions")
@@ -503,7 +503,7 @@ extension UISuites {
     // A switch between two workspaces that pin the same extensions: the icons, the puzzle and its dropdown are the front
     // workspace's (their popups hang from them, their badges unpin there), never the one switched away from.
     s.test("topbar extensions: two workspaces pinning the same ones; after a switch the icons and the puzzle act on the one in front",
-           requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.extensions, "extensions")

@@ -11,7 +11,7 @@ import DewEngine
 extension UISuites {
   func addSiteDeviceTests(_ s: E2ESuite) {
     s.test("prompts: a site's device chooser is Dew's, its page's card; dismissing it fails the site's request (patch 0018)",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       if DewEngineBootstrap.diagnostics(ctx.engine)["siteQuestions"] as? Bool != true {
         try ctx.envBlocked("this engine has no Chromium patch 0018 (device choosers and file access questions)")
       }

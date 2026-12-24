@@ -11,7 +11,7 @@ import DewCore
 extension UISuites {
   func addSettingsSearchTests(_ s: E2ESuite) {
     s.test("settings search: open plain, type, Enter marks the row; Esc clears, then closes; stills light and dark",
-           timeout: 240, requires: [.shellDriver, .foreground, .captures]) { ctx in
+           timeout: 240, requires: [.shellDriver, .captures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -192,7 +192,7 @@ extension UISuites {
     // Rows whose controls moved into a sheet over Settings › AI (`AISettingsSheets`) are found as before; Enter marks
     // their row on the page and opens nothing, as Waypoints' row (Settings has one way of showing a sub-view).
     s.test("settings search: Enter on How Tidy sorts, Folders or auto mode's sign-ins marks its row on AI and opens no sheet; with Use your files off, its switch",
-           timeout: 120, requires: [.shellDriver, .foreground, .captures]) { ctx in
+           timeout: 120, requires: [.shellDriver, .captures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

@@ -312,9 +312,8 @@ extension UISuites {
     // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
     // With page previews on (the default) the page's card shows the whole title instead (`UIPageHoverCardTests`): this
     // is what turning them off gives back.
-    // In front: Dew's tooltips show only while it is the active app.
     s.test("tooltips: with page previews off, a page's whole title shows beside its row only while the row cuts it off",
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let previewsOn = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews
       try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").preferences.pagePreviews = false
@@ -472,9 +471,8 @@ extension UISuites {
     // Found: with Classic shortcuts the tooltips still showed Modern's keys (a fixed table of
     // Modern's defaults). They show the command's hint shortcut now (`ShortcutStore.displayShortcut`): the mapping in
     // use, the user's remaps, none for an unbound command; and follow a change without a relaunch.
-    // Foreground: in background mode Go back's tooltip never showed (a test Mac, 2026-11-12, on main's build too).
     s.test("tooltips: Go back shows [ in Modern, ⌘[ in Classic, a rebound key, and none when unbound",
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

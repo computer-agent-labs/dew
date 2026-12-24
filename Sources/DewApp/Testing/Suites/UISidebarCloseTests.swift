@@ -13,7 +13,7 @@ private final class Turns { var commits = 0; var shownAt: Int?; var rowsAt: Int?
 extension UISuites {
   func addSidebarCloseTests(_ s: E2ESuite) {
     s.test("sidebar: D on the shown page shows the next page within the key's turn, before the row pass; the row still fades out; Z brings it back",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

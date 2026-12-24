@@ -17,7 +17,7 @@ private final class Steps {
 extension UISuites {
   func addSidebarDropFramesTests(_ s: E2ESuite) {
     s.test("drop frames: scrolling the workspace column 500 pt runs no frame closure, and a page dragged right after lights the tile it's over",
-           timeout: 180, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

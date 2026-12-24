@@ -10,7 +10,7 @@ import DewCore
 extension UISuites {
   func addRecentPagesSwitcherTests(_ s: E2ESuite) {
     s.test("switcher: ⌃⇧Tab and ↑ go back up the list and Esc closes it without switching",
-           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem, "command system").env
@@ -75,7 +75,7 @@ extension UISuites {
     }
 
     s.test("switcher: holding ⌃ for ⌃Tab opens no workspace row with the Classic keys, and leaves another window's hold alone",
-           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

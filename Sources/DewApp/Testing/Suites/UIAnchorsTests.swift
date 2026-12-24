@@ -92,7 +92,7 @@ extension UISuites {
     }
 
     s.test("anchors: a page's row found through the sidebar is that row: with the pointer on it, its ⋯ or Done is inside it",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let t = try await ctx.workspace(d, "Anchor row", tree: [("a", []), ("b", [])])
       let page = try ctx.unwrap(t["b"], "page b")

@@ -10,7 +10,7 @@ import DewEngine
 /// `UIPageTroubleTests`).
 extension UISuites {
   func addStabilityTests(_ s: E2ESuite) {
-    let web: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
+    let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
     s.test("stability: a page's dialog goes by itself when the page goes to another site", requires: web) { ctx in
       let (d, w) = try await ctx.shell()

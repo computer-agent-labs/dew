@@ -320,7 +320,7 @@ extension UISuites {
 
     // A pinned page's ✓ or its menu's Mark as done marks it done at once, without "It's pinned"; Undo brings
     // it back pinned.
-    s.test("sidebar: a pinned row's ✓ and its menu's Mark as done mark it done without asking", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+    s.test("sidebar: a pinned row's ✓ and its menu's Mark as done mark it done without asking", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

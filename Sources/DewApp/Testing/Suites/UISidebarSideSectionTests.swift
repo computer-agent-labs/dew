@@ -12,7 +12,7 @@ import DewCore
 extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {
     s.test("sidebar: the Side section follows Main, grows with its pages until it shares the list evenly with Main, and while dragging works as Main: a drop area only when empty, Main's size unless Main fills the list, then with the icon on the bottom edge",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.pinnedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")

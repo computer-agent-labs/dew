@@ -10,7 +10,7 @@ import DewCore
 extension UISuites {
   func addThemePickerTests(_ s: E2ESuite) {
     s.test("theme picker: Edit theme opens it on Custom; a preset, a new dot and Dark recolour the window; Esc puts it away",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

@@ -1501,9 +1501,9 @@ extension UISuites {
     // The person's pointer resting where the bar's rows open while an agent opens the bar and types: the rows come in
     // under the pointer, and the first row keeps the highlight (before, the row under the pointer took it once the list's
     // 0.2 s block had run out, and ⏎ opened that row). Down moves it as usual; the pointer's first move highlights the row
-    // under it, the one it rested on too. Foreground: the real pointer, which a background run's windows never have under them.
+    // under it, the one it rested on too.
     s.test("dew cli: the bar's rows coming in under a resting pointer leave the first row highlighted until the pointer moves",
-           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -1598,7 +1598,7 @@ extension UISuites {
       try? await ctx.waitUntil("the nudge inside the empty bar's row 3", timeout: 2) { await selected() == 3 }
       ctx.expectEqual(await selected(), 3, "a nudge inside the row the bar opened under highlights it")
       try await close()
-      // The next test that needs the front starts with the real pointer off where the bar's rows open.
+      // The next test starts with the pointer off where the bar's rows open.
       await E2EInput.hover(to: offCard, in: w)
     }
 

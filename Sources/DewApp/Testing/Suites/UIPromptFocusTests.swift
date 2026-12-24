@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addPromptFocusTests(_ s: E2ESuite) {
     s.test("prompt cards: the sign-in card takes the keys from the page", timeout: 60,
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (app, w, tab, browser) = try await Self.promptPage(ctx, "Sign-in focus")
       browser.focusContent()
       browser.load(try ctx.fixture("/auth/basic", ["user": "dew", "pass": "os"]))
@@ -40,7 +40,7 @@ extension UISuites {
     }
 
     s.test("prompt cards: prompt()'s card takes the keys from the page", timeout: 60,
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (app, w, tab, browser) = try await Self.promptPage(ctx, "Prompt focus")
       browser.focusContent()
       _ = try await ctx.js(browser, """

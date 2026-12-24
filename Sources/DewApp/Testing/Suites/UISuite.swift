@@ -28,7 +28,7 @@ final class UISuites: E2ESuiteProvider {
     E2ESuite("ui") { s in
       s.summary = "Sidebar create/switch/close/undo, drag reorder/indent/un-indent/family/cross-workspace/new-workspace/split/outside/cancel with invariants after every drop, 500-tab drag+scroll+switch stress, links/popup modal/mini-window, ⌘Q guard, shortcuts & command bar (hooks)."
       let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
-      let web: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine]
+      let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
       // MARK: Launch & basic tab lifecycle
 
@@ -282,7 +282,7 @@ final class UISuites: E2ESuiteProvider {
         ctx.checkTree(d, "after cancels")
       }
 
-      s.test("drag: dropping outside the window opens a mini-window with the same live page; closing brings it back", requires: shell.union([.foreground])) { ctx in
+      s.test("drag: dropping outside the window opens a mini-window with the same live page; closing brings it back", requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Outside", tree: [("A", []), ("B", [])])
         let ids = [t["A"], t["B"]]
@@ -319,7 +319,7 @@ final class UISuites: E2ESuiteProvider {
       // Column regression guards: fresh pickup indent inside 300 ms, closed-panel loose Side
       // reorder keeping the panel closed, and column exterior tear-out when mouse-up reports another Dew window.
       s.test("drag: column preserves pickup indent, closed-panel Side reorder, and second-window exterior tear-out",
-             timeout: 120, requires: shell.union([.foreground])) { ctx in
+             timeout: 120, requires: shell) { ctx in
         let (d, w) = try await ctx.shell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let priorPlacement = app.sidebarPlacement
@@ -1070,7 +1070,7 @@ final class UISuites: E2ESuiteProvider {
       // A forum writes a link typed as "site.test\" as http://www.site.test%5C, which Chromium (Chrome too) opens as
       // about:blank#blocked; Dew's page script repairs it as it's clicked (`BrokenLinkRepair`).
       s.test("links: a link broken by junk after the site's name (a forum's %5C) opens the site, not about:blank#blocked",
-             requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+             requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Broken link", tree: [("page", [])])
         let page = t["page"]
@@ -1980,7 +1980,7 @@ final class UISuites: E2ESuiteProvider {
       // (AppKit would otherwise look for one over the whole window); the page shown next takes it, and keys still reach
       // it.
       s.test("workspace switch: the focused page hands the focus over as it hides, the shown page takes it and gets the keys",
-             requires: web.union([.commandDriver])) { ctx in
+             requires: web.union([.commandDriver, .foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let editable = try ctx.fixture("/focus/editable.html")
         let b = try await ctx.workspace(d, "Focus B", tree: [("b", [])], urls: [editable])
@@ -2047,7 +2047,7 @@ final class UISuites: E2ESuiteProvider {
         }
       }
       s.test("workspace switch in the background (another window key): back in the window, the page has the keys without a click",
-             requires: web.union([.commandDriver])) { ctx in
+             requires: web.union([.commandDriver, .foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let editable = try ctx.fixture("/focus/editable.html")
         let b = try await ctx.workspace(d, "Back B", tree: [("b", [])], urls: [editable])

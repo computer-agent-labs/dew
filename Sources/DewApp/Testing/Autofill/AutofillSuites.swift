@@ -1250,7 +1250,7 @@ final class AutofillSuites: E2ESuiteProvider {
       // one Touch ID glyph waits, the card's. A finger Touch ID doesn't know shakes the glyph that waits: the list's
       // alone, then the card's; the one that makes Touch ID give up still shakes before the card moves on.
       s.test("list touch: ⏎ typed on a highlighted login closes the list for good, the card's glyph alone waits, a wrong finger shakes the glyph that waits, Use Password once Touch ID gives up",
-             timeout: 90, requires: web.union([.foreground])) { ctx in
+             timeout: 90, requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

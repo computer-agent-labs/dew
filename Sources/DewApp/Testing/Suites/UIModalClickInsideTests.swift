@@ -12,7 +12,7 @@ import DewCore
 extension UISuites {
   func addModalClickInsideTests(_ s: E2ESuite) {
     s.test("modals: a click on the card keeps it, a click beside it closes it (confirmation, Lazy Search)",
-           timeout: 90, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

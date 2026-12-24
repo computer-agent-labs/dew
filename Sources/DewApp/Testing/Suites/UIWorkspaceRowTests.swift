@@ -270,7 +270,7 @@ extension UISuites {
     }
 
     s.test("workspace row: ⌘ held opens it with numbers, a hidden sidebar slides in first; a ⌘-click is no hold",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -456,7 +456,7 @@ extension UISuites {
       ctx.expect(ctx.order(d, src.ws).contains(src["stay"] ?? ""), "the other page stayed")
     }
 
-    s.test("workspace row: native carousel holds, hands off, rejects stale tokens and keeps its glyph anchor", requires: shell.union([.foreground])) { ctx in
+    s.test("workspace row: native carousel holds, hands off, rejects stale tokens and keeps its glyph anchor", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -709,7 +709,7 @@ extension UISuites {
     // The settings popover's extensions are the workspace's, as tiles: a click opens one, the badge at
     // its corner pins it to the title or unpins it, "+" adds one.
     s.test("workspace row: the title's ⋯ lists the workspace's extensions; the badge pins and unpins one, a click opens it",
-           requires: shell.union([.foreground, .realEngine])) { ctx in
+           requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -1667,7 +1667,7 @@ extension UISuites {
 
     // The list with ⌘ held: each line's number at its icon's bottom-left, clear of the name. Captured light and dark.
     s.test("workspace row list: with ⌘ held each line's number sits at its icon's bottom-left, clear of the name",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -1992,7 +1992,7 @@ extension UISuites {
 
     // A workspace's own shortcut (`WorkspaceCommands`), set in its settings (`WorkspaceShortcutButton`).
     s.test("workspace settings: the Shortcut row takes the next key pressed, refuses ⌘Q and says why; the key then goes to the workspace from another one",
-           requires: shell.union([.commandDriver, .foreground, .realEngine])) { ctx in
+           requires: shell.union([.commandDriver, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)

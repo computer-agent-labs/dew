@@ -230,7 +230,7 @@ extension UISuites {
 
   func addGlassLegibilityTests(_ s: E2ESuite) {
     s.test("glass legibility: the open workspace row lets no page row's text through (at rest, mid-pour, live backdrop; light and dark)",
-           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           timeout: 600, requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let rig = try await Self.glassInkRig(ctx)
       let app = rig.app
 
@@ -310,7 +310,7 @@ extension UISuites {
   /// welcome card hides it in the app) the row at rest and the frame beside it are logged.
   func addGlassPourTests(_ s: E2ESuite) {
     s.test("glass legibility, pour: the row pouring out and back is the rest look's tint, not the bare desktop picture (light and dark)",
-           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           timeout: 600, requires: [.shellDriver, .captures, .fixtures]) { ctx in
       let rig = try await Self.glassInkRig(ctx)
       let (app, w) = (rig.app, rig.w)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")

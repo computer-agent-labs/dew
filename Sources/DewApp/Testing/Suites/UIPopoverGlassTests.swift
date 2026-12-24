@@ -184,7 +184,7 @@ extension UISuites {
     // page: the shelves' icon picker (`FolderIconPicker`), the password generator (`PasswordGeneratorView`) and a
     // site's settings (`sitePreferencesPopover`, the top bar's).
     s.test("popover glass, the rest: icon pickers, import options, password generator, site settings, the shortcut recorder and a settings menu over dense text, light and dark",
-           timeout: 900, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           timeout: 900, requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

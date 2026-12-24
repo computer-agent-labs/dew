@@ -9,7 +9,7 @@ import DewCore
 extension UISuites {
   func addDiscardTests(_ s: E2ESuite) {
     s.test("magic: a page freed in place comes back with its Magic colors and its history; the band keeps its look meanwhile",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if !app.runtime.keepsHistoryWhenFreeing { try ctx.envBlocked("this engine can't free pages in place (no Chromium patch 0009)") }

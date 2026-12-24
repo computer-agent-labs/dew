@@ -16,7 +16,7 @@ private final class Passes { var armed = false; var count = 0; var shownAt: Int?
 extension UISuites {
   func addCloseUnloadAfterCommitTests(_ s: E2ESuite) {
     s.test("close: D on a playing video page shows the next page by the first commit, closes its browser only after it, leaves no sound; Z brings it back",
-           timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)
@@ -127,7 +127,7 @@ extension UISuites {
     }
 
     s.test("close: held D (5 closes in 0.5 s) leaves no browser behind",
-           timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)

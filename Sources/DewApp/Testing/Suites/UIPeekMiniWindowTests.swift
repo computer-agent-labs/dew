@@ -12,7 +12,7 @@ import DewCore
 extension UISuites {
   func addPeekMiniWindowTests(_ s: E2ESuite) {
     s.test("peek: ⌘⌥-click in a mini-window peeks there; only close and pop out; Esc and a click beside close it; pop out opens a new mini-window",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

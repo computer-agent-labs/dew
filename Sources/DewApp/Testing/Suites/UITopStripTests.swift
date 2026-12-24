@@ -621,7 +621,7 @@ extension UISuites {
     // The AppKit app drew the floating strip's shadow at the window's width on the first show after a hide by the
     // toggle: a 3 s main-thread stall (a plane the width squared, blurred on the CPU; `CardShadow`).
     s.test("sidebar at the top: the first show after a hide by its shortcut has no long main-thread stretch",
-           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       try await ctx.env.ensureForeground(w)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

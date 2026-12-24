@@ -77,7 +77,7 @@ extension CommandTrackSuites {
     }
 
     s.test("number keys: with the ⌘T box or a floating Lazy Search bar open, a page's number goes to that page and the box goes",
-           timeout: 120, requires: web.union([.foreground])) { ctx in
+           timeout: 120, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

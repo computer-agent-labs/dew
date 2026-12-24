@@ -562,7 +562,7 @@ extension CommandTrackSuites {
     // (⌃Space on a page, say: with Dew in front it's Dew's, not the site's). Real key events with ⌃ held, through the
     // monitor; the page counts the keys it gets.
     s.test("override key: ⌃ held, Space is Lazy Search on a page and in its field and J the next page; the page gets neither",
-           timeout: 60, requires: web.union([.foreground])) { ctx in
+           timeout: 60, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let saved = system.env.settings.settings
@@ -947,7 +947,7 @@ extension CommandTrackSuites {
     }
 
     s.test("typing ring: a field the person clicks into eases it in on its spring",
-           timeout: 60, requires: web.union([.foreground])) { ctx in
+           timeout: 60, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
@@ -1035,7 +1035,7 @@ extension CommandTrackSuites {
     // cards' levitation shadow is, so nothing is drawn over the main page. The window's animation clock held at the
     // pulse's peak: the main page's edge next to the side card is the same as before the click, the gutter isn't.
     s.test("typing halo: in split screen the side page's pulse stays off the main page", timeout: 90,
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       guard TypingLook.current == .halo else { try ctx.skip("the halo look only") }
       guard AnimationPolicy.app.enabled, !Motion.reduceMotion else { try ctx.skip("no pulse with animations off or Reduce Motion") }
       let (d, w) = try await ctx.shell()

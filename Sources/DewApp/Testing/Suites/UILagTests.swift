@@ -89,7 +89,7 @@ extension UISuites {
     // and the question's backdrop, over the whole window, took the click (it only answered the question). A page's
     // question covers only its page (`PageCards`): it stays with the page, unanswered, and shows again with it.
     s.test("lag: a page's permission question doesn't take a click on a workspace tile; it stays with its page", timeout: 120,
-           requires: shell.union([.foreground, .realEngine])) { ctx in
+           requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -161,7 +161,7 @@ extension UISuites {
     }
 
     s.test("lag: a page switched to by click or j/k shows on the next turn, and rapid switching shows the last one",
-           timeout: 180, requires: shell.union([.foreground, .realEngine])) { ctx in
+           timeout: 180, requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Switch", tree: [("p1", []), ("p2", []), ("p3", []), ("p4", []), ("p5", []), ("p6", [])])
@@ -864,7 +864,7 @@ extension UISuites {
     }
 
     s.test("lag: a live resize of the window keeps the page over its card, resizes it a few times, and fits it at the end", timeout: 180,
-           requires: shell.union([.foreground, .realEngine])) { ctx in
+           requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let page = try await LagPage.red(ctx, d, w, "Resize")
       /// A live resize shrinks the page at most every `BrowserContainerView.liveResizeInterval` (0.1 s; 10 ms for when the
@@ -914,7 +914,7 @@ extension UISuites {
     }
 
     s.test("lag: a system window tile (Fill) settles the page right after the last frame without waiting for delayed live-resize end",
-           timeout: 90, requires: shell.union([.foreground, .realEngine])) { ctx in
+           timeout: 90, requires: shell.union([.realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let page = try await LagPage.red(ctx, d, w, "TileFill")
       let savedFrame = w.frame

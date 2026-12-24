@@ -3646,7 +3646,7 @@ extension UISuites {
     // capture look (`DEW_E2E_POPOVER_LOOKS`): the card's glass and the menu's glass side by side, for the popover glass
     // before/after diffs.
     s.test("tips-create-menu: the Create tip's card, then the + menu opened under it",
-           timeout: 300, requires: [.shellDriver, .fixtures, .captures, .foreground]) { ctx in
+           timeout: 300, requires: [.shellDriver, .fixtures, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)

@@ -223,7 +223,7 @@ extension UISuites {
     }
 
     s.test("popup: an extension's window opened from a page in a Peek shows over the Peek; the Peek is back once the extension closes it",
-           requires: web.union([.foreground])) { ctx in
+           requires: web) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       _ = try await ctx.probeExtension()

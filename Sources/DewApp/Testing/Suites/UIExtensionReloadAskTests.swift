@@ -13,7 +13,7 @@ import DewEngine
 extension UISuites {
   func addExtensionReloadAskTests(_ s: E2ESuite) {
     s.test("extension reload ask: with its site access On click, a click on its button asks to reload the page and shows no popup; Not now keeps the page, the next click asks again, Reload runs what waited, and the next click shows its popup",
-           timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       try ctx.requireExtensionActionPatch()
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

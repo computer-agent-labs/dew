@@ -60,7 +60,7 @@ struct StripMouseReview {
 
 extension UISuites {
   func addStripMouseReview(_ s: E2ESuite) {
-    let req: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
+    let req: Set<E2ERequirement> = [.shellDriver, .fixtures]
     addStripMouseRoutes(s, requires: req)
     addStripMouseBoundaries(s, requires: req)
 
@@ -296,7 +296,7 @@ extension UISuites {
       }
     }
 
-    s.test("strip mouse boundary physical HID pickup stays inside the original item", requires: req) { ctx in
+    s.test("strip mouse boundary physical HID pickup stays inside the original item", requires: req.union([.foreground])) { ctx in
       let t = try await self.topStrip(ctx, tree: ["pin", "a", "b", "c", "d"].map { ($0, []) },
                                       folder: ["a", "b"], inPlace: true)
       let r = StripMouseReview(t: t, ctx: ctx)

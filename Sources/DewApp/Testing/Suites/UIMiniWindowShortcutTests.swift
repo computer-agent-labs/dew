@@ -220,7 +220,7 @@ extension UISuites {
     // `b` saves the mini-window's page (where `t` tagged it), and `b` again opens the shelf picker over
     // that page in the mini-window, not in the main window.
     s.test("mini-window: b saves the popped-out page, b again opens the shelf picker over it there",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")

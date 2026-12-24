@@ -495,7 +495,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       // dew.ancestorsArmed offset replay), and an autofocused text input inside a zero-JS subframe (clicked directly
       // inside its UA shadow root).
       s.test("passwords (0056 nested subframes): nested same-origin and cross-origin zero-JS subframes report accurate first-focus offsets and arm autofocused inputs on click",
-             timeout: 90, requires: web.union([.foreground])) { ctx in
+             timeout: 90, requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let (_, passwords) = try await builtInPasswords(ctx)
         let autofill = try ctx.unwrap(passwords.autofill, "AutofillSystem wired")

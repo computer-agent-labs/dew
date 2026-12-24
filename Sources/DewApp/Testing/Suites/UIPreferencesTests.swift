@@ -170,7 +170,7 @@ extension UISuites {
     }
 
     s.test("suspension: a typed form survives blur and a background suspension pass while an eligible control unloads",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let enabled = app.preferences.enableAutomaticPageSuspension
@@ -1030,7 +1030,7 @@ extension UISuites {
     // The Dew icon set's alternates on the Dock, light or dark with the Mac.
     // The Dew logo in Dew's windows (sign-in card, intro, setup) is the picked icon too.
     s.test("settings: an App icon card puts its icon on the Dock and the logo, light or dark with the Mac; Dew puts Dew's own back",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

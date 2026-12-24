@@ -125,7 +125,7 @@ extension UISuites {
     }
 
     s.test("reports: a Dew team reply's Update Dew sits beside Show me and runs Check for updates (a copy that doesn't update itself says so); on a report fixed in a build this app has, a line says no update is needed in its place, by build",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -326,7 +326,7 @@ extension UISuites {
     }
 
     s.test("reports: a thread whose Dew team reply arrives after it opens grows its card to hold it; a click in the answer field takes the keyboard and keeps the thread",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

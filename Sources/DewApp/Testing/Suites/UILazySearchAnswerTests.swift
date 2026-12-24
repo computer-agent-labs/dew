@@ -121,10 +121,8 @@ extension UISuites {
       app.colorScheme = previousScheme
     }
 
-    // In front: the credit's link takes a click only in the key window, and a background run's Dew never has one (its
-    // clicks reach the credit, the link never opens).
     s.test("lazy search: the credit's license link opens as a Dew page; the bar closes and the row isn't chosen",
-           timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
+           timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

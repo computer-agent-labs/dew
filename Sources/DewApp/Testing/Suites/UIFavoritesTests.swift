@@ -363,7 +363,7 @@ extension UISuites {
     // column has room for. Frames in light and dark through a 2 → 6 run, and frames for a short video, sampled in real time
     // (the hold is a timer).
     s.test("applets: a new Favorite row shows its empty places for a moment, then the grid settles back",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")

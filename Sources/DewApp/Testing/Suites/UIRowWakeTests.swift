@@ -332,7 +332,7 @@ extension UISuites {
     // `DEW_ROW_CONTROLS_EAGER=1` / `DEW_PREVIEW_ROWS_FULL=1` (the old paths): what's made is logged, not checked, and full
     // preview copies are checked to be full rows observing; the accessibility checks hold either way.
     s.test("sidebar: a page row makes its buttons as they first show and keeps them, with the same elements",
-           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       // At 2x on the host's Retina screen when the run asks for it (`DEW_E2E_PIXEL_2X=1`, design rule P1); nothing otherwise.
       try await PixelScreen.moveToTwoX(w, ctx)

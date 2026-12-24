@@ -141,9 +141,9 @@ extension UISuites {
       }
     }
 
-    // The real pointer only moves in a run in front (`E2EInput.hover`): a hover held back while it rests never counts.
+    // A hover held back while the pointer rests (`E2EInput.hover`) never counts.
     s.test("workspace overview: the pointer off a card, in the gap beside it, keeps that card raised, not this workspace's; ↩ goes to it",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       ctx.onCleanup { env.modals.dismiss() }

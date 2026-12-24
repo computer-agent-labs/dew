@@ -105,7 +105,7 @@ extension UISuites {
     // The before/after pictures: its menu away from home, and a click on the open favorite away from home. Asserts only
     // what the pictures need; the spec above checks what happens.
     s.test("favorites home: on screen, its tile's menu away from home and a click on the open favorite",
-           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
       let home = try await Self.favoriteHomeSetUp(ctx)
       let (w, app, tab, b) = (home.w, home.app, home.tab, home.browser)
       try await Self.favoriteLeaveByScript(ctx, home)

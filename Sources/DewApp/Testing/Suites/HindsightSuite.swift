@@ -77,7 +77,7 @@ final class HindsightSuites: E2ESuiteProvider {
           ctx.log("hindsight keep: \(costs.map { Int($0) }) ms")
         }
         s.test("hindsight: History finds a page by its words; Settings turns it on and off; the offer",
-               timeout: 90, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
+               timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
           let (_, w) = try await ctx.shell()
           let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
           let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -343,7 +343,7 @@ final class HindsightSuites: E2ESuiteProvider {
           env.modals.dismiss()
         }
         s.test("hindsight: what it kept of a page, Don't keep this site, and Settings' paused and skipped rows",
-               timeout: 90, requires: [.shellDriver, .foreground, .commandDriver, .realEngine, .fixtures]) { ctx in
+               timeout: 90, requires: [.shellDriver, .commandDriver, .realEngine, .fixtures]) { ctx in
           let (d, w) = try await ctx.shell()
           let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
           let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
