@@ -168,7 +168,12 @@ final class NavigableNSTextField: NSTextField {
   @discardableResult
   func retakeKeyboard() -> Bool {
     if givesKeyboard?() == true {
-      tookKeyboard = true
+      // A session come back (`NewPageSearchHost.attach`) has its own focusing still queued, which finds the keyboard taken
+      // and says nothing: said here, or the keys typed from now on would wait for the bar for good.
+      if !tookKeyboard, let window, CommandBarFieldRegistry.field === self, CommandBarFieldRegistry.isCurrentSession(commandBarSession) {
+        tookKeyboard = true
+        announceKeyboard(in: window)
+      }
       return true
     }
     if let window, let editor = currentEditor(), window.firstResponder === editor { return true }
