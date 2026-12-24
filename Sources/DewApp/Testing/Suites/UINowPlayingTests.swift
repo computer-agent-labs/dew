@@ -1900,6 +1900,8 @@ extension UISuites {
         }
         try await self.windowAtRest(ctx, "\(how): float settled", in: w)
         // The float stays up minimized or hidden: these are the cases with no window of Dew's to hand the keyboard to.
+        // Dew looks at the windows again up to 0.4 s after such a change: a float it then closes is seen going.
+        _ = await ctx.poll(timeout: 0.6) { !w.isVisible }
         guard ctx.expect(w.isVisible, "\(how): the float stays up") else {
           if NSApp.isHidden { NSApp.unhideWithoutActivation() }
           if p.w.isMiniaturized { p.w.deminiaturize(nil) }

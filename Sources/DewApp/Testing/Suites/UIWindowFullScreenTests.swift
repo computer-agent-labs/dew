@@ -720,7 +720,7 @@ extension UISuites {
       } else {
         try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
       }
-      try await self.windowAtRest(ctx, "full screen settled", in: w)
+      await settleWindowLayers(ctx, in: w)
       let screen = try ctx.unwrap(w.screen, "the window's screen")
       let content = try ctx.unwrap(w.contentView, "content view")
 
@@ -852,7 +852,7 @@ extension UISuites {
       try await ctx.waitUntil("\(name): the fig light's click goes full screen", timeout: 8) {
         window.styleMask.contains(.fullScreen) && times.entered >= enterStart
       }
-      try await self.windowAtRest(ctx, "\(name): full screen settled", in: window)
+      await settleWindowLayers(ctx, in: window)
       let zoom = try ctx.unwrap(window.titleBarZoomButton, "\(name): the title bar's zoom button")
       ctx.expect(!zoom.isHiddenOrHasHiddenAncestor && zoom.alphaValue > 0 && zoom.isEnabled, "\(name): in full screen the title bar has the green button",
                  "hidden \(zoom.isHidden), alpha \(zoom.alphaValue), enabled \(zoom.isEnabled)")
@@ -882,7 +882,7 @@ extension UISuites {
       try await ctx.waitUntil("\(name): out of full screen again", timeout: 8) {
         !window.styleMask.contains(.fullScreen) && times.exitEnded >= exitStart
       }
-      try await self.windowAtRest(ctx, "\(name): exited full screen settled", in: window)
+      await settleWindowLayers(ctx, in: window)
       try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
         window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
       }
@@ -1152,7 +1152,7 @@ extension UISuites {
       } else {
         try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
       }
-      try await self.windowAtRest(ctx, "full screen settled", in: w)
+      await settleWindowLayers(ctx, in: w)
       try await ctx.env.ensureForeground(w)
       app.setLeftPanel(showing: false, floating: true)
       try await self.sidebarAtRest(ctx, "floating sidebar hidden", in: w)
@@ -1189,7 +1189,7 @@ extension UISuites {
 /// Non-failing settle for cleanup and best-effort full-screen transitions. macOS moves the window and its Space itself,
 /// after the style mask changes and with no layer of Dew's in motion: on the active Space, its frame and layers held for
 /// 0.6 s.
-@MainActor private func settleWindowLayers(_ ctx: E2EContext, in window: NSWindow, timeout: TimeInterval = 3) async {
+@MainActor func settleWindowLayers(_ ctx: E2EContext, in window: NSWindow, timeout: TimeInterval = 3) async {
   var frame = NSRect.zero, still = 0
   _ = await ctx.poll(timeout: timeout, interval: 0.05) {
     let rest = window.isOnActiveSpace && window.frame == frame && (window.contentView.map { UISuites.layersAtRest(in: $0) } ?? true)

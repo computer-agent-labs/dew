@@ -458,6 +458,11 @@ extension UISuites {
       try await ctx.clickRow(d, w, t["e"])
       try await ctx.waitUntil("page e in front", timeout: 3) { d.e2eActiveTabID() == t["e"] }
       try await self.windowAtRest(ctx, "page e settled", in: w)
+      // The page takes the keyboard once it's shown, up to 100 ms after the click and later still while it loads.
+      _ = await ctx.poll(timeout: 3) {
+        guard let page = d.e2eBrowser(tabID: t["e"])?.view else { return false }
+        return (w.firstResponder as? NSView)?.isDescendant(of: page) == true
+      }
       let responder = w.firstResponder
 
       for name in ["a", "b", "c"] {

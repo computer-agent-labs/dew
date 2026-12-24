@@ -1382,7 +1382,7 @@ extension CommandTrackSuites {
         case .unattributable(let why): notAttributable.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(why)")
         }
         try await escape("Esc closes the command bar", in: w)
-        try await UISuites().windowAtRest(ctx, "after Esc", in: w)
+        await ctx.sleep(0.3)  // Past the page refresh Esc asked for: right after it, ⌘T's own waits 100 ms.
       }
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
       ctx.expect(notDirect.isEmpty, "⌘T's handler focused the field: typed keys went straight in", notDirect.joined(separator: " | "))
@@ -1576,7 +1576,7 @@ extension CommandTrackSuites {
         if c.e2eIsCommandBarOpen {
           try await escape("Esc closes the new window's bar", in: w2)
         }
-        try await UISuites().windowAtRest(ctx, "second window at rest", in: w2)
+        await ctx.sleep(0.3)  // Past the page refresh opening it asked for: right after it, ⌘T's own waits 100 ms.
         for event in Self.keyEvents("t", modifiers: .command, in: w2) + "abc".flatMap({ Self.keyEvents($0, in: w2) }) {
           E2EInput.dispatch(event)
         }
@@ -1658,7 +1658,7 @@ extension CommandTrackSuites {
           }
         }
         try await ctx.waitUntil("Esc gives the New Page up", timeout: 3) { !c.e2eIsCommandBarOpen }
-        try await UISuites().windowAtRest(ctx, "after New Page Esc", in: w)
+        await ctx.sleep(0.3)  // Past the page refresh Esc asked for: right after it, ⌘T's own waits 100 ms.
       }
       ctx.expect(inPage.isEmpty, "⌘T opened the New Page's own search, not the floating bar", inPage.joined(separator: " | "))
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))

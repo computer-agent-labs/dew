@@ -566,6 +566,8 @@ extension UISuites {
       let away = try awayFromSidebar(ctx, w)
       await E2EInput.hover(to: away, in: w)
       try await self.sidebarAtRest(ctx, "idle before stall log", in: w)
+      // The neighbors' previews are built on the main thread from 0.25 s after the switch: not a stall of what follows.
+      _ = await ctx.poll(timeout: 5) { row.swipe.view?.previewsWarmForTesting ?? true }
       row.maxStall = 0
 
       // Click: opens every time, and closes on click again.
@@ -1261,7 +1263,7 @@ extension UISuites {
         try await ctx.waitUntil(entering ? "entered full screen" : "exited full screen", timeout: 6) {
           completed && w.styleMask.contains(.fullScreen) == entering
         }
-        try await self.windowAtRest(ctx, entering ? "full screen entered" : "full screen exited", in: w)
+        await settleWindowLayers(ctx, in: w)
       }
       try await check("docked")
       app.setLeftPanel(showing: false, floating: false)
@@ -2125,6 +2127,7 @@ extension UISuites {
         try await ctx.waitUntil("scrolled: only the tile under the pointer shows a tooltip", timeout: 0.9) {
           tips() == expected()
         }
+        _ = await ctx.poll(timeout: 0.7) { tips() != expected() }  // Another tile's can still come after it.
       } else {
         _ = await ctx.poll(timeout: 0.7) { row.hoveredTile == second.id || !tips().isEmpty }
       }
@@ -2144,6 +2147,7 @@ extension UISuites {
         try await ctx.waitUntil("open again: only the tile under the pointer shows a tooltip", timeout: 0.9) {
           tips() == expected()
         }
+        _ = await ctx.poll(timeout: 0.7) { tips() != expected() }  // Another tile's can still come after it.
       } else {
         _ = await ctx.poll(timeout: 0.7) { !tips().isEmpty }
       }

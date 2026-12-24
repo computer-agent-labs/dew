@@ -360,9 +360,12 @@ extension UISuites {
       // paperclip and Send, under its edge, where a click reached the backdrop and closed the card.
       try await E2EDew.mock(ctx, "POST", "/__mock/hold-report-thread", body: ["ms": 800])
 
-      // As the person goes: Your reports, then the report's row.
+      // As the person goes: Your reports, then the report's row. The list's rows are made again once the server answers.
+      let refreshed = backend.reports.lastRefresh
       env.modals.present(.reports(code: nil))
-      try await ctx.waitUntil("the report in the list", timeout: 5) { E2EViewFrames.frame("reports.row.\(sent.code)", in: w) != nil }
+      try await ctx.waitUntil("the report in the list, refreshed", timeout: 5) {
+        backend.reports.lastRefresh != refreshed && E2EViewFrames.frame("reports.row.\(sent.code)", in: w) != nil
+      }
       try await self.windowAtRest(ctx, "reports list settled", in: w)
       let row = try ctx.unwrap(E2EViewFrames.frame("reports.row.\(sent.code)", in: w), "the row")
       await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: w)
@@ -1432,7 +1435,8 @@ extension UISuites {
       ctx.expectEqual(answerField()?.stringValue, "Half an answer", "the words kept")
       let parked = try ctx.unwrap(strips().first?.draft.items.first, "the picture kept")
       ctx.expect(parked.name == "Waiting.png" && FileManager.default.fileExists(atPath: parked.file.path), "the picture kept, its copy too")
-      // The thread made again lays out first: then Delete all files is where the click goes.
+      // The thread made again has its messages, over Delete all files, once the server answers: then it's where the click goes.
+      try await ctx.waitUntil("the answer in the thread", timeout: 5) { windowsLabels().contains { $0.contains("Still blank.png") } }
       try await self.taggedAtRest(ctx, "report.thread.deleteAttachments", "Delete all files button settled", in: w)
       try click("report.thread.deleteAttachments")
       try await ctx.waitUntil("the question", timeout: 5) {
@@ -1476,7 +1480,10 @@ extension UISuites {
       try click("reports.close")
       try await ctx.waitUntil("the list closes", timeout: 5) { env.modals.modal == nil }
       env.modals.present(.reports(code: code))
-      try await ctx.waitUntil("the thread's ✕", timeout: 5) { E2EViewFrames.frame("report.thread.close", in: w) != nil }
+      // Its ✕ is made again as its messages come.
+      try await ctx.waitUntil("the thread's messages and its ✕", timeout: 5) {
+        windowsLabels().contains("Files deleted") && E2EViewFrames.frame("report.thread.close", in: w) != nil
+      }
       try await self.windowAtRest(ctx, "reopened thread settled", in: w)
       try click("report.thread.close")
       try await ctx.waitUntil("the thread closes", timeout: 5) { env.modals.modal == nil }

@@ -290,6 +290,10 @@ extension UISuites {
       w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 640, height: frame.height), display: true)
       try await self.windowAtRest(ctx, "narrow 640 pt window settled", in: w)
       try await ctx.waitUntil("a \"…\" shows", timeout: 3) { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
+      // The two rows fold in later layouts, with nothing in motion.
+      let folding = ["topbar.titleArea", "topbar.overflow.topBar", "topbar.overflow.titleBar", "topbar.focusMode"]
+        + own.flatMap { ["topbar.own.\($0.rawValue)", "topbar.button.own.\($0.rawValue)"] }
+      try await ctx.waitUntilSteady("640 pt: what folds", interval: 0.1) { folding.map { E2EViewFrames.frames($0, in: w) } }
       let contentWidth = try ctx.unwrap(w.contentView?.bounds.width, "content width")
       let titleArea = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w), "the title's room")
       ctx.metric("buttons.narrow_title_room", Double(titleArea.width), unit: "pt")
@@ -349,6 +353,7 @@ extension UISuites {
         app.layout.leftPanelWidth = 240
         try await ctx.waitUntil("the sidebar docked and shown", timeout: 3) { app.layout.sidebarVisible && app.layout.leftPanelWidth > 0 }
         try await self.windowAtRest(ctx, "narrow sidebar docked", in: w)
+        try await ctx.waitUntilSteady("narrow sidebar: what folds", interval: 0.1) { folding.map { E2EViewFrames.frames($0, in: w) } }
         for id in ["topbar.overflow.topBar", "topbar.overflow.titleBar", "topbar.focusMode"] {
           guard let f = E2EViewFrames.frame(id, in: w) else { continue }
           ctx.expect(f.maxX <= contentWidth + 0.5, "with the sidebar: \(id) is inside the window", "\(f.maxX) of \(contentWidth)")
@@ -709,6 +714,7 @@ extension UISuites {
         app.layout.leftPanelWidth == 0 && shown("topbar.sidebarToggle") && shown("topbar.overflow.sidebar")
       }
       try await self.windowAtRest(ctx, "narrowest band row settled", in: w)
+      try await ctx.waitUntilSteady("narrowest band: the title's room", interval: 0.1) { [E2EViewFrames.frame("topbar.titleArea", in: w)] }
       let bandTitle = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w), "the page's title")
       ctx.expect(bandTitle.width >= ButtonFit.titleMinimum - 1, "the page's title keeps its room beside the band's row", "\(bandTitle.width) pt")
       ctx.capture(w, "buttons-sidebar-band")
@@ -1177,13 +1183,15 @@ extension UISuites {
         let inside = w.contentRect(forFrameRect: w.frame).size
         _ = await LagInput.dragCorner(of: w, dx: 600 - inside.width, dy: inside.height - 380)
         try await self.windowAtRest(ctx, "window narrowed", in: w)
-        let narrow = folded()
+        // The pill folds and unfolds in a later layout, with nothing in motion.
+        let narrow = await ctx.poll(timeout: 0.8) { folded() }
         w.setFrame(frame, display: true)
         try await ctx.waitUntil("sidebar docked back", timeout: 3) {
           app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled
         }
         try await self.windowAtRest(ctx, "window widened", in: w)
-        return (narrow, !folded(), app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
+        let unfolded = await ctx.poll(timeout: 0.8) { !folded() }
+        return (narrow, unfolded, app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
       }
       // The side panel and split screen phases fold the pill while narrow and unfold it as the sidebar comes back: they
       // test a fold. One page alone doesn't fold at the window's least width: with the sidebar hidden the pill follows
@@ -1445,6 +1453,10 @@ extension UISuites {
         // four of the person's own and the title's least width all fit.
         w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
         try await self.windowAtRest(ctx, "640 pt settled", in: w)
+        _ = await ctx.poll(timeout: 0.8) { overflow() }  // Folds in a later layout, with nothing in motion.
+        try await ctx.waitUntilSteady("640 pt: the right-hand buttons", interval: 0.1) {
+          (builtIns + ["topbar.overflow.topBar", "topbar.buttons"]).map { E2EViewFrames.frames($0, in: w) }
+        }
         ctx.expect(overflow(), "at 640 pt with four of the person's own, the top bar folds into a \"…\"")
         expectInsideCluster("640 pt")
         for scheme in [ColorSchemeSetting.dark, .light] {
@@ -1467,6 +1479,7 @@ extension UISuites {
       let bad2 = try await WindowLayoutScan.during(w) {
         w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
         try await self.windowAtRest(ctx, "docked 640 pt settled", in: w)
+        _ = await ctx.poll(timeout: 0.8) { overflow() }  // As above.
         ctx.expect(overflow(), "docked sidebar, 640 pt: the top bar folds into a \"…\"")
         w.setFrame(wide, display: true)
         try await ctx.waitUntil("the sidebar docked again", timeout: 3) {
