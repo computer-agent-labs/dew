@@ -438,7 +438,10 @@ extension UISuites {
       try await ctx.waitUntil("closing the Side Page returns Ask Dew beside navigation", timeout: 4) {
         guard let ask = button("dewAgent"), let back = button("back"),
               let column = E2EViewFrames.frame("sidebar", in: w) else { return false }
-        return column.contains(ask) && column.contains(back) && abs(ask.midY - back.midY) <= 1
+        // In the column across, as the header's other controls are checked above: the header's rows sit over the column's
+        // top, not inside its frame.
+        let across = column.minX..<column.maxX
+        return across.contains(ask.midX) && across.contains(back.midX) && abs(ask.midY - back.midY) <= 1
       }
       await ctx.sleep(0.4)
       ctx.capture(w, "sidebar-after-split")
