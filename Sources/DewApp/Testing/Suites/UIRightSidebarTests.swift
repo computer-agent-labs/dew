@@ -1017,7 +1017,7 @@ extension UISuites {
     // inline right toggle hides/reveals with the top bar and the returning left toggle stays above the drag surface
     // and receives genuine clicks.
     s.test("sidebar on the right: inline toggle hides with top bar and Right to Left toggle stays clickable",
-           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       try await ctx.env.ensureForeground(w)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1116,7 +1116,7 @@ extension UISuites {
     }
 
     s.test("sidebar on the right: Side-page actions use the split icon and respect command icon overrides",
-           timeout: 90, requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       try await ctx.env.ensureForeground(w)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

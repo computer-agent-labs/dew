@@ -588,7 +588,7 @@ extension UISuites {
     }
 
     s.test("peek open: a plain click to another site shows its card before Chromium makes its browser (DEW_PEEK_OPEN_OLD=1: made first), its page loads in it where it opened, and Undo brings it back the same way",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let old = ProcessInfo.processInfo.environment["DEW_PEEK_OPEN_OLD"] == "1"

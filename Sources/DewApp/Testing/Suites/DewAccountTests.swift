@@ -1228,7 +1228,7 @@ final class DewAccountSuites: E2ESuiteProvider {
       }
 
       s.test("Account tab: Delete account asks first, ⏎ doesn't delete, then deletes on the server and keeps every workspace and page",
-             requires: ui.union([.foreground])) { ctx in
+             requires: ui) { ctx in
         try await E2EDew.resetMock(ctx)
         let backend = try E2EDew.backend(ctx)
         let (_, w) = try await ctx.shell()

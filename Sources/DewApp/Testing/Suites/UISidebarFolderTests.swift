@@ -19,7 +19,7 @@ extension UISuites {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
     s.test("folders: New Folder from the empty space's menu; pages dragged in sit on its card in line with its icon; closed, the shown page peeks out; ✓ asks, then one Undo",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       // The people's sidebar: its workspace row's swipe previews once made a second row for the folder, whose own name

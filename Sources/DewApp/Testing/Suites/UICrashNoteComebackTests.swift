@@ -15,7 +15,7 @@ private struct Frames: Decodable { var frames: Int; var usual: Double; var long:
 extension UISuites {
   func addCrashNoteTests(_ s: E2ESuite) {
     s.test("crashnote: after Dew quit unexpectedly the note shows under the pages, before the update card; Show report opens Finder on the report; never twice",
-           requires: [.shellDriver, .foreground]) { ctx in
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let bundleID = try ctx.unwrap(Bundle.main.bundleIdentifier, "bundle id")
@@ -100,7 +100,7 @@ extension UISuites {
 
   func addComebackTests(_ s: E2ESuite) {
     s.test("comeback: a page freed to save memory shows its last picture at once with the light sweep until its live page has painted, then hands over; the band keeps its color",
-           requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let comebacks = app.runtime.comebacks

@@ -738,7 +738,7 @@ extension UISuites {
     }
 
     s.test("workspace title: opens Workspace Settings beside it; the name and icon are edited there (Return saves, Esc reverts, ⌥W focuses the name)",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

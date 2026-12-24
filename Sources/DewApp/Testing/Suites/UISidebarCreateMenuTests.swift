@@ -136,7 +136,7 @@ extension UISuites {
     // Favorites at the bottom, until a hover redrew the title: it only took its content's size when the title drew, which
     // could come first (`DewPopoverHostingController`). Rounds at different delays once the settings stop moving. Then its glass
     // and rim stayed short, the content running past the bubble's outline.
-    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell.union([.foreground])) { ctx in
+    s.test("sidebar create menu: a new workspace's icon picker opens at its full size", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -200,7 +200,7 @@ extension UISuites {
     }
 
     s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Agent hub",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -396,7 +396,7 @@ extension UISuites {
     }
 
     s.test("sidebar create menu: a page dropped on the corner + starts a workspace with it; the row opening and closing keeps the target",
-           requires: shell.union([.foreground])) { ctx in
+           requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -433,7 +433,7 @@ extension UISuites {
     // workspace's tile; one that only closes the settings goes through. (A longer name made its screenshots' paths too
     // long.)
     s.test("sidebar create menu: a new workspace is canceled by Esc or a click outside, not once it's in use",
-           timeout: 120, requires: shell.union([.foreground])) { ctx in
+           timeout: 120, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.classicSidebarSwitchShown()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

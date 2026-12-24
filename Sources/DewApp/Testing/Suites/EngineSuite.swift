@@ -717,7 +717,7 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       // MARK: Media & permissions
-      s.test("media: getUserMedia → requestsMediaCapture → allow → live fake camera+mic", requires: web.union([.foreground])) { ctx in
+      s.test("media: getUserMedia → requestsMediaCapture → allow → live fake camera+mic", requires: web) { ctx in
         try ctx.requireSystemMedia(["microphone", "camera"])
         try ctx.forgetMediaPermission()
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gum.html"))
@@ -802,7 +802,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.log("renderer: \(r["webgl"]["renderer"].brief()), webgpu: \(r["webgpu"].brief())")
       }
 
-      s.test("media: WebRTC loopback (canvas source) — frames + getStats bytes", requires: web.union([.foreground])) { ctx in
+      s.test("media: WebRTC loopback (canvas source) — frames + getStats bytes", requires: web) { ctx in
         // A MediaStream assigned during load can hold Chromium's load event until media flows. Start after the
         // fixture is ready, so ICE failures reach the existing transport diagnostics instead of a load timeout.
         let br = try await ctx.openBrowser(try ctx.fixture("/media/webrtc.html", ["auto": "0"]))
@@ -1447,7 +1447,7 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(pre.count >= 4, "pre-dispatch sees every keyDown", "\(pre.count)")
       }
 
-      s.test("keys: a shortcut whose key-up goes elsewhere doesn't eat that letter's next press in the page", requires: web.union([.foreground])) { ctx in
+      s.test("keys: a shortcut whose key-up goes elsewhere doesn't eat that letter's next press in the page", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html"))
         br.handle.focusContent()
         try await ctx.click("#text", in: br)

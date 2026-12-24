@@ -608,7 +608,7 @@ extension UISuites {
     }
 
     s.test("mini-window: ⌥⌘N's quick search: the bar floats alone; Esc opens nothing; an address opens in a mini-window",
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")

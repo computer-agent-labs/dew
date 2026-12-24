@@ -106,7 +106,7 @@ extension DewAccountSuites {
   }
 
   func addSetupTests(_ s: E2ESuite) {
-    let ui: Set<E2ERequirement> = [.fixtures, .shellDriver, .foreground]
+    let ui: Set<E2ERequirement> = [.fixtures, .shellDriver]
 
     s.test("setup: Later on each optional page sets its defaults and still offers the default browser", requires: ui) { ctx in
       try await E2EDew.resetMock(ctx)
@@ -1194,7 +1194,7 @@ extension DewAccountSuites {
     }
 
     s.test("setup: a new account gets its card's look from its user id, on the Welcome card and in Settings › Account",
-           requires: ui) { ctx in
+           requires: ui.union([.foreground])) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
       let (_, w) = try await ctx.shell()
@@ -1512,7 +1512,7 @@ extension DewAccountSuites {
     }
 
     s.test("setup: a declined Keychain prompt says so on the page, Try again brings the passwords, the page never ends silently",
-           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+           requires: [.fixtures, .shellDriver]) { ctx in
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
       let (_, w) = try await ctx.shell()
@@ -1557,7 +1557,7 @@ extension DewAccountSuites {
     }
 
     s.test("setup: Chrome's data kept by macOS → its folder's Authorize panel; closed, the page offers Files & Folders, waits, then goes on",
-           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+           requires: [.fixtures, .shellDriver]) { ctx in
       guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap(E2EDew.app, "app")
@@ -1631,7 +1631,7 @@ extension DewAccountSuites {
     }
 
     s.test("setup: SigmaOS here comes right after the default browser; nothing of it is read before Bring it over, then its folder's Authorize panel and Touch ID; its workspaces, pinned pages, Side Pages, tags, passwords and history come over",
-           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+           requires: [.fixtures, .shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap(E2EDew.app, "app")
       let importer = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.importer, "importer")
@@ -1812,7 +1812,7 @@ extension DewAccountSuites {
     // Back from a wait went straight back to it (the page followed the flow every 150 ms), and a wait
     // went on behind the sign-in card after signing out (an inline flow counted as always on screen).
     s.test("setup: back, signing out (even signing back in) or going on while it waits for a switch stops the wait; nothing comes in behind",
-           requires: [.fixtures, .shellDriver, .foreground]) { ctx in
+           requires: [.fixtures, .shellDriver]) { ctx in
       guard ImportBrowser.macOSProtectsBrowserData else { try ctx.skip("macOS before 27 doesn't keep Chrome's data") }
       try await E2EDew.resetMock(ctx)
       let backend = try E2EDew.backend(ctx)
