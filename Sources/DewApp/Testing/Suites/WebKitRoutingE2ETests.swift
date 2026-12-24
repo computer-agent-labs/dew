@@ -761,7 +761,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       s.test("canvas: a ⌘⌥-click Peek from the Chromium page made by Back is white beside its content, and still is once kept as a page (the same page)",
-             timeout: 120, requires: web.union([.foreground])) { ctx in
+             timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let (tab, c) = try await Self.switchedBack(ctx, app, d, w)
         let mode = app.commandSystem?.env.shortcuts.mappingMode
@@ -1092,7 +1092,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       s.test("the page's real context menu (Chromium's and WebKit's): Open in WebKit or Chromium on any page, Safari and another browser only on a listed page; picking Open in WebKit moves the page",
-             timeout: 150, requires: web.union([.foreground])) { ctx in
+             timeout: 150, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let others = ["Open in Safari", "Open in Brave"]
         let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html", alt: true)
@@ -1170,7 +1170,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       s.test("a selection in a WebKit page: its menu has Dew's Search item for the person's engine in place of WebKit's Search With",
-             timeout: 120, requires: web.union([.foreground])) { ctx in
+             timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let settings = try ctx.unwrap(app.commandSystem?.env.settings, "command settings")
         let engine = settings.settings.preferredSearchEngine
@@ -1195,7 +1195,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       s.test("a WebKit page that fails to load: its error card offers Open in Chromium, as a button and on a right-click; the button loads the failed address in Chromium",
-             timeout: 120, requires: web.union([.foreground])) { ctx in
+             timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
         let down = try ctx.unwrap(f.comebackOrigin, "comeback origin").appending(path: "nav/b.html")
@@ -1790,7 +1790,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
       }
 
       s.test("downloads: the WebKit page's context menu Download Linked File saves through Dew's downloads", timeout: 90,
-             requires: web.union([.foreground])) { ctx in
+             requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let folder = try Self.downloadsFolder(ctx, app)
         let (tab, b) = try await Self.open(ctx, app, d, w, "/downloads/")

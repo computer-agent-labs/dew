@@ -14,7 +14,7 @@ extension UISuites {
   func addLiquidGlassTests(_ s: E2ESuite) {
     // Not "full screen" in the name: background mode skips those (`E2EBackground`).
     s.test("liquid glass: the frame and the sidebar show what's behind the window, with no setting; the solid frame is the frame color",
-           requires: [.shellDriver, .captures, .foreground]) { ctx in
+           requires: [.shellDriver, .captures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }
@@ -199,7 +199,7 @@ extension UISuites {
     }
 
     s.test("liquid glass: a mini-window's background is glass, light or dark",
-           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       if !LiquidGlass.isAvailable { try ctx.skip("Liquid Glass needs macOS 26") }
       if MaxGlass.drawsFlat { try ctx.skip("our flat color shows here (Reduce Transparency, or a macOS ours can't draw on): no glass to see through") }

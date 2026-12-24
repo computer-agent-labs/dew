@@ -158,7 +158,7 @@ extension UISuites {
     }
 
     s.test("loading bar: the main content is in and an image never arrives: the pill is full and the top bar shows Reload, while the engine still loads",
-           timeout: 60, requires: web.union([.foreground])) { ctx in
+           timeout: 60, requires: web) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tree = try await ctx.workspace(d, "Looks done", tree: [("page", [])], urls: [try ctx.fixture("/engine/main-content.html")])

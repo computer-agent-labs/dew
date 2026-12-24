@@ -271,7 +271,7 @@ extension UISuites {
     }
 
     // A player in a cross-origin frame: clicked, it has the keys; a click back in the page's own text gives them back.
-    s.test("video keys: a player in another site's frame has Space until a click in the page", timeout: 120, requires: req) { ctx in
+    s.test("video keys: a player in another site's frame has Space until a click in the page", timeout: 120, requires: req.subtracting([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       closeLazySearchAfter(ctx)

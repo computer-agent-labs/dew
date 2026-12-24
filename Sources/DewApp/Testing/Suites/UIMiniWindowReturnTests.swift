@@ -181,7 +181,7 @@ extension UISuites {
     }
 
     s.test("mini-window: a link from another app whose page is already open in the workspace links go to: Done closes it as its close light does, the page kept where it was and not shown",
-           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
