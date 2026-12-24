@@ -240,7 +240,8 @@ extension UISuites {
       guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real clicks needed") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let ids = try await ctx.workspace(d, "Title bar drag", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      let ids = try await ctx.workspace(d, "Title bar drag", tree: [("t", []), ("s", [])],
+                                        urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
       try await ctx.clickRow(d, w, ids["t"])
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["t"]), "tab id")), "tab")
@@ -285,6 +286,134 @@ extension UISuites {
       // Back takes no first click (a click on it in an inactive window only brings the window forward): last, in front.
       try await ctx.env.ensureForeground(w)
       try await press("topbar.back", "back") { tab.liveState.canGoForward }
+
+      // With the address in the docked sidebar, at Default spacing, its navigation row sits over the column's top (on the
+      // gaps from the stoplights): a press on the top edge of back, reload and Ask Dew runs each as a press in its middle
+      // does, and the pointer there lights back up. AppKit gives a view no click or hover outside its parent's frame.
+      do {
+        let (edgePlacement, edgeAddress, edgeSpacing) = (app.sidebarPlacement, app.preferences.addressBarInSidebar, app.sidebarSpacing)
+        let restoreEdge: @MainActor () -> Void = {
+          if app.buttonEditing.isEditing { app.buttonEditing.isEditing = false }
+          if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+          app.sidebarSpacing = edgeSpacing
+          app.setBoolPreference(.addressBarInSidebar, edgeAddress)
+          app.sidebarPlacement = edgePlacement
+        }
+        ctx.onCleanup { restoreEdge() }
+        app.sidebarPlacement = .left
+        app.setBoolPreference(.addressBarInSidebar, true)
+        app.sidebarSpacing = .default
+        app.setLeftPanel(showing: true, floating: false)
+        try await ctx.loadFixture(browser, "/theme/blue.html")
+        try await ctx.waitUntil("the sidebar's back shows", timeout: 5) {
+          guard tab.liveState.canGoBack, let back = E2EViewFrames.frame("topbar.back", in: w),
+                let sidebar = E2EViewFrames.frame("sidebar", in: w) else { return false }
+          return back.midX > sidebar.minX && back.midX < sidebar.maxX
+        }
+        await ctx.sleep(0.6)
+        w.setFrame(start, display: true)
+        try await ctx.env.ensureForeground(w)
+        // Back lights up with the pointer on its top edge.
+        let back = try ctx.unwrap(E2EViewFrames.frame("topbar.back", in: w), "the sidebar's back")
+        RealPointer.move(to: NSPoint(x: back.midX, y: back.minY - 40), in: w)
+        await ctx.sleep(0.4)
+        RealPointer.move(to: NSPoint(x: back.midX, y: back.maxY - 0.5), in: w)
+        let lit = await ctx.poll(timeout: 1.5) {
+          (w.contentView?.superview?.hitTest(NSPoint(x: back.midX, y: back.midY)) as? TopBarTrackingNSView)?.isHovering == true
+        }
+        ctx.expect(lit, "the sidebar's back lights up with the pointer on its top edge", NSStringFromRect(back))
+        // Beside the buttons, at the same height, a press is still the top bar's: a drag there moves the window.
+        let reload = try ctx.unwrap(E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w), "the sidebar's reload")
+        let askDew = try ctx.unwrap(E2EViewFrames.frame("topbar.dewAgent", in: w), "the sidebar's Ask Dew")
+        let beside = NSPoint(x: (reload.maxX + askDew.minX) / 2, y: back.maxY - 0.5)
+        let besideHit = w.contentView?.superview?.hitTest(beside)
+        ctx.expect(besideHit is TopBarChromeNSView, "beside the sidebar's buttons, at their top edge, a press is the top bar's",
+                   "\(beside): \(besideHit.map { "\(type(of: $0))" } ?? "-")")
+        @MainActor func dragged() -> Bool { abs(w.frame.minX - start.minX - 40) <= 2 && abs(w.frame.minY - start.minY + 40) <= 2 }
+        for attempt in 1...2 where !dragged() {
+          // Twice at most: in the macOS 26 VM a posted press can reach neither the app nor the window server.
+          if attempt == 2 {
+            w.setFrame(start, display: true)
+            await ctx.sleep(3)
+          }
+          await RealPointer.press(at: beside, in: w, wobble: 40)
+          await ctx.sleep(0.3)
+          ctx.log("drag \(attempt) beside the sidebar's buttons from \(beside): \(moved())")
+        }
+        ctx.expect(dragged(), "a drag beside the sidebar's buttons, at their top edge, moves the window with the pointer", moved())
+        w.setFrame(start, display: true)
+        await ctx.sleep(0.4)
+        @MainActor func pressTopEdge(_ id: String, _ what: String, ran: @MainActor () async -> Bool) async throws {
+          let control = try await ctx.visibleControl(id, in: w, what)
+          let at = NSPoint(x: control.midX, y: control.maxY - 0.5)
+          let hit = w.contentView?.superview?.hitTest(at).map { "\(type(of: $0))".prefix(40) } ?? "-"
+          await RealPointer.press(at: at, in: w, wobble: 0)
+          let didRun = await ran()
+          ctx.log("\(what) at \(control), pressed on its top edge at \(at) (\(hit)): ran \(didRun), \(moved())")
+          ctx.expect(didRun, "\(what): a press on its top edge runs it", "\(control), pressed at \(at), hit \(hit)")
+          ctx.expect(w.frame == start, "\(what): the window stays", moved())
+          w.setFrame(start, display: true)
+        }
+        try await pressTopEdge("topbar.back", "the sidebar's back") { await ctx.poll(timeout: 2) { tab.liveState.canGoForward } }
+        await ctx.sleep(0.4)
+        _ = try await ctx.js(browser, "window.e2eReloaded = false")
+        try await pressTopEdge("topbar.button.arrow.clockwise", "the sidebar's reload") {
+          for _ in 0..<30 {
+            if let marker = try? await ctx.js(browser, "typeof window.e2eReloaded"), "\(marker)".contains("undefined") { return true }
+            await ctx.sleep(0.1)
+          }
+          return false
+        }
+        await ctx.sleep(0.4)
+        @MainActor func pressAskDew(_ what: String) async throws {
+          try await pressTopEdge("topbar.dewAgent", "the sidebar's Ask Dew\(what)") {
+            await ctx.poll(timeout: 2) { app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant }
+          }
+          if app.rightPanel.isShowingOrOpening { app.toggleSideView(.assistant) }
+          _ = await ctx.poll(timeout: 3) { !app.rightPanel.isShowingOrOpening }
+          await ctx.sleep(0.6)
+        }
+        try await pressAskDew("")
+        // At Spacious the row is in the column; back at Default it reaches over again (no shell layout comes for either).
+        for spacing in [SidebarSpacing.spacious, .default] {
+          app.sidebarSpacing = spacing
+          await ctx.sleep(0.8)
+          try await pressAskDew(" at \(spacing.title)")
+        }
+        // A split page and Customize Buttons take the row out of the sidebar and put it back: the sidebar's frame stays,
+        // so nothing it shows moves while the page or the buttons do.
+        let side = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["s"]), "side page id")), "side page")
+        let workspace = try ctx.unwrap(app.currentWorkspace, "workspace")
+        if !side.displayInSideView { app.actions.toggleTabInSideView(side) }
+        app.actions.setPrimary(tab, in: workspace)
+        app.actions.setSecondary(side, in: workspace)
+        if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
+        _ = await ctx.poll(timeout: 3) { !app.rightPanel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+        let steps: [(String, @MainActor () -> Void, @MainActor () -> Bool)] = [
+          ("a split page opens", { app.toggleSplitScreen() }, { app.splitScreenShowsSideTab }),
+          ("Customize Buttons turns on", { app.buttonEditing.isEditing = true }, { app.buttonEditing.isEditing }),
+          ("Customize Buttons turns off", { app.buttonEditing.isEditing = false }, { !app.buttonEditing.isEditing }),
+          ("the split page closes", { app.toggleSplitScreen() }, { !app.rightPanel.isShowingOrOpening }),
+          ("Customize Buttons turns on", { app.buttonEditing.isEditing = true }, { app.buttonEditing.isEditing }),
+          ("Customize Buttons turns off", { app.buttonEditing.isEditing = false }, { !app.buttonEditing.isEditing }),
+        ]
+        for (what, act, done) in steps {
+          let before = E2EViewFrames.frame("sidebar", in: w)
+          var seen: [CGRect] = []
+          act()
+          for _ in 0..<100 {
+            if let frame = E2EViewFrames.frame("sidebar", in: w), frame != seen.last { seen.append(frame) }
+            await ctx.sleep(0.01)
+          }
+          ctx.expect(done(), "\(what)")
+          ctx.expect(seen.allSatisfy { $0 == before }, "\(what): the sidebar's frame stays",
+                     "\(before.map(NSStringFromRect) ?? "-") → \(seen.map(NSStringFromRect).joined(separator: ", "))")
+        }
+        restoreEdge()
+        _ = await ctx.poll(timeout: 3) { !app.rightPanel.isShowingOrOpening }
+        await ctx.sleep(0.8)
+      }
 
       // The floating panel's sidebar button (its header, over the top bar), on the right and the left, at rest; then the
       // docked sidebar's own, 0.15 s after that click pinned the panel, while the sidebar still slides in under a still

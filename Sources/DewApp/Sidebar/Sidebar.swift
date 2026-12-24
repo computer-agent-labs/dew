@@ -16,7 +16,12 @@ import DewCore
 /// note. The page column lists the current workspace.
 @MainActor
 final class Sidebar: NSView {
-  weak var addressBar: TitlePill? { didSet { needsLayout = true } }
+  weak var addressBar: TitlePill? {
+    didSet {
+      needsLayout = true
+      placeAgainForReach()
+    }
+  }
 
   /// Its controls are in the accessibility tree only while it shows (`place`).
   private var accessibilityShown = false
@@ -210,9 +215,17 @@ final class Sidebar: NSView {
     reportFrame()
   }
 
-  /// Sliding or fading out it takes no clicks: its frame still stands where it showed.
+  /// Sliding or fading out it takes no clicks: its frame still stands where it showed. In the strip the docked frame
+  /// reaches up for the navigation row (`headerReach`), only the row's buttons take one: beside them the press is the
+  /// top bar's, as without the strip (its drag and double-click).
   override func hitTest(_ point: NSPoint) -> NSView? {
-    slidingOut == nil && edgeFade.away == nil ? super.hitTest(point) : nil
+    guard slidingOut == nil && edgeFade.away == nil, let hit = super.hitTest(point) else { return nil }
+    // The strip: docked and landed, the frame's top `placedReach` (the floating panel's header, and the docking glide's,
+    // sit over the column too, and take their own clicks).
+    guard placedReach > 0, shownPlacement == .docked, docking == nil, convert(point, from: superview).y < placedReach else {
+      return hit
+    }
+    return addressBar.map { hit.isDescendant(of: $0.sidebarNavigation) } == true ? hit : nil
   }
 
   private func setParked(_ parked: Bool) {
@@ -303,6 +316,7 @@ final class Sidebar: NSView {
       self.needsLayout = true
       for view in [self.workspaceTitle, self.actionsRow] as [NSView] { view.needsLayout = true }
       self.rowTitle?.needsLayout = true
+      self.placeAgainForReach()
     }
     addSubview(panelShadow)
     addSubview(panelBackground)
@@ -460,6 +474,34 @@ final class Sidebar: NSView {
   static let controlsAboveTop: CGFloat = 19
   static let askDewKeyTop: CGFloat = 4
   static let askDewKeyBottom: CGFloat = 2
+  /// With the address in the sidebar: the navigation row's top under the column's top (over it, less than 0):
+  /// `controlsToNavigation` from the header row's stoplights to Ask Dew's key (one chrome block).
+  static var navigationTop: CGFloat {
+    1 + rowTopExtra - controlsAboveTop + DewSidebarSpacing.current.controlsToNavigation - askDewKeyTop
+  }
+
+  /// How far the docked frame reaches over its column's top: as far as the navigation row does with the address in
+  /// the sidebar (at Default spacing). AppKit gives a view's controls no click, hover or tooltip outside its bounds, so
+  /// the frame takes in all of the row's buttons; what's drawn stays at the column's places. From the settings, not
+  /// from where the row is: while a split page or Customize Buttons takes the row away the frame stays as it is, so
+  /// nothing in it moves (in the strip with no row a press is the top bar's: `hitTest`).
+  private var headerReach: CGFloat { app.sidebarAddressSelected ? max(0, -Self.navigationTop) : 0 }
+  /// The reach the docked frame was placed with (`place`, `landDocking`).
+  private var placedReach: CGFloat = 0
+
+  /// A docked frame: its column, taller by `reach` at the top.
+  private static func reaching(_ column: CGRect, by reach: CGFloat) -> CGRect {
+    CGRect(x: column.minX, y: column.minY - reach, width: column.width, height: column.height + reach)
+  }
+
+  /// A new spacing or address setting that needs another reach: the shell places the frame again (it doesn't lay out
+  /// for either). Until then what's drawn is at the column's places all the same.
+  private func placeAgainForReach() {
+    guard shownPlacement == .docked, docking == nil, headerReach != placedReach else { return }
+    var root = superview
+    while let view = root, !(view is RootView) { root = view.superview }
+    root?.needsLayout = true
+  }
 
   /// The visible edge above the page column's first part (the address field, or the header row's buttons with the
   /// address on top), this far above the column's top.
@@ -719,11 +761,16 @@ final class Sidebar: NSView {
     let placementChanged = !holds && placement != (shownPlacement ?? placement)
     // The slide in from past the edge keeps its curve; only what the new placement changes (its frame, its panel) is
     // put there at once, off screen, first: dropping the whole motion popped the sidebar in where it should slide.
-    let slide = motion
-    let motion = placementChanged && !wasShown ? nil : motion
+    // A new reach (the spacing or the address's place changed, `headerReach`) moves nothing on screen: docked and shown
+    // before and after, the frame and what's in it go there at once, or the parts moving on the frame's curve and those
+    // set at once would part by the reach while it runs.
+    let reachMoves = placement == .docked && shownPlacement == .docked && wasShown && shown && headerReach != placedReach
+    let slide = reachMoves ? nil : motion
+    let motion = reachMoves || (placementChanged && !wasShown) ? nil : motion
     let panel: CGRect? = placement == .floating ? geometry.floatingSidebarPanel : nil
     let column = placement == .floating ? geometry.floatingSidebarColumn : geometry.dockedSidebarColumn
-    let frame = panel ?? column
+    if panel == nil { placedReach = headerReach }
+    let frame = panel ?? Self.reaching(column, by: placedReach)
     placeHeader(geometry, panel: panel, motion: motion)
     panelHeader.panelShown = shown && panel != nil
     // Hidden: past the window's edge (its own side's), its shadow too.
@@ -932,9 +979,11 @@ final class Sidebar: NSView {
     // segment still covered would show no stoplights.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    LayerMotion.set(self, frame: docking.column, animation: nil)
-    columnRect = CGRect(origin: .zero, size: docking.column.size)
-    laidInside = InsideKey(size: docking.column.size, column: columnRect, placement: .docked, onRight: onRight)
+    placedReach = headerReach
+    let landed = Self.reaching(docking.column, by: placedReach)
+    LayerMotion.set(self, frame: landed, animation: nil)
+    columnRect = CGRect(origin: CGPoint(x: 0, y: docking.column.minY - landed.minY), size: docking.column.size)
+    laidInside = InsideKey(size: landed.size, column: columnRect, placement: .docked, onRight: onRight)
     relayout(nil)
     panelBackground.isHidden = true
     panelShadow.isHidden = true
@@ -1385,7 +1434,7 @@ final class Sidebar: NSView {
         // `controlsToNavigation` from the header row's stoplights to Ask Dew's key (one chrome block), and `blockGap`
         // from the key to the field.
         let spacing = DewSidebarSpacing.current
-        let navY = c.minY + 1 + Self.rowTopExtra - Self.controlsAboveTop + spacing.controlsToNavigation - Self.askDewKeyTop
+        let navY = c.minY + Self.navigationTop
         nav.frame = CGRect(x: left, y: navY, width: columnWidth, height: Metrics.topBarRowHeight)
         top = nav.frame.maxY - Self.askDewKeyBottom + spacing.blockGap
       }
