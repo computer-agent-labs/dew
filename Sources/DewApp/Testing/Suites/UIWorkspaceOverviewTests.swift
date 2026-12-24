@@ -771,12 +771,37 @@ extension UISuites {
       // The row lit, and the card's empty fill under its rows (clear of its edge, its outline and the list's fade).
       let rowPart = row.insetBy(dx: 12, dy: 6)
       let fillPart = NSRect(x: cardFrame.minX + 24, y: cardFrame.minY + 24, width: cardFrame.width - 48, height: 40)
+      // The fill's ease, as Core Animation draws it (its layer's presentation each few ms): window captures can go quiet
+      // for longer than the raise right after the pointer moves, so they show how much it changes, not how.
+      let cardView = try ctx.unwrap(E2EViewFrames.tagged(card(second.ws), in: w)?.view.superview as? WorkspaceOverviewSheet.CardView,
+                                    "the other card's view")
+      let fillLayer = try ctx.unwrap(cardView.subviews.first { $0 is WorkspaceOverviewSheet.Surface && $0.frame == cardView.bounds }?.layer,
+                                     "the card's fill")
+      @MainActor func rgba(_ color: CGColor?) -> [CGFloat] {
+        guard let color = color?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil),
+              let c = color.components, c.count >= 4 else { return [] }
+        return Array(c.prefix(4))
+      }
+      @MainActor func distance(_ a: [CGFloat], _ b: [CGFloat]) -> CGFloat {
+        a.count == 4 && b.count == 4 ? zip(a, b).map { abs($0 - $1) }.max() ?? 0 : 0
+      }
+      let fillFrom = rgba(fillLayer.backgroundColor)
       let stream = try await E2EWindowStream.start(w, maxFrames: 160)
       // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
       ctx.onCleanup { _ = await stream.stop() }
       try await ctx.waitUntil("the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
       let t0 = ProcessInfo.processInfo.systemUptime
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      var fillPartWay: [String] = []
+      let fillDone = await ctx.poll(timeout: 2, interval: 0.004) {
+        let to = rgba(fillLayer.backgroundColor), full = distance(fillFrom, to)
+        guard full > 0 else { return false }
+        let done = 1 - distance(rgba(fillLayer.presentation()?.backgroundColor), to) / full
+        if done > 0.15 && done < 0.85 {
+          fillPartWay.append(String(format: "%.0f ms %.0f%%", (ProcessInfo.processInfo.systemUptime - t0) * 1000, done * 100))
+        }
+        return done >= 0.999
+      }
       try await ctx.waitUntil("the pointer's row is highlighted", timeout: 3) { WorkspaceOverviewState.shown?.highlightedPage == two }
       await ctx.sleep(0.6)
       // The window's frames, in its own coordinates (the parts' window frames, bottom-left origin).
@@ -821,9 +846,12 @@ extension UISuites {
         kept += 1
       }
       ctx.expect(lit.full >= 8, "the row's highlight shows", String(format: "%.0f levels", lit.full))
+      // No frame shows the row part way. The window stream sends nothing for a little over 0.1 s after the pointer moves,
+      // so this catches only a fade longer than that gap, not one that runs with the card's quick raise.
       ctx.expect(litMid.isEmpty, "the row is lit at once, not faded in with the card's raise", litMid.joined(separator: ", "))
-      ctx.expect(fill.full >= 2 && !fillMid.isEmpty, "the card's fill still eases up",
-                 String(format: "%.0f levels, part way: %@", fill.full, fillMid.joined(separator: ", ")))
+      ctx.expect(fill.full >= 2, "the card's fill changes with the raise", String(format: "%.0f levels", fill.full))
+      ctx.expect(fillDone && !fillPartWay.isEmpty, "the card's fill eases up, as Core Animation draws it",
+                 "part way: \(fillPartWay.joined(separator: ", ")); reached: \(fillDone)")
     }
 
     s.test("workspace overview: a page held on the strip's edge brings in the cards past it and drops on one, its own card out of sight",
