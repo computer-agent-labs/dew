@@ -342,10 +342,14 @@ final class ImportSystem {
     flow.profiles = []
     flow.profile = nil
     flow.excludedProfiles = []
+    flow.reviewedProfiles = []
+    flow.scanRun = nil
+    flow.cancelFlag = nil
     flow.profileScans = [:]
     flow.scan = nil
     flow.scanTask = nil
     flow.sigmaOS = nil
+    flow.accessCheck?.cancel()
     flow.accessCheck = nil
     flow.scanning = false
     flow.panelFolders = []
@@ -412,7 +416,7 @@ final class ImportSystem {
   /// Continue from Pick your profiles to What comes over.
   func continueFromProfiles(_ flow: ImportFlow) {
     guard flow.stage == .profiles, !flow.includedProfiles.isEmpty else { return }
-    flow.stage = .confirm
+    flow.confirmProfiles()
     if flow.singleImport { startImport(flow) }
   }
 
@@ -440,7 +444,7 @@ final class ImportSystem {
       let allowed = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) == nil }.value
       // Taken back since SigmaOS's last read: forgotten, its heads-up stays and Bring it over asks again.
       if !allowed, browser == .sigmaOS, let self { SigmaOSFolderAccess.noteRefused(in: self.defaults) }
-      guard allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
+      guard !Task.isCancelled, allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
       flow.access = .ready
       self.scan(flow)
     }
@@ -462,7 +466,8 @@ final class ImportSystem {
 
   /// Only `profile` of the selected browser (the others unticked).
   func selectProfile(_ profile: ImportProfile, in flow: ImportFlow) {
-    flow.excludedProfiles = Set(flow.profiles.map(\.id)).subtracting([profile.id])
+    flow.confirmProfiles()
+    flow.excludedProfiles = flow.reviewedProfiles.subtracting([profile.id])
     flow.recount()
   }
 
@@ -939,7 +944,8 @@ final class ImportSystem {
   /// Dew without asking). Dropped once the wait ends here.
   func keepForRelaunch(_ flow: ImportFlow) {
     guard let browser = flow.browser else { return }
-    PendingImport(browser: browser, types: Array(flow.selectedTypes), inline: flow.inline, date: Date()).save(in: defaults)
+    PendingImport(browser: browser, types: Array(flow.selectedTypes), inline: flow.inline, date: Date(),
+                  excludedProfiles: flow.excludedProfiles).save(in: defaults)
   }
 
   /// An import a "Quit & Reopen" left waiting (taken once; ignored after 10 minutes).
@@ -954,6 +960,7 @@ final class ImportSystem {
     guard let pending = PendingImport.load(from: defaults), !pending.inline, let pending = takePendingImport() else { return }
     presentImport(browser: pending.browser)
     if let flow = carriedFlow ?? flow {
+      flow.excludedProfiles = pending.excludedProfiles ?? []
       flow.selectedTypes = Set(pending.types).intersection(pending.browser.supportedTypes)
       if flow.access == .ready { startImport(flow) }
     }
@@ -965,9 +972,14 @@ final class ImportSystem {
   /// reads off the main actor with progress, applies, then shows the result. A declined prompt or a stop never ends
   /// silently: `flow.problem` says what wasn't imported and why, and offers to retry or go on without it.
   func startImport(_ flow: ImportFlow, types: Set<ImportDataType>? = nil) {
-    guard let browser = flow.browser, flow.stage != .importing else { return }
+    guard let browser = flow.browser, flow.stage != .importing, flow.stage != .profiles else { return }
+    if !flow.scanning, flow.needsProfileChoice {
+      flow.problem = nil
+      flow.stage = .profiles
+      return
+    }
     // Every profile unticked: nothing is read (not the first profile by default).
-    guard !(flow.showsProfiles && flow.includedProfiles.isEmpty) else { return }
+    guard !flow.allProfilesExcluded else { return }
     // Kinds counted empty are left out (nothing to read, no prompt for them).
     let types = (types ?? flow.selectedTypes).filter { flow.kind(of: $0)?.count != 0 }
     guard !types.isEmpty else {
@@ -1010,15 +1022,21 @@ final class ImportSystem {
     }
     let importer = reader
     let modalID: UUID? = if case .syncBrowserView = env.modals.modal { env.modals.modalID } else { nil }
-    // The profiles' count hasn't landed (the import goes on the moment macOS lets Dew in, or a click came first): it
-    // waits for that count (or starts one), which lists every profile and ticks them all, so the import doesn't read
-    // the first alone. The count reads off the main actor: listing a folder macOS protects can bring up its prompt.
-    let count = flow.profiles.isEmpty ? (flow.scanTask ?? scan(flow)) : nil
+    // A grant or an early click can put the count after confirmation. Check the result before
+    // reading any profile, including when a rescan found a profile that wasn't offered before.
+    let count = flow.scanning || flow.profiles.isEmpty ? (flow.scanTask ?? scan(flow)) : nil
+    let run = flow.scanRun
     Task { @MainActor [weak self] in
       await count?.value
-      // The count found the folder still kept from Dew (`blocked` said so and went back a step): nothing to read.
+      guard flow.cancelFlag === cancel, flow.scanRun == run else { return }
       guard flow.stage == .importing else {
         flow.progress = nil
+        return
+      }
+      if flow.needsProfileChoice || flow.allProfilesExcluded {
+        flow.progress = nil
+        flow.cancelFlag = nil
+        flow.stage = cancel.isCancelled || !flow.showsProfiles ? .confirm : .profiles
         return
       }
       // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
@@ -1383,6 +1401,7 @@ struct PendingImport: Codable, Equatable {
   var types: [ImportDataType]
   var inline: Bool
   var date: Date
+  var excludedProfiles: Set<String>?
 
   static let key = "browserImport.pending"
 
@@ -1529,10 +1548,22 @@ final class ImportFlow {
 
   /// Two or more profiles: the pages tick them.
   var showsProfiles: Bool { profiles.count > 1 }
+  /// A grant can reveal more profiles than the person saw, even on a retry.
+  @ObservationIgnored var reviewedProfiles: Set<String> = []
+  var needsProfileChoice: Bool {
+    showsProfiles && profiles.contains { !reviewedProfiles.contains($0.id) }
+  }
+
+  func confirmProfiles() {
+    reviewedProfiles = Set(profiles.map(\.id))
+    stage = .confirm
+  }
+
   /// The browser's default profile goes into Personal (or its only one, or none listed).
   func goesToPersonal(_ profile: ImportProfile?) -> Bool { profile == nil || profile!.isDefault || profiles.count <= 1 }
-  /// No kind, or (profiles shown) no profile, is ticked: there's nothing to bring over.
-  var nothingSelected: Bool { selectedTypes.isEmpty || (showsProfiles && includedProfiles.isEmpty) }
+  /// No kind or no profile is ticked: there's nothing to bring over.
+  var nothingSelected: Bool { selectedTypes.isEmpty || allProfilesExcluded }
+  var allProfilesExcluded: Bool { !profiles.isEmpty && includedProfiles.isEmpty }
   /// The ticked profiles, in order.
   var includedProfiles: [ImportProfile] { profiles.filter { !excludedProfiles.contains($0.id) } }
   func isIncluded(_ profile: ImportProfile) -> Bool { !excludedProfiles.contains(profile.id) }
