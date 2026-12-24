@@ -1,4 +1,5 @@
 import CryptoKit
+import OSLog
 import XCTest
 @testable import DewCore
 
@@ -87,6 +88,8 @@ final class UpdatesTests: XCTestCase {
     }
     XCTAssertEqual(AppVersion.build(info: info), 5)
     XCTAssertFalse(AppVersion.isTestBuild(info: info))
+    // A line kept on test builds stays at debug, which macOS drops, everywhere else.
+    XCTAssertEqual(OSLogType.keptOnTestBuilds(info: info), .debug)
     // Sync sends the same build (its own copy of the rule, in a file the iPhone app shares).
     XCTAssertEqual(LiveSyncFormat.build(info: info), 5)
 
@@ -98,6 +101,8 @@ final class UpdatesTests: XCTestCase {
     XCTAssertEqual(AppVersion.build(info: test), 403)
     XCTAssertEqual(LiveSyncFormat.build(info: test), 403)
     XCTAssertTrue(AppVersion.isTestBuild(info: test))
+    // Notice, which macOS keeps, so a report's log carries it.
+    XCTAssertEqual(OSLogType.keptOnTestBuilds(info: test), .default)
     test["DewReleaseLabel"] = "0.0.4-preview.x"
     XCTAssertEqual(AppVersion.display(info: test), "0.0.4")
     // Its way-back: the copy's own build.
@@ -107,6 +112,7 @@ final class UpdatesTests: XCTestCase {
     XCTAssertEqual(AppVersion.build(info: back), 395)
     XCTAssertEqual(LiveSyncFormat.build(info: back), 395)
     XCTAssertFalse(AppVersion.isTestBuild(info: back))
+    XCTAssertEqual(OSLogType.keptOnTestBuilds(info: back), .debug)
     for wrong in ["403.ca0wf", "403.", "1.2.3.4", "$(CURRENT_PROJECT_VERSION)"] {
       test["CFBundleVersion"] = wrong
       XCTAssertNil(AppVersion.build(info: test), wrong)
