@@ -33,10 +33,14 @@ enum E2EBackground {
   static let devCopy = TestLaunch.backgroundSpace == nil && TestLaunch.devSpace != nil
 
   /// Why a test is not run in background mode (nil = run it).
-  static func skipReason(testName: String) -> String? {
+  static func skipReason(_ test: E2ETestCase) -> String? {
     guard enabled else { return nil }
-    let n = testName.lowercased()
-    if n.contains("picture-in-picture") || n.contains(" pip") || n.contains("pip:") || n.contains("meet-like") {
+    let n = test.name.lowercased()
+    // Either spelling ("auto picture in picture: …"), for a test with a page to play a video in: one that only names it (a
+    // Settings switch) shows no float.
+    let pip = n.replacingOccurrences(of: "-", with: " ").contains("picture in picture") || n.contains(" pip")
+      || n.contains("pip:") || n.contains("meet-like")
+    if pip, test.requirements.contains(.fixtures) {
       return "background mode (--e2e-background): Picture-in-Picture windows appear on every desktop"
     }
     if n.contains("fullscreen") || n.contains("full screen") {
