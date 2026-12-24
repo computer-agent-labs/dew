@@ -32,7 +32,8 @@ args = parser.parse_args()
 prefixes = {str(args.app.absolute()) + '/Contents/', str(args.app.resolve()) + '/Contents/'}
 paths = profile_paths(args.profile) if args.profile else None
 remaining = []
-for line in subprocess.check_output(['ps', '-axo', 'pid=,command='], text=True).splitlines():
+# Other processes' command lines are their own bytes, not always UTF-8 (a test name cut inside a character, say).
+for line in subprocess.check_output(['ps', '-axo', 'pid=,command='], encoding='utf-8', errors='replace').splitlines():
     parts = line.strip().split(None, 1)
     if len(parts) == 2 and any(parts[1].startswith(p) for p in prefixes):
         if paths is None or in_profile(parts[1], paths):

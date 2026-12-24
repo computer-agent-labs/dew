@@ -49,7 +49,7 @@ def in_profile(command, paths):
 def processes():
     """[(pid, ppid, command)] of every process."""
     out = []
-    for line in subprocess.check_output(['ps', '-axww', '-o', 'pid=,ppid=,command='], text=True).splitlines():
+    for line in subprocess.check_output(['ps', '-axww', '-o', 'pid=,ppid=,command='], encoding='utf-8', errors='replace').splitlines():
         parts = line.strip().split(None, 2)
         if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
             out.append((int(parts[0]), int(parts[1]), parts[2]))
@@ -326,7 +326,7 @@ def is_data_file(path, profile):
 def open_data_files(pid, profile):
     """The data root's database files the process holds open (`lsof`); None when lsof can't say."""
     try:
-        out = subprocess.run(['lsof', '-n', '-P', '-Fn', '-p', str(pid)], capture_output=True, text=True, timeout=20).stdout
+        out = subprocess.run(['lsof', '-n', '-P', '-Fn', '-p', str(pid)], capture_output=True, encoding='utf-8', errors='replace', timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     names = [line[1:] for line in out.splitlines() if line.startswith('n')]

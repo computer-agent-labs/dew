@@ -140,5 +140,26 @@ class BuildManifest(unittest.TestCase):
             self.assertEqual(len(data['sourceRevision']), 40)
 
 
+
+class ProcessDrain(unittest.TestCase):
+    def test_reads_command_lines_that_are_not_utf8(self):
+        # Another process's command line is its own bytes: a test name with ⌘ in it, cut in the middle of the character,
+        # read with the test Macs' C locale. The tested app's own process still counts.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            app, profile, tools, output = tmp / 'Dew.app', tmp / 'profile', tmp / 'bin', tmp / 'process-drain.json'
+            tools.mkdir()
+            (tools / 'ps').write_bytes(b'#!/bin/sh\n'
+                                       b'printf \'  7 /bin/zsh run-e2e.sh --launch-phase autofill/list: zoom \\342\\214\\n\'\n'
+                                       b'printf \'  8 %s/Contents/MacOS/Dew --e2e=autofill/list: \\342\\214\\230+ --user-data-dir=%s\\n\' "$APP" "$PROFILE"\n')
+            (tools / 'ps').chmod(0o755)
+            env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'], APP=str(app), PROFILE=str(profile),
+                       LC_ALL='C', LANG='C')
+            run = subprocess.run([sys.executable, str(TOOLS / 'check-process-drain.py'), str(app), str(output), '--profile', str(profile)],
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertNotIn(b'Traceback', run.stderr, run.stderr.decode('utf-8', 'replace'))
+            self.assertEqual(run.returncode, 1)
+            self.assertEqual(json.loads(output.read_text()), {'remainingCount': 1, 'remainingPIDs': [8]})
+
 if __name__ == '__main__':
     unittest.main()

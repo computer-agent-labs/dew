@@ -39,7 +39,7 @@ def app_processes(app, paths):
     """(main pids, helper pids) of this app bundle for this profile."""
     roots = {str(app.absolute()), str(app.resolve())}
     main, helpers = [], []
-    for line in subprocess.check_output(['ps', '-axww', '-o', 'pid=,command='], text=True).splitlines():
+    for line in subprocess.check_output(['ps', '-axww', '-o', 'pid=,command='], encoding='utf-8', errors='replace').splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) != 2 or not parts[0].isdigit() or not in_profile(parts[1], paths):
             continue
