@@ -7,7 +7,8 @@ import DewCore
 private final class Sizes { var samples = 0; var off = 0; var seen = Set<String>() }
 
 /// Whether a menu began tracking (set from its notification, on the main thread).
-private final class MenuTracking: @unchecked Sendable { var began = false }
+/// A context menu's run: that it began and ended, and the item it ran, if any (by its title).
+private final class MenuTracking: @unchecked Sendable { var began = false; var ended = false; var chosen: String? }
 
 /// What the pin's run-loop observer read: when, and the controls drawn then (`drawn(in:)`).
 private final class PinSamples { var list: [(time: TimeInterval, controls: [(id: String, frame: NSRect)])] = [] }
@@ -418,10 +419,18 @@ extension UISuites {
       await glide(from: NSPoint(x: 0.5, y: height / 2), to: onRow, in: w)
       await ctx.sleep(0.3)
       let tracking = MenuTracking()
-      let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { _ in
-        tracking.began = true
-      }
-      ctx.onCleanup { NotificationCenter.default.removeObserver(observer) }
+      let observers = [
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { _ in
+          tracking.began = true
+        },
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { _ in
+          tracking.ended = true
+        },
+        NotificationCenter.default.addObserver(forName: NSMenu.didSendActionNotification, object: nil, queue: nil) { note in
+          tracking.chosen = (note.userInfo?["MenuItem"] as? NSMenuItem)?.title
+        },
+      ]
+      ctx.onCleanup { observers.forEach { NotificationCenter.default.removeObserver($0) } }
       post(.rightMouseDown, onRow, in: w, button: .right)
       await ctx.sleep(0.05)
       post(.rightMouseUp, onRow, in: w, button: .right)
@@ -432,7 +441,19 @@ extension UISuites {
       await key(4)
       await ctx.sleep(0.2)
       await key(36)
-      try await ctx.waitUntil("Change Icon opens the picker", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+      do {
+        try await ctx.waitUntil("Change Icon opens the picker", timeout: 3) { windowShowing("iconPicker.tab.Icons") != nil }
+      } catch {
+        // What the menu and the app did with "Ch" and Return, for a failure that doesn't come back on its own.
+        let front = NSWorkspace.shared.frontmostApplication
+        ctx.log("""
+          no picker: the menu \(tracking.ended ? "closed" : "still open"), running \(tracking.chosen.map { "\"\($0)\"" } ?? "nothing"); \
+          Dew active \(NSApp.isActive), front app \(front?.bundleIdentifier ?? "none"), key window \
+          \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"), the picker's item \
+          \(app.sidebar.iconPickerItemID.map { $0 == folder.id ? "the folder" : "another" } ?? "none")
+          """)
+        throw error
+      }
       await ctx.sleep(0.4)
       let (pw, iconsTab) = try ctx.unwrap(windowShowing("iconPicker.tab.Icons"), "the picker")
       let tabInW = w.convertPoint(fromScreen: pw.convertPoint(toScreen: NSPoint(x: iconsTab.midX, y: iconsTab.midY)))
