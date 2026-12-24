@@ -1625,7 +1625,7 @@ extension UISuites {
     // each page its own, across pages and workspaces: with the caret back after it in Classic, at rest in Modern (Dew
     // keeps its single keys) until its search is asked for. A page a workspace switch opened stays too once typed in.
     s.test("settings: Allow multiple empty pages keeps what's typed in each empty page",
-           timeout: 90, requires: shell.union([.foreground])) { ctx in
+           timeout: 90, requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")

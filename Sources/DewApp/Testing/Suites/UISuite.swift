@@ -2083,7 +2083,7 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
       }
 
-      s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver, .foreground])) { ctx in
+      s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver])) { ctx in
         let (d, w) = try await ctx.shell()
         let c = E2EDrivers.commands!
         let ct = try await ctx.workspace(d, "Cmd", tree: [("a", [])])
