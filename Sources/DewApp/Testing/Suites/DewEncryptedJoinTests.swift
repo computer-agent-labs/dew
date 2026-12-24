@@ -545,6 +545,179 @@ final class DewEncryptedJoinSuites: E2ESuiteProvider {
         try await click("setup.primary", "Let's go")
         try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
       }
+
+      // Setup's code field and the recovery page's entry, as a new Mac on an encrypted account meets them: each left out
+      // of captures (Dew's own and another process's) with the window kept in, however setup's step is left.
+      s.test("the new Mac's code field in setup is left out of other apps' captures, the window kept in, however the step is left",
+             timeout: 300, requires: [.fixtures, .shellDriver, .captures]) { ctx in
+        try DewSyncSuites.refusePrivateRun(ctx)
+        guard WindowCaptureHiding.masksLayers else { try ctx.skip("before macOS 26.6 the whole window is left out (recovery-code has the test for that)") }
+        try await E2EDew.resetMock(ctx)
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "join-captures@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let me = backend.config.deviceID
+        let restore = DewAccountSuites.SetupRestore(app: app)
+        LiveKeyRequests.forgetCounts(in: app.defaults)
+        WindowCaptureHiding.inAutomatedRuns = true
+        ctx.onCleanup {
+          WindowCaptureHiding.inAutomatedRuns = false
+          app.onboarding = nil
+          await restore.restore()
+          LiveKeyRequests.forgetCounts(in: app.defaults)
+          for tab in app.library.allTabs where tab.isRecoveryCodePage { app.actions.removeTab(tab, userInitiated: false, canUndo: false) }
+          app.commandSystem?.env.modals.dismiss()
+          backend.account.logOut()
+          await DewAccountSuites.waitForWindowToSettle(w, ctx)
+        }
+        /// Once the step has settled: the window still in captures, and setup's code field, when it shows, left out of a
+        /// capture of the window (none of `typed` read there) while the step's title is in.
+        @MainActor func expectKept(_ what: String, typed: [String] = []) async throws {
+          await E2ESecretCaptures.expectWindowKept(ctx, w, what)
+          guard E2EViewFrames.frame("setup.joinSync.box", in: w) != nil, app.onboarding?.joinUsesCode == true else { return }
+          try await E2ESecretCaptures.expectLeftOut(ctx, w, "setup.joinSync.box", what + ": the code field", secret: typed,
+                                                    kept: SyncJoinColumn.title)
+        }
+        @MainActor func click(_ id: String, _ what: String) async throws {
+          let f = try await ctx.visibleControl(id, in: w, what)
+          await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        }
+        @MainActor func row(_ id: String) async throws -> JSONValue? {
+          (try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? [])
+            .first { $0["collection"].string == SyncJoin.collection && $0["id"].string == id }
+        }
+        let now = { Date().timeIntervalSince1970 * 1000 }
+        @MainActor func push(_ device: String, _ fields: [String: Any]) async throws {
+          let change: [String: Any] = ["collection": SyncJoin.collection, "id": me, "set": fields.mapValues { [$0, now()] as [Any] }]
+          _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": device, "changes": [change]])
+        }
+        @MainActor func asked() async throws -> String? {
+          let r = try await row(me)
+          return r?["deleted"].bool == false ? r?["fields"]["commit"].string : nil
+        }
+        try await E2EDew.mock(ctx, "POST", "/__mock/encrypted-sync", body: ["email": email, "on": true])
+        sync.setAutoSync([.session], showNotification: false)
+        try await ctx.waitUntil("the account's key made", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.serverSeals && live.hasHistoryKey && live.canMakeRecoveryCode
+        }
+        let account = try ctx.unwrap(sync.currentAccountID, "the account")
+        ctx.onCleanup { app.defaults.removeObject(forKey: AppServices.joinPageOpenedKey(account)) }
+        let key = try ctx.unwrap(try live.keyStore?.load(account: account.uuidString), "the key")
+        let recovery = RecoveryCode.generate()
+        ctx.expect(await live.keepRecoveryCode(recovery), "a recovery code made")
+        try await ctx.waitUntil("the recovery code kept", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.recoveryMade != nil
+        }
+        @MainActor func dropKey() {
+          live.keyStore?.delete(account: account.uuidString)
+          sync.setAutoSync([], showNotification: false)
+          LiveKeyRequests.forgetCounts(in: app.defaults)
+          app.defaults.set(true, forKey: AppServices.joinPageOpenedKey(account))
+        }
+        @MainActor func shortSetup() async throws -> OnboardingSystem {
+          let setup = try DewAccountSuites.makeSetup(app, dock: DewAccountSuites.RecordingDock(), keychain: E2EScriptedKeychain(answers: []), ctx)
+          setup.defaultBrowserForSnapshots = URL(fileURLWithPath: "/Applications/Safari.app")
+          setup.allowsDockChange = false
+          app.onboarding = setup
+          setup.follow(.short)
+          _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "the short setup's first page", timeout: 5)
+          try await DewAccountSuites.waitForSetupCard(w, app, ctx)
+          sync.setAutoSync([.session], showNotification: false)
+          try await ctx.waitUntil("waiting for the key", timeout: 30, poll: 0.3) {
+            await live.syncNow()
+            return live.needsHistoryKey && setup.model.path == [.defaultBrowser, .joinSync, .welcome]
+          }
+          try await click("setup.notNow", "Not now")
+          _ = try await ctx.visibleControl("setup.page.joinSync", in: w, "the wait's step")
+          return setup
+        }
+
+        // A. Setup's code field, left four ways.
+        dropKey()
+        _ = try await shortSetup()
+        try await expectKept("the key wait's step, with the numbers")
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        let madeUp = RecoveryCode.generate()   // typed, never used
+        let field = try ctx.unwrap(E2ESecretCaptures.masked("setup.joinSync.box", in: w).first, "the masked field")
+        w.makeFirstResponder(field)
+        await E2EInput.type(madeUp.display, in: w)
+        try await expectKept("the code field, a code typed", typed: madeUp.groups)
+        try await E2ESecretCaptures.expectReadableUnmasked(ctx, w, field, "the code field", secret: madeUp.groups)
+        try await click("setup.joinSync.skip", "Skip for now")
+        _ = try await ctx.visibleControl("setup.page.welcome", in: w, "on to the welcome")
+        try await expectKept("skipped with the field shown: the welcome")
+        try await click("setup.primary", "Let's go")
+        try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+        try await expectKept("set up after a skip")
+
+        dropKey()
+        let s2 = try await shortSetup()
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        try await expectKept("the code field again")
+        try await click("setup.joinSync.useMac", "Use your other Mac")
+        try await expectKept("back to the numbers")
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        let entry = try ctx.unwrap(s2.joinCode, "the code's model")
+        entry.entry = recovery.display
+        try await ctx.waitUntil("Use code takes it", timeout: 3) { entry.canUse }
+        try await expectKept("the right code in the field", typed: recovery.groups)
+        try await click("setup.joinSync.primary", "Use code")
+        _ = try await ctx.visibleControl("setup.page.welcome", in: w, "the right code: welcome")
+        try await expectKept("the right code used: the welcome")
+        try await click("setup.primary", "Let's go")
+        try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+        try await expectKept("set up by the code")
+
+        dropKey()
+        _ = try await shortSetup()
+        var commit: String?
+        try await ctx.waitUntil("asked", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          commit = try await asked()
+          return commit != nil
+        }
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        try await expectKept("the code field, the other Mac asked")
+        let answerer = SyncJoin.Answerer()
+        try await push("e2e-old-mac", ["answer": answerer.answer, "by": "e2e-old-mac", "byName": "MacBook Pro"])
+        var pub: String?, nonce: String?
+        try await ctx.waitUntil("this Mac revealed its key", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          let r = try await row(me)
+          pub = r?["fields"]["pub"].string
+          nonce = r?["fields"]["nonce"].string
+          return pub != nil && nonce != nil
+        }
+        try await expectKept("the other Mac answered, the field still shown")
+        let sealed = try ctx.unwrap(answerer.seal(key, commit: try ctx.unwrap(commit, "commit"), pub: pub!, nonce: nonce!,
+                                                  account: account.uuidString, device: me), "sealed")
+        try await push("e2e-old-mac", ["sealed": sealed])
+        try await ctx.waitUntil("the key came", timeout: 30, poll: 0.3) {
+          await live.syncNow()
+          return live.hasHistoryKey && !live.needsHistoryKey
+        }
+        await ctx.sleep(1)
+        try await expectKept("the key came by the other Mac's Allow with the field shown")
+        if app.onboarding != nil, E2EViewFrames.frame("setup.primary", in: w) != nil {
+          try await click("setup.primary", "Let's go")
+          try await ctx.waitUntil("set up", timeout: 5) { app.onboarding == nil }
+        }
+        try await expectKept("set up by Allow")
+
+        dropKey()
+        _ = try await shortSetup()
+        try await click("setup.joinSync.useCode", "Use recovery code")
+        try await expectKept("the code field once more")
+        app.onboarding = nil
+        await ctx.sleep(1)
+        try await expectKept("setup ended another way with the field shown")
+      }
     }]
   }
 }

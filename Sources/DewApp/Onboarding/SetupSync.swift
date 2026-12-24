@@ -132,6 +132,8 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
     field.focusRingType = .none
     DewType.track(field, 15, design: .monospaced)
     field.delegate = self
+    // Out of other apps' captures from its first frame (`WindowCaptureHiding`): what's typed in it is the code.
+    WindowCaptureHiding.hide(field, Self.hidesSecrets)
     box.addSubview(digits)
     box.addSubview(field)
     ViewAnchors.tag(box, "setup.joinSync.box")
@@ -205,7 +207,7 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
     if shownCode != usesCode {
       let first = shownCode == nil
       shownCode = usesCode
-      setSharing(hidden: usesCode && (!AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns))
+      setSharing(hidden: usesCode && Self.hidesSecrets)
       if usesCode, !first { window?.makeFirstResponder(field) }
     }
   }
@@ -258,19 +260,24 @@ final class SyncJoinColumn: SetupPageColumn, NSTextFieldDelegate {
     return true
   }
 
-  /// The window is to be kept out of other apps' captures while the code's field is on screen in it
-  /// (`WindowCaptureHiding`).
+  /// The code's field is left out of other apps' captures (`WindowCaptureHiding.hide`); an automated run keeps it in, for
+  /// its own screenshots, unless a test that checks this turns it on.
+  private static var hidesSecrets: Bool { !AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns }
+
+  /// Where macOS can't leave out only the field (`WindowCaptureHiding.masksLayers` false): the window is to be kept out of
+  /// other apps' captures while the code's field is on screen in it.
   private var hidesFromCaptures = false
 
   private func setSharing(hidden: Bool) {
     hidesFromCaptures = hidden
+    WindowCaptureHiding.hide(field, Self.hidesSecrets)
     WindowCaptureHiding.update(self, wants: hidden)
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     // Out of its window with setup's card (setup ending another way than its next step) lets the window go too.
-    setSharing(hidden: window != nil && system.joinUsesCode && (!AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns))
+    setSharing(hidden: window != nil && system.joinUsesCode && Self.hidesSecrets)
   }
 
   override func viewDidHide() {

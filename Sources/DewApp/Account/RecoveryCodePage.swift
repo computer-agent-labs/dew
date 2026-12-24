@@ -24,7 +24,8 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
   private let entryField = NSSecureTextField()
   /// The rows of the current section, top to bottom, each with the room above it.
   private var rows: [(view: NSView, gap: CGFloat, height: (CGFloat) -> CGFloat, width: CGFloat?)] = []
-  /// The window is to be kept out of other apps' captures while this page is on screen in it (`WindowCaptureHiding`).
+  /// Without the capture mask: the window is to be kept out of other apps' captures while this page is on screen in it
+  /// (`WindowCaptureHiding`).
   private var hidesFromCaptures = false
   private(set) var topInset: CGFloat = 0
 
@@ -52,6 +53,8 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
       field.focusRingType = .none
       DewType.track(field, 15, design: .monospaced)
       field.delegate = self
+      // Out of other apps' captures from its first frame (`WindowCaptureHiding`): what's typed in it is the code.
+      WindowCaptureHiding.hide(field, Self.hidesSecrets)
     }
     ViewAnchors.tag(scroll, "recovery.page")
     observation = StateObservation(value: { [weak self] in self?.reads() ?? Reads() }, changed: { [weak self] _ in self?.rebuild() })
@@ -275,6 +278,8 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
     add(step("①", RecoveryCodePageModel.makeStep, done: r.code != nil), gap: 24)
     if let code = r.code {
       let shown = text(code, size: 20, weight: .medium, mono: true)
+      // The code itself: out of other apps' captures before it's ever on screen (`WindowCaptureHiding`).
+      WindowCaptureHiding.hide(shown, Self.hidesSecrets)
       shown.alignment = .center
       shown.isSelectable = true
       shown.setAccessibilityLabel("Recovery code: \(code.split(separator: "-").joined(separator: ", "))")
@@ -433,11 +438,15 @@ final class RecoveryCodePage: NSView, NSTextFieldDelegate {
 
   // MARK: Other apps' captures
 
-  /// While the code is on screen, and while the code is typed on a Mac without the key: only while this page is on
-  /// screen in its window (`WindowCaptureHiding`).
+  /// The code and the fields it's typed in are left out of other apps' captures (`WindowCaptureHiding.hide`); an
+  /// automated run keeps them in, for its own screenshots, unless a test that checks this turns it on.
+  private static var hidesSecrets: Bool { !AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns }
+
+  /// Where macOS can't leave out only those (`WindowCaptureHiding.masksLayers` false), the whole window, while the code is
+  /// on screen and while the code is typed on a Mac without the key: only while this page is on screen in its window.
   private func updateSharing() {
-    hidesFromCaptures = (model.code != nil || model.section == .entry)
-      && (!AppDelegate.isAutomatedRun || WindowCaptureHiding.inAutomatedRuns)
+    hidesFromCaptures = (model.code != nil || model.section == .entry) && Self.hidesSecrets
+    for field in [checkField, entryField] as [NSTextField] { WindowCaptureHiding.hide(field, Self.hidesSecrets) }
     WindowCaptureHiding.update(self, wants: hidesFromCaptures)
   }
 }
