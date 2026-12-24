@@ -516,7 +516,10 @@ extension UISuites {
       /// The mean luminance of each band outside each side of `shape` (window, bottom-left), over the middle 60 % of that
       /// side. The shape's bounds go out to whole device pixels first: a moving shape's edge falls part way into a pixel,
       /// and a band reaching into that pixel reads the shape's own antialiased edge as a shadow.
-      @MainActor func strips(_ shape: NSRect) throws -> [String: [Double]] {
+      /// Below and above a moving shape (`path`, in the window), the bands cover only the part of that middle where the
+      /// shape reaches its bounds (within a device pixel): mid-pour the shape can end in a half circle, and past its
+      /// lowest stretch the band lies several points under the curve, on the sidebar beyond the shadow.
+      @MainActor func strips(_ shape: NSRect, path: CGPath?) throws -> [String: [Double]] {
         let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
         let height = w.contentView?.bounds.height ?? w.frame.height
         let scale = CGFloat(image.width) / w.frame.width
@@ -529,24 +532,35 @@ extension UISuites {
           return p.values.reduce(0, +) / Double(p.values.count)
         }
         let v = r.insetBy(dx: 0, dy: r.height * 0.2), h = r.insetBy(dx: r.width * 0.2, dy: 0)
+        /// The stretch of `h` along which the shape comes within a device pixel of its bottom (or top) bound.
+        func reach(bottom: Bool) -> (minX: CGFloat, width: CGFloat) {
+          guard let path else { return (h.minX, h.width) }
+          let y = bottom ? shape.minY + 1 / scale : shape.maxY - 1 / scale
+          let xs = stride(from: h.minX, through: h.maxX, by: 0.5 / scale).filter { path.contains(CGPoint(x: $0, y: y)) }
+          guard let lo = xs.first, let hi = xs.last, hi - lo >= 1 / scale else { return (h.minX, h.width) }
+          return (lo, hi - lo)
+        }
+        let below = reach(bottom: true), above = reach(bottom: false)
         var out: [String: [Double]] = [:]
         for (a, b) in bands {
           out["left", default: []].append(mean(NSRect(x: r.minX - b, y: v.minY, width: b - a, height: v.height)))
           out["right", default: []].append(mean(NSRect(x: r.maxX + a, y: v.minY, width: b - a, height: v.height)))
-          out["bottom", default: []].append(mean(NSRect(x: h.minX, y: r.minY - b, width: h.width, height: b - a)))
-          out["top", default: []].append(mean(NSRect(x: h.minX, y: r.maxY + a, width: h.width, height: b - a)))
+          out["bottom", default: []].append(mean(NSRect(x: below.minX, y: r.minY - b, width: below.width, height: b - a)))
+          out["top", default: []].append(mean(NSRect(x: above.minX, y: r.maxY + a, width: above.width, height: b - a)))
         }
         return out
       }
-      /// The row's shape now, in the window (bottom-left): at rest its frame, held its moving shape's bounds.
-      @MainActor func shapeRect(at t: Double?) throws -> NSRect {
+      /// The row's shape now, in the window (bottom-left): at rest its frame, held its moving shape's bounds and outline.
+      @MainActor func shapeRect(at t: Double?) throws -> (rect: NSRect, path: CGPath?) {
         let f = try ctx.unwrap(row.rowFrameInWindow, "the row's frame")
         let wh = w.contentView?.bounds.height ?? w.frame.height
         let rest = NSRect(x: f.minX, y: wh - f.maxY, width: f.width, height: f.height)
-        guard let t, let source = view.dripSourceForTests else { return rest }
-        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitle.bubble / 2, row: view.bounds,
-                                        rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path.boundingBoxOfPath
-        return view.convert(box, to: nil)
+        guard let t, let source = view.dripSourceForTests else { return (rest, nil) }
+        let path = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitle.bubble / 2, row: view.bounds,
+                                         rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path
+        let o = view.convert(NSPoint.zero, to: nil), u = view.convert(NSPoint(x: 1, y: 1), to: nil)
+        var toWindow = CGAffineTransform(a: u.x - o.x, b: 0, c: 0, d: u.y - o.y, tx: o.x, ty: o.y)
+        return (view.convert(path.boundingBoxOfPath, to: nil), path.copy(using: &toWindow))
       }
       @MainActor func clickIcon() async throws {
         let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
@@ -579,8 +593,8 @@ extension UISuites {
             await E2EInput.hover(to: rig.away, in: w)
           }
           await ctx.sleep(held == nil ? 0.8 : 0.6)
-          let r = try shapeRect(at: held)
-          let out = try strips(r)
+          let (r, path) = try shapeRect(at: held)
+          let out = try strips(r, path: path)
           let name = held.map { "\(closing ? "closing" : "pour")-\(Int(($0 * 100).rounded()))" } ?? "rest"
           self.keepCrop(ctx, w, r, name: "glass-shadow-\(name)-\(scheme.rawValue)")
           view.dripHeldAt = nil
@@ -592,7 +606,7 @@ extension UISuites {
             try await Self.closeRow(rig)
           }
           await ctx.sleep(0.4)
-          let closed = try strips(r)
+          let closed = try strips(r, path: path)
           /// How much darker each band outside `side` is with the row out.
           func depths(_ side: String) -> [Double] { zip(closed[side] ?? [], out[side] ?? []).map { $0.0 - $0.1 } }
           for side in ["left", "right", "bottom", "top"] {
