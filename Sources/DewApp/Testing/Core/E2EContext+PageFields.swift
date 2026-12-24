@@ -4,8 +4,8 @@
 import AppKit
 import DewCore
 
-// A page's text field from E2E: its view, focusing a field in it and typing into it (with the key-window override that
-// typing needs in background runs). Shared by the typing suites (KeyboardTypingSuites)
+// A page's text field from E2E: its view, focusing a field in it and typing into it (with a key-window override for a
+// foreground run that lost the front). Shared by the typing suites (KeyboardTypingSuites)
 // and the account suites (DewAccountTests), in a file of its own so the suites the app runs build without the
 // typing suites, which wait for their surface there.
 extension E2EContext {
@@ -24,7 +24,9 @@ extension E2EContext {
   }
 
   /// Types `text`: real posted key events when the app is in front; otherwise straight to the window while it reports
-  /// itself key (so Chromium handles and re-dispatches the keys as in the foreground).
+  /// itself key. That is no stand-in for the front: a window that never really became key leaves the page's view without
+  /// Chromium's focus, so the keys don't reach a page field, and these keys skip Dew's own key monitor. Tests that type
+  /// into a page keep `.foreground`.
   func typeKeys(_ text: String, in w: NSWindow) async {
     if NSApp.isActive && w.isKeyWindow {
       await E2EInput.type(text, in: w, interval: 0.03)

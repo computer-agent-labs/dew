@@ -2078,7 +2078,7 @@ extension CommandTrackSuites {
     }
 
     s.test("command bar: ⌘T's first frame has the New Page, the page left behind hidden after it", timeout: 90,
-           requires: web.union([.foreground, .inProcessGPU, .captures])) { ctx in
+           requires: web.union([.inProcessGPU, .captures])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -2126,9 +2126,10 @@ extension CommandTrackSuites {
 
     // ⌘ arrows in a page's field move the caret, and Dew runs nothing after: Chromium reports the move handled. The second
     // pass matches arrow keys whatever fn macOS gives them, so without that ⌘← would toggle the sidebar and ⌘↓ switch
-    // workspace as the caret moved. Real key events.
+    // workspace as the caret moved. Key events posted to the app: a ⌘ key reaches the page's view as a key equivalent,
+    // which AppKit offers to a window whether or not it's key, so this runs in background mode too.
     s.test("arrows: ⌘← and ⌘↓ in a page's input, textarea and contenteditable move the caret, and Dew runs nothing after",
-           timeout: 90, requires: web.union([.foreground])) { ctx in
+           timeout: 90, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")

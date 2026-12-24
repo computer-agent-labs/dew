@@ -17,7 +17,8 @@ private struct Reading { var snapshotMs: Double; var indexesMs: Double?; var com
 ///   out, and they're worked out before the next pass;
 /// - typing reads them;
 /// - logs the snapshot's main-thread time in the opening's own turn, the indexes' time after the commit, the commit point
-///   and the first window capture that has the card, from the key. Not a timing score: a reading for timing work.
+///   and the first window capture that has the card, from the key. Not a timing score: a reading for timing work (take
+///   it from a run with the app in front: background mode adds its own time to window changes).
 /// That the lists are the same as when the indexes are worked out at once (`DEW_COMMAND_OPEN_OLD=1`) is
 /// LazySearchSnapshotCacheTests' testOpeningListsAreTheSameWithIndexesWorkedOutLater.
 extension CommandTrackSuites {
@@ -25,7 +26,7 @@ extension CommandTrackSuites {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
     s.test("command bar: with 1700 pages, ⌘K and Space show the card before the pages' search indexes, worked out right after",
-           timeout: 240, requires: web.union([.foreground, .inProcessGPU, .captures])) { ctx in
+           timeout: 240, requires: web.union([.inProcessGPU, .captures])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")

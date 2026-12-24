@@ -20,9 +20,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
     [E2ESuite("cmd") { s in
       s.summary = "Passwords (save prompt, suggestions, fill) on a fixture login form, extensions UX (pinned icon, manager, the popover hanging from its icon and its active tab, send to side), browser import from a fixture Chrome profile, command bar over a page (captures)."
       // `.foreground` only where the result needs the app in front: real keys into a page or field, or a key window
-      // (a mini-window's). Background mode runs the others, where Dew is never active. When a foreground
-      // run can't bring the app to the front (a system alert owns it), clicks / keys fall back to the same actions
-      // called directly — logged as such — and everything else still runs through the engine.
+      // (a mini-window's). Background mode runs the others, where Dew is never active: keys Dew's own monitor takes
+      // (⌘T, ⌘K, Space and Esc over the command bar) and ⌘ keys (AppKit offers them to every window, key or not) still
+      // arrive there, but no window is key, so a typed key never reaches a field, and the page's view doesn't have the
+      // focus Chromium gives it (no focus events, no IME, no re-dispatch), even with the window made to say it's key.
+      // When a foreground run can't bring the app to the front (a system alert owns it), clicks / keys fall back to the
+      // same actions called directly — logged as such — and everything else still runs through the engine.
       let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
       s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web.union([.foreground])) { ctx in

@@ -17,7 +17,7 @@ private struct Close { var old: Bool; var commitEnd: Double; var rows: Int; var 
 /// ⌘T's bar closed with nothing typed (Esc): the New Page goes, the page ⌘T was pressed on shows again.
 extension CommandTrackSuites {
   static func commandBarCloseTests(_ s: E2ESuite) {
-    let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine, .foreground, .captures]
+    let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine, .captures]
 
     // Showing another page changes the workspace's main page. Every sidebar row asked "am I the main page?", so each
     // closing of ⌘T's bar drew and laid out every row the list holds, for the two rows whose highlight changes. Both
@@ -64,7 +64,8 @@ extension CommandTrackSuites {
         }
       }
       // A first round to settle, then 3 each way: what's checked is a count of row layouts (the same every closing),
-      // not a time; the times are logged for comparisons.
+      // not a time; the times are logged for comparisons (from a run with the app in front: background mode adds its
+      // own time to window changes).
       for round in 0..<4 {
         for old in round % 2 == 0 ? [false, true] : [true, false] {
           let arm = old ? "old" : "new"
