@@ -83,13 +83,7 @@ extension DewCommands {
       && (row.isPrivate || app.findTab(id).map { app.services.taskManager.isOffLimits($0) } ?? false)
     if isPrivate { return (Self.privatePageName, nil, false, true) }
     if let own, !own.contains(id) { return ("another page", nil, false, false) }
-    if (try? refuseOtherThreadsPage(id)) == nil { return ("another page", nil, false, false) }
-    // Dew Agent (which `refuseOtherThreadsPage` leaves to its own checks): another thread's page in Agents isn't its to
-    // name, only its chat's thread's.
-    if Self.isDewAgentCall, let tab = app.findTab(id), tab.workspace?.isAgents == true,
-       Self.threadPages?.chatThread.map({ app.library.agentThread(owning: tab)?.id == $0 }) != true {
-      return ("another page", nil, false, false)
-    }
+    if (try? refuseOtherThreadsPage(id)) == nil || isAnotherAgentsPage(id, app: app) { return ("another page", nil, false, false) }
     return (row.label, id, true, false)
   }
 

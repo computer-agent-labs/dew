@@ -57,6 +57,19 @@ class StandardButton: NSView {
   /// mild step lighter, as before.
   var pressedColor: NSColor? { didSet { if pressedColor != oldValue { needsLayout = true } } }
   var radius: CGFloat = 5 { didSet { layer?.cornerRadius = radius } }
+  /// Its color on Dew's raised key (`raise()`), else nil: the flat fill.
+  private(set) var keyFace: ModalKeyFace?
+
+  /// Puts its color on Dew's raised key (`ModalKeyFace`): flat while held, with no shrink. For a button whose content
+  /// `PromptCard.ActionButton` can't hold (a spinner, a tick that comes and goes).
+  func raise() {
+    guard keyFace == nil else { return }
+    let face = ModalKeyFace()
+    addSubview(face, positioned: .below, relativeTo: content)
+    keyFace = face
+    scaleAmount = nil
+    needsLayout = true
+  }
   var scaleAmount: CGFloat? = 0.97
   /// Runs its action as it's pressed, not on release: a button that opens a menu (`NSMenu.popUp`), which tracks the
   /// rest of the click itself and takes the release. It shows pressed while the menu is open and springs back once it
@@ -104,6 +117,14 @@ class StandardButton: NSView {
   override func layout() {
     super.layout()
     content.frame = bounds
+    if let keyFace {
+      layer?.masksToBounds = false
+      layer?.backgroundColor = nil
+      keyFace.frame = bounds
+      keyFace.fill = fill
+      keyFace.pressed = pressed
+      return
+    }
     layer?.backgroundColor = fill.cgColor(in: effectiveAppearance)
   }
 
@@ -124,6 +145,7 @@ class StandardButton: NSView {
   }
 
   private func refill(_ animation: Animation?) {
+    if keyFace != nil { needsLayout = true; return }
     LayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: effectiveAppearance), animation: animation)
   }
 
@@ -297,8 +319,8 @@ final class SplitHome: NSView {
     for row in rows { reads.add(row.currentKeys()) }
     reads.add(app.keycaps(.lazySearchInSide))
     reads.add(app.keycaps(.newPageInSide))
-    reads.add(app.currentWorkspace?.primaryTab != nil)
-    reads.add(BarButtons.applies(.dewAgent, app: app))
+    reads.add(app.currentWorkspace?.primaryTab.map { $0.dewPage != .agentThread })
+    reads.add(BarButtons.offersAskDew(app))
     reads.add(app.preferences.buttonLayout.icons[.sendToSideView])
     return reads
   }
@@ -306,8 +328,8 @@ final class SplitHome: NSView {
   private func take() {
     colors = PaletteColors(app.palette)
     newKeys = Self.newSideKeys(app)
-    canSend = app.currentWorkspace?.primaryTab != nil
-    rows.first?.isHidden = !BarButtons.applies(.dewAgent, app: app)
+    canSend = app.currentWorkspace?.primaryTab.map { $0.dewPage != .agentThread } ?? false
+    rows.first?.isHidden = !BarButtons.offersAskDew(app)
     for row in rows { row.take(colors: colors) }
     newSide.levels = colors.levels
     // Nothing to send without a main page: disabled, at half, as its command bar row is (design rule K2).
@@ -603,7 +625,9 @@ final class SplitHome: NSView {
 /// it in Finder. Actions keep their place at rest, so nothing moves on hover (design rule S4): Undo (a renamed file),
 /// Keep and ✕ Delete (a flagged one), and a running one's ✕ shown on hover.
 @MainActor
-final class DownloadsSide: NSView {
+final class DownloadsSide: NSView, SidePanelBandHeader {
+  var band: SidePanelBand? { didSet { if band != oldValue { needsLayout = true } } }
+  var bandControls: [NSView] { [close, clear] }
   private let app: AppState
   private let close = DewCloseButton(identifier: "sideView.downloads.close")
   private let title = Label(labelWithString: "Downloads")
@@ -670,9 +694,7 @@ final class DownloadsSide: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     close.action = { [weak app] in app?.closeSideViewToHome() }
-    // Design exception T1: the right panel's title, 17 pt bold, shared with Ask Dew and Extensions; the three move to the
-    // ladder together
-    SidePanelHeader.trackTitle(title)
+    SidePanelHeader.trackBandTitle(title)
     title.textColor = .textPrimary
     title.lineBreakMode = .byTruncatingTail
     clear.action = { [weak self] in self?.clearAll() }
@@ -730,34 +752,26 @@ final class DownloadsSide: NSView {
   override func layout() {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
-    // Ask Dew's list's header (`SidePanelHeader.headerRows`): 1 pt in, the ✕ where Ask Dew's is
-    // (`SidePanelHeader.chatCloseFrame`), the title 15 pt down; the tiles 10 pt under the header. Its rows are as tall as
-    // with the list's icon buttons, so the title doesn't move when the panel goes from one to the other. The ✕ and Clear
-    // all's capitals sit on the middle of the title's capitals (`SidePanelHeader.centerLine`); Clear all mirrors the ✕'s
-    // 15 pt at the end; the title is centered on the panel.
+    // One row, in the band when there is one, as Ask Dew's header: the ✕ (`SidePanelHeader.chatCloseFrame`), the title
+    // 8 pt after it, Clear all 15 pt in at the end, all on the row's middle.
     // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); Clear all keeps the right. Esc doesn't
     // close the panel from here yet (it didn't go back before either).
     let inner = bounds.insetBy(dx: 1, dy: 1)
-    let bs = NSSize(width: DewCloseButton.side, height: DewCloseButton.side)
     let cs = clear.fittingSize
-    let font = SidePanelHeader.titleFont
-    let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
     let ts = title.intrinsicContentSize
-    let titleLine = max(ceil(ts.height), line)
-    let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: bs.height, icons: SidePanelHeader.listIconsHeight)
-    let headerHeight = head.height
-    let centerLine = SidePanelHeader.centerLine(of: title, titleTop: inner.minY + head.titleTop)
-    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centerLine, scale: scale)
+    let row = band ?? .own
+    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: row.middle, scale: scale)
     // Only while there's something to clear (a running download stays).
     clear.isHidden = !entries.contains { !$0.shown.isActive }
-    clear.frame = CGRect(x: inner.maxX - 15 - cs.width, y: SidePanelHeader.top(middle: clear.capitalsMiddle ?? cs.height / 2, on: centerLine, scale: scale),
+    clear.frame = CGRect(x: inner.maxX - 15 - row.trailing - cs.width,
+                         y: SidePanelHeader.top(middle: clear.capitalsMiddle ?? cs.height / 2, on: row.middle, scale: scale),
                          width: cs.width, height: cs.height)
-    let available = max(0, inner.width - 2 * (15 + max(bs.width, cs.width) + 8))
-    let textWidth = min(ceil(ts.width) - 4, available)
-    let tx = (inner.minX + (inner.width - textWidth) / 2).rounded(.down)
-    title.frame = CGRect(x: tx - 2, y: inner.minY + head.titleTop, width: textWidth + 4, height: titleLine)
+    // The words start 8 pt after the ✕: the cell's own 2 pt lie outside.
+    let titleX = close.frame.maxX + 8 - 2
+    title.frame = CGRect(x: titleX, y: SidePanelHeader.titleTop(title, on: row.middle, scale: scale),
+                         width: max(0, min(ceil(ts.width), clear.frame.minX - 8 - titleX)), height: ceil(ts.height))
     // The list runs edge to edge under the header (its scroll bar at the panel's edge); the tiles sit 15 pt in.
-    let listTop = inner.minY + headerHeight
+    let listTop = row.height
     let below = CGRect(x: bounds.minX, y: listTop, width: bounds.width, height: max(0, bounds.maxY - listTop))
     scroll.frame = below
     empty.frame = below

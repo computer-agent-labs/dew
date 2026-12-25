@@ -19,6 +19,19 @@ final class RecentPagesSwitcherTests: XCTestCase {
     XCTAssertTrue(RecentPagesSwitcher.ordered(tabs: [privatePage], workspaces: [secret], currentWorkspaceID: secret.id, activeTabID: nil).contains { $0.id == privatePage.id })
   }
 
+  /// An agent's page in front is its row here: first, however recent the others, so one ⌃⇥ goes to another page.
+  func testAnAgentsPageInFrontIsItsRow() {
+    let work = WorkspaceSummary(title: "Work"), other = WorkspaceSummary(title: "Other"), page = UUID()
+    let row = TabSummary(workspaceID: work.id, url: DewPage.agentPageURL(page), lastAccessed: Date(timeIntervalSince1970: 10))
+    let elsewhere = TabSummary(workspaceID: other.id, url: DewPage.agentPageURL(page), lastAccessed: Date(timeIntervalSince1970: 5))
+    let mine = TabSummary(workspaceID: work.id, title: "Mine", lastAccessed: Date(timeIntervalSince1970: 20))
+    // Its row in Main from before, now that it's beside its chat.
+    let earlier = TabSummary(workspaceID: work.id, url: DewPage.agentPageURL(page), lastAccessed: Date(timeIntervalSince1970: 7))
+    let ordered = RecentPagesSwitcher.ordered(tabs: [elsewhere, earlier, mine, row], workspaces: [work, other],
+                                              currentWorkspaceID: work.id, activeTabID: page)
+    XCTAssertEqual(ordered.map(\.id), [row.id, mine.id, earlier.id, elsewhere.id])
+  }
+
   /// Pinned pages are in no workspace: they join the pages by when each was last open, and committing one opens it as
   /// the pinned page (an unpinned one, or another set's after a workspace switch, opens nothing).
   func testPinnedPagesJoinTheOrderAndOpenAsPinned() {

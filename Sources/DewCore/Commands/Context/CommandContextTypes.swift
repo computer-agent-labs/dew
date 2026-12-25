@@ -64,6 +64,8 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   public var isPrivate: Bool
   /// The private workspace the page is in or was closed from (a closed private page opens again only there).
   public var privateWorkspaceID: UUID?
+  /// A chat, or an agent's page: its row in the sidebar has no copy, isn't a subpage and stays in its workspace.
+  public var isChatOrAgentsPage: Bool { workspaceID == Workspace.agentsWorkspaceId || DewPage.page(url) == .agentThread }
   /// Set when it names a pop-up or Peek over the page (`--tab popup-<id>`, `dew tabs`): the page (`id`, its thread and
   /// session) is the pop-up's opener; `url` and `title` are the pop-up's own.
   public var popup: Popup?
@@ -207,11 +209,11 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var isBuiltIn: Bool { isSpecial || isPlayground }
 
   /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground.
-  /// Never Agents, the agents' hub, unless it is `kept`: an older rule that names it keeps showing where its links go
-  /// until it's moved or removed.
-  public static func linkRuleChoices(_ workspaces: [WorkspaceSummary], keeping kept: UUID? = nil) -> [WorkspaceSummary] {
+  /// Never Agents, which isn't shown: an older rule that names it does nothing until it's given a workspace
+  /// (`BrowserLibrary.isLinkRuleActive`).
+  public static func linkRuleChoices(_ workspaces: [WorkspaceSummary]) -> [WorkspaceSummary] {
     let open = workspaces.filter { !$0.isPrivate }
-    return open.filter { !$0.isBuiltIn } + open.filter { $0.isSpecial && (!$0.isAgents || $0.id == kept) }
+    return open.filter { !$0.isBuiltIn } + open.filter { $0.isSpecial && !$0.isAgents }
   }
 
   /// "Other links open in"'s first choice, the workspace the active window shows (`OpenInWorkspace.currentWorkspace`).

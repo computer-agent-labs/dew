@@ -42,7 +42,7 @@ extension DewAgentPersonBubble {
 }
 
 /// The person's words in the chat (`DewAgentPersonBubble`, in AppKit): a bubble on the trailing side, at most three quarters
-/// of the chat's width, as narrow as its words, a sidebar card's corners, on the accent at 18 % (20 % in dark), embossed;
+/// of the chat's width, as narrow as its words, a sidebar card's corners, on the accent's soft tint (design rule C18), embossed;
 /// 13 × 9 pt in, the chat's 14 pt text with 2 pt between lines. A card's press, a job's update, a worker's question or an
 /// answer Dew started a turn on each have their mark before the words (quiet, the last in the accent), those words gray.
 /// Another agent's words sit on Background 2 under their caption. The person's own words have a Copy
@@ -99,7 +99,7 @@ final class DewAgentPersonBubble: NSView, ListRow {
 
   init(app: AppState, text words: String, attachments: [PersonBubbleAttachment], fromCard: Bool = false, fromJob: Bool = false, fromWorker: Bool = false, fromDew: Bool = false,
        restarted: Bool = false, caption: String? = nil, byAgent: Bool = false, note: String? = nil, status: String? = nil, copyID: String? = nil,
-       accessory: NSView? = nil, onEdit: (() -> Void)? = nil) {
+       copies: String? = nil, accessory: NSView? = nil, onEdit: (() -> Void)? = nil) {
     self.app = app
     self.accessory = accessory
     self.words = words
@@ -207,9 +207,11 @@ final class DewAgentPersonBubble: NSView, ListRow {
     if let statusLabel { addSubview(statusLabel) }
     if let accessory { addSubview(accessory) }
     if let copy, let copyID {
-      copy.action = { [words] in
+      // `copies`: the whole of what was sent, where the bubble says it shorter.
+      let copied = copies ?? words
+      copy.action = {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(words, forType: .string)
+        NSPasteboard.general.setString(copied, forType: .string)
       }
       copy.setAccessibilityLabel("Copy message")
       copy.setAccessibilityIdentifier(copyID)
@@ -359,9 +361,10 @@ final class DewAgentPersonBubble: NSView, ListRow {
     let dark = ColorMath.isDark(appearance)
     let size = bubbleSize(width: bounds.width)
     let bubble = CGRect(x: bounds.width - size.width, y: 0, width: size.width, height: size.height)
-    let radius = DewAgentChatMetrics.cornerRadius
+    // One radius for the fill, its light and its shadow: one line is too short for the full one.
+    let radius = Shapes.continuousRadius(DewAgentChatMetrics.cornerRadius, fitting: bubble.size)
     fill.frame = bubble
-    fill.cornerRadius = min(radius, bubble.height / 2)
+    fill.cornerRadius = radius
     // In light, strong enough to stand off the workspace's own warm surface.
     let color: NSColor = byAgent ? app.palette.levels.background2Glass : accent.tint(.soft)
     fill.backgroundColor = color.cgColor(in: appearance)

@@ -293,9 +293,9 @@ final class TitlePill: NSView {
     var title = ""
     /// A thread's chat: its agent's name, whose "Dew Agent · " is drawn as quiet as the breadcrumb.
     var threadAgentName: String?
-    /// A coding agent's run thread with the composer's header: its header already says its title,
-    /// so the bar doesn't say it again (no favicon, no words).
-    var titleInThreadHeader = false
+    /// A chat, no web page: its row is its name and the window's buttons. Nothing that acts on a page (`dropPageButtons`),
+    /// and the name isn't an address to edit.
+    var isChat = false
     var url: URL?
     var host: String?
     /// `app.runtime.canGoBack(tab)` (back to its opener too).
@@ -798,19 +798,19 @@ final class TitlePill: NSView {
     // A dev template's title is drawn as its project's (`drawnTitle`; only drawn, never sent).
     s.title = tab.drawnTitle ?? ""
     if tab.dewPage == .agentThread {
-      let thread = app.library.agentThread(tab: tab.id)
+      let thread = app.library.chat(shownBy: tab)
       s.threadAgentName = thread?.agentName
-      // An Activity entry: named as its row and its header name it (`AgentHub.activityName`).
-      if let thread, AgentHub.isActivity(thread, library: app.library), let name = AgentHub.chatRow(tab)?.name {
+      // An Activity entry: named as its row names it (`AgentHub.activityName`).
+      if let thread, let name = AgentHub.activityName(thread, library: app.library) {
         s.title = AgentThread.displayTitle(agentName: thread.agentName, title: name)
       }
-      if let thread, thread.kind == .outside { s.titleInThreadHeader = AppExtras.topBar?.threadHasRun(thread.id) == true }
+      dropPageButtons(from: &s)
     }
     s.url = tab.url
     s.host = tab.url?.host()
-    s.canBack = app.runtime.canGoBack(tab)
-    s.pageCanGoBack = live.canGoBack
-    s.canForward = live.canGoForward
+    s.canBack = !s.isChat && app.runtime.canGoBack(tab)
+    s.pageCanGoBack = !s.isChat && live.canGoBack
+    s.canForward = !s.isChat && live.canGoForward
     // The focused page's pill only (split screen has one per pane): its pane, or "Currently typing". The page's focus is
     // read only here, and only with the indicator on (`showsTypingIndicator` first): a pill that can't show it (a
     // mini-window's, the other pane's) isn't told of every focus change a page's scripts make.
@@ -843,13 +843,35 @@ final class TitlePill: NSView {
     s.pageWidthFitFactor = live.pageWidthFitFactor
     s.accent = side ? app.palette.accentAlt : app.palette.accent
     s.accentIcon = side ? app.palette.accentAltIcon : app.palette.accentIcon
-    s.showsURL = inSidebar || app.preferences.showURLInTitleBar || (!miniWindow && app.sidebarAddressSelected && (!side || app.showsSidebarAddress))
+    s.showsURL = !s.isChat
+      && (inSidebar || app.preferences.showURLInTitleBar || (!miniWindow && app.sidebarAddressSelected && (!side || app.showsSidebarAddress)))
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
       s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, glyph: SpecialWorkspaceGlyph.glyph(for: ws), title: ws.title)
     }
     return s
+  }
+
+  /// A chat's row: without Back, Forward, Reload, Copy link, the extensions and the person's own page commands, which
+  /// have no page to act on. In the sidebar the navigation keeps its place above the field, dimmed, so nothing there moves
+  /// from a page to a chat. Customizing shows them all.
+  private func dropPageButtons(from s: inout Shown) {
+    guard !miniWindow, !s.editing else { return }
+    s.isChat = true
+    s.extensionPlaces = 0
+    guard !inSidebar else { return }
+    let library = app.library
+    func stays(_ item: ButtonLayout.Item) -> Bool {
+      switch item {
+      case .builtIn(.backForward), .builtIn(.reload), .builtIn(.copyLink): return false
+      case .command(let id): return !PageCommands.acts(id, library: library)
+      default: return true
+      }
+    }
+    s.hasBackForward = false
+    s.titleBarItems.removeAll { !stays($0) }
+    s.foldable = ButtonLayout.spacedOut(s.foldable.filter(stays))
   }
 
   /// The bar's buttons as the person laid them out (`ButtonLayout`), and the ones they added that show now: read from
@@ -1024,6 +1046,9 @@ final class TitlePill: NSView {
     let layout = app.preferences.buttonLayout
     let plate = Metrics.topBarButtonMaxWidth
     let gap = Metrics.topBarPlateGap
+    // A chat's row has none of a page's buttons (`dropPageButtons`): its icon and a few letters of its name, cut before
+    // the right-hand buttons fold.
+    if tab.dewPage == .agentThread, !app.buttonEditing.isEditing { return 15 + 4 + 64 + 8 }
     let hasBackForward = layout.contains(.backForward)
     let reloadLeading = isReloadLeading(layout.titleBar)
     let navCount = (hasBackForward ? 2 : 0) + (reloadLeading ? 1 : 0)
@@ -1063,7 +1088,7 @@ final class TitlePill: NSView {
                             suppressTrailingReload: Bool = false, suppressCopyLink: Bool = false) -> [PillButton] {
     if inSidebar {
       var buttons: [PillButton] = []
-      if hovering, s.url != nil { buttons.append(.copyLink) }
+      if hovering, s.url != nil, !s.isChat { buttons.append(.copyLink) }
       if s.extensionPlaces > 0, !suppressExtensions { buttons.append(.extensions) }
       return buttons
     }
@@ -1144,9 +1169,9 @@ final class TitlePill: NSView {
     }
   }
 
-  /// The title's own width in the row: its breadcrumb's, its favicon and its words (none in a thread's header).
+  /// The title's own width in the row: its breadcrumb's, its favicon and its words.
   private func titleWidth(_ s: Shown) -> CGFloat {
-    (s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0) + (s.titleInThreadHeader ? 0 : 19 + titleWordsWidth)
+    (s.crumb.map { Breadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0) + 19 + titleWordsWidth
   }
 
   /// How the row folds at `width` before its navigation does, in design rule M14's order (`ProjectFold.walk`): the title
@@ -1162,7 +1187,7 @@ final class TitlePill: NSView {
                           forceOverflow: Bool = false, suppressOverflow: Bool = false) -> (pins: Int, step: PillStep) {
     let steps = pillSteps(s)
     // The title's favicon and words: the breadcrumb's least is the floor's own (`ButtonFit.walkFloor`).
-    let title: CGFloat = s.titleInThreadHeader ? 0 : 19 + titleWordsWidth
+    let title: CGFloat = 19 + titleWordsWidth
     let leadReload = Self.isReloadLeading(s.titleBarItems)
     let foldsPins = s.extensionPlaces > 0 && !inSidebar
     // Every pin to start with (`.max`), never more than the workspace has or the row could hold side by side, as in
@@ -1403,8 +1428,8 @@ final class TitlePill: NSView {
       },
       // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
       // (crossing one on the way to a button flashed it).
-      ToolTip(on: titleArea, app: app) { [weak app] in
-        guard let app else { return [] }
+      ToolTip(on: titleArea, app: app) { [weak self, weak app] in
+        guard let app, self?.shown.isChat != true else { return [] }
         return [DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
                            shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))]
       },
@@ -2007,7 +2032,7 @@ final class TitlePill: NSView {
     }
     let reloadAbove = separate && hasReloadInBar
     // Nothing to reload with no page (`keepsEmptyRow`): dimmed, as Back and Forward are.
-    reload.isEnabled = s.tabID != nil
+    reload.isEnabled = s.tabID != nil && !s.isChat
     let reloadHost: NSView = reloadAbove ? sidebarNavigation : self
     if reload.superview !== reloadHost { reloadHost.addSubview(reload) }
     if reloadAbove {
@@ -2476,7 +2501,7 @@ final class TitlePill: NSView {
     }
     // The favicon and the words only: the workspace crumb stays.
     // With no page (`keepsEmptyRow`) no favicon either: the empty address shows nothing of a page.
-    let hideFavicon = s.titleInThreadHeader || s.tabID == nil
+    let hideFavicon = s.tabID == nil
     if favicon.isHidden != hideFavicon { favicon.isHidden = hideFavicon }
     // (The label's own: with its room, below.)
     // Carried off by its title, the favicon and the words fade out of the bar on the fast snap (`carryMotion`); the
@@ -2549,7 +2574,8 @@ final class TitlePill: NSView {
     let maxX = max(left, right - focusRoom - trailingPad - groupWidth)
     let plateStart = leftControlsEnd.map { $0 + gap } ?? 0
     let plateEnd = plateButtons?.maxX ?? (hasRightButtons ? right - gap : bounds.width)
-    let x = min(maxX, s.showsURL ? left : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
+    // In the sidebar's field a chat's name starts where an address does.
+    let x = min(maxX, s.showsURL || (s.isChat && inSidebar) ? left : max(left, (plateStart + plateEnd) / 2 - groupWidth / 2))
     Self.setHidden(titleGroup, hideAddress || groupWidth <= 0)
     let snappedGroup = PixelSnap.snap(CGRect(x: x, y: 0, width: groupWidth, height: height), in: self)
     // Narrower on the bar's move: the title group keeps the width it had until the move is over, so its words stay drawn
@@ -2567,7 +2593,7 @@ final class TitlePill: NSView {
     let layerDrawn = titleGroup.layer?.presentation()?.frame ?? titleGroup.frame
     let heldBefore = groupHeld
     if let motion = layoutMotion {
-      let holds = FoldMotion.slides(motion) != nil && !titleGroup.isHidden && !titleGroup.frame.isEmpty && !s.titleInThreadHeader
+      let holds = FoldMotion.slides(motion) != nil && !titleGroup.isHidden && !titleGroup.frame.isEmpty
         && (titleGroup.layer?.mask == nil || titleGroup.layer?.mask === titleCut)
       let width = groupHeld?.width ?? titleGroup.frame.width
       if holds, let held = groupHeld, abs(held.to - snappedGroup.width) <= 0.5 {
@@ -2650,7 +2676,7 @@ final class TitlePill: NSView {
       // Not moving on this layout: where it is.
       guard titleEnd != nil, let push else { return nil }
       let trail = push.way(of: titleGroup)?.trail ?? push.own(0)
-      let wordsEnd = !s.titleInThreadHeader && groupWidth - shownCrumb - Self.wordsStart >= Self.ellipsisWidth
+      let wordsEnd = groupWidth - shownCrumb - Self.wordsStart >= Self.ellipsisWidth
       let gapEnd = wordsEnd ? 0 : max(0, groupWidth - (shownCrumb + Self.faviconWidth))
       let drawnWidth = (titleDrawn ?? snappedGroup).width
       let wordsNow = !title.isHidden && !title.stringValue.isEmpty
@@ -2774,7 +2800,7 @@ final class TitlePill: NSView {
       }
       if titleArea.frame != wide { titleArea.frame = wide }
       let cut = rowFade.leaving ? CGRect.null : wide.intersection(rowClip ?? wide)
-      titleArea.handRect = cut.isNull || cut.isEmpty ? .zero
+      titleArea.handRect = cut.isNull || cut.isEmpty || s.isChat ? .zero
         : CGRect(x: cut.minX - wide.minX, y: wide.maxY - cut.maxY, width: cut.width, height: cut.height)
     }
     // Open stretch beside the centered address for `AgentEdgeLabel` / `ExtensionMarkerRoom`: pick the wider clear span.
@@ -2822,7 +2848,7 @@ final class TitlePill: NSView {
     // No room for even an ellipsis: no words, the title hidden (the label drew a sliver of its truncation, a stroke
     // after the favicon).
     let squeezedOut = !wordsHeld && wordsRoom < Self.ellipsisWidth
-    if title.isHidden != (s.titleInThreadHeader || squeezedOut) { title.isHidden = s.titleInThreadHeader || squeezedOut }
+    if title.isHidden != squeezedOut { title.isHidden = squeezedOut }
     if UIAnchors.underE2E {
       let words = CGRect(x: shownCrumb + Self.wordsStart, y: label.minY, width: min(textWidth, wordsRoom), height: label.height)
       if wordsProbe.frame != words { wordsProbe.frame = words }
@@ -2834,7 +2860,6 @@ final class TitlePill: NSView {
     // before.
     if let restTitle {
       let words = !s.showsURL && !miniWindow && !titlePress.isPressed && groupWidth >= natural && textHeight > 0 && !s.title.isEmpty
-        && !s.titleInThreadHeader
       restTitle.layer.isHidden = !words
       title.drawnByRestWords = words
       let stack = CGRect(x: shownCrumb, y: 0, width: Self.wordsStart + textWidth, height: height)
@@ -3150,6 +3175,7 @@ final class TitlePill: NSView {
   }
 
   private func zone(at point: NSPoint) -> HoverZone? {
+    guard !shown.isChat else { return nil }
     if zones.center.contains(point) { return .center }
     if zones.right.contains(point) { return .right }
     return nil
@@ -3256,7 +3282,7 @@ final class TitlePill: NSView {
       // The favicon and the words, not the workspace crumb before them.
       let start = titleGroup.frame.minX + favicon.frame.minX, end = titleGroup.frame.maxX
       let span = (start - 6)...max(start - 6, end + 6)
-      if let tab, span.contains(convert(down.locationInWindow, from: nil).x),
+      if let tab, !shown.isChat, span.contains(convert(down.locationInWindow, from: nil).x),
          app.dragController.beginAddressDrag(tab, from: titleFrameInWindow()) {
         carryingPage = true
         return
@@ -3321,6 +3347,7 @@ final class TitlePill: NSView {
       if keepsEmptyRow { app.actions.newPage() }
       return
     }
+    guard !shown.isChat else { return }
     app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
   }
@@ -3348,7 +3375,7 @@ final class TitlePill: NSView {
     let extensionSettings = WebsitePreferences.extensionSettings(for: tab.url, app: app)
     let settingsTitle = extensionSettings?.title ?? "Settings for \(host ?? "this website")"
     let settingsEnabled = host != nil && app.commandSystem?.sitePreferences != nil && (extensionSettings == nil || app.privateProfile(of: tab) == nil)
-    return Menus.menu([
+    return Menus.menu((shown.isChat ? [] as [DewMenuItem] : [
       .button("Copy link" + (side ? " (side)" : "")) { [weak self] in self?.copyLinkNow() },
       .button("Edit link" + (side ? " (side)" : "")) { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
       .divider,
@@ -3356,7 +3383,7 @@ final class TitlePill: NSView {
         self?.showSitePreferences()
       },
       .divider,
-    ] + (app.sidebarAddressSelected ? [] : [
+    ]) + (app.sidebarAddressSelected ? [] : [
       // Always show top bar: not with the sidebar at the top, where the bar goes with it (`topBarHidesWithSidebar`).
       .menu("Preferences", (app.layout.sidebarPlacement.topBarHidesWithSidebar ? [] as [DewMenuItem] : [
         .button("Always show top bar", checked: !app.preferences.enableAutoHideTopBar) { [weak app] in
@@ -3988,6 +4015,8 @@ final class PillIconButton: NSView {
       self.hovering = false
       self.needsLayout = true
     }
+    // Shown again whole, by its layer: still dimmed while it can't run.
+    if on, !isEnabled, animation == nil, let layer { LayerMotion.set(layer, "opacity", to: 0.5, animation: nil) }
   }
 
   init(symbol: String) {

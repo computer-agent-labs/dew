@@ -764,7 +764,7 @@ final class PreviewWindow: NSView {
   }
 
   private static var askWidth: CGFloat {
-    TopBarButton.keyWidth((DewAgentButton.ask, DewAgentButton.close), font: .systemFont(ofSize: 13, weight: .medium))
+    TopBarButton.keyWidth((DewAgentButton.ask, DewAgentButton.widest), font: .systemFont(ofSize: 13, weight: .medium))
   }
 
   private func askButton(_ key: String, in parent: CALayer, x: CGFloat, y: CGFloat, _ d: PreviewDraw, _ t: PreviewTheme) {

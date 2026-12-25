@@ -207,7 +207,7 @@ final class GuidePlayer {
     let responder = window.firstResponder
     if responder is NSText { return false }
     if let view = responder as? NSView {
-      let pages = [app.mainPaneTab, app.currentWorkspace?.secondaryTab].compactMap { $0 }.compactMap { app.runtime.browser(for: $0)?.view }
+      let pages = [app.mainPaneTab, app.sidePaneTab].compactMap { $0 }.compactMap { app.runtime.browser(for: $0)?.view }
       if pages.contains(where: { view === $0 || view.isDescendant(of: $0) }) { return false }
     }
     return true

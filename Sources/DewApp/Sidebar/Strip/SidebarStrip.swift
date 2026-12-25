@@ -162,7 +162,7 @@ final class SidebarStrip: NSView {
     }
     let target = workspace ?? app.currentWorkspace
     let destinationPaired = target.map { ws in
-      !ws.isAgents && ws.primaryTab.flatMap { ws.attachedSide(of: $0) }.map { $0 === ws.secondaryTab } == true
+      !ws.isAgents && ws.primaryTab.flatMap { ws.drawnSide(of: $0) }.map { $0 === ws.secondaryTab } == true
     } ?? false
     if destinationPaired {
       if app.rightPanel.showHover { app.rightPanel.showHover = false }
@@ -659,7 +659,6 @@ final class StripRow: NSView, WindowMoveHolding {
     var placement: SidebarPlacement = .top
     var wellColors = CardSlice.CardColors()
     var panelOpen = false
-    var dewAgentActive = false
     var rewording = false
     var dewAgentInRow = true
     var focusMode = false
@@ -1080,7 +1079,6 @@ final class StripRow: NSView, WindowMoveHolding {
     s.placement = app.layout.sidebarPlacement
     s.wellColors = CardSlice.CardColors(app.palette)
     s.panelOpen = BarButtons.sidePageOpen(app)
-    s.dewAgentActive = app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     s.dewAgentInRow = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
     s.focusMode = app.focus.focusMode
@@ -1432,7 +1430,7 @@ final class StripRow: NSView, WindowMoveHolding {
         downloads.progress = s.downloadsProgress
         downloads.progressTint = Ink.accent(s.accent, on: nil, appearance: effectiveAppearance)
       }
-      DewAgentButton.show(barDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil, appearance: effectiveAppearance)
+      DewAgentButton.show(barDewAgent, rewording: s.rewording, ink: nil, appearance: effectiveAppearance)
       _ = placeCluster(barButtons)
     }
     // With every one of the title row's buttons folded, its "…" would sit right after the sidebar's: one "…" then, the
@@ -1443,7 +1441,7 @@ final class StripRow: NSView, WindowMoveHolding {
     let showsButtons = !buttons.state.items.isEmpty || buttons.state.editing
     buttons.isHidden = !showsButtons
     if showsButtons {
-      DewAgentButton.show(dewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: nil, appearance: effectiveAppearance)
+      DewAgentButton.show(dewAgent, rewording: s.rewording, ink: nil, appearance: effectiveAppearance)
       buttonsProbe.frame = placeCluster(buttons, overflow: !joins)
     }
     barButtons.joined = joins && showsButtons && !buttons.folded.isEmpty ? .init(place: buttons.place, items: buttons.folded) : nil

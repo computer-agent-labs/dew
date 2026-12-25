@@ -124,6 +124,13 @@ extension BrowserActions {
   /// everything back as it was before the ⇧→ / ⇧← step just before (split screen included), within the window and with
   /// nothing undoable in between, both steps come off. Never joined to another step.
   public func sendPagesAcross(_ pages: [BrowserTab], toSide: Bool) {
+    // An agent's page alone: beside its chat, or in Main with a row of its own. A chat has no Side.
+    if pages.count == 1, let only = pages.first, only.pointsAtAgents || only.workspace?.isAgents == true {
+      let page = library.shownPage(only)
+      if page.dewPage != .agentThread { _ = toSide ? openAgentPageBeside(page) : openAgentPageInMain(page) }
+      return
+    }
+    let pages = pages.filter { !$0.pointsAtAgents }
     guard let workspace = pages.first?.workspace else { return }
     let now = clock()
     let countBefore = fx.undoChangeCount

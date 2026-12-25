@@ -27,6 +27,12 @@ final class SideViews: NSView {
   private var current: (type: String, view: NSView)?
   /// Where `place` last put the side view (below the band, the card's size): a view made for a new type starts there.
   private var placedContent: CGRect?
+  /// The card's band, for a view whose header is its row (`SidePanelBandHeader`); nil with none.
+  private var placedBand: SidePanelBand?
+  /// Where the top bar's own buttons over the card start, in the window; nil with none (`TopBar.onSideBandEdge`).
+  var bandButtonsStart: CGFloat? {
+    didSet { if bandButtonsStart != oldValue, let current { placeContent(current.view) } }
+  }
   /// A release asked for in the root's layout pass, run right after its commit (`releaseAfterCommit`).
   private var pendingRelease: ScheduledWork?
   /// A park asked for in the root's layout pass, run right after its commit (`parkAfterCommit`).
@@ -108,8 +114,8 @@ final class SideViews: NSView {
     // after a docked popup's ‹ Back) otherwise sat 0 pt wide, or unlaid out when the change came after this turn's layout
     // pass, until the root's next layout reached it: an empty card committed for a frame or two between the old view's
     // going and the new one's first frame.
-    if let placedContent {
-      view.frame = placedContent
+    if placedContent != nil {
+      placeContent(view)
       view.layoutSubtreeIfNeeded()
     }
     current = (type, view)
@@ -197,16 +203,44 @@ final class SideViews: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The view's header, when it can be the band's row: a docked extension popup's can't, so it keeps the band over it.
+  private static func bandHeader(_ view: NSView?) -> (any SidePanelBandHeader)? {
+    if let slot = view as? ExtensionsSideSlot, !slot.showsList { return nil }
+    return view as? any SidePanelBandHeader
+  }
+
+  /// The side view below the band, or in the whole card with the band as its header's row.
+  private func placeContent(_ view: NSView) {
+    guard let content = placedContent else { return }
+    guard let header = Self.bandHeader(view) else {
+      view.frame = content
+      return
+    }
+    var band = placedBand
+    band?.trailing = bandButtonsStart.map { max(0, frame.maxX - $0) } ?? 0
+    header.band = band
+    header.frame = band == nil ? content : CGRect(x: 0, y: 0, width: content.width, height: content.maxY)
+  }
+
+  /// One of the view's controls in the band is at `point` (window coordinates): the bar over it lets the click through.
+  func hasBandControl(at point: NSPoint) -> Bool {
+    guard !isHiddenOrHasHiddenAncestor, !leaving, !parked, let header = Self.bandHeader(current?.view), header.band != nil else { return false }
+    return header.bandControls.contains { !$0.isHidden && $0.bounds.contains($0.convert(point, from: nil)) }
+  }
+
   /// Shows the side view `prepare` made in `card`, `band` below its top (in the root's layout pass: stored state only).
-  func place(card: CGRect, band: CGFloat, cornerRadius: CGFloat, motion: Animation?) {
+  /// `rowMiddle`: the top bar's row, from the card's top; nil while the bar has no row for this card (a hover preview).
+  func place(card: CGRect, band: CGFloat, rowMiddle: CGFloat?, cornerRadius: CGFloat, motion: Animation?) {
     layer?.cornerRadius = cornerRadius
     LayerMotion.set(self, frame: card, animation: motion)
     let content = CGRect(x: 0, y: band, width: card.width, height: max(0, card.height - band))
     placedContent = content
-    current?.view.frame = content
+    placedBand = band > 0.5 ? rowMiddle.map { SidePanelBand(height: band, middle: $0) } : nil
+    if let current { placeContent(current.view) }
     let pixel = 1 / max(1, window?.backingScaleFactor ?? 2)
     let edge = band > 0.5 ? (band + (cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0)).rounded(.up) : 0
-    divider.isHidden = edge == 0
+    // A header in the band has its body's own edge under it.
+    divider.isHidden = edge == 0 || (placedBand != nil && Self.bandHeader(current?.view) != nil)
     divider.backgroundColor = NSColor.line.cgColor(in: effectiveAppearance)
     LayerMotion.set(divider, frame: CGRect(x: 0, y: edge - pixel, width: card.width, height: pixel), animation: motion)
   }

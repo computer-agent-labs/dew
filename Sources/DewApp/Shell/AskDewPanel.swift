@@ -14,7 +14,7 @@ final class AskDewTranscript {
 /// (`SidePanelHeader`), the person's bubbles 15 pt from the sides (`DewAgentPersonBubble`, design rule A2) and the
 /// chat's field in its box (`ChatFieldBox`, design rules A1, A4).
 @MainActor
-final class AskDewPanel: NSView {
+final class AskDewPanel: NSView, SidePanelBandHeader, OnPanelGlassMark {
   private let app: AppState
   private let transcript: AskDewTranscript
   private let close = DewCloseButton(identifier: "askDew.close")
@@ -25,6 +25,9 @@ final class AskDewPanel: NSView {
   private var bubbles: [DewAgentPersonBubble] = []
   private var accentObservation: StateObservation?
   private var shownObservation: StateObservation?
+  /// The card's band its header is the row of; nil without one.
+  var band: SidePanelBand? { didSet { if band != oldValue { needsLayout = true } } }
+  var bandControls: [NSView] { [close] }
 
   /// Over the first bubble; between them, a pause in the conversation (`DewAgentChatMetrics.exchangeSpacing`).
   static let listTop: CGFloat = 10
@@ -36,9 +39,8 @@ final class AskDewPanel: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     close.action = { [weak app] in app?.closeSideViewToHome() }
-    // Design exception T1: the right panel's title, 17 pt bold, shared with Downloads and Extensions; the three move to
-    // the ladder together
-    SidePanelHeader.trackTitle(title)
+    HintAnchors.tag(close, .dewAgentButton)
+    SidePanelHeader.trackBandTitle(title)
     title.textColor = .textPrimary
     title.lineBreakMode = .byTruncatingTail
     scroll.drawsBackground = false
@@ -67,6 +69,7 @@ final class AskDewPanel: NSView {
       guard let self, self.app.rightPanel.showing, self.app.rightPanel.sideViewType == .assistant else { return }
       DispatchQueue.main.async { [weak self] in self?.composer.focusField() }
     })
+    close.addGestureRecognizer(TitlebarClickClaim(target: nil, action: nil))
     for view in [scroll, close, title, composer] as [NSView] { addSubview(view) }
     for words in transcript.messages { bubbles.append(makeBubble(words)) }
   }
@@ -127,21 +130,18 @@ final class AskDewPanel: NSView {
     let scale = window?.backingScaleFactor ?? 2
     // Center Close on the title's capitals, as in the chat list.
     let inner = bounds.insetBy(dx: 1, dy: 1)
-    let font = SidePanelHeader.titleFont
-    let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
+    let band = self.band ?? .own
     let ts = title.intrinsicContentSize
-    let titleLine = max(ceil(ts.height), line)
-    let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: DewCloseButton.side, icons: 0)
-    let centerLine = SidePanelHeader.centerLine(of: title, titleTop: inner.minY + head.titleTop)
-    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centerLine, scale: scale)
+    close.frame = SidePanelHeader.chatCloseFrame(in: inner, on: band.middle, scale: scale)
     let available = max(0, inner.width - 2 * (15 + DewCloseButton.side + 8))
     let textWidth = min(ceil(ts.width) - 4, available)
     let tx = (inner.minX + (inner.width - textWidth) / 2).rounded(.down)
-    title.frame = CGRect(x: tx - 2, y: inner.minY + head.titleTop, width: textWidth + 4, height: titleLine)
+    title.frame = CGRect(x: tx - 2, y: SidePanelHeader.titleTop(title, on: band.middle, scale: scale), width: textWidth + 4,
+                         height: ceil(ts.height))
     // The composer at the bottom, the list between it and the header.
     let ch = composer.height(width: bounds.width)
     composer.frame = CGRect(x: 0, y: bounds.maxY - ch, width: bounds.width, height: ch)
-    let listTop = inner.minY + head.height
+    let listTop = band.height
     scroll.frame = CGRect(x: 0, y: listTop, width: bounds.width, height: max(0, composer.frame.minY - listTop))
     let rowWidth = max(0, bounds.width - 2 * DewAgentChatMetrics.sideInset)
     var y = Self.listTop

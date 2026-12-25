@@ -28,6 +28,8 @@ struct NewPageAskLook {
 protocol NewPageAskField: NSView {
   /// How much of its height is under the words: the row with the agent, its menus and Attach.
   func underHeight(width: CGFloat) -> CGFloat
+  /// What's under the search's card while it asks: things to start on and the latest chats.
+  var under: any NewPageAskUnder { get }
   /// Something is written.
   var hasWords: Bool { get }
   var onWordsChange: (() -> Void)? { get set }
@@ -49,4 +51,17 @@ protocol NewPageAskField: NSView {
   func showWords(_ shown: Bool)
   /// Words typed or dictated before they got here go after what's written.
   func take(_ words: String, byAgent: Bool, notTyped: Bool)
+}
+
+/// What a New Page shows under its search's card while it asks, on the page's glass: things to start on and the latest chats.
+@MainActor
+protocol NewPageAskUnder: NSView {
+  /// Its height in a place this wide, with `room` down to the page's end: 0 when nothing fits.
+  func height(width: CGFloat, room: CGFloat) -> CGFloat
+  /// Its height may have changed (a chat came or went, every chat asked for).
+  var onHeightChange: (() -> Void)? { get set }
+  /// Its cards, for the page to give their glass (`EmbossedCard.pageGlass`).
+  var glassCards: [EmbossedCard] { get }
+  /// Back to how it opens, for the next time it shows.
+  func reset()
 }

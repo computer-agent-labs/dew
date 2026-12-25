@@ -392,11 +392,6 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   /// acts on the active window; another window brought forward meanwhile never gets it), and only if it can run there.
   static func run(_ item: SidebarCreateMenu.Item, in app: AppState) {
     guard !app.isClosed, app.isActiveWindow, item.isEnabled(in: app) else { return }
-    // In Agents a new page is a new chat: the hub's list has New chat, never New Page (its pages are threads').
-    if item.isNewChat(in: app) {
-      AppExtras.sidebar?.newHubChat(in: app)
-      return
-    }
     app.commandSystem?.env.run(item.command)
   }
 
@@ -477,7 +472,7 @@ final class SidebarCreateMenu: NSView {
       case .incognitoWorkspace: "New Incognito Workspace"
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
-      case .page: isNewChat(in: app) ? "New Chat" : "New Page"
+      case .page: "New Page"
       case .favorite: "Add Favorite"
       }
     }
@@ -489,9 +484,6 @@ final class SidebarCreateMenu: NSView {
       default: nil
       }
     }
-
-    /// The page row in Agents: it starts a chat there.
-    @MainActor func isNewChat(in app: AppState) -> Bool { self == .page && app.currentWorkspace?.isAgents == true }
 
     /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag). Agents' folders
     /// are its threads' (`BrowserActions.newFolder` refuses one there).
@@ -514,13 +506,8 @@ final class SidebarCreateMenu: NSView {
       }
     }
 
-    /// The row's icon in `app`: Dew Agent's mark for the page row in Agents (a new chat).
-    @MainActor func symbol(in app: AppState) -> String { isNewChat(in: app) ? DewMark.symbol : symbol }
-
-    /// The person's icon for its command (`CommandIcons`), drawn instead of `symbol`; nil: Dew's (and a new chat's).
-    @MainActor func chosenIcon(in app: AppState) -> IconSpec? {
-      isNewChat(in: app) ? nil : CommandIcons.icon(for: command, in: app.preferences.buttonLayout)
-    }
+    /// The person's icon for its command (`CommandIcons`), drawn instead of `symbol`; nil: Dew's.
+    @MainActor func chosenIcon(in app: AppState) -> IconSpec? { CommandIcons.icon(for: command, in: app.preferences.buttonLayout) }
   }
 
   /// Wide enough for "New Incognito Workspace" with its shortcut.
@@ -559,9 +546,8 @@ final class SidebarCreateMenu: NSView {
         hairlines.append(line)
       }
       let isEnabled = enabled.contains(item)
-      // A new chat has no keys of its own (⌘T is New Page's).
-      let row = Row(app: app, item: item, title: item.title(in: app), keys: item.isNewChat(in: app) ? nil : keys?.glyphs(for: item.command),
-                    enabled: isEnabled, symbol: item.symbol(in: app), chosen: item.chosenIcon(in: app))
+      let row = Row(app: app, item: item, title: item.title(in: app), keys: keys?.glyphs(for: item.command),
+                    enabled: isEnabled, symbol: item.symbol, chosen: item.chosenIcon(in: app))
       row.onHover = { [weak self] inside in
         guard let self, isEnabled else { return }
         if inside { self.selected = item } else if self.selected == item { self.selected = nil }

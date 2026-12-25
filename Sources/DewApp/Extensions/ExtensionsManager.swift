@@ -19,7 +19,9 @@ protocol ExtensionsListHoverable: NSView {
 /// listed), a line and the Web Store take the sections' place. 15 pt in, 10 pt apart; the nudge comes and goes on an
 /// interactive spring.
 @MainActor
-final class ExtensionsManager: NSView {
+final class ExtensionsManager: NSView, SidePanelBandHeader {
+  var band: SidePanelBand? { didSet { if band != oldValue { needsLayout = true } } }
+  var bandControls: [NSView] { header.controls }
   enum DropTarget: Hashable { case global, workspace, disabled }
 
   /// Three tiles a row in the panel's usual width (400 pt), four at most in a wider one.
@@ -229,7 +231,8 @@ final class ExtensionsManager: NSView {
     let inset = Self.inset
     let innerWidth = max(0, bounds.width - 2 * inset)
     header.showInfo = showInfo
-    let hh = header.height(width: bounds.width)
+    header.row = band ?? .own
+    let hh = header.height
     let nh = nudge.height(width: innerWidth)
     // Taller than the panel (a narrow one with the nudge open): the scroll view gets nothing and the rest, centered,
     // runs over at the top and the bottom alike.
@@ -284,6 +287,9 @@ final class ExtensionsManager: NSView {
     var info: (() -> Void)?
     var loadUnpacked: (() -> Void)?
     var showInfo = false { didSet { if showInfo != oldValue { needsLayout = true } } }
+    /// The row it sits on: the card's band, or its own.
+    var row = SidePanelBand.own { didSet { if row != oldValue { needsLayout = true } } }
+    var controls: [NSView] { [closeButton, plus, infoButton] }
     /// The animation the next ⓘ change happens under (a click on it springs; a hover doesn't).
     var infoAnimation: Animation?
     private let app: AppState
@@ -298,7 +304,7 @@ final class ExtensionsManager: NSView {
     init(app: AppState) {
       self.app = app
       super.init(frame: .zero)
-      SidePanelHeader.trackTitle(title)
+      SidePanelHeader.trackBandTitle(title)
       title.textColor = .textPrimary
       title.lineBreakMode = .byTruncatingTail
       closeButton.action = { [weak self] in self?.close?() }
@@ -331,25 +337,7 @@ final class ExtensionsManager: NSView {
       Menus.menu(addItems).popUp(positioning: nil, at: CGPoint(x: 0, y: plus.bounds.maxY + 2), in: plus)
     }
 
-    /// The title's room: the panel less the ✕'s and "+"'s sides (the wider, mirrored) and their 8 pt gaps, and the ⓘ and
-    /// its 6 pt on both sides: the title is centered on the panel with the ⓘ after it, so the ⓘ keeps its 8 pt from "+".
-    private func titleRoom(_ width: CGFloat) -> CGFloat {
-      let side = max(DewCloseButton.side, plus.glyphSize.width)
-      return max(0, width - 2 - 2 * (15 + side + 8) - 2 * (6 + infoButton.glyphSize.width))
-    }
-
-    private func rows(_ width: CGFloat) -> (height: CGFloat, buttonsTop: CGFloat, titleTop: CGFloat, titleLine: CGFloat) {
-      let scale = window?.backingScaleFactor ?? 2
-      let font = SidePanelHeader.titleFont
-      let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
-      let titleLine = max(ceil(title.intrinsicContentSize.height), line)
-      let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: DewCloseButton.side,
-                                             icons: SidePanelHeader.listIconsHeight)
-      return (head.height, head.buttonsTop, head.titleTop, titleLine)
-    }
-
-    /// Its height with the panel's 1 pt over it (Downloads' `inner`).
-    func height(width: CGFloat) -> CGFloat { 1 + rows(width).height }
+    var height: CGFloat { row.height }
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
@@ -380,31 +368,26 @@ final class ExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let scale = window?.backingScaleFactor ?? 2
-      // Downloads' header (`DownloadsSide.layout`): 1 pt in, the ✕ where Ask Dew's is (`SidePanelHeader.chatCloseFrame`),
-      // "+" 15 pt in at the end, both on the middle of the title's capitals (`SidePanelHeader.centerLine`).
+      // Downloads' row (`DownloadsSide.layout`): the ✕, the title 8 pt after it with its ⓘ, "+" 15 pt in at the end.
       // Design exception K25: the ✕ on the left, as Ask Dew's (`chatCloseFrame`); "+" keeps the right. Esc doesn't close
       // the panel from here yet (it didn't go back before either).
       let inner = bounds.insetBy(dx: 1, dy: 1)
-      let head = rows(bounds.width)
-      let centerLine = SidePanelHeader.centerLine(of: title, titleTop: inner.minY + head.titleTop)
-      closeButton.frame = SidePanelHeader.chatCloseFrame(in: inner, on: centerLine, scale: scale)
+      closeButton.frame = SidePanelHeader.chatCloseFrame(in: inner, on: row.middle, scale: scale)
       let p = plus.glyphSize
-      plus.frame = CGRect(x: inner.maxX - 15 - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: centerLine, scale: scale), width: p.width,
-                          height: p.height)
+      plus.frame = CGRect(x: inner.maxX - 15 - row.trailing - p.width, y: SidePanelHeader.top(middle: plus.inkMiddle, on: row.middle, scale: scale),
+                          width: p.width, height: p.height)
       let lit = showInfo || infoHovered
       infoButton.show(symbol: "questionmark.circle\(lit ? ".fill" : "")", color: lit ? .informationMark : NSColor.textDisabled,
                       animation: infoAnimation)
       infoAnimation = nil
-      // The title centered on the panel (`DownloadsSide.layout`: its words' width, the cell's 2 pt each side outside it);
-      // the ⓘ hangs 6 pt after it, centered on its line.
+      // The words start 8 pt after the ✕ (the cell's own 2 pt lie outside), the ⓘ 6 pt after them.
       let t = title.intrinsicContentSize
       let i = infoButton.glyphSize
-      let tw = min(ceil(t.width) - 4, titleRoom(bounds.width))
-      let tx = (inner.minX + (inner.width - tw) / 2).rounded(.down)
-      let ty = inner.minY + head.titleTop
-      title.frame = CGRect(x: tx - 2, y: ty, width: tw + 4, height: head.titleLine)
-      let firstLine = min(head.titleLine, ceil(SidePanelHeader.titleFont.ascender - SidePanelHeader.titleFont.descender))
-      infoButton.frame = CGRect(x: tx + tw + 6, y: Pixel.round(ty + (firstLine - i.height) / 2, scale: scale), width: i.width, height: i.height)
+      let titleX = closeButton.frame.maxX + 8 - 2
+      let room = plus.frame.minX - 8 - i.width - 4 - titleX
+      title.frame = CGRect(x: titleX, y: SidePanelHeader.titleTop(title, on: row.middle, scale: scale),
+                           width: max(0, min(ceil(t.width), room)), height: ceil(t.height))
+      infoButton.frame = CGRect(x: title.frame.maxX + 4, y: Pixel.round(row.middle - i.height / 2, scale: scale), width: i.width, height: i.height)
     }
   }
 

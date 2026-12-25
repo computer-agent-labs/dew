@@ -208,11 +208,3 @@ final class SidebarBottomWorkspaceButton: NSView {
     didSet { if isHidden != oldValue { if isHidden { unregister() } else { queueRegister() } } }
   }
 }
-
-extension HintAnchorID {
-  /// The tip anchor a special workspace's button or tile carries (the Agents hub), nil for others.
-  @MainActor
-  static func specialButton(of workspace: Workspace) -> HintAnchorID? {
-    workspace.isAgents ? .agentsHubButton : nil
-  }
-}

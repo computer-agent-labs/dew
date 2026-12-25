@@ -435,6 +435,10 @@ final class NewPageSearchHost: NSView {
     ask.showWords(true)
     // The words are there at once, in the search's place, and the card's edge uncovers the rest as it opens. With Reduce
     // Motion the card is open at once, and it all fades in (design rule M7).
+    if let layer = ask.under.layer {
+      if !askShown { LayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+      LayerMotion.set(layer, "opacity", to: 1, animation: animation)
+    }
     if let layer = askClip.layer {
       if !askShown, Motion.reduceMotion { LayerMotion.set(layer, "opacity", to: 0, animation: nil) }
       LayerMotion.set(layer, "opacity", to: 1, animation: Motion.reduceMotion ? animation : nil)
@@ -451,11 +455,14 @@ final class NewPageSearchHost: NSView {
     askGoing += 1
     askClip.takesClicks = false
     let going = askGoing
+    if let under = ask.under.layer { LayerMotion.set(under, "opacity", to: 0, animation: animation) }
     if CommandBarFieldRegistry.standIn === ask.textView { CommandBarFieldRegistry.standIn = nil }
     if Motion.reduceMotion { LayerMotion.set(layer, "opacity", to: 0, animation: animation) }
     LayerMotion.after(animation, on: layer) { [weak self] in
       guard let self, self.askGoing == going else { return }
       self.askClip.isHidden = true
+      self.ask?.under.isHidden = true
+      self.ask?.under.reset()
       for key in self.askSlide ?? [] { layer.removeAnimation(forKey: key) }
       self.askSlide = nil
     }
@@ -479,6 +486,9 @@ final class NewPageSearchHost: NSView {
     made.onAsked = { [weak self] in self?.asked() }
     made.onFieldChange = { [weak self] in _ = self?.giveAskKeyboard() }
     askClip.addSubview(made)
+    made.under.onHeightChange = { [weak self] in self?.needsLayout = true }
+    made.under.isHidden = true
+    addSubview(made.under)
     ask = made
     return made
   }
@@ -656,6 +666,9 @@ final class NewPageSearchHost: NSView {
 
   /// `point` (in this view) is on the search's glass: the field's card, the rows' card, the answer's, or the bar itself.
   private func onSearch(_ point: NSPoint) -> Bool {
+    if asking, let under = ask?.under, !under.isHidden, under.glassCards.contains(where: { !$0.isHidden && $0.convert($0.bounds, to: self).contains(point) }) {
+      return true
+    }
     let parts: [NSView?] = [search, fieldCard, rowsCard, answerCard, tourLine, sideTips.card, toggle, toggleCard]
     return parts.contains { view in view.map { $0.superview === self && !$0.isHidden && $0.frame.contains(point) } ?? false }
   }
@@ -842,6 +855,15 @@ final class NewPageSearchHost: NSView {
       LayerMotion.fadeIn(rowsCard, animation: modeMotion)
       search?.fadeListIn(modeMotion)
     }
+    // What Ask shows under its card, as wide as it, down to the page's end.
+    if asking, let under = ask?.under {
+      let y = cards.field.maxY + Self.underGap
+      let height = under.height(width: cards.field.width, room: max(0, area.maxY - 24 - y))
+      let comes = under.isHidden
+      under.isHidden = height <= 0
+      LayerMotion.set(under, frame: CGRect(x: cards.field.minX, y: y, width: cards.field.width, height: height), animation: comes ? nil : motion)
+      under.layoutSubtreeIfNeeded()
+    }
     // The answer strip over the field's card, on glass of its own.
     if let answer, answerHeight > 0 {
       let frame = CGRect(x: fieldRect.minX, y: fieldRect.minY - spec.fieldPad - 8 - answerHeight, width: wellWidth, height: answerHeight)
@@ -885,6 +907,8 @@ final class NewPageSearchHost: NSView {
   /// Ask's words and its row under them, in from the well's edges as the search's words are; the glass under that row.
   private static let askInset = NewPageSearchLook.Spec.wordsInset
   private static let askFoot: CGFloat = 4
+  /// From Ask's card to what's under it.
+  private static let underGap: CGFloat = 24
   /// The toggle's gap from the bar, and the least field left beside it: a narrower pane has none (⇥ still goes through
   /// the modes).
   private static let toggleGap: CGFloat = 8
@@ -1024,9 +1048,10 @@ final class NewPageSearchHost: NSView {
     let washColor = wash.map { NSColor(red: $0.r, green: $0.g, blue: $0.b, alpha: TypingFrost.washOpacity) }
     // Every card frosts the picture under it.
     let blur = pending ? nil : glassFrost?()
-    for card in [fieldCard, rowsCard, answerCard, toggleCard, defaultBar?.card].compactMap({ $0 }) {
-      // The offer's card lies in its bar, the others in this view.
-      let frame = card === defaultBar?.card ? defaultBar?.frame ?? .zero : card.frame
+    let under = asking ? ask?.under.glassCards ?? [] : []
+    for card in [fieldCard, rowsCard, answerCard, toggleCard, defaultBar?.card].compactMap({ $0 }) + under {
+      // The offer's card lies in its bar, and Ask Dew's under the field lie in their own view.
+      let frame = card === defaultBar?.card ? defaultBar?.frame ?? .zero : card.superview === self ? card.frame : card.convert(card.bounds, to: self)
       card.pageGlass = EmbossedCard.PageGlass(frost: blur?.image, frostFrame: blur.map { $0.box.offsetBy(dx: -frame.minX, dy: -frame.minY) } ?? .zero,
                                               tint: color(rest, alpha: rest.opacity), wash: washColor,
                                               typingTint: color(typed, alpha: typed.opacity))

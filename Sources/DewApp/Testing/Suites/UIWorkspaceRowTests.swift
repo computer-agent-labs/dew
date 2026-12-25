@@ -1141,7 +1141,7 @@ extension UISuites {
       } else {
         ctx.log("no window stream (no Screen Recording): the switch's frames weren't checked")
       }
-      try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], other: spaces[0], web: red)
+      try await checkSwipeBackdrops(ctx, app: app, window: w, card: card, empty: spaces[1], destination: spaces[0], web: red)
     }
 
     // The threshold switch ("Swipe between pages" off, Reduce Motion): the fluid swipe has its own spec below.
@@ -1571,7 +1571,7 @@ extension UISuites {
       ctx.log("regular workspaces at the start: \(WorkspaceRowSlots.regular(app).count)")
       if WorkspaceRowSlots.regular(app).count == 1 {
         ctx.expectEqual(row.rowFrame.height, WorkspaceRowSlots.plan(app, width: row.rowFrame.width).height + (row.view?.pinnedHeight ?? 0),
-                        "one line's height, over Agent hub's line and the gallery's")
+                        "one line's height, over the gallery's")
         // The sidebar places the row's view at that height (as at a launch with the switch on) before it's opened.
         try await ctx.waitUntil("the row's view takes the line's height", timeout: 3) {
           abs((row.view?.frame.height ?? 0) - row.rowFrame.height) < 0.5
@@ -1597,7 +1597,7 @@ extension UISuites {
       let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
       ctx.log("list plan: \(plan.rows) lines of \(plan.allRows), width \(row.rowFrame.width)")
       ctx.expect(plan.isList && plan.rows == WorkspaceGridPlan.listMaximumRows && plan.scrolls, "six lines in view, more below")
-      ctx.expectEqual(row.rowFrame.height, plan.height + (row.view?.pinnedHeight ?? 0), "the row is as tall as its lines and the two pinned under them")
+      ctx.expectEqual(row.rowFrame.height, plan.height + (row.view?.pinnedHeight ?? 0), "the row is as tall as its lines and the one pinned under them")
       for look in ["light", "dark"] {
         app.preferences.colorScheme = look == "dark" ? .dark : .light
         NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
@@ -1653,7 +1653,7 @@ extension UISuites {
       let rowRect = view.convert(view.bounds, to: nil)
       let corner = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "All workspaces in the corner")
       let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
-      // Agent hub's line and Show gallery view, pinned under the ones that scroll.
+      // Show gallery view's line, pinned under the ones that scroll.
       let pinned = view.pinnedHeight
       ctx.log("window \(w.contentLayoutRect.size), row \(rowRect), corner \(corner), the plan \(plan.height) pt, \(plan.allRows) lines, \(pinned) pt pinned")
       ctx.expect(rowRect.height - pinned < plan.height - 0.5, "the row shorter than its six lines", "\(rowRect.height) with \(pinned) pinned, of \(plan.height)")
@@ -1724,7 +1724,7 @@ extension UISuites {
 
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
-    s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (no Agent hub, it has its line under them, and no +, it's in the bottom bar), the current one's row scrolls into view",
+    s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (no +, it's in the bottom bar), the current one's row scrolls into view",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -1746,14 +1746,14 @@ extension UISuites {
       let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
       ctx.log("grid plan: \(plan.rows) rows of \(plan.allRows), \(plan.columns) across, width \(row.rowFrame.width)")
       ctx.expect(!plan.isLine && plan.rows == 3 && plan.scrolls, "three rows of workspaces in view, more below")
-      ctx.expectEqual(row.rowFrame.height, plan.height + (row.view?.pinnedHeight ?? 0), "the row is as tall as its rows and the lines pinned under them")
+      ctx.expectEqual(row.rowFrame.height, plan.height + (row.view?.pinnedHeight ?? 0), "the row is as tall as its rows and the line pinned under them")
       row.iconClicked()
       try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
       try await self.sidebarAtRest(ctx, "grid row open", in: w)
       _ = ctx.capture(w, "workspace-row-grid")
       var frames = app.sidebar.dropFrames
       let flow = plan.cells.compactMap { frames.visibleWorkspaceFrame($0.id) }
-      // The "+" isn't in the row (it's in the bottom bar), nor Agent hub (a line under the workspaces).
+      // The "+" isn't in the row (it's in the bottom bar), nor a workspace of Dew's own.
       let special = WorkspaceRowSlots.special(app)
       ctx.expect(special.allSatisfy { ws in !plan.cells.contains { $0.id == ws.id } }, "no special workspace in the row")
       ctx.expect(Set(flow.map { Int($0.minY.rounded()) }).count >= 3, "at least three rows of workspaces in view")
@@ -1864,7 +1864,7 @@ extension UISuites {
         app.actions.goToWorkspace(ws[2])
         try await ctx.waitUntil("1 to 5 around the third", timeout: 4) { bar() == ids(0...4) }
         let agents = app.actions.ensureAgents()
-        ctx.expect(!bar().contains(agents.id), "Agent hub isn't in the bar")
+        ctx.expect(!bar().contains(agents.id), "Dew's own hidden workspace isn't in the bar")
         try await E2EWindowHelpers.captureBothAppearances(ctx, w, "bottom-bar-five")
         let next = try frame(ws[3])
         ctx.expect(UISuites.contextMenu(at: NSPoint(x: next.midX, y: next.midY), in: w).map { !$0.items.isEmpty } == true,
@@ -1873,15 +1873,6 @@ extension UISuites {
         try await ctx.waitUntil("the fourth in the middle", timeout: 4) { app.currentWorkspace === ws[3] && bar() == ids(1...5) }
         app.actions.goToPreviousWorkspace(opensNewPage: false)
         try await ctx.waitUntil("back", timeout: 4) { app.currentWorkspace === ws[2] && bar() == ids(0...4) }
-      }
-
-      try await ctx.step("Agent hub in front stands in the middle, after the workspace it was opened from") {
-        app.actions.goToWorkspace(app.actions.ensureAgents())
-        try await ctx.waitUntil("it's in the middle", timeout: 4) {
-          app.currentWorkspace?.isAgents == true && bar() == [ws[1].id, ws[2].id, Workspace.agentsWorkspaceId, ws[3].id, ws[4].id]
-        }
-        app.actions.goToPreviousWorkspace(opensNewPage: false)
-        try await ctx.waitUntil("a step back returns to that workspace", timeout: 4) { app.currentWorkspace === ws[2] && bar() == ids(0...4) }
       }
 
       try await ctx.step("a page dragged onto the workspace before moves there") {
@@ -1970,7 +1961,7 @@ extension UISuites {
           try await ctx.waitUntil("the picker again", timeout: 4) { row.isInteractive }
           try await self.sidebarAtRest(ctx, "picker reopened for gallery", in: w)
         }
-        ctx.expect(E2EViewFrames.frame("workspaceRow.pinned.\(Workspace.agentsWorkspaceId.uuidString)", in: w) != nil, "Agent hub has a line in it")
+        ctx.expect(E2EViewFrames.frame("workspaceRow.pinned.\(Workspace.agentsWorkspaceId.uuidString)", in: w) == nil, "no line for Dew's own hidden workspace")
         try await E2EWindowHelpers.click(ctx, "workspaceRow.gallery", in: w)
         try await ctx.waitUntil("the Workspaces sheet", timeout: 4) { app.commandSystem?.env.modals.modal == .workspaceOverview && !row.isVisible }
         app.commandSystem?.env.modals.dismiss()
@@ -2248,7 +2239,7 @@ extension UISuites {
 /// The cover follows each landing while the panes stay on the original workspace. Compare the wallpaper
 /// along the card's edges, away from the chat and its controls, with the real pages after release.
 @MainActor private func checkSwipeBackdrops(_ ctx: E2EContext, app: AppState, window: NSWindow, card: PageCard,
-                                            empty: Workspace, other: Workspace, web: BrowserTab) async throws {
+                                            empty: Workspace, destination: Workspace, web: BrowserTab) async throws {
   let scheme = app.colorScheme
   let scene = NewPageLook.pinnedScene
   let frame = window.frame
@@ -2263,11 +2254,8 @@ extension UISuites {
     window.setFrameOrigin(retina.visibleFrame.origin)
     try await ctx.waitUntil("on the Retina screen", timeout: 3) { window.backingScaleFactor == 2 }
   }
-  let destination = app.library.workspaces.first(where: \.isAgents) ?? other
-  if destination === other {
-    let tab = try ctx.unwrap(app.actions.createTab(in: other, url: DewPage.agentThreadURL(UUID())), "native page")
-    app.actions.setPrimary(tab, in: other)
-  }
+  let chat = try ctx.unwrap(app.actions.createTab(in: destination, url: DewPage.agentThreadURL(UUID())), "a chat's page")
+  app.actions.setPrimary(chat, in: destination)
   NewPageLook.pinnedScene = "D1-clouds"
   typealias Pixel = WindowServerCapture.Pixel
   @MainActor func sample(_ name: String) async throws -> (page: [Pixel], toolbar: [Pixel]) {

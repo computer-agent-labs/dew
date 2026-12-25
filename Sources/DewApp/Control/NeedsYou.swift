@@ -774,9 +774,7 @@ final class NeedsYou {
       mini.makeKeyAndOrderFront(nil)
     } else {
       services.windows?.showActiveWindow()
-      // Its worker's chat in the hub's middle, the page beside it (as a click on the page's row in its folder does).
-      if let owner = services.library.agentThread(owning: tab) { _ = services.actions.openAgentThreadChat(owner.id) }
-      if !services.actions.showBesideThread(tab) { services.actions.goToTab(tab) }
+      if let window = services.windows?.active, services.library.agentThread(owning: tab) != nil { window.visitAgentPage(tab) } else { services.actions.goToTab(tab) }
       services.windows?.active?.refreshDisplayedTabs()
     }
     NSApp.activate()

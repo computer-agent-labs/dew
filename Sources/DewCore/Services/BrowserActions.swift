@@ -327,7 +327,6 @@ public final class BrowserActions {
   /// (`BrowserTab.staysWhenLeft`), and an emptied incognito workspace closes. One that closes when empty and holds nothing
   /// but empty pages closes too: none is kept in it.
   public func windowDidLeave(_ workspace: Workspace) {
-    if workspace.isAgents { workspace.liveState.hubLeftAt = clock() }
     let closes = workspace.closesWhenEmpty && workspace.tabs.allSatisfy(\.isFreshNewPage)
     let freshPages = workspace.tabs.filter { $0.isFreshNewPage && (closes || !$0.staysWhenLeft) }
     for page in freshPages { pruneFreshNewPage(page) }
@@ -385,6 +384,12 @@ public final class BrowserActions {
   public func goToTab(_ tab: BrowserTab, userInitiated: Bool = true, inItsWindow: Bool = false) {
     if tab.isFavorite { goToFavorite(tab); return }
     guard let workspace = tab.workspace else { return }
+    // One of agents' chats or their pages (a search result, a link, a command): no window goes to their store, so it
+    // opens where the person is.
+    if workspace.isAgents {
+      if !openInHub(tab) { fx.showAllChats() }
+      return
+    }
     let elsewhere = inItsWindow && library.isShownInOtherWindow(workspace)
     let navigatesToAnotherMainPage = !tab.displayInSideView
       && (library.currentWorkspace !== workspace || library.currentWorkspace?.primaryTab !== tab
@@ -459,8 +464,6 @@ public final class BrowserActions {
   /// ↓ / j. Wraps; skips collapsed children.
   public func goToNextTab(in workspace: Workspace? = nil, primary: Bool = true, userInitiated: Bool = true) {
     guard let workspace = workspace ?? library.currentWorkspace else { return }
-    // The hub's keys go through its rows, chats and pages.
-    if workspace.isAgents, userInitiated { return stepThroughHub(workspace, forward: true) }
     let tabList = navigationList(workspace, primary: primary)
     guard !tabList.isEmpty else { return }
     let sourceTab = steppingSource(in: workspace, primary: primary)
@@ -484,7 +487,6 @@ public final class BrowserActions {
   /// ↑ / k.
   public func goToPreviousTab(in workspace: Workspace? = nil, primary: Bool = true, userInitiated: Bool = true) {
     guard let workspace = workspace ?? library.currentWorkspace else { return }
-    if workspace.isAgents, userInitiated { return stepThroughHub(workspace, forward: false) }
     let tabList = navigationList(workspace, primary: primary)
     guard !tabList.isEmpty else { return }
     let sourceTab = steppingSource(in: workspace, primary: primary)
@@ -504,11 +506,15 @@ public final class BrowserActions {
     if navigatesToAnotherMainPage && userInitiated { closeSidePageForNavigation(in: workspace) }
   }
 
+  /// The pages the person goes back through by when they used them. An agent's page isn't one, its row here is: the page
+  /// is stamped each time it's shown too, and would be the one before its own row.
+  private var pagesToGoBackTo: [BrowserTab] { library.allTabs.filter { $0.workspace?.isAgents != true } }
+
   /// The page used last, `tab` and the pages `leaving` with it aside, whichever workspace it's in. With "Last visited
   /// page" a main page's own workspace's side pages aside too: showing one of them would leave Main empty.
   private func pageUsedLast(besides tab: BrowserTab, leaving: Set<UUID> = []) -> BrowserTab? {
     let skipsOwnSide = preferences.pageAfterClosing == .lastVisited && !tab.displayInSideView
-    return library.allTabs
+    return pagesToGoBackTo
       .filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion
         && !(skipsOwnSide && $0.displayInSideView && $0.workspace === tab.workspace) }
       .max { $0.lastAccessed! < $1.lastAccessed! }
@@ -531,7 +537,7 @@ public final class BrowserActions {
        !inWorkspace || reached.workspace === sourceTab.workspace {
       return stepLastAccessed(to: reached)
     }
-    let candidate = library.allTabs
+    let candidate = pagesToGoBackTo
       .filter { !inWorkspace || $0.workspace === sourceTab.workspace }
       .filter { $0 != sourceTab && $0.lastAccessed != nil && $0.lastAccessed! < (sourceTab.lastAccessed ?? .distantFuture) }
       .max { $0.lastAccessed! < $1.lastAccessed! }
@@ -540,7 +546,7 @@ public final class BrowserActions {
 
   /// ⌥] : next in the last-accessed history.
   public func goToNextLastAccessedTab(from sourceTab: BrowserTab, inWorkspace: Bool = false) {
-    let candidate = library.allTabs
+    let candidate = pagesToGoBackTo
       .filter { !inWorkspace || $0.workspace === sourceTab.workspace }
       .filter { $0 != sourceTab && $0.lastAccessed != nil
         && $0.lastAccessed! > (sourceTab.lastAccessed ?? lastAccessedCursor?.stamp ?? .distantFuture) }
@@ -557,7 +563,7 @@ public final class BrowserActions {
     lastAccessedCursor = (tab.id, stamp)
     goToTab(tab, userInitiated: false)
     // Back on the newest page (⌥] all the way): nothing newer to drop, so the walk is over.
-    if !library.allTabs.contains(where: { $0.lastAccessed.map { $0 > stamp } ?? false }) { lastAccessedCursor = nil }
+    if !pagesToGoBackTo.contains(where: { $0.lastAccessed.map { $0 > stamp } ?? false }) { lastAccessedCursor = nil }
   }
 
   /// `tab` was shown or used: it becomes the newest page of the last-accessed history (⌥[ / ⌥], Recent Pages). While
@@ -566,11 +572,12 @@ public final class BrowserActions {
   /// back over leave the history, like a browser's forward pages, and that page is stamped after the one the walk
   /// stopped on. Only showing one (`settlesWalk` false: the active page's activation) leaves the walk as it is, as
   /// focus alone never stamps: another window's refresh while the walk brings its window forward, the other pane's
-  /// focus.
-  public func noteAccessed(_ tab: BrowserTab, settlesWalk: Bool = true) {
+  /// focus. `nowAnotherPage`: `tab` is a row that just took another page (`openAgentPageBeside`), so the page the walk
+  /// stopped on in it is left as in any switch.
+  public func noteAccessed(_ tab: BrowserTab, settlesWalk: Bool = true, nowAnotherPage: Bool = false) {
     guard !steppingLastAccessed else { return }
     if let cursor = lastAccessedCursor {
-      guard cursor.tab != tab.id, settlesWalk else { return }
+      guard cursor.tab != tab.id || nowAnotherPage, settlesWalk else { return }
       lastAccessedCursor = nil
       for other in library.allTabs where other.lastAccessed.map({ $0 > cursor.stamp }) ?? false { other.lastAccessed = nil }
     }
@@ -965,7 +972,8 @@ public final class BrowserActions {
   @discardableResult
   public func duplicateTab(_ tab: BrowserTab, in workspace: Workspace? = nil, belowTab: BrowserTab? = nil, switchToTab: Bool = false,
                            openInSide: Bool? = nil) -> BrowserTab? {
-    guard let url = tab.url, let workspace = workspace ?? tab.workspace, canMove(tab, to: workspace) else { return nil }
+    // (A chat or an agent's page has one row in a sidebar.)
+    guard !tab.pointsAtAgents, let url = tab.url, let workspace = workspace ?? tab.workspace, canMove(tab, to: workspace) else { return nil }
     var title: String?
     // A visit's name isn't copied: the copy's own visit to the page gives it (`BrowserTab.overriddenTitleFromVisit`).
     if let overridden = tab.overriddenTitle, !tab.overriddenTitleFromVisit {
@@ -1040,6 +1048,7 @@ public final class BrowserActions {
   public func removingTab(_ tab: BrowserTab, userInitiated: Bool = true, canUndo: Bool = true, stackUndo: Bool = false,
                           sparingOpen: Bool = false) -> Bool {
     guard let workspace = tab.workspace else { return false }
+    chatRowCloses(tab)
     if userInitiated, !workspace.isPrivate { Analytics.capture(.pageClosed) }
     let primary = !tab.displayInSideView
     let wasActive = tab === workspace.primaryTab || tab === workspace.secondaryTab
@@ -1073,6 +1082,7 @@ public final class BrowserActions {
     for child in removedChildren { fx.unload(child) }
     fx.unload(tab)
     noteClosed([tab] + removedChildren)
+    if workspace.isAgents { for page in [tab] + removedChildren { dropRows(page: page.id) } }
     // Tips: the pages that went (the tour's Done step credits any page marked done in the stage workspace).
     if userInitiated {
       for page in [tab] + removedChildren { hints.pageDone(page.id, workspaceID: workspace.id) }
@@ -1089,6 +1099,12 @@ public final class BrowserActions {
       // Back already (picked from Recent Pages, `restoreClosedPage`): this step has nothing left to undo, also when
       // its page was closed again since (that close has its own step).
       guard !step.done else { self.undosPassedOver += 1; return }
+      // A chat's or an agent's page's row: gone for good with what it points at, or there again already.
+      if let returned = self.rowHasReturned(tab, in: workspace) {
+        step.done = true
+        if let row = returned { self.goToTab(row) } else { self.undosPassedOver += 1 }
+        return
+      }
       self.closeUndosRun += 1
       // The tour's Playground was put away since: its pages don't come back, and neither does it.
       if workspace.isPlayground, !self.library.contains(workspace) { return }
@@ -1263,7 +1279,7 @@ public final class BrowserActions {
     // A page of a thread whose source workspace is incognito now browses off the record: private when it leaves
     // Agents too. Within Agents (a refile, an Undo) it stays as it is.
     (tab.isPrivatePage || (!workspace.isAgents && library.agentThreadSourceIsPrivate(tab))) == workspace.isPrivate
-      && (tab.dewPage != .agentThread || workspace.isAgents)
+      && ((tab.dewPage != .agentThread && tab.dewPage != .agentPage) || tab.workspace === workspace || workspace.isAgents)
       && !tab.isPlaygroundPractice
   }
 
@@ -1283,7 +1299,7 @@ public final class BrowserActions {
   /// Every page an undo would put back into `workspace` (a page and the subpages it took along, wherever they are now)
   /// stays on its side of the boundary (`canMove`). If one wouldn't, the whole undo is refused: nothing moves.
   private func canRestore(_ pages: [BrowserTab], into workspace: Workspace) -> Bool {
-    pages.allSatisfy { canMove($0, to: workspace) }
+    pages.allSatisfy { canMove($0, to: workspace) || rowMayReturn($0, to: workspace) }
   }
 
   /// Undoing a move or a close would put a page back across the boundary (`canRestore`: a workspace turned private or
@@ -1313,7 +1329,7 @@ public final class BrowserActions {
     tab.overriddenTitleAddress = trimmed.isEmpty ? nil : tab.url.map(ShelfItem.addressKey)
     tab.overriddenTitleFromVisit = false  // the person's now, a visit's name kept as it was included
     // A thread's chat renamed: the thread's name is the person's now, its folder's with it.
-    if !trimmed.isEmpty, tab.dewPage == .agentThread, let thread = library.agentThread(tab: tab.id) {
+    if !trimmed.isEmpty, tab.dewPage == .agentThread, let thread = library.chat(shownBy: tab) {
       agentThreadRenamedByPerson(thread.id, as: trimmed)
     }
   }
@@ -1515,7 +1531,7 @@ public final class BrowserActions {
   /// changes the layout otherwise.
   public func toggleTabInSideView(_ tab: BrowserTab, ignoreChildren: Bool = false, userInitiated: Bool = true,
                                   roundTrip: Bool = false, stackUndo: Bool = false, undoing: Bool = false) {
-    guard let workspace = tab.workspace else { return }
+    guard let workspace = tab.workspace, tab.displayInSideView || !tab.pointsAtAgents else { return }
     defer {
       if roundTrip, userInitiated, !undoing { registerSideTripUndo(of: tab, ignoreChildren: ignoreChildren, stack: stackUndo) }
     }
@@ -1983,13 +1999,11 @@ public final class BrowserActions {
 
   public func goToWorkspace(_ workspace: Workspace, userInitiated: Bool = true, opensNewPage: Bool = true) {
     guard workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
+    // Dew's store of agents' chats shows in no window: every chat is in Ask Dew's list.
+    if workspace.isAgents { return fx.showAllChats() }
     // Shown in another window: that window comes forward as it is, its right panel too.
     let inOtherWindow = library.isShownInOtherWindow(workspace)
     let switched = library.currentWorkspace !== workspace
-    // The person into the hub after a while away: New chat, ready to type; back sooner, it shows
-    // what it showed. Put in its middle before the switch, so the switch shows it at once (a second step after it left
-    // the sidebar on the workspace before). Never for a switch that follows a chat or page opened from elsewhere.
-    if switched, userInitiated, !inOtherWindow, AgentHub.wantsNewChat(workspace, now: clock()) { fx.hubEnteredAfterAway(workspace) }
     // "When switching workspaces" = New page: put a fresh New Page in the destination workspace before switching so the
     // last visited page never activates, loads, or flashes its attached side page; Esc stays in this workspace and
     // restores that last visited page (`rememberShownBefore` / `discardNewPage`).
@@ -2007,7 +2021,6 @@ public final class BrowserActions {
     voluntaryChange = userInitiated
     // The person's own switch (a tile, a key, a swipe), not one that follows a page or a closed workspace.
     if switched, userInitiated {
-      if workspace.isAgents { hints.signal(.agentsHubOpened) }
       hints.signal(.workspaceSwitched)
     }
     workspace.showBadge = false
@@ -2330,7 +2343,7 @@ public final class BrowserActions {
     let hadSideOpen = sidePageMemory.isOpen(ws)
     sidePageMemory.forget(ws.id)
     if library.currentWorkspace === ws {
-      library.currentWorkspace = library.workspaces.first { !library.isShownInOtherWindow($0) } ?? library.workspaces.first
+      library.currentWorkspace = library.visibleWorkspacesInThisWindow.first ?? library.visibleWorkspaces.first
     }
     forgetClosedPages(of: ws)
     unloadUnshownFavorites()
@@ -2354,7 +2367,7 @@ public final class BrowserActions {
   /// a fresh Home, returned so an Undo can take it away again.
   private func leaveWorkspace(_ ws: Workspace) -> Workspace? {
     guard library.currentWorkspace === ws else {
-      // (Agent hub in front, say: there's still always one of the person's.)
+      // (The Playground in front, say: there's still always one of the person's.)
       return library.workspaces.contains { $0 !== ws && !$0.isBuiltIn } ? nil : makeHome()
     }
     guard library.visibleWorkspacesInThisWindow.contains(where: { $0 !== ws && !$0.isBuiltIn }) else {

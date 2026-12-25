@@ -295,13 +295,10 @@ final class TabRow: NSView {
     titleTip = ToolTip.reveal(on: title, app: app, text: { [weak self] in
       guard let self, !self.nudgeShown,
             !(self.app.preferences.pagePreviews && !self.app.runtime.visibleTabIDs.contains(self.tab.id)) else { return "" }
-      // A hub chat: the agent and its name ("Claude Code, Fix login"), as its row drops "<Agent> · ".
-      if let row = self.shown.hubChat { return AgentHub.rowLabel(AgentHub.rowName(self.tab, row), agentName: row.agentName) }
       return self.titleFed?.fullTitle ?? self.tab.title ?? self.tab.urlString
     }, shown: { [weak self] in
       self.map { row in
-        if let chat = row.shown.hubChat { return AgentHub.rowTitle(AgentHub.rowName(row.tab, chat), agentName: chat.agentName) }
-        return row.tab.liveState.takenByRaccoon ? TabRow.raccoonTrash(row.tab)
+        row.tab.liveState.takenByRaccoon ? TabRow.raccoonTrash(row.tab)
           : row.tab.liveState.pageReport?.title ?? row.titleFed?.title ?? row.tab.drawnRowTitle
       } ?? ""
     },
@@ -517,8 +514,7 @@ final class TabRow: NSView {
     return button
   }
 
-  /// The slot's caret (a page with sub-pages, or a hub chat with pages), made the first time it shows. On a hub chat it
-  /// folds or unfolds the thread's pages (`toggleHubChatPages`), else the page's sub-pages.
+  /// The slot's caret (a page with sub-pages), made the first time it shows: it folds or unfolds them.
   private func makeCaret() -> TabActionButton {
     if let caretButton { return caretButton }
     let button = TabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false, drawOnly: drawOnly)
@@ -526,11 +522,7 @@ final class TabRow: NSView {
     button.isHidden = true
     button.action = { [weak self] in
       guard let self else { return }
-      if let row = self.shown.hubChat {
-        if let thread = self.app.library.agentThread(row.threadID) { self.app.actions.toggleHubChatPages(thread) }
-      } else {
-        self.app.actions.toggleCollapse(self.tab)
-      }
+      self.app.actions.toggleCollapse(self.tab)
     }
     insertControl(button)
     wrapPageButtonHover(button)
@@ -1533,9 +1525,6 @@ final class TabRow: NSView {
     /// Settings › Advanced › Experimental "Per-page profiles" is off (then no row reads a page's profile), or the page
     /// follows its workspace.
     var ownProfile: BrowserProfile?
-    /// A thread's chat in the hub: its row is the thread, its pages on the card
-    /// under it, its caret the thread's (on hover, in the icon's slot), "· N pages" while folded.
-    var hubChat: AgentHub.ChatRow?
     /// The side page attached to this main page (`Workspace.attachedSide`), drawn in the row's right half
     /// (`PairSideHalf`): nil without one, in Agents, for a side page's row, and while that page is dragged out of it
     /// (the row draws as the main page's alone until the drop).
@@ -1611,7 +1600,7 @@ final class TabRow: NSView {
         pill = TabRowPill(isActive: pillActive, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
                           favoriteOpen: favorite,
                           sideShown: preview ? row.previewSplitShowsSide : row.windowSplitShowsSide, hovered: hovered,
-                          isDragPlaceholder: dragged, agentsHub: workspace?.isAgents == true)
+                          isDragPlaceholder: dragged)
         activeInList = active
       }
       highlighted = row.isHighlighted
@@ -1698,12 +1687,9 @@ final class TabRow: NSView {
       dewAgentShimmer = tab.liveState.dewAgentNameShimmer
       if tab.dewPage == .agentThread {
         isThread = true
-        let thread = app.library.agentThread(tab: tab.id)
+        let thread = app.library.chat(shownBy: tab)
         threadAgentName = thread?.agentName
         archivedThread = thread?.archivedAt != nil
-        hubChat = AgentHub.chatRow(tab)
-        // An Activity entry: its agent's note, Dew's line or its pages' titles (`AgentHub.activityName`), not its chat's name.
-        if let name = hubChat?.name { title = name }
       }
       // The switch first (one flag every row reads, which flips rarely): only with it on does a row read its page's profile.
       ownProfile = app.library.shownOwnProfile(of: tab)
@@ -1778,9 +1764,9 @@ final class TabRow: NSView {
     guard let workspace = tab.workspace, !tab.displayInSideView, !workspace.isAgents,
           focusSecondary(workspace, space: space, previewLook: previewLook) else { return false }
     if let look = previewLook {
-      return workspace.attachedSide(of: tab).map { $0.id == look.secondaryTabID && !$0.liveState.pendingDeletion } == true
+      return workspace.drawnSide(of: tab).map { $0.id == look.secondaryTabID && !$0.liveState.pendingDeletion } == true
     }
-    return workspace.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
+    return tab.dewPage != .agentThread && workspace.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
   }
 
   /// The side pane has the keyboard: as a swipe's preview has it (`PreviewLook`), else as `space` has it, else the
@@ -1834,10 +1820,8 @@ final class TabRow: NSView {
   }
   /// The depth it draws at: a dragged row in a slot, the slot's (`TabRowCell`'s `isSub`); else the list's.
   private var shownIsSubTab: Bool { shown.slotSubTab ?? isSubTab }
-  /// Its page is a subpage and the row was given it as a page, or the other way (`TabListController.refreshDepths`). The
-  /// depth it should draw is the drawn one: a hub chat's own sub-page on its card draws at the card's one depth
-  /// (`AgentHub.drawsAsSubTab`), so it isn't stale for that.
-  func drawsStaleDepth(card: SidebarRow.CardEdges?) -> Bool { AgentHub.drawsAsSubTab(tab, card: card) != isSubTab }
+  /// Its page is a subpage and the row was given it as a page, or the other way (`TabListController.refreshDepths`).
+  var drawsStaleDepth: Bool { tab.isSubTab != isSubTab }
   /// E2E: whether the row draws its page as a subpage (indented, with the connector).
   var drawnAsSubpageForTesting: Bool { shownIsSubTab }
   /// Its icon's opacity, its title's ink and its title's own opacity, as laid out.
@@ -2340,38 +2324,16 @@ final class TabRow: NSView {
     let renameHeight = DewType.height(16)
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - renameHeight / 2, width: renameWidth, height: renameHeight))
     layoutNudge(textX: textX, pillRect: pillRect, end: contentEnd, appearance: appearance)
-    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, gray, 3 pt closer), as quiet as it. A hub
-    // chat folded: "· N pages", its open card's count (`FolderCountLabel`).
-    let hubPages = shown.hubChat.flatMap { $0.folded && $0.pages > 0 ? $0.pages : nil }
-    let children = hubPages ?? shown.visibleChildren
+    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, gray, 3 pt closer), as quiet as the title.
+    let children = shown.visibleChildren
     // Made the first time it shows.
-    var countShows = (shown.hubChat == nil ? shown.collapsed : hubPages != nil) && !renaming && !dragged
-    // A hub chat's "· N pages" is a hint: it shortens to "· N", then goes, before the chat's name is cut
-    // (design rule W10).
-    var countWords = true
-    if countShows, let pages = hubPages {
-      // The label's width as `countWidth` takes it below (its text, the 8 pt gap less 3).
-      func fits(_ words: Bool) -> Bool {
-        let text = CountRoll().text(pages, words: words, size: 12, dark: ColorMath.isDark(appearance))
-        return title.intrinsicContentSize.width + ceil(text.size().width) + 8 - 3 <= title.frame.width
-      }
-      if !fits(true) {
-        countWords = false
-        if !fits(false) { countShows = false }
-      }
-    }
+    let countShows = shown.collapsed && !renaming && !dragged
     let countLabel = countShows ? makeCount() : count
     countLabel?.isHidden = !countShows
     var countWidth: CGFloat = 0
     if let count = countLabel, countShows {
-      if hubPages != nil {
-        // `FolderCountLabel`'s look: "· " lighter, the rest secondary (`CountRoll.text`, no roll).
-        let words = CountRoll().text(children, words: countWords, size: 12, dark: ColorMath.isDark(appearance))
-        if count.attributedStringValue != words { count.attributedStringValue = words }
-      } else {
-        let words = "(\(children) page\(children == 1 ? "" : "s"))"
-        if count.stringValue != words { count.stringValue = words }
-      }
+      let words = "(\(children) page\(children == 1 ? "" : "s"))"
+      if count.stringValue != words { count.stringValue = words }
       count.alphaValue = titleOpacity
       countWidth = count.intrinsicContentSize.width - 4 + 8 - 3
       title.frame.size.width = max(0, title.frame.width - countWidth)
@@ -2811,14 +2773,13 @@ final class TabRow: NSView {
     let box = CGRect(x: slot.minX, y: slot.minY + RowSize.pillPadding, width: slot.width, height: slot.height - 2 * RowSize.pillPadding)
     let shown = self.shown
     let selectMode = shown.selectMode
-    // A hub chat's caret is its thread's: shown while it has pages on its card.
-    let visibleChildren = shown.hubChat.map { $0.pages > 0 } ?? (shown.visibleChildren > 0)
+    let visibleChildren = shown.visibleChildren > 0
     let renaming = shown.renaming
     // Held on for a folder: the icon turns into a folder's, as the slot's other faces do; in select
     // mode too (several pages dragged), over the row's box.
     let folder = !renaming && shown.attachTarget
     // Only while hovered (or on a blank page, which has no favicon of its own): at rest the favicon shows, and hidden
-    // sub-pages say how many after the title. A hub chat the same: its caret over the agent's icon while hovered.
+    // sub-pages say how many after the title.
     let showsCaret = !folder && (hoverSettled || shown.blankPage) && visibleChildren
     let showsBack = !renaming && !selectMode && !folder && !showsCaret && hoverSettled && shown.backToPinned
     let grip = !renaming && !selectMode && !folder && !showsCaret && !showsBack && gripSettled
@@ -2853,19 +2814,12 @@ final class TabRow: NSView {
     }
     if caretShows, let caretButton {
       // `arrowtriangle.right.fill` at half its width, turned down while the sub-pages show (interactive spring).
-      let open = shown.hubChat.map { !$0.folded } ?? !shown.collapsed
+      let open = !shown.collapsed
       let t = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1))
       let animation = caretOpen != nil && caretOpen != open ? AnimationPolicy.app(.interactiveSpring()) : nil
       caretOpen = open
       LayerMotion.replace(caretButton.glyphLayer, "transform", to: NSValue(caTransform3D: t), animation: animation)
-      if let row = shown.hubChat {
-        caretButton.setAccessibilityLabel(open ? "Hide pages" : "Show pages")
-        ViewAnchors.tag(caretButton, "tabRow.chatCaret.\(row.threadID.uuidString)")
-      } else {
-        caretButton.setAccessibilityLabel(open ? "Hide sub-pages" : "Show sub-pages")
-        // A row shown for a hub chat before: its chat's tag goes (the caret has no other).
-        ViewAnchors.untag(caretButton)
-      }
+      caretButton.setAccessibilityLabel(open ? "Hide sub-pages" : "Show sub-pages")
     }
     // The grip's two ⋯ turned upright in text disabled, or the report's emoji (as tall as a favicon).
     let scale = window?.backingScaleFactor ?? 2
@@ -3185,7 +3139,7 @@ final class TabRow: NSView {
     if now.italic != titleLook?.italic { DewType.track(title, 13, italic: italic) }
     let color = PageRowDim.ink(lit: lit)
     if now.isThread {
-      // A thread's chat in Agents: its name alone, no "<Agent> · " (its icon
+      // An agent's chat: its name alone, no "<Agent> · " (its icon
       // says which agent); the agent's name in its tooltip and VoiceOver label.
       let font = title.font ?? DewType.font(13)
       let words = now.agentName.map { AgentHub.rowTitle(text, agentName: $0) } ?? text
@@ -3223,9 +3177,7 @@ final class TabRow: NSView {
   override func isAccessibilityElement() -> Bool { !title.isHidden }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityLabel() -> String? {
-    // A hub chat named with its agent ("Claude Code, Fix login").
-    let name = shown.hubChat.map { AgentHub.rowLabel(AgentHub.rowName(tab, $0), agentName: $0.agentName) } ?? title.stringValue
-    return [name, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? "",
+    [title.stringValue, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? "",
             shown.ownProfile.map { "in \($0.name)" } ?? "", PeekBadge.spokenName(of: tab) ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
   }
@@ -3237,20 +3189,12 @@ final class TabRow: NSView {
     app.clickTabRow(tab, favoriteOpen: favoriteOpen)
     return true
   }
-  /// A hub chat with pages: Show pages or Hide pages, as a VoiceOver action. A page with sub-pages: Show sub-pages or
-  /// Hide sub-pages, its caret's press, which shows only while hovered.
+  /// A page with sub-pages: Show sub-pages or Hide sub-pages, its caret's press, which shows only while hovered.
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-    if shown.hubChat == nil, shown.visibleChildren > 0 {
-      return [NSAccessibilityCustomAction(name: shown.collapsed ? "Show sub-pages" : "Hide sub-pages") { [weak self] in
-        guard let self else { return false }
-        self.app.actions.toggleCollapse(self.tab)
-        return true
-      }]
-    }
-    guard let row = shown.hubChat, row.pages > 0 else { return super.accessibilityCustomActions() }
-    return [NSAccessibilityCustomAction(name: row.folded ? "Show pages" : "Hide pages") { [weak self] in
-      guard let self, let thread = self.app.library.agentThread(row.threadID) else { return false }
-      self.app.actions.toggleHubChatPages(thread)
+    guard shown.visibleChildren > 0 else { return super.accessibilityCustomActions() }
+    return [NSAccessibilityCustomAction(name: shown.collapsed ? "Show sub-pages" : "Hide sub-pages") { [weak self] in
+      guard let self else { return false }
+      self.app.actions.toggleCollapse(self.tab)
       return true
     }]
   }
@@ -3313,7 +3257,7 @@ final class TabRow: NSView {
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     if mainHovered, !hoverSettled, !shown.renaming, !shown.dragged, !shown.selectMode, !shown.attachTarget {
-      let visibleChildren = shown.hubChat.map { $0.pages > 0 } ?? (shown.visibleChildren > 0)
+      let visibleChildren = shown.visibleChildren > 0
       let target: FastClickSlot?
       if lastIconSlot.contains(point) {
         target = visibleChildren ? .caret : (shown.backToPinned ? .backInSlot : nil)
@@ -3354,11 +3298,7 @@ final class TabRow: NSView {
       switch target {
       case .caret:
         guard lastIconSlot.contains(point) else { return }
-        if let row = shown.hubChat {
-          if let thread = app.library.agentThread(row.threadID) { app.actions.toggleHubChatPages(thread) }
-        } else {
-          app.actions.toggleCollapse(tab)
-        }
+        app.actions.toggleCollapse(tab)
       case .backInSlot:
         guard lastIconSlot.contains(point) else { return }
         if let url = app.actions.resetToPinnedURL(tab) { app.runtime.navigate(tab, to: url) }

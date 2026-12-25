@@ -271,4 +271,19 @@ final class AgentPanelMemoryTests: XCTestCase {
     let listed = AgentPanelMemory.recent(six, now: now)
     XCTAssertEqual(listed.map(\.id), six.map(\.id), "all six, newest first")
   }
+
+  /// With no chat of the last hours, the newest three: one Dew archived after an untouched day is listed, one the person
+  /// archived isn't.
+  func testLatestLeavesOutWhatThePersonArchived() {
+    func archived(message: TimeInterval, after: TimeInterval) -> AgentThread {
+      var made = thread(trip, message: message)
+      made.archivedAt = made.lastTouchedAt.addingTimeInterval(after)
+      return made
+    }
+    let byHand = archived(message: 9, after: 60), byDew = archived(message: 8, after: AgentThread.autoArchiveAge + 1)
+    let open = thread(trip, message: 7), older = thread(trip, message: 6), oldest = thread(trip, message: 5)
+    XCTAssertEqual(AgentPanelMemory.latest([oldest, byHand, open, byDew, older]).map(\.id), [byDew.id, open.id, older.id])
+    XCTAssertEqual(AgentPanelMemory.latest([byHand]), [], "nothing left to list")
+    XCTAssertEqual(AgentPanelMemory.all([byHand]).map(\.id), [byHand.id], "still in All chats")
+  }
 }

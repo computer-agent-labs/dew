@@ -218,7 +218,7 @@ final class BrowserWindows {
   }
   /// Opens the other windows that were open at the last quit, each on its workspace and where it was (behind the first
   /// one, which shows the library's current workspace: the active window's then). A window whose workspace is gone or
-  /// already shown isn't reopened.
+  /// already shown isn't reopened, nor one an earlier build left on agents' chats, which no window shows now.
   func restoreSavedWindows() {
     guard !quitting, !entries.isEmpty else { return }
     guard !services.requiresSignIn, services.onboarding == nil else {
@@ -233,7 +233,7 @@ final class BrowserWindows {
     for entry in saved {
       // A window left on External links opens where its pages went (`BrowserLibrary.savedWindowWorkspaceID`).
       guard let saved = entry.workspaceID, case let id = library.savedWindowWorkspaceID(saved),
-            let workspace = library.workspaces.first(where: { $0.id == id }),
+            let workspace = library.visibleWorkspaces.first(where: { $0.id == id }),
             window(showing: workspace) == nil, !entries.contains(where: { $0.app.windowID == entry.id }) else { continue }
       // A launch in the background: behind the other apps' windows, not over the one in front (`orderFront` is the
       // branch with no window of ours showing yet).
@@ -791,7 +791,8 @@ extension BrowserWindows: ActionEffects {
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func willSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.willSwitchWorkspace(from: from, to: to) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
-  func hubEnteredAfterAway(_ hub: Workspace) { activeEffects.hubEnteredAfterAway(hub) }
+  func showAllChats() { activeEffects.showAllChats() }
+  func showChat(_ id: UUID) { activeEffects.showChat(id) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
   /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's

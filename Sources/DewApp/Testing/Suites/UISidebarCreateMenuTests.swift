@@ -198,7 +198,7 @@ extension UISuites {
       }
     }
 
-    s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder; New Folder is off in Agent hub",
+    s.test("sidebar create menu: ↓ ↑ move through the rows, Return, Space and the keypad's Enter run New Folder",
            requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -244,15 +244,6 @@ extension UISuites {
         try await ctx.waitUntil("the menu is gone after \(name)", timeout: 3) { windowShowing("sidebar.createMenu") == nil }
         await ctx.sleep(0.4)
       }
-
-      // Agent hub: its folders are its threads', so New Folder is off.
-      let agents = app.actions.ensureAgents()
-      app.actions.goToWorkspace(agents)
-      try await ctx.waitUntil("on \(agents.displayTitle)", timeout: 3) { app.currentWorkspace === agents }
-      ctx.expect(!SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is off in Agent hub")
-      app.actions.goToWorkspace(workspace)
-      try await ctx.waitUntil("back on the workspace", timeout: 3) { app.currentWorkspace === workspace }
-      ctx.expect(SidebarCreateMenu.Item.folder.isEnabled(in: app), "and on again in a workspace of the person's")
     }
 
     // A regression check: the pointer on New Folder once lit New Incognito Workspace (hover 43 pt above the pointer,

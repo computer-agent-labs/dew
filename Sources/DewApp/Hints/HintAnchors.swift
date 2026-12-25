@@ -49,12 +49,21 @@ enum HintAnchors {
     return app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .assistant
   }
 
+  private static func chatShownInMain(in window: NSWindow) -> Bool {
+    (NSApp.delegate as? AppDelegate)?.services?.windows.open.first { $0.window === window }?.chatInMain != nil
+  }
+
+  /// `id`'s view in `window`, to press it as the person would.
+  static func shownView(_ id: HintAnchorID, in window: NSWindow) -> NSView? {
+    (views[key(id)] ?? []).reversed().compactMap(\.view).first { $0.window === window && !$0.isHiddenOrHasHiddenAncestor }
+  }
+
   /// The controls that are in the sidebar (`Sidebar/`): the page rows, the workspaces, the sidebar's parts and its
   /// buttons.
   static let inSidebar: Set<HintAnchorID> = [
     .newPageButton, .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
-    .clearButton, .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
-    .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
+    .clearButton, .allWorkspacesButton, .workspaceBar, .workspaceName, .sidebarCreateButton, .nowPlayingCard,
+    .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide,
   ]
 
   /// `window`'s sidebar is on screen: shown, or held out over the page (a drag, a popover of it, a Help guide).
@@ -91,7 +100,8 @@ enum HintAnchors {
   static func visibleFrame(_ id: HintAnchorID, in window: NSWindow) -> NSRect? {
     // Dew Agent's panel closed slides out past the window's right edge on Core Animation, its views left where they were:
     // its controls are in sight only while it shows (the card rang the empty page where its prompt had been).
-    if id == .dewAgentSetupPrompt || id == .dewAgentNewChat || id == .dewAgentSetupPlan, !dewAgentPanelShown(in: window) { return nil }
+    if id == .dewAgentSetupPrompt || id == .dewAgentNewChat || id == .dewAgentSetupPlan, !dewAgentPanelShown(in: window),
+       !(id == .dewAgentSetupPlan && chatShownInMain(in: window)) { return nil }
     // A control in a hidden sidebar is never in sight, wherever its view was left (some of them still read as inside
     // the window: the ring was drawn over the page, by the window's left edge).
     if inSidebar.contains(id), !sidebarOnScreen(in: window) { return nil }
@@ -103,9 +113,9 @@ enum HintAnchors {
       guard let item = targets[window.windowNumber]?[id] else { return nil }
       key = Self.key(id, of: item)
     case .newPageButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .workspaceBar, .workspaceName,
-         .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
-         .agentsNewChatButton, .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
-         .dewAgentSetupPlan,
+         .focusModeButton, .sidebarCreateButton, .nowPlayingCard,
+         .sidebarParts, .sidebarPinned, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
+         .dewAgentSetupPlan, .newPageAskMode, .newPageSetupCard,
          .sidebarToggle:
       key = Self.key(id)
     }
@@ -118,6 +128,8 @@ enum HintAnchors {
     }
     for entry in (views[key] ?? []).reversed() {
       guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+      // Ask Dew's button, or the ✕ of its open chat, which has taken its place.
+      if id == .dewAgentButton, view is DewCloseButton, !dewAgentPanelShown(in: window) { continue }
       var rect = view.convert(view.bounds, to: nil)
       var scroll = view.enclosingScrollView
       // (Cut by each enclosing scroll view's clip view, nested ones too.)

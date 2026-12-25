@@ -526,7 +526,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
 
   // MARK: Derived
 
-  /// The Agents workspace (the hub).
+  /// Dew's own store of agents' chats and their pages ("Agents" and "the hub" in comments): never shown as a workspace.
+  /// The person reaches them from Ask Dew and from a chat's row in a workspace.
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
   /// Where a person can move pages to: picked from a list (a page's Move to and Move to Folder, the Workspaces sheet's
   /// Move to, Move page), dropped on its tile or card, or named to `dew tab move`. Not Agents, whose pages come with its
@@ -661,9 +662,6 @@ public final class WorkspaceLiveState {
   /// page since: ↓ / ↑ step from their place in the list, not from its ends. Not kept.
   @ObservationIgnored public weak var unloadedMain: BrowserTab?
   @ObservationIgnored public weak var unloadedSide: BrowserTab?
-  /// Agents only: its Archived section is open (it's folded at the bottom of the hub's sidebar until clicked). Not
-  /// kept.
-  public var archivedThreadsOpen = false
   /// The sidebar shows this workspace's parts alone, empty, each as its drop area with a line saying what it's for
   /// (the tour's sidebar step, `TourStep.sidebar`): favorites, Pinned, the pages, Side.
   public var showsSections = false
@@ -752,9 +750,6 @@ public final class WorkspaceLiveState {
   }
   public var hoveringTab: BrowserTab?
   public var lastAccessed: Date?
-  /// The Agents hub only: when a window last stopped showing it (`BrowserActions.windowDidLeave`). Not saved: after a
-  /// launch, the first time into the hub counts as back after a while (`AgentHub.wantsNewChat`).
-  @ObservationIgnored public var hubLeftAt: Date?
   /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop
   /// doesn't re-render every tile.
   public var isTabDropTarget = false

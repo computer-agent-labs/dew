@@ -1665,9 +1665,9 @@ extension UISuites {
       // Lazy Search's row for the command shows it too.
       try await lazySearchRow(.symbol("flame.fill"), "command-icons-lazy-search")
 
-      // A custom Ask Dew icon yields to the close action for an open chat.
+      // A custom Ask Dew icon, and the button gone while the chat is open.
       ctx.expectEqual(await dew("buttons", "icon", "Ask", "Dew", "bubble.left").status, 0, "an icon for Ask Dew")
-      let chosen = BarButtons.chosen(.dewAgent, app: app).spec(for: DewAgentButton.askSymbol)
+      let chosen = BarButtons.chosen(.dewAgent, app: app).spec(for: DewAgentButton.symbol)
       ctx.expect(chosen != nil && BarButtons.liveIcon(.dewAgent, app: app) == chosen, "at rest: the chosen icon")
       if app.preferences.buttonLayout.place(of: .dewAgent) != .topBar {
         let refused = app.preferences.buttonLayout.place(.builtIn(.dewAgent), in: .topBar)
@@ -1677,15 +1677,13 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "commands")
       env.run(.toggleAssistant)
       ctx.onCleanup { if app.rightPanel.showing { env.run(.toggleRightPanel) } }
-      try await ctx.waitUntil("Ask Dew lit", timeout: 4) {
-        app.rightPanel.showing && app.rightPanel.sideViewType == .assistant && button("topbar.dewAgent")?.tint != nil
+      try await ctx.waitUntil("no Ask Dew button over its open chat", timeout: 4) {
+        app.rightPanel.showing && app.rightPanel.sideViewType == .assistant && E2EViewFrames.frame("topbar.dewAgent", in: w) == nil
       }
-      ctx.expect(BarButtons.liveIcon(.dewAgent, app: app) == .symbol(DewAgentButton.closeSymbol), "open chat offers Close Chat")
-      ctx.expectEqual(button("topbar.dewAgent")?.chosen.icon, .symbol("bubble.left"), "keeps the chosen icon for when the chat closes")
-      try await self.windowAtRest(ctx, "Ask Dew panel settled", in: w)
-      ctx.capture(w, "ask-dew-lit-chosen-icon")
       env.run(.toggleRightPanel)
-      try await ctx.waitUntil("Ask Dew at rest again", timeout: 4) { !app.rightPanel.showing }
+      try await ctx.waitUntil("Ask Dew back, with the chosen icon", timeout: 4) {
+        !app.rightPanel.showing && button("topbar.dewAgent")?.chosen.icon == .symbol("bubble.left")
+      }
 
       // What it says when it can't; an agent through dew mcp changes it as the person's change is made.
       let typo = await dew("buttons", "icon", "Pin", "page", "flame.filll")

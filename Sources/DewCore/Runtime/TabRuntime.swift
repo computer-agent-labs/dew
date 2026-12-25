@@ -5627,8 +5627,14 @@ public final class TabRuntime {
     }
     // A page in a mini-window is in neither of the main window's panes: its focus (a click into it, a pop-up popped out
     // there taking the keyboard in its own mini-window) leaves the pane the main window's keyboard goes to.
-    guard let ws = tab.workspace, tab.liveState.miniWindowID == nil else { return }
-    let pane: FocusedPane = tab.displayInSideView ? .secondary : .primary
+    guard var ws = tab.workspace, tab.liveState.miniWindowID == nil else { return }
+    var pane: FocusedPane = tab.displayInSideView ? .secondary : .primary
+    // An agent's page shown by a row pointing at it: the pane is that row's (`BrowserLibrary.shownPage`).
+    if ws.isAgents {
+      guard let current = library.currentWorkspace else { return }
+      ws = current
+      pane = current.secondaryTab.map { library.shownPage($0) === tab } == true ? .secondary : .primary
+    }
     guard ws.liveState.focusedOn != pane else { return }
     ws.liveState.focusedOn = pane
     host?.paneTookKeyboard(tab)

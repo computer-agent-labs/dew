@@ -114,6 +114,7 @@ final class NewPageModeToggle: NSView {
       setAccessibilityLabel(mode.title)
       setAccessibilityIdentifier("newPageSearch.mode.\(mode.rawValue)")
       ViewAnchors.tag(self, "newPageSearch.mode.\(mode.rawValue)")
+      HintAnchors.tag(self, .newPageAskMode, when: mode == .ask)
       Pointer.button(self)
     }
 

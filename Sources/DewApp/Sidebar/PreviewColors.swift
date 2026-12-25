@@ -179,7 +179,7 @@ final class PreviewColors {
   private static func backdrop(_ tab: BrowserTab?, isMain: Bool) -> Bool? {
     guard let tab else { return isMain ? false : nil }
     guard tab.isNativePage, tab.dewPage != .catchTheRaccoon else { return nil }
-    return tab.dewPage?.isFrosted == true || NativePages.isLive(tab.url)
+    return tab.dewPage?.isFrosted == true
   }
 
   /// The colors from `inputs`, each part written only when it changes. `app`: the New Page's picture of the day.

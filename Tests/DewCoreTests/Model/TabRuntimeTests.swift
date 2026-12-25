@@ -2061,34 +2061,34 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.tabs.contains { $0.url?.host() == "later.example" })
   }
 
-  /// An extension's tab (`chrome.tabs.create`) while the Agents hub is current never lands in the hub, which holds
-  /// agents' chats and their pages: it goes to the ordinary workspace used last, switched to unless opened in the
-  /// background, else where pages without a home go.
-  func testUnparentedBrowserNeverLandsInTheAgentsHub() throws {
+  /// An extension's tab (`chrome.tabs.create`) never lands with agents' chats and their pages, even with that store left
+  /// current: it goes to the ordinary workspace used last, switched to unless opened in the background, else where pages
+  /// without a home go.
+  func testUnparentedBrowserNeverLandsWithAgentsChats() throws {
     let other = actions.createWorkspace(title: "B", icon: "b", goTo: false)
     ws.liveState.lastAccessed = Date(timeIntervalSince1970: 1)
     other.liveState.lastAccessed = Date(timeIntervalSince1970: 2)
     let hub = library.ensureAgents()
-    actions.goToWorkspace(hub)
+    library.currentWorkspace = hub
 
     let ext = engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!)
-    XCTAssertFalse(hub.tabs.contains { $0.url?.host() == "ext.example" }, "never in the hub")
+    XCTAssertFalse(hub.tabs.contains { $0.url?.host() == "ext.example" }, "never with agents' chats")
     let page = try XCTUnwrap(other.tabs.first { $0.url?.host() == "ext.example" }, "the workspace used last")
     XCTAssertTrue(runtime.browser(for: page) === ext)
     XCTAssertTrue(library.currentWorkspace === other, "switched to")
 
-    actions.goToWorkspace(hub)
+    library.currentWorkspace = hub
     let behind = engine.simulateUnparentedBrowser(url: URL(string: "https://ext2.example")!, disposition: .newBackgroundTab)
     let back = try XCTUnwrap(other.tabs.first { $0.url?.host() == "ext2.example" })
     XCTAssertTrue(runtime.browser(for: back) === behind)
-    XCTAssertTrue(library.currentWorkspace === hub, "in the background: the hub stays current")
+    XCTAssertTrue(library.currentWorkspace === hub, "in the background: nothing switched")
 
     // No ordinary workspace on the shared profile: where pages without a home go.
     ws.profileID = UUID()
     other.profileID = UUID()
     engine.simulateUnparentedBrowser(url: URL(string: "https://ext3.example")!)
     let homeless = try XCTUnwrap(library.allTabs.first { $0.url?.host() == "ext3.example" })
-    XCTAssertEqual(homeless.workspace?.isBuiltIn, false, "never in the hub")
+    XCTAssertEqual(homeless.workspace?.isBuiltIn, false, "never with agents' chats")
   }
 
   func testUnparentedBrowserShowsOverTheSignInPopup() async {

@@ -20,18 +20,35 @@ enum BarButtons {
     app.rightPanel.isShowingOrOpening && (app.rightPanel.sideViewType == .sideWebView || app.rightPanel.sideViewType == .home)
   }
 
+  /// Ask Dew is on the side, or on its way there.
+  static func chatOnSide(_ app: AppState) -> Bool {
+    app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
+  }
+
   static func panelTitle(_ app: AppState) -> String {
     sidePageOpen(app) ? "Close side page" : "Open side page"
   }
 
-  /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some. Agents already has its
-  /// chat in the center. Elsewhere Ask Dew also shows with AI off, to open Settings › AI.
+  /// Whether this workspace has an Ask Dew to open: Agents already has its chat in the center. Elsewhere it's offered
+  /// with AI off too, to open Settings › AI.
+  static func offersAskDew(_ app: AppState) -> Bool { app.currentWorkspace?.isAgents != true }
+
+  /// A New Page alone in the window, with Ask in its own search: every chat is there too. Not while a chat out of sight
+  /// needs the person: the button has its mark.
+  static func pageAsks(_ app: AppState) -> Bool {
+    guard app.mainPaneTab?.isNewPage == true, !app.sidePageShown, let workspace = app.currentWorkspace else { return false }
+    return app.commandSystem?.env.newPageSearchModes(isPrivate: workspace.isPrivate).contains(.ask) == true
+      && TopBarButton.AgentsMark.read(app) != .needsYou
+  }
+
+  /// Whether a built-in's rule lets it show now, in either bar: downloads while there are some, Ask Dew until its chat is
+  /// on the side (which has its own ✕) or a New Page that asks is shown (while customizing it stays, to be moved).
   static func applies(_ b: ButtonLayout.BuiltIn, app: AppState) -> Bool {
     switch b {
     // In a narrow window the sidebar floats and its toggle cannot leave Focus.
     case .focusMode: return !app.sidebarAddressSelected || app.layout.isSmallWindow
     case .downloads: return app.downloads.hasDownloads
-    case .dewAgent: return app.currentWorkspace?.isAgents != true
+    case .dewAgent: return offersAskDew(app) && (!(chatOnSide(app) || pageAsks(app)) || app.buttonEditing.isEditing)
     // The sidebar's bottom row's corners are there with the workspace row.
     case .allWorkspaces, .create: return app.workspaceRow.isOn
     // As the broom shows (`WorkspaceActions`).
@@ -118,12 +135,12 @@ enum BarButtons {
   }
 
   /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, reload's stop while
-  /// loading, the full-color mark while chat is open.
+  /// loading.
   static func liveIcon(_ b: ButtonLayout.BuiltIn, app: AppState) -> IconSpec {
     let icon = ownLiveIcon(b, app: app)
     // The person's icon (`ChosenGlyph`): drawn as the person's own commands' are here.
     if case .symbol(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
-    // A custom asset (Ask Dew's) by its name: its chosen icon whether lit or not.
+    // A custom asset (Ask Dew's) by its name.
     if case .custom(let name) = icon, let chosen = chosen(b, app: app).spec(for: name) { return chosen }
     return icon
   }
@@ -132,9 +149,7 @@ enum BarButtons {
     switch b {
     case .focusMode: return .symbol(app.focus.focusMode ? "target" : "circle.circle")
     case .splitScreen: return .symbol(panelSymbol(sidePageOpen(app)))
-    case .dewAgent:
-      let open = app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant
-      return .symbol(open ? DewAgentButton.closeSymbol : DewAgentButton.askSymbol)
+    case .dewAgent: return .symbol(DewAgentButton.symbol)
     case .reload: return .symbol((app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true ? "xmark" : "arrow.clockwise")
     default: return b.icon
     }
@@ -156,9 +171,7 @@ enum BarButtons {
     case .downloads:
       let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
       return DewToolTip(showing ? "Hide downloads" : "Show downloads")
-    case .dewAgent:
-      if app.rightPanel.isShowingOrOpening && app.rightPanel.sideViewType == .assistant { return DewToolTip("Close Chat") }
-      return DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant))
+    case .dewAgent: return DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant))
     case .reload:
       let loading = (app.mainPaneTab ?? app.focusedTab)?.liveState.displaysLoading == true
       return DewToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage))
@@ -278,7 +291,6 @@ extension ButtonLayout.BuiltIn {
     case .reload: return ["arrow.clockwise"]
     case .downloads: return ["arrow.down.circle"]
     case .copyLink: return ["link"]
-    // A custom Ask icon must still give way to Close Chat.
     case .dewAgent: return [DewMark.monochrome]
     default: return []
     }

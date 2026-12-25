@@ -502,9 +502,6 @@ final class WorkspaceColumn: NSView {
     var hoverDropped: (() -> Void)?
     private var observation: StateObservation?
     private let badge = NumberBadge()
-    /// The Agents hub's tip points at its tile (`.agentsHubButton`):
-    /// the tile itself carries the tour's tag, so a spot the tile's size carries this one.
-    private let hintSpot = HintAnchorSpot()
     /// ⌘ held: the number ⌘ and it takes (1…9).
     var number: Int?
     /// This tile is being dragged: its place an empty tile in the selection's color at 40 %.
@@ -701,10 +698,6 @@ final class WorkspaceColumn: NSView {
       hand.isHidden = true
       layer?.addSublayer(hand)
       addSubview(badge)
-      if let id = HintAnchorID.specialButton(of: workspace) {
-        addSubview(hintSpot, positioned: .below, relativeTo: nil)
-        HintAnchors.tag(hintSpot, id)
-      }
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(workspace.displayTitle)
@@ -731,7 +724,6 @@ final class WorkspaceColumn: NSView {
       let launchTally = LaunchTally.begin()
       defer { LaunchTally.end("workspaceTile.layout", launchTally) }
       super.layout()
-      if hintSpot.superview != nil { hintSpot.frame = bounds }
       let appearance = effectiveAppearance
       let shown = self.shown
       let selected = shown.selected

@@ -30,7 +30,7 @@ extension BrowserActions {
     guard let workspace = tab.workspace, favoritePlacesLeft(in: workspace) > 0 else { return false }
     // (The tour's practice pages stay in the Playground.)
     return tab.url != nil && !tab.isNewPage && !tab.liveState.pendingDeletion
-      && tab.liveState.miniWindowID == nil && tab.dewPage != .agentThread && !library.agentThreadSourceIsPrivate(tab)
+      && tab.liveState.miniWindowID == nil && tab.dewPage != .agentThread && tab.dewPage != .agentPage && !library.agentThreadSourceIsPrivate(tab)
       && !tab.isPlaygroundPractice
   }
 

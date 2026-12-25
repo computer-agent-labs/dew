@@ -122,6 +122,9 @@ final class HintSystem {
   @ObservationIgnored private var saveWork: ScheduledWork?
   @ObservationIgnored private var unsaved = false
   @ObservationIgnored private var tourPoll: ScheduledWork?
+  /// Ask Dew on New Page, once it's in Ask: how long that's there to see before the tour goes on.
+  @ObservationIgnored private var newPageAskLook: ScheduledWork?
+  private static let newPageAskLookFor: Duration = .milliseconds(1400)
   /// A step's result beat: when it ends, the step is said done (`stepDone`).
   /// The Done step's "Marked as done" toast, about a practice page: it goes when the window leaves the Playground or the
   /// tour ends (else it would follow them out, pointing at a page that's gone).
@@ -179,8 +182,19 @@ final class HintSystem {
     var leftOut: Set<TourStep>?
     /// Workspaces step: they hopped to another workspace and need to return.
     var hopped = false
+    /// Ask Dew's panel was seen open after `.askDew` was done: closed from there, the tour goes on.
+    var sawDewAgentOpen = false
+    /// What its field had then, or New Page's Ask as its step began: only words written since are the person's there.
+    var askFieldWas = ""
     /// Dew Agent panel was already open when `.askDew` prepared (advances without practice credit).
     var dewAgentWasOpenAtPrepare = false
+    /// The New Page `.newPageAsk` is on, and whether the tour made it: it goes again after the step.
+    var newPage: UUID?
+    var madeNewPage = false
+    /// The page shown before one that was already there came in front: shown again after the step.
+    var pageBeforeNewPage: UUID?
+    /// Its New Page went to Ask Dew by itself, for the setup's card.
+    var openedAsk = false
     /// The sidebar step one part at a time (`HintLook.sidebarOneAtATime`): the part its card is on.
     var sidebarPart = 0
     /// Set Up with Dew's "Go ahead": it runs, its card is down, and the finale waits for it to settle.
@@ -446,6 +460,8 @@ final class HintSystem {
     saveWork?.cancel()
     tourPoll?.cancel()
     tourPoll = nil
+    newPageAskLook?.cancel()
+    newPageAskLook = nil
     cancelSearchDemo()
     watchFinaleKeys(false)
     watchResultKeys(false)
@@ -718,7 +734,6 @@ final class HintSystem {
     if let workspace = app.currentWorkspace {
       let regular = !workspace.isPrivate && !workspace.isBuiltIn
       if regular { context.flags.insert(.regularWorkspace) }
-      if workspace.isAgents { context.flags.insert(.inAgentsHub) }
       context.stats[.pagesInWorkspace] = workspace.tabs.count
       // 0 while Clear has nothing to close (only open pages are left: it keeps them, `PinnedSection.closedByClear`), so its
       // tip never points at it grayed out. Those are two pages at most, under Mark Done's counts either way.
@@ -1007,11 +1022,6 @@ final class HintSystem {
     if hint == .workspacesMoved {
       return (copy.title, HintCatalog.workspacesMovedBody(fromCorner: targetApp.map(opensFromCorner) ?? true), [])
     }
-    if hint == .agentsHub {
-      let row = targetApp.map(rowIsOn) ?? true
-      let fromCorner = targetApp.map(opensFromCorner) ?? true
-      return (copy.title, HintCatalog.agentsHubTipBody(row: row, fromCorner: fromCorner), [])
-    }
     // Mark pages done with ✓ hidden from page rows: the row's menu, not a ✓ that isn't there.
     var copy = copy
     if hint == .overview {
@@ -1091,7 +1101,7 @@ final class HintSystem {
     if presentation.hint == .popOut {
       guard app.htmlFullscreenWindows.isEmpty else { return send(.notPresented(token: token)) }
       let primary = app.library.activeFavorite ?? app.currentWorkspace?.primaryTab
-      let secondary = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
+      let secondary = app.splitScreenShowsSideTab ? app.sidePaneTab : nil
       let isPlaying: (BrowserTab?) -> Bool = { tab in
         guard let live = tab?.liveState else { return false }
         return live.hasVideo && live.isPlayingAudio && live.miniWindowID == nil && !live.isFullscreen && !live.inFullscreenWindow
@@ -1150,12 +1160,8 @@ final class HintSystem {
   /// to sit beside, or nothing to say without a key its command hasn't got. (UI scenarios build theirs here too.)
   func cardModel(_ hint: HintID, command: CommandID? = nil, token: Int, window: Int) -> HintCardModel? {
     let targetApp = services?.windows.open.first { $0.window?.windowNumber == window } ?? keyApp
-    guard let definition = HintCatalog.definition(hint, in: engine.catalog), var anchor = definition.anchor,
+    guard let definition = HintCatalog.definition(hint, in: engine.catalog), let anchor = definition.anchor,
           let wording = words(definition.copy, command: command ?? definition.command, hint: hint, app: targetApp) else { return nil }
-    if hint == .agentsHub, let targetApp, !rowIsOn(targetApp), let win = targetApp.window,
-       HintAnchors.visibleFrame(.agentsHubButton, in: win) != nil {
-      anchor = .agentsHubButton
-    }
     return HintCardModel(token: token, hint: hint, icon: HintCatalog.sanitizedIcon(definition.copy.icon), title: wording.title,
                          body: HintText.withoutKeys(wording.text), bodyParts: HintText.parts(wording.text, keys: wording.keys),
                          keys: wording.keys, anchor: anchor, windowNumber: window, mastered: false,
@@ -1606,11 +1612,12 @@ final class HintSystem {
     send(.tourFinish)
   }
 
-  /// Called by Dew Agent's chat when the person themselves opens the Dew Agent panel from closed.
+  /// Called by Dew Agent's chat when the person themselves opens the Dew Agent panel from closed: done, and the tour goes on
+  /// by itself after a moment, as after Show me.
   func userOpenedDewAgent(in app: AppState) {
     guard let run = tour, run.step == .askDew, run.prepared, run.result == nil, !tourSilenced,
           run.app === app, !tourOpenedDewAgent, !run.dewAgentWasOpenAtPrepare else { return }
-    send(.tourStepDone(.askDew, performed: true))
+    stepDone(.askDew, said: result(of: .askDew), performed: true)
   }
 
   private func cancelSearchDemo() {
@@ -1691,6 +1698,7 @@ final class HintSystem {
 
   /// Dew Agent's panel in `app` shows onboarding's setup chat.
   private func setupChatShown(_ app: AppState?) -> Bool {
+    if let id = backgroundSetup?.chatID, app?.chatInMain == id { return true }
     guard let app, Self.showsDewAgent(app), let id = backgroundSetup?.chatID,
           let shown = AppExtras.hints?.panelThread(in: app) else { return false }
     return shown == id
@@ -1809,6 +1817,16 @@ final class HintSystem {
         actions.hints.automated { AppExtras.hints?.showAskDew(in: app, list: false) }
       }
       stepDone(.askDew, said: result(of: .askDew), performed: false)
+    case .newPageAsk:
+      guard let app = tour.app, app === keyApp, let env = services.commandSystem?.env else { return }
+      if tourTakesSetupCard(in: app) { return tourSetupCardPicked(in: app, performed: false) }
+      guard !newPageAsks(app) else { return }
+      actions.hints.automated {
+        env.openEmbeddedNewPageSearch(inSide: false)
+        services.commandSystem?.currentLazySearchModel?.setNewPageMode(.ask)
+      }
+      guard newPageAsks(app) else { return send(.tourStepDone(.newPageAsk, performed: false)) }
+      refreshTour()
     case .dewAgentSetup:
       tourDewAgentSetupGoAhead()
     case .finale:
@@ -1975,7 +1993,7 @@ final class HintSystem {
       resultKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
         nonisolated(unsafe) let e = event
         let taken = MainActor.assumeIsolated { () -> Bool in
-          guard let self, let card = self.tourCard, card.result != nil, !card.hidden,
+          guard let self, let card = self.tourCard, self.tour?.result != nil, !card.hidden,
                 let app = self.tour?.app, let window = app.window, e.window === window,
                 e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
                 [36, 76].contains(e.keyCode),  // Return, Enter
@@ -2028,7 +2046,7 @@ final class HintSystem {
       dewAgentSetupAnswered()
     case .askDew where !askDewOn:
       defaults.removeObject(forKey: Self.dewAgentSetupKey)
-      let out = (tour?.leftOut ?? []).union([.dewAgentSetup])
+      let out = (tour?.leftOut ?? []).union([.newPageAsk, .dewAgentSetup])
       tour?.leftOut = out
       send(.tourStepDone(.askDew, performed: false))
     default:
@@ -2051,7 +2069,7 @@ final class HintSystem {
     guard let run = tour, run.step == .dewAgentSetup, let app = run.app, let hints = AppExtras.hints, hints.hasChat(app.services)
     else { return }
     services?.actions.hints.automated { _ = hints.showBackgroundSetup(open: true, in: app, services: app.services) }
-    tourOpenedDewAgent = true
+    if !setupWaitsInMain(app) { tourOpenedDewAgent = true }
     refreshTour()
   }
 
@@ -2139,7 +2157,10 @@ final class HintSystem {
 
   private func beginStep(_ step: TourStep, cohort: TourCohort, resumed: Bool) {
     cancelSearchDemo()
-    if step != tour?.step { closeTourRow() }
+    if step != tour?.step {
+      closeTourRow()
+      closeTourNewPage()
+    }
     if step != .sidebar { clearTourSections() }
     tourQuickLooks = 0
     var run = TourRun(step: step, cohort: cohort, resumed: resumed)
@@ -2148,6 +2169,8 @@ final class HintSystem {
     run.stageWorkspaceID = tour?.stageWorkspaceID ?? defaults.string(forKey: Self.homeKey).flatMap(UUID.init(uuidString:))
     run.showedSidebar = tour?.showedSidebar ?? false
     run.leftOut = tour?.leftOut
+    // (Its New Page step closes the panel Ask Dew's opened; one the person had open already stays.)
+    if step == .newPageAsk { run.dewAgentWasOpenAtPrepare = tour?.dewAgentWasOpenAtPrepare ?? true }
     tour = run
     tourCard = nil
     lazySearchLine = nil
@@ -2165,6 +2188,83 @@ final class HintSystem {
     guard let run = tour, run.step == .workspaces || run.step == .workspaceRow, let app = run.app,
           let row = app.workspaceRow, row.isPinned else { return }
     row.dismiss()
+  }
+
+  /// Ask Dew on New Page's page goes once the tour leaves the step (on, skipped, ended), and what was shown before comes
+  /// back. Kept once it's the person's: something typed in it, or a chat started.
+  private func closeTourNewPage() {
+    newPageAskLook?.cancel()
+    newPageAskLook = nil
+    guard let run = tour, run.step == .newPageAsk, let services, let app = run.app, !app.isClosed,
+          let page = run.newPage.flatMap({ app.library.tab(withID: $0) }), page.isFreshNewPage else { return }
+    let shown = app.currentWorkspace?.primaryTab === page
+    // (Its own search in Ask counts as something in it, with nothing typed: the words themselves are asked for.)
+    let system = services.commandSystem, isUp = system.map { isTourNewPageSearch($0.env) } == true
+    let words = (isUp ? system?.currentLazySearchModel : page.liveState.searchModel)?.searchText
+    let asked = isUp ? CommandBarFieldRegistry.standIn?.string ?? "" : ""
+    if shown ? words?.isEmpty == false || !asked.isEmpty && asked != run.askFieldWas : page.liveState.hasSearchText { return }
+    if isUp { system?.env.modals.dismiss() }
+    let actions = services.actions
+    actions.hints.automated {
+      if run.madeNewPage {
+        actions.discardNewPage(page)
+      } else if shown, let before = run.pageBeforeNewPage.flatMap({ app.library.tab(withID: $0) }) {
+        actions.goToTab(before, userInitiated: false)
+      }
+    }
+    app.refreshDisplayedTabs(immediately: true)
+  }
+
+  /// Onboarding's setup is in Main of `app`, not answered yet.
+  private func setupWaitsInMain(_ app: AppState) -> Bool {
+    guard let setup = backgroundSetup, !setup.phase.isOver, let chat = setup.chatID else { return false }
+    return app.chatInMain == chat
+  }
+
+  /// Onboarding's setup is on its way or has its plan, and its step is still to come: New Page's step points at its card.
+  private var setupCardAhead: Bool {
+    guard dewAgentSetupWanted, tour?.leftOut?.contains(.dewAgentSetup) != true, let phase = backgroundSetup?.phase else { return false }
+    return !phase.isOver
+  }
+
+  /// The setup's card on the tour's New Page, clicked: onboarding's setup is what it opens, not another one.
+  func tourTakesSetupCard(in app: AppState) -> Bool {
+    guard let run = tour, run.step == .newPageAsk, run.prepared, run.app === app else { return false }
+    return setupCardAhead
+  }
+
+  func tourSetupCardPicked(in app: AppState, performed: Bool = true) {
+    guard tourTakesSetupCard(in: app), let hints = AppExtras.hints else { return }
+    services?.actions.hints.automated { _ = hints.showBackgroundSetup(open: true, in: app, services: app.services) }
+    send(.tourStepDone(.newPageAsk, performed: performed))
+  }
+
+  /// What a step brought is there to see for a moment, with no card over it, then the tour goes on by itself.
+  private func goOnAfterLook(_ step: TourStep) {
+    guard newPageAskLook == nil else { return }
+    newPageAskLook = scheduler.schedule(after: Self.newPageAskLookFor) { [weak self] in
+      guard let self else { return }
+      self.newPageAskLook = nil
+      guard let run = self.tour, run.step == step, run.result != nil else { return }
+      // Not while they write to Dew: once it's sent, emptied, or the panel is closed.
+      if step == .askDew, let app = run.app, Self.showsDewAgent(app), let words = AppExtras.hints?.askFieldText(in: app, onNewPage: false),
+         !words.isEmpty, words != run.askFieldWas { return self.goOnAfterLook(step) }
+      self.tourNext()
+    }
+  }
+
+  /// The tour's New Page is in Ask Dew (its switch, by the person or Show me).
+  private func newPageAsks(_ app: AppState) -> Bool {
+    guard let page = tour?.newPage, app.currentWorkspace?.primaryTab?.id == page, let system = services?.commandSystem else { return false }
+    let model = isTourNewPageSearch(system.env) ? system.currentLazySearchModel : app.findTab(page)?.liveState.searchModel
+    return model?.newPageMode == .ask
+  }
+
+  /// What's up is the own search of the New Page the tour's step is on: the page itself, not something over it.
+  private func isTourNewPageSearch(_ env: CommandEnvironment) -> Bool {
+    guard let run = tour, run.step == .newPageAsk, let page = run.newPage, env.isEmbeddedNewPageSearch(env.modals.modal),
+          case .lazySearch(let request)? = env.modals.modal else { return false }
+    return request.newPageID == page
   }
 
   /// Tips are off and the person didn't ask for this tour themselves: it shows nothing and nothing moves it on. It
@@ -2213,6 +2313,10 @@ final class HintSystem {
             "\(tour.app?.showsThemePicker ?? false)", "\(services.preferences.enableNudges)",
             "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
             env?.shortcuts.mappingMode.rawValue ?? "",
+            // Ask Dew on New Page: its switch, a chat started there.
+            "\(tour.step == .newPageAsk && tour.app.map(newPageAsks) == true)", "\(ws?.primaryTab?.isFreshNewPage ?? false)",
+            // Onboarding's setup ending before its card there is clicked: the card goes, and the tour goes on.
+            "\(tour.step == .newPageAsk && setupCardAhead)",
             // Set Up with Dew: a question asked, New chat pressed, the list or a chat opened (`setupNeedsNewChat`).
             "\(tour.step == .dewAgentSetup && tour.app.map(setupNeedsNewChat) == true)",
             // Onboarding's setup, as it runs: its chat there, its plan coming or ending first, and whether Dew Agent shows it.
@@ -2280,7 +2384,8 @@ final class HintSystem {
           out.insert(.lazySearch)
           out.insert(.done)
         }
-        if !dewAgentAvailable || stage?.isPrivate == true { out.insert(.askDew) }
+        if !dewAgentAvailable || stage?.isPrivate == true { out.formUnion([.askDew, .newPageAsk]) }
+        if AppExtras.newPageAsk == nil { out.insert(.newPageAsk) }
         if !dewAgentSetupWanted { out.insert(.dewAgentSetup) }
         run.leftOut = out
       }
@@ -2376,6 +2481,31 @@ final class HintSystem {
           return send(.tourStepDone(.askDew, performed: false))
         }
         run.dewAgentWasOpenAtPrepare = Self.showsDewAgent(app)
+      case .newPageAsk:
+        // A New Page of its own, as the person's ⌘T opens one.
+        guard run.leftOut?.contains(.newPageAsk) != true, case .ready = askDewAvailability(in: app),
+              let workspace = app.currentWorkspace, let env = services.commandSystem?.env,
+              env.newPageSearchModes(isPrivate: workspace.isPrivate).contains(.ask) else {
+          run.leftOut = (run.leftOut ?? []).union([.newPageAsk])
+          tour = run
+          return send(.tourStepDone(.newPageAsk, performed: false))
+        }
+        // The panel Ask Dew's step opened goes, so its New Page has the room; with something asked in it, it's the person's.
+        if !run.dewAgentWasOpenAtPrepare, Self.showsDewAgent(app), AppExtras.hints?.panelThreadHasWords(in: app) != true {
+          closeDewAgentPanel(in: app)
+          tourOpenedDewAgent = false
+        }
+        let blankBefore = Set(workspace.tabs.filter(\.isFreshNewPage).map(\.id))
+        let before = workspace.primaryTab
+        guard let page = actions.hints.automated({ app.actions.newPage(inSide: false, in: workspace) }) else {
+          tour = run
+          return send(.tourStepDone(.newPageAsk, performed: false))
+        }
+        run.askFieldWas = AppExtras.hints?.askFieldText(in: app, onNewPage: true) ?? ""
+        run.newPage = page.id
+        run.madeNewPage = !blankBefore.contains(page.id)
+        run.pageBeforeNewPage = before === page ? nil : before?.id
+        app.refreshDisplayedTabs(immediately: true)
       case .dewAgentSetup:
         // Sweep ephemeral practice pages before Set Up with Dew inspects or sorts the user's workspaces.
         sweepPracticePages(clearHome: false)
@@ -2428,6 +2558,43 @@ final class HintSystem {
         return stepDone(.askDew, said: result(of: .askDew), performed: false)
       }
     }
+    if run.step == .askDew, run.result != nil {
+      if Self.showsDewAgent(app) {
+        if !run.sawDewAgentOpen { run.askFieldWas = AppExtras.hints?.askFieldText(in: app, onNewPage: false) ?? "" }
+        run.sawDewAgentOpen = true
+        tour = run
+      } else if run.sawDewAgentOpen {
+        // They closed it: on.
+        return tourNext()
+      }
+      goOnAfterLook(.askDew)
+    }
+    if run.step == .dewAgentSetup, run.result != nil { goOnAfterLook(.dewAgentSetup) }
+    if run.step == .newPageAsk, run.prepared, setupCardAhead, !run.openedAsk, !newPageAsks(app), app === keyApp,
+       let env = services.commandSystem?.env, env.modals.modal == nil || isTourNewPageSearch(env) {
+      run.openedAsk = true
+      tour = run
+      actions.hints.automated {
+        env.openEmbeddedNewPageSearch(inSide: false)
+        services.commandSystem?.currentLazySearchModel?.setNewPageMode(.ask)
+      }
+    }
+    if run.step == .newPageAsk {
+      // Their own way on: a chat started there, another page or workspace shown, the New Page given up.
+      let page = run.newPage.flatMap { app.library.tab(withID: $0) }
+      if !askDewOn || page?.isFreshNewPage != true || app.currentWorkspace?.primaryTab !== page {
+        return send(.tourStepDone(.newPageAsk, performed: app.chatInMain != nil))
+      }
+      // In Ask Dew: the card is gone, it's there to see for a moment, and the tour goes on by itself.
+      if newPageAsks(app), !setupCardAhead, newPageAskLook == nil {
+        newPageAskLook = scheduler.schedule(after: Self.newPageAskLookFor) { [weak self] in
+          guard let self else { return }
+          self.newPageAskLook = nil
+          guard let run = self.tour, run.step == .newPageAsk, let app = run.app, self.newPageAsks(app) else { return }
+          self.send(.tourStepDone(.newPageAsk, performed: false))
+        }
+      }
+    }
     if run.step == .dewAgentSetup, run.prepared, run.result == nil, let setup = backgroundSetup {
       switch setup.phase {
       case .done(applied: true):
@@ -2442,7 +2609,7 @@ final class HintSystem {
         if !run.dewAgentSetupOpened, setup.chatID != nil, app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints,
            hints.hasChat(app.services),
            actions.hints.automated({ hints.showBackgroundSetup(open: true, in: app, services: app.services) }) != nil {
-          tourOpenedDewAgent = true
+          if !setupWaitsInMain(app) { tourOpenedDewAgent = true }
           hints.letGoOfAskField(in: app)
           if hints.askFieldFocused(in: app), let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
           tour?.dewAgentSetupOpened = true
@@ -2505,7 +2672,8 @@ final class HintSystem {
                              otherLocalWorkspace: otherLocal, newChat: newChat,
                              setupRun: step == .dewAgentSetup ? tourSetupCard : nil, setupWaits: step == .finale && setupShownLater,
                              list: rowOn && WorkspaceRowLayout.shared.isList, moreButton: !onStrip,
-                             doneButton: app.map { PageRowLayout($0.preferences.buttonLayout).shows(.pageDone) } ?? true)
+                             doneButton: app.map { PageRowLayout($0.preferences.buttonLayout).shows(.pageDone) } ?? true,
+                             asking: step == .newPageAsk && setupCardAhead)
     }
     return app.map { asksForSidebar(step, in: $0) } == true ? TourScript.openSidebar(copy) : copy
   }
@@ -2694,6 +2862,7 @@ final class HintSystem {
     run.result = result
     run.resultPerformed = performed
     tour = run
+    tourQuickLooks = 0
     refreshTour()
   }
 
@@ -2723,8 +2892,8 @@ final class HintSystem {
     case .workspaceRow: "There they are"
     case .workspaces: "Back in your workspace"
     case .split: "Side by side"
-    case .askDew: "Use the same shortcut or click Close Chat to close it."
-    case .sidebar, .dewAgentSetup, .finale: ""
+    case .askDew: "Ask Dew is open"
+    case .sidebar, .newPageAsk, .dewAgentSetup, .finale: ""
     }
   }
 
@@ -2797,7 +2966,7 @@ final class HintSystem {
       out = decided
     } else {
       var now = omittedExercises
-      if !dewAgentAvailable { now.insert(.askDew) }
+      if !dewAgentAvailable { now.formUnion([.askDew, .newPageAsk]) }
       if !dewAgentSetupWanted { now.insert(.dewAgentSetup) }
       out = now
     }
@@ -2824,7 +2993,8 @@ final class HintSystem {
     // Something covers the card (a modal, Lazy Search, a sheet, another app in front): it goes. Otherwise a hidden card
     // is waiting for its step to get ready or its control to come into sight (`TourCardModel.waiting`).
     var covered = services.requiresSignIn || services.onboarding != nil || app !== keyApp
-      || app.isAnyModalShowing || app.showsThemePicker || services.commandSystem?.env.modals.modal != nil || hasSheet(window)
+      || app.isAnyModalShowing || app.showsThemePicker
+      || services.commandSystem.map { $0.env.modals.modal != nil && !isTourNewPageSearch($0.env) } == true || hasSheet(window)
       || (!ignoresInactive && (!NSApp.isActive || !app.isKeyWindow))
     var hidden = !run.prepared || covered
     // `.sidebar`, `.lazySearch`, and `.done` wait on the stage workspace; `.workspaces` shows on stage and when hopped away.
@@ -2838,6 +3008,16 @@ final class HintSystem {
     // Set Up with Dew is running: Dew Agent's chat and its preview are what's up. So is onboarding's setup while the person
     // says what to change in its chat: the card comes back on the new plan.
     if run.dewAgentSetupRunning || (run.step == .dewAgentSetup && backgroundSetup?.phase == .editing && setupChatShown(app)) {
+      covered = true
+      hidden = true
+    }
+    // Ask Dew on New Page is done: what it opened is what's up.
+    if run.step == .newPageAsk, newPageAsks(app), !setupCardAhead || newPageAskLook != nil {
+      covered = true
+      hidden = true
+    }
+    // Ask Dew's panel open, or the setup applied: that's what's up, for a moment.
+    if run.step == .askDew || run.step == .dewAgentSetup, run.result != nil {
       covered = true
       hidden = true
     }
@@ -2856,14 +3036,16 @@ final class HintSystem {
       // The sidebar the tour just slid out brings the control in within its slide: looked for at once meanwhile, so the
       // card comes as the slide settles.
       let sidebarSliding = tourSlidSidebarAt.map { ProcessInfo.processInfo.systemUptime - $0 < 0.6 } == true
-      if !waitingForDoneButton && (run.step == .askDew || run.step == .dewAgentSetup || run.step == .lazySearch || run.step == .done
-          || anchor == .sidebarToggle) {
+      // The New Page the step just opened: looked for at once, for a moment.
+      let controlComing = run.step == .newPageAsk && tourQuickLooks < 10
+      if !waitingForDoneButton && !controlComing && (run.step == .askDew || run.step == .newPageAsk || run.step == .dewAgentSetup
+          || run.step == .lazySearch || run.step == .done || anchor == .sidebarToggle) {
         pointsAtControl = false
         if !hidden { tourWaits = true }
       } else {
         if !hidden {
           tourWaits = true
-          tourLooksSoon = waitingForDoneButton || sidebarSliding
+          tourLooksSoon = waitingForDoneButton || sidebarSliding || controlComing
         }
         hidden = true
       }
@@ -2902,7 +3084,7 @@ final class HintSystem {
       setupOffer?.shown()
     }
     watchFinaleKeys(model.step == .finale && !model.hidden)
-    watchResultKeys(model.result != nil && !model.hidden)
+    watchResultKeys(run.result != nil && !model.hidden)
     // While Lazy Search is open, show the tour's pill over its field (the New Page's own search's, `NewPageSearchHost`, or
     // the floating bar's).
     let lazySearchOpen: Bool = { if case .lazySearch = services.commandSystem?.env.modals.modal { true } else { false } }()
@@ -3009,6 +3191,7 @@ final class HintSystem {
     setupOffer = nil
     cancelSearchDemo()
     closeTourRow()
+    closeTourNewPage()
     watchFinaleKeys(false)
     watchResultKeys(false)
     tourPoll?.cancel()
@@ -3022,9 +3205,12 @@ final class HintSystem {
     tourSkipsToSetup = false
     setupShownLater = false
     // Onboarding's setup not answered yet (the tour ended before its step, or there with Show it later): its chat is what
-    // Dew Agent's panel shows from now on, the panel as it was. Nothing pops up when it's done.
-    if let setup = backgroundSetup, !setup.phase.isOver, let services, AppExtras.hints?.hasChat(services) == true {
-      AppExtras.hints?.showBackgroundSetup(open: false, in: tour?.app.flatMap { $0.isClosed ? nil : $0 }, services: services)
+    // Dew Agent's panel shows from now on, the panel as it was. Nothing pops up when it's done. Already in Main, it stays
+    // there, and the panel keeps what it shows.
+    let app = tour?.app.flatMap { $0.isClosed ? nil : $0 }
+    if let setup = backgroundSetup, !setup.phase.isOver, let services, AppExtras.hints?.hasChat(services) == true,
+       app.map(setupWaitsInMain) != true {
+      AppExtras.hints?.showBackgroundSetup(open: false, in: app, services: services)
     }
     // The tick asked for this tour's Set Up with Dew card: ended without an answer (End walkthrough at that card, the
     // silent end), the next tour doesn't ask it.
@@ -3065,6 +3251,8 @@ final class HintSystem {
     let targetApp = run?.app.flatMap { $0.isClosed ? nil : $0 } ?? keyApp
     guard let app = targetApp, app.isActiveWindow, let workspace = app.currentWorkspace,
           !workspace.isPrivate, !workspace.isBuiltIn, let env = services?.commandSystem?.env else { return }
+    // Nor over onboarding's setup in front of them, not answered yet.
+    if setupWaitsInMain(app) { return }
     let startsThere = followsSetup && env.modals.modal == nil && services?.extensionPagesAfterTour.hasWaitingPages != true
     guard workspace.tabs.isEmpty || startsThere else { return }
     env.newPageCommand(inSide: false)

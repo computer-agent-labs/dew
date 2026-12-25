@@ -98,7 +98,10 @@ final class TopBarButton: NSView {
   private var keyFace: EmbossedCard?
   private weak var keyApp: AppState?
   private var keyLabel: KeyLabel?
-  private var keyTitles = (primary: "", alternate: "")
+  private var agentsLayer: StillLayer?
+  private var agentsObservation: StateObservation?
+  private(set) var agentsMark: AgentsMark? { didSet { if agentsMark != oldValue { needsLayout = true } } }
+  private var keyTitles = (words: "", widest: "")
   /// Pressed on its key: flat (`!pressed`) until the release.
   private var keyPressed = false { didSet { if keyPressed != oldValue { updateKeyFace() } } }
   /// What Tips point at: the key, or the button.
@@ -107,10 +110,10 @@ final class TopBarButton: NSView {
   /// faint light along its top and a hairline (no key under it, no shadow: design rule X13), on the row's middle; no
   /// 1.2× hover (a light wash instead); pressed, flat.
   // A raised key on a button (design rule G14), for Ask Dew.
-  func makeKey(title: String, alternate: String, app: AppState) {
+  func makeKey(title: String, widest: String, app: AppState) {
     guard keyTitle == nil else { return }
     keyTitle = title
-    keyTitles = (title, alternate)
+    keyTitles = (title, widest)
     keyApp = app
     layer?.masksToBounds = false
     let face = EmbossedCard(app: app)
@@ -133,11 +136,62 @@ final class TopBarButton: NSView {
     needsLayout = true
   }
 
-  func updateKeyTitle(_ title: String) {
-    guard let keyLabel, keyTitle != title else { return }
-    keyTitle = title
-    keyLabel.stringValue = title
-    needsLayout = true
+  /// What agents out of sight are doing, on Ask Dew's key, and on the side chat's name while the key is away: ✋ while one
+  /// needs the person, a dot in the accent while one works. A chat with a row in the sidebar has its mark there, one open
+  /// on the side is in sight.
+  enum AgentsMark: Equatable {
+    case working, needsYou
+
+    @MainActor static func read(_ app: AppState) -> AgentsMark? {
+      let beside = app.rightPanel.showing && app.rightPanel.showsChat ? AppExtras.hints?.panelThread(in: app) : nil
+      let threads = app.library.agentThreads.filter { ($0.needsYou || $0.isWorking) && $0.id != beside && app.currentWorkspace?.chatRow(of: $0.id) == nil }
+      return threads.contains(where: \.needsYou) ? .needsYou : threads.isEmpty ? nil : .working
+    }
+  }
+
+  /// Keeps the key's mark for `app`'s agents, over its top corner: the words and the key's width never move for it.
+  func followAgents(_ app: AppState) {
+    let read: @MainActor () -> AgentsMark? = { [weak app] in app.flatMap(AgentsMark.read) }
+    agentsMark = read()
+    agentsObservation = StateObservation(value: read, changed: { [weak self] _ in self?.agentsMark = read() })
+  }
+
+  private func placeAgentsMark(on face: CGRect) {
+    guard let agentsMark, let app = keyApp, !keyCompact else {
+      agentsLayer?.isHidden = true
+      return
+    }
+    let layer = agentsLayer ?? {
+      let made = StillLayer()
+      made.zPosition = 4
+      made.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+      self.layer?.addSublayer(made)
+      agentsLayer = made
+      return made
+    }()
+    layer.isHidden = false
+    let scale = window?.backingScaleFactor ?? 2
+    // Inside the key's width: the sidebar's edge cuts what's past it.
+    func place(_ size: CGSize) -> CGRect {
+      Pixel.centered(size, on: CGPoint(x: min(face.maxX - 3, bounds.maxX - size.width / 2 - 1), y: face.minY + 2), scale: scale)
+    }
+    switch agentsMark {
+    case .needsYou:
+      layer.backgroundColor = nil
+      layer.borderWidth = 0
+      if let badge = AgentsNeedYouBadge.image(accent: app.palette.accentIcon, ring: app.palette.background, appearance: effectiveAppearance, scale: scale) {
+        layer.contents = badge.image
+        layer.contentsScale = scale
+        layer.frame = place(badge.size)
+      }
+    case .working:
+      layer.contents = nil
+      layer.backgroundColor = app.palette.accent.cgColor(in: effectiveAppearance)
+      layer.borderColor = app.palette.background.cgColor(in: effectiveAppearance)
+      layer.borderWidth = 1.5
+      layer.cornerRadius = 5
+      layer.frame = place(CGSize(width: 10, height: 10))
+    }
   }
 
   // The onboarding window uses the same arrows and Side Page glyphs as the live controls.
@@ -193,17 +247,16 @@ final class TopBarButton: NSView {
 
   /// Its width on its key showing its glyph (`compact`) or its words, whichever it shows now (what the row fits from).
   func keyWidth(compact: Bool) -> CGFloat {
-    // Fit both actions before the first click. Changing the title or symbol must never change the fold.
     if compact { return Metrics.topBarButtonMaxWidth + Metrics.topBarPlateGap }
     return Self.keyWidth(keyTitles, font: keyLabel?.font ?? DewType.font(13, weight: .medium))
   }
 
-  static func keyWidth(_ keyTitles: (primary: String, alternate: String), font: NSFont) -> CGFloat {
+  static func keyWidth(_ keyTitles: (words: String, widest: String), font: NSFont) -> CGFloat {
     func measured(_ title: String, inset: CGFloat) -> CGFloat {
       (title as NSString).size(withAttributes: [.font: font]).width + 2 * inset
     }
-    return ceil(max(measured(keyTitles.primary, inset: Metrics.dewAgentKeyWordsInset),
-                    measured(keyTitles.alternate, inset: Metrics.dewAgentKeyGlyphInset)))
+    return ceil(max(measured(keyTitles.words, inset: Metrics.dewAgentKeyWordsInset),
+                    measured(keyTitles.widest, inset: Metrics.dewAgentKeyGlyphInset)))
   }
 
   /// The raised key's glass and face on the arriving workspace's frame, during a swipe past halfway (`TopBar.swipeLook`).
@@ -446,6 +499,7 @@ final class TopBarButton: NSView {
       keyFace.frame = face
       if let keyLabel {
         let size = keyLabel.intrinsicContentSize
+        placeAgentsMark(on: face)
         keyLabel.frame = CGRect(x: face.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
       }
       if editScale != 1 { scaleKey(animation: nil) }   // its middle moves when its width does (words, glyph)
