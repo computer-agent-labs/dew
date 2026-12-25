@@ -14,6 +14,16 @@ final class DewSkillTests: XCTestCase {
                           takesArguments: DewCatalog.takesArguments(usage: usage), personOnly: personOnly)
   }
 
+  /// The app's own part comes after the loop, and into what an MCP client is told; without one nothing is added.
+  func testTheAppsNoteIsAPartOfItsOwn() {
+    let plain = DewCatalog(version: "1", commands: [], instructions: "")
+    var noted = plain
+    noted.note = "## Another part\n\nWords."
+    XCTAssertEqual(DewAgentGuide.skill(noted).replacingOccurrences(of: "\n## Another part\n\nWords.\n", with: ""), DewAgentGuide.skill(plain))
+    XCTAssertTrue(DewAgentGuide.skill(noted).contains("or a screenshot.\n\n## Another part\n\nWords.\n"))
+    XCTAssertEqual(DewAgentGuide.mcpInstructions([], note: "Words."), DewAgentGuide.mcpInstructions([]) + "\nWords.")
+  }
+
   func testTheSkillNamesThisDewsCommands() {
     let commands = [Self.info("click"), Self.info("settings", personOnly: ["set"]),
                     DewCommandInfo(name: "quit", usage: "quit", summary: "Quits Dew.", options: [], takesArguments: false, isTool: false)]

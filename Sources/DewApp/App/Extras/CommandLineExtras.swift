@@ -18,6 +18,8 @@ protocol CommandLineExtras: AnyObject {
   func install(_ dew: DewCommands)
   /// `base` with the agents' commands added where they go.
   func commands(_ base: [DewCommands.Command]) -> [DewCommands.Command]
+  /// More for the agents' guide after `commands`' own words (`DewAgentGuide`): nil when there's nothing.
+  var guideNote: String? { get }
   /// Other names for the agents' commands (`sessions`, `ask`).
   var aliases: [String: String] { get }
   /// A line for `dew help` about agents.

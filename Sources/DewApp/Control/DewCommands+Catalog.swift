@@ -140,7 +140,8 @@ extension DewCommands {
                      readOnly: readOnlyCommands.contains(command.name),
                      image: imageCommands.contains(command.name), ownBudget: commandsWithOwnBudget.contains(command.name))
     }
-    return DewCatalog(version: AppVersion.diagnostic(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands),
+    let note = AppExtras.commandLine?.guideNote
+    return DewCatalog(version: AppVersion.diagnostic(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands, note: note), note: note,
                         exitStatuses: Dictionary(uniqueKeysWithValues: exitStatuses.map { (String($0.key), $0.value) }))
   }
 

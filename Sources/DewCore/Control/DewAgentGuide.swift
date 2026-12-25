@@ -219,7 +219,7 @@ public enum DewAgentGuide {
       `dew key enter`. \(act)
       4. Wait: \(wait)
       5. Check: `dew text`, `dew tab` (title and URL), or a screenshot.
-      \(yourPages)
+      \(catalog.note.map { "\n\($0)\n" } ?? "")\(yourPages)
       ## Pages
 
       Commands work on \(front) unless given `--tab <page>`: a number from `dew tabs`, `main`, or an id (`dew open … \
@@ -276,7 +276,7 @@ public enum DewAgentGuide {
   }
 
   /// What `dew mcp` tells a client about the server as a whole.
-  public static func mcpInstructions(_ commands: [DewCommandInfo]) -> String {
+  public static func mcpInstructions(_ commands: [DewCommandInfo], note: String? = nil) -> String {
     let features = Features(commands)
     return """
       Each tool is a command of the Dew browser, the person's own (their sign-ins are there; don't buy, send, post or \
@@ -291,7 +291,7 @@ public enum DewAgentGuide {
       \(features.askPrompts ? "A page's permission (the camera, notifications…) only the person allows: dialog with args [\"ask\"] and the asking page's tab puts it to them, [\"deny\"] turns it down. " : "")\
       The first time a tool reads or acts on a site, Dew may ask the person first: an error then says whether they said \
       no (don't retry) or haven't answered yet (ask them, then try again). \
-      Long answers are cut at max_chars (20000 unless a call says; 0 for none) and say the offset to read on from.
+      Long answers are cut at max_chars (20000 unless a call says; 0 for none) and say the offset to read on from.\(note.map { "\n" + $0 } ?? "")
       """
   }
 }

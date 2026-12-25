@@ -11,9 +11,11 @@ public struct DewCatalog: Codable, Sendable, Equatable {
   public var instructions: String
   /// What each exit status means, by its number ("6": "a wait timed out"); 0 isn't in it.
   public var exitStatuses: [String: String]
+  /// A part of its own in the agents' skill, after the loop; nil: none.
+  public var note: String?
 
-  public init(version: String, commands: [DewCommandInfo], instructions: String, exitStatuses: [String: String] = [:]) {
-    self.version = version; self.commands = commands; self.instructions = instructions; self.exitStatuses = exitStatuses
+  public init(version: String, commands: [DewCommandInfo], instructions: String, note: String? = nil, exitStatuses: [String: String] = [:]) {
+    self.version = version; self.commands = commands; self.instructions = instructions; self.note = note; self.exitStatuses = exitStatuses
   }
 
   public init(from decoder: Decoder) throws {
@@ -21,6 +23,7 @@ public struct DewCatalog: Codable, Sendable, Equatable {
     version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
     commands = try c.decode([DewCommandInfo].self, forKey: .commands)
     instructions = try c.decodeIfPresent(String.self, forKey: .instructions) ?? ""
+    note = try c.decodeIfPresent(String.self, forKey: .note)
     exitStatuses = try c.decodeIfPresent([String: String].self, forKey: .exitStatuses) ?? [:]
   }
 
