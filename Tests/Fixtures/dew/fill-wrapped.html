@@ -1,0 +1,75 @@
+<!doctype html>
+<html data-fixture="dew.fill-wrapped">
+<head>
+<meta charset="utf-8">
+<title>Dew fill, wrapped fields</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* Fields reached through something else, as page kits build them: a box that passes its click on, one that names its
+   field (aria-controls, aria-owns), a frame of the same site, and a page that moves the focus itself. Each comes with an
+   ordinary field and with a secret one. Then one that sends the page elsewhere, one that only changes its address, and
+   boxes to drag between. */
+.box { display: inline-block; margin: 4px; padding: 8px 60px 8px 8px; border: 1px solid #888; min-width: 220px; }
+.box input { font: inherit; width: 120px; }
+iframe { width: 300px; height: 40px; border: 0; }
+.drag { display: inline-block; width: 120px; height: 40px; margin: 6px 30px 6px 0; background: #ddd; user-select: none; }
+</style>
+</head>
+<body>
+<main>
+<h1>Wrapped fields</h1>
+<div class="box" id="plain-box" tabindex="0">City <input type="text" id="plain"></div>
+<div class="box" id="secret-box" tabindex="0">Welcome back <input type="password" id="secret"></div>
+<br>
+<div class="box" id="owner" tabindex="0" aria-controls="owned">Street</div><input type="text" id="owned" aria-label="Street">
+<div class="box" id="code-owner" tabindex="0" aria-owns="code">Check</div><input type="text" id="code" autocomplete="one-time-code">
+<br>
+<div class="box" id="frame-box" tabindex="0">Note <iframe id="frame" srcdoc="<input id=inner aria-label=Note style='width:200px'>"></iframe></div>
+<div class="box" id="card-box" tabindex="0">Plan <iframe id="card-frame" srcdoc="<input id=inner placeholder='Card number' style='width:200px'>"></iframe></div>
+<br>
+<label class="box" id="turns-box">Nickname <input type="text" id="turns"></label>
+<div class="box" id="month-box">Starts <input type="month" id="month" aria-label="Starts"></div>
+<div class="box" id="expiry-box">Until <input type="month" id="expiry" autocomplete="cc-exp"></div>
+<br>
+<label>Search <input type="text" id="leaves"></label>
+<label>Filter <input type="text" id="stays"></label>
+<label>Amount <input type="text" id="amount"></label>
+<br>
+<div class="drag" id="row">Draft</div><div class="drag" id="later">Later</div><div class="drag" id="bin" role="button">Later on</div>
+</main>
+<script>
+(function () {
+  const at = id => document.getElementById(id);
+  const R = window.__result;
+  R.downs = 0;
+  const pass = (box, field) => at(box).addEventListener('click', () => field().focus());
+  pass('plain-box', () => at('plain'));
+  pass('secret-box', () => at('secret'));
+  pass('owner', () => at('owned'));
+  pass('code-owner', () => at('code'));
+  pass('frame-box', () => at('frame').contentDocument.getElementById('inner'));
+  pass('card-box', () => at('card-frame').contentDocument.getElementById('inner'));
+  // An ordinary field that turns into a password once it has the focus.
+  at('turns').addEventListener('focus', () => { at('turns').type = 'password'; });
+
+  // Another page of another host, once the value is in: the page stays busy while it goes, so what's asked of it next is
+  // answered by the page after it.
+  at('leaves').addEventListener('keyup', () => {
+    if (at('leaves').value !== 'go') return;
+    const next = new URL('/dew/fill-wrapped.html', location.href);
+    next.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+    location.href = next.href;
+    setTimeout(() => { const until = performance.now() + 1500; while (performance.now() < until); }, 0);
+  });
+  at('stays').addEventListener('input', () => history.pushState(null, '', '?q=' + at('stays').value));
+
+  // The bin says what it is only once the pointer is on the row.
+  at('row').addEventListener('mousemove', () => { at('bin').textContent = 'Delete'; });
+  at('row').addEventListener('mousedown', () => { R.downs++; });
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>

@@ -70,6 +70,8 @@ final class DewCommands {
     var code: Int32 = 1
     /// What `--json` prints as well as the message (a `--settled` that ran out: what was done and what was still going on).
     var data: Any?
+    /// The page became another document than the one the step began on (`DewCommands.pinDocument`).
+    var pageMoved = false
     init(_ message: String, code: Int32 = 1, data: Any? = nil) { self.message = message; self.code = code; self.data = data }
   }
 

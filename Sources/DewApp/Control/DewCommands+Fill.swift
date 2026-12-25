@@ -7,7 +7,9 @@ import DewCore
 /// copy of the person's page unless `--in-place`), then for every field its target found and actionable, the pointer moved,
 /// the target checked again just before the press, and the field that has focus after must be that target or one it owns.
 /// Before each insertion that field must still have focus: a page that moves it elsewhere stops the fill, so text never
-/// follows the focus into another field. The value replaces what the field held (`DewFill.plan` says how it goes in). A
+/// follows the focus into another field, and one a gate judged (`typingJudge`) is judged again where the focus really is.
+/// The whole fill is held to the document it began on (`documentPin`): another page is never looked in for the next field,
+/// whatever it has by that name. The value replaces what the field held (`DewFill.plan` says how it goes in). A
 /// drop-down list gets the option of that name, as `dew select` picks it, and a date or time field is set to its value: a
 /// press would open a chooser window. After, the field is read again in Dew's world (`DewFill.ReadBack`). The first field
 /// that doesn't take its value stops the rest, and what was filled is said. It never presses Return or a button. What a
@@ -18,40 +20,59 @@ extension DewCommands {
     do { fields = try DewFill.fields(args.positionals) } catch { throw Failure("\(error)", code: 2) }
     let readyWithin = args[option: "timeout"] != nil ? try timeout(args) : Self.pageAnswersWithin
     return try await pageInput(args, command: "fill") { [self] browser, page, progress in
-      var lines: [String] = []
-      var done: [[String: Any]] = []
-      func data(failed: String? = nil) -> [String: Any] {
-        var data: [String: Any] = ["filled": done.count, "of": fields.count, "fields": done]
-        if let failed { data["failedField"] = failed }
-        return data
-      }
-      func partly(_ why: String) -> String {
-        done.isEmpty ? "nothing was filled: \(why)"
-          : "filled \(done.count) of \(fields.count) fields, then stopped: \(why). The filled ones keep their values: don't fill them again.\n" + lines.joined(separator: "\n")
-      }
-      for field in fields {
-        // Each field gets the whole time to become ready, not what the ones before it left, and lets go of the last one.
-        progress.readyBy = Date().addingTimeInterval(readyWithin)
-        if let key = progress.clickKey {
-          progress.clickKey = nil
-          await releaseClick(key, in: browser)
-        }
-        // What's said if a dialog opens meanwhile.
-        var interrupted = Output(partly("a dialog opened at \(field.target)"), data: data(failed: field.target))
-        interrupted.code = 1
-        progress.output = interrupted
-        do {
-          let filled = try await fillField(field, browser: browser, page: page, progress: progress)
-          lines.append(filled.line)
-          done.append(filled.data)
-        } catch let failure as Failure {
-          throw Failure(partly(failure.message), code: failure.code, data: data(failed: field.target).merging(["error": failure.message]) { $1 })
-        }
-      }
-      let output = Output("filled \(done.count) field\(done.count == 1 ? "" : "s")\n" + lines.joined(separator: "\n"), data: data())
-      progress.output = output
-      return output
+      let pin = try await pinDocument(browser)
+      return try await Self.$documentPin.withValue(pin) { try await fill(fields, readyWithin: readyWithin, browser: browser, page: page, progress: progress) }
     }
+  }
+
+  private func fill(_ fields: [DewFill.Field], readyWithin: Double, browser: any BrowserHandle, page: TabSummary, progress: InputProgress) async throws -> Output {
+    var lines: [String] = []
+    var done: [[String: Any]] = []
+    func data(failed: String? = nil) -> [String: Any] {
+      var data: [String: Any] = ["filled": done.count, "of": fields.count, "fields": done]
+      if let failed { data["failedField"] = failed }
+      return data
+    }
+    func partly(_ why: String) -> String {
+      done.isEmpty ? "nothing was filled: \(why)"
+        : "filled \(done.count) of \(fields.count) fields, then stopped: \(why). The filled ones keep their values: don't fill them again.\n" + lines.joined(separator: "\n")
+    }
+    // The page went elsewhere: what was filled went with it.
+    func moved(at field: DewFill.Field, _ why: String? = nil) -> Failure {
+      let said = "the page is another page now" + (why.map { " (\($0))" } ?? "") + ", so nothing more was filled. Look at it before going on."
+      var failure = Failure(done.isEmpty ? "nothing was filled: \(said)" : "filled \(done.count) of \(fields.count) fields, then stopped: \(said)\n" + lines.joined(separator: "\n"),
+                            data: data(failed: field.target).merging(["error": "the page is another page now", "pageMoved": true]) { $1 })
+      failure.pageMoved = true
+      return failure
+    }
+    for field in fields {
+      if !done.isEmpty, try await leftDocument(browser) { throw moved(at: field) }
+      // Each field gets the whole time to become ready, not what the ones before it left, and lets go of the last one.
+      progress.readyBy = Date().addingTimeInterval(readyWithin)
+      if let key = progress.clickKey {
+        progress.clickKey = nil
+        await releaseClick(key, in: browser)
+      }
+      // What's said if a dialog opens meanwhile.
+      var interrupted = Output(partly("a dialog opened at \(field.target)"), data: data(failed: field.target))
+      interrupted.code = 1
+      progress.output = interrupted
+      do {
+        let filled = try await fillField(field, browser: browser, page: page, progress: progress)
+        lines.append(filled.line)
+        done.append(filled.data)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        let failure = error as? Failure
+        if (try? await leftDocument(browser)) == true { throw moved(at: field, failure.flatMap { $0.pageMoved ? nil : $0.message }) }
+        guard let failure else { throw error }
+        throw Failure(partly(failure.message), code: failure.code, data: data(failed: field.target).merging(["error": failure.message]) { $1 })
+      }
+    }
+    let output = Output("filled \(done.count) field\(done.count == 1 ? "" : "s")\n" + lines.joined(separator: "\n"), data: data())
+    progress.output = output
+    return output
   }
 
   private func fillField(_ field: DewFill.Field, browser: any BrowserHandle, page: TabSummary, progress: InputProgress) async throws -> (line: String, data: [String: Any]) {
@@ -66,6 +87,7 @@ extension DewCommands {
       return (picked.text, (picked.data as? [String: Any] ?? [:]).merging(["target": field.target, "status": DewFill.ReadBack.accepted.rawValue]) { $1 })
     }
     let bound = try await bindEditor(typing, held: held, browser: browser)
+    try await judgeEditor(typing, browser: browser)
     var value = field.value
     if bound.kind == "temporal" {
       value = try await setTemporal(value, typing: typing, bound: bound, browser: browser, progress: progress)
@@ -136,7 +158,7 @@ extension DewCommands {
     // A press that would reach a date or time field (the target, its label, or one under a wrapper) isn't made: it would
     // open Chromium's chooser window. That field is set instead (`setTemporal`), after the same checks on the target.
     if try await evaluate(browser, Self.heldTemporalScript(key: key, x: point.x, y: point.y), inContext: typing.context) as? Bool == true {
-      if let ready, let why = try await heldCheck(ready, in: browser) {
+      if let ready, let why = try await heldCheck(ready, in: browser, expect: Self.clickExpectation) {
         throw Failure("\(point.label) changed while waiting (\(why)). Nothing was typed in it.")
       }
       if let ref { try await checkRefReading(ref, at: point, page: page, browser: browser) }
@@ -156,10 +178,10 @@ extension DewCommands {
     return key
   }
 
-  /// The checks on a held target that isn't pressed (a date field): still there, not disabled. Nil: go on. The one place
-  /// a check of what a ref read as (as `pressCheck` makes before a press) goes for a target that isn't pressed.
-  func heldCheck(_ ready: ReadyTarget, in browser: any BrowserHandle) async throws -> String? {
-    try await evaluateInDewWorld(browser, Self.heldCheckScript(key: ready.key)) as? String
+  /// The checks on a held target that isn't pressed (a date field): still there, not disabled, still what a gate judged
+  /// (`expect`), as `pressCheck` makes before a press. Nil: go on.
+  func heldCheck(_ ready: ReadyTarget, in browser: any BrowserHandle, expect: ClickExpectation?) async throws -> String? {
+    try await evaluateInDewWorld(browser, Self.heldCheckScript(key: ready.key, expect: expect)) as? String
   }
 
   // MARK: Binding
@@ -182,13 +204,27 @@ extension DewCommands {
     }
   }
 
+  /// The bound field, judged where a gate judged what was named (`typingJudge`): refused with nothing typed in it. Its
+  /// signs of what it is are kept, so a change of them is judged again before more goes in (`T.check`).
+  private func judgeEditor(_ typing: Typing, browser: any BrowserHandle) async throws {
+    guard let judge = Self.typingJudge else { return }
+    let bound = "(self.__dewType && self.__dewType[\(Self.jsString(typing.key))])"
+    _ = try await evaluate(browser, "(T => { if (T) T.sign = T.signs(); return 1; })\(bound)", inContext: typing.context)
+    if let why = await judge(browser, "(T => T ? T.el : null)\(bound)") { throw Failure(why) }
+  }
+
   // MARK: Text
 
   private func typeText(_ text: String, typing: Typing, bound: BoundEditor, browser: any BrowserHandle, progress: InputProgress) async throws {
     let steps = DewFill.plan(text, editor: DewFill.Editor(rawValue: bound.kind) ?? .input)
     var sent = 0
     func check() async throws {
-      guard let stop = try await typingCheck(typing, browser: browser) else { return }
+      let stop: String?
+      do { stop = try await typingCheck(typing, browser: browser) } catch let failure as Failure where sent > 0 && !failure.pageMoved {
+        // Judged again partway, and refused: what's in it already is said.
+        throw Failure("\(Self.jsString(bound.name.isEmpty ? "the field" : bound.name)) changed after \(sent) of \(text.count) characters. \(failure.message)")
+      }
+      guard let stop else { return }
       throw Failure(sent == 0 ? stop : "\(stop) after \(sent) of \(text.count) characters of \(Self.jsString(bound.name.isEmpty ? "the field" : bound.name))")
     }
     // `--settled`'s watch starts before the focus is checked for the first insertion, never between the two.
@@ -225,7 +261,11 @@ extension DewCommands {
       return "the page navigated"
     }
     switch answer["stop"] as? String {
-    case nil: return answer["ok"] as? Bool == true ? nil : "the page navigated"
+    case nil:
+      guard answer["ok"] as? Bool == true else { return "the page navigated" }
+      // It says it's something else than when it was judged (a text field turned into a password).
+      if answer["changed"] as? Bool == true { try await judgeEditor(typing, browser: browser) }
+      return nil
     case "focus": return "the focus moved to \(answer["to"] as? String ?? "something else")"
     case "gone": return "the field went from the page"
     default: return "the page navigated"
@@ -410,16 +450,18 @@ extension DewCommands {
   }
 
   /// A held target that isn't pressed: nil, or why not.
-  static func heldCheckScript(key: String) -> String {
+  static func heldCheckScript(key: String, expect: ClickExpectation?) -> String {
     #"""
-    ((key) => {
+    ((key, print) => {
       \#(pageHelpers)
+      \#(gateFacts)
       \#(readyHelpers)
       const P = self.__dewClick && self.__dewClick[key];
       if (!P || !P.el.isConnected || !frameOffset(P.el)) return 'it went from the page';
       if (switchedOff(P.el)) return 'it was disabled';
+      if (print !== null && JSON.stringify(gateFacts(P.el)) !== print) return 'it changed into something else';
       return null;
-    })(\#(jsString(key)))
+    })(\#(jsString(key)), \#(expect.map { jsString($0.print) } ?? "null"))
     """#
   }
 
@@ -481,10 +523,12 @@ extension DewCommands {
         selection.addRange(range);
       }
       const T = S[key] = { el, kind, type: kind === 'temporal' ? typeOf(el) : null, before, doc: el.ownerDocument, secret: secretField(el) };
+      T.signs = () => JSON.stringify([typeOf(el), ...['autocomplete', 'name', 'id', 'placeholder', 'aria-label'].map(a => el.getAttribute(a)),
+        el.labels ? [...el.labels].map(l => l.textContent) : null]);
       T.check = () => {
         if (!T.el.isConnected || !frameOffset(T.el) || T.el.ownerDocument !== T.doc) return { stop: 'gone' };
         const a = deepActive();
-        return a === T.el ? { ok: true } : { stop: 'focus', to: a && kindOf(a) !== 'nothing' ? where(a) : 'nothing (the page took it away)' };
+        return a === T.el ? { ok: true, changed: !!T.sign && T.signs() !== T.sign } : { stop: 'focus', to: a && kindOf(a) !== 'nothing' ? where(a) : 'nothing (the page took it away)' };
       };
       // A number field holding what isn't a number reads as empty, and isn't.
       const empty = kind === 'editable' ? !el.hasChildNodes() : !before && !(el.validity && el.validity.badInput);
@@ -548,6 +592,8 @@ extension DewCommands {
         return { error: el.isConnected ? 'moved' : 'gone', to: a && a !== a.ownerDocument.body ? where(a) : 'nothing' };
       }
       if (switchedOff(el) || el.readOnly) return { error: 'readonly' };
+      // Judged, and it says it's something else since.
+      if (T.sign && T.signs() !== T.sign) return { error: 'moved', to: where(el) + ' (it changed into something else)' };
       const changed = el.value !== value;
       if (changed) {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);

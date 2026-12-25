@@ -1021,10 +1021,14 @@ extension DewCommands {
       throw Failure("usage: dew select <@n | css | text=… | x,y> <option>", code: 2)
     }
     return try await pageInput(args, command: "select") { [self] browser, page, progress in
-      guard let output = try await pickOption(of: target, option: option, in: browser, page: page, progress: progress) else {
-        throw Failure("\(target) isn't a drop-down list (<select>)")
+      // The list is found and picked from in the page it was let on, never one that came meanwhile.
+      let pin = try await pinDocument(browser)
+      return try await Self.$documentPin.withValue(pin) {
+        guard let output = try await pickOption(of: target, option: option, in: browser, page: page, progress: progress) else {
+          throw Failure("\(target) isn't a drop-down list (<select>)")
+        }
+        return output
       }
-      return output
     }
   }
 
@@ -1142,22 +1146,30 @@ extension DewCommands {
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew type <text> [--into <@n | css>]", code: 2) }
     let output = Output("typed \(text.count) characters" + (args.has("submit") ? " and pressed Return" : ""), data: ["typed": text.count])
     return try await pageInput(args, command: "type") { [self] browser, page, progress in
-      if let into = args[option: "into"] {
-        let point = try await point(of: into, in: browser, page: page)
-        await showTarget(.type, at: point, in: browser, page: page)
-        let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
-        try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
-        try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
-      } else {
-        await showTarget(.type, focus: true, in: browser, page: page)
+      // Found, pressed and typed in on one page. With no target it types in what has the focus: only a gate's look is held to.
+      let into = args[option: "into"]
+      let pin = into != nil || Self.clickExpectation != nil ? try await pinDocument(browser) : nil
+      return try await Self.$documentPin.withValue(pin) {
+        if let into {
+          let point = try await point(of: into, in: browser, page: page)
+          await showTarget(.type, at: point, in: browser, page: page)
+          let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
+          try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
+          try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
+          if try await leftDocument(browser) { throw Failure("the click on \(point.label) took the page to another page, so nothing was typed") }
+        } else {
+          await showTarget(.type, focus: true, in: browser, page: page)
+        }
+        // Where the focus really is now, by the rule that judged what was named.
+        if let judge = Self.typingJudge, let why = await judge(browser, nil) { throw Failure(why) }
+        if !args.has("submit") { progress.output = output }
+        try await send(browser, "Input.insertText", ["text": text], progress: progress)
+        if args.has("submit") {
+          progress.output = output
+          try await sendKey(DewKeys.parse("return")!, to: browser, progress: progress)
+        }
+        return output
       }
-      if !args.has("submit") { progress.output = output }
-      try await send(browser, "Input.insertText", ["text": text], progress: progress)
-      if args.has("submit") {
-        progress.output = output
-        try await sendKey(DewKeys.parse("return")!, to: browser, progress: progress)
-      }
-      return output
     }
   }
 

@@ -81,6 +81,15 @@ extension DewCommands {
   /// Set around a click Dew Agent's gate judged.
   @TaskLocal static var clickExpectation: ClickExpectation?
 
+  /// A drag's: what the gate judged where it's let go.
+  @TaskLocal static var dropExpectation: ClickExpectation?
+
+  /// Set around a fill or typing a gate judged: whether the text may go in the field that has it now, by the gate's own
+  /// rule (nil: it may; else why not). `find` is the field in Dew's world, nil for what has the focus. What was named can
+  /// put the focus elsewhere (a box round a field, a label, one that names its field, a frame, a page's own handler).
+  typealias TypingJudge = @MainActor @Sendable (_ browser: any BrowserHandle, _ find: String?) async -> String?
+  @TaskLocal static var typingJudge: TypingJudge?
+
   /// What a click did, for Dew Agent's step: filled by `click` while it runs.
   final class ClickReport: @unchecked Sendable {
     var pressed = 0

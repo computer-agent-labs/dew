@@ -79,6 +79,54 @@ extension UISuites {
       ctx.expectEqual(await js("window.__result.submits") as? Int, 0, "nothing was ever submitted")
     }
 
+    s.test("dew cli: fill reaches a wrapped field, goes on when only the address changes, and stops with what went in when the page becomes another one; a drag drops nothing there",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      let ws = await d.e2eCreateWorkspace(title: "Dew fill, wrapped")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let start = try ctx.fixture("/dew/fill-wrapped.html").absoluteString
+      let opened = await dewArgs(["open", start, "--wait", "--timeout", "15"])
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
+      @MainActor func js(_ script: String) async -> Any? { await dewArgs(["js", script, "--tab", id]).json }
+      @MainActor func value(_ field: String) async -> String? { await js("document.getElementById('\(field)').value") as? String }
+      @MainActor func fill(_ words: String...) async -> DewResult { await dewArgs(["fill"] + words + ["--tab", id]) }
+      try await ctx.waitUntil("the page set itself up", timeout: 10) { await js("window.__ready === true") as? Bool == true }
+      let host = await js("location.hostname") as? String
+
+      // Page kits wrap their fields: a box that passes its click on, one that names its field, a frame, a month in a box.
+      let wrapped = await fill("#plain-box", "Oslo", "#owner", "Main St 1", "#frame-box", "Hello", "#month-box", "2026-11")
+      ctx.expect(wrapped.status == 0, "four wrapped fields", wrapped.stdout + wrapped.stderr)
+      for (field, want) in [("plain", "Oslo"), ("owned", "Main St 1"), ("month", "2026-11")] { ctx.expectEqual(await value(field), want, field) }
+      ctx.expectEqual(await js("document.getElementById('frame').contentDocument.getElementById('inner').value") as? String, "Hello", "the one in the frame")
+      // Nobody judged this fill: a secret field takes its value, which is never said.
+      let secret = await fill("#secret-box", "open-sesame", "#expiry-box", "2027-01")
+      ctx.expect(secret.status == 0 && !(secret.stdout + secret.stderr).contains("open-sesame"), "a person's own fill of a password", secret.stdout + secret.stderr)
+      ctx.expectEqual(await value("secret"), "open-sesame", "it went in")
+      ctx.expectEqual(await value("expiry"), "2027-01", "the card's month too")
+
+      let stays = await fill("#stays", "ab", "#amount", "5")
+      ctx.expect(stays.status == 0, "the same page at another address", stays.stdout + stays.stderr)
+      ctx.expectEqual(await js("location.search + ' ' + document.getElementById('amount').value") as? String, "?q=ab 5", "both went in")
+
+      // The first field takes the page to another host, whose page has a field of the second's name.
+      let left = await fill("#leaves", "go", "#amount", "999")
+      ctx.expect(left.status == 1 && (left.stdout + left.stderr).contains("filled 1 of 2") && (left.stdout + left.stderr).contains("another page"), "stopped, with what went in", left.stdout + left.stderr)
+      try await ctx.waitUntil("the other host's page", timeout: 10) { await js("window.__ready === true && location.hostname !== '\(host ?? "")'") as? Bool == true }
+      ctx.expectEqual(await value("amount"), "", "nothing was typed in it")
+
+      // A press that takes the page away: what it was dragging isn't let go on the page after it as if it were the same.
+      _ = await js("""
+        document.getElementById('row').addEventListener('mousedown', () => {
+          const next = new URL(location.href); next.hostname = '\(host ?? "")'; next.search = '?dragged'; location.href = next.href;
+          setTimeout(() => { const until = performance.now() + 1500; while (performance.now() < until); }, 0); }); 1
+        """)
+      let dragged = await dewArgs(["drag", "#row", "#later", "--tab", id])
+      ctx.expect(dragged.status == 1 && (dragged.stdout + dragged.stderr).contains("another page"), "the drag says the page moved", dragged.stdout + dragged.stderr)
+    }
+
     s.test("dew cli: drag moves a row a page drags by pointer and drops what the browser's own drag carries, and refuses a covered end with nothing pressed",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

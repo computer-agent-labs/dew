@@ -32,14 +32,73 @@ extension DewCommands {
     try refuseUnderErrorCard(browser)
     // The page still the one allowed (no await between this and the call).
     try refuseMovedPage(browser)
+    let pin = Self.documentPin.flatMap { $0.browser == browser.id ? $0 : nil }
     let answer = Self.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
-      "expression": script, "contextId": context, "returnByValue": true, "awaitPromise": true,
+      "expression": pin.map { Self.pinned(script, to: $0) } ?? script, "contextId": context, "returnByValue": true, "awaitPromise": true,
     ]))
     if let exception = answer["exceptionDetails"] as? [String: Any] {
       let message = (exception["exception"] as? [String: Any])?["description"] as? String ?? exception["text"] as? String ?? "an exception"
       throw Failure("the page script failed: \(Self.clip(message, 200))")
     }
-    return (answer["result"] as? [String: Any])?["value"]
+    let value = (answer["result"] as? [String: Any])?["value"]
+    if pin != nil, value as? String == Self.anotherDocument { throw Self.pageMoved }
+    return value
+  }
+
+  // MARK: The document a step began on
+
+  /// The document a step of several parts began on, held while it runs: every script it runs in Dew's world answers only
+  /// there (`pinned`), so nothing is looked for, checked, typed in or dropped on in a page that came after it. A page that
+  /// changes only its address keeps its document.
+  struct DocumentPin: Sendable {
+    var browser: BrowserID
+    var token: String
+  }
+  @TaskLocal static var documentPin: DocumentPin?
+
+  /// A token Dew's world keeps on a document: a new one (a navigation, a reload) has another. The page can't read it.
+  static let documentToken = "(self.__dewDocument ??= (self.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)))"
+  private static let anotherDocument = "dew:another document"
+
+  static var pageMoved: Failure {
+    var failure = Failure("the page is another page now")
+    failure.pageMoved = true
+    return failure
+  }
+
+  private static func pinned(_ script: String, to pin: DocumentPin) -> String {
+    "(self.__dewDocument === \(jsString(pin.token)) ? (\n\(script)\n) : \(jsString(anotherDocument)))"
+  }
+
+  /// The document `browser` shows now, for `documentPin`: refused when it's on another site than the one the command was
+  /// let on (the page went there since), or another document than the one the target was judged in (`clickExpectation`).
+  func pinDocument(_ browser: any BrowserHandle) async throws -> DocumentPin {
+    let gate = Self.clickExpectation.map { "!!(self.__dewGate && self.__dewGate.has(\(Self.jsString($0.pin))))" } ?? "true"
+    guard let answer = try await evaluateInDewWorld(browser, "({ token: \(Self.documentToken), at: location.href, judged: \(gate) })") as? [String: Any],
+          let token = answer["token"] as? String else { throw Failure("the page has no document yet") }
+    var elsewhere = Failure("the page is another page now than the one this was let on, so nothing was done: look at it before going on")
+    elsewhere.pageMoved = true
+    guard answer["judged"] as? Bool == true else { throw elsewhere }
+    if case .some(.some(let allowed)) = allowedPageSite(browser), let site = AgentSite.site(of: (answer["at"] as? String).flatMap(URL.init(string:))),
+       site != allowed { throw elsewhere }
+    return DocumentPin(browser: browser.id, token: token)
+  }
+
+  /// Whether the page is another document than the pinned one. One that can't say, asked twice, is: a script that was
+  /// waiting when its document went fails.
+  func leftDocument(_ browser: any BrowserHandle) async throws -> Bool {
+    for _ in 0..<2 {
+      do {
+        _ = try await evaluateInDewWorld(browser, "1")
+        return false
+      } catch let failure as Failure {
+        if failure.pageMoved { return true }
+        throw failure
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {}
+    }
+    return true
   }
 
   static func object(_ json: String) -> [String: Any] {
