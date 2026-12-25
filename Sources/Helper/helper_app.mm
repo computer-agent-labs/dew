@@ -3039,7 +3039,8 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   // it; an `update` since the wait began says a license came), and a key session's license request (its `message`) with
   // no `update` for 15 s of the page showing while no key in the document was ever usable (a license server that
   // refused: the player raises its own error, not the element's, and its element may wait paused or be taken away; the
-  // session closed first is a player done with it), then that request's answer if it comes after all. Turned off, the
+  // session closed first is a player done with it), or 3 s once the player emptied the element that request was for and
+  // nothing new began or plays (`licenseDropped`), then that request's answer if it comes after all. Turned off, the
   // wrappers call straight through. Facts only, a few per document. The page's promises are handed back as promises that
   // settle the same way (a refusal the page doesn't handle still surfaces as unhandled), never the page's own with a
   // handler added.
@@ -3053,9 +3054,11 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   // Made with the hooks (`installDrm`): a document with the watch off allocates none of the watch's maps.
   let keysKS = null, sessionKS = null;
   // License requests not answered yet (each session's latest `message`: how long the page has shown since, its key
-  // system), the sessions they're on (held weakly, for the count), whether any key in the document was ever usable, and
-  // the unanswered request told (once per document; its answer is told too).
-  let unanswered = null, waiting = null, licenseTimer = 0, everUsable = false, licenseTold = false, toldSession = null;
+  // system, its keys, and the element the player emptied meanwhile), the sessions they're on (held weakly, for the
+  // count), whether any key in the document was ever usable, and the unanswered request told (once per document; its
+  // answer is told too).
+  let unanswered = null, waiting = null, dropped = null, licenseTimer = 0;
+  let everUsable = false, licenseTold = false, toldSession = null;
   const promiseThen = Promise.prototype.then, WeakRefOf = WeakRef;
   const settled = (p, ok, bad) => Reflect.apply(promiseThen, p, [v => { try { ok && ok(v); } catch (e) {} return v; },
                                                                  err => { try { bad && bad(err); } catch (e) {} throw err; }]);
@@ -3142,6 +3145,7 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
     sessionKS = new WeakMap();
     unanswered = new WeakMap();
     waiting = new Set();
+    dropped = new Set();
     probing = new WeakMap();
     probeCounting = new Set();
     document.addEventListener('visibilitychange', () => {
@@ -3188,6 +3192,23 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
         toldSession = null;
         drm({ kind: 'license-answered', keySystem: sessionKS.get(self) || null });
       }, () => drm({ kind: 'update-rejected', keySystem: sessionKS.get(self) || null }));
+    });
+    // A close can wait on the license for good, so it's the call that counts (`licenseTick`).
+    wrapMethod(window.MediaKeySession && MediaKeySession.prototype, 'close', (target, self, args) => {
+      const w = unanswered.get(self);
+      if (w) { w.closing = true; w.page = w.page || location.href; }
+      return Reflect.apply(target, self, args);
+    });
+    // An element with keys is heard on itself for being emptied: a player's may never be in the document.
+    const keyed = new WeakSet();
+    wrapMethod(window.HTMLMediaElement && HTMLMediaElement.prototype, 'setMediaKeys', (target, self, args) => {
+      try {
+        if (drmWatch && args[0] && self instanceof HTMLMediaElement && !keyed.has(self)) {
+          keyed.add(self);
+          self.addEventListener('emptied', licenseDropped, true);
+        }
+      } catch (e) {}
+      return Reflect.apply(target, self, args);
     });
     const stalls = new WeakMap();
     // The watched players, held weakly: one taken out of the document while paused (no timer then) can go at once,
@@ -3240,26 +3261,66 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
   if (drmWatch) installDrm();
   document.addEventListener('error', onError, true);
   let hookKeySession = null;
+  const nothingPlays = () => {
+    for (const el of known) if (!el.paused && el.readyState > 2) return false;
+    return true;
+  };
+  const quietNow = () => document.hidden || !nothingPlays() ? 0 : performance.now();
+  // The player emptied an element whose keys have a license request nobody answered: a refusal it turned into its own
+  // error, or a song skipped. Told after 3 s of the page showing, the element still without a source, no newer license
+  // request (the next song's) and nothing playing (`quietFrom`: since when, 0 while it isn't so). Its session is held
+  // until then (`dropped`): the player may have let go of it. One the player closed too, before or after, counts only
+  // when the request came of the person's press (`pressed`): a preview put away before its license came is closed the
+  // same way. Another page of the app (`page`: the one it was closed or emptied on) ends it.
+  const licenseDropped = e => {
+    const el = e.target;
+    if (!drmWatch || !waiting || !e.isTrusted || !el.mediaKeys) return;
+    for (const ref of waiting) {
+      const session = ref.deref(), w = session && unanswered.get(session);
+      if (w && w.keys.deref() === el.mediaKeys) {
+        w.dropped = new WeakRefOf(el);
+        w.quietFrom = quietNow();
+        w.page = w.page || location.href;
+        dropped.add(session);
+      }
+    }
+  };
   // Once a second while a license request waits: the count runs only while the page shows (hidden, it starts again), as
-  // the stall's does; it stops with the request's `update`, its session closing, a usable key in the document, or the
-  // one tell.
+  // the stall's does; it stops with the request's `update`, its session closing (not one dropped, above; one closed
+  // first has one more look for that), a usable key in the document, or the one tell.
   const licenseTick = () => {
     const now = performance.now();
     for (const ref of waiting) {
       const session = ref.deref(), w = session && unanswered.get(session);
-      if (!w) { waiting.delete(ref); continue; }
-      if (document.hidden) { w.counted = 0; w.since = now; continue; }
+      if (w && w.dropped && w.page !== location.href) { w.dropped = null; dropped.delete(session); }
+      if (w && w.closed && !w.dropped && !w.lingered) { w.lingered = true; continue; }
+      if (!w || (w.closed && !(w.dropped && nothingPlays()))) {
+        waiting.delete(ref);
+        if (session) { unanswered.delete(session); dropped.delete(session); }
+        continue;
+      }
+      if (document.hidden) { w.counted = w.quietFrom = 0; w.since = now; continue; }
       w.counted += now - w.since;
+      if (w.dropped) {
+        const el = w.dropped.deref();
+        if (el && playerLoading(el)) { w.dropped = null; w.page = ''; dropped.delete(session); }
+        else if (!nothingPlays()) w.quietFrom = 0;
+        else w.quietFrom = w.quietFrom || now;
+      }
       w.since = now;
-      if (!drmWatch || licenseTold || everUsable || w.counted < 15000) continue;
+      const quiet = w.dropped && w.quietFrom ? now - w.quietFrom : 0;
+      const gaveUp = quiet >= 3000 && (w.pressed || !w.closing);
+      if (!drmWatch || licenseTold || everUsable || (!gaveUp && (w.closed || w.counted < 15000))) continue;
       licenseTold = true;
       toldSession = new WeakRefOf(session);
-      drm({ kind: 'license-unanswered', keySystem: w.ks, waitedMs: Math.round(w.counted), everUsable: false, hidden: document.hidden });
+      drm({ kind: 'license-unanswered', keySystem: w.ks, waitedMs: Math.round(w.counted), droppedMs: gaveUp ? Math.round(quiet) : undefined,
+            everUsable: false, hidden: document.hidden });
     }
     if (!waiting.size || licenseTold || everUsable || !drmWatch) {
       clearInterval(licenseTimer);
       licenseTimer = 0;
       waiting.clear();
+      dropped.clear();
     }
   };
   try {
@@ -3293,12 +3354,27 @@ const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nat
           // retries end in an `update` well inside that.
           session.addEventListener('message', e => {
             if (!drmWatch || !unanswered || !e.isTrusted || licenseTold || !ks || !protectedKS(ks) || e.messageType !== 'license-request') return;
-            unanswered.set(session, { counted: 0, since: performance.now(), ks });
+            // A new request starts the quiet time of every dropped one again: a song skipped to is under way. A session
+            // that asks again (Widevine's certificate, then the license) is in `waiting` once, for one look a second.
+            for (const ref of waiting) {
+              const other = ref.deref(), w = other && unanswered.get(other);
+              if (other === session) waiting.delete(ref);
+              else if (w) w.quietFrom = quietNow();
+            }
+            unanswered.set(session, { counted: 0, since: performance.now(), ks, keys: new WeakRefOf(self), dropped: null, quietFrom: 0, page: '',
+                                      pressed: !!(navigator.userActivation && navigator.userActivation.isActive),
+                                      closing: false, closed: false, lingered: false });
             waiting.add(new WeakRefOf(session));
             if (!licenseTimer) licenseTimer = setInterval(licenseTick, 1000);
           });
-          // Closed by the player (torn down, or its keys expired): not a request left waiting.
-          try { Reflect.apply(promiseThen, session.closed, [() => { if (unanswered) unanswered.delete(session); }]); } catch (e) {}
+          // Closed by the player (torn down, or its keys expired): not a request left waiting, unless the person's press
+          // asked for it and the player empties its element too (`licenseDropped`).
+          try {
+            Reflect.apply(promiseThen, session.closed, [() => {
+              const w = unanswered && unanswered.get(session);
+              if (w && w.pressed) w.closed = true; else if (w) unanswered.delete(session);
+            }]);
+          } catch (e) {}
         } catch (e) {}
       };
       Object.defineProperty(MK, 'createSession', { configurable: true, writable: true, value: new Proxy(create, {

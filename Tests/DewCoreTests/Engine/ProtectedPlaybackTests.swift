@@ -31,6 +31,8 @@ final class ProtectedPlaybackTests: XCTestCase {
       (.init(kind: .stall, keySystem: wv, stalledMs: 12_000, advanced: false, paused: false, hidden: false, updated: false), .chromium, nil, .stall),
       // A license request no update answered (a license server's 403 the player turned into its own error).
       (.init(kind: .licenseUnanswered, keySystem: wv, waitedMs: 15_050, everUsable: false), .chromium, nil, .licenseUnanswered),
+      // The player emptied the request's element and nothing followed for 3 s: it gave up, no 15 s to wait.
+      (.init(kind: .licenseUnanswered, keySystem: wv, waitedMs: 3_200, everUsable: false, droppedMs: 3_050), .chromium, nil, .licenseUnanswered),
       // A frame of the page's own site (the player in an iframe on assets.netflix.com).
       (.init(kind: .generateRejected, keySystem: wv), .chromium, "https://assets.netflix.com/player", .generateRejected),
     ]
@@ -68,6 +70,10 @@ final class ProtectedPlaybackTests: XCTestCase {
        "a license arrived: buffering, not keys"),
       (.init(kind: .generateRejected, keySystem: wv, trusted: false), .chromium, nil, "a page's own event"),
       (.init(kind: .licenseUnanswered, keySystem: wv, waitedMs: 14_999, everUsable: false), .chromium, nil, "a license under 15 s: slow"),
+      (.init(kind: .licenseUnanswered, keySystem: wv, waitedMs: 5_000, everUsable: false, droppedMs: 2_999), .chromium, nil,
+       "a request dropped under 3 s ago: maybe a song skipped"),
+      (.init(kind: .licenseUnanswered, keySystem: wv, waitedMs: 5_000, everUsable: true, droppedMs: 4_000), .chromium, nil,
+       "a dropped request in a document that played"),
       (.init(kind: .licenseUnanswered, keySystem: wv, waitedMs: 20_000, everUsable: true), .chromium, nil,
        "a document that played (a spare session it never used)"),
       (.init(kind: .licenseUnanswered, keySystem: ck, waitedMs: 20_000, everUsable: false), .chromium, nil, "Clear Key"),

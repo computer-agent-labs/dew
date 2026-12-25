@@ -21,7 +21,8 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
     case stall
     /// A key session's license request (its `message`) got no `update` for `ProtectedPlaybackClassifier.licenseWaitSeconds`
     /// of the page showing, and no key in the document was ever usable (Chromium only): a license server that refused (an
-    /// HTTP error the player turns into its own error, its element left paused or taken away) or never answered.
+    /// HTTP error the player turns into its own error, its element left paused or taken away) or never answered. Told
+    /// after `licenseDroppedSeconds` when the player emptied the request's element meanwhile (`droppedMs`).
     case licenseUnanswered = "license-unanswered"
     /// The request told as `licenseUnanswered` got its license after all (Chromium only): no failure, and the bar it
     /// showed goes (`WebKitRouting.playbackReport`).
@@ -55,6 +56,9 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
   /// licenseUnanswered: how long since the request, and whether any key in the document was ever usable.
   public var waitedMs: Int?
   public var everUsable: Bool?
+  /// licenseUnanswered: how long since the player emptied the element the request was for, with no newer request and
+  /// nothing playing; nil when it didn't.
+  public var droppedMs: Int?
   /// The event that led to it was the browser's own (`isTrusted`), not one the page dispatched.
   public var trusted: Bool?
 
@@ -64,11 +68,11 @@ public struct ProtectedPlaybackReport: Sendable, Equatable, Decodable {
   public init(kind: Kind, keySystem: String? = nil, initDataType: String? = nil, media: Bool? = nil, granted: Bool? = nil,
               status: String? = nil, usable: Int? = nil, code: Int? = nil, keys: Bool? = nil, source: Bool? = nil, stalledMs: Int? = nil,
               advanced: Bool? = nil, paused: Bool? = nil, hidden: Bool? = nil, updated: Bool? = nil, waitedMs: Int? = nil,
-              everUsable: Bool? = nil, trusted: Bool? = true) {
+              everUsable: Bool? = nil, droppedMs: Int? = nil, trusted: Bool? = true) {
     self.kind = kind; self.keySystem = keySystem; self.initDataType = initDataType; self.media = media; self.granted = granted
     self.status = status; self.usable = usable; self.code = code; self.keys = keys; self.source = source; self.stalledMs = stalledMs
     self.advanced = advanced; self.paused = paused; self.hidden = hidden; self.updated = updated; self.waitedMs = waitedMs
-    self.everUsable = everUsable; self.trusted = trusted
+    self.everUsable = everUsable; self.droppedMs = droppedMs; self.trusted = trusted
   }
 
   public static func decode(_ body: String) -> ProtectedPlaybackReport? {
@@ -126,6 +130,10 @@ public enum ProtectedPlaybackClassifier {
   /// exchange took 2 s at the slowest measured; 15 s, as WebKit's key wait. A document where any key was ever usable
   /// (a page that played, then made a session it never used) never counts.
   public static let licenseWaitSeconds: Double = 15
+  /// Chromium: an unanswered license request whose element the player emptied is told after this long of the page
+  /// showing, with no newer request and nothing playing: the player gave up on it, so there's no answer to wait for.
+  /// Long enough that skipping through songs, each emptying the last one's element before its license came, tells none.
+  public static let licenseDroppedSeconds: Double = 3
 
   public enum KeySystemClass: Sendable, Equatable { case fairPlay, widevine, playReady, clearKey, unknown }
 
@@ -184,8 +192,9 @@ public enum ProtectedPlaybackClassifier {
             report.hidden != true, report.updated != true else { return nil }
       return .stall
     case .licenseUnanswered:
-      guard engine == .chromium, let ms = report.waitedMs, Double(ms) >= licenseWaitSeconds * 1000, report.everUsable == false,
-            report.hidden != true else { return nil }
+      guard engine == .chromium, report.everUsable == false, report.hidden != true,
+            Double(report.waitedMs ?? 0) >= licenseWaitSeconds * 1000
+              || Double(report.droppedMs ?? 0) >= licenseDroppedSeconds * 1000 else { return nil }
       return .licenseUnanswered
     case .licenseAnswered: return nil
     }

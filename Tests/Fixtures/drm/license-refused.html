@@ -17,6 +17,18 @@
 // - slow: Shaka's demo license server answers, 8 s after the request.
 // - elsewhere: two sessions on the stream's init data: one answered by Shaka's demo license server (a usable key), the
 //   other refused (403) and never answered.
+// - dropped: refused once (403), then the player takes its element out of the page and empties it, its key session left
+//   open, and shows its error. Emptied 0.8 s into the watch's second (`lookIn`), so its first look comes 0.2 s later.
+// - closed: as dropped, the session closed too, and asked for only once the person presses play (`window.__drmPlay()`).
+//   Widevine's first request, for its server certificate, is answered: a session closed before that never says it closed.
+// - closed-first: as closed, but the session closes first, and the element is emptied only after the watch looked once.
+// - moved: as closed, and the page goes to another page of its own (pushState) a second later.
+// - put-away: as closed with nobody pressing play (a preview put away before its license came), its close never done.
+// - played: asked for on the press, answered by Shaka's demo license server and played for a second; then the player is
+//   stopped: its element emptied, its session closed.
+// - skips: a request every second, each on its own keys, each one's element emptied before any answer (songs skipped in
+//   a row); the last is answered by Shaka's demo license server.
+// - skips-closed: as skips once the person presses play, each skipped one's session closed too.
 // Widevine comes with Chromium's component updater, a minute or two into a fresh profile: the page waits for it first.
 const BASE = 'https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/';
 const PROXY = 'https://cwip-shaka-proxy.appspot.com/no_auth';
@@ -32,6 +44,9 @@ const config = [{
   videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42c01e"', robustness: 'SW_SECURE_CRYPTO' }],
 }];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The watch looks once a second from the first request still unanswered: waits until `ms` past its next look.
+let asks = 0;
+const lookIn = ms => sleep(1000 - (performance.now() - asks) % 1000 + ms);
 const playerError = why => {
   if (T.error) return;
   T.error = why;
@@ -57,6 +72,41 @@ const ask = async (session, message, url) => {
 const watchKeys = session => session.addEventListener('keystatuseschange', () => {
   session.keyStatuses.forEach(st => { if (st === 'usable') T.usable = true; });
 });
+// Five players in a row, each never in the page: all but the last emptied a second after it asked, never answered.
+const skips = async access => {
+  const closes = mode === 'skips-closed';
+  if (closes) await new Promise(r => { window.__drmPlay = () => { r(); return true; }; say('ready'); });
+  const initData = await (await fetch(BASE + 'v-0144p-0100k-libx264.mp4', { headers: { Range: 'bytes=0-1093' } })).arrayBuffer();
+  for (let i = 0; i < 5; i++) {
+    const last = i === 4, el = document.createElement('video'), keys = await access.createMediaKeys();
+    await el.setMediaKeys(keys);
+    const asked = new Promise(done => el.addEventListener('encrypted', async e => {
+      if (el.asked) return;
+      el.asked = true;
+      const session = el.session = keys.createSession();
+      watchKeys(session);
+      let messages = 0;
+      session.addEventListener('message', async m => {
+        const certificate = closes && !messages++;
+        if (last || certificate) await ask(session, m.message, PROXY);
+        if (!certificate) done();
+      });
+      await session.generateRequest(e.initDataType, e.initData);
+    }));
+    const ms = new MediaSource();
+    el.src = URL.createObjectURL(ms);
+    await new Promise(r => ms.addEventListener('sourceopen', r, { once: true }));
+    ms.addSourceBuffer('video/mp4; codecs="avc1.42c01e"').appendBuffer(initData);
+    await asked;
+    if (last) break;
+    await sleep(1000);
+    el.removeAttribute('src');
+    el.load();
+    if (closes) await el.session.close();
+    T.skipped = i + 1;
+  }
+  say('answered');
+};
 (async () => {
   say('waiting-for-widevine');
   let access = null;
@@ -70,21 +120,57 @@ const watchKeys = session => session.addEventListener('keystatuseschange', () =>
   T.widevineReady = Math.round(performance.now());
   say('widevine');
   try {
+    if (mode.startsWith('skips')) return await skips(access);
     const keys = await access.createMediaKeys();
     await v.setMediaKeys(keys);
     let asked = false, pressed = null;
     v.addEventListener('encrypted', async e => {
       if (asked) return;
       asked = true;
+      if (['closed', 'closed-first', 'moved', 'played'].includes(mode)) {
+        say('ready');
+        await new Promise(r => { pressed = r; });
+        say('pressed');
+      }
       const session = keys.createSession();
       watchKeys(session);
+      let messages = 0;
       session.addEventListener('message', async m => {
+        if (!asks || performance.now() - asks > 1000) asks = performance.now();
+        if (!messages++ && ['closed', 'closed-first', 'moved'].includes(mode)) return ask(session, m.message, PROXY);
         if (mode === 'refused') {
           for (let attempt = 0; attempt < 2; attempt++) {
             if (await ask(session, m.message, REFUSE)) return;
             await sleep(1000);
           }
           playerError('license ' + T.licenseStatus);
+        } else if (mode === 'played') {
+          if (!await ask(session, m.message, PROXY)) return;
+          sb.appendBuffer(await (await fetch(BASE + 'v-0144p-0100k-libx264.mp4')).arrayBuffer());
+          while (v.currentTime < 1) await sleep(100);
+          T.stoppedAt = v.currentTime;
+          v.removeAttribute('src');
+          v.load();
+          await session.close();
+          say('stopped');
+        } else if (['dropped', 'closed', 'closed-first', 'moved', 'put-away'].includes(mode)) {
+          await ask(session, m.message, REFUSE);
+          if (mode === 'dropped') await lookIn(800);
+          if (mode === 'closed-first') { await session.close(); T.closed = true; await lookIn(500); }
+          v.remove();
+          v.removeAttribute('src');
+          v.load();
+          T.emptiedAt = Date.now();
+          if (!['dropped', 'closed-first'].includes(mode)) {
+            say('closing');
+            const closed = session.close().then(() => { T.closed = true; });
+            if (mode !== 'put-away') await closed;
+          }
+          playerError('license ' + T.licenseStatus);
+          if (mode === 'moved') {
+            await sleep(1000);
+            history.pushState({}, '', '?mode=moved&page=2');
+          }
         } else if (mode === 'held') {
           // Held until the press; a later message (after the license) is answered straight away.
           if (!T.pressed) {

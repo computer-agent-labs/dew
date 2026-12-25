@@ -1001,7 +1001,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         await Self.captureBoth(ctx, app, w, "bar-license-refused")
       }
 
-      s.test("the license watch: a request held until play shows the bar while paused and takes it away once the license comes; one answered at 8 s or beside a usable key shows none",
+      s.test("the license watch: a request held until play shows the bar while paused and takes it away once the license comes; one the player drops shows it sooner, songs skipped don't; one answered at 8 s or beside a usable key shows none",
              timeout: 480, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         let wait = ProtectedPlaybackClassifier.licenseWaitSeconds
@@ -1030,6 +1030,60 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(t.contains("\"usable\":true") && t.contains("\"licenseStatus\":403"), "a usable key, and a refusal", t)
         await ctx.sleep(wait + 3)
         ctx.expect(elsewhere.liveState.protectedVideoBar == nil, "a usable key in the page: no bar")
+        // The player emptied its element once the license was refused: the bar about 3 s later, not at the wait's 15 s.
+        // One that closes its session too, after or before: the same when the person's press asked for it; none when
+        // nobody's did, when it had played, or when the person goes to another page (the app's own, or a new one) before
+        // the 3 s are up.
+        for (name, mode, press, shows) in [("dropped", "dropped", false, true), ("closed", "closed", true, true),
+                                           ("closed first", "closed-first", true, true),
+                                           ("put away", "put-away", false, false), ("played, then stopped", "played", true, false),
+                                           ("another page of the app", "moved", true, false), ("another page", "closed", true, false)] {
+          let (gaveUp, gb) = try await open(mode)
+          if press {
+            try await ctx.waitUntil("\(name): ready to play", timeout: 30, poll: 0.1) { await state(gb).contains("\"ready\"") }
+            _ = try await gb.evaluateJavaScript("window.__drmPlay()", userGesture: true)
+          }
+          let end = mode == "played" ? "\"stopped\"" : "\"player-error\""
+          let gone = await ctx.poll(timeout: 30, interval: 0.1) { await state(gb).contains(end) }
+          t = await state(gb)
+          ctx.expect(gone, "\(name): the player gave up", t)
+          guard gone else { continue }
+          let droppedAt = Date()
+          if name == "another page" {
+            _ = try await gb.evaluateJavaScript("setTimeout(() => { location.href = '/drm/plain.html' }, 1000); true")
+          }
+          let early = await ctx.poll(timeout: 8, interval: 0.1) { gaveUp.liveState.protectedVideoBar != nil }
+          let shownAt = Date()
+          ctx.log(String(format: "\(name): bar \(early) after %.1f s", shownAt.timeIntervalSince(droppedAt)))
+          t = await state(gb)
+          ctx.expectEqual(early, shows, "\(name): \(shows ? "the bar within a few seconds" : "no bar") \(t)")
+          if shows {
+            ctx.expectEqual(gaveUp.liveState.protectedVideoBar?.offer, .init(tryWebKit: true), "\(name): Try in WebKit")
+            // Never under the 3 s that keep skipped songs quiet, by the page's own time of the unload.
+            let emptied = try ctx.unwrap((try? await Self.js(gb, "window.__drm.emptiedAt")) as? Double, "\(name): when it was emptied")
+            let after = shownAt.timeIntervalSince1970 - emptied / 1000
+            ctx.log(String(format: "\(name): bar %.2f s after the unload", after))
+            ctx.expect(after >= ProtectedPlaybackClassifier.licenseDroppedSeconds, "\(name): no sooner than 3 s", "\(after)")
+          }
+        }
+        // Skipped one after another, each request dropped, the last one answered: no bar at any time.
+        for mode in ["skips", "skips-closed"] {
+          let (skipping, kb) = try await open(mode)
+          if mode == "skips-closed" {
+            try await ctx.waitUntil("\(mode): ready to play", timeout: 30, poll: 0.1) { await state(kb).contains("\"ready\"") }
+            _ = try await kb.evaluateJavaScript("window.__drmPlay()", userGesture: true)
+          }
+          var flashed = false
+          let settled = await ctx.poll(timeout: 40, interval: 0.1) {
+            flashed = flashed || skipping.liveState.protectedVideoBar != nil
+            return await state(kb).contains("\"answered\"")
+          }
+          t = await state(kb)
+          ctx.log("\(mode): \(t)")
+          ctx.expect(settled && t.contains("\"skipped\":4") && t.contains("\"licenseStatus\":200"), "\(mode): four dropped, the fifth answered", t)
+          let later = await ctx.poll(timeout: 5, interval: 0.1) { skipping.liveState.protectedVideoBar != nil }
+          ctx.expect(!flashed && !later, "\(mode): no bar")
+        }
         // Held until play, nobody pressing it: the page has shown for the wait with the request unanswered, so the bar shows
         // (the player may be waiting for the person, or its license refused); once the person presses play and the
         // license comes, it goes.
