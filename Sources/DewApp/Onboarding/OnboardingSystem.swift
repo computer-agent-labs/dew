@@ -639,14 +639,20 @@ final class OnboardingSystem {
     model.importStage = importProfiles.isEmpty ? .what : .profiles
   }
 
-  /// Continue on Pick your profiles: move onto what comes over, or Start fresh when every profile is unticked.
+  /// Continue resumes a transfer interrupted by the picker. An early pick still needs its data choice.
   func continueFromProfiles() {
+    guard model.importStage == .profiles else { return }
     guard let flow = importFlow, flow.browser != nil, !flow.includedProfiles.isEmpty else {
       startFresh()
       return
     }
+    let pending = flow.pendingProfileTypes
     flow.confirmProfiles()
-    model.importStage = .what
+    if let pending {
+      bringItOver(types: pending)
+    } else {
+      model.importStage = .what
+    }
   }
 
   /// The rows of what comes over (`SetupImport.rows`).
@@ -680,12 +686,12 @@ final class OnboardingSystem {
 
   /// "Bring it over": the one call that gets what macOS needs first and imports with progress. The page then follows
   /// the flow: bringing it over, waiting for a switch in System Settings, a problem with what to do, or what landed.
-  func bringItOver() {
+  func bringItOver(types: Set<ImportDataType>? = nil) {
     guard let importer, let flow = importFlow, flow.browser != nil, flow.stage != .importing else { return }
     // Back from Start fresh to an import: what it brings decides Pick your apps.
     startedFresh = false
     model.importStage = .importing
-    importer.startImport(flow)
+    importer.startImport(flow, types: types)
     followImport()
   }
 
@@ -820,11 +826,17 @@ final class OnboardingSystem {
       editingCustomTheme = origin.personal
       return
     }
+    if model.page == .importData, model.importStage == .profiles, let flow = importFlow, flow.pendingProfileTypes != nil {
+      importer?.goBack(flow)
+      model.importStage = .what
+      model.moveWithinPage(back: true)
+      return
+    }
     if model.page == .importData, model.importStage == .what {
       importFollower?.cancel()
       if stopWaitingForSwitch() { importFlow?.problem = nil }
     }
-    model.back(importHasProfiles: !importProfiles.isEmpty)
+    model.back(importHasProfiles: !importProfiles.isEmpty && importFlow?.needsProfileChoice == false)
   }
 
   /// Signing out (setup gives way to the sign-in card): a wait for a System Settings switch stops, so it can't go on by

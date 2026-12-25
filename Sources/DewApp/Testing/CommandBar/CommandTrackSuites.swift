@@ -3205,12 +3205,12 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expectEqual(flow.includedProfiles.count, 2, "both ticked initially")
         let work = try ctx.unwrap(flow.profiles.first { $0.name == "Work" }, "Work")
         importer.toggleProfile(work, in: flow)
-        importer.continueFromProfiles(flow)
-        ctx.expectEqual(flow.stage, .confirm, "confirm Personal's data")
-        try await ctx.waitUntil("data on screen") { E2EViewFrames.frame("import.items", in: w) != nil }
-        try await UISuites().windowAtRest(ctx, "Personal settled", in: w)
+        try await UISuites().windowAtRest(ctx, "Work unticked", in: w)
         ctx.capture(w, "import-chrome-personal")
-        importer.startImport(flow)
+        ctx.expect(!app.library.isShelved(URL(string: "https://tracker.example.com/")!), "no Personal bookmark before Continue")
+        importer.continueFromProfiles(flow)
+        try ctx.require(flow.stage == .importing || flow.stage == .finished, "Continue imports without asking for data again")
+        ctx.expectEqual(flow.selectedTypes, [.bookmarks], "original kinds retained")
         try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished }
         ctx.expectEqual(asked, 1, "one panel")
         ctx.expect(opened.isEmpty, "never opened System Settings", "\(opened)")
@@ -3231,24 +3231,33 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("review on resume", timeout: 20) { resumed.stage == .profiles || resumed.stage == .finished }
         ctx.expectEqual(resumed.stage, .profiles, "no automatic import on resume")
         ctx.expectEqual(resumed.includedProfiles.map(\.name), ["Personal"], "Work stays unticked after reopening")
-        importer.continueFromProfiles(resumed)
+        importer.goBack(resumed)
+        ctx.expectEqual(resumed.stage, .confirm, "Back returns to the data choice without importing")
+        ctx.expect(resumed.summary == nil, "Back did not import")
         importer.startImport(resumed)
+        try await ctx.waitUntil("profile review again") { resumed.stage == .profiles }
+        ctx.expectEqual(resumed.includedProfiles.map(\.name), ["Personal"], "Back keeps Work off")
+        importer.continueFromProfiles(resumed)
+        ctx.expect(resumed.stage != .confirm, "Continue resumes the pending import")
         try await ctx.waitUntil("retried", timeout: 20) { resumed.stage == .finished }
         ctx.expectEqual(Set(app.library.profiles.map(\.id)), profilesBefore, "retry kept Work out")
         // Importing again (or another account on this Mac): the folder is authorized already, so picking Chrome counts
         // it like any browser, with no heads-up, and the import needs no panel.
         importer.dismiss()
         try await ctx.waitUntil("closed", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID != "syncBrowserView" }
-        importer.presentImport(browser: .chrome)
+        importer.presentImport()
         try await ctx.waitUntil("import modal again", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
         let again = try ctx.unwrap(importer.currentFlow, "import flow again")
+        importer.chooseBrowser(.chrome, in: again)
+        await importer.continueFromChooseBrowser(again)
         try await ctx.waitUntil("counted on the pick", timeout: 10) { again.access == .ready && again.scan != nil && !again.scanning }
         ctx.expect(again.upcomingPrompts.isEmpty, "no heads-up", "\(again.upcomingPrompts)")
         ctx.expectEqual(again.profiles.count, 2, "both profiles listed")
         again.selectedTypes = [.bookmarks]
-        importer.goBack(again)
         ctx.expectEqual(again.stage, .profiles, "readable profiles available before confirmation")
         importer.continueFromProfiles(again)
+        ctx.expectEqual(again.stage, .confirm, "readable profiles still need one data confirmation")
+        ctx.expect(again.progress == nil && again.summary == nil, "confirmation precedes the first read")
         importer.startImport(again)
         try await ctx.waitUntil("imported again", timeout: 20) { again.stage == .finished }
         ctx.expectEqual(asked, 1, "no panel the second time")

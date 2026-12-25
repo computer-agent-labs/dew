@@ -1587,7 +1587,6 @@ extension DewAccountSuites {
       let chrome = importer.locator.dataDirectory(for: .chrome)
       try FixtureChromeHome.addWorkProfile(to: chrome)
       let profilesBefore = Set(app.library.profiles.map(\.id))
-      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
       ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: chrome.path) }
       try await ctx.env.ensureForeground(w)
       app.onboarding = setup
@@ -1596,6 +1595,19 @@ extension DewAccountSuites {
       try await ctx.waitUntil("the browsers found", timeout: 5) { !setup.sources.isEmpty }
       setup.chooseSource(.chrome)
       let flow = try ctx.unwrap(setup.importFlow, "flow")
+      // Before access is taken away, the ordinary path still confirms the data once after profiles.
+      await setup.showWhatComesOver()
+      ctx.expectEqual(setup.model.importStage, .profiles, "readable profiles offered first")
+      setup.continueFromProfiles()
+      ctx.expectEqual(setup.model.importStage, .what, "review the data once")
+      ctx.expect(flow.summary == nil && flow.progress == nil, "no early import")
+      setup.goBack()
+      ctx.expectEqual(setup.model.importStage, .profiles, "Back from data returns to profiles")
+      setup.goBack()
+      ctx.expectEqual(setup.model.importStage, .pick, "Back from profiles returns to browsers")
+      setup.chooseSource(.arc)
+      try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: chrome.path)
+      setup.chooseSource(.chrome)
       ctx.expectEqual(flow.access, .needsBrowserData, "nothing of Chrome's read before going on")
       await setup.showWhatComesOver()
       if flow.selectedTypes.contains(.passwords) { flow.selectedTypes.subtract([.passwords, .cookies]) }
@@ -1636,12 +1648,11 @@ extension DewAccountSuites {
       let work = try ctx.unwrap(flow.profiles.first { $0.name == "Work" }, "Work")
       try await Self.click("setup.importProfile.\(work.name)", "untick Work", in: w, ctx)
       try await ctx.waitUntil("Work unticked") { !setup.isProfileOn(work) }
-      try await Self.click("setup.primary", "Continue", in: w, ctx)
-      _ = try await ctx.visibleControl("setup.page.import.what", in: w, "What comes over")
       try await UISuites().windowAtRest(ctx, "Personal settled", in: w)
       ctx.expectEqual(flow.includedProfiles.map(\.name), ["Personal"], "only Personal")
       ctx.capture(w, "setup-chrome-personal")
-      try await Self.click("setup.primary", "Bring it over", in: w, ctx)
+      try await Self.click("setup.primary", "Continue", in: w, ctx)
+      try ctx.require(setup.model.importStage != .what, "Continue goes directly to the transfer")
       try await ctx.waitUntil("imported once the switch is on", timeout: 30) { setup.model.importStage == .done && flow.stage != .importing }
       ctx.expectEqual(Set(app.library.profiles.map(\.id)), profilesBefore, "no Work profile")
       ctx.expect(!app.library.isShelved(URL(string: "https://wiki.work-e2e.example.com/")!), "no Work wiki")

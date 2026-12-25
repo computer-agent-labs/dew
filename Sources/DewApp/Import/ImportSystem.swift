@@ -343,6 +343,7 @@ final class ImportSystem {
     flow.profile = nil
     flow.excludedProfiles = []
     flow.reviewedProfiles = []
+    flow.pendingProfileTypes = nil
     flow.scanRun = nil
     flow.cancelFlag = nil
     flow.profileScans = [:]
@@ -413,11 +414,12 @@ final class ImportSystem {
     }
   }
 
-  /// Continue from Pick your profiles to What comes over.
+  /// Resume a confirmed import, or ask which kinds to bring if the profiles were visible up front.
   func continueFromProfiles(_ flow: ImportFlow) {
     guard flow.stage == .profiles, !flow.includedProfiles.isEmpty else { return }
+    let pending = flow.pendingProfileTypes
     flow.confirmProfiles()
-    if flow.singleImport { startImport(flow) }
+    if pending != nil || flow.singleImport { startImport(flow, types: pending) }
   }
 
   /// Back chevron inside the import modal.
@@ -426,7 +428,10 @@ final class ImportSystem {
     flow.continueRun = nil
     stopWaitingForAccess(flow)
     flow.problem = nil
-    if flow.stage == .confirm && flow.showsProfiles {
+    if flow.stage == .profiles, flow.pendingProfileTypes != nil {
+      flow.pendingProfileTypes = nil
+      flow.stage = .confirm
+    } else if flow.stage == .confirm && flow.showsProfiles && !flow.needsProfileChoice {
       flow.stage = .profiles
     } else {
       flow.stage = .chooseBrowser
@@ -975,7 +980,7 @@ final class ImportSystem {
     guard let browser = flow.browser, flow.stage != .importing, flow.stage != .profiles else { return }
     if !flow.scanning, flow.needsProfileChoice {
       flow.problem = nil
-      flow.stage = .profiles
+      flow.requestProfiles(toImport: types ?? flow.selectedTypes)
       return
     }
     // Every profile unticked: nothing is read (not the first profile by default).
@@ -1036,7 +1041,11 @@ final class ImportSystem {
       if flow.needsProfileChoice || flow.allProfilesExcluded {
         flow.progress = nil
         flow.cancelFlag = nil
-        flow.stage = cancel.isCancelled || !flow.showsProfiles ? .confirm : .profiles
+        if cancel.isCancelled || !flow.showsProfiles {
+          flow.stage = .confirm
+        } else {
+          flow.requestProfiles(toImport: types)
+        }
         return
       }
       // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
@@ -1554,7 +1563,17 @@ final class ImportFlow {
     showsProfiles && profiles.contains { !reviewedProfiles.contains($0.id) }
   }
 
+  /// Only a picker reached after Bring it over has a request to resume. Keep a retry's
+  /// subset too, so Continue never expands it to every ticked kind.
+  @ObservationIgnored var pendingProfileTypes: Set<ImportDataType>?
+
+  func requestProfiles(toImport types: Set<ImportDataType>) {
+    pendingProfileTypes = types
+    stage = .profiles
+  }
+
   func confirmProfiles() {
+    pendingProfileTypes = nil
     reviewedProfiles = Set(profiles.map(\.id))
     stage = .confirm
   }
