@@ -2830,12 +2830,12 @@ final class DewWebView: WKWebView {
     super.mouseMoved(with: event)
   }
 
-  /// An agent's pointer move (`WebKitDevTools`): the page hears it under the shield too, as a Chromium page under Dew's
-  /// shield hears an agent's input. Only the person's pointer is shielded.
+  /// An agent's pointer move, a drag's too (`WebKitDevTools`): the page hears it under the shield, as a Chromium page
+  /// under Dew's shield hears an agent's input. Only the person's pointer is shielded.
   func agentMouseMoved(with event: NSEvent) {
     let ignoring = privatelyIgnoring
     if ignoring { ignoreMovesPrivately(false) }
-    super.mouseMoved(with: event)
+    if event.type == .mouseMoved { super.mouseMoved(with: event) } else { pointerMoved(with: event) }
     if ignoring { ignoreMovesPrivately(true) }
   }
 

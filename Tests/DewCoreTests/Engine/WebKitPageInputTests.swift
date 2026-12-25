@@ -55,6 +55,16 @@ final class WebKitPageInputTests: XCTestCase {
                                     inspectorShown: false, screenOff: true), .inPlace, "shown: nothing to do")
   }
 
+  /// A drag an agent makes: WebKit moves a page's own drag only with AppKit's dragged events, never with "moved" ones.
+  func testAMoveWithAButtonHeldIsThatButtonsDrag() {
+    let rows: [(String, Int, NSEvent.EventType)] = [
+      ("no button", 0, .mouseMoved), ("left", 1, .leftMouseDragged), ("right", 2, .rightMouseDragged),
+      ("middle", 4, .otherMouseDragged), ("a side button", 8, .otherMouseDragged), ("left with others", 1 | 2 | 4, .leftMouseDragged),
+      ("a bit no button has", 32, .mouseMoved),
+    ]
+    for (name, buttons, expected) in rows { XCTAssertEqual(WebKitPointerMove.eventType(buttons: buttons), expected, name) }
+  }
+
   /// A mouse's side buttons: Dew moves the page only where no engine does, so a Chromium page never goes two steps
   /// (Chromium moves it on the mouse-up its page had), and the middle button keeps its own meanings.
   func testMouseSideButtonsMoveThePageOnceWhateverIsUnderThePointer() {

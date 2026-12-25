@@ -14,6 +14,18 @@ struct WebKitDevToolsRefused: Error, CustomStringConvertible {
   var description: String { reason }
 }
 
+extension WKWebView {
+  /// The pointer moved, with or without a button held (`WebKitPointerMove`).
+  func pointerMoved(with event: NSEvent) {
+    switch event.type {
+    case .leftMouseDragged: mouseDragged(with: event)
+    case .rightMouseDragged: rightMouseDragged(with: event)
+    case .otherMouseDragged: otherMouseDragged(with: event)
+    default: mouseMoved(with: event)
+    }
+  }
+}
+
 /// The DevTools protocol calls Dew makes, answered on a WebKit page (`WebKitBrowserHandle.devToolsMethod`), in the
 /// protocol's own JSON, so `dew`'s page commands, Dew Agent's page tools, Hindsight and tweaks work unchanged. WebKit has
 /// no DevTools protocol; each call is made of public API:
@@ -431,8 +443,10 @@ final class WebKitDevTools {
     }
     switch type {
     case "mouseMoved":
+      // A press on a list only focused it (`heldRelease`): nothing is held, so nothing is dragged.
+      let kind = heldRelease ? .mouseMoved : WebKitPointerMove.eventType(buttons: Int(Self.number(params["buttons"])))
       // Past Dew's pointer shield (a card or the floating sidebar over the page): it shields the person's pointer only.
-      if let e = event(.mouseMoved) { (webView as? DewWebView)?.agentMouseMoved(with: e) ?? webView.mouseMoved(with: e) }
+      if let e = event(kind) { (webView as? DewWebView)?.agentMouseMoved(with: e) ?? webView.pointerMoved(with: e) }
     case "mousePressed":
       // A right click opens a native menu (it would wait for a person), and a `<select>`'s list too: never opened here.
       guard button != "right" else { throw WebKitDevToolsUnsupported(what: "a right click") }
