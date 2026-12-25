@@ -19,6 +19,19 @@ final class DewBatchTests: XCTestCase {
     XCTAssertEqual(steps.map(\.line), [2, 4, 5], "a step knows its line, for errors")
   }
 
+  func testAJSONArgumentKeepsItsQuotes() throws {
+    XCTAssertEqual(try args(#"tools call add {"text":"one two","note":"x; y"} --tab page"#),
+                   [["tools", "call", "add", #"{"text":"one two","note":"x; y"}"#, "--tab", "page"]])
+    XCTAssertEqual(try args(#"js ["a b",{"c":"d"}]"#), [["js", #"["a b",{"c":"d"}]"#]])
+    XCTAssertEqual(try args(#"js {"a":one}"#), [["js", "{a:one}"]], "not JSON, so it's read as words")
+  }
+
+  func testAJSONArgumentEndsOnItsLine() throws {
+    let steps = try DewBatch.parse("js {\"a\":1,\n\"b\":2}\nclick #go")
+    XCTAssertEqual(steps.map(\.args), [["js", "{a:1,"], ["b:2}"], ["click", "#go"]], "an unclosed { stops at the line end")
+    XCTAssertEqual(steps.map(\.line), [1, 2, 3], "and later steps keep their lines")
+  }
+
   func testQuotesAndBackslashes() throws {
     XCTAssertEqual(try args(##"type 'hello world' --into "#q""##), [["type", "hello world", "--into", "#q"]])
     XCTAssertEqual(try args(#"type "say \"hi\" \\ there" it\'s"#), [["type", #"say "hi" \ there"#, "it's"]])

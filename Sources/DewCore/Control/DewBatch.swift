@@ -152,6 +152,44 @@ public enum DewBatch {
         while i < chars.count, !isNewline(chars[i]) { i += 1 }
         continue
       }
+      // A JSON object or array as one argument (`tools call add {"text":"one two"}`): its quotes are JSON's, not this parser's, so
+      // the value stays whole. Only a complete, valid JSON value that ends on its line and is followed by whitespace
+      // counts; anything else is read as words. A JSON line at the start of a step is handled above.
+      if !inWord, c == "{" || c == "[", !words.isEmpty {
+        var end = i
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        var jsonEnd: Int?
+        while end < chars.count, !isNewline(chars[end]) {
+          let current = chars[end]
+          if quoted {
+            if escaped { escaped = false }
+            else if current == "\\" { escaped = true }
+            else if current == "\"" { quoted = false }
+          } else if current == "\"" {
+            quoted = true
+          } else if current == "{" || current == "[" {
+            depth += 1
+          } else if current == "}" || current == "]" {
+            depth -= 1
+            if depth == 0 {
+              let after = end + 1
+              let complete = after == chars.count || chars[after] == " " || chars[after] == "\t" || isNewline(chars[after])
+              let value = String(chars[i..<after])
+              if complete, (try? JSONSerialization.jsonObject(with: Data(value.utf8))) != nil { jsonEnd = after }
+              break
+            }
+          }
+          end += 1
+        }
+        if let after = jsonEnd {
+          startWord()
+          word.append(contentsOf: chars[i..<after])
+          i = after
+          continue
+        }
+      }
       switch c {
       case " ", "\t":
         endWord()
