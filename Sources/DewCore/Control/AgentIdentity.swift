@@ -7,6 +7,8 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// The names Dew gives an asker it couldn't name (`AgentPermissionModalView.asker` says them as a program).
   public static let unknownProgramName = "an unknown program"
   public static let unknownAppName = "an unknown app"
+  /// An agent whose work is still going when Dew no longer knows which one it was.
+  public static let anotherAgentName = "another agent"
 
   public enum Kind: String, Sendable, Codable {
     /// A known agent: Claude Code, Codex, Gemini CLI, Cursor, the Claude app…

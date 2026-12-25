@@ -1295,6 +1295,47 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(makeStore().keeper(for: helper), helper, "its own work: its own answers")
   }
 
+  /// An answer that lasts a session, given for another agent's work, is for the work of the process it was given for: it
+  /// holds to the end of that work though the process ended, and another process of the same agent is asked about again.
+  func testASessionAnswerForAnothersWorkIsForThatProcessAlone() throws {
+    let helper = AgentIdentity(name: "Helper", key: "helper", kind: .app, session: AgentSession(pid: 1, started: 1))
+    var later = claude
+    later.session = AgentSession(pid: 900, started: 99)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    var working = claude
+    let store = makeStore(alive: { $0 == helper.session }, file: file)
+    store.onBehalf = { _ in working }
+    func say(_ allowed: Bool, _ scope: AgentGrant.Scope? = nil) {
+      store.record(AgentGrant(agentKey: "helper/for/claude-code", agentName: "Helper for Claude Code", site: "github.com",
+                              scope: scope ?? .session(helper.session), allowed: allowed, behind: working.session), session: helper.session)
+    }
+    say(true)
+    XCTAssertEqual(store.access(for: helper, site: "github.com"), .allowed, "its process ended, its work goes on")
+    working = later
+    XCTAssertEqual(store.access(for: helper, site: "github.com"), .ask, "a new process of that agent asks again")
+    say(false)
+    XCTAssertEqual(store.access(for: helper, site: "github.com"), .denied)
+    working = claude
+    XCTAssertEqual(store.access(for: helper, site: "github.com"), .allowed, "a no to the new one leaves the first one's work")
+    XCTAssertEqual(Set(store.grants.map(\.id)).count, 2, "each is an answer of its own")
+    working = later
+    say(true)
+    XCTAssertEqual(AgentAccessText.rows(store.grants).map { AgentAccessText.covers($0.grants) }, ["Access · This session"], "one row, said once")
+    say(false)
+    working = claude
+
+    let kept = makeStore(alive: { $0 == helper.session }, file: file)
+    kept.onBehalf = { _ in working }
+    XCTAssertEqual(kept.access(for: helper, site: "github.com"), .allowed, "and is read back")
+    working = later
+    XCTAssertEqual(kept.access(for: helper, site: "github.com"), .denied)
+    say(true, .always)
+    XCTAssertEqual(store.grants.count, 1, "Always takes the place of each")
+    working = claude
+    XCTAssertEqual(store.access(for: helper, site: "github.com"), .allowed)
+  }
+
   func testAlwaysIsPerAgentAndSite() {
     let store = makeStore()
     store.record(grant(.always), session: claude.session)

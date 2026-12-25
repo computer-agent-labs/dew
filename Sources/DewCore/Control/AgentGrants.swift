@@ -141,6 +141,10 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   /// Who signed the agent or app when it was answered (`AgentIdentity.signer`). Only said, in Settings, to tell apart two
   /// agents of the same name; what the answer applies to is `agentKey`, which is bound to the signer already.
   public var signer: CodeSigner?
+  /// The process of the agent whose work it was given for (`AgentGrantStore.keeper(for:)`), for an answer that ends with a
+  /// session: it holds for that process's work alone, to the end of it, and another process of that agent is asked about.
+  /// Nil for an agent's own work, and for "Always".
+  public var behind: AgentSession?
   /// How `agentKey` was made: 1 before apps' keys were bound to their signers (an app's was its bundle id alone, which any
   /// app could say), 2 before agents found by their command's name were (their key was the agent's alone, which any
   /// program of that name had), `AgentGrant.currentKeyVersion` since. The store drops version-1 answers for apps, and
@@ -152,10 +156,11 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
 
   public init(agentKey: String, agentName: String, site: String, scope: Scope, allowed: Bool, kind: Kind = .control,
               everySite: Bool = false, title: String? = nil, created: Date = Date(), signer: CodeSigner? = nil,
-              keyVersion: Int = AgentGrant.currentKeyVersion) {
+              behind: AgentSession? = nil, keyVersion: Int = AgentGrant.currentKeyVersion) {
     self.agentKey = agentKey; self.agentName = agentName; self.site = site; self.scope = scope; self.allowed = allowed
     self.kind = kind; self.everySite = everySite && allowed && kind == .control; self.title = title; self.created = created
     self.signer = signer; self.keyVersion = keyVersion
+    if case .always = scope { self.behind = nil } else { self.behind = behind }
   }
 
   public init(from decoder: Decoder) throws {
@@ -168,6 +173,7 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
               title: try c.decodeIfPresent(String.self, forKey: .title),
               created: try c.decode(Date.self, forKey: .created),
               signer: try c.decodeIfPresent(CodeSigner.self, forKey: .signer),
+              behind: try c.decodeIfPresent(AgentSession.self, forKey: .behind),
               keyVersion: try c.decodeIfPresent(Int.self, forKey: .keyVersion) ?? 1)
   }
 
@@ -204,10 +210,11 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   }
 
   public var id: String {
+    let work = behind.map { "|for \($0.pid)@\($0.started)" } ?? ""
     switch scope {
     case .always: return "\(agentKey)|\(target)|always"
-    case .session(let s): return "\(agentKey)|\(target)|\(s.pid)@\(s.started)"
-    case .once(let s, _): return "\(agentKey)|\(target)|once|\(s.pid)@\(s.started)"
+    case .session(let s): return "\(agentKey)|\(target)|\(s.pid)@\(s.started)\(work)"
+    case .once(let s, _): return "\(agentKey)|\(target)|once|\(s.pid)@\(s.started)\(work)"
     }
   }
 
@@ -227,11 +234,12 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
     }
   }
 
-  func applies(to agent: AgentIdentity, site: String, kind: Kind) -> Bool {
+  /// `behind`: the process of the agent whose work `agent` is doing, nil for its own.
+  func applies(to agent: AgentIdentity, site: String, kind: Kind, behind: AgentSession? = nil) -> Bool {
     // Allowed on every site covers a workspace too: there's nothing more a workspace's pages could reach.
     let covers = self.kind == kind || everySite && allowed && kind == .workspace
     guard agentKey == agent.key, covers, everySite || self.site == site else { return false }
-    return session.map { $0 == agent.session } ?? true
+    return session.map { $0 == agent.session && self.behind == behind } ?? true
   }
 }
 
@@ -339,10 +347,11 @@ public final class AgentGrantStore {
   /// An agent Dew can't confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`) is never allowed on every
   /// site, whatever the file says.
   /// One doing another agent's work (`onBehalf`): a "Don't allow" to either of them wins; then what the person allowed it
-  /// for that work, or that agent itself. Never what it's allowed for its own.
+  /// for that work, or that agent itself. Never what it's allowed for its own. An answer that ends with a session is for
+  /// the work of the one process it was given for (`AgentGrant.behind`).
   public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {
     guard let behind = onBehalf(agent) else { return ownAccess(for: agent, site: site, kind: kind) }
-    let kept = ownAccess(for: keeper(for: agent), site: site, kind: kind, everySite: !behind.isUnverifiedAgent)
+    let kept = ownAccess(for: keeper(for: agent), site: site, kind: kind, everySite: !behind.isUnverifiedAgent, behind: behind.session)
     let theirs = ownAccess(for: behind, site: site, kind: kind)
     if kept == .denied || theirs == .denied || ownAccess(for: agent, site: site, kind: kind) == .denied { return .denied }
     if kept == .allowed || theirs == .allowed { return .allowed }
@@ -358,12 +367,13 @@ public final class AgentGrantStore {
     return keeper
   }
 
-  private func ownAccess(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind, everySite: Bool = true) -> AgentAccess {
+  private func ownAccess(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind, everySite: Bool = true,
+                         behind: AgentSession? = nil) -> AgentAccess {
     adoptLegacyAnswers(for: agent)
     let now = now()
     let noEverySite = AgentSite.isPasswordManager(site) || agent.isUnverifiedAgent || !everySite
     let current = grants.filter {
-      $0.applies(to: agent, site: site, kind: kind) && $0.isCurrent(now: now, isAlive: isAlive) && !(noEverySite && $0.everySite && $0.allowed)
+      $0.applies(to: agent, site: site, kind: kind, behind: behind) && $0.isCurrent(now: now, isAlive: isAlive) && !(noEverySite && $0.everySite && $0.allowed)
     }
     if current.contains(where: { !$0.allowed }) { return .denied }
     if current.contains(where: { $0.allowed && !Self.isOnce($0) }) { return .allowed }
@@ -380,11 +390,17 @@ public final class AgentGrantStore {
 
   /// Records the person's latest answer for this agent, site and session: it replaces what they said before (an earlier
   /// "Don't allow", a late "Allow once"). An allow on every site also takes back the agent's "Don't allow"s it covers
-  /// (sites' and workspaces'): this session's, or every session's for an "Always".
+  /// (sites' and workspaces'): this session's, or every session's for an "Always". What was given for the work of another
+  /// process of the same agent (`AgentGrant.behind`) stays, unless this is an "Always".
   public func record(_ grant: AgentGrant, session: AgentSession) {
-    grants.removeAll { $0.agentKey == grant.agentKey && $0.target == grant.target && ($0.session == nil || $0.session == session) }
+    let sameWork = { (other: AgentGrant) in grant.session == nil || other.behind == grant.behind }
+    grants.removeAll {
+      $0.agentKey == grant.agentKey && $0.target == grant.target && ($0.session == nil || $0.session == session && sameWork($0))
+    }
     if grant.everySite {
-      grants.removeAll { $0.agentKey == grant.agentKey && $0.kind != .tools && !$0.allowed && (grant.session == nil || $0.session == session) }
+      grants.removeAll {
+        $0.agentKey == grant.agentKey && $0.kind != .tools && !$0.allowed && (grant.session == nil || $0.session == session && sameWork($0))
+      }
     }
     grants.append(grant)
     save(withdrawing: grant.agentKey, site: grant.site)

@@ -705,6 +705,11 @@ final class NeedsYouBelow: NSView, CornerPart {
       if let content = Self.content(app: app, entry: entry, host: host) { parts.append(content) }
       parts.append(problem)
     } else {
+      if let who = AppExtras.needsYouAgents?.startedBy(entry, needsYou: needsYou) {
+        let words = CornerText(who, font: DewType.font(12), color: .textSecondary)
+        ViewAnchors.tag(words, "needsYou.startedBy.\(entry.id)")
+        parts.append(words)
+      }
       // Its one main button, trailing, filled, at least 128 (design rule K3).
       parts.append(CornerButtonRow(app: app, buttons: [
         PromptCard.Button(title: "Go to it", role: .mainAction, testID: "needsYou.goTo.\(entry.id)", shortcutEnabled: false) { [weak needsYou] in

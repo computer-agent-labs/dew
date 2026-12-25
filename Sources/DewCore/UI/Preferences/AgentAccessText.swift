@@ -50,16 +50,18 @@ public enum AgentAccessText {
 
   /// What a row's answers cover, then how long they hold when not for good, a part of its own:
   /// "Access, Tools", "Access, Tools · This session"; answers that hold differently each say theirs, "Access · This
-  /// session, Tools".
+  /// session, Tools". Answers given for the work of two processes of one agent (`AgentGrant.behind`) are said once.
   public static func covers(_ grants: [AgentGrant]) -> String {
     let name = { (grant: AgentGrant) in
       switch grant.kind { case .tools: "Tools"; case .workspace: "Full control"; case .control: "Access" }
     }
+    var said = Set<String>()
+    let once = { (words: String) in said.insert(words).inserted }
     let limits = grants.map(describe)
     if Set(limits).count == 1 {
-      return ([grants.map(name).joined(separator: ", ")] + [limits[0]].compactMap { $0 }).joined(separator: " · ")
+      return ([grants.map(name).filter(once).joined(separator: ", ")] + [limits[0]].compactMap { $0 }).joined(separator: " · ")
     }
-    return grants.map { ([name($0)] + [describe($0)].compactMap { $0 }).joined(separator: " · ") }.joined(separator: ", ")
+    return grants.map { ([name($0)] + [describe($0)].compactMap { $0 }).joined(separator: " · ") }.filter(once).joined(separator: ", ")
   }
 
   /// A row's subtitle: the agent's name when the list shows every agent, then what its answers cover, as Data lists what

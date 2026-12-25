@@ -261,8 +261,11 @@ final class AgentPermissions {
     // per site to the person: a looping agent whose shell is gone doesn't stack card after card.
     if let thread, !threadIsKept(thread) { return .closed }
     // Asked in a thread's chat: that chat's alone (one process can work in two).
+    // One doing another agent's work: that process's work alone, as the answer is (`AgentGrant.behind`).
+    let behind = store.onBehalf(agent)
     let question = questions.first {
       store.keeper(for: $0.agent).key == store.keeper(for: agent).key && $0.site == site && $0.kind == kind && $0.threadID == thread
+        && $0.behind?.session == behind?.session
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
     } ?? open(agent, site, kind, title, thread)
     let limit = Self.isDewAgent(agent) ? "" : " (up to \(Int(Self.waitLimit)) s)"
@@ -290,7 +293,8 @@ final class AgentPermissions {
     record(answer, for: agent, site: site, kind: kind, title: nil, everySite: everySite, allowsEverySite: question.allowsEverySite,
            lasts: question.allowsLastingAnswers, waitedFor: false)
     // A question open about it meanwhile (another step reading that site) is answered too.
-    for open in questions where store.keeper(for: open.agent).key == store.keeper(for: agent).key && open.site == site && open.kind == kind {
+    for open in questions where store.keeper(for: open.agent).key == store.keeper(for: agent).key && open.site == site && open.kind == kind
+      && open.behind?.session == question.behind?.session {
       settle(open, answer == .deny ? .denied : .allowed)
     }
     settleCovered()
@@ -299,10 +303,10 @@ final class AgentPermissions {
   private func record(_ answer: AgentAnswer, for agent: AgentIdentity, site: String, kind: AgentGrant.Kind, title: String?,
                       everySite: Bool, allowsEverySite: Bool, lasts: Bool, waitedFor: Bool) {
     let everySite = everySite && allowsEverySite && (answer == .session || answer == .always)
-    let keeper = store.keeper(for: agent)
+    let keeper = store.keeper(for: agent), behind = store.onBehalf(agent)
     func grant(_ scope: AgentGrant.Scope, allowed: Bool = true) {
       store.record(AgentGrant(agentKey: keeper.key, agentName: keeper.name, site: site, scope: scope, allowed: allowed,
-                              kind: kind, everySite: everySite, title: title, signer: agent.signer),
+                              kind: kind, everySite: everySite, title: title, signer: (behind ?? agent).signer, behind: behind?.session),
                    session: agent.session)
     }
     // A caller with no lasting process (`AgentIdentity.SessionKind.none`) gets no answer that outlives this question.
@@ -522,6 +526,12 @@ final class AgentPermissions {
 enum AgentPermissionNotification {
   static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }
 
+  /// Under the title: who the work is for, when another agent started it, then where to answer.
+  @MainActor static func body(for question: AgentAsk) -> String {
+    [(question as? AgentQuestion)?.behind.map(AgentPermissionModalView.behindText), "Open Dew to allow or deny it. It's waiting for you."]
+      .compactMap { $0 }.joined(separator: " ")
+  }
+
   /// `thread`: the ask is in that chat in Agents, and the click opens it there
   /// (`AgentNotifications.outsideThreadKey`), as an outside agent's other asks do.
   @MainActor static func post(for question: AgentAsk, title: String, thread: UUID? = nil) {
@@ -529,7 +539,7 @@ enum AgentPermissionNotification {
     let id = identifier(question)
     let askID = question.id
     if thread != nil { AgentNotifications.shared.install() }
-    let threadText = thread?.uuidString
+    let threadText = thread?.uuidString, body = body(for: question)
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
       Task { @MainActor in
@@ -537,7 +547,7 @@ enum AgentPermissionNotification {
         guard (NSApp.delegate as? AppDelegate)?.agentPermissions?.isOpen(id: askID) == true else { return }
         let content = UNMutableNotificationContent()
         content.title = title
-        content.body = "Open Dew to allow or deny it. It's waiting for you."
+        content.body = body
         content.userInfo = threadText.map { [AgentNotifications.outsideThreadKey: $0] } ?? ["dewAgentPermission": true]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in
           // Answered while it went up: it comes down.

@@ -26,6 +26,8 @@ protocol NeedsYouAgentExtras {
   func cardSignature(_ entry: NeedsYou.Entry, needsYou: NeedsYou) -> [String]
   /// The answers under an agent's card (`NeedsYouBelow`), nil for any other.
   func cardContent(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) -> (any CornerPart)?
+  /// Which other agent started the task an agent's ask is part of, for a card that only leads to its chat.
+  func startedBy(_ entry: NeedsYou.Entry, needsYou: NeedsYou) -> String?
   /// Why an outside agent's prompt's answer didn't go, read live, for `entry`'s card; nil for any other card.
   func promptProblem(_ entry: NeedsYou.Entry, needsYou: NeedsYou) -> (@MainActor @Sendable () -> String?)?
   /// The chat in Agents holding `question`'s row, which answers it as its banner does.

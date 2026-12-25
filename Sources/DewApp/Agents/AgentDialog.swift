@@ -64,7 +64,8 @@ enum AgentPermissionModalView {
     case .agent: return agent.name
     case .app: phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownAppName ? "A program in an unknown app" : "A program in \(agent.name)"
     case .unknown:
-      phrase = agent.name.isEmpty || agent.name == AgentIdentity.unknownProgramName ? "An unknown program" : "A program from \(agent.name)"
+      phrase = agent.name == AgentIdentity.anotherAgentName ? "Another agent"
+        : agent.name.isEmpty || agent.name == AgentIdentity.unknownProgramName ? "An unknown program" : "A program from \(agent.name)"
     }
     return startsSentence ? phrase : phrase.prefix(1).lowercased() + phrase.dropFirst()
   }
@@ -92,6 +93,12 @@ enum AgentPermissionModalView {
     return agent.isUnsignedApp ? Self.unknownMakerText : nil
   }
 
+  /// Which agent started the task the asker is doing, when it isn't the asker's own (`AgentQuestion.behind`), with what
+  /// Dew can't confirm about it (`signerText`): "Claude Code started this task."
+  static func behindText(_ behind: AgentIdentity) -> String {
+    ["\(asker(behind)) started this task.", signerText(behind)].compactMap { $0 }.joined(separator: " ")
+  }
+
   /// An app that isn't signed, said on its card.
   static let unknownMakerText = "Dew can't tell who made this app."
 
@@ -109,11 +116,11 @@ enum AgentPermissionModalView {
     return AgentSite.reachesOtherSites(site) ? reachesOtherSitesText : nil
   }
 
-  /// What must be read first, each on a line of its own: `signerText`, then, for an extension's own pages,
-  /// `extensionLine`.
+  /// What must be read first, each on a line of its own: `signerText`, whose task it is (`behindText`), then, for an
+  /// extension's own pages, `extensionLine`.
   static func noticeText(_ question: AgentQuestion) -> String? {
     let manager = question.kind != .workspace ? extensionLine(question.site) : nil
-    let lines = [signerText(question.agent), manager].compactMap { $0 }
+    let lines = [signerText(question.agent), question.behind.map(behindText), manager].compactMap { $0 }
     return lines.isEmpty ? nil : lines.joined(separator: "\n")
   }
 
