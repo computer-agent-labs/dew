@@ -15,7 +15,7 @@ if (window !== top) {
       (err) => { marks.dewScopeAnswer = JSON.stringify({ error: String(err) }); });
   });
   marks.dewScopeProbe = 'yes';
-  // Last: where there is no requestIdleCallback, this throws.
+  // Last: where requestIdleCallback is off (released WebKit) and nothing supplies it, this throws.
   cancelIdleCallback(requestIdleCallback(() => { marks.dewIdleCancelled = 'ran'; }));
   requestIdleCallback(() => { marks.dewIdle = marks.dewIdleCancelled ? 'wrong' : 'ran'; });
 }

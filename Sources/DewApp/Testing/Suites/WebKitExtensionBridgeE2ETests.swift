@@ -885,7 +885,7 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let (_, scopePage) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/extension-matrix/scope.html", query: ["n": "scope"])
         ctx.expectEqual(scopePage.pageEngine, .webkit, "the scope page: WebKit")
         try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewScopeProbe === 'yes'", timeout: 20)
-        // WebKit has no requestIdleCallback: a content script gets one, as in Chromium.
+        // Released WebKit leaves requestIdleCallback off: a content script gets one, as in Chromium.
         try await ctx.waitForJS(scopePage, "document.documentElement.dataset.dewIdle === 'ran'", timeout: 5)
         await ctx.sleep(1.5)  // the subframe's hello reaching the worker, which nothing on the page shows
         // The other site: the fixture server by another name (the extension's access is to 127.0.0.1, any port).
@@ -1537,8 +1537,10 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let extensions = ctx.engine.extensions
         let address = try ctx.unwrap((page as? WebKitBrowserHandle)?.webView.url?.absoluteString, "the page's address")
         /// The page's own world: what extension namespaces it has (WebKit's own `browser` for web pages, if any, by its
-        /// keys), and Dew's shim or namespace stand-in.
-        let pageWorldScript = "JSON.stringify({ chrome: typeof chrome, browser: typeof browser, browserKeys: typeof browser === 'object' && browser ? Object.keys(browser).sort() : [], runtimeKeys: typeof browser === 'object' && browser && browser.runtime ? Object.keys(browser.runtime).sort() : [], shim: typeof __dewBridge, namespace: typeof __dewNamespace })"
+        /// keys), Dew's shim or namespace stand-in, and whose `requestIdleCallback` it has: WebKit's own, or none, never the
+        /// shim's (an extension already in WebKit may have run the shim in the page before this reads it, so `before` can't
+        /// tell).
+        let pageWorldScript = "JSON.stringify({ chrome: typeof chrome, browser: typeof browser, browserKeys: typeof browser === 'object' && browser ? Object.keys(browser).sort() : [], runtimeKeys: typeof browser === 'object' && browser && browser.runtime ? Object.keys(browser.runtime).sort() : [], shim: typeof __dewBridge, namespace: typeof __dewNamespace, idle: typeof requestIdleCallback !== 'function' ? typeof requestIdleCallback : /\\[native code\\]/.test(Function.prototype.toString.call(requestIdleCallback)) ? 'native' : 'not native' })"
         let pageWorldBefore = try await ctx.js(page, pageWorldScript).string ?? "-"
         // An extension that covers the tabs open as it installs itself (as password managers and blockers do): its worker
         // injects a script into each, gets its result, and the script messages the worker.
@@ -1571,7 +1573,8 @@ final class WebKitExtensionBridgeE2ESuites: E2ESuiteProvider {
         let pageWorld = try await ctx.js(page, pageWorldScript).string ?? "-"
         ctx.log("OPEN-PAGE|the page's own world before the extensions loaded: \(pageWorldBefore); after the injection: \(pageWorld)")
         ctx.expectEqual(pageWorld, pageWorldBefore, "the page's own world as before the extensions loaded: nothing of theirs or of Dew's in it")
-        ctx.expect(pageWorld.contains(#""shim":"undefined""#) && pageWorld.contains(#""namespace":"undefined""#), "no shim or namespace stand-in in the page's own world", pageWorld)
+        ctx.expect(pageWorld.contains(#""shim":"undefined""#) && pageWorld.contains(#""namespace":"undefined""#) && !pageWorld.contains(#""idle":"not native""#),
+                   "no shim, namespace stand-in or the shim's requestIdleCallback in the page's own world", pageWorld)
         // The content scripts WebKit put into the page as the extension loaded. macOS 15 gives them no extension API there;
         // as in Chrome, they reach it at the page's next load.
         if ProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26 {
