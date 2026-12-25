@@ -964,9 +964,39 @@ extension UISuites {
           }
         }
       }
-      /// The samples with a pin part way covered by the Extensions button's edge: the fold shows as a cut.
-      @MainActor func cutPart(_ samples: [PinFoldSample]) -> Int {
-        samples.filter { s in s.places.values.contains { $0.shownMaxX - $0.shownX > 2 && $0.shownMaxX - $0.shownX < $0.maxX - $0.x - 2 } }.count
+      /// A pin that goes or comes not showing what the nearest pin or Extensions button that stays after it leaves of it:
+      /// whole until that edge reaches it, then cut at that edge, and gone once it's past. One that vanishes or appears at
+      /// once shows that in every run, however fast the edge passes; a frame that lands with the edge over a pin is up to
+      /// the frame's timing, so that's not asked. Two samples in a row, since one place can show a frame's change a few ms
+      /// before another does. Every move it's asked about folds or unfolds a pin, so one with no such pin to check fails.
+      @MainActor func coverBreaks(_ samples: [PinFoldSample]) -> [String] {
+        guard let first = samples.first, let last = samples.last else { return ["no samples"] }
+        func showing(_ p: (x: CGFloat, maxX: CGFloat, opacity: Float, kind: String, shownX: CGFloat, shownMaxX: CGFloat)?) -> CGFloat {
+          guard let p, p.opacity > 0.05 else { return 0 }
+          return max(0, min(p.shownMaxX, p.maxX) - max(p.shownX, p.x))
+        }
+        let stays = last.places.filter { id, p in showing(p) > 0.5 && samples.allSatisfy { $0.places[id] != nil } }
+        var found: [String] = []
+        var checked = 0
+        for id in Set(first.places.keys).union(last.places.keys) where stays[id] == nil {
+          guard let at = first.places[id] ?? last.places[id], at.kind == "ExtensionIconButton" else { continue }
+          let after = stays.keys.filter { q in max(first.places[q]!.x, last.places[q]!.x) > at.x + 0.5 }
+          guard !after.isEmpty else { continue }
+          checked += 1
+          var off = 0
+          for s in samples {
+            let edge = after.compactMap { s.places[$0]?.x }.min() ?? .infinity
+            let leaves = min(max(edge - at.x, 0), at.maxX - at.x)
+            let shown = showing(s.places[id])
+            off = abs(shown - leaves) > 1 ? off + 1 : 0
+            if off == 2 {
+              found.append(String(format: "at %.3f s: a pin at %.1f shows %.1f pt, what stays after it (from %.1f) leaves %.1f",
+                                  s.time, at.x, shown, edge, leaves))
+              break
+            }
+          }
+        }
+        return checked == 0 ? ["no pin went or came with something staying after it"] : found
       }
       /// A pin moving on screen while it's part way covered: one being covered or uncovered holds still in the window
       /// while the edge passes over it (its drawn x within a point), whatever the row does around it.
@@ -993,8 +1023,9 @@ extension UISuites {
         let uncut = notCut(samples)
         ctx.expect(uncut.isEmpty, "\(name): pins fold whole under the Extensions button's edge, none fading or drawn before it",
                    uncut.prefix(4).joined(separator: "; "))
-        let cut = cutPart(samples)
-        ctx.expect(cut >= 2, "\(name): a pin shows part way covered as the edge passes it", "\(cut) samples")
+        let cover = coverBreaks(samples)
+        ctx.expect(cover.isEmpty, "\(name): a pin that goes or comes is covered or uncovered by what stays after it as it passes",
+                   cover.prefix(4).joined(separator: "; "))
         let moved = movedWhileCut(samples)
         ctx.expect(moved.isEmpty, "\(name): a pin being covered or uncovered holds still on screen", moved.prefix(4).joined(separator: "; "))
         let covered = under(samples)
@@ -1062,21 +1093,10 @@ extension UISuites {
       }
       let tag = try ctx.unwrap(foldWidth.map { "\(Int($0))" }, "a window, 1040 pt or narrower, where the home opening folds a pin")
       let wide = settled("\(tag), the home closed")
-      var opening = try await sampled("\(tag) home open", tabID: tabID) { app.toggleSidePage() }
+      let opening = try await sampled("\(tag) home open", tabID: tabID) { app.toggleSidePage() }
       try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
       try await waitBarStill("\(tag) home open settled")
-      // Now and then a run folds the pins at once on this first sampled move, as main always does (the fold's gate,
-      // logged, says why): once more before it counts.
-      if cutPart(opening) < 2 {
-        ctx.log("\(tag) home open: no pin seen part way covered; \(sampling); the fold: \(cluster()?.lastFold ?? "none"); once more")
-        app.toggleSidePage()
-        try await ctx.waitUntil("the panel's home closes", timeout: 5) { !panel.isShowingOrOpening }
-        try await waitBarStill("\(tag) home close before retry settled")
-        opening = try await sampled("\(tag) home open, again", tabID: tabID) { app.toggleSidePage() }
-        try await ctx.waitUntil("the panel's home opens", timeout: 5) { panel.showing }
-        try await waitBarStill("\(tag) home open retry settled")
-        ctx.log("\(tag) home open, again: \(sampling); the fold: \(cluster()?.lastFold ?? "none")")
-      }
+      ctx.log("\(tag) home open: \(sampling); the fold: \(cluster()?.lastFold ?? "none")")
       let folded = settled("\(tag), the home open")
       ctx.log("\(tag): \(wide) places with the home closed, \(folded) with it open")
       try ctx.require(folded < wide, "the home opening folds a pin at \(tag)", "\(wide) → \(folded)")
