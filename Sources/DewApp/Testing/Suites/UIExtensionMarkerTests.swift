@@ -255,6 +255,143 @@ extension UISuites {
       try await ctx.waitUntil("the page closed: its session went", timeout: 5) { debuggers.sessions.values.allSatisfy { $0.extensionID != id } }
     }
 
+    // Details: Chromium's own page for the extension, from its tile (also while it's disabled) and its pinned icon, on
+    // Personal; on another profile, that profile's page for it once it's on there, and no Details before, with no copy
+    // there; in neither menu in a private workspace, where Chromium won't open that page.
+    s.test("extension menus: Details opens the extension's page from its tile and its pinned icon, and isn't there where it has none",
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.extensions, "extensions")
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-details-\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data(#"{"manifest_version": 3, "name": "Dew E2E Details", "version": "1.0", "action": {}}"#.utf8)
+        .write(to: folder.appendingPathComponent("manifest.json"))
+      let id = try await ctx.engine.extensions.loadUnpacked(at: folder)
+      ctx.onCleanup {
+        _ = try? await ctx.engine.extensions.uninstall(id)
+        try? FileManager.default.removeItem(at: folder)
+      }
+      await ctx.engine.extensions.refresh()
+      try await ctx.waitUntil("Dew lists the fixture", timeout: 10) { system.model.info(id) != nil }
+      system.model.dismissNewExtension()
+      let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+      let ws = await d.e2eCreateWorkspace(title: "Extension details")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      _ = await d.e2eCreateTab(url: try ctx.fixture("/nav/a.html"), workspaceID: ws, parentID: nil, select: true)
+      let workspace = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      let address = "dew://extensions/?id=\(id)"
+
+      @MainActor func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.title } }
+      @MainActor func tileMenu() async throws -> NSMenu { try await extensionTileMenu(ctx, app, name: "Dew E2E Details").menu }
+      @MainActor func iconMenu() async throws -> NSMenu {
+        let event = try ctx.unwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1), "a right-click")
+        @MainActor func find(_ view: NSView) -> NSMenu? {
+          if view is ExtensionIconButton, !view.isHiddenOrHasHiddenAncestor, let menu = view.menu(for: event),
+             menu.items.first?.title == "Dew E2E Details" { return menu }
+          for sub in view.subviews { if let found = find(sub) { return found } }
+          return nil
+        }
+        var menu: NSMenu?
+        try await ctx.waitUntil("its icon in the top bar", timeout: 10) {
+          menu = w.contentView.flatMap(find)
+          return menu != nil
+        }
+        return try ctx.unwrap(menu, "the icon's menu")
+      }
+      /// Picks Details: Chromium's page for the extension opens in `workspace`, in its profile. Closed again.
+      @MainActor func opensDetails(_ what: String, _ menu: NSMenu, in workspace: Workspace) async throws {
+        menu.performActionForItem(at: try ctx.unwrap(menu.items.firstIndex { $0.title == "Details" }, "\(what): Details"))
+        try await ctx.waitUntil("\(what): its page", timeout: 10) { app.displayedPrimaryTab?.url?.absoluteString == address }
+        let tab = try ctx.unwrap(app.displayedPrimaryTab, "\(what): the page")
+        ctx.expect(workspace.tabs.contains { $0 === tab }, "\(what): in this workspace")
+        var browser: (any BrowserHandle)?
+        try await ctx.waitUntil("\(what): its browser", timeout: 10) {
+          browser = d.e2eBrowser(tabID: tab.id.uuidString)
+          return browser != nil
+        }
+        ctx.expect(browser?.profile == workspace.persistentProfile, "\(what): in the workspace's profile", "\(String(describing: browser?.profile))")
+        let shows = try await ctx.waitForJS(try ctx.unwrap(browser, "browser"), """
+          (() => { const m = document.querySelector('extensions-manager'); const v = m && m.shadowRoot && m.shadowRoot.querySelector('extensions-detail-view');
+                   return !!(v && v.shadowRoot && v.shadowRoot.textContent.includes('Dew E2E Details')); })()
+          """, timeout: 10)
+        ctx.log("\(what): Chromium's details for it: \(shows)")
+        app.actions.removeTab(tab, canUndo: false)
+      }
+
+      let tile = try await tileMenu()
+      ctx.expectEqual(Array(titles(tile).prefix(3)), ["Options", "Details", "-"], "its tile: Details under Options")
+      try await opensDetails("its tile", tile, in: workspace)
+
+      system.model.setPinned(id, in: workspace.id, pinned: true)
+      let icon = try await iconMenu()
+      ctx.expectEqual(Array(titles(icon).suffix(3)), ["-", "Details", "Manage extensions"], "its icon: Details above Manage extensions")
+      try await opensDetails("its icon", icon, in: workspace)
+
+      system.disable(id)
+      try await ctx.waitUntil("disabled", timeout: 10) { system.model.scope(of: id, in: workspace.id) == .disabled }
+      var disabled = try await tileMenu()
+      // The panel moves the tile to its disabled ones a moment later.
+      try await ctx.waitUntil("its disabled tile", timeout: 5) {
+        disabled = try await tileMenu()
+        return !titles(disabled).contains("Options")
+      }
+      ctx.expectEqual(Array(titles(disabled).prefix(2)), ["Details", "-"], "its tile while disabled: Details, without Options")
+      try await opensDetails("its tile while disabled", disabled, in: workspace)
+
+      // Another profile, where it has never been on: no copy of it there.
+      let profile = app.actions.createProfile(name: "E2E Details \(Int.random(in: 1000...9999))")
+      ctx.onCleanup { app.actions.deleteProfile(profile.id) }
+      let ownID = await d.e2eCreateWorkspace(title: "Extension details, own profile")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ownID) }
+      let own = try ctx.unwrap(UUID(uuidString: ownID).flatMap { app.library.workspace(withID: $0) }, "the own-profile workspace")
+      app.actions.setProfile(profile.id, for: own)
+      await d.e2eSelectWorkspace(id: ownID)
+      _ = await d.e2eCreateTab(url: try ctx.fixture("/nav/a.html"), workspaceID: ownID, parentID: nil, select: true)
+      @MainActor func hasCopy() async -> Bool? {
+        await DewEngineBootstrap.isolatedProfileExtensions(app.engine, profileID: profile.id.uuidString)?.contains { $0.id == id }
+      }
+      var copy: Bool?
+      try await ctx.waitUntil("the profile lists its extensions", timeout: 30, poll: 0.5) {
+        copy = await hasCopy()
+        return copy != nil
+      }
+      ctx.expect(copy == false, "never on in another profile: no copy there")
+      let absent = titles(try await tileMenu())
+      ctx.expect(!absent.contains("Details") && absent.first != "-", "never on in another profile: no Details", "\(absent)")
+
+      system.model.enableInWorkspace(id, workspace: own.id)
+      try await ctx.waitUntil("its copy in the profile", timeout: 30, poll: 0.5) { await hasCopy() == true }
+      var there = try await tileMenu()
+      // The panel moves the tile to its active ones a moment later.
+      try await ctx.waitUntil("its tile, on there", timeout: 5) {
+        there = try await tileMenu()
+        return titles(there).contains("Options")
+      }
+      ctx.expectEqual(Array(titles(there).prefix(3)), ["Options", "Details", "-"], "on in another profile: Details")
+      try await opensDetails("its tile in another profile", there, in: own)
+
+      system.model.move(id, to: .global, from: own.id)
+      await system.model.syncChromeEnabledState(for: own.id)
+
+      let incognito = app.actions.createPrivateWorkspace()
+      ctx.onCleanup {
+        app.actions.goToWorkspace(from)
+        for t in incognito.tabs { app.actions.removeTab(t, canUndo: false) }
+      }
+      _ = try ctx.unwrap(app.actions.createTab(in: incognito, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "a private page")
+      try await ctx.waitUntil("the private workspace", timeout: 5) { app.currentWorkspace === incognito }
+      system.model.setPinned(id, in: incognito.id, pinned: true)
+      let privateTile = titles(try await tileMenu())
+      ctx.expect(!privateTile.contains("Details") && Array(privateTile.prefix(2)) == ["Options", "-"], "in a private workspace: not in its tile's menu",
+                 "\(privateTile)")
+      let privateIcon = titles(try await iconMenu())
+      ctx.expect(!privateIcon.contains("Details") && privateIcon.last == "Manage extensions", "in a private workspace: not in its icon's menu",
+                 "\(privateIcon)")
+    }
+
     s.test("extension marker: a page an extension opens and attaches to at once gets its marker once Dew has the page",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

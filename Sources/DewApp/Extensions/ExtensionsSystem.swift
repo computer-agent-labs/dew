@@ -1193,6 +1193,22 @@ final class ExtensionsSystem {
     context.createTab(url: url, options: TabOpenOptions())
   }
 
+  /// Whether an extension's menus offer Details: where Chromium has a page for it. Not in a private workspace, where it
+  /// won't open one, and on a profile other than Personal only while the extension is on in one of its workspaces: the
+  /// profile gets its copy then (`isolatedProfileExtensions`), and without one Chromium shows its whole list.
+  func offersDetails(_ id: String) -> Bool {
+    guard let workspace = workspace(currentWorkspaceID), !workspace.isPrivate else { return false }
+    guard workspace.hasOwnProfile, let profile = workspace.profileID else { return true }
+    return model.isolatedProfileExtensionIDs(forWorkspaces: workspacesOnProfile(profile)).contains(id)
+  }
+
+  /// Chromium's own page for the extension, with the switches Dew's list doesn't have (site access, Allow User Scripts,
+  /// file addresses): the copy in the current workspace's profile.
+  func openDetails(_ id: String) {
+    guard offersDetails(id), let url = URL(string: "dew://extensions/?id=\(id)") else { return }
+    context.createTab(url: url, options: TabOpenOptions())
+  }
+
   func openWebStore() {
     context.createTab(url: URL(string: "https://chromewebstore.google.com/category/extensions")!, options: TabOpenOptions())
   }

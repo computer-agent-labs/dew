@@ -1875,7 +1875,11 @@ final class ExtensionManagerTile: NSView, NSDraggingSource, ExtensionsListHovera
     }
     if enabled {
       items.append(.button("Options", enabled: info.optionsURL != nil) { system.openOptions(info.id) })
-      items.append(.divider)
+    }
+    let details = system.offersDetails(info.id)
+    if details { items.append(.button("Details") { system.openDetails(info.id) }) }
+    if enabled || details { items.append(.divider) }
+    if enabled {
       let pinned = model.isPinned(info.id, in: workspaceID)
       items.append(.button("Pin to top bar", checked: pinned) { model.setPinned(info.id, in: workspaceID, pinned: !pinned) })
     }

@@ -797,6 +797,9 @@ final class ExtensionIconButton: NSView {
       items.append(.button("Unpin", systemImage: "pin.slash") { [weak self] in self?.system.model.setPinned(info.id, in: self?.workspaceID, pinned: false) })
     }
     items.append(.divider)
+    if system.offersDetails(info.id) {
+      items.append(.button("Details", systemImage: "info.circle") { [weak self] in self?.system.openDetails(info.id) })
+    }
     items.append(.button("Manage extensions", systemImage: "puzzlepiece.extension") { [weak self] in self?.system.toggleManager() })
     return Menus.menu(items)
   }
