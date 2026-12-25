@@ -1,0 +1,73 @@
+<!doctype html>
+<html data-fixture="dew.fill">
+<head>
+<meta charset="utf-8">
+<title>Dew fill</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+/* Fields that care how a value arrives: native date and time fields, a mask that only reads keys, a box that filters on
+   keyup, a list, a text area, an editable box, prefilled secrets, one that undoes what's typed, and two whose focus goes
+   elsewhere. Submits, clicks on the button and keys are counted in __result. */
+label { display: block; margin: 6px 0; }
+input, textarea, select { font: inherit; }
+#message { border: 1px solid #888; min-height: 2em; padding: 4px; width: 300px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Workshop sign-up</h1>
+<form id="form" action="#" autocomplete="off">
+  <label>Name <input type="text" id="name" value="Someone else"></label>
+  <label>Day <input type="date" id="day"></label>
+  <label>Time <input type="time" id="time"></label>
+  <label>Phone <input type="tel" id="phone"></label>
+  <label>Tool <input type="text" id="tool" role="combobox" aria-controls="tools" aria-expanded="false"></label>
+  <ul id="tools" role="listbox"><li role="option">Chisel</li><li role="option">Mallet</li><li role="option">Plane</li></ul>
+  <label>Size <select id="size"><option value="s">Small</option><option value="l">Large</option></select></label>
+  <label>Notes <textarea id="notes" rows="4" cols="40"></textarea></label>
+  <label>Reference <input type="text" id="reference" value="4111 1111 1111 1111"></label>
+  <label>Password <input type="password" id="password" value="old-secret"></label>
+  <label>Fixed <input type="text" id="fixed" value="as it was"></label>
+  <label>Locked <input type="text" id="locked" value="set" readonly></label>
+  <label>Trap <input type="text" id="trap"></label>
+  <label>Leaves <input type="text" id="leaves"></label>
+  <label>Elsewhere <input type="text" id="elsewhere"></label>
+  <button type="submit" id="submit">Sign up</button>
+</form>
+<div id="message" contenteditable="true" aria-label="Message">Old words</div>
+</main>
+<script>
+(function () {
+  const R = window.__result;
+  R.submits = 0;
+  R.keys = [];
+  const at = id => document.getElementById(id);
+  at('form').addEventListener('submit', e => { e.preventDefault(); R.submits++; });
+
+  // A mask that reads keys only: digits as 555-0104, everything else dropped, the browser's own insert refused.
+  let digits = '';
+  at('phone').addEventListener('keydown', e => {
+    if (e.key === 'Tab' || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    R.keys.push([e.key, e.keyCode, e.code]);
+    if (/^\d$/.test(e.key) && digits.length < 7) digits += e.key;
+    at('phone').value = digits.length > 3 ? digits.slice(0, 3) + '-' + digits.slice(3) : digits;
+  });
+
+  // Filters on keyup, as older pickers do: text put in with no key filters nothing.
+  const options = [...document.querySelectorAll('#tools li')];
+  at('tool').addEventListener('keyup', () => {
+    options.forEach(o => { o.hidden = !o.textContent.toLowerCase().includes(at('tool').value.toLowerCase()); });
+    R.toolsShown = options.filter(o => !o.hidden).map(o => o.textContent);
+  });
+
+  at('fixed').addEventListener('input', () => { at('fixed').value = 'as it was'; });
+  at('trap').addEventListener('focus', () => at('elsewhere').focus());
+  at('leaves').addEventListener('keyup', () => { if (at('leaves').value.length >= 3) at('elsewhere').focus(); });
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>

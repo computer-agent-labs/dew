@@ -55,6 +55,14 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// One of several runs inside the same process, each stopped on its own: a Dew Agent chat. Its Stop, marker and row in the
   /// menu bar are its own (`DewCaller.processKey`); grants stay the agent's (`key`). Nil for an agent's own process.
   public var run: String?
+  /// Which run of this caller owns per-session state (ref readings and snapshot baselines):
+  /// a Dew Agent chat's `run`, or a known agent's own process so two sessions of the same agent stay separate; empty
+  /// for a plain terminal or script.
+  public var callerRun: String {
+    if let run { return run }
+    guard kind == .agent, sessionKind != .none else { return "" }
+    return "\(key)#\(session.pid)-\(Int(session.started))"
+  }
   /// What the person sees of that run beside the agent's name, in the menu bar and on the marker ("Dew Agent · Shopping"):
   /// the chat's workspace. Not part of who it is: grants and Stop never read it.
   public var runTitle: String?

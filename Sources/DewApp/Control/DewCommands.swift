@@ -26,6 +26,10 @@ final class DewCommands {
     var data: Any
     /// An answer that isn't a failure but has its own exit status (`dew ask-human`'s Can't).
     var code: Int32 = 0
+    /// What refs it gives read as (`DewRefReadings`), by `readingsKey`, and each ref's row as the answer has it
+    /// (`marks`: its line, or its record as compact JSON): kept once the answer has gone, for the refs whose rows went
+    /// whole (`deliver`).
+    var readings: [Readings] = []
     init(_ text: String, data: Any? = nil) { self.text = text; self.data = data ?? ["message": text] }
   }
 
@@ -228,7 +232,16 @@ final class DewCommands {
     }
   }
 
+  /// The command answers as JSON (`--json`): what it gives is its data, not its text (`dew snapshot --diff`'s readings).
+  @TaskLocal static var answersInJSON = false
+  /// A batch owns its one post-action observation, so its steps do not each append a page diff.
+  @TaskLocal static var suppressInlineObservations = false
+
   private func perform(_ command: Command, name: String, args: DewArguments, request: DewRequest) async -> DewResponse {
+    await Self.$answersInJSON.withValue(request.json) { await performing(command, name: name, args: args, request: request) }
+  }
+
+  private func performing(_ command: Command, name: String, args: DewArguments, request: DewRequest) async -> DewResponse {
     do {
       if command.name == "batch" { return await batch(request, args) }
       // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
@@ -239,10 +252,16 @@ final class DewCommands {
         data["copied"] = copied
         output.data = data
       }
+      // Where its refs' rows are in the answer as it goes (`deliver`).
+      Self.placingRows(&output)
       if let window, !Self.commandsThatCutTheirOwnText.contains(command.name) {
-        return try windowed(output, window, json: request.json, command: name)
+        let response = try windowed(output, window, json: request.json, command: name)
+        deliver(output.readings, Self.sent(response, output, window: window, json: request.json))
+        return response
       }
-      return DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
+      let response = DewResponse(exitCode: output.code, stdout: request.json ? Self.json(output.data) : output.text)
+      deliver(output.readings, nil)
+      return response
     } catch {
       return response(to: error, name: name, usage: command.usage, json: request.json)
     }
@@ -265,16 +284,22 @@ final class DewCommands {
   /// By page id, or a pop-up's ref (`TabSummary.Popup.ref`).
   var awakePages: [String: Task<Void, Never>] = [:]
 
-  /// The refs given so far, in every page (`DewRefBook`): one count for the app, so a ref from one page is stale in any
-  /// other. And each page's last `dew snapshot` for `--diff`, by the page's id.
-  var refBook = DewRefBook()
-  /// The page call giving out refs now (`givingRefs`), which the next waits for.
-  var refsBeingGiven: Task<Void, Never>?
+  /// The refs given so far, in every page (`DewRefBook`): one count for the app (every `DewCommands`, an account switch's
+  /// too), so a ref from one page is stale in any other, saved so a restart doesn't give a number again (`AppDelegate`
+  /// gives it its store).
+  static let refs = DewRefAllocator()
+  var refBook: DewRefBook { Self.refs.book }
+  /// Where the saved ref mark lives, in the profile's data folder (every account's).
+  static let refMarkFile = "dew-ref-mark"
+  /// What each ref read as when a command gave it, per caller, page and document (`DewRefReadings`, `readingsKey`).
+  var refReadings = DewRefReadings()
   /// Each page's last snapshot, per agent and run (`--diff`'s baseline: what that agent saw, not another's later look).
   var lastSnapshots: [String: DewSnapshot] = [:]
-  /// Per agent and per run (each Dew Agent chat is a run of its own, `AgentIdentity.dewAgent(chat:)`): one chat's look doesn't
-  /// move another's baseline.
-  static func snapshotKey(_ page: UUID) -> String { page.uuidString + "|" + (caller?.key ?? "") + "|" + (caller?.run ?? "") }
+  /// The caller's run: a Dew Agent chat's, or a known agent's own process (lasting across its `dew` calls, so two
+  /// sessions of the same outside agent don't share baselines). Empty for a plain terminal or script.
+  static var callerRun: String { caller?.callerRun ?? "" }
+  /// Per agent and per run: one chat or outside agent session doesn't move another's baseline.
+  static func snapshotKey(_ page: UUID) -> String { page.uuidString + "|" + (caller?.key ?? "") + "|" + callerRun }
   /// A pop-up's (`--tab popup-<id>`) apart from its opener's, still starting with the opener's id (closed pages' go).
   static func snapshotKey(_ page: TabSummary) -> String {
     snapshotKey(page.id) + (page.popup.map { "|" + $0.ref } ?? "")
@@ -353,6 +378,25 @@ final class DewCommands {
     return true
   }
 
+  /// What a windowed answer (`windowed`) sent of `output`: nil for all of it, else the characters of the whole answer it
+  /// holds (`DewOutputWindow.cut` sends a plain slice from its offset). As JSON the cut says where; as text it's cut again.
+  static func sent(_ response: DewResponse, _ output: Output, window: DewOutputWindow, json: Bool) -> Sent {
+    let cut: (offset: Int, total: Int, more: Int)?
+    if json {
+      let object = (try? JSONSerialization.jsonObject(with: Data(response.stdout.utf8))) as? [String: Any]
+      cut = object.flatMap { o in
+        guard let offset = (o["offset"] as? NSNumber)?.intValue, let total = (o["total"] as? NSNumber)?.intValue,
+              let more = (o["more"] as? NSNumber)?.intValue else { return nil }
+        return (offset, total, more)
+      }
+    } else {
+      cut = (try? window.cut(output.text)).map { ($0.offset, $0.total, $0.more) }
+    }
+    // Unknown: nothing counts as sent.
+    guard let cut else { return 0..<0 }
+    return cut.offset == 0 && cut.more == 0 ? nil : cut.offset..<(cut.total - cut.more)
+  }
+
   /// `--max-chars` / `--offset` (`DewOutputWindow`), for every command. Text: that part of what it prints, and a note on
   /// stderr when there's more. JSON: the part, where it is, and what's left, as data; a command's data that isn't text
   /// is cut from its JSON (compact), so the parts joined are that JSON.
@@ -422,6 +466,8 @@ final class DewCommands {
   }
 
   static func shortID(_ id: UUID) -> String { String(id.uuidString.prefix(8)).lowercased() }
+  /// What `--tab` names this page by: a pop-up by its own ref (`popup-<id>`), not its opener's id.
+  static func tabArgument(_ page: TabSummary) -> String { page.popup?.ref ?? shortID(page.id) }
 
   static func clip(_ text: String, _ limit: Int = 60) -> String {
     let flat = text.replacingOccurrences(of: "\n", with: " ")
@@ -682,10 +728,13 @@ final class DewCommands {
   }
 
   /// Waits until the page is done loading (or `timeout`), loading it first if it isn't. With `mark`, until the navigation
-  /// after it is done. One that doesn't begin within 3 s (a same-page link, a download, no response) leaves the page as it
-  /// is, and the wait ends there.
-  func waitForLoad(_ summary: TabSummary, timeout: TimeInterval, since mark: NavigationMark? = nil) async throws -> TabSummary {
-    if let popup = summary.popup { return try await waitForPopupLoad(summary, popup, timeout: timeout, since: mark) }
+  /// after it is done. One that doesn't begin within `startsWithin` (3 s; a same-page link, a download, no response) leaves
+  /// the page as it is, and the wait ends there.
+  func waitForLoad(_ summary: TabSummary, timeout: TimeInterval, since mark: NavigationMark? = nil,
+                   startsWithin: TimeInterval = 3) async throws -> TabSummary {
+    if let popup = summary.popup {
+      return try await waitForPopupLoad(summary, popup, timeout: timeout, since: mark, startsWithin: startsWithin)
+    }
     let app = try app
     let tab = try browserTab(summary)
     try requireNotHidden(tab)
@@ -705,10 +754,10 @@ final class DewCommands {
         began = state.isLoading || state.url != mark.url || contentCame
       }
       if began, !state.isLoading, state.url != nil { return app.tab(summary.id) ?? summary }
-      if !began, Date().timeIntervalSince(started) > 3 { return app.tab(summary.id) ?? summary }
-      try? await Task.sleep(for: .milliseconds(100))
+      if !began, Date().timeIntervalSince(started) > startsWithin { return app.tab(summary.id) ?? summary }
+      try? await Task.sleep(for: .milliseconds(began ? 100 : 50))
     }
-    // A limit under those 3 s: nothing began, so nothing is loading.
+    // A limit under `startsWithin`: nothing began, so nothing is loading.
     if !began { return app.tab(summary.id) ?? summary }
     throw Failure("the page was still loading after \(timeout.formatted()) s", code: 6)
   }
@@ -716,7 +765,7 @@ final class DewCommands {
   /// `waitForLoad` for a pop-up or Peek (`--tab popup-<id>`): its own browser, always loaded while it shows. One that
   /// closes meanwhile (a sign-in done) ends the wait with its page.
   private func waitForPopupLoad(_ summary: TabSummary, _ popup: TabSummary.Popup, timeout: TimeInterval,
-                                since mark: NavigationMark?) async throws -> TabSummary {
+                                since mark: NavigationMark?, startsWithin: TimeInterval) async throws -> TabSummary {
     let app = try app
     let refreshed = { [self] () throws -> TabSummary in
       guard app.runtime.agentPopup(popup.browser) != nil else { return summary.opener }
@@ -730,22 +779,28 @@ final class DewCommands {
       guard let state = app.runtime.agentPopup(popup.browser)?.handle.state else { return summary.opener }
       if let mark, !began { began = state.isLoading || state.url != mark.url }
       if began, !state.isLoading, state.url != nil { return try refreshed() }
-      if !began, Date().timeIntervalSince(started) > 3 { return try refreshed() }
-      try? await Task.sleep(for: .milliseconds(100))
+      if !began, Date().timeIntervalSince(started) > startsWithin { return try refreshed() }
+      try? await Task.sleep(for: .milliseconds(began ? 100 : 50))
     }
     if !began { return try refreshed() }
     throw Failure("the \(popup.kind) was still loading after \(timeout.formatted()) s", code: 6)
   }
 
   /// Page input's `--wait`: asked for before the input is sent, so a bad `--timeout` stops it and the wait knows the page
-  /// it started on. What it returns waits for the navigation that input began. One that begins more than 3 s later isn't
-  /// seen, and input that starts none takes the 3 s.
+  /// it started on. What it returns waits for the navigation that input began. A link, a submit or Return starts its
+  /// navigation within a few frames, and a page's own script soon after (a save, then `location.href`), so input that
+  /// starts none ends the wait after `inputNavigationStartsWithin` instead of 3 s: an agent puts `--wait` on input that
+  /// may not navigate at all. One that begins later isn't seen; `--settled` waits for it.
   func inputWait(_ args: DewArguments, _ summary: TabSummary) throws -> @MainActor () async throws -> Void {
     guard args.has("wait") else { return {} }
     let limit = try timeout(args)
     let mark = try navigationMark(summary)
-    return { [self] in _ = try await waitForLoad(summary, timeout: limit, since: mark) }
+    return { [self] in _ = try await waitForLoad(summary, timeout: limit, since: mark, startsWithin: Self.inputNavigationStartsWithin) }
   }
+
+  /// How long `--wait` on a click, a key or typed text waits for a navigation to begin (`inputWait`): past a page script
+  /// that navigates half a second after the click.
+  static let inputNavigationStartsWithin: TimeInterval = 0.8
 
   func timeout(_ args: DewArguments, default value: TimeInterval = 30) throws -> TimeInterval {
     guard let text = args[option: "timeout"] else { return value }
@@ -843,8 +898,8 @@ extension DewCommands {
               + "fire: an event as if the person had done it, advance: moves Tips' clock (use: as if Dew was used meanwhile), reset: Reset tips.") { dew, args in
       try dew.hints(args)
     },
-    Command(name: "batch", usage: "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]",
-            summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest).") { _, _ in
+    Command(name: "batch", usage: "batch [<file> | -] [--tab <page>] [--keep-going] [--timeout s] [--max-chars n]",
+            summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest). --tab: the page for every step that names none.") { _, _ in
       // `handle` runs it: it answers with every step's output and its own exit status.
       throw Failure("batch runs from handle")
     },
@@ -871,15 +926,17 @@ extension DewCommands {
       try await dew.text(args, html: true)
     },
     Command(name: "snapshot", usage: "snapshot [--tab <page>] [--all] [--diff] [--max-chars n]",
-            summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. --diff: only what changed since the page's last snapshot.") { dew, args in try await dew.snapshot(args) },
+            summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. --diff: only what changed since the page's last snapshot, or all of it when it's another page or view.") { dew, args in try await dew.snapshot(args) },
     Command(name: "elements", usage: "elements [--tab <page>] [--all] [--max-chars n] [--offset n]",
             summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
     Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--in-place] [--right] [--double] [--wait] [--settled] [--timeout s]",
             summary: "Clicks in a page: a ref from `dew snapshot` (refused if stale or covered), a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.click(args) },
     Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Picks an option of a drop-down list (<select>) by its text or value, as dew snapshot lists them on the list's line; the page sees input and change, as when a person picks it.") { dew, args in try await dew.select(args) },
+    Command(name: "drag", usage: DewDrag.usage, summary: DewDrag.summary) { dew, args in try await dew.drag(args) },
     Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--in-place] [--submit] [--wait] [--settled] [--timeout s]",
             summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.type(args) },
+    Command(name: "fill", usage: DewFill.usage, summary: DewFill.summary) { dew, args in try await dew.fill(args) },
     Command(name: "key", usage: "key <keys> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Presses keys in a page (enter, escape, tab, cmd+a, down…). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.key(args) },
     Command(name: "scroll", usage: "scroll [<dy> | top | bottom] [--tab <page>] [--in-place] [--selector css]",

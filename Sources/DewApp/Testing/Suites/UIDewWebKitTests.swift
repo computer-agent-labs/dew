@@ -10,7 +10,7 @@ import WebKit
 /// its pages open in WebKit.
 extension UISuites {
   func addDewWebKitTests(_ s: E2ESuite) {
-    s.test("dew cli: on a WebKit page, dew snapshot reads it, dew click and type fill a form, a drop-down list is never opened (a key moves its choice in the page, dew select picks), dew screenshot draws it, and console and network say they aren't available",
+    s.test("dew cli: on a WebKit page, dew snapshot reads it, dew click and type fill a form, a drop-down list is never opened (a key moves its choice in the page, dew select picks), dew screenshot draws it, dew drag moves a card the page drags by pointer, and console and network say they aren't available",
            timeout: 120, requires: [.shellDriver, .fixtures]) { [self] ctx in
       let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -84,6 +84,14 @@ extension UISuites {
       let image = NSImage(contentsOf: scratch.appendingPathComponent("webkit.png"))
       ctx.expect((image?.size.width ?? 0) > 100, "it drew the page")
       if let png = try? Data(contentsOf: scratch.appendingPathComponent("webkit.png")) { _ = ctx.attach(png, name: "dew-webkit-page.png") }
+
+      // A drag the page does itself from the pointer: it follows the moves with the button held, and drops on the release.
+      _ = await dew("js", Self.dragBoxes)
+      let dragged = await dew("drag", "#card", "#done")
+      ctx.expect(dragged.status == 0, "dew drag", dragged.stderr)
+      let drag = await dew("js", "window.__drag").json as? [String: Any]
+      ctx.expect(drag?["downs"] as? Int == 1 && (drag?["moves"] as? Int ?? 0) > 1, "one press, then the moves", "\(String(describing: drag))")
+      ctx.expectEqual(drag?["dropped"] as? String, "done", "dropped on the other box")
 
       // What WebKit has no public way to see says so.
       let console = await dew("console")

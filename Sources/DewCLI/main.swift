@@ -248,7 +248,8 @@ if commandArgs.first == "batch", !options.contains("--help") {
   var at = 1
   while at < commandArgs.count, commandArgs[at] != "--" {
     let arg = commandArgs[at]
-    if ["--timeout", "--max-chars", "--offset"].contains(arg) { at += 1 } else if arg == "-" || !arg.hasPrefix("-") { files.append(at) }
+    // The value of an option that takes one (`--tab 3`) is never the file.
+    if ["--timeout", "--max-chars", "--offset", "--tab", "-t"].contains(arg) { at += 1 } else if arg == "-" || !arg.hasPrefix("-") { files.append(at) }
     at += 1
   }
   if files.count == 1, commandArgs[files[0]] != "-", !commandArgs.contains("--") {

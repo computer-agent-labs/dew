@@ -48,28 +48,103 @@ extension DewCommands {
 
   // MARK: Refs
 
-  /// The document's refs, made on first use. Numbers go on from `start`, the highest the page has given (`DewRefBook`):
-  /// checked on every use, not just the first, because a document back from the back-forward cache still has its own
-  /// registry and would otherwise give out numbers another document had meanwhile. Each node keeps its number for as long
-  /// as the document lives; `spans` are the numbers this document gave, so a ref can be told apart from another's.
-  static func refRegistry(start: Int) -> String {
-    #"""
-    const R = self.__dew || (self.__dew = { doc: Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
-      next: \#(start), spans: [], refs: new Map(), nodes: new WeakMap() });
-    if (R.next < \#(start)) R.next = \#(start);
-    const refOf = el => {
-      let n = R.nodes.get(el);
-      if (n === undefined) {
-        n = R.next++;
-        const last = R.spans[R.spans.length - 1];
-        if (last && last[1] === n) last[1] = n + 1; else R.spans.push([n, n + 1]);
-        R.nodes.set(el, n);
-        R.refs.set(n, new WeakRef(el));
-      }
-      return n;
-    };
-    """#
+  /// The document's refs (`DewRefRegistry`): numbers from `start`, none at or past `ceiling` (`DewRefBook.reserve`).
+  static func refRegistry(start: Int, ceiling: Int? = nil) -> String {
+    DewRefRegistry.script(start: start, ceiling: ceiling ?? (start + DewRefBook.callRange))
   }
+
+  /// The key `refReadings` keeps a document's readings by: the page, the caller, its run (a Dew Agent chat's, or a known
+  /// agent's own process, which lasts across its `dew` calls: two sessions of one agent don't share), and the document.
+  /// Anything else (a terminal, a script, a test run) is one caller by its key, as `snapshotKey` has it.
+  static func readingsKey(_ page: UUID, document: String) -> String {
+    page.uuidString + "|" + (caller?.key ?? "") + "|" + callerRun + "|" + document
+  }
+
+  /// Readings a command's answer gives (`Output.readings`): what each ref read as when listed, for a later check that
+  /// the node still reads as that, and each ref's row as the answer has it (`marks`).
+  struct Readings {
+    var key: String
+    var refs: [Int: DewRefReading]
+    /// Where each ref's row is in the whole answer as it's written, in characters: as text, counted where the command
+    /// wrote it (`textBase`, the text they're counted in); as JSON, found in the final answer (`placingRows`) from
+    /// `records` (each ref's record as compact JSON), in `order` with the answer's other readings.
+    var rows: [Int: Range<Int>] = [:]
+    var textBase = ""
+    var records: [(ref: Int, text: String)] = []
+    var order = 0
+  }
+
+  /// Text rows counted as `text` is built line by line from `lines` after `prefix` (a ref's line, or nil), so the count
+  /// is the string's own (a line ending in `\r` joins the next newline into one character). Nil when the result isn't
+  /// `text`: no rows, so a cut answer gives none.
+  static func textRows(_ lines: [(String, Int?)], after prefix: String, in text: String) -> [Int: Range<Int>] {
+    guard prefix + lines.map(\.0).joined(separator: "\n") == text else { return [:] }
+    var rows: [Int: Range<Int>] = [:]
+    for ((_, ref), range) in zip(lines, DewRefReadings.lineRanges(lines.map(\.0), from: prefix.count)) { if let ref { rows[ref] = range } }
+    return rows
+  }
+
+  /// Finds the JSON rows of `output`'s readings in its final data (after anything added to it), all in one pass in the
+  /// answer's order, so a ref in two picks has a row in each.
+  static func placingRows(_ output: inout Output) {
+    guard answersInJSON, output.readings.contains(where: { !$0.records.isEmpty }) else {
+      // Text: rows hold while the text still starts with what they were counted in (notes are only added after it).
+      for i in output.readings.indices where !output.text.hasPrefix(output.readings[i].textBase) { output.readings[i].rows = [:] }
+      return
+    }
+    let order = output.readings.indices.sorted { output.readings[$0].order < output.readings[$1].order }
+    let flat = order.flatMap { i in output.readings[i].records.map { (i, $0.ref, $0.text) } }
+    for i in output.readings.indices { output.readings[i].rows = [:] }
+    for (item, range) in zip(flat, DewRefReadings.places(of: flat.map(\.2), in: compactJSON(output.data))) {
+      if let range { output.readings[item.0].rows[item.1] = range }
+    }
+  }
+
+  /// What went of an answer: nil for all of it, else the characters a cut sent.
+  typealias Sent = Range<Int>?
+
+  static func giving(_ readings: [Int: DewRefReading], page: UUID, document: String, rows: [Int: Range<Int>] = [:]) -> Readings {
+    Readings(key: readingsKey(page, document: document), refs: readings, rows: rows)
+  }
+
+  /// Keeps an answer's readings once it has gone (`perform`; a batch's step once the batch has cut it): all of them
+  /// when it went whole; when a cut (`--max-chars`, `--offset`, a batch's cap) left part of it out, those whose rows went
+  /// whole (`DewRefReadings.given`). A snapshot's are already only the rows it kept (it cuts its own text by rows, never
+  /// by a window). A command that failed or was given up on gives none.
+  func deliver(_ readings: [Readings], _ sent: Sent) {
+    guard !readings.isEmpty else { return }
+    if let hold = Self.heldReadings {
+      hold.readings += readings
+      hold.sent = sent
+      hold.delivered = true
+      return
+    }
+    if let app = try? app {
+      refReadings.forget { UUID(uuidString: String($0.prefix(36))).flatMap { app.tab($0) } == nil }
+    }
+    for reading in readings {
+      let given = DewRefReadings.given(Set(reading.refs.keys), rows: reading.rows, window: sent)
+      refReadings.delivered(reading.refs.filter { given.contains($0.key) }, key: reading.key)
+    }
+  }
+
+  /// A batch's step: its readings wait for the batch's own cut of its answer (`DewCommands+Batch`).
+  @MainActor final class ReadingsHold {
+    var readings: [Readings] = []
+    /// What went of the step's own answer (`Sent`: nil for all of it), once it gave readings (`delivered`).
+    var sent: Sent = nil
+    var delivered = false
+  }
+  @TaskLocal static var heldReadings: ReadingsHold?
+
+  /// The roles and names of snapshot items with refs.
+  static func readings(_ items: [DewSnapshot.Item]) -> [Int: DewRefReading] {
+    Dictionary(items.compactMap { item in item.ref.map { ($0, DewRefReading(role: item.role, name: item.name)) } }, uniquingKeysWith: { _, last in last })
+  }
+
+  /// What a ref's node reads as now, the way the snapshot listed it (`roleOf(el) || 'clickable'`, `nameOf`): JS, `el`
+  /// the node. Never a value: a name comes from labels and text, with masked text as ••••.
+  static let readingOf = "({ role: roleOf(el) || 'clickable', name: nameOf(el, roleOf(el)) })"
 
   /// A card number in a field the page doesn't mark with `autocomplete`: by the field's name or id (card / cc number,
   /// credit card), or by its value (13 to 19 digits that pass the Luhn check). Shared by the snapshot's and `dew picked`'s
@@ -293,6 +368,14 @@ extension DewCommands {
     const landsOn = (hit, el) => {
       if (!hit) return false;
       if (composedContains(el, hit) || hit.control === el) return true;
+      // Inside `el` when it's a frame Dew can see into (an editor's frame): the press reaches it. Not a frame held by `el`:
+      // what lands in the frame stays in the frame's document.
+      for (let w = hit.ownerDocument.defaultView, i = 0; w && w !== el.ownerDocument.defaultView && i < 20; i++) {
+        const fe = w.frameElement;
+        if (!fe) break;
+        if (fe === el) return true;
+        w = fe.ownerDocument.defaultView;
+      }
       const label = hit.closest ? hit.closest('label') : null;
       if (!label || label.control !== el) return false;
       const other = hit.closest('a[href], button, input, select, textarea, [role=button], [role=link]');
@@ -391,10 +474,28 @@ extension DewCommands {
       if (el === active) s.push('focused');
       return s;
     };
+    // Extensions put their own boxes right under the page's root or body, so a closed one there is read only when the page
+    // made it: a custom element that's defined. Only the page's scripts can define one (an extension's own can't).
+    const maybeExtensions = el => (el.parentElement === document.body || el.parentElement === document.documentElement)
+      && !(el.localName.includes('-') && el.matches(':defined'));
+    // An element's shadow root: an open one, or a closed one Dew was given (`openClosedRoots`), rechecked in case an
+    // extension frame was added or the host moved directly under the page's root or body.
+    const shadowOf = el => {
+      if (el.shadowRoot) return el.shadowRoot;
+      const closed = self.__dewShadow && self.__dewShadow.get(el);
+      if (!closed) return null;
+      if (closed.host !== el || maybeExtensions(el) ||
+          [...closed.querySelectorAll('iframe')].some(f => /^[a-z-]*-extension:/i.test(f.src))) {
+        self.__dewShadow.delete(el);
+        return null;
+      }
+      return closed;
+    };
     const deepActive = () => {
       let a = document.activeElement;
       for (let i = 0; a && i < 20; i++) {
-        if (a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+        const root = shadowOf(a);
+        if (root && root.activeElement) a = root.activeElement;
         else if ((a.tagName === 'IFRAME' || a.tagName === 'FRAME') && a.contentDocument && a.contentDocument.activeElement) a = a.contentDocument.activeElement;
         else break;
       }
@@ -417,12 +518,13 @@ extension DewCommands {
       }
       return win === window ? { x, y } : null;
     };
-    // What a click at a viewport point lands on: into open shadow roots and frames Dew can see into.
+    // What a click at a viewport point lands on: into shadow roots (`shadowOf`) and frames Dew can see into.
     const deepHit = (x, y) => {
       let el = document.elementFromPoint(x, y), ox = 0, oy = 0;
       for (let i = 0; el && i < 30; i++) {
-        if (el.shadowRoot) {
-          const inner = el.shadowRoot.elementFromPoint(x - ox, y - oy);
+        const root = shadowOf(el);
+        if (root) {
+          const inner = root.elementFromPoint(x - ox, y - oy);
           if (inner && inner !== el) { el = inner; continue; }
         }
         if ((el.tagName === 'IFRAME' || el.tagName === 'FRAME') && el.contentDocument) {
@@ -460,21 +562,30 @@ extension DewCommands {
     """#
 
   /// The page model `DewSnapshot` reads: what's shown, in document order, with landmarks and frames holding what's in
-  /// them. One walk over the DOM, flat tree (open shadow roots, slots) and frames Dew can see into, reading each element's
+  /// them. One walk over the DOM, flat tree (shadow roots, slots) and frames Dew can see into, reading each element's
   /// computed style and box once; hidden text (`display:none`, `visibility:hidden`, transparent, zero-size or clipped
   /// away, off the page) is left out. `prev`: refs whose fate `--diff` asks about.
-  static func snapshotScript(start: Int, all: Bool, previous: [Int]) -> String {
+  static func snapshotScript(start: Int, ceiling: Int, all: Bool, previous: [Int]) -> String {
     #"""
     ((all, prev) => {
       const t0 = performance.now();
-      \#(refRegistry(start: start))
+      \#(refRegistry(start: start, ceiling: ceiling))
       \#(pageHelpers)
+      \#(Self.shadowAsk)
       const items = [], vw = innerWidth, vh = innerHeight, active = deepActive();
       let visited = 0, texts = 0, topControls = 0;
       // Off-screen boxes skipped without looking inside (viewport only): what's in them is off screen too, unless it's
       // positioned out of them, which the hit tests at the end find.
       const pruned = new Set();
       const MAX_TEXTS = 3000;
+      // What the page says to the person now (`DewSnapshot.Item.notice`): an alert, a status, a box its class calls a
+      // warning. Not a large part of the page (a list that announces its changes), nor its frame.
+      const noticeOf = el => {
+        if (/^(HTML|BODY|MAIN|HEADER|NAV|FOOTER|ASIDE)$/.test(el.tagName)) return false;
+        const role = el.getAttribute('role'), live = el.getAttribute('aria-live'), named = el.getAttribute('class');
+        return (/^(alert|alertdialog|status)$/.test(role || '') || live === 'polite' || live === 'assertive'
+          || (!!named && /(^|[\s_-])(alert|warning|warn|error|danger|caution)([\s_-]|$)/i.test(named))) && el.textContent.length <= 600;
+      };
       // A <select>'s options are said on its own line (`optionsOf`), a list box's too.
       const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE', 'OPTION', 'OPTGROUP']);
       const LANDMARKS = new Set(['banner', 'navigation', 'main', 'complementary', 'contentinfo', 'search', 'region', 'form', 'dialog', 'alertdialog']);
@@ -497,14 +608,16 @@ extension DewCommands {
         if (!LANDMARKS.has(role) || ((role === 'region' || role === 'form') && !named)) return null;
         return { role, name: named ? nameOf(el, role) : '' };
       };
-      let pending = '', pendingDepth = 0;
+      let pending = '', pendingDepth = 0, pendingNotice = false;
+      const addText = (name, d, n) => { if (texts < MAX_TEXTS) { texts++; items.push({ k: 't', d, name, n: n || undefined }); } };
       const flush = () => {
         const t = clip(pending, 200);
         pending = '';
-        if (t && texts < MAX_TEXTS) { texts++; items.push({ k: 't', d: pendingDepth, name: t }); }
+        if (t) addText(t, pendingDepth, pendingNotice);
       };
       const kids = node => {
-        if (node.shadowRoot) return node.shadowRoot.childNodes;
+        const root = node.nodeType === 1 ? shadowOf(node) : null;
+        if (root) return root.childNodes;
         if (node.tagName === 'SLOT') { const a = node.assignedNodes({ flatten: true }); if (a.length) return a; }
         return node.childNodes;
       };
@@ -516,7 +629,11 @@ extension DewCommands {
           else if (k.nodeType === 3 && c.mode === 0 && c.textShows) {
             const data = c.masked && /\S/.test(k.data) ? '••••' : k.data;
             if (/^\s*$/.test(data)) { if (pending) pending += ' '; }
-            else { if (!pending) pendingDepth = c.depth; pending += data; }
+            else {
+              if (!pending) { pendingDepth = c.depth; pendingNotice = false; }
+              pending += data;
+              if (c.notice) pendingNotice = true;
+            }
           }
         }
       };
@@ -560,7 +677,7 @@ extension DewCommands {
         const style = styleOf(el), display = style.display;
         if (checkable(el) && ownHidden(el, style, el.getBoundingClientRect())) return visitHiddenCheckable(el, c);
         if (display === 'none' || style.contentVisibility === 'hidden') return;
-        if (display === 'contents') return walkKids(el, { ...c, masked: maskedStyle(style) });
+        if (display === 'contents') return walkKids(el, { ...c, masked: maskedStyle(style), notice: c.notice || noticeOf(el) });
         // Transparent: so is everything in it.
         if (parseFloat(style.opacity) === 0) return;
         const r = el.getBoundingClientRect();
@@ -605,7 +722,8 @@ extension DewCommands {
         const generic = !role && tag !== 'LABEL' && tag !== 'BODY' && tag !== 'HTML' &&
           (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex')) || (pointer && !c.pointer));
         const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic);
-        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer, masked: maskedStyle(style) };
+        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer, masked: maskedStyle(style), notice: c.notice || noticeOf(el) };
+        if (shows && c.mode === 0) noteHost(el, r);
         if (control) {
           // Listed already by its label (a checkbox after it that a click at its own box doesn't reach): not twice.
           if (shows && !listed.has(el)) {
@@ -681,7 +799,7 @@ extension DewCommands {
         if (block || next.mode !== c.mode) flush();
         if (inside && !listed.has(ctl)) visitHiddenCheckable(ctl, c, true);
         // Its control wasn't listed after all (nothing of it takes a click): the label's text is said.
-        if (next.mode !== c.mode && !listed.has(ctl) && texts < MAX_TEXTS) { texts++; items.push({ k: 't', d: c.depth, name: said }); }
+        if (next.mode !== c.mode && !listed.has(ctl)) addText(said, c.depth, next.notice);
       };
       const top = { depth: 0, clip: { l: 0, t: 0, r: vw, b: vh }, ox: 0, oy: 0, mode: 0, textShows: false, pointer: false };
       visit(document.body || document.documentElement, top);
@@ -715,7 +833,7 @@ extension DewCommands {
       for (const [n, r] of R.refs) if (!r.deref()) R.refs.delete(n);
       return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh], dpr: devicePixelRatio,
                scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive,
-               visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
+               hosts: askShadows(\#(Self.shadowHostsAsked)), visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
     })(\#(all), \#(previous))
     """#
   }
@@ -729,12 +847,15 @@ extension DewCommands {
       const R = self.__dew;
       if (!R) return { doc: null };
       \#(pageHelpers)
+      \#(DewRefRegistry.liveSpans)
       const out = { doc: R.doc, next: R.next, owned: R.spans.some(s => n >= s[0] && n < s[1]) };
+      // Not this document's, or gone: what it has instead.
+      if (!out.owned) { out.live = liveSpans(); return out; }
       const ref = R.refs.get(n), el = ref && ref.deref();
-      if (!el) return out;
+      if (!el) { out.live = liveSpans(); return out; }
       out.label = labelOf(el);
       let off = el.isConnected ? frameOffset(el) : null;
-      if (!off) return out;
+      if (!off) { out.live = liveSpans(); return out; }
       out.connected = true;
       const r0 = el.getBoundingClientRect();
       const shown = el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : true;
@@ -764,45 +885,63 @@ extension DewCommands {
     """#
   }
 
-  /// Runs a page call that gives out refs (`snapshot`, `elements`) with the number to start from, and notes where it
-  /// stopped, one at a time across the app: two at once on different pages would both start from the same number. One
-  /// whose page doesn't answer isn't waited on past `refsWait`: the next starts `refsSkip` further on, past anything it
-  /// could give.
-  func givingRefs(_ call: @escaping @MainActor (_ start: Int) async throws -> Any?) async throws -> Any? {
-    while let busy = refsBeingGiven {
-      guard await within(Self.refsWait, { await busy.value; return true }) != nil else {
-        refBook.saw(next: refBook.nextStart + Self.refsSkip)
-        break
-      }
-      if refsBeingGiven == busy { refsBeingGiven = nil }
+  /// Runs a page call that gives out refs (`snapshot`, `elements`, a pick) with its range of numbers (`DewRefAllocator`).
+  func givingRefs(_ call: @escaping @MainActor (_ start: Int, _ ceiling: Int) async throws -> Any?) async throws -> Any? {
+    do {
+      return try await Self.refs.giving(call)
+    } catch let failed as DewRefAllocator.SaveFailed {
+      throw Failure(failed.description)
     }
-    let start = refBook.nextStart
-    let answer = AnswerBox()
-    // Noted inside the call, so whoever waits on it reads the new count.
-    let work = Task { @MainActor [self] in
-      answer.value = try await call(start)
-      if let next = ((answer.value as? [String: Any])?["next"] as? NSNumber)?.intValue { refBook.saw(next: next) }
-    }
-    let mine = Task { @MainActor in _ = try? await work.value }
-    refsBeingGiven = mine
-    defer { if refsBeingGiven == mine { refsBeingGiven = nil } }
-    try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
-    return answer.value
   }
 
-  @MainActor final class AnswerBox { var value: Any? }
-
-  static let refsWait: Double = 3
-  static let refsSkip = 100_000
+  /// For a call that takes only `start` (`refRegistry` bounds it by `DewRefBook.callRange`).
+  func givingRefs(_ call: @escaping @MainActor (_ start: Int) async throws -> Any?) async throws -> Any? {
+    try await givingRefs { start, _ in try await call(start) }
+  }
 
   /// Where ref `@n` is, checked: refused when it's stale (another document, gone, hidden) or covered (`DewRefCheck`).
   func refPoint(_ n: Int, page: TabSummary, browser: any BrowserHandle) async throws -> (x: Double, y: Double, label: String) {
+    let found = try await refTarget(n, page: page, browser: browser)
+    return (found.x, found.y, found.label)
+  }
+
+  /// `refPoint`, and the document that owns the ref (for `refReadings`).
+  func refTarget(_ n: Int, page: TabSummary, browser: any BrowserHandle) async throws -> (x: Double, y: Double, label: String, document: String) {
     let answer = try await evaluateInDewWorld(browser, Self.refLookupScript(n)) as? [String: Any] ?? [:]
     let facts = DewRefCheck.Facts(json: answer)
-    if facts.document != nil { refBook.saw(next: facts.next) }
-    switch DewRefCheck.verdict(ref: n, facts: facts, book: refBook) {
-    case .target(let x, let y, let label): return (x, y, label)
+    if facts.document != nil { Self.refs.saw(next: facts.next) }
+    switch DewRefCheck.verdict(ref: n, facts: facts, book: refBook, tab: Self.tabArgument(page)) {
+    case .target(let x, let y, let label): return (x, y, label, facts.document ?? "")
     case .refused(let message): throw Failure(message)
+    }
+  }
+
+  /// Refuses ref `@n`, just before a press at `point`, when its node went, the press wouldn't reach it, or it no longer
+  /// reads as it did when it was given to this caller (`DewRefReadings`): the page reused it for something else.
+  func checkRefReading(_ n: Int, at point: (x: Double, y: Double, label: String), page: TabSummary, browser: any BrowserHandle) async throws {
+    let script = """
+      (() => {
+        const R = self.__dew, w = R && R.refs.get(\(n)), el = w && w.deref();
+        if (!el || !el.isConnected) return { gone: true };
+        \(Self.pageHelpers)
+        const hit = deepHit(\(point.x), \(point.y));
+        if (!landsOn(hit, el)) return { cover: describe(hit) };
+        return { doc: R.doc, reading: \(Self.readingOf) };
+      })()
+      """
+    let answer = try await evaluateInDewWorld(browser, script) as? [String: Any] ?? [:]
+    let look = DewRefCheck.again(tab: Self.tabArgument(page))
+    if answer["gone"] as? Bool == true {
+      _ = try await refTarget(n, page: page, browser: browser)
+      throw Failure("stale ref: @\(n) went from the page before it was pressed, so nothing was sent (\(look))")
+    }
+    if let cover = answer["cover"] as? String { throw Failure("@\(n) is covered by \(cover) now, so nothing was sent (\(look))") }
+    guard let document = answer["doc"] as? String, let reading = answer["reading"] as? [String: Any] else {
+      throw Failure("Dew couldn't check @\(n) on the page, so nothing was sent (\(look))")
+    }
+    let now = DewRefReading(role: reading["role"] as? String ?? "", name: reading["name"] as? String ?? "")
+    if let refusal = refReadings.check(n, key: Self.readingsKey(page.id, document: document), now: now, tab: Self.tabArgument(page), nothing: "nothing was pressed") {
+      throw Failure(refusal)
     }
   }
 
@@ -823,37 +962,65 @@ extension DewCommands {
       }
       maxChars = Int(number)
     }
-    let previous = lastSnapshots[Self.snapshotKey(page)]
-    let asked = previous.map { $0.items.compactMap(\.ref) } ?? []
+    let key = Self.snapshotKey(page)
+    let previous = lastSnapshots[key]
+    // Changes since a look at the whole page are the whole page's, and since one at what showed, what shows.
+    let all = args.has("all") || (args.has("diff") && previous?.all == true)
     // The pop-ups open over the page are said after it: they're pages of their own (`--tab popup-<id>`).
     return notingLookalike(notingOpenPopups(try await answering(page) { [self] in
-      let answer = try await givingRefs { [self] start in
-        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, all: args.has("all"), previous: asked))
-      }
-      guard let json = answer as? [String: Any], let scripted = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
-      let snapshot = await fillingEngineFrames(scripted, page.id, browser)
+      var snapshot = try await look(page, browser, all: all, asked: previous.map { $0.items.compactMap(\.ref) } ?? [])
+      // `--diff` on another page, or another view of this one, says all of it: what's off screen too.
+      if args.has("diff"), !snapshot.all, !(previous.map(snapshot.isView) ?? false) { snapshot = try await look(page, browser, all: true, asked: []) }
       // What's kept for closed pages goes (a big page's snapshot isn't small).
       if let app = try? app {
         lastSnapshots = lastSnapshots.filter { UUID(uuidString: String($0.key.prefix(36))).flatMap { app.tab($0) } != nil }
         engineFramesQuietUntil = engineFramesQuietUntil.filter { app.tab($0.key) != nil && $0.value.until > Date() }
       }
-      lastSnapshots[Self.snapshotKey(page)] = snapshot
+      @MainActor func giving(_ items: [DewSnapshot.Item]) -> Readings { Self.giving(Self.readings(items), page: page.id, document: snapshot.document) }
+      lastSnapshots[key] = snapshot
       if args.has("diff") {
-        let (text, diff) = snapshot.diffText(against: previous, maxChars: maxChars)
+        let (text, diff, shown) = snapshot.diffText(against: previous, maxChars: maxChars)
         if let diff {
-          var data = snapshot.data(kept: [], dropped: 0)
+          // What it gives: the JSON has the whole diff, the text the lines that fit.
+          let given = Self.answersInJSON ? DewSnapshot.shownInDiff(diff, lines: .max) : shown
+          var data = snapshot.data(kept: given, dropped: 0)
           data["items"] = nil
           data["diff"] = DewSnapshot.data(diff)
-          return Output(text, data: data)
+          var output = Output(text, data: data)
+          output.readings = [giving(given)]
+          return output
         }
-        let full = snapshot.text(maxChars: maxChars)
-        var data = snapshot.data(kept: full.kept, dropped: full.dropped)
+        var data = snapshot.data(kept: shown, dropped: snapshot.items.count - shown.count)
         data["diff"] = NSNull()
-        return Output(text, data: data)
+        var output = Output(text, data: data)
+        output.readings = [giving(shown)]
+        return output
       }
       let full = snapshot.text(maxChars: maxChars)
-      return Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
+      var output = Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
+      output.readings = [giving(full.kept)]
+      return output
     }, on: page), on: page)
+  }
+
+  /// One look at the page: Dew's walk of it, again with the closed shadow roots it asked about (one may hold another), then
+  /// the frames only the engine can read.
+  private func look(_ page: TabSummary, _ browser: any BrowserHandle, all: Bool, asked: [Int]) async throws -> DewSnapshot {
+    func walk() async throws -> (snapshot: DewSnapshot, hosts: Int) {
+      let answer = try await givingRefs { [self] start, ceiling in
+        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, ceiling: ceiling, all: all, previous: asked))
+      }
+      guard let json = answer as? [String: Any], let scripted = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
+      return (scripted, (json["hosts"] as? NSNumber)?.intValue ?? 0)
+    }
+    var walked = try await walk()
+    if browser.pageEngine == .chromium {
+      for _ in 0..<3 where walked.hosts > 0 {
+        guard await within(1, { [self] in try await openClosedRoots(browser) }) == true else { break }
+        walked = try await walk()
+      }
+    }
+    return await fillingEngineFrames(walked.snapshot, page.id, browser)
   }
 
   // MARK: Frames from the engine

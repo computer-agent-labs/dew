@@ -2376,6 +2376,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func startCommandLineControl(services: AppServices) {
     let commands = DewCommands(appDelegate: self)
     dewCommands = commands
+    // Ref numbers go on from the last launch's (`DewRefBook`): a ref an agent kept from before a restart is never another
+    // node's now.
+    DewCommands.refs.use(DewRefAllocator.fileStore(options.resolvedUserDataDirectory.appendingPathComponent(DewCommands.refMarkFile)))
     let table = LiveProcessTable()
     let grantsSeal = DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: AgentGrantStore.sealName.token),
                                           purpose: AgentGrantStore.sealName.purpose)
@@ -2469,6 +2472,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()
     services?.commandLine?.stop()
+    // The ref count as it is, so the next launch's numbers go on from here and stay short.
+    DewCommands.refs.settle()
     QuitMarks.mark("quit.commandLineStopped")
     // A quit that came here without `applicationShouldTerminate` is still a quit, not a crash: agents' runs saved and
     // stopped, a Connect T3 Code still waiting revoked, Send to Agent's crops deleted.

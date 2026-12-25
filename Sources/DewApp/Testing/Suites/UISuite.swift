@@ -2313,6 +2313,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The dew command line tool, run as a user or agent runs it (UIDewCommandLineTests.swift)
       addDewCommandLineTests(s)
       addDewPageTextTests(s)
+      // dew fill and dew drag (UIDewFillTests.swift)
+      addDewFillTests(s)
 
       // MARK: "Send to Agent" and dew picked; an agent's ask in its chat in Agents (Private/)
       s.addTests(at: "agents.connect")

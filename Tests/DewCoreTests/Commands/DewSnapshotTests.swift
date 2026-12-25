@@ -182,9 +182,36 @@ final class DewSnapshotTests: XCTestCase {
 
   func testNothingChangedSaysSo() {
     let same = snapshot([control(1, "Save"), text("Hi")])
-    let (text, diff) = same.diffText(against: same, maxChars: 1000)
+    let (text, diff, _) = same.diffText(against: same, maxChars: 1000)
     XCTAssertEqual(diff?.isEmpty, true)
     XCTAssertTrue(text.hasSuffix("no change since the last snapshot"), text)
+  }
+
+  /// Refs count up across pages, so the header says which numbers are shown (agents guessed @1 after a load).
+  func testTheHeaderAndDataNameTheRefsShown() throws {
+    let page = snapshot([text("Hi"), control(52, "Save"), control(65, "Next"), control(58, "Back")])
+    let full = page.text(maxChars: 1000)
+    XCTAssertTrue(full.text.contains("scrolled 0 of 0px; refs @52-@65 shown\n"), full.text)
+    let data = page.data(kept: full.kept, dropped: full.dropped)
+    XCTAssertEqual(data["firstRef"] as? Int, 52, "the lowest listed")
+    XCTAssertEqual(data["lastRef"] as? Int, 19, "the highest the document gave, as before")
+    XCTAssertTrue(snapshot([control(52, "Save")]).text(maxChars: 1000).text.contains("; refs @52 shown\n"), "one ref")
+    let none = snapshot([text("Hi")])
+    let noneText = none.text(maxChars: 1000)
+    XCTAssertFalse(noneText.text.contains("refs"), noneText.text)
+    XCTAssertTrue(none.data(kept: noneText.kept, dropped: 0)["firstRef"] is NSNull)
+    // Cut to fit: the range is of what's left, and the header says it was cut.
+    let cut = snapshot((1...40).map { control(100 + $0, "Button number \($0)") }).text(maxChars: 200)
+    XCTAssertGreaterThan(cut.dropped, 0)
+    let shown = try XCTUnwrap(DewSnapshot.refRange(cut.kept))
+    XCTAssertTrue(cut.text.contains("; \(DewSnapshot.rangeText(shown)) (cut to fit: see the end)\n"), cut.text)
+    XCTAssertLessThan(shown.upperBound, 140, "what was cut isn't in the range")
+    // A diff names the refs its lines give with what they read as now.
+    let before = snapshot([control(52, "Save"), control(53, "Old")])
+    let after = snapshot([control(52, "Saved"), control(70, "New")])
+    let diffed = after.diffText(against: before, maxChars: 1000)
+    XCTAssertTrue(diffed.text.contains("; refs @52-@70 shown\n"), diffed.text)
+    XCTAssertEqual(diffed.shown.compactMap(\.ref).sorted(), [52, 70], "not the gone @53")
   }
 
   func testAnotherDocumentOrNoneGivesTheWholeSnapshot() {
@@ -196,6 +223,99 @@ final class DewSnapshotTests: XCTestCase {
     let navigated = now.diffText(against: snapshot([control(1, "Go")], doc: "old"), maxChars: 1000)
     XCTAssertNil(navigated.diff)
     XCTAssertTrue(navigated.text.hasPrefix("the page navigated"), navigated.text)
+  }
+
+  // MARK: Redrawn, scrolled away
+
+  /// Rows of a list the page drew again (new nodes, new refs): each `combobox "Status"` told apart by its row's words.
+  func rows(_ firstRef: Int, saveRef: Int) -> [Item] {
+    (0..<12).flatMap { [text("Order \($0)"), control(firstRef + $0, "Status", role: "combobox", value: "Open")] }
+      + [text("Done with the list"), control(saveRef, "Save")]
+  }
+
+  func testARedrawnListIsOneLineWithItsNewRefs() throws {
+    let before = snapshot(rows(37, saveRef: 52)), after = snapshot(rows(96, saveRef: 110))
+    let diff = DewSnapshot.diff(from: before, to: after)
+    XCTAssertEqual(diff.redrawn.compactMap(\.old.ref), Array(37...48) + [52])
+    XCTAssertEqual(diff.redrawn.compactMap(\.new.ref), Array(96...107) + [110])
+    XCTAssertEqual(DewSnapshot.render(diff), ["= 13 controls redrawn as they were, new refs (the old refs are stale): @37-@48 → @96-@107, @52 → @110"])
+    // The data is as it was: each one is still gone by its old ref and added by its new one.
+    XCTAssertEqual(diff.added.count, 13)
+    XCTAssertEqual(diff.gone.count, 13)
+    XCTAssertEqual((DewSnapshot.data(diff)["added"] as? [Any])?.count, 13)
+    // The line gives the new refs: they're what the answer hands out.
+    let diffed = after.diffText(against: before, maxChars: 1000)
+    XCTAssertTrue(diffed.text.contains("; refs @96-@110 shown\n"), diffed.text)
+    XCTAssertEqual(diffed.shown.compactMap(\.ref), Array(96...107) + [110])
+    // One of them: said as one.
+    let one = DewSnapshot.diff(from: snapshot([text("Total"), control(4, "Pay")]), to: snapshot([text("Total"), control(9, "Pay")]))
+    XCTAssertEqual(DewSnapshot.render(one), ["= 1 control redrawn as it was, new ref (the old refs are stale): @4 → @9"])
+    // Read differently now (a value, a state, a name, or other words before it): not redrawn as it was.
+    let edited = DewSnapshot.diff(from: snapshot([text("Total"), control(4, "Pay")]), to: snapshot([text("Total"), control(9, "Pay", states: ["disabled"])]))
+    XCTAssertEqual(DewSnapshot.render(edited), [#"+ @9 button "Pay" (disabled)"#, #"- @4 button "Pay" (gone)"#])
+    let moved = DewSnapshot.diff(from: snapshot([text("Order 1"), control(4, "Cancel")]), to: snapshot([text("Order 2"), control(9, "Cancel")]))
+    XCTAssertTrue(moved.redrawn.isEmpty, "under another row's words it may be another row's")
+  }
+
+  /// The safety rule: a control that isn't the only one of its kind (same reading, same words before it) on both sides is
+  /// never paired, so the agent is never told a ref is a row it isn't.
+  func testTwoOfAKindAreNeverPaired() {
+    let twins = DewSnapshot.diff(from: snapshot([text("Orders"), control(1, "Delete"), control(2, "Delete")]),
+                                 to: snapshot([text("Orders"), control(5, "Delete"), control(6, "Delete")]))
+    XCTAssertTrue(twins.redrawn.isEmpty)
+    XCTAssertEqual(DewSnapshot.render(twins), [#"+ @5 button "Delete""#, #"+ @6 button "Delete""#,
+                                               #"- @1 button "Delete" (gone)"#, #"- @2 button "Delete" (gone)"#])
+    // One went, its twin stayed: the new one could be either, so it isn't paired.
+    let kept = DewSnapshot.diff(from: snapshot([text("A"), control(1, "Edit"), control(2, "Edit")]),
+                                to: snapshot([text("A"), control(1, "Edit"), control(9, "Edit")]))
+    XCTAssertTrue(kept.redrawn.isEmpty)
+    XCTAssertEqual(DewSnapshot.render(kept), [#"+ @9 button "Edit""#, #"- @2 button "Edit" (gone)"#])
+    // One went, two came (or two went, one came): never paired.
+    XCTAssertTrue(DewSnapshot.diff(from: snapshot([text("A"), control(1, "Edit")]),
+                                   to: snapshot([text("A"), control(8, "Edit"), control(9, "Edit")])).redrawn.isEmpty)
+    XCTAssertTrue(DewSnapshot.diff(from: snapshot([text("A"), control(1, "Edit"), control(2, "Edit")]),
+                                   to: snapshot([text("A"), control(9, "Edit")])).redrawn.isEmpty)
+    // A twin scrolled away still counts: it's in the old snapshot.
+    XCTAssertTrue(DewSnapshot.diff(from: snapshot([text("A"), control(1, "Edit"), control(2, "Edit")]),
+                                   to: snapshot([text("A"), control(9, "Edit")], alive: [2])).redrawn.isEmpty)
+    // In a redrawn list with two rows alike, those two stay full lines; the rest are paired.
+    var before = rows(37, saveRef: 52), after = rows(96, saveRef: 110)
+    before[2] = text("Order 0")
+    after[2] = text("Order 0")
+    let diff = DewSnapshot.diff(from: snapshot(before), to: snapshot(after))
+    XCTAssertEqual(Set(diff.redrawn.compactMap(\.old.ref)), Set(Array(39...48) + [52]))
+    let lines = DewSnapshot.render(diff)
+    XCTAssertEqual(lines.filter { $0.hasPrefix("+ ") }, [#"+ @96 combobox "Status" = "Open""#, #"+ @97 combobox "Status" = "Open""#], "\(lines)")
+    XCTAssertEqual(lines.filter { $0.hasPrefix("- ") }, [#"- @37 combobox "Status" (gone)"#, #"- @38 combobox "Status" (gone)"#], "\(lines)")
+    XCTAssertTrue(lines.contains("= 11 controls redrawn as they were, new refs (the old refs are stale): @39-@48 → @98-@107, @52 → @110"), "\(lines)")
+  }
+
+  func testControlsScrolledAwayAreOneLine() {
+    let before = snapshot((12...43).map { control($0, "Row \($0)") } + [control(50, "Top")])
+    let after = snapshot([control(50, "Top"), control(60, "Below")], alive: Set(12...43))
+    let lines = DewSnapshot.render(DewSnapshot.diff(from: before, to: after))
+    XCTAssertEqual(lines, [#"+ @60 button "Below""#, "… 32 controls scrolled out of view or hidden, refs still valid: @12-@43"])
+    let gaps = DewSnapshot.diff(from: before, to: snapshot([control(50, "Top")], alive: Set(12...20).union([30, 31, 40])))
+    XCTAssertEqual(gaps.notShown.count, 12, "the data still lists each")
+    XCTAssertTrue(DewSnapshot.render(gaps).contains("… 12 controls scrolled out of view or hidden, refs still valid: @12-@20, @30-@31, @40"),
+                  "\(DewSnapshot.render(gaps))")
+  }
+
+  /// What `--json` gives is as it was: the snapshot's keys, and the diff's, with redrawn controls still in added and
+  /// gone.
+  func testTheJSONIsAsItWas() throws {
+    let page = snapshot(rows(96, saveRef: 110))
+    let full = page.text(maxChars: 20_000)
+    XCTAssertEqual(Set(page.data(kept: full.kept, dropped: full.dropped).keys),
+                   ["document", "url", "title", "viewport", "scrollY", "scrollHeight", "all", "lastRef", "firstRef", "items", "leftOut",
+                    "moreControls", "untrusted", "cost"])
+    let diff = DewSnapshot.diff(from: snapshot(rows(37, saveRef: 52)), to: page)
+    let data = DewSnapshot.data(diff)
+    XCTAssertEqual(Set(data.keys), ["added", "gone", "notShown", "changed", "appeared", "disappeared"])
+    XCTAssertEqual((data["added"] as? [[String: Any]])?.compactMap { $0["ref"] as? Int }, Array(96...107) + [110])
+    XCTAssertEqual((data["gone"] as? [[String: Any]])?.compactMap { $0["ref"] as? Int }, Array(37...48) + [52])
+    // What a --diff --json answer hands out: the same refs as before, the redrawn ones' new refs among them.
+    XCTAssertEqual(Set(DewSnapshot.shownInDiff(diff, lines: .max).compactMap(\.ref)), Set(Array(96...107) + [110]))
   }
 
   // MARK: Refs
@@ -213,7 +333,7 @@ final class DewSnapshotTests: XCTestCase {
   }
 
   func verdict(_ ref: Int, _ facts: DewRefCheck.Facts, _ book: DewRefBook = DewRefBook()) -> DewRefCheck.Verdict {
-    DewRefCheck.verdict(ref: ref, facts: facts, book: book)
+    DewRefCheck.verdict(ref: ref, facts: facts, book: book, tab: "ab12")
   }
 
   func refused(_ verdict: DewRefCheck.Verdict) -> String? {
@@ -221,18 +341,23 @@ final class DewSnapshotTests: XCTestCase {
     return nil
   }
 
-  static let stale = "stale ref: @3 is from another document: another page's, or this one's before it navigated (run dew snapshot again)"
+  static let stale = "stale ref: @3 is from another document: another page's, or this one's before it navigated"
 
-  func testARefFromAnotherDocumentIsStale() {
+  func testARefFromAnotherDocumentIsStaleAndSaysWhatThisPageHas() {
     var book = DewRefBook()
     book.saw(next: 10)
     // The new document hasn't numbered anything yet.
-    XCTAssertEqual(refused(verdict(3, .init(document: nil), book)), Self.stale)
-    XCTAssertEqual(refused(verdict(3, .init(document: nil))), "no @3 on this page: run dew snapshot (or dew elements) first")
-    // It has, but not 3: whatever has that number elsewhere isn't this document's.
-    let numbered = DewRefCheck.Facts(document: "b", next: 25, owned: false)
-    XCTAssertEqual(refused(verdict(3, numbered, book)), Self.stale)
-    XCTAssertEqual(refused(verdict(30, numbered, book)), "no @30 on this page: run dew snapshot again")
+    XCTAssertEqual(refused(verdict(3, .init(document: nil), book)), Self.stale + "; this page has no refs yet (run dew snapshot --tab ab12)")
+    XCTAssertEqual(refused(verdict(3, .init(document: nil))), "no @3 on this page: this page has no refs yet (run dew snapshot --tab ab12)")
+    // It has, but not 3: whatever has that number elsewhere isn't this document's. Its live refs are named, the nearest
+    // thing to "use these instead".
+    let numbered = DewRefCheck.Facts(document: "b", next: 66, owned: false, live: [[52, 65]])
+    XCTAssertEqual(refused(verdict(3, numbered, book)), Self.stale + "; this page's refs now: @52-@65 (run dew snapshot --tab ab12)")
+    XCTAssertEqual(refused(verdict(70, numbered, book)), "no @70 on this page: this page's refs now: @52-@65 (run dew snapshot --tab ab12)")
+    let spread = DewRefCheck.Facts(document: "b", next: 200, owned: false, live: [[1, 1], [3, 9]] + (0..<6).map { [20 + $0 * 10, 25 + $0 * 10] })
+    XCTAssertEqual(refused(verdict(3, spread, book)), Self.stale + "; this page's refs now: @1, @3-@9, @20-@25, @30-@35, @40-@45, @50-@55, … (run dew snapshot --tab ab12)")
+    XCTAssertEqual(refused(verdict(3, .init(document: "b", next: 30, owned: false), book)),
+                   Self.stale + "; this page has no refs now (run dew snapshot --tab ab12)", "a document whose nodes all went")
   }
 
   func testTheBackForwardCacheCaseIsStaleNotTheWrongNode() {
@@ -247,10 +372,11 @@ final class DewSnapshotTests: XCTestCase {
     let base = DewRefCheck.Facts(document: "a", next: 10, owned: true, connected: true, visible: true, label: #"button "Save""#, x: 40, y: 50)
     var gone = base
     gone.connected = false
-    XCTAssertEqual(refused(verdict(3, gone)), #"stale ref: @3 (button "Save") is gone from the page (run dew snapshot again)"#)
+    gone.live = [[4, 9]]
+    XCTAssertEqual(refused(verdict(3, gone)), #"stale ref: @3 (button "Save") is gone from the page; this page's refs now: @4-@9 (run dew snapshot --tab ab12)"#)
     var hidden = base
     hidden.visible = false
-    XCTAssertEqual(refused(verdict(3, hidden)), #"@3 (button "Save") is hidden now, so nothing was sent (run dew snapshot again)"#)
+    XCTAssertEqual(refused(verdict(3, hidden)), #"@3 (button "Save") is hidden now, so nothing was sent (run dew snapshot --tab ab12)"#)
     var covered = base
     covered.coveredBy = #"div.backdrop "Cookies" at 40,50"#
     XCTAssertTrue(refused(verdict(3, covered))?.hasPrefix(#"@3 (button "Save") is covered by div.backdrop "Cookies" at 40,50, so nothing was sent"#) == true)
@@ -266,9 +392,9 @@ final class DewSnapshotTests: XCTestCase {
 
   func testFactsReadTheLookupsAnswer() {
     let facts = DewRefCheck.Facts(json: ["doc": "a", "next": 4, "owned": true, "connected": true, "visible": true, "label": "link \"B\"",
-                                         "x": 10.5, "y": 20, "through": true, "cover": "div"])
+                                         "x": 10.5, "y": 20, "through": true, "cover": "div", "live": [[1, 3], [7]]])
     XCTAssertEqual(facts, DewRefCheck.Facts(document: "a", next: 4, owned: true, connected: true, visible: true, label: "link \"B\"",
-                                            coveredBy: "div", passesThrough: true, x: 10.5, y: 20))
+                                            coveredBy: "div", passesThrough: true, x: 10.5, y: 20, live: [[1, 3]]))
     XCTAssertNil(DewRefCheck.Facts(json: ["doc": NSNull()]).document)
   }
 

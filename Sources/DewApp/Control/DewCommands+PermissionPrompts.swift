@@ -11,7 +11,7 @@ extension DewCommands {
   /// content (`js`, `text`, a snapshot…), which a script may read as it is, say it in a notice instead (stderr, or an MCP
   /// progress line). `dialog`, `status` and `ui` list the questions themselves.
   static let commandsThatNotePrompts: Set<String> = ["open", "go", "navigate", "back", "forward", "reload", "wait", "click", "select",
-                                                     "type", "key", "scroll", "tools"]
+                                                     "drag", "type", "fill", "key", "scroll", "tools"]
   static let commandsThatListQuestions: Set<String> = ["dialog", "status", "ui", "modal", "ask-human", "batch"]
 
   /// A question open over a page, where it shows and the page that asked.

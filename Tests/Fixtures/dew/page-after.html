@@ -1,0 +1,53 @@
+<!doctype html>
+<html data-fixture="dew.page-after">
+<head>
+<meta charset="utf-8">
+<title>Tool library</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+main > * { margin: 24px 0; }
+#results > div { height: 220px; }
+#settings, note-bar, x-helper, #helper { display: block; width: 320px; height: 40px; }
+</style>
+</head>
+<body>
+<header><a href="#/search">Tool library home</a> <a href="/nav/a.html">Opening hours</a></header>
+<main></main>
+<!-- Closed components right under the body: the page's own (a custom element it defines), and two as an extension's script
+     puts there (a tag nobody defined, a plain box). -->
+<note-bar></note-bar>
+<x-helper></x-helper>
+<div id="helper"></div>
+<script>
+const inside = (host, text) => {
+  host.attachShadow({ mode: 'closed' }).innerHTML = `<button onclick="this.setAttribute('aria-pressed', 'true')">${text}</button>`;
+};
+customElements.define('note-bar', class extends HTMLElement { connectedCallback() { inside(this, 'Dismiss the notice'); } });
+inside(document.querySelector('x-helper'), 'Helper tag');
+inside(document.getElementById('helper'), 'Helper box');
+
+const main = document.querySelector('main');
+const views = {
+  // A form, and a setting drawn in a closed shadow root.
+  '#/search': () => {
+    main.innerHTML = '<h1>Search</h1><label>Tool <input id="tool"></label> <button id="find">Find tools</button> '
+      + '<button id="check">Check the card</button><p id="said" role="status"></p><div id="settings"></div>';
+    inside(document.getElementById('settings'), 'Remember me');
+    document.getElementById('find').onclick = () => { location.hash = '#/tools'; };
+    document.getElementById('check').onclick = () => { document.getElementById('said').textContent = 'That card has expired'; };
+  },
+  // Five tools, the last of them well below the view.
+  '#/tools': () => {
+    main.innerHTML = '<h1>5 tools</h1><section id="results"></section>';
+    document.getElementById('results').innerHTML = [1, 2, 3, 4, 5].map(n => `<div><p>Shelf ${n}</p><button>Borrow number ${n}</button></div>`).join('');
+  },
+};
+const show = () => views[location.hash in views ? location.hash : '#/search']();
+addEventListener('hashchange', show);
+show();
+F.ready();
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ public enum AgentPageCopy {
   /// what speaks to the person about their page (`ask-human`, `point`, `picked`), nor what answers a question only that
   /// page has (`dialog`), nor Dew's own commands (`run`, `go`, `tab rename`/`move`), which act on the browser, not the page.
   /// `press` is here for keys Dew doesn't use, which go to the page (`dew key`); its Dew shortcuts run Dew's commands.
-  public static let actingCommands: Set<String> = ["click", "select", "type", "key", "press", "scroll", "js", "navigate", "back",
+  public static let actingCommands: Set<String> = ["click", "select", "drag", "type", "fill", "key", "press", "scroll", "js", "navigate", "back",
                                                    "forward", "reload", "close"]
 
   /// Whether `command` with `args` changes the page it's given: an acting command, a page tool called (`tools call`), or
