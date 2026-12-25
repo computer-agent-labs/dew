@@ -162,7 +162,7 @@ enum AgentDialogE2E {
   /// Past a card's step guard (`AgentStepGuard`): its main button answers again a double-click's time after where it
   /// applies, or Always, was chosen, as a person who reads it first presses it.
   @MainActor static func pastStepGuard(_ ctx: E2EContext) async {
-    await ctx.sleep(NSEvent.doubleClickInterval + 0.1)
+    await ctx.sleep(AgentStepGuard.hold + 0.1)
   }
 
   /// Picks `row` of `control`'s list, then presses again as fast as a double-click's second click, in `w` where the

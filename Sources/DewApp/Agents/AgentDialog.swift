@@ -1218,12 +1218,17 @@ final class AgentDialogDropdown: NSView {
 /// open only with a click on its arrow, so they aren't held. The corner, centered and chat cards each keep one.
 @MainActor
 final class AgentStepGuard {
-  private var changedAt: Date?
+  /// How long a step change holds the main button: a double-click's time, and 0.2 s more, since the button answers when
+  /// a press ends, and a slow double-click's second press can start inside the interval and end past it.
+  static var hold: TimeInterval { NSEvent.doubleClickInterval + 0.2 }
 
-  func changed() { changedAt = Date() }
+  /// When the step last changed, on a clock that can't go back (the system's uptime), unlike the wall clock.
+  private var changedAt: TimeInterval?
 
-  /// The main button may answer: no step change in the last double-click interval.
-  var settled: Bool { changedAt.map { Date().timeIntervalSince($0) >= NSEvent.doubleClickInterval } ?? true }
+  func changed() { changedAt = ProcessInfo.processInfo.systemUptime }
+
+  /// The main button may answer: no step change within the hold.
+  var settled: Bool { changedAt.map { ProcessInfo.processInfo.systemUptime - $0 >= Self.hold } ?? true }
 }
 
 /// An ask card's red lines (`AgentPermissionModalView.warnings`), read before what a yes lets in: each
