@@ -2014,7 +2014,8 @@ private func drawnSteps(_ rows: [PlaceRow]) -> [(before: PlaceRow, after: PlaceR
 /// A move turned back part way, for what stays (as `togetherBreaks`): two neighbors never closer than the smallest of
 /// their gaps before, at rest, and at rest on the move it turned back (`toward`, that move's end), less 1 pt; and none
 /// of them goes faster from one drawn frame to the next (`drawnSteps`) than on the moves there and back (`peaks`, points
-/// a second), by more than a quarter and 2 pt: what moves runs on those moves' curves, without a jump of its own.
+/// a second), by more than a quarter and 2 pt, the title's end the way what stays after it does and no further, by 8 pt (with
+/// nothing after it, by its own speed): what moves runs on those moves' curves, without a jump of its own.
 @MainActor private func turnedBackBreaks(_ rows: [PlaceRow],
                                          toward: [String: (minX: CGFloat, maxX: CGFloat)], peaks: [String: CGFloat]) -> [String] {
   guard let first = rows.first?.places, let last = rows.last?.places, let titleEnd = last["title end"]?.maxX else {
@@ -2035,11 +2036,21 @@ private func drawnSteps(_ rows: [PlaceRow]) -> [(before: PlaceRow, after: PlaceR
       }
     }
   }
-  for key in stays {
-    for (before, after, dt) in drawnSteps(rows) {
-      let step = abs(after.places[key]!.minX - before.places[key]!.minX)
-      if step > (peaks[key] ?? 0) * dt * 1.25 + 2 {
-        found.append(String(format: "at %.3f s: %@ stepped %.1f pt in %.0f ms (%.0f pt a second at most there and back)", after.time,
+  // The title's end steps the way the first of what stays after it does, in the same frame, and no further: it rides the
+  // row's end until it stops. Its own top speed rests on the two or three frames it takes to stop, which land differently
+  // each run, so it's held to that only with nothing after it.
+  let after = stays.first { $0 != "title end" }
+  for (before, now, dt) in drawnSteps(rows) {
+    for key in stays {
+      let step = abs(now.places[key]!.minX - before.places[key]!.minX)
+      if key == "title end", let after {
+        let own = now.places[key]!.minX - before.places[key]!.minX
+        let rides = now.places[after]!.minX - before.places[after]!.minX
+        if abs(own - min(max(own, min(0, rides)), max(0, rides))) > 8 {
+          found.append(String(format: "at %.3f s: title end stepped %+.1f pt, %@ %+.1f", now.time, own, after, rides))
+        }
+      } else if step > (peaks[key] ?? 0) * dt * 1.25 + 2 {
+        found.append(String(format: "at %.3f s: %@ stepped %.1f pt in %.0f ms (%.0f pt a second at most there and back)", now.time,
                             key, step, dt * 1000, peaks[key] ?? 0))
       }
     }
