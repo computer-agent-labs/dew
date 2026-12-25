@@ -53,6 +53,9 @@ final class AgentQuestion: AgentAsk {
   /// Dew Agent's step it holds up (`CommandLineExtras.currentDewAgentCall`), for the chat's card: its row says
   /// "You replied instead".
   var callID: String?
+  /// The agent whose work it's doing (`AgentGrantStore.onBehalf`): an answer lasts, or covers every site, only where one
+  /// to that agent could too.
+  var behind: AgentIdentity?
 
   init(agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil, threadID: UUID? = nil) {
     self.site = site; self.kind = kind; self.title = title
@@ -74,14 +77,16 @@ final class AgentQuestion: AgentAsk {
   /// Whether an answer may outlive the question ("For this session", "Always", a remembered "Don't allow"): not for a
   /// caller with no lasting process (`AgentIdentity.SessionKind.none`), nor an app or agent updated on disk since it
   /// opened, whose signature can't be checked (`CodeSigner.changed`), nor a page whose site can't be told.
-  var allowsLastingAnswers: Bool { agent.sessionKind != .none && !agent.isUpdated && site != AgentSite.unloadedPage }
+  var allowsLastingAnswers: Bool {
+    site != AgentSite.unloadedPage && [agent, behind ?? agent].allSatisfy { $0.sessionKind != .none && !$0.isUpdated }
+  }
 
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
   /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
   /// Not a password manager's pages: every site never covers them (`AgentGrantStore.access`). Nor an agent Dew can't
   /// confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`): it's asked about each site.
   var allowsEverySite: Bool {
-    allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site) && !agent.isUnverifiedAgent
+    allowsLastingAnswers && kind == .control && !AgentSite.isPasswordManager(site) && !agent.isUnverifiedAgent && behind?.isUnverifiedAgent != true
   }
 }
 
@@ -257,7 +262,7 @@ final class AgentPermissions {
     if let thread, !threadIsKept(thread) { return .closed }
     // Asked in a thread's chat: that chat's alone (one process can work in two).
     let question = questions.first {
-      $0.agent.key == agent.key && $0.site == site && $0.kind == kind && $0.threadID == thread
+      store.keeper(for: $0.agent).key == store.keeper(for: agent).key && $0.site == site && $0.kind == kind && $0.threadID == thread
         && ($0.agent.session == agent.session || $0.agent.sessionKind == .none && agent.sessionKind == .none)
     } ?? open(agent, site, kind, title, thread)
     let limit = Self.isDewAgent(agent) ? "" : " (up to \(Int(Self.waitLimit)) s)"
@@ -281,10 +286,11 @@ final class AgentPermissions {
   func answerWithoutQuestion(_ answer: AgentAnswer, for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control,
                              everySite: Bool = false) {
     let question = AgentQuestion(agent: agent, site: site, kind: kind)
+    question.behind = store.onBehalf(agent)
     record(answer, for: agent, site: site, kind: kind, title: nil, everySite: everySite, allowsEverySite: question.allowsEverySite,
            lasts: question.allowsLastingAnswers, waitedFor: false)
     // A question open about it meanwhile (another step reading that site) is answered too.
-    for open in questions where open.agent.key == agent.key && open.site == site && open.kind == kind {
+    for open in questions where store.keeper(for: open.agent).key == store.keeper(for: agent).key && open.site == site && open.kind == kind {
       settle(open, answer == .deny ? .denied : .allowed)
     }
     settleCovered()
@@ -293,8 +299,9 @@ final class AgentPermissions {
   private func record(_ answer: AgentAnswer, for agent: AgentIdentity, site: String, kind: AgentGrant.Kind, title: String?,
                       everySite: Bool, allowsEverySite: Bool, lasts: Bool, waitedFor: Bool) {
     let everySite = everySite && allowsEverySite && (answer == .session || answer == .always)
+    let keeper = store.keeper(for: agent)
     func grant(_ scope: AgentGrant.Scope, allowed: Bool = true) {
-      store.record(AgentGrant(agentKey: agent.key, agentName: agent.name, site: site, scope: scope, allowed: allowed,
+      store.record(AgentGrant(agentKey: keeper.key, agentName: keeper.name, site: site, scope: scope, allowed: allowed,
                               kind: kind, everySite: everySite, title: title, signer: agent.signer),
                    session: agent.session)
     }
@@ -409,6 +416,7 @@ final class AgentPermissions {
 
   private func open(_ agent: AgentIdentity, _ site: String, _ kind: AgentGrant.Kind, _ title: String?, _ thread: UUID?) -> AgentQuestion {
     let question = AgentQuestion(agent: agent, site: site, kind: kind, title: title, threadID: thread)
+    question.behind = store.onBehalf(agent)
     if Self.isDewAgent(agent) { question.callID = AppExtras.commandLine?.currentDewAgentCall }
     questions.append(question)
     show(question, title: "\(agent.name) wants to \(question.wants)")

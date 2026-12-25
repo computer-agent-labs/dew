@@ -272,6 +272,9 @@ public final class AgentGrantStore {
   /// Dew runs is sealed with Dew's answers.
   @ObservationIgnored private var kept: [JSONValue] = []
   @ObservationIgnored private let seal: DewAgentAutoModeSeal?
+  /// The agent whose work a caller is doing, when it isn't its own (set by the app; nil: its own). Its answers are then
+  /// kept apart (`keeper(for:)`), so it never borrows what the person allowed it for themselves.
+  @ObservationIgnored public var onBehalf: (AgentIdentity) -> AgentIdentity? = { _ in nil }
   @ObservationIgnored private let isAlive: (AgentSession) -> Bool
   @ObservationIgnored private let now: () -> Date
 
@@ -335,10 +338,30 @@ public final class AgentGrantStore {
   /// asks on its own, with its card's line about logins.
   /// An agent Dew can't confirm is the one it's named as (`AgentIdentity.isUnverifiedAgent`) is never allowed on every
   /// site, whatever the file says.
+  /// One doing another agent's work (`onBehalf`): a "Don't allow" to either of them wins; then what the person allowed it
+  /// for that work, or that agent itself. Never what it's allowed for its own.
   public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {
+    guard let behind = onBehalf(agent) else { return ownAccess(for: agent, site: site, kind: kind) }
+    let kept = ownAccess(for: keeper(for: agent), site: site, kind: kind, everySite: !behind.isUnverifiedAgent)
+    let theirs = ownAccess(for: behind, site: site, kind: kind)
+    if kept == .denied || theirs == .denied || ownAccess(for: agent, site: site, kind: kind) == .denied { return .denied }
+    if kept == .allowed || theirs == .allowed { return .allowed }
+    return kept
+  }
+
+  /// Whose answers an agent's are kept as: its own, or, doing another's work (`onBehalf`), its own for that agent.
+  public func keeper(for agent: AgentIdentity) -> AgentIdentity {
+    guard let behind = onBehalf(agent) else { return agent }
+    var keeper = agent
+    keeper.key = "\(agent.key)/for/\(behind.key)"
+    keeper.name = "\(agent.name) for \(behind.name)"
+    return keeper
+  }
+
+  private func ownAccess(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind, everySite: Bool = true) -> AgentAccess {
     adoptLegacyAnswers(for: agent)
     let now = now()
-    let noEverySite = AgentSite.isPasswordManager(site) || agent.isUnverifiedAgent
+    let noEverySite = AgentSite.isPasswordManager(site) || agent.isUnverifiedAgent || !everySite
     let current = grants.filter {
       $0.applies(to: agent, site: site, kind: kind) && $0.isCurrent(now: now, isAlive: isAlive) && !(noEverySite && $0.everySite && $0.allowed)
     }

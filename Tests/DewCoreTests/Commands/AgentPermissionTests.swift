@@ -1269,6 +1269,32 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(makeStore().access(for: claude, site: "github.com"), .ask)
   }
 
+  /// One agent doing another's work never uses what it's allowed for itself, and is answered apart; a "Don't allow" to
+  /// either holds, and the other agent's own allows count.
+  func testAnAgentDoingAnothersWorkIsAnsweredApart() {
+    let helper = AgentIdentity(name: "Helper", key: "helper", kind: .app, session: claude.session)
+    func store(_ grants: [AgentGrant], for other: AgentIdentity? = nil) -> AgentGrantStore {
+      let store = makeStore()
+      for grant in grants { store.record(grant, session: claude.session) }
+      store.onBehalf = { $0.key == "helper" ? other ?? self.claude : nil }
+      return store
+    }
+    let unsigned = AgentIdentity(name: "Aider", key: "cmd:aider@/Users/me/.local/bin/aider", kind: .agent, session: claude.session)
+    let cases: [(String, AgentGrantStore, AgentAccess)] = [
+      ("its own allow isn't borrowed", store([grant(.always, key: "helper")]), .ask),
+      ("the other agent's allow counts", store([grant(.always)]), .allowed),
+      ("the other agent's no wins", store([grant(.session(claude.session), allowed: false), grant(.always, key: "helper/for/claude-code")]), .denied),
+      ("its own no wins", store([grant(.session(claude.session), allowed: false, key: "helper"), grant(.always)]), .denied),
+      ("allowed for that work", store([grant(.always, key: "helper/for/claude-code")]), .allowed),
+      ("allowed for another agent's work", store([grant(.always, key: "helper/for/codex")]), .ask),
+      ("every site, for one Dew can't confirm", store([grant(.always, key: "helper/for/\(unsigned.key)", everySite: true)], for: unsigned), .ask),
+    ]
+    for (what, store, expected) in cases { XCTAssertEqual(store.access(for: helper, site: "github.com"), expected, what) }
+    let kept = store([]).keeper(for: helper)
+    XCTAssertEqual([kept.key, kept.name], ["helper/for/claude-code", "Helper for Claude Code"])
+    XCTAssertEqual(makeStore().keeper(for: helper), helper, "its own work: its own answers")
+  }
+
   func testAlwaysIsPerAgentAndSite() {
     let store = makeStore()
     store.record(grant(.always), session: claude.session)
