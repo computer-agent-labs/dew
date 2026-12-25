@@ -98,6 +98,22 @@ final class DewSkillTests: XCTestCase {
     XCTAssertTrue(DewAgentGuide.agentsSnippet(copying).contains("`--in-place`"))
   }
 
+  func testTheSkillSaysHowToFillDragAndRunStepsTogether() {
+    func command(_ usage: String) -> DewCommandInfo {
+      DewCommandInfo(name: String(usage.prefix { $0 != " " }), usage: usage, summary: "", options: DewCatalog.options(inUsage: usage), takesArguments: true)
+    }
+    let commands = ["click <target> [--in-place]", "snapshot [--diff]", DewFill.usage, DewDrag.usage, "batch [<file>] [--tab <page>]", "session start"].map(command)
+    let skill = DewAgentGuide.skill(DewCatalog(version: "1", commands: commands, instructions: ""))
+    for words in ["`dew fill @2 \"Ann\" @4 \"Oslo\"` fills several fields", "it never submits", "`dew drag @3 @7`", "`dew batch --tab <page>` runs several steps",
+                  "Its answer ends with what changed on the page", "(click, type, fill, key, press, select, drag, scroll, js, navigate, reload)"] {
+      XCTAssertTrue(skill.contains(words), "\(words) in \(skill)")
+    }
+    XCTAssertTrue(DewAgentGuide.mcpInstructions(commands).contains("fill (args: [\"@2\", \"Ann\", \"@4\", \"Oslo\"])"))
+    let older = DewCatalog(version: "1", commands: [Self.info("click"), command("snapshot"), command("batch [<file>]")], instructions: "")
+    for words in ["dew fill", "dew drag", "dew batch --tab", "Its answer ends"] { XCTAssertFalse(DewAgentGuide.skill(older).contains(words), "\(words): not from a Dew without it") }
+    XCTAssertFalse(DewAgentGuide.mcpInstructions(older.commands).contains("fill ("))
+  }
+
   func testInstallingLeavesAnotherSkillAlone() throws {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("dew-skill-tests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: home) }

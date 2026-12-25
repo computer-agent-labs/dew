@@ -93,6 +93,13 @@ public enum DewAgentGuide {
     var pointUI: Bool
     /// `--in-place`: an agent's actions on the person's pages go to copies in its chat in Agents unless it's given.
     var inPlace: Bool
+    /// `fill`: several fields at once; `drag`: one thing onto another.
+    var fill: Bool
+    var drag: Bool
+    /// `batch --tab`: several steps in one call, on one page.
+    var batch: Bool
+    /// `snapshot --diff`: what changed, and an action's answer that ends with it.
+    var diff: Bool
 
     init(_ commands: [DewCommandInfo]) {
       let names = Set(commands.map(\.name))
@@ -107,6 +114,15 @@ public enum DewAgentGuide {
       askPoint = commands.first { $0.name == "ask-human" }?.options.contains { $0.name == "point" } ?? false
       pointUI = commands.first { $0.name == "point" }?.options.contains { $0.name == "ui" } ?? false
       inPlace = commands.first { $0.name == "click" }?.options.contains { $0.name == AgentPageCopy.inPlaceOption } ?? false
+      fill = names.contains("fill")
+      drag = names.contains("drag")
+      batch = commands.first { $0.name == "batch" }?.options.contains { $0.name == "tab" } ?? false
+      diff = commands.first { $0.name == "snapshot" }?.options.contains { $0.name == "diff" } ?? false
+    }
+
+    /// The commands that change a page, as "The person's pages are theirs to change" lists them.
+    var changing: String {
+      (["click", "type"] + (fill ? ["fill"] : []) + ["key", "press", "select"] + (drag ? ["drag"] : []) + ["scroll", "js", "navigate", "reload"]).joined(separator: ", ")
     }
   }
 
@@ -122,6 +138,11 @@ public enum DewAgentGuide {
     let look = features.snapshot
       ? "`dew snapshot` shows the page for an agent (`dew snapshot --help` says how); `dew elements` numbers the links, buttons and fields on screen (`@1`, `@2`…), and `--all` takes in those off screen."
       : "`dew elements` numbers the links, buttons and fields on screen (`@1`, `@2`…); `--all` takes in those off screen."
+    var act = "The numbers are from the last look: after the page changes, look again."
+    if features.diff { act = "Its answer ends with what changed on the page, or all of it when it's another page or view, with the numbers to use next. `dew snapshot --diff` asks for the same." }
+    if features.fill { act += " `dew fill @2 \"Ann\" @4 \"Oslo\"` fills several fields in one step and says what each one holds after; it never submits." }
+    if features.drag { act += " `dew drag @3 @7` drags one thing onto another." }
+    if features.batch { act += " `dew batch --tab <page>` runs several steps in one call, a line each, and shows the page once, at the end." }
     var wait = "when an action loads another page, put `--wait` on the action itself (`dew click @5 --wait`): a `dew wait` after it can't see a navigation that hasn't begun yet."
     if features.settled { wait += " `dew wait --settled` waits until the page has stopped changing (`dew wait --help`)." }
     var person = "Exit 5 means Dew is signed out or in its setup: ask the person to finish it in Dew."
@@ -166,7 +187,7 @@ public enum DewAgentGuide {
       You work in your own chat in Dew's Agents, apart from the person's pages. Your first page there or `dew say` makes it, and from \
       then on `dew tabs`, page numbers and "active" mean your pages. Until you have one, commands that read (`dew \
       snapshot`, `dew text`, `dew screenshot --page`) read the person's page in front, so "look at this page" works; \
-      `dew tabs --all` lists every page, and `--tab <id>` reads any of the person's at any time.\(features.inPlace ? " The person's pages are theirs to change. A command that would change one (click, type, key, press, select, scroll, js, navigate, reload) first copies it into your chat (the same address and sign-ins; not its back history, nor anything typed into it) and acts on the copy. Its answer says so, with the copy's id (`copied` in `--json`), and the copy is your page in front from then on. The person's page's id still reads their page, so name the copy by its id (or leave out `--tab`), and look again before acting by number: refs don't carry over to the copy. `dew back` and `dew forward` on a page of theirs you have no copy of are refused (a copy has no history), and `dew close` leaves their pages open.\n\nPass `--in-place` to act on the person's page itself only when they asked you to work in that page, or when the work needs what only that open page has: a half-filled form, a checkout step, a page reached through clicks that a fresh load won't reproduce." : "")
+      `dew tabs --all` lists every page, and `--tab <id>` reads any of the person's at any time.\(features.inPlace ? " The person's pages are theirs to change. A command that would change one (\(features.changing)) first copies it into your chat (the same address and sign-ins; not its back history, nor anything typed into it) and acts on the copy. Its answer says so, with the copy's id (`copied` in `--json`), and the copy is your page in front from then on. The person's page's id still reads their page, so name the copy by its id (or leave out `--tab`), and look again before acting by number: refs don't carry over to the copy. `dew back` and `dew forward` on a page of theirs you have no copy of are refused (a copy has no history), and `dew close` leaves their pages open.\n\nPass `--in-place` to act on the person's page itself only when they asked you to work in that page, or when the work needs what only that open page has: a half-filled form, a checkout step, a page reached through clicks that a fresh load won't reproduce." : "")
 
       """ : ""
     let reference = catalog.commands.filter(\.isTool).map { "- `dew \($0.usage)`: \($0.summary)" }.joined(separator: "\n")
@@ -195,7 +216,7 @@ public enum DewAgentGuide {
       1. Open: \(open)
       2. Look: \(look) `dew text` gives the page's text.
       3. Act by number: `dew click @3`, `dew type "hello" --into @2`, `dew type "query" --into @2 --submit`, \
-      `dew key enter`. The numbers are from the last look: after the page changes, look again.
+      `dew key enter`. \(act)
       4. Wait: \(wait)
       5. Check: `dew text`, `dew tab` (title and URL), or a screenshot.
       \(yourPages)
@@ -262,9 +283,10 @@ public enum DewAgentGuide {
       delete what they didn't ask for). The loop: open (args: [url], wait: true) → \(features.reader) (elements numbers \
       what can be clicked or typed into: @3) → click (args: ["@3"], wait: true when it loads a page) or type (args: \
       [text], into: "@2") → text or screenshot to check. \
+      \(features.fill ? "fill (args: [\"@2\", \"Ann\", \"@4\", \"Oslo\"]) fills several fields in one step and says what each holds after; it never submits. " : "")\
       \(features.say ? "Tell the person what you're doing: say (args: [\"<your task, and why>\"]) before or with your first page, and say what you found when you're done, one line each. " : "")\
       \(features.sessions ? "You work in your own chat in Dew's Agents, apart from the person's pages: open opens pages there, never switching the person's window (go on one of your pages takes the person to it: only when they asked to see it), and page tools work on your page in front unless given tab (a number from tabs, or an id from open with json: true). Until you have a page, reading tools read the person's page in front. " : "Page tools work on the active page unless given tab (a number from tabs, or an id from open with json: true). ")\
-      \(features.inPlace ? "The person's pages are theirs to change: a tool that would change one (click, type, key, press, select, scroll, js, navigate, reload) acts on a copy of it in your chat (same address and sign-ins) and says so with the copy's id; the person's page's id still reads theirs, so use the copy's id (or no tab) from then on, and look again before using @numbers. back and forward on their page are refused until you have a copy. in_place: true acts on the person's page itself: only when they asked you to work in that page, or the work needs what only it has (a half-filled form, a checkout step). " : "")\
+      \(features.inPlace ? "The person's pages are theirs to change: a tool that would change one (\(features.changing)) acts on a copy of it in your chat (same address and sign-ins) and says so with the copy's id; the person's page's id still reads theirs, so use the copy's id (or no tab) from then on, and look again before using @numbers. back and forward on their page are refused until you have a copy. in_place: true acts on the person's page itself: only when they asked you to work in that page, or the work needs what only it has (a half-filled form, a checkout step). " : "")\
       A page with an alert open does nothing until dialog answers it. \
       \(features.askPrompts ? "A page's permission (the camera, notifications…) only the person allows: dialog with args [\"ask\"] and the asking page's tab puts it to them, [\"deny\"] turns it down. " : "")\
       The first time a tool reads or acts on a site, Dew may ask the person first: an error then says whether they said \
