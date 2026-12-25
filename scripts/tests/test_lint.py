@@ -449,6 +449,44 @@ class LintTests(unittest.TestCase):
                                        "let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap,\n"
                                        "  options: .listenOnly, eventsOfInterest: 0, callback: c, userInfo: nil)\n"), [])
 
+    # 30. Test settings suites are named by TestDefaults.name and emptied with TestDefaults.clear.
+
+    def findings_in_tests(self, rel, text):
+        """Rule 30's findings for one test file, as (line, code)."""
+        self.write("Sources/DewApp/A.swift", "import Foundation\n")
+        self.write(rel, text)
+        new, _, _, problems, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual(problems, [])
+        return [(line, code) for path, line, code, _ in new if path == "../" + rel]
+
+    def test_a_uuid_suite_name_or_a_removed_testdefaults_domain_fails(self):
+        for code in ('let d = UserDefaults(suiteName: "a-\\(UUID().uuidString)")!',
+                     'let d = UserDefaults(suiteName: "a-\\( UUID())")!'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings_in_tests("Tests/DewCoreTests/A.swift", f"import XCTest\n{code}\n"),
+                                 [(2, code)])
+        # The name kept in a variable that names the suite: the line it's made on.
+        text = ('import XCTest\nfinal class A {\n  let name = "a-\\(UUID().uuidString)"\n'
+                '  lazy var d = UserDefaults(suiteName: name)!\n}\n')
+        self.assertEqual(self.findings_in_tests("Private/Tests/DewCoreTests/B.swift", text),
+                         [(3, 'let name = "a-\\(UUID().uuidString)"')])
+        # Removing the domain of a TestDefaults suite, which leaves a suite named by a path as it was.
+        text = ('import XCTest\nfinal class C {\n  private var name: String = TestDefaults.name("c-")\n'
+                '  func tearDown() { UserDefaults().removePersistentDomain(forName: self.name) }\n}\n')
+        self.assertEqual(self.findings_in_tests("Tests/DewCoreTests/C.swift", text),
+                         [(4, "func tearDown() { UserDefaults().removePersistentDomain(forName: self.name) }")])
+
+    def test_testdefaults_suites_and_uuids_that_name_no_suite_are_fine(self):
+        text = ('import XCTest\nfinal class A {\n  let name = TestDefaults.name("a-")\n'
+                '  lazy var d = UserDefaults(suiteName: name)!\n  let id = "row-\\(UUID().uuidString)"\n'
+                '  // was UserDefaults(suiteName: "a-\\(UUID())")\n'
+                '  func tearDown() { TestDefaults.clear(name) }\n'
+                '  func other() { UserDefaults.standard.removePersistentDomain(forName: "com.example.plain") }\n}\n')
+        self.assertEqual(self.findings_in_tests("Tests/DewCoreTests/A.swift", text), [])
+        # Outside the test folders the rule doesn't look.
+        self.assertEqual(self.findings("DewApp/A.swift", 'import Foundation\nlet d = UserDefaults(suiteName: "a-\\(UUID())")\n'),
+                         [])
+
     # 24. Apple silicon's code has an Intel counterpart.
 
     def test_arm64_code_without_an_intel_branch_fails(self):

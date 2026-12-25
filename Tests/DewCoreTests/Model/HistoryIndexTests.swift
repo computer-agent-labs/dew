@@ -138,7 +138,7 @@ final class HistoryIndexTests: XCTestCase {
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     let effects = RecordingEffects()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "closed-\(UUID())")!), effects: effects)
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("closed-"))!), effects: effects)
     let a = Fixture.tab("https://a.com", title: "a", in: ws)
     let b = Fixture.tab("https://b.com", title: "b", in: ws)
     let b1 = Fixture.tab("https://b1.com", title: "b1", in: ws, parent: b)

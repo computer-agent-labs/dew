@@ -75,7 +75,7 @@ final class JunkDrawerMigrationTests: XCTestCase {
   }
 
   private func makeActions(_ library: BrowserLibrary) -> BrowserActions {
-    BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "junk-\(UUID())")!),
+    BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("junk-"))!),
                    effects: RecordingEffects())
   }
 

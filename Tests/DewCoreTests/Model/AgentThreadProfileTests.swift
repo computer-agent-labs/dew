@@ -19,7 +19,7 @@ final class AgentThreadProfileTests: XCTestCase {
     work = Fixture.workspace("Work", in: library)
     library.currentWorkspace = personal
     fx = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agent-profiles-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("agent-profiles-"))!),
                              effects: fx)
     workProfile = actions.createProfile(name: "Work")
     actions.setProfile(workProfile.id, for: work)

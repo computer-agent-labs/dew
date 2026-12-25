@@ -16,7 +16,7 @@ final class ProfilesTests: XCTestCase {
     home = Fixture.workspace("Home", in: library)
     library.currentWorkspace = home
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "profiles-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("profiles-"))!),
                              effects: effects)
   }
 

@@ -63,12 +63,12 @@ final class YouTubeVideoCodecTests: XCTestCase {
     XCTAssertEqual(script.injectionTime, .documentStart)
     XCTAssertTrue(script.allFrames, "embedded players too")
     XCTAssertTrue(script.matches.allSatisfy { $0.contains("youtube") }, "YouTube only")
-    XCTAssertTrue(Preferences(defaults: UserDefaults(suiteName: "yt-\(UUID())")!).preferHardwareVideoOnYouTube, "on by default")
+    XCTAssertTrue(Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("yt-"))!).preferHardwareVideoOnYouTube, "on by default")
   }
 
   func testProbeCacheHandlesUncachedSeededStaleAndHardwareKeyChanges() {
-    let suite = "yt-probe-\(UUID().uuidString)"
-    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+    let suite = TestDefaults.name("yt-probe-")
+    defer { TestDefaults.clear(suite) }
 
     // 1. Uncached launch: cachedValue is nil (caller stays conservative); warm resolves asynchronously and writes disk cache.
     let exp1 = expectation(description: "probe1")

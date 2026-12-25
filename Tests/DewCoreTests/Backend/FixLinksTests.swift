@@ -15,7 +15,7 @@ final class FixLinksTests: XCTestCase {
 
   private func makeStore(_ transport: FakeDewTransport, token: String? = "dew_t", account: String? = "u_1",
                          build: Int? = 190) -> (FixLinksStore, UserDefaults) {
-    let defaults = UserDefaults(suiteName: "FixLinksTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("FixLinksTests-"))!
     let api = DewAPIClient(config: DewTestConfig.config, transport: transport)
     let store = FixLinksStore(api: api, token: { token }, accountID: { account }, defaults: defaults)
     store.currentBuild = { build }

@@ -12,14 +12,14 @@ final class DewAccountTests: XCTestCase {
 
   override func setUp() async throws {
     transport = FakeDewTransport()
-    suite = "dew-account-tests-\(UUID().uuidString)"
+    suite = TestDefaults.name("dew-account-tests-")
     defaults = UserDefaults(suiteName: suite)
   }
 
   override func tearDown() async throws {
     for account in accounts { account.stop() }
     accounts.removeAll()
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
   }
 
   func account(token: String? = nil, store: (any DewTokenStore)? = nil) -> DewAccount {

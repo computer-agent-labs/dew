@@ -18,7 +18,7 @@ final class TabRuntimeMediaSessionTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "rtm-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("rtm-"))!),
                              effects: RecordingEffects())
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences,
                          history: HistoryStore(database: try AppDatabase.inMemory()))

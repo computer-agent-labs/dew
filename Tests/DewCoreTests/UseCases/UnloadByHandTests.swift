@@ -16,7 +16,7 @@ final class UnloadByHandTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    let preferences = Preferences(defaults: UserDefaults(suiteName: "unload-\(UUID())")!)
+    let preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("unload-"))!)
     actions = BrowserActions(library: library, preferences: preferences, effects: effects)
   }
 

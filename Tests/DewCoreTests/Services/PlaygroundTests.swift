@@ -30,7 +30,7 @@ final class PlaygroundTests: XCTestCase {
     private final class Box { var events: [HintEvent] = [] }
 
     init() {
-      let defaults = UserDefaults(suiteName: "playground-tests-\(UUID().uuidString)")!
+      let defaults = UserDefaults(suiteName: TestDefaults.name("playground-tests-"))!
       actions = BrowserActions(library: library, preferences: Preferences(defaults: defaults), effects: effects)
       home = Fixture.workspace("Home", in: library)
       Fixture.tab("https://example.com/a", title: "A", in: home)
@@ -138,7 +138,7 @@ final class PlaygroundTests: XCTestCase {
     let library = BrowserLibrary()
     let store = SessionStore(database: database, library: library)
     store.startAutosave()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "playground-tests-\(UUID().uuidString)")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("playground-tests-"))!))
     let home = Fixture.workspace("Home", in: library)
     Fixture.tab("https://example.com/a", title: "A", in: home)
     actions.makePlayground(after: home)
@@ -398,7 +398,7 @@ final class PlaygroundTests: XCTestCase {
     let library = BrowserLibrary()
     let store = SessionStore(database: database, library: library)
     store.startAutosave()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "practice-backup-\(UUID().uuidString)")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("practice-backup-"))!))
     let home = Fixture.workspace("Home", in: library)
     Fixture.tab("https://example.com/real", title: "Real", in: home)
     // Look-alike URL that would match an unescaped SQL LIKE against `%3C!--dew-playground--%3E`!

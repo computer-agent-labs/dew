@@ -14,7 +14,7 @@ final class AnalyticsClientTests: XCTestCase {
   private var date = Date(timeIntervalSince1970: 1_794_000_000)
 
   override func setUp() async throws {
-    suite = "analytics-\(UUID())"
+    suite = TestDefaults.name("analytics-")
     defaults = UserDefaults(suiteName: suite)!
     transport = FakeDewTransport()
     transport.set("POST", "/batch", .json(["status": 1]))
@@ -25,7 +25,7 @@ final class AnalyticsClientTests: XCTestCase {
   }
 
   override func tearDown() async throws {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
     Analytics.client = nil
   }
 

@@ -249,7 +249,7 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "retry-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("retry-"))!),
                              effects: RecordingEffects())
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
     scheduler = ManualScheduler()

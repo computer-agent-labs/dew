@@ -16,7 +16,7 @@ final class LastAccessedHistoryTests: XCTestCase {
     library = Fixture.library()
     w1 = Fixture.workspace("One", in: library)
     w2 = Fixture.workspace("Two", in: library)
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "lah-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("lah-"))!),
                              effects: RecordingEffects())
     runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,
                          preferences: actions.preferences, history: nil)

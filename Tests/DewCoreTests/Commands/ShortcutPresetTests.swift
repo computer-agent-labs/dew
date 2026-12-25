@@ -309,7 +309,7 @@ final class ShortcutPresetTests: XCTestCase {
     let env = makeEnv()
     let plan = ShortcutPreset.plan(.arc, env: env)
     let entry = HelpChange(what: .shortcutPreset(ShortcutPresetChange(plan: plan)), chat: "c")
-    let ledger = HelpChangeLedger(defaults: UserDefaults(suiteName: "preset-\(UUID())")!)
+    let ledger = HelpChangeLedger(defaults: UserDefaults(suiteName: TestDefaults.name("preset-"))!)
     ledger.record(entry)
     XCTAssertEqual(ledger.changes, [entry])
     XCTAssertTrue(entry.line.hasPrefix("Shortcuts like Arc: Classic, "), entry.line)

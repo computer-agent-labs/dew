@@ -20,7 +20,7 @@ final class FavoriteActionsTests: XCTestCase {
     other = Fixture.workspace("O", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-"))!), effects: effects)
   }
 
   @discardableResult
@@ -803,7 +803,7 @@ final class FavoritePersistenceTests: XCTestCase {
     let library = BrowserLibrary()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-db-\(UUID())")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-db-"))!))
     return (store, library, db, actions)
   }
 
@@ -910,7 +910,7 @@ final class FavoritePersistenceTests: XCTestCase {
     XCTAssertEqual(favorite.favoriteOrigin, FavoriteOrigin(workspaceID: ws.id, previousTabID: nil, parentTabID: a.id, previousSiblingID: a1.id))
     let loadedWorkspace = try XCTUnwrap(loaded.workspaces.first)
     loaded.currentWorkspace = loadedWorkspace
-    let relaunched = BrowserActions(library: loaded, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-db-\(UUID())")!))
+    let relaunched = BrowserActions(library: loaded, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-db-"))!))
     relaunched.unfavorite(favorite)
     XCTAssertEqual(loadedWorkspace.tabs.map { ($0.parent == nil ? "" : "↳") + ($0.title ?? "") }, ["A", "↳A1", "↳A2", "B"])
   }
@@ -935,7 +935,7 @@ final class FavoriteSetsPersistenceTests: XCTestCase {
     let library = BrowserLibrary()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-sets-\(UUID())")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-sets-"))!))
     let ws = Fixture.workspace("W", in: library)
     let separate = Fixture.workspace("Separate", in: library)
     separate.profileID = separate.id
@@ -985,7 +985,7 @@ final class FavoriteRuntimeTests: XCTestCase {
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-rt-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-rt-"))!),
                              effects: effects)
     db = try AppDatabase.inMemory()
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
@@ -1116,7 +1116,7 @@ final class FavoriteRuntimeTests: XCTestCase {
 
   func testAFavoritesPageSwitchedToInAnotherWorkspaceGetsNoSecondBrowser() async throws {
     let showing = ShowingEffects()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-rt-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-rt-"))!),
                                  effects: showing)
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
     runtime.linkClickModifiers = { [] }
@@ -1535,7 +1535,7 @@ final class FavoriteEdgeTests: XCTestCase {
     other = Fixture.workspace("O", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-edge-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-edge-"))!), effects: effects)
   }
 
   @discardableResult
@@ -1623,7 +1623,7 @@ final class FavoriteEdgePersistenceTests: XCTestCase {
     let library = BrowserLibrary()
     let store = SessionStore(database: db, library: library)
     store.startAutosave()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "applets-lock-\(UUID())")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("applets-lock-"))!))
     let ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     let p = Fixture.tab("https://a.com/home", title: "A", in: ws)

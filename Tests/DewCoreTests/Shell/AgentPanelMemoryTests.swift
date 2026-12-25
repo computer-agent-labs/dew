@@ -13,7 +13,7 @@ final class AgentPanelMemoryTests: XCTestCase {
   private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
   override func setUp() async throws {
-    defaults = UserDefaults(suiteName: "agent-panel-memory-\(UUID())")!
+    defaults = UserDefaults(suiteName: TestDefaults.name("agent-panel-memory-"))!
     memory = AgentPanelMemory(defaults: defaults, accountID: { "account-a" })
     trip = Workspace(title: "Trip")
     home = Workspace(title: "Home")

@@ -86,7 +86,7 @@ final class InternalPagesTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "internal-\(UUID())")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("internal-"))!))
     let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: actions.preferences,
                              history: nil)
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: true))
@@ -110,7 +110,7 @@ final class InternalPagesTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "internal-\(UUID())")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("internal-"))!))
     let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: actions.preferences,
                              history: nil)
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: true))
@@ -131,7 +131,7 @@ final class InternalPagesTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "internal-\(UUID())")!))
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("internal-"))!))
     let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: actions.preferences,
                              history: nil)
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: true))

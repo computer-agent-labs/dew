@@ -455,9 +455,9 @@ final class FirstLaunchIntroTests: XCTestCase {
   }
 
   func testPlaysOncePerProfile() throws {
-    let suite = "FirstLaunchIntroTests.\(UUID().uuidString)"
+    let suite = TestDefaults.name("FirstLaunchIntroTests.")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     let store = FirstLaunchIntroStore(defaults: defaults)
     XCTAssertTrue(store.isFirstLaunch(setupCompleted: false))
     XCTAssertFalse(store.isFirstLaunch(setupCompleted: true), "an existing profile that finished setup")

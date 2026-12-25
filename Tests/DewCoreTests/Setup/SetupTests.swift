@@ -18,7 +18,7 @@ final class SetupTests: XCTestCase {
     w2 = Fixture.workspace("Chrome window 2", in: library)
     library.currentWorkspace = w1
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "setup-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("setup-"))!),
                              effects: effects)
   }
 

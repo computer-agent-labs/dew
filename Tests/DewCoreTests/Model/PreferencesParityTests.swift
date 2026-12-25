@@ -8,12 +8,12 @@ final class PreferencesParityTests: XCTestCase {
   private var defaults: UserDefaults!
 
   override func setUp() async throws {
-    suite = "prefs-parity-\(UUID())"
+    suite = TestDefaults.name("prefs-parity-")
     defaults = UserDefaults(suiteName: suite)!
   }
 
   override func tearDown() async throws {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
   }
 
   // MARK: Tips: the one switch
@@ -183,9 +183,9 @@ final class PreferencesParityTests: XCTestCase {
     let fullAccess: Switch = ("Full access", \Preferences.agentsFullAccess, Preferences.Keys.agentsFullAccess)
     for (this, other) in [(commandLine, fullAccess), (fullAccess, commandLine)] {
       let (name, path, key) = this
-      let suite = "dew.tests.agent-switch-seal.\(UUID().uuidString)"
+      let suite = TestDefaults.name("dew.tests.agent-switch-seal.")
       let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-      defer { defaults.removePersistentDomain(forName: suite) }
+      defer { TestDefaults.clear(suite) }
       let seals = Preferences.AgentSwitchSeals(commandLine: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsCommandLine"),
                                                fullAccess: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsFullAccess"))
       func launch() -> Preferences {
@@ -211,9 +211,9 @@ final class PreferencesParityTests: XCTestCase {
   /// A launch that lets agents in unasked (dev copies, test runs) reads "Let agents control Dew" on without a seal, unless
   /// it was turned off; nothing written to the defaults stands in for the seal, and Full access still needs its own.
   func testOnlyTheLaunchConditionStandsInForTheCommandLineSeal() throws {
-    let suite = "dew.tests.agent-switch-launch.\(UUID().uuidString)"
+    let suite = TestDefaults.name("dew.tests.agent-switch-launch.")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     let seals = Preferences.AgentSwitchSeals(commandLine: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsCommandLine"),
                                              fullAccess: DewAgentAutoModeSeal(store: MemoryDewTokenStore(), purpose: "agentsFullAccess"))
     func launch(lettingAgentsIn: Bool) -> Preferences {
@@ -308,7 +308,7 @@ final class PreferencesParityTests: XCTestCase {
       ("past setup, flags not known yet", nil, nil, true, true, true),
     ]
     for r in rows {
-      defaults.removePersistentDomain(forName: suite)
+      TestDefaults.clear(suite)
       if let stored = r.stored { defaults.set(stored, forKey: Preferences.Keys.classicSidebar) }
       Preferences.prepareLaunch(in: defaults, flags: r.flags) { r.setup }
       XCTAssertEqual(Preferences.pinnedSectionEnabled(in: defaults), !r.on, r.label)

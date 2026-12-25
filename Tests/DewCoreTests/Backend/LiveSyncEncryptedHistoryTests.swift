@@ -1627,7 +1627,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
   /// (Reset account with a new key), which has no code yet. Not nows counted for the account by an earlier version count
   /// for the key it has.
   func testTheRecoveryCodeCardsNotNowsCountPerKey() async throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "nudge-\(UUID().uuidString)"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("nudge-")))
     try await a.start()
     try await rounds(a)
     let accountID = try XCTUnwrap(a.live.syncedAccountID)

@@ -37,7 +37,7 @@ final class DewAgentChatCommandsTests: XCTestCase {
     let library = BrowserLibrary()
     let workspace = Workspace(title: "W")
     library.addToWorkspaces(workspace)
-    let preferences = Preferences(defaults: UserDefaults(suiteName: "dew-agent-menu-\(UUID())")!)
+    let preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("dew-agent-menu-"))!)
     let actions = BrowserActions(library: library, preferences: preferences)
     let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: preferences, history: nil)
     let tab = try XCTUnwrap(actions.createTab(in: workspace, url: URL(string: "https://example.com")!, switchToTab: true))

@@ -26,7 +26,7 @@ final class DownloadLocationTests: XCTestCase {
   override func setUp() async throws {
     engine = MockBrowserEngine(loadDuration: .zero)
     let library = BrowserLibrary()
-    preferences = Preferences(defaults: UserDefaults(suiteName: "downloads-\(UUID())")!)
+    preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("downloads-"))!)
     let actions = BrowserActions(library: library, preferences: preferences)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: nil)
     host = Host()

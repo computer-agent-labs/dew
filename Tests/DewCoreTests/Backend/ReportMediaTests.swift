@@ -225,7 +225,7 @@ final class ReportMediaTests: XCTestCase {
 
   private func makeStore(_ transport: FakeDewTransport, uploader: FakeUploader) -> ReportsStore {
     let api = DewAPIClient(config: DewTestConfig.config, transport: transport)
-    let store = ReportsStore(api: api, token: { "dew_t" }, accountID: { "u_1" }, defaults: UserDefaults(suiteName: "ReportMediaTests-\(UUID().uuidString)")!)
+    let store = ReportsStore(api: api, token: { "dew_t" }, accountID: { "u_1" }, defaults: UserDefaults(suiteName: TestDefaults.name("ReportMediaTests-"))!)
     store.fileUploader = uploader
     return store
   }

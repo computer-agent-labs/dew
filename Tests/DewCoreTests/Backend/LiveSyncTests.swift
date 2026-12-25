@@ -304,7 +304,7 @@ final class LiveSyncRecordsTests: XCTestCase {
       XCTAssertTrue(joined.failed.isEmpty, "\(arrival): \(joined.failed)")
       XCTAssertNotNil(there.workspace(withID: ws.id)?.folder(withID: folder.id), "\(arrival)")
 
-      let actions = BrowserActions(library: here, preferences: Preferences(defaults: UserDefaults(suiteName: "sync-move-\(UUID())")!),
+      let actions = BrowserActions(library: here, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("sync-move-"))!),
                                    effects: RecordingEffects())
       XCTAssertTrue(actions.moveFolder(folder, to: other))
       let after = LiveSyncRecords.all(hereSources)
@@ -478,7 +478,7 @@ final class LiveSyncRecordsTests: XCTestCase {
   /// (third-party cookies, sign-in prompts, the notifications default) without a relaunch.
   func testAnotherMacsSwitchesAndNotificationSettingAreNamedInTheSummary() throws {
     let library = BrowserLibrary()
-    let preferences = Preferences(defaults: UserDefaults(suiteName: "live-switches-\(UUID())")!)
+    let preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("live-switches-"))!)
     preferences.allowThirdPartyCookies = false
     preferences.allowSignInPrompts = true
     preferences.notificationSetting = .all

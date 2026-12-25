@@ -66,7 +66,7 @@ final class FolderPersistenceTests: XCTestCase {
     b.setMembership(FolderMembership(folderID: folder.id, dividerID: divider.id))
     FolderLayout.normalize(ws)
     await store.waitForWrites()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "folders-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("folders-"))!),
                                  effects: RecordingEffects())
     XCTAssertTrue(actions.moveFolder(folder, to: other))
     await store.waitForWrites()

@@ -19,7 +19,7 @@ final class ReportsTests: XCTestCase {
 
   private func makeStore(_ transport: FakeDewTransport, token: String? = "dew_t", account: String? = "u_1",
                          defaults: UserDefaults? = nil) -> (ReportsStore, UserDefaults) {
-    let defaults = defaults ?? UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    let defaults = defaults ?? UserDefaults(suiteName: TestDefaults.name("ReportsTests-"))!
     let api = DewAPIClient(config: DewTestConfig.config, transport: transport)
     return (ReportsStore(api: api, token: { token }, accountID: { account }, defaults: defaults), defaults)
   }
@@ -182,7 +182,7 @@ final class ReportsTests: XCTestCase {
 
   func testTheFirstLookAfterCodesIsQuietWhateverWasNoticedByNumber() async {
     let transport = FakeDewTransport()
-    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("ReportsTests-"))!
     // What a Mac noticed before codes: by number, under the old key.
     defaults.set(["1": 1_000.0], forKey: "reports.noticed.u_1")
     transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, status: "needs_info", updatedAt: 1_000, unread: true)], "unread": 1]))
@@ -293,7 +293,7 @@ final class ReportsTests: XCTestCase {
 
   func testNoticesAreKeptPerAccount() async {
     let transport = FakeDewTransport()
-    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("ReportsTests-"))!
     transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000, unread: true)], "unread": 1]))
     let (ada, _) = makeStore(transport, account: "ada", defaults: defaults)
     var notices: [String] = []
@@ -434,7 +434,7 @@ final class ReportsTests: XCTestCase {
 
   func testAFixListedInWhatsNewRaisesNoToastToo() async throws {
     let transport = FakeDewTransport()
-    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("ReportsTests-"))!
     var fixedJSON = Self.reportJSON(number: 2, status: "fixed", updatedAt: 3_000, unread: true, fixedInBuild: 44)
     fixedJSON["fixedInVersion"] = "0.0.41"
     transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000)], "unread": 0]))
@@ -459,7 +459,7 @@ final class ReportsTests: XCTestCase {
   /// The fixes-only What's new (an update whose releases had no notes): what it does in each order of things.
   private func fixesStore() async throws -> (ReportsStore, FakeDewTransport, [String: Any]) {
     let transport = FakeDewTransport()
-    let defaults = UserDefaults(suiteName: "ReportsTests-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("ReportsTests-"))!
     transport.set("GET", "/v1/tickets", .json(["tickets": [Self.reportJSON(number: 1, updatedAt: 1_000)], "unread": 0]))
     let (store, _) = makeStore(transport, defaults: defaults)
     await store.refresh()   // the first look takes what's there

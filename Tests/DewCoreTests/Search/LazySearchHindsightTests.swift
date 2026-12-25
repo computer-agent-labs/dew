@@ -10,7 +10,7 @@ final class LazySearchHindsightTests: XCTestCase {
     var hits: [HindsightHit] = []
     var searches: [String] = []
     init(on: Bool) {
-      preferences = HindsightPreferences(defaults: UserDefaults(suiteName: "hindsight-\(UUID().uuidString)")!)
+      preferences = HindsightPreferences(defaults: UserDefaults(suiteName: TestDefaults.name("hindsight-"))!)
       preferences.settings.isOn = on
     }
     func turnOn() { preferences.settings.isOn = true }

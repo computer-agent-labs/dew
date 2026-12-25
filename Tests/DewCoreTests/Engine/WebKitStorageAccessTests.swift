@@ -120,7 +120,7 @@ final class WebKitStorageAccessTests: XCTestCase {
   /// settings list both engines' grants, one line per embedded site.
   func testTheRoutingEngineAsksBothEnginesForASitesCookies() {
     let chromium = MockBrowserEngine(loadDuration: .zero), webKit = MockBrowserEngine(loadDuration: .zero)
-    let routing = RoutingEngine(primary: chromium, defaults: UserDefaults(suiteName: "webkit-storage-\(UUID())")!) { webKit }
+    let routing = RoutingEngine(primary: chromium, defaults: UserDefaults(suiteName: TestDefaults.name("webkit-storage-"))!) { webKit }
     let site = URL(string: "https://fancode.com/live")!
     _ = routing.webKitEngine()
     routing.setThirdPartyCookies(true, onSite: site, profile: privatePage)

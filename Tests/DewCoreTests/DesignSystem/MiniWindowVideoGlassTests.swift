@@ -189,7 +189,7 @@ final class MiniWindowVideoGlassTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "mvg-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("mvg-"))!),
                                  effects: RecordingEffects())
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences,
                              history: HistoryStore(database: try AppDatabase.inMemory()))

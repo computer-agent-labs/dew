@@ -156,7 +156,7 @@ final class WebKitSiteDecisionsTests: XCTestCase {
   /// private profile's value is read from it when Chromium has none.
   func testTheRoutingEngineSendsSettingsToBothEngines() {
     let webKit = MockBrowserEngine(loadDuration: .zero)
-    let routing = RoutingEngine(primary: chromium, defaults: UserDefaults(suiteName: "webkit-site-\(UUID())")!) { webKit }
+    let routing = RoutingEngine(primary: chromium, defaults: UserDefaults(suiteName: TestDefaults.name("webkit-site-"))!) { webKit }
     routing.setContentSetting(.geolocation, origin: site, value: .block, profile: privatePage)  // before a WebKit page: dropped
     XCTAssertEqual(webKit.contentSetting(.geolocation, origin: site, profile: privatePage), .default)
     _ = routing.webKitEngine()

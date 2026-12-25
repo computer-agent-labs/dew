@@ -164,6 +164,13 @@
    moves the Mac's one pointer and keyboard state, shared with whoever else uses the Mac; `E2ERealInput` posts none of it
    in a background run and fails the test that tried, so a background run can share the Mac with a person, a
    foreground run and other background runs. Code, not comments.
+30. A test's own settings suite is named by `TestDefaults.name("label-")` (Tests/DewCoreTests/TestDefaults.swift), a
+   file in a temp folder, never by a literal with a UUID in it (`UserDefaults(suiteName: "label-\\(UUID())")`, or a
+   name kept in a variable the file passes as `suiteName:` or `forName:`), and is emptied with `TestDefaults.clear`,
+   never `removePersistentDomain(forName:)`, which leaves a suite named by a path as it was. The settings service keeps
+   a file in `~/Library/Preferences` for every suite with a plain name, and removing the domain leaves it there empty,
+   so each unit run leaves thousands behind for good, and a Mac that runs the tests daily piles up hundreds of
+   thousands. Tests/ and Private/Tests/, code, not comments.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -420,6 +427,38 @@ def real_input(rel, lines):
     return [(rel, i + 1, lines[i].strip(WHITESPACES), "posts input through the window server (the Mac's one pointer "
              "and keyboard): go through `E2ERealInput` (post / warp / associateMouse), which a background run refuses")
             for i in hit]
+
+
+# 30. Test settings suites: named by `TestDefaults.name`, never by a literal with a UUID.
+UUID_LITERAL = r'"(?:[^"\\]|\\.)*\\\(\s*UUID\(\)'
+SUITE_LITERAL = re.compile(r"\bsuiteName:\s*" + UUID_LITERAL)
+PATH_SUITE_REMOVED = re.compile(r"\bremovePersistentDomain\(forName:\s*(?:self\.)?(\w+)\s*\)")
+UUID_NAME_ASSIGNED = re.compile(r"\b(\w+)\s*(?::\s*String\s*)?=\s*" + UUID_LITERAL)
+
+
+def uuid_suite_names(rel, lines):
+    """A test's settings suite named by a literal with a UUID in it, rather than by `TestDefaults.name` (rule 30)."""
+    codes = [code_of(line) for line in lines]
+    text = "\n".join(codes)
+    found = []
+    for i, code in enumerate(codes):
+        named = SUITE_LITERAL.search(code)
+        if not named:
+            for m in UUID_NAME_ASSIGNED.finditer(code):
+                if re.search(r"\b(?:suiteName|forName):\s*(?:self\.)?" + re.escape(m.group(1)) + r"\b", text):
+                    named = m
+                    break
+        for m in PATH_SUITE_REMOVED.finditer(code):
+            if re.search(r"\b" + re.escape(m.group(1)) + r"\s*(?::\s*String\s*)?=\s*TestDefaults\.name\b", text):
+                found.append((rel, i + 1, lines[i].strip(WHITESPACES),
+                              "removes the domain of a TestDefaults suite, which a suite named by a path doesn't empty "
+                              "(its objects keep the old values): use TestDefaults.clear(name)"))
+        if named:
+            found.append((rel, i + 1, lines[i].strip(WHITESPACES),
+                          "names a settings suite with a UUID, which leaves a file in ~/Library/Preferences for every "
+                          "run (removing the domain leaves it empty): use TestDefaults.name(\"label-\"), a file in a "
+                          "temp folder"))
+    return found
 
 
 def float16(rel, lines):
@@ -1614,6 +1653,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
             findings += float16("../" + tests_dir + "/" + rel, test_lines)
             findings += file_path_lookups("../" + tests_dir + "/" + rel, test_lines)
             findings += real_input("../" + tests_dir + "/" + rel, test_lines)
+            findings += uuid_suite_names("../" + tests_dir + "/" + rel, test_lines)
     problems = []
     if own:
         problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]

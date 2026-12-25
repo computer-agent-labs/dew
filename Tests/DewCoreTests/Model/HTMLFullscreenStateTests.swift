@@ -16,7 +16,7 @@ final class HTMLFullscreenStateTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let prefs = Preferences(defaults: UserDefaults(suiteName: "fs-\(UUID())")!)
+    let prefs = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("fs-"))!)
     actions = BrowserActions(library: library, preferences: prefs)
     runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: prefs, history: nil)
   }

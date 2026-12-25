@@ -158,7 +158,7 @@ final class DewControlTests: XCTestCase {
     XCTAssertThrowsError(try DewSettings.set("nightly-updates", to: "on", env: env)) { error in
       XCTAssertEqual(error as? DewSettingError, .unavailable(key: "nightly-updates", reason: DewSettings.nightlyUnavailable))
     }
-    let defaults = UserDefaults(suiteName: "nightly-\(UUID())")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("nightly-"))!
     context.nightlyUpdatesDefaults = defaults
     XCTAssertFalse(DewSettings.isHidden("nightly-updates", env: env))
     XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "false", "off unless set otherwise")

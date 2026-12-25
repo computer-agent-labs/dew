@@ -27,7 +27,7 @@ final class MinimumBuildTests: XCTestCase {
   }
 
   func testTheLoopGuardHoldsOnlyOnTheBuildItWasChosenOn() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "MinimumBuildTests-\(UUID())"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("MinimumBuildTests-")))
     XCTAssertFalse(MinimumBuild.triedAtLaunch(currentBuild: 200, defaults: defaults))
     defaults.set(200, forKey: MinimumBuild.triedKey)
     XCTAssertTrue(MinimumBuild.triedAtLaunch(currentBuild: 200, defaults: defaults), "relaunched on the same build: the install didn't take")

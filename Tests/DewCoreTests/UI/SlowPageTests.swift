@@ -145,7 +145,7 @@ final class SlowPageTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "slow-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("slow-"))!),
                                  effects: RecordingEffects())
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
     let url = URL(string: "https://pending.test/hang")!
@@ -176,7 +176,7 @@ final class SlowPageTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "slow-commit-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("slow-commit-"))!),
                                  effects: RecordingEffects())
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
 
@@ -190,7 +190,7 @@ final class SlowPageTests: XCTestCase {
     let slowWS = Workspace(title: "W2")
     slowLibrary.addToWorkspaces(slowWS)
     slowLibrary.currentWorkspace = slowWS
-    let slowActions = BrowserActions(library: slowLibrary, preferences: Preferences(defaults: UserDefaults(suiteName: "slow-neg-\(UUID())")!),
+    let slowActions = BrowserActions(library: slowLibrary, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("slow-neg-"))!),
                                      effects: RecordingEffects())
     let slowRuntime = TabRuntime(engine: slowEngine, library: slowLibrary, actions: slowActions, preferences: slowActions.preferences, history: nil)
 
@@ -254,7 +254,7 @@ final class PageLoadDisplayTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "stalled-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("stalled-"))!),
                                  effects: RecordingEffects())
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
     let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://stalled.test/page")!, switchToTab: true))

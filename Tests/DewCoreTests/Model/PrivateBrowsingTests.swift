@@ -19,7 +19,7 @@ final class PrivateBrowsingTests: XCTestCase {
     incognito = Fixture.workspace("Private", in: library)
     incognito.isPrivate = true
     library.currentWorkspace = normal
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("private-"))!),
                              effects: RecordingEffects())
   }
 
@@ -179,7 +179,7 @@ final class PrivateBrowsingTests: XCTestCase {
     let records = LiveSyncRecords.all(LiveSyncSources(library: restored))
     XCTAssertFalse(records.values.contains { $0["url"]?.string == "https://secret.example/" })
     XCTAssertNil(records[LiveRecordKey(LiveSyncRecords.workspace, incognito.id.uuidString)])
-    let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
+    let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("private-"))!),
                                          effects: RecordingEffects())
     XCTAssertFalse(restoredActions.canMove(page, to: try XCTUnwrap(restored.workspace(withID: normal.id))))
 
@@ -453,7 +453,7 @@ final class PrivateBrowsingTests: XCTestCase {
     XCTAssertFalse(records.values.contains { $0["url"]?.string == "https://secret.example/" })
 
     // Unarchived: incognito again.
-    let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: "private-\(UUID())")!),
+    let restoredActions = BrowserActions(library: restored, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("private-"))!),
                                          effects: RecordingEffects())
     restoredActions.unarchiveWorkspace(archived)
     XCTAssertTrue(restored.workspaces.contains(archived))

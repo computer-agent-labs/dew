@@ -91,7 +91,7 @@ final class ShelvesTests: XCTestCase {
     ws.primaryTab = fresh
     XCTAssertTrue(fresh.isFreshNewPage)
     let effects = RecordingEffects()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "shelves-\(UUID())")!), effects: effects)
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("shelves-"))!), effects: effects)
     let docs = docsShelf(in: library)
     let earlier = Fixture.tab("https://closed.com", title: "closed", in: ws)
     actions.removingTab(earlier, userInitiated: false, canUndo: false)
@@ -167,7 +167,7 @@ final class ShelvesTests: XCTestCase {
     let mine = Fixture.tab("https://mine.com", title: "mine", in: ws)
     ws.primaryTab = mine
     let effects = RecordingEffects()
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "shelves-\(UUID())")!), effects: effects)
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("shelves-"))!), effects: effects)
     let docs = docsShelf(in: library)
     let before = library.shelfItems
     let source = try XCTUnwrap(library.shelfOpenSource(docs.id))
@@ -600,7 +600,7 @@ final class ShelvesTests: XCTestCase {
   func testATabsNameBelongsToThePageItWasGivenOn() {
     let library = BrowserLibrary()
     let ws = Fixture.workspace("Home", in: library)
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "shelves-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("shelves-"))!),
                                  effects: RecordingEffects())
     let tab = Fixture.tab("https://a.example/one", title: "One", in: ws)
     actions.renameTab(tab, as: "  My name ")

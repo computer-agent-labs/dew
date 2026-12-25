@@ -59,7 +59,7 @@ final class TabRuntimeTests: XCTestCase {
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "rt-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("rt-"))!), effects: effects)
     db = try AppDatabase.inMemory()
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: HistoryStore(database: db))
     host = Host()

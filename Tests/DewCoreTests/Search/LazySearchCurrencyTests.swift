@@ -175,7 +175,7 @@ final class LazySearchCurrencyTests: XCTestCase {
   }
 
   func testStartLooksAfterLaunchThenEveryCheckAndStopsOnStop() async throws {
-    let defaults = UserDefaults(suiteName: "CurrencyRates-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("CurrencyRates-"))!
     let transport = FakeDewTransport()
     transport.set("GET", "/v1/rates", ratesJSON("2026-11-12"))
     var clock = now
@@ -202,7 +202,7 @@ final class LazySearchCurrencyTests: XCTestCase {
   }
 
   func testTheTableIsFetchedAtMostOnceADayAndKeptOffline() async {
-    let defaults = UserDefaults(suiteName: "CurrencyRates-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("CurrencyRates-"))!
     let transport = FakeDewTransport()
     transport.set("GET", "/v1/rates", ratesJSON("2026-11-12"))
     var clock = now

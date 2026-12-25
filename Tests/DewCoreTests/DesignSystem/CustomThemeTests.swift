@@ -205,7 +205,7 @@ final class CustomThemeTests: XCTestCase {
 
   @MainActor
   func testPreferencesKeepTheCustomTheme() {
-    let defaults = UserDefaults(suiteName: "custom-theme-\(UUID())")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("custom-theme-"))!
     let preferences = Preferences(defaults: defaults)
     XCTAssertEqual(preferences.customTheme, .default)
     preferences.customTheme = CustomTheme.gradientPresets[2].theme

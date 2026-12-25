@@ -10,12 +10,12 @@ final class HighRefreshRateTests: XCTestCase {
   private var defaults: UserDefaults!
 
   override func setUp() async throws {
-    suite = "high-refresh-rate-\(UUID())"
+    suite = TestDefaults.name("high-refresh-rate-")
     defaults = UserDefaults(suiteName: suite)!
   }
 
   override func tearDown() async throws {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
   }
 
   // MARK: The rule

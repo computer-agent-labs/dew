@@ -55,7 +55,7 @@ final class LinkPreviewTests: XCTestCase {
     let ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let prefs = Preferences(defaults: UserDefaults(suiteName: "link-\(UUID())")!)
+    let prefs = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("link-"))!)
     XCTAssertFalse(prefs.showLinksOnHover, "default: off")
     let actions = BrowserActions(library: library, preferences: prefs)
     let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: prefs, history: nil)

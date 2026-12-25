@@ -70,7 +70,7 @@ final class HindsightRulesTests: XCTestCase {
 
   @MainActor
   func testPreferencesAreOffUntilTurnedOn() {
-    let defaults = UserDefaults(suiteName: "hindsight-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("hindsight-"))!
     let preferences = HindsightPreferences(defaults: defaults)
     XCTAssertFalse(preferences.settings.isOn)
     preferences.settings.isOn = true

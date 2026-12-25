@@ -179,9 +179,9 @@ final class ImportExtensionDataTests: XCTestCase {
   }
 
   private func freshDefaults() -> UserDefaults {
-    let name = "ImportExtensionDataTests-\(UUID().uuidString)"
+    let name = TestDefaults.name("ImportExtensionDataTests-")
     let defaults = UserDefaults(suiteName: name)!
-    addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+    addTeardownBlock { TestDefaults.clear(name) }
     return defaults
   }
 

@@ -18,7 +18,7 @@ final class ClassicSidebarTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    preferences = Preferences(defaults: UserDefaults(suiteName: "classic-sidebar-\(UUID())")!)
+    preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("classic-sidebar-"))!)
     actions = BrowserActions(library: library, preferences: preferences, effects: effects)
   }
 

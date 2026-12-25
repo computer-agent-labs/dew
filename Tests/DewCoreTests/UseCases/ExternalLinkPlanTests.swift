@@ -308,7 +308,7 @@ final class LinkRuleActionsTests: XCTestCase {
     home = Fixture.workspace("Home", in: library)
     library.currentWorkspace = home
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "link-rules-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("link-rules-"))!),
                              effects: effects)
   }
 

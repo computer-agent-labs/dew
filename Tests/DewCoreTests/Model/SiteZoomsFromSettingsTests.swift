@@ -19,7 +19,7 @@ final class SiteZoomsFromSettingsTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    defaults = UserDefaults(suiteName: "zoom-\(UUID())")!
+    defaults = UserDefaults(suiteName: TestDefaults.name("zoom-"))!
     let prefs = Preferences(defaults: defaults)
     actions = BrowserActions(library: library, preferences: prefs)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: prefs, history: nil)

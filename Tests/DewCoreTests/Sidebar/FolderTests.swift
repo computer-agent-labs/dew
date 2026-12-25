@@ -15,7 +15,7 @@ final class FolderLayoutTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "folders-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("folders-"))!), effects: effects)
   }
 
   @discardableResult

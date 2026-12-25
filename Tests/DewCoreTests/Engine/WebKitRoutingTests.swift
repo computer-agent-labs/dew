@@ -18,7 +18,7 @@ final class WebKitRoutingTests: XCTestCase {
   private var opened: [(URL, String)] = []
 
   override func setUp() async throws {
-    defaults = try XCTUnwrap(UserDefaults(suiteName: "webkit-routing-\(UUID())"))
+    defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("webkit-routing-")))
     chromium = MockBrowserEngine(loadDuration: .zero)
     webKit = MockBrowserEngine(loadDuration: .zero)
     webKitMade = 0
@@ -1468,7 +1468,7 @@ final class WebKitRoutingTests: XCTestCase {
   /// reuses keeps the last flag; off is only the automatic switch), and an engine without WebKit pages watches nothing.
   func testANewAccountsRuntimeSetsTheWatch() throws {
     chromium.setProtectedPlaybackWatch(false)
-    let off = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: "webkit-routing-\(UUID())")))
+    let off = Preferences(defaults: try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("webkit-routing-"))))
     off.playProtectedVideoWithWebKit = false  // that account turned it off (on by default)
     _ = TabRuntime(engine: routing, library: library, actions: actions, preferences: off, history: nil)
     XCTAssertTrue(chromium.protectedPlaybackWatch)

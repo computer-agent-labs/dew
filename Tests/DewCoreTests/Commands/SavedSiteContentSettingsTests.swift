@@ -112,7 +112,7 @@ final class SavedSiteContentSettingsTests: XCTestCase {
   /// first run's Allow cleared when it's used in the third; a prompt's answer given there since stays. And a launch
   /// with nothing changed writes nothing, only checks.
   func testAProfileUnusedWhileARowChangedIsClearedWhenUsedAgain() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "saved-sites-\(UUID())"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("saved-sites-")))
     let maps = row("maps.example", location: .always)
     let shop = row("shop.example", notifications: .deny)
     rows = [maps, shop]

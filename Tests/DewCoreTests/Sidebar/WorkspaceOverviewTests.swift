@@ -18,7 +18,7 @@ final class WorkspaceOverviewTests: XCTestCase {
     work = Fixture.workspace("Work", in: library)
     library.currentWorkspace = home
     effects = RecordingEffects()
-    preferences = Preferences(defaults: UserDefaults(suiteName: "overview-\(UUID())")!)
+    preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("overview-"))!)
     actions = BrowserActions(library: library, preferences: preferences, effects: effects)
   }
 

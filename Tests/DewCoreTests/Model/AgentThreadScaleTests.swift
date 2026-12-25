@@ -17,7 +17,7 @@ final class AgentThreadScaleTests: XCTestCase {
     library = Fixture.library()
     home = Fixture.workspace("Trip", in: library)
     library.currentWorkspace = home
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agent-scale-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("agent-scale-"))!),
                              effects: RecordingEffects())
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     actions.agentClock = { t0 }

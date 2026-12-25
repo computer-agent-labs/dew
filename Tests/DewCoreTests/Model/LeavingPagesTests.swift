@@ -57,7 +57,7 @@ final class LeavingPagesTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "leave-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("leave-"))!),
                              effects: RecordingEffects())
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
     host = Host()

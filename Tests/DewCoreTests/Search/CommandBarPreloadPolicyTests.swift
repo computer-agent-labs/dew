@@ -142,7 +142,7 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
 
     let engine = MockBrowserEngine(loadDuration: .zero)
     let library = BrowserLibrary()
-    let defaults = UserDefaults(suiteName: "preload-test-\(UUID())")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("preload-test-"))!
     let preferences = Preferences(defaults: defaults)
     let actions = BrowserActions(library: library, preferences: preferences)
     let workspace = actions.createWorkspace(title: "Main", icon: "globe")
@@ -523,7 +523,7 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
 
     let engine = MockBrowserEngine(loadDuration: .zero)
     let library = BrowserLibrary()
-    let defaults = UserDefaults(suiteName: "preload-cmdl-test-\(UUID())")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("preload-cmdl-test-"))!
     let preferences = Preferences(defaults: defaults)
     let actions = BrowserActions(library: library, preferences: preferences)
     let workspace = actions.createWorkspace(title: "Main", icon: "globe")

@@ -62,9 +62,9 @@ final class AccountSwitchTests: XCTestCase {
 
   func testAStoppedBackendRunsNothingAndLetsGoOfTheApp() async throws {
     let transport = FakeDewTransport()
-    let suite = "account-switch-\(UUID().uuidString)"
+    let suite = TestDefaults.name("account-switch-")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     var profile = DewAccount.Profile(email: "ann@x.com")
     profile.userID = "ann"
     defaults.set(try JSONEncoder().encode(profile), forKey: DewAccount.profileDefaultsKey)

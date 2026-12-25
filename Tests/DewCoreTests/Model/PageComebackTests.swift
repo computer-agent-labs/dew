@@ -22,7 +22,7 @@ final class PageComebackTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "cb-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("cb-"))!),
                              effects: RecordingEffects())
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences,
                          history: HistoryStore(database: try AppDatabase.inMemory()))

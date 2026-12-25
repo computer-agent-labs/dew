@@ -13,7 +13,7 @@ final class TabDragRulesTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "drag-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("drag-"))!), effects: effects)
   }
 
   @discardableResult
@@ -987,7 +987,7 @@ final class BrowserActionsTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "actions-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("actions-"))!), effects: effects)
     actions.clock = { [unowned self] in self.now }
   }
 
@@ -1088,7 +1088,7 @@ final class BrowserActionsTests: XCTestCase {
     // The same through the app's own Undo stack (`UndoStack`, as `AppEffects` registers to it), which takes the step
     // off before it runs: an agent's ⌘Z leaves it there; the person's keeps the page loaded again.
     let app = UndoStackEffects()
-    let appActions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "keep-undo-\(UUID())")!),
+    let appActions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("keep-undo-"))!),
                                     effects: app)
     appActions.setKeepLoaded(false, for: third)
     XCTAssertFalse(third.keepLoaded)

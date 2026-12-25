@@ -336,7 +336,7 @@ final class TagShelvesTests: XCTestCase {
     let library = Fixture.library()
     let ws = Fixture.workspace("Home", in: library)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("tagshelves-"))!),
                                  effects: RecordingEffects())
     let shelf = library.addShelf(title: "Work", at: t0)
     library.addShelfItems([
@@ -361,7 +361,7 @@ final class TagShelvesTests: XCTestCase {
     let library = Fixture.library()
     let ws = Fixture.workspace("Home", in: library)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("tagshelves-"))!),
                                  effects: RecordingEffects())
     let shelf = library.addShelf(title: "Work", at: t0)
     let renamedURL = URL(string: "https://renamed.example")!, plainURL = URL(string: "https://plain.example")!
@@ -388,7 +388,7 @@ final class TagShelvesTests: XCTestCase {
     let library = Fixture.library()
     let ws = Fixture.workspace("Home", in: library)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("tagshelves-"))!),
                                  effects: RecordingEffects())
     let shelf = library.addShelf(title: "Work", at: t0)
     library.addShelfItems([ShelfItem(parentID: shelf.id, sortKey: 1, kind: .page, title: "My GitHub",
@@ -453,7 +453,7 @@ final class TagShelvesTests: XCTestCase {
     let library = Fixture.library()
     let ws = Fixture.workspace("Home", in: library)
     library.currentWorkspace = ws
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("tagshelves-"))!),
                                  effects: RecordingEffects())
     let tab = Fixture.tab("https://a.example/one", in: ws)
     let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,

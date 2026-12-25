@@ -29,13 +29,13 @@ final class EarlierNamesTests: XCTestCase {
   override func setUp() async throws {
     root = fm.temporaryDirectory.appendingPathComponent("earlier-names-\(UUID().uuidString)", isDirectory: true)
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
-    suite = "earlier-names-\(UUID().uuidString)"
+    suite = TestDefaults.name("earlier-names-")
     defaults = UserDefaults(suiteName: suite)
   }
 
   override func tearDown() async throws {
     try? fm.removeItem(at: root)
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
   }
 
   private func write(_ path: String, _ text: String = "x") throws {

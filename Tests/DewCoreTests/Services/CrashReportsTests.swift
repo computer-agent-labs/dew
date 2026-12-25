@@ -80,7 +80,7 @@ final class CrashReportsTests: XCTestCase {
   // MARK: Pages counted by the run itself
 
   func testPageCrashesAreCountedForTheRunAsTheyHappen() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "crash-reports-\(UUID())"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("crash-reports-")))
     XCTAssertNil(CrashReports.recordLaunch(Self.run, in: defaults), "a profile's first launch")
     let at = Date()
     CrashReports.notePageCrash(in: Self.run, reason: "oom", at: at.addingTimeInterval(-60), defaults: defaults)
@@ -108,7 +108,7 @@ final class CrashReportsTests: XCTestCase {
   }
 
   func testARunRecordedBeforeReasonsWereKeptStillComesBack() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "crash-reports-\(UUID())"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("crash-reports-")))
     // A record as an earlier version stored it: no reasons.
     var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(Self.run)) as? [String: Any])
     old["pageCrashes"] = 1
@@ -122,7 +122,7 @@ final class CrashReportsTests: XCTestCase {
   }
 
   func testThePreviousRunsSummaryIsKeptUntilTheNextLook() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "crash-reports-\(UUID())"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("crash-reports-")))
     let summary = CrashReports.summary(of: [try XCTUnwrap(report("Retired/Dew-2026-10-29-010506.ips"))], in: Self.run)
     XCTAssertNotNil(summary)
     CrashReports.storePreviousRunSummary(summary, in: defaults)

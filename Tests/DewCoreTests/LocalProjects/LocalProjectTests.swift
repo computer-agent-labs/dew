@@ -431,9 +431,9 @@ final class LocalProjectTests: XCTestCase {
 
   @MainActor
   func testPortMemory() throws {
-    let suite = "LocalProjectTests.\(UUID().uuidString)"
+    let suite = TestDefaults.name("LocalProjectTests.")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     let memory = LocalPortMemory(defaults: defaults)
     let localhost = LocalAddress(host: "localhost", port: 5173)
     let seen = Date(timeIntervalSince1970: 1_000)

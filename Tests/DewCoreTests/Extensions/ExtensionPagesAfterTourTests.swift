@@ -20,7 +20,7 @@ final class ExtensionPagesAfterTourTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    defaults = UserDefaults(suiteName: "pages-after-tour-\(UUID())")!
+    defaults = UserDefaults(suiteName: TestDefaults.name("pages-after-tour-"))!
     actions = BrowserActions(library: library, preferences: Preferences(defaults: defaults), effects: RecordingEffects())
     tourHolds = true
     folderPageWaits = false

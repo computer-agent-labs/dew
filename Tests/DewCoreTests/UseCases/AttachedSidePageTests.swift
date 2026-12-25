@@ -19,7 +19,7 @@ final class AttachedSidePageTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    preferences = Preferences(defaults: UserDefaults(suiteName: "attach-\(UUID())")!)
+    preferences = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("attach-"))!)
     actions = BrowserActions(library: library, preferences: preferences, effects: effects)
   }
 

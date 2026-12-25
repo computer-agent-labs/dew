@@ -15,7 +15,7 @@ final class AgentHubRowsTests: XCTestCase {
     home = Fixture.workspace("Home", in: library)
     library.currentWorkspace = home
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agent-hub-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("agent-hub-"))!),
                              effects: effects)
   }
 

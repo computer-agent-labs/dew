@@ -145,7 +145,7 @@ final class LocalPageErrorTests: XCTestCase {
   }
 
   func testWatchingIsOptInPerProject() {
-    let defaults = UserDefaults(suiteName: "LocalPageErrorTests.\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("LocalPageErrorTests."))!
     let list = LocalErrorWatchList(defaults: defaults)
     XCTAssertFalse(list.watches(folder), "off until the person turns it on")
     // What reads it redraws when the switch flips (the card's errors section).

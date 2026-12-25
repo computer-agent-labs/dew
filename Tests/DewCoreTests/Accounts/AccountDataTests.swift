@@ -1214,14 +1214,14 @@ final class DewAccountDataTests: XCTestCase {
 
   override func setUp() async throws {
     transport = FakeDewTransport()
-    suite = "dew-account-data-tests-\(UUID().uuidString)"
+    suite = TestDefaults.name("dew-account-data-tests-")
     defaults = UserDefaults(suiteName: suite)
     root = FileManager.default.temporaryDirectory.appendingPathComponent("account-data-\(UUID().uuidString)", isDirectory: true)
     folders = AccountDataFolders(root: root)
   }
 
   override func tearDown() async throws {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
     try? FileManager.default.removeItem(at: root)
   }
 

@@ -9,12 +9,12 @@ final class ButtonLayoutTests: XCTestCase {
   private var defaults: UserDefaults!
 
   override func setUp() async throws {
-    suite = "button-layout-\(UUID())"
+    suite = TestDefaults.name("button-layout-")
     defaults = UserDefaults(suiteName: suite)!
   }
 
   override func tearDown() async throws {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
   }
 
   private let copyLink = CommandID.copyLinkMainPage

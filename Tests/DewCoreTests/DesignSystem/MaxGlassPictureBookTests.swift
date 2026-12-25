@@ -76,9 +76,9 @@ final class MaxGlassPictureBookTests: XCTestCase {
 
   /// The looks a launch prewarms follow the saved theme as `Palette` resolves it, not only the Mac's appearance.
   @MainActor func testLaunchLooksFollowTheTheme() throws {
-    let suite = "MaxGlassPictureBookTests.\(UUID().uuidString)"
+    let suite = TestDefaults.name("MaxGlassPictureBookTests.")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     func looks(_ systemIsDark: Bool) -> [Bool] { MaxGlassWallpaper.launchLooks(defaults: defaults, systemIsDark: systemIsDark) }
     XCTAssertEqual(looks(false), [false, true], "nothing saved: Magic, the Mac's look first, then the other")
     defaults.set("dark", forKey: Preferences.Keys.colorScheme)

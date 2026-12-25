@@ -13,7 +13,7 @@ final class AgentsWorkspaceTests: XCTestCase {
     library = Fixture.library()
     home = Fixture.workspace("Home", in: library)
     library.currentWorkspace = home
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agents-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("agents-"))!),
                              effects: RecordingEffects())
   }
 

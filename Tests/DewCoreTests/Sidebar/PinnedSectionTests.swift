@@ -16,7 +16,7 @@ final class PinnedSectionTests: XCTestCase {
     ws = Fixture.workspace("W", in: library)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "locked-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("locked-"))!), effects: effects)
   }
 
   @discardableResult

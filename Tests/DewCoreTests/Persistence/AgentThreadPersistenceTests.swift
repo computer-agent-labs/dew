@@ -19,7 +19,7 @@ final class AgentThreadPersistenceTests: XCTestCase {
     store.startAutosave()
     home = Fixture.workspace("Home", in: library)
     library.currentWorkspace = home
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agent-threads-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("agent-threads-"))!),
                              effects: RecordingEffects())
   }
 

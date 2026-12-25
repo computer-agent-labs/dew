@@ -32,7 +32,7 @@ final class LeftoverPagesTests: XCTestCase {
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "leftover-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("leftover-"))!), effects: effects)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
     host = Host()
     runtime.host = host

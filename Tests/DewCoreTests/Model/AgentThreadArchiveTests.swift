@@ -19,7 +19,7 @@ final class AgentThreadArchiveTests: XCTestCase {
     home = Fixture.workspace("Trip", in: library)
     library.currentWorkspace = home
     fx = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agent-archive-\(UUID())")!),
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("agent-archive-"))!),
                              effects: fx)
     let start = t0
     actions.agentClock = { start }
@@ -325,7 +325,7 @@ final class AgentThreadArchiveTests: XCTestCase {
   /// The workspace a thread was started from archived or deleted: its threads stay in the hub with their sign-ins, and
   /// its panel pointer is forgotten (`BrowserLibrary.onWorkspaceLeft`).
   func testSourceWorkspaceArchivedOrDeletedClearsItsPointer() throws {
-    let memory = AgentPanelMemory(defaults: UserDefaults(suiteName: "agent-archive-memory-\(UUID())")!, accountID: { "a" })
+    let memory = AgentPanelMemory(defaults: UserDefaults(suiteName: TestDefaults.name("agent-archive-memory-"))!, accountID: { "a" })
     library.onWorkspaceLeft = { memory.clear(usedIn: $0) }
     let other = Fixture.workspace("Elsewhere", in: library)
     library.currentWorkspace = other
@@ -354,7 +354,7 @@ final class AgentThreadArchiveTests: XCTestCase {
   /// pointer is cleared all the same, the hub thread and its profile kept, and the restored workspace's panel opens on its
   /// list.
   func testSetUpOrSyncedArchiveClearsThePointerToo() throws {
-    let memory = AgentPanelMemory(defaults: UserDefaults(suiteName: "agent-archive-sync-\(UUID())")!, accountID: { "a" })
+    let memory = AgentPanelMemory(defaults: UserDefaults(suiteName: TestDefaults.name("agent-archive-sync-"))!, accountID: { "a" })
     library.onWorkspaceLeft = { memory.clear(usedIn: $0) }
     let other = Fixture.workspace("Elsewhere", in: library)
     library.currentWorkspace = other
@@ -414,7 +414,7 @@ final class AgentThreadArchiveTests: XCTestCase {
     let b = try SessionStore.loadLibrary(from: dbB)
     XCTAssertTrue(b.agentThreads.isEmpty, "account B's database has none of A's threads")
 
-    let defaults = UserDefaults(suiteName: "agent-archive-accounts-\(UUID())")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("agent-archive-accounts-"))!
     let memoryA = AgentPanelMemory(defaults: defaults, accountID: { "a" })
     let memoryB = AgentPanelMemory(defaults: defaults, accountID: { "b" })
     memoryA.noteUse(of: thread.id, in: home.id, at: t0)

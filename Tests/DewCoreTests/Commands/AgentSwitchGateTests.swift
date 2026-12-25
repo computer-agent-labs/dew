@@ -123,9 +123,9 @@ final class AgentSwitchGateTests: XCTestCase {
   }
 
   func testTheQuietHoldsAcrossARelaunch() throws {
-    let suite = "AgentSwitchGateTests-\(UUID().uuidString)"
+    let suite = TestDefaults.name("AgentSwitchGateTests-")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     XCTAssertEqual(AgentSwitchGate(defaults: defaults), AgentSwitchGate(), "nothing saved: asks at once")
     var gate = AgentSwitchGate()
     gate.declined(at: now)

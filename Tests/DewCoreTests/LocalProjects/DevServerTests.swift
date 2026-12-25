@@ -79,7 +79,7 @@ final class DevServerTests: XCTestCase {
   }
 
   func testTheFirstStartOfACommandAsksAndWhatsKeptAtLaunch() {
-    let defaults = UserDefaults(suiteName: "DevServerTests.\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("DevServerTests."))!
     let memory = DevServerMemory(defaults: defaults)
     XCTAssertFalse(memory.hasAgreed("bun run dev", in: "/code/storefront"))
     memory.agree("bun run dev", in: "/code/storefront")

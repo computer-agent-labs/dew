@@ -289,9 +289,9 @@ final class ErrorPageContentTests: XCTestCase {
   /// A best score and sound switch kept before the game's rename (its former keys) carry over to its own keys,
   /// once, and never over a value the new keys already have.
   func testTheGamesSavedScoreAndSoundCarryOverFromItsFormerKeys() throws {
-    let suite = "RaccoonGameKeys.\(UUID().uuidString)"
+    let suite = TestDefaults.name("RaccoonGameKeys.")
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { TestDefaults.clear(suite) }
     defaults.set(4200, forKey: "FindTheRaccoon.best")
     defaults.set(true, forKey: "FindTheRaccoon.sound")
     RaccoonGame.carryFormerKeys(defaults)

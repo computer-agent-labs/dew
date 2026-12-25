@@ -493,7 +493,7 @@ final class UpdatesTests: XCTestCase {
   }
 
   func testThisMacsGroupIsSparklesIdentifierModSeven() {
-    let defaults = UserDefaults(suiteName: "UpdatesTests.group.\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("UpdatesTests.group."))!
     XCTAssertEqual(AppcastFeed.updateGroup(defaults: defaults), 6, "before Sparkle picked one: the last group")
     defaults.set(NSNumber(value: UInt32(4_000_000_005)), forKey: "SUUpdateGroupIdentifier")
     XCTAssertEqual(AppcastFeed.updateGroup(defaults: defaults), Int(4_000_000_005 % 7))
@@ -501,7 +501,7 @@ final class UpdatesTests: XCTestCase {
 
   // MARK: Nightly updates
 
-  private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "UpdatesTests.nightly.\(UUID().uuidString)")! }
+  private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: TestDefaults.name("UpdatesTests.nightly."))! }
 
   func testNightlyIsOffForAFreshInstallAndKeepsAnInstallsStoredValue() {
     let defaults = freshDefaults()

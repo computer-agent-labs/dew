@@ -20,7 +20,7 @@ final class LazySearchModelTests: XCTestCase {
 
   /// A server, as a build with one has: reports (Customer support, Report a problem) need it (`serverCommands`).
   private func withServer() {
-    let defaults = UserDefaults(suiteName: "LazySearchServer-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("LazySearchServer-"))!
     env.backend = DewBackend(config: DewTestConfig.config, transport: FakeDewTransport(), tokenStore: MemoryDewTokenStore(), defaults: defaults)
   }
 
@@ -1796,7 +1796,7 @@ final class LazySearchModelTests: XCTestCase {
   }
 
   func testTidysInstructionsShowCutShortOnOneLine() {
-    let defaults = UserDefaults(suiteName: "LazySearchTidyText-\(UUID().uuidString)")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("LazySearchTidyText-"))!
     env.backend = DewBackend(config: DewTestConfig.config, transport: FakeDewTransport(), tokenStore: MemoryDewTokenStore(), defaults: defaults)
     env.backend?.dewAgentSettings.tidyInstructions = "Keep GitHub and Linear together.\n" + String(repeating: "Group the rest by project. ", count: 18)
     let model = makeModel()

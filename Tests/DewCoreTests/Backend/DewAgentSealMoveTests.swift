@@ -12,12 +12,12 @@ final class DewAgentSealMoveTests: XCTestCase {
 
   override func setUp() {
     super.setUp()
-    suite = "DewAgentSealMoveTests-\(UUID().uuidString)"
+    suite = TestDefaults.name("DewAgentSealMoveTests-")
     defaults = UserDefaults(suiteName: suite)
   }
 
   override func tearDown() {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
     super.tearDown()
   }
 

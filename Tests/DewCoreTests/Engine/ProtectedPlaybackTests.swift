@@ -168,7 +168,7 @@ final class ProtectedPlaybackTests: XCTestCase {
   // MARK: Saved failures
 
   func testSavedFailuresArePerProfileAndClearedWhenDewUpdates() throws {
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: "webkit-failures-\(UUID())"))
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: TestDefaults.name("webkit-failures-")))
     let a = WebKitPlaybackFailures(defaults: defaults, build: "1.0(10)")
     a.save(site: "netflix.com", profile: .shared)
     XCTAssertTrue(a.failed(site: "netflix.com", profile: .shared))

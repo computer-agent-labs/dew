@@ -7,12 +7,12 @@ final class CrashNoteTests: XCTestCase {
   private var suite: String!
 
   override func setUp() {
-    suite = "crash-note-tests-\(UUID().uuidString)"
+    suite = TestDefaults.name("crash-note-tests-")
     defaults = UserDefaults(suiteName: suite)
   }
 
   override func tearDown() {
-    defaults.removePersistentDomain(forName: suite)
+    TestDefaults.clear(suite)
   }
 
   private let runA = Date(timeIntervalSinceReferenceDate: 815_000_000)

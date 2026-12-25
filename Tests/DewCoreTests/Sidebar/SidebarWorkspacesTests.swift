@@ -40,7 +40,7 @@ final class SidebarWorkspacesTests: XCTestCase {
   /// ⌘1…⌘9: Agent hub comes after the person's, so no number of the person's workspaces moves.
   func testNumbersOfThePersonsWorkspacesDontMove() {
     library.currentWorkspace = a
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "sidebar-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("sidebar-"))!),
                                  effects: RecordingEffects())
     actions.goToWorkspace(number: 2)
     XCTAssertTrue(library.currentWorkspace === b)
@@ -53,7 +53,7 @@ final class SidebarWorkspacesTests: XCTestCase {
   /// ⌥⌘↓ on the person's last workspace doesn't pass Agent hub, and the hub itself doesn't move.
   func testMovingAWorkspaceDownStopsBeforeAgentHub() {
     library.currentWorkspace = b
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "sidebar-\(UUID())")!),
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("sidebar-"))!),
                                  effects: RecordingEffects())
     actions.moveWorkspaceDown(b)
     XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.agentsTitle], "nothing after B but the hub")

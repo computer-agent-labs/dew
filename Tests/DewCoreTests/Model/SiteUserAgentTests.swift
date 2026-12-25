@@ -18,7 +18,7 @@ final class SiteUserAgentTests: XCTestCase {
     ws = Workspace(title: "W")
     library.addToWorkspaces(ws)
     library.currentWorkspace = ws
-    let prefs = Preferences(defaults: UserDefaults(suiteName: "ua-\(UUID())")!)
+    let prefs = Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("ua-"))!)
     actions = BrowserActions(library: library, preferences: prefs)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: prefs, history: nil)
   }

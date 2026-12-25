@@ -24,7 +24,7 @@ final class MultipleWindowsTests: XCTestCase {
     library.currentWorkspace = a
     library.otherWindowsWorkspaces = [b]
     effects = RecordingEffects()
-    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "windows-\(UUID())")!), effects: effects)
+    actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: TestDefaults.name("windows-"))!), effects: effects)
   }
 
   /// A page closed, then its window: with the workspace in no window, the first Undo shows it in a
@@ -182,7 +182,7 @@ final class MultipleWindowsTests: XCTestCase {
   /// A small window opening behind the active one hides its own sidebar, and the active window's stays as it was; each
   /// window's layout comes back as its own, active or not.
   func testEachWindowsLayoutComesBackAsItsOwn() {
-    let defaults = UserDefaults(suiteName: "windows-layout-save-\(UUID())")!
+    let defaults = UserDefaults(suiteName: TestDefaults.name("windows-layout-save-"))!
     let (a, b) = (UUID(), UUID())
     let active = LayoutState(store: ShellLayoutStore(defaults: defaults, windowID: a))
     active.updateWindowWidth(1400)
