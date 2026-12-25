@@ -14,11 +14,26 @@ extension DewCommands {
   /// the same rule that judged it. Needs `pageHelpers`.
   static let gateFacts = #"""
     const gateFacts = (el) => {
-      const cardWords = /card.?number|cc-?num|cvc|cvv|csc|security.?code|expir/i;
+      // A card field by whole words of its name, id, placeholder or label (cardNumber, cc_num, CVC2, Expires), so
+      // "account number" and "accession number" aren't one.
+      const paymentAutocomplete = /^cc-/i;
+      const paymentWords = /(?:^| )(?:card (?:number|num|no|code|verification)|cc (?:number|num|no|exp|csc|cvv|cvc)|csc|cvn|security code|exp (?:date|month|year|mm|yy))\d*(?= |$)|^mm yy$/;
+      const paymentToken = /^(?:credit|debit|payment|bank|new|my)?card(?:number|num|no)|^cc(?:number|num|no|exp)|cvv|cvc|securitycode|^expir|^exp(?:date|month|year|mm|yy)/;
+      const normalizePaymentText = value => String(value || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[^a-z0-9]+/gi, ' ').toLowerCase().trim().replace(/\s+/g, ' ');
+      const paymentInput = e => {
+        const type = (e.getAttribute('type') || 'text').trim().toLowerCase();
+        // Hidden and collapsed card inputs count too: a saved-card checkout folds its new-card fields away.
+        if (/^(?:checkbox|radio|submit|button|reset|image|file)$/.test(type)) return false;
+        const autocomplete = (e.getAttribute('autocomplete') || '').split(/\s+/).some(token => paymentAutocomplete.test(token));
+        return autocomplete || [e.name, e.id, e.placeholder, e.getAttribute('aria-label')].some(field => {
+          const text = normalizePaymentText(field);
+          return paymentWords.test(text) || text.split(' ').some(token => paymentToken.test(token));
+        });
+      };
       const payment = [...document.querySelectorAll('input, iframe')].some(e => e.tagName === 'IFRAME'
         ? /stripe|braintree|adyen|checkout\.com|paypal|squareup|klarna|recurly|chargebee|paddle/i.test(e.src || '')
-        : /\bcc-/.test(e.getAttribute('autocomplete') || '')
-          || cardWords.test([e.name, e.id, e.placeholder, e.getAttribute('aria-label')].join(' ')));
+        : paymentInput(e));
       if (!el) return { payment };
       // A label stands for its control (a click on it, or on its words, activates that: a file input behind "Upload a
       // photo").
