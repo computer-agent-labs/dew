@@ -85,4 +85,23 @@ public enum LocalProjectLook {
     case .unknown: return nil
     }
   }
+
+  /// How long after a look with no answer it's tried again.
+  public static let againAfter: Duration = .seconds(1)
+
+  /// `look`, and when it has no answer (the process table couldn't be read in time: a busy Mac), once more `againAfter`
+  /// later if `wanted()` still says so then; a second look with no answer is the answer, and nothing more is tried.
+  /// `noAnswer` hears each look that had none, counted from 1. Without it a page loaded while the Mac was busy kept no
+  /// project until it loaded again.
+  @MainActor public static func trying(_ look: @escaping @Sendable () async -> LocalProjectState?,
+                                       wait: (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+                                       wanted: () -> Bool, noAnswer: (Int) -> Void) async -> LocalProjectState? {
+    if let state = await look() { return state }
+    noAnswer(1)
+    await wait(againAfter)
+    guard wanted() else { return nil }
+    let state = await look()
+    if state == nil { noAnswer(2) }
+    return state
+  }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import Observation
+import os
 
 /// "This page's project": for a page served from this Mac, which folder serves it, read off the main thread when the
 /// page loads, cached by address, and remembered so the refused page can name it. Shared by every window. Nothing is
@@ -75,6 +76,7 @@ final class LocalProjects {
   static let stuckAfter: TimeInterval = 15
   /// Every look and process read, one at a time, off the shared pool (`lsof` and git block while they run).
   nonisolated static let queue = LookQueue()
+  nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "localProjects")
 
   init(defaults: UserDefaults, preferences: Preferences, library: BrowserLibrary, runtime: TabRuntime,
        table: ListeningTable = SystemListeningTable(), files: ProjectFiles = DiskProjectFiles()) {
@@ -176,10 +178,22 @@ final class LocalProjects {
     let generation = (lookGeneration[key] ?? 0) + 1
     lookGeneration[key] = generation
     looks[key] = Task { [weak self] in
-      let found = await Self.queue.run {
-        LocalProjectLook.find(address, manual: manual, remembered: kept, mayRead: mayRead, table: table, files: files,
-                              changedCount: { counts.count($0, fresh: force) })
-      }
+      // A look with no answer is tried once more a moment later, while a page on the address is still open and nothing
+      // newer has looked at it.
+      let found = await LocalProjectLook.trying({
+        await Self.queue.run {
+          LocalProjectLook.find(address, manual: manual, remembered: kept, mayRead: mayRead, table: table, files: files,
+                                changedCount: { counts.count($0, fresh: force) })
+        }
+      }, wanted: { [weak self] in
+        guard let self, !Task.isCancelled, self.lookGeneration[key] == generation, self.isOn else { return false }
+        // The pages a load can start a look for (`library.tab(withID:)`): a workspace's and the favorites.
+        return (self.library.allTabs + self.library.allFavorites).contains {
+          $0.isLoaded && LocalAddress($0.url)?.key == key
+        }
+      }, noAnswer: { tries in
+        Self.log.notice("look at port \(address.port, privacy: .public): no process table in time (look \(tries, privacy: .public) of 2)")
+      })
       guard let self, !Task.isCancelled, self.lookGeneration[key] == generation else { return }
       self.looks[key] = nil
       self.lookStarted[key] = nil

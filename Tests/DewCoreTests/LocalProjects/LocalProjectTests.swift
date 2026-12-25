@@ -313,6 +313,43 @@ final class LocalProjectTests: XCTestCase {
     XCTAssertEqual(ServingProcesses.serving(port: 8000, table: busy), .unknown)
   }
 
+  /// A look with no answer (`lsof` timed out on a busy Mac) is tried once more a moment later while it's still wanted, and
+  /// never a third time: a page loaded while the Mac was busy still finds its project.
+  @MainActor func testALookWithNoAnswerIsTriedOnceMore() async {
+    let site = "\(code)/plain"
+    let files = FakeFiles(["\(site)/index.html": ""])
+    let address = LocalAddress(host: "localhost", port: 8000)
+    final class Looks: @unchecked Sendable {
+      private let lock = NSLock()
+      private var n = 0
+      var count: Int { lock.withLock { n } }
+      func next() -> Int { lock.withLock { n += 1; return n } }
+    }
+    struct Row { var label: String; var unanswered: Int; var wanted: Bool; var looks: Int; var found: Bool; var noAnswer: [Int] }
+    for row in [
+      Row(label: "an answer", unanswered: 0, wanted: true, looks: 1, found: true, noAnswer: []),
+      Row(label: "no answer once", unanswered: 1, wanted: true, looks: 2, found: true, noAnswer: [1]),
+      Row(label: "no answer twice", unanswered: 2, wanted: true, looks: 2, found: false, noAnswer: [1, 2]),
+      Row(label: "no answer, the page gone meanwhile", unanswered: 1, wanted: false, looks: 1, found: false, noAnswer: [1]),
+    ] {
+      let looks = Looks()
+      let unanswered = row.unanswered
+      let look: @Sendable () async -> LocalProjectState? = {
+        var table = FakeTable(procs: [9: Proc(name: "python3", args: ["python3", "-m", "http.server"], cwd: site)],
+                              sockets: [PortListener(pid: 9, address: "127.0.0.1:8000")])
+        table.unreadable = looks.next() <= unanswered
+        return LocalProjectLook.find(address, manual: nil, mayRead: [], table: table, files: files, changedCount: { _ in nil })
+      }
+      var waits: [Duration] = []
+      var heard: [Int] = []
+      let state = await LocalProjectLook.trying(look, wait: { waits.append($0) }, wanted: { row.wanted }, noAnswer: { heard.append($0) })
+      XCTAssertEqual(looks.count, row.looks, "\(row.label): looks")
+      XCTAssertEqual(heard, row.noAnswer, "\(row.label): looks with no answer")
+      XCTAssertEqual(waits, row.unanswered > 0 ? [LocalProjectLook.againAfter] : [], "\(row.label): waits")
+      if case .found? = state { XCTAssertTrue(row.found, row.label) } else { XCTAssertFalse(row.found, "\(row.label): \(String(describing: state))") }
+    }
+  }
+
   /// A folder linked by hand (Docker serves it) is the project, whatever listens.
   func testLinkedFolderWins() {
     let site = "\(code)/api"
