@@ -1120,7 +1120,7 @@ extension UISuites {
       let turnedPast = pastClip(turned)
       ctx.expect(turnedPast.isEmpty, "760 home close turned back: no pin drawn past the row's clip", turnedPast.prefix(4).joined(separator: "; "))
       let turnedBreaks = turnedBackBreaks(turned.map { (time: $0.time, places: $0.row) }, toward: widening.last?.row ?? [:],
-                                          peaks: peakSpeeds(widening.map { (time: $0.time, places: $0.row) }))
+                                          peaks: peakSpeeds([widening.map { (time: $0.time, places: $0.row) }]))
       ctx.expect(turnedBreaks.isEmpty, "760 home close turned back: what stays never closes under its gaps, nor jumps",
                  turnedBreaks.prefix(4).joined(separator: "; "))
 
@@ -1675,7 +1675,7 @@ extension UISuites {
         settled("side page turned back, \(tag)")
         checkMove(back, "side page open and back, \(tag)", holds: false)
         let backBreaks = turnedBackBreaks(back.map { (time: $0.time, places: $0.row) }, toward: opening.last?.row ?? [:],
-                                          peaks: peakSpeeds((opening + closing).map { (time: $0.time, places: $0.row) }))
+                                          peaks: peakSpeeds([opening, closing].map { $0.map { (time: $0.time, places: $0.row) } }))
         ctx.expect(backBreaks.isEmpty, "side page open and back, \(tag): what stays never closes under its gaps, nor jumps",
                    backBreaks.prefix(4).joined(separator: "; "))
         app.toggleSplitScreen()
@@ -1845,7 +1845,7 @@ extension UISuites {
       let backSome = try await grow("long title, panel given back from 80 pt", to: nil)
       let growMore = try await grow("long title, panel grown 160 pt", to: more)
       let backMore = try await grow("long title, panel given back from 160 pt", to: nil)
-      let peaks = peakSpeeds(rows(growSome + backSome + growMore + backMore))
+      let peaks = peakSpeeds([growSome, backSome, growMore, backMore].map(rows))
       ctx.log("long title: the panel \(Int(openWidth)) pt; the title's end \(backMore.last?.row["title end"]?.maxX ?? -1), "
               + "\(growSome.last?.row["title end"]?.maxX ?? -1) grown 80 pt, \(growMore.last?.row["title end"]?.maxX ?? -1) grown 160 pt")
       for (name, first, then, toward) in [
@@ -1956,17 +1956,36 @@ extension UISuites {
   return found
 }
 
-/// How long a step between two samples counts for: no less than a frame, since a drawn place changes once a frame
-/// however close together the samples are (and a late one, on a busy host, has its whole wait).
-private func stepTime(_ dt: TimeInterval) -> TimeInterval { max(dt, 1.0 / 60) }
+private typealias PlaceRow = (time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])
 
-/// Each item's top speed on `rows` (points a second, `stepTime`), as sampled.
-@MainActor private func peakSpeeds(_ rows: [(time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])]) -> [String: CGFloat] {
-  var peak: [String: CGFloat] = [:]
+/// The drawn frames in `rows`: each sample where something drawn moved, with how long its step took. Samples come every
+/// few ms and a drawn place changes about once a frame, so a step takes the time since the last change, not since the
+/// last sample. One frame's change can show in two samples a few ms apart, so a step counts as half a frame at least.
+/// A wait of more than two frames right after a frame of a move (one that came within two frames of the one before and
+/// moved something 2 pt or more) is a slow frame, a busy host's, and counts whole, up to four frames; after a rest, or
+/// the first sample, it's where a move starts on screen, whose start isn't drawn, and counts as a frame.
+private func drawnSteps(_ rows: [PlaceRow]) -> [(before: PlaceRow, after: PlaceRow, time: TimeInterval)] {
+  var frames: [(row: PlaceRow, step: CGFloat)] = rows.prefix(1).map { ($0, 0) }
   for (before, after) in zip(rows, rows.dropFirst()) {
+    let step = after.places.compactMap { key, at in before.places[key].map { abs(at.minX - $0.minX) } }.max() ?? 0
+    if step > 0.05 { frames.append((after, step)) }
+  }
+  let frame = 1.0 / 60
+  return frames.indices.dropFirst().map { n in
+    let gap = frames[n].row.time - frames[n - 1].row.time
+    let moving = n >= 2 && frames[n - 1].row.time - frames[n - 2].row.time <= 2 * frame && frames[n - 1].step >= 2
+    return (frames[n - 1].row, frames[n].row, gap <= 2 * frame ? max(gap, frame / 2) : moving ? min(gap, 4 * frame) : frame)
+  }
+}
+
+/// Each item's top speed over `moves` (points a second), frame by frame (`drawnSteps`). Each move's samples are timed
+/// from its own start, so each is walked on its own.
+@MainActor private func peakSpeeds(_ moves: [[PlaceRow]]) -> [String: CGFloat] {
+  var peak: [String: CGFloat] = [:]
+  for (before, after, dt) in moves.flatMap(drawnSteps) {
     for (key, at) in after.places {
       guard let was = before.places[key] else { continue }
-      peak[key] = max(peak[key] ?? 0, abs(at.minX - was.minX) / stepTime(after.time - before.time))
+      peak[key] = max(peak[key] ?? 0, abs(at.minX - was.minX) / dt)
     }
   }
   return peak
@@ -1974,9 +1993,9 @@ private func stepTime(_ dt: TimeInterval) -> TimeInterval { max(dt, 1.0 / 60) }
 
 /// A move turned back part way, for what stays (as `togetherBreaks`): two neighbors never closer than the smallest of
 /// their gaps before, at rest, and at rest on the move it turned back (`toward`, that move's end), less 1 pt; and none
-/// of them goes faster between two samples than on the moves there and back (`peaks`, points a second), by more than a
-/// quarter and 2 pt: what moves runs on those moves' curves, without a jump of its own.
-@MainActor private func turnedBackBreaks(_ rows: [(time: TimeInterval, places: [String: (minX: CGFloat, maxX: CGFloat)])],
+/// of them goes faster from one drawn frame to the next (`drawnSteps`) than on the moves there and back (`peaks`, points
+/// a second), by more than a quarter and 2 pt: what moves runs on those moves' curves, without a jump of its own.
+@MainActor private func turnedBackBreaks(_ rows: [PlaceRow],
                                          toward: [String: (minX: CGFloat, maxX: CGFloat)], peaks: [String: CGFloat]) -> [String] {
   guard let first = rows.first?.places, let last = rows.last?.places, let titleEnd = last["title end"]?.maxX else {
     return ["no title drawn"]
@@ -1997,8 +2016,7 @@ private func stepTime(_ dt: TimeInterval) -> TimeInterval { max(dt, 1.0 / 60) }
     }
   }
   for key in stays {
-    for (before, after) in zip(rows, rows.dropFirst()) {
-      let dt = stepTime(after.time - before.time)
+    for (before, after, dt) in drawnSteps(rows) {
       let step = abs(after.places[key]!.minX - before.places[key]!.minX)
       if step > (peaks[key] ?? 0) * dt * 1.25 + 2 {
         found.append(String(format: "at %.3f s: %@ stepped %.1f pt in %.0f ms (%.0f pt a second at most there and back)", after.time,
