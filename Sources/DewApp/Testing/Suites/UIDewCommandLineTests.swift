@@ -159,6 +159,12 @@ extension UISuites {
         ctx.expectEqual(await dew("js", "window.__key", "--tab", behindID).json as? String, seen, "the page got \(keys)")
       }
       ctx.expectEqual(app.tabs.count, pagesBeforeKeys, "and Dew did nothing with them")
+      // Punctuation has key codes of its own: by its character's number, "." is the forward Delete key and "'" the right arrow.
+      _ = await dew("js", "document.addEventListener('keydown', e => window.__codes = [e.key, e.code, e.keyCode].join(' ')); 1", "--tab", behindID)
+      for (keys, seen) in [(".", ". Period 190"), ("'", "' Quote 222"), ("minus", "- Minus 189"), ("?", "? Slash 191")] {
+        ctx.expectEqual(await dew("key", keys, "--tab", behindID).status, 0, "dew key \(keys)")
+        ctx.expectEqual(await dew("js", "window.__codes", "--tab", behindID).json as? String, seen, "the page got \(keys) as its own key")
+      }
       ctx.expect(app.primaryTabID?.uuidString == id, "the page in front is still in front")
       let scrolled = await dew("scroll", "200", "--tab", behindID)
       ctx.expectEqual((scrolled.json as? [String: Any])?["scrollY"] as? Int, 200, "dew scroll on the page behind says where it ended")

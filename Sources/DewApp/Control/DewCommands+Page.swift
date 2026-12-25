@@ -1196,7 +1196,7 @@ extension DewCommands {
     if m.contains(.control) { modifiers |= 2 }
     if m.contains(.command) { modifiers |= 4 }
     if m.contains(.shift) { modifiers |= 8 }
-    var key: String, code: String, keyCode: Int, text: String?
+    var key: String, code: String, keyCode: Int, text: String?, macKeyCode: Int?
     if let entry = named[shortcut.key] {
       (key, code, keyCode, text) = entry
     } else {
@@ -1207,15 +1207,19 @@ extension DewCommands {
         code = "Key\(upper)"; keyCode = Int(scalar.value)
       } else if let digit = Int(character) {
         code = "Digit\(digit)"; keyCode = 48 + digit
+      } else if key.count == 1, let stroke = DewFill.stroke(for: Character(key)) {
+        // A character's own number is another key's code: "." would be the forward Delete key.
+        (code, keyCode, macKeyCode) = (stroke.code, stroke.windowsVirtualKeyCode, stroke.nativeVirtualKeyCode)
+        if stroke.shift { modifiers |= 8 }
       } else {
-        code = ""; keyCode = Int(character.unicodeScalars.first?.value ?? 0)
+        code = ""; keyCode = 0
       }
       text = key
     }
     // ⌘ / ⌃ combinations type nothing.
     if m.contains(.command) || m.contains(.control) { text = nil }
     var down: [String: any Sendable] = ["type": text == nil ? "rawKeyDown" : "keyDown", "modifiers": modifiers, "key": key, "code": code,
-                                        "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode]
+                                        "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": macKeyCode ?? keyCode]
     if let text { down["text"] = text; down["unmodifiedText"] = text }
     if m == .command, let command = ["a": "selectAll", "c": "copy", "x": "cut", "v": "paste", "z": "undo"][String(shortcut.key.character)] {
       down["commands"] = [command]
@@ -1224,7 +1228,7 @@ extension DewCommands {
     }
     try await send(browser, "Input.dispatchKeyEvent", down, progress: progress)
     try await send(browser, "Input.dispatchKeyEvent", ["type": "keyUp", "modifiers": modifiers, "key": key, "code": code,
-                                                       "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": keyCode], progress: progress)
+                                                       "windowsVirtualKeyCode": keyCode, "nativeVirtualKeyCode": macKeyCode ?? keyCode], progress: progress)
   }
 
   func scroll(_ args: DewArguments) async throws -> Output {
