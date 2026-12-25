@@ -161,9 +161,19 @@ public enum ExtensionDefaults {
     /// before it does (Enpass trusts browsers from its own list, and Dew isn't on it): it gets the connect card
     /// (`PasswordAppCard`). nil for the others.
     public var appDownload: String?
+    /// The bundle id of its Mac app when that app's settings take a browser it doesn't know, and its extension unlocks
+    /// with the app (Touch ID) only then (1Password: Settings, Browser, Add Browser; until Dew is added the extension
+    /// asks for the password itself each time it locks). It gets the connect card with those steps (`PasswordAppCard`),
+    /// and never Get: the extension works without the app. nil for the others.
+    public var addsBrowserInApp: String?
     /// Listed only on a Mac with its app (or when it's already the default, or its extension is in): a less common
     /// manager the lists shouldn't offer everyone (Enpass). Picking it installs its extension as for the others.
     public var listedOnlyWithApp = false
+
+    /// It has a card about its Mac app (`PasswordAppCard`).
+    public var hasAppCard: Bool { appDownload != nil || addsBrowserInApp != nil }
+    /// The Mac app that card opens: the one that takes browsers, not an older major that can't (1Password 7).
+    public var connectAppBundleIDs: [String] { addsBrowserInApp.map { [$0] } ?? appBundleIDs }
   }
 
   /// The known password managers the lists offer here: all but the `listedOnlyWithApp` ones whose app isn't on this
@@ -179,7 +189,7 @@ public enum ExtensionDefaults {
 
   public static let passwordManagers: [KnownExtension] = [
     KnownExtension(id: "aeblfdkhhhdcdjpifhhbdiojplfjncoa", name: "1Password", assetName: "one-password", site: "1password.com",
-                   appBundleIDs: ["com.1password.1password", "com.agilebits.onepassword7"]),
+                   appBundleIDs: ["com.1password.1password", "com.agilebits.onepassword7"], addsBrowserInApp: "com.1password.1password"),
     KnownExtension(id: "fdjamakpfbbddfjaooikfcpapjohcfmg", name: "Dashlane", assetName: "dashlane", site: "dashlane.com",
                    appBundleIDs: ["com.dashlane.dashlanephonefinal"]),
     KnownExtension(id: "hdokiejnpimakedhajhdlcegeplioahd", name: "LastPass", assetName: "last-pass", site: "lastpass.com",

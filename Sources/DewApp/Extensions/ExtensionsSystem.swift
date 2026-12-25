@@ -111,8 +111,8 @@ final class ExtensionsSystem {
   var passwordDefaultAsking: String?
   /// When each install's question asked about a password manager this launch (`PasswordDefaultAsk.installWindow`).
   @ObservationIgnored var passwordInstallAskedAt: [String: Date] = [:]
-  /// The needs-you card for the default password manager's Mac app (`PasswordAppCard`: Enpass), until it's ended or no
-  /// longer applies.
+  /// The needs-you card for the default password manager's Mac app (`PasswordAppCard`: Enpass, 1Password), until it's ended
+  /// or no longer applies.
   var passwordAppCard: PasswordAppCardShown?
   /// The needs-you card asking to remove the iCloud Passwords extension while Apple Passwords fills (`ICloudPasswordsAsks`).
   var iCloudPasswordsRemoveAsking = false

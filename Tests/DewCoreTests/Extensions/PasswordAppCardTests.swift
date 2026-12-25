@@ -1,7 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// When Dew shows the "connect its Mac app" card for the default password manager (Enpass: its app must allow Dew).
+/// When Dew shows the "connect its Mac app" card for the default password manager (Enpass: its app must allow Dew;
+/// 1Password: Dew must be added in its app's settings).
 final class PasswordAppCardTests: XCTestCase {
   private let enpass = "kmcfomidfpdkfieipokbalgegidffkal"
   private let onePassword = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
@@ -17,13 +18,26 @@ final class PasswordAppCardTests: XCTestCase {
       ("Get ended here", nil, enpass, true, false, [PasswordAppCard.key(enpass, .getApp)]),
       ("Get ended, then the app came: Connect", .connect, enpass, true, true, [PasswordAppCard.key(enpass, .getApp)]),
       ("another manager ended doesn't count", .connect, enpass, true, true, [PasswordAppCard.key(onePassword, .connect)]),
-      ("1Password needs no card, app or not", nil, onePassword, true, true, []),
+      ("1Password, its app here", .connect, onePassword, true, true, []),
+      ("1Password works without its app: nothing to get", nil, onePassword, true, false, []),
+      ("1Password's extension turned off", nil, onePassword, false, true, []),
+      ("1Password's Connect ended here", nil, onePassword, true, true, [PasswordAppCard.key(onePassword, .connect)]),
+      ("Bitwarden needs no card", nil, "nngceckbapebfimnlniiiahkandclblb", true, true, []),
       ("Dew Keychain", nil, ExtensionDefaults.builtIn, true, true, []),
       ("no password manager", nil, ExtensionDefaults.off, true, true, []),
     ]
     for (label, want, current, installed, app, dismissed) in rows {
       XCTAssertEqual(PasswordAppCard.decide(current: current, extensionInstalled: installed, appFound: app, dismissed: dismissed), want, label)
     }
+  }
+
+  /// 1Password 7 has no place to add a browser: its app still says "On this Mac", but the card never opens it.
+  func testConnectOpensOnlyAnAppThatTakesDew() throws {
+    let known = try XCTUnwrap(ExtensionDefaults.passwordManagers.first { $0.id == onePassword })
+    XCTAssertEqual(known.connectAppBundleIDs, ["com.1password.1password"])
+    XCTAssertTrue(known.appBundleIDs.contains("com.agilebits.onepassword7"))
+    let other = try XCTUnwrap(ExtensionDefaults.passwordManagers.first { $0.id == enpass })
+    XCTAssertEqual(other.connectAppBundleIDs, other.appBundleIDs, "Enpass: any of its builds")
   }
 
   /// Enpass is offered only on a Mac with its app; the others always. A pick or an installed extension stays listed.

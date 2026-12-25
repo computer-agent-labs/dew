@@ -6,22 +6,29 @@ struct PasswordAppCardShown: Equatable {
   let id: String
   let name: String
   let stage: PasswordAppCard.Stage
+  /// Connect is done in the app's own settings (`KnownExtension.addsBrowserInApp`), not by an Allow it asks for.
+  var inAppSettings = false
 }
 
 /// A password manager's Mac app on this Mac ("On this Mac" in the lists), and the connect card for one whose app must
-/// allow Dew first (`PasswordAppCard`: Enpass). The card is worked out when the default, the installed list or the
-/// settings change, and when Dew comes back to the front (the person may have just installed the app).
+/// trust Dew first (`PasswordAppCard`: Enpass, 1Password). The card is worked out when the default, the installed list or
+/// the settings change, and when Dew comes back to the front (the person may have just installed the app).
 extension ExtensionsSystem {
   /// The card's words (`NeedsYou`'s `.passwordApp`).
   enum PasswordAppCardText {
     static func title(_ name: String, _ stage: PasswordAppCard.Stage) -> String {
       stage == .connect ? "Connect \(name) to Dew" : "Get the \(name) app"
     }
-    static func line(_ name: String, _ stage: PasswordAppCard.Stage) -> String {
-      stage == .connect ? "Do this once, and \(name) fills your passwords in Dew." : "\(name) fills your passwords through its Mac app."
+    static func line(_ card: PasswordAppCardShown) -> String {
+      let name = card.name
+      guard card.stage == .connect else { return "\(name) fills your passwords through its Mac app." }
+      return card.inAppSettings ? "Add Dew in the \(name) app once, and it unlocks here too." : "Do this once, and \(name) fills your passwords in Dew."
     }
-    /// Connect's steps, in order (the card draws them as a breadcrumb, `CornerSteps`).
-    static func steps(_ name: String) -> [String] { ["Open \(name)", "Click \(name) in Dew", "Click Allow"] }
+    /// Connect's steps, in order (the card draws them as a breadcrumb, `CornerSteps`). In the app's settings: its own
+    /// words for each place, after the card's Open button, so they stay on one line.
+    static func steps(_ card: PasswordAppCardShown) -> [String] {
+      card.inAppSettings ? ["Settings", "Browser", "Add Browser", "Choose Dew"] : ["Open \(card.name)", "Click \(card.name) in Dew", "Click Allow"]
+    }
     static func main(_ name: String, _ stage: PasswordAppCard.Stage) -> String { stage == .connect ? "Open \(name)" : "Get \(name)" }
     static func quiet(_ stage: PasswordAppCard.Stage) -> String { stage == .connect ? "Done" : "Not now" }
   }
@@ -32,17 +39,22 @@ extension ExtensionsSystem {
     known.appBundleIDs.lazy.compactMap { self.appLocator($0) }.first
   }
 
+  /// The Mac app `known`'s card opens (`KnownExtension.connectAppBundleIDs`), nil when it isn't on this Mac.
+  private func connectApp(for known: ExtensionDefaults.KnownExtension) -> URL? {
+    known.connectAppBundleIDs.lazy.compactMap { self.appLocator($0) }.first
+  }
+
   func passwordAppCardMayShow() {
     guard controller.isInstalledListCurrent else { return }
     let current = currentPasswordManager
-    // Only a manager with a card (`appDownload`): no app lookups for the others.
-    let known = ExtensionDefaults.passwordManagers.first { $0.id == current && $0.appDownload != nil }
+    // Only a manager with a card: no app lookups for the others.
+    let known = ExtensionDefaults.passwordManagers.first { $0.id == current && $0.hasAppCard }
     // Its extension in and on (a default turned off stays the default, `ExtensionsModel`): steps for one that can't
     // fill would lead nowhere.
     let stage = PasswordAppCard.decide(current: current, extensionInstalled: model.info(current)?.isEnabled == true,
-                                       appFound: known.map { desktopApp(for: $0) != nil } ?? false,
+                                       appFound: known.map { connectApp(for: $0) != nil } ?? false,
                                        dismissed: Set(model.settings.passwordAppCardDismissed))
-    let shown = both(known, stage).map { PasswordAppCardShown(id: $0.id, name: $0.name, stage: $1) }
+    let shown = both(known, stage).map { PasswordAppCardShown(id: $0.id, name: $0.name, stage: $1, inAppSettings: $0.addsBrowserInApp != nil) }
     if passwordAppCard != shown { passwordAppCard = shown }
     iCloudPasswordsMayAsk()
   }
@@ -68,7 +80,7 @@ extension ExtensionsSystem {
     guard stillShows(card), let known = ExtensionDefaults.passwordManagers.first(where: { $0.id == card.id }) else { return }
     switch card.stage {
     case .connect:
-      if let app = desktopApp(for: known) { openApp(app) }
+      if let app = connectApp(for: known) { openApp(app) }
     case .getApp:
       if let page = known.appDownload.flatMap(URL.init(string:)) { context.createTab(url: page, options: TabOpenOptions()) }
     }

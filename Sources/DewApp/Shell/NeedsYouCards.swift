@@ -815,7 +815,7 @@ final class NeedsYouBelow: NSView, CornerPart {
         },
       ])
       guard card.stage == .connect else { return row }
-      let steps = CornerSteps.make(Text.steps(card.name), ink: NeedsYouCornerLook.ink(PaletteColors(app.palette)), id: "needsYou.passwordApp.steps")
+      let steps = CornerSteps.make(Text.steps(card), ink: NeedsYouCornerLook.ink(PaletteColors(app.palette)), id: "needsYou.passwordApp.steps")
       return CornerStack([steps, row], spacing: 12, top: 0)
     }
     return nil

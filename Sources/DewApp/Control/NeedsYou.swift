@@ -48,8 +48,9 @@ final class NeedsYou {
     /// An extension that turned the browser's own password saving off, asked about once as the default password manager
     /// (`PasswordDefaultAsk`): Not now and Use <name>, answered on its card only.
     case passwordDefault
-    /// The default password manager's Mac app must allow Dew (`PasswordAppCard`: Enpass): Get <name> when the app isn't
-    /// here, Open <name> and allow Dew when it is; Done or Not now ends it. Answered on its card only.
+    /// The default password manager's Mac app must trust Dew (`PasswordAppCard`: Enpass, 1Password): Get <name> when the
+    /// app isn't here (Enpass), Open <name> and allow or add Dew when it is; Done or Not now ends it. Answered on its
+    /// card only.
     case passwordApp
     /// Apple Passwords fills, and the iCloud Passwords extension is in too: Keep or Remove it, asked once on this Mac
     /// (`ICloudPasswordsAsks`). Answered on its card only.
@@ -380,7 +381,7 @@ final class NeedsYou {
     if let card = services.extensions?.passwordAppCard {
       typealias Text = ExtensionsSystem.PasswordAppCardText
       let entryID = Self.passwordAppID(card)
-      asks.append((Entry(id: entryID, kind: .passwordApp, created: seen(entryID), agent: "Dew", need: Text.line(card.name, card.stage),
+      asks.append((Entry(id: entryID, kind: .passwordApp, created: seen(entryID), agent: "Dew", need: Text.line(card),
                          heading: Text.title(card.name, card.stage)),
                    Reach(isOnScreen: { false }, goTo: {})))
     }

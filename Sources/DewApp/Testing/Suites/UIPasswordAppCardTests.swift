@@ -10,13 +10,14 @@ import DewEngine
 /// then the needs-you card says what this Mac needs. No Enpass app: Get the Enpass app (its download page in a new page,
 /// the card stays). The app arrives and Dew comes back to the front: Connect Enpass to Dew, Open Enpass opens it, Done
 /// ends it for good. "On this Mac" under the managers whose app is here, in the chooser and in Settings' menu, Dew
-/// Keychain first. The Mac's apps and the opener are fakes (`appLocator`, `openApp`); the store is real (network).
+/// Keychain first. 1Password as the default: Connect 1Password to Dew only with its app here. The Mac's apps and the opener are fakes (`appLocator`, `openApp`); the store is real (network).
 final class UIPasswordAppCardSuites: E2ESuiteProvider {
   static let enpass = "kmcfomidfpdkfieipokbalgegidffkal"
+  static let onePassword = "aeblfdkhhhdcdjpifhhbdiojplfjncoa"
 
   override func suites() -> [E2ESuite] {
     [E2ESuite("password-app", explicitOnly: true) { s in
-      s.summary = "Enpass the default: Get the Enpass app, then Connect Enpass to Dew; On this Mac in the lists"
+      s.summary = "Enpass the default: Get the Enpass app, then Connect Enpass to Dew; On this Mac in the lists; 1Password: Connect"
       s.test("Enpass from the store: Get the app, the app arrives, Connect; Open and Done; On this Mac in the chooser and Settings",
              timeout: 420, requires: [.shellDriver, .realEngine, .captures]) { ctx in
         let (_, w) = try await ctx.shell()
@@ -192,6 +193,80 @@ final class UIPasswordAppCardSuites: E2ESuiteProvider {
           ctx.expect(model.settings.passwordAppCardDismissed.contains(PasswordAppCard.key(enpass, .connect)), "remembered on this Mac")
           await backToFront()
           ctx.expect(system.passwordAppCard == nil && !shows(.connect) && !shows(.getApp), "not again")
+        }
+      }
+      // 1Password's extension works alone, and unlocks with its Mac app once Dew is added in that app's settings.
+      s.test("1Password from the store: Connect with its app here, its steps on one line; no card with only 1Password 7 or no app; Done",
+             timeout: 360, requires: [.shellDriver, .realEngine, .captures]) { ctx in
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let system = try ctx.unwrap(app.extensions, "extensions system")
+        let model = system.model
+        let onePassword = Self.onePassword
+        var installed: Set<String> = []
+        var opened: [URL] = []
+        let savedDefault = model.settings.defaultPasswordManager
+        let savedLocator = system.appLocator
+        let savedOpen = system.openApp
+        system.appLocator = { installed.contains($0) ? URL(fileURLWithPath: "/Applications/\($0).app") : nil }
+        system.openApp = { opened.append($0) }
+        system.installsDefaultExtensions = true
+        model.forgetPasswordAppCardDismissed(onePassword)
+        ctx.onCleanup {
+          system.installsDefaultExtensions = false
+          system.appLocator = savedLocator
+          system.openApp = savedOpen
+          model.forgetPasswordAppCardDismissed(onePassword)
+          system.setDefaultPasswordManager(savedDefault == onePassword ? ExtensionDefaults.builtIn : savedDefault)
+          try? await ctx.engine.extensions.uninstall(onePassword)
+        }
+        let cardID = "needsYou.card.passwordApp.\(onePassword).\(PasswordAppCard.Stage.connect.rawValue)"
+        @MainActor func shows() -> Bool { E2EViewFrames.frame(cardID, in: w) != nil }
+        @MainActor func click(_ id: String) async throws {
+          // After the card's guard (`NeedsYou.inGuard`).
+          _ = try await ctx.visibleControl(id, in: w, id)
+          await ctx.sleep(0.7)
+          let f = try await ctx.visibleControl(id, in: w, id)
+          await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+        }
+        @MainActor func backToFront() async {
+          NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+          await ctx.sleep(0.5)
+        }
+
+        try await ctx.step("1Password picked, no app or only 1Password 7 here: no card") {
+          system.setDefaultPasswordManager(onePassword)
+          try await ctx.waitUntil("1Password installed and the default", timeout: 240, poll: 1) {
+            model.info(onePassword)?.isEnabled == true && system.currentPasswordManager == onePassword
+          }
+          await backToFront()
+          ctx.expect(system.passwordAppCard == nil && !shows(), "no app: no card")
+          installed = ["com.agilebits.onepassword7"]
+          await backToFront()
+          ctx.expect(system.passwordAppCard == nil && !shows(), "1Password 7 can't add a browser: no card")
+        }
+        try await ctx.step("its app arrives and Dew comes back to the front: Connect, its steps on one line") {
+          installed.insert("com.1password.1password")
+          await backToFront()
+          try await ctx.waitUntil("the Connect card", timeout: 10) { shows() }
+          _ = try await ctx.visibleControl("needsYou.passwordApp.main", in: w, "Open 1Password")
+          _ = try await ctx.visibleControl("needsYou.passwordApp.quiet", in: w, "Done")
+          let steps = try ctx.unwrap(E2EViewFrames.frame("needsYou.passwordApp.steps", in: w), "the steps")
+          ctx.expect(steps.height < 24, "the steps on one line", "\(steps)")
+          try await E2EWindowHelpers.captureBothAppearances(ctx, w, "password-app-connect-1password", always: true)
+        }
+        try await ctx.step("Open 1Password opens the app that takes Dew; the card stays for its steps") {
+          try await click("needsYou.passwordApp.main")
+          try await ctx.waitUntil("the app opened", timeout: 5) { !opened.isEmpty }
+          ctx.expectEqual(opened.map(\.lastPathComponent), ["com.1password.1password.app"], "1Password, not 1Password 7")
+          ctx.expect(shows(), "the card stays")
+        }
+        try await ctx.step("Done: the card goes for good") {
+          try await click("needsYou.passwordApp.quiet")
+          try await ctx.waitUntil("the card gone", timeout: 5) { !shows() }
+          ctx.expect(model.settings.passwordAppCardDismissed.contains(PasswordAppCard.key(onePassword, .connect)), "remembered on this Mac")
+          await backToFront()
+          ctx.expect(system.passwordAppCard == nil && !shows(), "not again")
         }
       }
     }]
