@@ -7,6 +7,12 @@ import DewCore
 /// `dew fill` on a form whose fields care how a value arrives (`Tests/Fixtures/dew/fill.html`), and `dew drag` in a page
 /// that drags with the pointer and one that uses the browser's own drag and drop.
 extension UISuites {
+  /// What an action's `--json` answer says it changed on the page (`postAction`).
+  static func changesAfter(_ result: DewResult) -> [String: Any]? {
+    let after = (result.json as? [String: Any])?["postAction"] as? [String: Any]
+    return (after?["diff"] as? [String: Any])?["diff"] as? [String: Any]
+  }
+
   func addDewFillTests(_ s: E2ESuite) {
     s.test("dew cli: fill puts each value in its own field, reads it back, never submits, and stops at the first field that doesn't take its value",
            timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in

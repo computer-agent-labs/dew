@@ -601,8 +601,34 @@ extension DewCommands {
     guard let command, observes, withPopups.code == 0, !Self.suppressInlineObservations else {
       return withPopups
     }
+    // `--settled` waited for more than this already.
+    if !args.has("settled") { await drawn(page) }
     return await inlineObservation(withPopups, on: page, command: command)
   }
+
+  /// Lets the page answer an action before the look at it: until it has changed nothing for 60 ms, half a second at most.
+  /// An action's own handlers have run by now, but not what they put off (a view drawn on `hashchange`, a framework's
+  /// batched update), and a look before that would show the old view under the new address.
+  func drawn(_ page: TabSummary) async {
+    guard let browser = liveBrowser(page) else { return }
+    _ = await within(1, { [self] in try await evaluateInDewWorld(browser, Self.drawnScript) })
+  }
+
+  static let drawnScript = """
+    new Promise(done => {
+      const start = performance.now();
+      let last = start;
+      const seen = new MutationObserver(() => { last = performance.now(); });
+      seen.observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+      const tick = () => {
+        const now = performance.now();
+        if (now - last < 60 && now - start < 500) return setTimeout(tick, 20);
+        seen.disconnect();
+        done(true);
+      };
+      setTimeout(tick, 20);
+    })
+    """
 
   /// Direct CLI actions carry one bounded read of the page after them: what changed, or a new page or view whole. A failed
   /// read is deliberately reported as partial success, because the input may already have reached the page and must never

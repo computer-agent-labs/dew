@@ -983,14 +983,19 @@ extension UISuites {
       ctx.expectEqual(again.first { $0["name"] as? String == "Save" }?["ref"] as? Int, save, "the next snapshot's too")
 
       // An action, then only what changed.
-      ctx.expectEqual(await dew("type", "a@b.c", "--into", "@\(email)", "--tab", id).status, 0, "dew type --into a ref")
-      ctx.expectEqual(await dew("click", "@\(remember)", "--tab", id).status, 0, "dew click a ref")
-      let diff = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
-      let changed = diff?["changed"] as? [[String: Any]] ?? []
+      let typed = await dew("type", "a@b.c", "--into", "@\(email)", "--tab", id)
+      ctx.expectEqual(typed.status, 0, "dew type --into a ref")
+      let ticked = await dew("click", "@\(remember)", "--tab", id)
+      ctx.expectEqual(ticked.status, 0, "dew click a ref")
+      // Each action's own answer says what it changed.
+      let changed = [typed, ticked].flatMap { Self.changesAfter($0)?["changed"] as? [[String: Any]] ?? [] }
+      let diff = Self.changesAfter(ticked)
       ctx.expect(changed.contains { $0["ref"] as? Int == email && ($0["to"] as? [String: Any])?["value"] as? String == "a@b.c" }, "the diff has the typed value", "\(diff ?? [:])")
       ctx.expect(changed.contains { $0["ref"] as? Int == remember && (($0["to"] as? [String: Any])?["states"] as? [String])?.contains("checked") == true },
                  "and the checked box", "\(changed)")
       ctx.expect((diff?["added"] as? [Any])?.isEmpty == true, "and nothing new", "\(diff ?? [:])")
+      let told = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
+      ctx.expect(told != nil && told?.values.allSatisfy { ($0 as? [Any])?.isEmpty ?? true } == true, "what an action's answer said, the next --diff doesn't say again", "\(told ?? [:])")
 
       // --settled waits for what the click started: a pause, then a slow request, then the page changing.
       let settledClick = await dew("click", "@\(save)", "--settled", "--tab", id)
@@ -999,7 +1004,7 @@ extension UISuites {
       ctx.expect((report?["ms"] as? Int ?? 0) >= 1000 && (report?["requests"] as? Int ?? 0) >= 1, "it waited through the request", "\(report ?? [:])")
       ctx.expectEqual(await dew("js", "document.getElementById('status').textContent", "--tab", id).json as? String, "Saved after the request",
                       "the page had changed when it returned")
-      let after = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
+      let after = Self.changesAfter(settledClick)
       ctx.expect((after?["appeared"] as? [[String: Any]])?.contains { $0["name"] as? String == "Saved after the request" } == true, "the diff has the new text", "\(after ?? [:])")
       let quiet = await dew("wait", "--settled", "--tab", id)
       ctx.expect(quiet.status == 0 && (quiet.json as? [String: Any])?["settled"] as? Bool == true, "dew wait --settled on a quiet page", quiet.stderr)
@@ -1200,10 +1205,11 @@ extension UISuites {
       ctx.expectEqual(await dew("js", "document.getElementById('ghost').checked", "--tab", id).json as? Bool, false, "and it's untouched")
       // The clicks above scrolled the page to what they clicked: back to where the last snapshot was.
       _ = await dew("js", "scrollTo(0, 0); 1", "--tab", id)
-      let diff = ((await dew("snapshot", "--diff", "--tab", id)).json as? [String: Any])?["diff"] as? [String: Any]
-      let changed = diff?["changed"] as? [[String: Any]] ?? [], bold = try ref("Bold")
-      ctx.expect(changed.contains { $0["ref"] as? Int == bold && (($0["to"] as? [String: Any])?["states"] as? [String])?.contains("checked") == true },
-                 "the diff has the box checked", "\(diff ?? [:])")
+      _ = await dew("snapshot", "--tab", id)
+      let bold = try ref("Bold"), diff = Self.changesAfter(await dew("click", "@\(bold)", "--tab", id))
+      func ticked(_ change: [String: Any], _ side: String) -> Bool { ((change[side] as? [String: Any])?["states"] as? [String])?.contains("checked") == true }
+      ctx.expect((diff?["changed"] as? [[String: Any]])?.contains { $0["ref"] as? Int == bold && ticked($0, "from") && !ticked($0, "to") } == true,
+                 "a drawn box's click says it's no longer checked", "\(diff ?? [:])")
 
       // Its label hidden too now: nothing shows of it, so it's refused, and it's gone from the next snapshot.
       let menu = try ref("Show menu")

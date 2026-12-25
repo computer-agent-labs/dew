@@ -159,12 +159,10 @@ extension UISuites {
       ctx.expect(options.count == 7, "seven it can show", options.joined(separator: ", "))
       let ref = try ctx.unwrap(list["ref"] as? Int, "the list's ref")
       let pick = try ctx.unwrap(options.first { $0.localizedCaseInsensitiveContains("window") }, "the window option")
-      let picked = await dew("select", "@\(ref)", pick)
-      ctx.expect(picked.status == 0, "dew select", picked.stderr)
+      let picked = await dewText("select", "@\(ref)", pick)
       ctx.expectEqual(await dew("js", "document.getElementById('form').contentDocument.getElementById('service').value").json as? String, "windows",
                       "picked in the frame")
-      let after = await dewText("snapshot", "--diff")
-      ctx.expect(after.contains(#"value "Select a service…" → "Window cleaning""#), "the diff says what's picked", after)
+      ctx.expect(picked.contains(#"value "Select a service…" → "Window cleaning""#), "its answer says what's picked", picked)
       // An option as the snapshot shows it: by its label, and cut short ("…") as it was read.
       @MainActor func chosen() async -> String? {
         await dew("js", "document.getElementById('form').contentDocument.getElementById('service').value").json as? String
@@ -179,10 +177,9 @@ extension UISuites {
 
       // The custom list open: its options are controls of their own with refs, and its line no longer says them.
       let custom = try ctx.unwrap(controls.first { $0["name"] as? String == "Preferred time" }?["ref"] as? Int, "the custom list's ref")
-      ctx.expectEqual(await dew("click", "@\(custom)").status, 0, "opened the custom list")
-      // Against the last snapshot (closed): it opened, its options came as controls, and no "options now" with nothing.
-      let openDiff = await dewText("snapshot", "--diff")
-      ctx.expect(openDiff.contains("+expanded") && openDiff.contains(#"option "Afternoon""#), "the diff says it opened, with its options", openDiff)
+      // Against the look before (closed): it opened, its options came as controls, and no "options now" with nothing.
+      let openDiff = await dewText("click", "@\(custom)")
+      ctx.expect(openDiff.contains("+expanded") && openDiff.contains(#"option "Afternoon""#), "its answer says it opened, with its options", openDiff)
       ctx.expect(!openDiff.contains("options now"), "not that its options went", openDiff)
       let open = await dewText("snapshot")
       ctx.expect(open.contains(#"option "Afternoon""#), "its options listed with refs", open)

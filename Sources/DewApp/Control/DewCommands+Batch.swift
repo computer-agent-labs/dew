@@ -210,6 +210,7 @@ extension DewCommands {
     do {
       let page = try tab(tabName, popups: true)
       let pageArgs = DewArguments(positionals: [], options: ["tab": Self.tabArgument(page)], switches: ["diff"])
+      await drawn(page)
       let observation = try await snapshot(pageArgs)
       // Outside any step's hold and never cut afterwards (it cuts its own text by rows): its refs' readings, kept whole.
       deliver(observation.readings, nil)
