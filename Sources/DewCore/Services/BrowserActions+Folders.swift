@@ -536,26 +536,29 @@ extension BrowserActions {
     // (a split-screen subpage, a practice page), let go of by their page. They leave it; Undo puts them back in.
     let stayed = source.tabs.filter { $0.folderID == folder.id }.map { ($0, $0.membership) }
     for (page, _) in stayed { page.setMembership(nil) }
-    fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: true, scope: scope, undo: { [weak self, weak folder] in
-      guard let self, let folder else { return }
-      // Moved out of the tour's Playground, which was put away since: it stays where it is (its pages do too). An
-      // incognito workspace that closed once empty comes back with its pages' steps, right after this one.
-      if source.isPlayground, !self.library.contains(source) { return }
-      // The folder goes back, so the press ends here even when Dew closed all its pages since (their steps pass over).
-      self.noteUndoRan()
-      folder.undoWorkspaceMembershipChange(in: source, restoring: previousMembership, ifCurrent: movedMembership) {
-        if folder.workspace !== source {
-          folder.workspace?.removeFolder(folder)
-          source.insertFolder(folder)
+    // Its last pages gone, an incognito workspace closed, for good: no Undo (`movePage`).
+    let undoable = !isForgotten(source)
+    if undoable {
+      fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: true, scope: scope, undo: { [weak self, weak folder] in
+        guard let self, let folder else { return }
+        // Moved out of the tour's Playground, which was put away since: it stays where it is (its pages do too).
+        if source.isPlayground, !self.library.contains(source) { return }
+        // The folder goes back, so the press ends here even when Dew closed all its pages since (their steps pass over).
+        self.noteUndoRan()
+        folder.undoWorkspaceMembershipChange(in: source, restoring: previousMembership, ifCurrent: movedMembership) {
+          if folder.workspace !== source {
+            folder.workspace?.removeFolder(folder)
+            source.insertFolder(folder)
+          }
         }
-      }
-      if folder.isPinned != pinned { folder.isPinned = pinned }
-      folder.setAnchor(anchor)
-      for (page, membership) in stayed where page.workspace === source && page.parent == nil { page.setMembership(membership) }
-    }, cleanup: nil)
+        if folder.isPinned != pinned { folder.isPinned = pinned }
+        folder.setAnchor(anchor)
+        for (page, membership) in stayed where page.workspace === source && page.parent == nil { page.setMembership(membership) }
+      }, cleanup: nil)
+    }
     fx.present(toast: .init(title: "Folder moved to \(target.titleWithIcon())",
                             subtitle: reopened ? "Opened again in \(library.profile(of: target).name)" : nil,
-                            icon: "arrow.left.arrow.right", primary: true, showsUndo: true))
+                            icon: "arrow.left.arrow.right", primary: true, showsUndo: undoable))
     return true
   }
 
@@ -662,7 +665,7 @@ extension BrowserActions {
     let pinned = pages.count - count
     var message = "The \(count == 1 ? "page" : "\(count) pages") in “\(folder.displayName)” will close"
     message += pinned > 0 ? ". Pinned pages stay, and the folder with them." : ", and the folder goes with them."
-    message += " You can undo it."
+    if let workspace = folder.workspace, !closesForGood(pages.filter { !$0.pinned }, in: workspace) { message += " You can undo it." }
     fx.present(confirmation: .init(
       title: "Mark \(count == 1 ? "1 page" : "\(count) pages") as done?", message: message, icon: "checkmark",
       buttons: [
@@ -688,7 +691,7 @@ extension BrowserActions {
     }
     if !closed.isEmpty, !workspace.isPrivate { Analytics.capture(.folderMarkedDone(pages: closed.count)) }
     // Pinned subpages of a closed page stay, out of their page: they keep the folder too.
-    if FolderLayout.pages(in: folder).isEmpty, workspace.folders.contains(folder) {
+    if FolderLayout.pages(in: folder).isEmpty, workspace.folders.contains(folder), !isForgotten(workspace) {
       workspace.removeFolder(folder)
       // (Also when the folder is back already: one of its pages was picked from Recent Pages, see below.)
       let putBack: @MainActor () -> Void = { [weak workspace] in
@@ -704,7 +707,7 @@ extension BrowserActions {
       stacked = true
     }
     guard stacked else { return }
-    fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: true, showsUndo: true))
+    fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: true, showsUndo: !isForgotten(workspace)))
   }
 }
 

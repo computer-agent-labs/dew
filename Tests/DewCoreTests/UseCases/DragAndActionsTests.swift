@@ -911,8 +911,7 @@ final class TabDragRulesTests: XCTestCase {
   }
 
   /// The only page of a workspace torn off with ⌥, incognito or not: the workspace it left stays (Undo's way back), and
-  /// one Undo puts the page back, closes the new window and leaves nothing more to undo, even once the page has been
-  /// used in its new window (an emptied incognito workspace that held a real page closes with an Undo step of its own).
+  /// one Undo puts the page back, closes the new window and leaves nothing more to undo.
   func testTearingOffAWorkspacesOnlyPageTakesOneUndo() {
     for isPrivate in [true, false] {
       let source = Fixture.workspace(isPrivate ? "Secret" : "Solo", in: library)
@@ -920,14 +919,12 @@ final class TabDragRulesTests: XCTestCase {
       source.closesWhenEmpty = isPrivate
       library.currentWorkspace = source
       let page = Fixture.tab("https://only.example", title: "only", in: source)
-      actions.noteNavigation(in: source)
       let s = TabDragSession(draggingTab: page)
       s.opensNewWindow = true
       XCTAssertEqual(TabDropResolver.dropOutsideWindow(session: s, actions: actions, effects: effects), .openedWindow)
       let made = effects.newWindowRequests.last?.workspace
       XCTAssertTrue(page.workspace === made && made !== source, "private \(isPrivate)")
       XCTAssertTrue(library.workspaces.contains(source), "the emptied workspace stays, where Undo puts it back (private \(isPrivate))")
-      if let made { actions.noteNavigation(in: made) }
       effects.performUndo()
       XCTAssertTrue(page.workspace === source, "one Undo puts it back (private \(isPrivate))")
       XCTAssertTrue(effects.closedWindows.last === made, "and closes the new window (private \(isPrivate))")
@@ -2554,8 +2551,17 @@ final class BrowserActionsTests: XCTestCase {
 
 /// Effects whose Undo is the app's own stack, as `AppEffects` registers to it (`UndoStack.push`).
 @MainActor
-private final class UndoStackEffects: ActionEffects {
+final class UndoStackEffects: ActionEffects {
   let stack = UndoStack()
+  private(set) var toasts: [ActionToast] = []
+  /// Holds what `askBeforeLeaving` would run after Leave, for a test to run; nil: it runs at once.
+  var heldLeaves: [@MainActor () -> Void]?
+  func present(toast: ActionToast) { toasts.append(toast) }
+  func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {
+    if heldLeaves == nil { go() } else { heldLeaves?.append(go) }
+  }
+  func forgetUndo(where matches: (UndoScope) -> Bool) { stack.forget(where: matches) }
+  var undoChangeCount: Int? { stack.changeCount }
   func registerUndo(title: String, menuName: String?, stack stackUndo: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
                     cleanup: (@MainActor () -> Void)?) {
     stack.push(title: title, menuName: menuName, stackUndo: stackUndo, scope: scope, undo: undo, cleanup: cleanup ?? {})

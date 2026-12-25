@@ -77,7 +77,7 @@ public final class UndoStack {
     /// used with `removeAll(where:)` to drop actions that no longer apply.
     public let properties: [String: String]
     /// Undoing this action also undoes the one below it.
-    public let stackUndo: Bool
+    public fileprivate(set) var stackUndo: Bool
     /// What it acts on (`drop`).
     public let scope: UndoScope
     public let undo: @MainActor () -> Void
@@ -92,6 +92,9 @@ public final class UndoStack {
   /// locked page spared, a subpage that moves with its parent) stacked onto the action before it, and one Undo undid
   /// that too. An undo counts as well, so "nothing happened since my last step" (Lazy Search's ✕) isn't true after one.
   @ObservationIgnored public private(set) var changeCount = 0
+  /// The batch on top went whole (`forget`): the next step starts one of its own even if it asks to stack, or a batch
+  /// still being made would join the older, unrelated step now on top.
+  @ObservationIgnored private var topBatchForgotten = false
 
   public init() {}
 
@@ -116,8 +119,9 @@ public final class UndoStack {
     undo: @escaping @MainActor () -> Void,
     cleanup: @escaping @MainActor () -> Void = {}
   ) {
-    let action = Action(id: UUID(), title: title, menuName: menuName, properties: properties, stackUndo: stackUndo, scope: scope,
-                        undo: undo, cleanup: cleanup)
+    let action = Action(id: UUID(), title: title, menuName: menuName, properties: properties,
+                        stackUndo: stackUndo && !topBatchForgotten, scope: scope, undo: undo, cleanup: cleanup)
+    topBatchForgotten = false
     actions.append(action)
     changeCount += 1
 
@@ -135,15 +139,7 @@ public final class UndoStack {
   /// title, or `nil` if the stack is empty.
   @discardableResult
   public func undo() -> String? {
-    guard var action = actions.popLast() else { return nil }
-    changeCount += 1
-    let title = action.title
-    action.undo()
-    while action.stackUndo, let next = actions.popLast() {
-      next.undo()
-      action = next
-    }
-    return title
+    actions.indices.last.map(undoBatch(endingAt:))
   }
 
   /// Undoes the most recent action `matches` picks, wherever it is in the stack, and the steps stacked under it (its
@@ -151,15 +147,22 @@ public final class UndoStack {
   /// Returns its title, `nil` when none matches.
   @discardableResult
   public func undoLast(where matches: (Action) -> Bool) -> String? {
-    guard var index = actions.lastIndex(where: matches) else { return nil }
+    actions.lastIndex(where: matches).map(undoBatch(endingAt:))
+  }
+
+  /// Undoes the action at `index` and those stacked under it; returns its title. Which ones is settled first and each is
+  /// looked up at its turn: an undo can take steps off the stack (it leaves an empty incognito workspace, which closes:
+  /// `forget`).
+  private func undoBatch(endingAt index: Int) -> String {
+    let title = actions[index].title
+    var first = index
+    while actions[first].stackUndo, first > 0 { first -= 1 }
+    let batch = actions[first...index].reversed().map(\.id)
     changeCount += 1
-    var action = actions.remove(at: index)
-    let title = action.title
-    action.undo()
-    while action.stackUndo, index > 0 {
-      index -= 1
-      action = actions.remove(at: index)
-      action.undo()
+    topBatchForgotten = false
+    for id in batch {
+      guard let at = actions.lastIndex(where: { $0.id == id }) else { continue }
+      actions.remove(at: at).undo()
     }
     return title
   }
@@ -196,6 +199,32 @@ public final class UndoStack {
     actions = kept
     changeCount += 1
     return dropped
+  }
+
+  /// An incognito workspace is gone: the steps `matches` picks go for good, running neither their undo nor their cleanup.
+  /// Only those, unlike `drop`: the rest of their batch, which may close pages of other workspaces, still undoes as one.
+  /// Returns what went, oldest first. Not a change (`changeCount`): nothing was registered or undone, so a batch being
+  /// made goes on as it was.
+  @discardableResult
+  public func forget(where matches: (UndoScope) -> Bool) -> [Action] {
+    var kept: [Action] = [], forgotten: [Action] = []
+    // The current batch has lost every step so far: the next one kept starts it.
+    var startsBatch = false
+    for var action in actions {
+      if !action.stackUndo { startsBatch = false }
+      if matches(action.scope) {
+        if !action.stackUndo { startsBatch = true }
+        forgotten.append(action)
+        continue
+      }
+      if startsBatch { action.stackUndo = false }
+      startsBatch = false
+      kept.append(action)
+    }
+    guard !forgotten.isEmpty else { return [] }
+    actions = kept
+    if startsBatch { topBatchForgotten = true }
+    return forgotten
   }
 
   /// Drops matching actions without running their undo or cleanup,

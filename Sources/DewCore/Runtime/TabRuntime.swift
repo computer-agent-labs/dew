@@ -1790,7 +1790,6 @@ public final class TabRuntime {
     pendingSiteZoomDocuments.remove(tab.id)
     pendingSiteZoomDocumentHosts.removeValue(forKey: tab.id)
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab, startsHidden: hidden) }
-    if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
 
   public func goBack(_ tab: BrowserTab) {
@@ -4462,7 +4461,6 @@ public final class TabRuntime {
       return
     }
     lastRecordedURL[tab.id] = (url: url, documentGeneration: documentGeneration)
-    if let ws = tab.workspace { actions.noteNavigation(in: ws) }
     var ignoredTitles = Set<String>()
     if let ignoredTitle {
       if !Self.sameRoute(state.titleURL, url), !Self.needsDelayedTitle(ignoredTitle, for: url) {
@@ -5951,12 +5949,15 @@ public final class TabRuntime {
   /// was on before.
   private func closeLeftover(_ tab: BrowserTab, returningTo opener: BrowserTab?, toast: ActionToast) {
     var toast = toast
+    let workspace = tab.workspace
     toast.primary = !tab.displayInSideView
     if let workspace = tab.workspace, tab === workspace.primaryTab || tab === workspace.secondaryTab {
       actions.voluntaryChange = false   // the successor is the last page shown, not the next in the list
     }
     removeReturningToOpener(tab, opener: opener)
     guard tab.liveState.pendingDeletion else { actions.voluntaryChange = true; return }
+    // The last page of an incognito workspace: it went with it, for good.
+    if let workspace, actions.isForgotten(workspace) { toast.showsUndo = false }
     actions.fx.present(toast: toast)
   }
 

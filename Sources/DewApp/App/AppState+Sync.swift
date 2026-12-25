@@ -163,6 +163,22 @@ extension AppState {
   func dropUndoSteps(removedPages: Set<UUID>, pageWorkspaces: Set<UUID>, deletedWorkspaces: Set<UUID>) {
     let topBefore = undoStack.actions.last?.id
     let dropped = undoStack.drop(removedPages: removedPages, pageWorkspaces: pageWorkspaces, deletedWorkspaces: deletedWorkspaces)
+    dismissUndoToasts(of: dropped, topBefore: topBefore)
+  }
+
+  /// An incognito workspace is gone: its Undo steps go (`UndoStack.forget`), and their toasts.
+  func forgetUndoSteps(where matches: (UndoScope) -> Bool) {
+    let topBefore = undoStack.actions.last?.id
+    let forgotten = undoStack.forget(where: matches)
+    dismissUndoToasts(of: forgotten, topBefore: topBefore)
+    // The step on top went, and the new top has its title ("Marked as done"): the toast showing was the one that went's.
+    if let last = forgotten.last, last.id == topBefore {
+      for app in allWindows { app.toasts.dismiss(id: "undo.\(last.title)") }
+    }
+  }
+
+  /// The toasts of Undo steps that left the stack without being undone; `topBefore`: the step on top before they did.
+  private func dismissUndoToasts(of dropped: [UndoStack.Action], topBefore: UUID?) {
     guard !dropped.isEmpty else { return }
     let top = undoStack.actions.last
     let kept = top.map { "undo.\($0.title)" }

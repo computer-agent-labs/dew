@@ -361,6 +361,237 @@ final class PrivateBrowsingTests: XCTestCase {
     _ = keep
   }
 
+  /// Whichever way an incognito workspace goes, no Undo or Reopen closed page brings it or a page of it back, in any
+  /// order, and nothing offers to. A page closed in a normal workspace meanwhile still comes back.
+  func testNothingOfAnIncognitoWorkspaceThatIsGoneComesBack() async throws {
+    let ways: [(name: String, go: (Workspace, [BrowserTab]) -> Void)] = [
+      ("its last page closed", { _, pages in pages.forEach { self.actions.removeTab($0) } }),
+      ("cleaned up", { ws, _ in ws.primaryTab = nil; self.actions.clearWorkspace(ws) }),
+      ("its folder marked as done", { _, pages in
+        guard case .folder(let folder)? = self.actions.group(pages) else { return XCTFail("no folder") }
+        self.actions.markFolderAsDone(folder)
+      }),
+      ("deleted", { ws, _ in self.actions.deleteWorkspace(ws) }),
+      ("archived, then deleted", { ws, _ in self.actions.archiveWorkspace(ws); self.actions.deleteWorkspace(ws, undoable: false) }),
+      ("its window closed, only a New Page left", { ws, pages in
+        XCTAssertNotNil(self.actions.newPage(openCommandBar: false))
+        pages.forEach { self.actions.removeTab($0) }
+        self.actions.registerWindowClosed(on: ws, frame: nil)
+        self.library.currentWorkspace = self.normal
+        self.actions.windowDidLeave(ws)
+      }),
+    ]
+    let db = try AppDatabase.inMemory()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    for way in ways {
+      let fx = UndoStackEffects()
+      actions.effects = fx
+      library.currentWorkspace = normal
+      let page = Fixture.tab("https://page.example", in: normal), other = Fixture.tab("https://other.example", in: normal)
+      let ws = actions.createPrivateWorkspace()
+      let early = Fixture.tab("https://early.example", in: ws)
+      let secrets = ["one", "two"].map { Fixture.tab("https://\($0).example", in: ws) }
+      actions.removeTab(early)
+      XCTAssertEqual(fx.stack.undoLast { BrowserActions.closedPageTitles.contains($0.title) }, BrowserActions.markedAsDoneTitle)
+      XCTAssertTrue(early.workspace === ws, "\(way.name): while the workspace is open, its page comes back")
+      actions.removeTab(early)
+      actions.removeTab(page)
+      store.flushSynchronously()
+
+      XCTAssertTrue(try ids("SELECT id FROM workspace", in: db).contains(ws.id.uuidString), "\(way.name): kept while it's open")
+
+      way.go(ws, secrets)
+      XCTAssertFalse(library.contains(ws), way.name)
+      // (The app takes the toasts of steps that went off the screen: `ui` "undo: a closed incognito workspace…".)
+      if ["its last page closed", "cleaned up", "its folder marked as done", "deleted"].contains(way.name) {
+        XCTAssertEqual(fx.toasts.last?.showsUndo, false, "\(way.name): its toast offers no Undo")
+      }
+      XCTAssertFalse(actions.recentlyClosed.contains { $0.privateWorkspaceID == ws.id }, way.name)
+      for secret in secrets + [early] { XCTAssertFalse(actions.restoreClosedPage(secret.id), way.name) }
+      store.flushSynchronously()
+      XCTAssertFalse(try ids("SELECT id FROM workspace", in: db).contains(ws.id.uuidString), "\(way.name): nor on disk")
+      let rows = try ids("SELECT id FROM tab", in: db)
+      XCTAssertFalse((secrets + [early]).contains { rows.contains($0.id.uuidString) }, "\(way.name): nor its pages")
+
+      actions.removeTab(other)
+      while fx.stack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) != nil {}
+      XCTAssertTrue(page.workspace === normal && other.workspace === normal, "\(way.name): normal pages are reopened as before")
+      while fx.stack.undo() != nil {}
+      XCTAssertFalse(library.contains(ws), "\(way.name): it stays gone")
+      XCTAssertFalse(library.allTabs.contains { tab in (secrets + [early]).contains { $0 === tab } }, "\(way.name): its pages too")
+      for tab in [page, other] { actions.removeTab(tab, canUndo: false) }
+    }
+  }
+
+  /// Pages closed together, some in an incognito workspace that goes: the others come back with one Undo, and nothing done
+  /// before it does.
+  func testABatchThatEmptiesAnIncognitoWorkspaceStillUndoesTheOtherPagesAsOne() {
+    let fx = UndoStackEffects()
+    actions.effects = fx
+    let earlier = Fixture.tab("https://earlier.example", in: normal)
+    let a = Fixture.tab("https://a.example", in: normal), b = Fixture.tab("https://b.example", in: normal)
+    Fixture.tab("https://stay.example", in: normal)
+    for secretsFirst in [true, false] {
+      let ws = actions.createPrivateWorkspace(goTo: false)
+      let secrets = ["one", "two"].map { Fixture.tab("https://\($0).example", in: ws) }
+      actions.removeTab(earlier)
+      let before = fx.stack.changeCount
+      for tab in secretsFirst ? secrets + [a, b] : [a] + secrets + [b] {
+        actions.removeTab(tab, stackUndo: fx.stack.changeCount > before)
+      }
+      XCTAssertFalse(library.contains(ws))
+      fx.stack.undo()
+      XCTAssertTrue(a.workspace === normal && b.workspace === normal, "both back with one Undo (secrets first: \(secretsFirst))")
+      XCTAssertNil(earlier.workspace, "and not the page closed before them (secrets first: \(secretsFirst))")
+      fx.stack.undo()
+      XCTAssertTrue(earlier.workspace === normal)
+      XCTAssertFalse(library.contains(ws))
+    }
+  }
+
+  /// Moving an incognito workspace's last pages to another closes it for good: the move has no Undo and its toast offers
+  /// none, and nothing done in it before does. What was done elsewhere before is the next Undo, alone.
+  func testAMoveThatEmptiesAnIncognitoWorkspaceHasNoUndo() {
+    let ways: [(name: String, go: ([BrowserTab], Workspace) -> Void)] = [
+      ("pages", { pages, target in for (i, tab) in pages.enumerated() { self.actions.moveTab(tab, to: target, stackUndo: i > 0) } }),
+      ("its folder", { pages, target in
+        guard case .folder(let folder)? = self.actions.group(pages) else { return XCTFail("no folder") }
+        XCTAssertTrue(self.actions.moveFolder(folder, to: target))
+      }),
+      ("into a folder of the other one", { pages, target in
+        let folder = PageFolder(name: "Trip")
+        target.insertFolder(folder)
+        self.actions.move(pages, into: folder)
+      }),
+    ]
+    Fixture.tab("https://stay.example", in: normal)
+    for way in ways {
+      for count in [1, 2] {
+        let name = "\(way.name), \(count)"
+        let fx = UndoStackEffects()
+        actions.effects = fx
+        let elsewhere = Fixture.tab("https://elsewhere.example", in: normal)
+        actions.removeTab(elsewhere)
+        let source = actions.createPrivateWorkspace(goTo: false), target = actions.createPrivateWorkspace(goTo: false)
+        let closed = Fixture.tab("https://closed.example", in: source)
+        let moved = (0..<count).map { Fixture.tab("https://moved\($0).example", in: source) }
+        actions.removeTab(closed)
+        way.go(moved, target)
+        XCTAssertFalse(library.contains(source), name)
+        XCTAssertEqual(fx.toasts.last?.showsUndo, false, "\(name): \(fx.toasts.last?.title ?? "no toast")")
+        XCTAssertEqual(fx.stack.actions.map(\.title), [BrowserActions.markedAsDoneTitle], "\(name): only the page closed elsewhere")
+        fx.stack.undo()
+        XCTAssertTrue(elsewhere.workspace === normal, name)
+        XCTAssertTrue(moved.allSatisfy { $0.workspace === target }, "\(name): the pages stay where they were put")
+        XCTAssertFalse(library.contains(source), name)
+        XCTAssertNil(closed.workspace, name)
+      }
+    }
+  }
+
+  /// A move that leaves a page in the incognito workspace is undone as any is: its pages and its folder go back.
+  func testAMoveThatLeavesAnIncognitoWorkspaceOpenIsUndone() {
+    let fx = UndoStackEffects()
+    actions.effects = fx
+    let source = actions.createPrivateWorkspace(goTo: false), target = actions.createPrivateWorkspace(goTo: false)
+    Fixture.tab("https://stay.example", in: source)
+    let moved = ["one", "two"].map { Fixture.tab("https://\($0).example", in: source) }
+    for (i, tab) in moved.enumerated() { actions.moveTab(tab, to: target, stackUndo: i > 0) }
+    XCTAssertEqual(fx.toasts.last?.showsUndo, true)
+    fx.stack.undo()
+    XCTAssertTrue(moved.allSatisfy { $0.workspace === source })
+    guard case .folder(let folder)? = actions.group(moved) else { return XCTFail("no folder") }
+    XCTAssertTrue(actions.moveFolder(folder, to: target))
+    XCTAssertEqual(fx.toasts.last?.showsUndo, true)
+    fx.stack.undo()
+    XCTAssertTrue(moved.allSatisfy { $0.workspace === source } && folder.workspace === source)
+  }
+
+  /// The incognito workspace a page left closes while that move's Undo asks about unsaved changes: Leave doesn't bring it back.
+  func testAMovesUndoThatWaitsOnItsQuestionDoesNotBringAGoneIncognitoWorkspaceBack() {
+    let fx = UndoStackEffects()
+    actions.effects = fx
+    let source = actions.createPrivateWorkspace(goTo: false), target = actions.createPrivateWorkspace(goTo: false)
+    let last = Fixture.tab("https://last.example", in: source), moved = Fixture.tab("https://moved.example", in: source)
+    actions.moveTab(moved, to: target)
+    fx.heldLeaves = []
+    fx.stack.undo()
+    XCTAssertEqual(fx.heldLeaves?.count, 1)
+    actions.removeTab(last)
+    XCTAssertFalse(library.contains(source))
+    fx.heldLeaves?.forEach { $0() }
+    XCTAssertFalse(library.contains(source))
+    XCTAssertTrue(moved.workspace === target)
+  }
+
+  /// A page moved from one incognito workspace to another and on to a third, which is then deleted with it: undoing the
+  /// first move doesn't put it back.
+  func testUndoOfAnEarlierMoveDoesNotBringBackAPageOfADeletedIncognitoWorkspace() {
+    let fx = UndoStackEffects()
+    actions.effects = fx
+    let spaces = (0..<3).map { _ in actions.createPrivateWorkspace(goTo: false) }
+    for ws in spaces { Fixture.tab("https://stay.example", in: ws) }
+    let page = Fixture.tab("https://moved.example", in: spaces[0])
+    actions.moveTab(page, to: spaces[1])
+    actions.moveTab(page, to: spaces[2])
+    actions.deleteWorkspace(spaces[2])
+    while fx.stack.undo() != nil {}
+    XCTAssertFalse(library.allTabs.contains { $0 === page })
+    XCTAssertEqual(spaces.map(library.contains), [true, true, false])
+  }
+
+  /// Every page of an incognito workspace opened in a new window: one Undo takes them back while it's still shown. Once its
+  /// window shows another it's gone, and so is that Undo, the window's steps too; the new workspace closes with its last page.
+  func testOpenInNewWindowFromAnIncognitoWorkspaceIsUndoneOnlyWhileItIsThere() throws {
+    for leaves in [false, true] {
+      let fx = UndoStackEffects()
+      actions.effects = fx
+      let source = actions.createPrivateWorkspace()
+      let pages = ["one", "two"].map { Fixture.tab("https://\($0).example", in: source) }
+      let made = try XCTUnwrap(actions.openInNewWindow(pages))
+      XCTAssertTrue(library.contains(source) && pages.allSatisfy { $0.workspace === made })
+      if leaves {
+        library.currentWorkspace = normal
+        actions.windowDidLeave(source)
+        XCTAssertFalse(library.contains(source))
+        XCTAssertTrue(fx.stack.actions.isEmpty, "\(fx.stack.actions.compactMap(\.menuName))")
+        for page in pages { actions.removeTab(page) }
+      } else {
+        fx.stack.undo()
+        XCTAssertTrue(pages.allSatisfy { $0.workspace === source })
+        XCTAssertTrue(fx.stack.actions.isEmpty)
+        actions.deleteWorkspace(source)
+      }
+      XCTAssertFalse(library.contains(made), "leaves \(leaves)")
+    }
+  }
+
+  /// A closed Peek's step names only the page it was over: it goes with the incognito workspace that page moved out of.
+  func testAPeekClosedInAnIncognitoWorkspaceGoesWithIt() {
+    let fx = UndoStackEffects()
+    actions.effects = fx
+    let source = actions.createPrivateWorkspace(goTo: false), target = actions.createPrivateWorkspace(goTo: false)
+    let page = Fixture.tab("https://page.example", in: source)
+    fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: nil, stack: false, scope: .pages([page]), undo: {}, cleanup: nil)
+    actions.moveTab(page, to: target)
+    XCTAssertFalse(library.contains(source))
+    XCTAssertFalse(fx.stack.actions.contains { $0.title == BrowserActions.peekClosedTitle })
+  }
+
+  /// A list of closed pages kept over other work doesn't bring back those of an incognito workspace that went meanwhile.
+  func testAKeptListOfClosedPagesLeavesOutAnIncognitoWorkspaceThatWent() {
+    let ws = actions.createPrivateWorkspace(goTo: false)
+    let secret = Fixture.tab("https://secret.example", in: ws), last = Fixture.tab("https://last.example", in: ws)
+    let page = Fixture.tab("https://page.example", in: normal)
+    Fixture.tab("https://stay.example", in: normal)
+    actions.removeTab(secret)
+    actions.removeTab(page)
+    actions.keepingRecentlyClosed { actions.removeTab(last) }
+    XCTAssertFalse(library.contains(ws))
+    XCTAssertEqual(actions.recentlyClosed.map(\.id), [page.id])
+  }
+
   // MARK: Incognito workspaces (⇧W)
 
   func testANewIncognitoWorkspaceGetsARandomNameAndEmojiNoWorkspaceHas() {
@@ -418,7 +649,6 @@ final class PrivateBrowsingTests: XCTestCase {
     let visited = actions.createPrivateWorkspace()
     let first = Fixture.tab("https://one.example", in: visited)
     let second = Fixture.tab("https://two.example", in: visited)
-    actions.noteNavigation(in: visited)
     actions.removeTab(first)
     XCTAssertTrue(library.workspaces.contains(visited), "a page is left")
     actions.removeTab(second)

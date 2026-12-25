@@ -1952,6 +1952,30 @@ final class FolderLayoutTests: XCTestCase {
     _ = a1
   }
 
+  /// The question before a folder's pages close offers Undo, except where an incognito workspace closes with them.
+  func testMarkingAFolderAsDoneSaysItCanBeUndoneOnlyWhenItCan() {
+    let a = tab("a"); let f = folder("F")
+    put(a, in: f)
+    func says() -> Bool {
+      actions.requestMarkFolderAsDone(f)
+      return effects.confirmations.last?.message.contains("undo") == true
+    }
+    XCTAssertTrue(says())
+    ws.isPrivate = true
+    ws.closesWhenEmpty = true
+    XCTAssertFalse(says())
+    let child = tab("a1", parent: a)
+    XCTAssertFalse(says(), "a subpage goes with its page")
+    child.pinned = true
+    XCTAssertTrue(says(), "a pinned subpage stays, and the workspace with it")
+    child.pinned = false
+    child.displayInSideView = true
+    XCTAssertTrue(says(), "so does one in the other section")
+    child.displayInSideView = false
+    tab("b")
+    XCTAssertTrue(says(), "another page keeps the workspace")
+  }
+
   // MARK: Folder actions (Copy All Links, Paste Link into Folder, Move to a folder anywhere)
 
   func testCopyAllLinksListsTheFoldersPagesAndSubpagesInOrderWithoutNewPages() {

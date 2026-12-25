@@ -1162,7 +1162,8 @@ extension DewCommands {
       let w = try namedWorkspace(rest, "delete", partialTitles: false)
       guard !w.isBuiltIn else { throw Failure("\(w.title) is one of Dew's own and can't be deleted") }
       app.deleteWorkspace(w.id, undoable: true)
-      return Output("deleted \(w.title) (dew run undoLastAction brings it back)", data: ["id": w.id.uuidString])
+      // An incognito one goes for good (`BrowserActions.deleteWorkspace`).
+      return Output("deleted \(w.title)" + (w.isPrivate ? "" : " (dew run undoLastAction brings it back)"), data: ["id": w.id.uuidString])
     case "next":
       app.actions.goToNextWorkspace(opensNewPage: false)
       return Output("now in \(app.currentWorkspace?.displayTitle ?? "—")")

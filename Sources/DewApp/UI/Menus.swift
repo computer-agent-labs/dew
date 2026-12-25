@@ -400,8 +400,8 @@ enum WorkspaceMenu {
       items.append(.button("Archive", enabled: !workspace.isBuiltIn) {
         app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.archiveWorkspace(workspace) }
       })
-      // Under Archive: deleting outright, with Undo in its toast, in the danger color (a destructive item). Not for a
-      // built-in one (the tour's Playground): a colored item doesn't dim when disabled.
+      // Under Archive: deleting outright, with Undo in its toast (not an incognito one's), in the danger color (a
+      // destructive item). Not for a built-in one (the tour's Playground): a colored item doesn't dim when disabled.
       if !workspace.isBuiltIn {
         items.append(.button("Delete", role: .destructive) {
           app.actions.askBeforeLeaving(workspace.tabs, .close) { app.actions.deleteWorkspace(workspace) }

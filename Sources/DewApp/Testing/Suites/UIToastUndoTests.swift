@@ -290,6 +290,47 @@ extension UISuites {
       ctx.expect(b.liveState.pendingDeletion && !home.tabs.contains(b), "b stays gone", "b came back")
       ctx.expect(app.undoStack.actions.isEmpty, "the one Undo took both steps", app.undoStack.actions.map(\.title).joined(separator: ", "))
     }
+
+    // The app's own stack and toasts (the model's side: `PrivateBrowsingTests`). Runs the commands: no key window needed.
+    s.test("undo: a closed incognito workspace stays gone and its toasts offer no Undo", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "Incognito undo", tree: [("a", []), ("b", [])])
+      let a = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      await d.e2eSelectTab(id: t["b"])
+      app.undoStack.removeAll { _ in true }
+      app.actions.removeTab(a)
+      for deleted in [false, true] {
+        let name = deleted ? "deleted" : "last page closed"
+        let secret = app.actions.createPrivateWorkspace()
+        ctx.onCleanup { if app.library.contains(secret) { app.actions.deleteWorkspace(secret, undoable: false) } }
+        let pages = try (0..<2).map { _ in
+          try ctx.unwrap(app.actions.createTab(in: secret, url: URL(string: "about:blank")!, switchToTab: true), "\(name): a page")
+        }
+        app.toasts.clearAll()
+        app.actions.removeTab(pages[0])
+        ctx.expect(app.toasts.visibleToasts.contains { $0.action?.title == "Undo" }, "\(name): while it's open, a closed page's toast has Undo")
+        if deleted { app.actions.deleteWorkspace(secret) } else { app.actions.removeTab(pages[1]) }
+        try ctx.require(!app.library.contains(secret), "\(name): the incognito workspace is gone")
+        ctx.expect(!app.toasts.visibleToasts.isEmpty && !app.toasts.visibleToasts.contains { $0.action?.title == "Undo" },
+                   "\(name): a toast says so, and none offers Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+        try await ctx.waitUntil("\(name): the window shows another workspace", timeout: 3) { app.currentWorkspace === home }
+        if let stack = Self.toastStack(in: w) { try await ctx.waitUntilStill("\(name): the toast at rest", view: stack) }
+        ctx.capture(w, "incognito-gone-\(deleted ? "deleted" : "closed")")
+        env.run(.reopenClosedPage, keyboardShortcut: true)
+        try await ctx.waitUntil("\(name): a page comes back", timeout: 3) { home.tabs.contains(a) || app.library.contains(secret) }
+        await ctx.sleep(0.4)   // the picture: the list at rest
+        ctx.capture(w, "incognito-gone-\(deleted ? "deleted" : "closed")-after-reopen")
+        ctx.expect(home.tabs.contains(a), "\(name): Reopen closed page brings back the normal page closed before it")
+        env.run(.reopenClosedPage, keyboardShortcut: true)
+        env.run(.undoLastAction, keyboardShortcut: true)
+        ctx.expect(!app.library.contains(secret) && pages.allSatisfy { app.library.tab(withID: $0.id) == nil },
+                   "\(name): it and its pages stay gone")
+        app.actions.removeTab(a)
+      }
+    }
   }
 
   /// `ToastCenter.dismissDelay` in seconds (the Mark as done toast has no ✕).

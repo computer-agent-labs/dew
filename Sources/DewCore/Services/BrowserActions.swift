@@ -101,10 +101,8 @@ public final class BrowserActions {
   /// The page ⌥[ / ⌥] last went to, and its stamp, until another page is used.
   @ObservationIgnored private var lastAccessedCursor: (tab: UUID, stamp: Date)?
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
-  /// Incognito workspaces that held a real page (so emptying one that never did closes it silently, without undo).
-  @ObservationIgnored private var everNavigated: Set<UUID> = []
   /// Incognito workspaces an Open in New Window keeps while it moves pages out of them, or its Undo moves them back:
-  /// emptied there, they don't close (`checkToClosePrivateWorkspace`), so neither makes an Undo step of its own inside it.
+  /// emptied there, they don't close (`checkToClosePrivateWorkspace`).
   @ObservationIgnored private var keptOpenWhileEmpty: Set<UUID> = []
   /// Dew Agent magic rename hooks (set by the app): a page was pinned; a workspace was
   /// edited (an emoji is picked for a titled workspace without an icon).
@@ -334,12 +332,12 @@ public final class BrowserActions {
     checkToClosePrivateWorkspace(workspace)
   }
 
-  /// Closes an emptied incognito workspace that closes when empty (closing its last page ends it),
-  /// silently if it never held a real page.
+  /// Closes an emptied incognito workspace that closes when empty (closing its last page ends it), for good: nothing of it
+  /// can be reopened (`deleteWorkspace`).
   func checkToClosePrivateWorkspace(_ workspace: Workspace) {
     guard workspace.closesWhenEmpty, workspace.isPrivate, workspace.tabs.isEmpty, library.workspaces.contains(workspace),
           !keptOpenWhileEmpty.contains(workspace.id) else { return }
-    deleteWorkspace(workspace, undoable: everNavigated.contains(workspace.id), userInitiated: false)
+    deleteWorkspace(workspace, undoable: false, userInitiated: false)
   }
 
   /// A browser window showing `workspace` closed while another stays open (⌘W, ⇧⌘W, its close light: the app's
@@ -371,11 +369,6 @@ public final class BrowserActions {
       titles.append(title)
       if undosPassedOver == passedOver || closeUndosRun != run { return titles }
     }
-  }
-
-  /// Call when a tab in `workspace` navigated to a real page: an incognito workspace emptied after that closes with Undo.
-  public func noteNavigation(in workspace: Workspace) {
-    everNavigated.insert(workspace.id)
   }
 
   // MARK: - Navigation between tabs
@@ -864,7 +857,6 @@ public final class BrowserActions {
         FolderLayout.normalize(workspace)
       }
     }
-    if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
     hints.signal(.pageOpened)
     if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix), !displayInSideView, !workspace.isPrivate, !workspace.isBuiltIn {
       hints.signal(.newPageOpened)
@@ -1081,6 +1073,13 @@ public final class BrowserActions {
     checkToClosePrivateWorkspace(workspace)
 
     guard canUndo else { return false }
+    // Its incognito workspace closed with it: no way back (`forgetClosedPages(of:)`).
+    guard !isForgotten(workspace) else {
+      if userInitiated {
+        fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary))
+      }
+      return false
+    }
     let removed = removedChildren
     let step = ClosedPageStep()
     let sweepGen = practiceSweepGeneration
@@ -1218,7 +1217,8 @@ public final class BrowserActions {
     let list = recentlyClosed, restores = closedPageRestores
     body()
     closedPageRestores = restores
-    recentlyClosed = list
+    // (Not the pages of an incognito workspace that went meanwhile: `forgetClosedPages(of:)`.)
+    recentlyClosed = list.filter { page in page.privateWorkspaceID.map { library.workspace(withID: $0) != nil } ?? true }
   }
 
   /// Closed pages that leave Recent Pages for good (`putAwayPlayground`).
@@ -1238,10 +1238,26 @@ public final class BrowserActions {
     recentlyClosed = []
   }
 
-  /// A private workspace closed: its closed pages leave Recent Pages with it (nothing of it is kept).
+  /// A private workspace is gone (closed once empty, or deleted): nothing of it can be brought back. Its closed pages
+  /// leave Recent Pages, and every Undo step on it goes, which kept its pages and would restore it (Undo, Reopen closed
+  /// page), as does any step on a page it still held: a move it made between other workspaces before would put it back
+  /// there. A move of its last pages to another workspace goes too: the pages stay where they were put (`movePage`).
   private func forgetClosedPages(of workspace: Workspace) {
     guard workspace.isPrivate else { return }
     recentlyClosed.removeAll { $0.privateWorkspaceID == workspace.id }
+    let id = workspace.id, held = Set(workspace.tabs.map(\.id))
+    fx.forgetUndo { !$0.pages.isDisjoint(with: held) || $0.workspaces.contains(id) || $0.orderOf.contains(id) }
+  }
+
+  /// `workspace` was private and is gone (`forgetClosedPages(of:)`): nothing done in it registers an Undo or offers one.
+  func isForgotten(_ workspace: Workspace) -> Bool { workspace.isPrivate && !library.contains(workspace) }
+
+  /// Closing `pages` closes `workspace`, an incognito one, with them: there is no Undo. A pinned subpage, or one in the
+  /// other section, doesn't go with its page (`removingTab`), so it keeps the workspace.
+  func closesForGood(_ pages: [BrowserTab], in workspace: Workspace) -> Bool {
+    workspace.isPrivate && workspace.closesWhenEmpty && workspace.tabs.allSatisfy { tab in
+      pages.contains { $0 === tab || ($0 === tab.parent && !tab.pinned && $0.displayInSideView == tab.displayInSideView) }
+    }
   }
 
   /// A thread's chat goes only in its own thread's folder (Move to Folder, a drop).
@@ -1824,9 +1840,10 @@ public final class BrowserActions {
     }
     // Nothing left to put back: the page marked done since with no Undo step of its own (closed by Dew, not the person),
     // which stays gone rather than coming back flagged for deletion with no browser; or moved out of the tour's
-    // Playground, put away since, which doesn't come back (the page stays where it is).
+    // Playground, put away since, which doesn't come back (the page stays where it is). Nor does an incognito workspace
+    // that closed while the Undo's question waited (its steps go with it).
     let moveUndoIsDead: @MainActor () -> Bool = { [weak self] in
-      tab.liveState.pendingDeletion || (source.isPlayground && self?.library.contains(source) == false)
+      tab.liveState.pendingDeletion || self?.isForgotten(source) == true || (source.isPlayground && self?.library.contains(source) == false)
     }
     // The page and its subpages, back by their neighbors in the source; both workspaces (it may restore the source).
     let undoMove: @MainActor () -> Void = { [weak self] in
@@ -1894,23 +1911,28 @@ public final class BrowserActions {
         if closedSplit, self.library.currentWorkspace === source { self.fx.setSplitScreen(open: true) }
       }
     }
-    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, scope: .pages([tab] + children, in: [source, target]),
-                    undo: { [weak self] in
-      guard let self else { return }
-      // With nothing to put back, the step is passed over: the same Undo takes back the step before (`undoPassingOver`).
-      // (Edit ▸ Undo names the move, as it did when the step was made.)
-      if moveUndoIsDead() { self.undosPassedOver += 1; return }
-      self.closeUndosRun += 1
-      // Back in its old workspace's cookies, a page with unsaved changes asks first: the Undo's pages in one question.
-      self.askBeforeMoving(moved.filter { $0.workspace === target }, to: source, go: undoMove)
-    }, cleanup: nil)
+    // Its last page gone, an incognito workspace closed, for good: the move has no Undo, and the steps of the moves made
+    // with it went (`forgetClosedPages(of:)`).
+    let undoable = !isForgotten(source)
+    if undoable {
+      fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, scope: .pages([tab] + children, in: [source, target]),
+                      undo: { [weak self] in
+        guard let self else { return }
+        // With nothing to put back, the step is passed over: the same Undo takes back the step before (`undoPassingOver`).
+        // (Edit ▸ Undo names the move, as it did when the step was made.)
+        if moveUndoIsDead() { self.undosPassedOver += 1; return }
+        self.closeUndosRun += 1
+        // Back in its old workspace's cookies, a page with unsaved changes asks first: the Undo's pages in one question.
+        self.askBeforeMoving(moved.filter { $0.workspace === target }, to: source, go: undoMove)
+      }, cleanup: nil)
+    }
     if !withFolder {
       // Several pages moved at once each show this toast, the next one taking the last one's place: it says "Opened
       // again" when any page of the run did.
       reopenedInMoveRun = (stackUndo && reopenedInMoveRun) || reopened
       fx.present(toast: .init(title: "Page moved to \(target.titleWithIcon())",
                               subtitle: reopenedInMoveRun ? "Opened again in \(library.profile(of: target).name)" : nil,
-                              icon: "arrow.left.arrow.right", primary: primary, showsUndo: true))
+                              icon: "arrow.left.arrow.right", primary: primary, showsUndo: undoable))
     }
     return reopened
   }
@@ -2064,7 +2086,6 @@ public final class BrowserActions {
     let ws = CreateWorkspaceUseCase().execute(.init(library: library, title: title, tabs: tabs, icon: icon, iconURL: iconURL,
                                                     ownProfile: ownProfile, profileID: profileID, isPrivate: isPrivate,
                                                     closesWhenEmpty: closesWhenEmpty))
-    if !tabs.isEmpty { everNavigated.insert(ws.id) }
     // On a profile whose sites from before rules waited for a workspace: they're its rules now.
     library.adoptLegacyLinkRules()
     Analytics.capture(.workspaceCreated(isPrivate: isPrivate))
@@ -2109,8 +2130,8 @@ public final class BrowserActions {
   /// opens mini-windows instead). Returns the workspace, nil when nothing went.
   ///
   /// The workspace they leave stays, emptied or not, incognito too: it's where Undo puts them back, in the window that
-  /// shows it. An emptied incognito one closes as any does, once its window shows another (`windowDidLeave`). Closing it
-  /// here would put a step of its own in the middle of this one, so one Undo would leave the window open.
+  /// shows it. An emptied incognito one closes as any does, once its window shows another (`windowDidLeave`), and this
+  /// Undo goes with it, the window's steps too: every step here names it. Closing it here would leave no Undo at all.
   @discardableResult
   public func openInNewWindow(_ pages: [BrowserTab], frame: CGRect? = nil) -> Workspace? {
     let pages = pages.filter { $0.workspace != nil && DewPage.canPopOut($0.url) }
@@ -2122,10 +2143,10 @@ public final class BrowserActions {
     // once it's empty (a page asking before it goes back keeps them). The window is the one opened for it, whatever it
     // shows by now: going back, a page whose workspace no window shows switches the window Undo is pressed in to it. The
     // workspace is kept until here (`keepsOpenForUndo`): an incognito one emptied as its pages go back, or as its window
-    // closes, would close on its own, with an Undo step of its own.
+    // closes, would close on its own and take this step with it, leaving the window.
     let closesOnUndo = { [weak self] (ws: Workspace) in
       guard let self else { return }
-      self.fx.registerUndo(title: "Page moved", menuName: "Open in New Window", stack: false, scope: .pages(pages, in: [ws]), undo: { [weak self, weak ws] in
+      self.fx.registerUndo(title: "Page moved", menuName: "Open in New Window", stack: false, scope: .pages(pages, in: [ws, source]), undo: { [weak self, weak ws] in
         guard let self, let ws else { return }
         defer { self.keptOpenWhileEmpty.remove(ws.id) }
         guard ws.tabs.isEmpty, self.library.workspaces.contains(ws) else { return }
@@ -2135,7 +2156,7 @@ public final class BrowserActions {
     }
     // Over the moves, the first the Undo runs: the new workspace kept until the window's step above.
     let keepsOpenForUndo = { [weak self] (ws: Workspace) in
-      self?.fx.registerUndo(title: "Page moved", menuName: "Open in New Window", stack: true, scope: .pages(pages, in: [ws]), undo: { [weak self, weak ws] in
+      self?.fx.registerUndo(title: "Page moved", menuName: "Open in New Window", stack: true, scope: .pages(pages, in: [ws, source]), undo: { [weak self, weak ws] in
         guard let self, let ws else { return }
         self.keptOpenWhileEmpty.insert(ws.id)
       }, cleanup: nil)
@@ -2315,6 +2336,7 @@ public final class BrowserActions {
     goToWorkspace(ws, opensNewPage: false)
   }
 
+  /// A private workspace goes for good, `undoable` or not (`forgetClosedPages(of:)`).
   public func deleteWorkspace(_ ws: Workspace, undoable: Bool = true, userInitiated: Bool = true) {
     guard !ws.isBuiltIn else { return }
     if userInitiated, !ws.isPrivate { Analytics.capture(.workspaceDeleted) }
@@ -2335,6 +2357,11 @@ public final class BrowserActions {
     forgetClosedPages(of: ws)
     unloadUnshownFavorites()
     guard undoable, let originalIndex else { return }
+    let toast = { ActionToast(title: "Workspace deleted", subtitle: ws.titleWithIcon(), icon: "trash.fill", sentiment: .negative, showsUndo: $0) }
+    guard !ws.isPrivate else {
+      if userInitiated { fx.present(toast: toast(false)) }
+      return
+    }
     // The whole workspace, its pages as they were.
     fx.registerUndo(title: "Workspace deleted", menuName: "Delete Workspace", stack: false, scope: .orderOf([ws]), undo: { [weak self] in
       guard let self else { return }
@@ -2346,7 +2373,7 @@ public final class BrowserActions {
       self.dropUntouchedHome(home)
     }, cleanup: nil)
     if userInitiated {
-      fx.present(toast: .init(title: "Workspace deleted", subtitle: ws.titleWithIcon(), icon: "trash.fill", sentiment: .negative, showsUndo: true))
+      fx.present(toast: toast(true))
     }
   }
 
@@ -2398,7 +2425,7 @@ public final class BrowserActions {
     if userInitiated, !targets.isEmpty, !ws.isPrivate { Analytics.capture(.workspaceCleanedUp(pages: targets.count)) }
     if userInitiated && !targets.isEmpty {
       hints.signal(.workspaceCleared)
-      fx.present(toast: .init(title: "Cleaned up \(targets.count) \(targets.count == 1 ? "page" : "pages")", icon: "tornado", sentiment: .positive, showsUndo: true))
+      fx.present(toast: .init(title: "Cleaned up \(targets.count) \(targets.count == 1 ? "page" : "pages")", icon: "tornado", sentiment: .positive, showsUndo: !isForgotten(ws)))
     }
   }
 

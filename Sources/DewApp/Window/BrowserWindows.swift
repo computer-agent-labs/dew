@@ -724,6 +724,7 @@ extension BrowserWindows: ActionEffects {
   }
   var undoChangeCount: Int? { activeEffects.undoChangeCount }
   func removeLastUndo() { activeEffects.removeLastUndo() }
+  func forgetUndo(where matches: (UndoScope) -> Bool) { activeEffects.forgetUndo(where: matches) }
 
   func present(confirmation: ConfirmationRequest) { activeEffects.present(confirmation: confirmation) }
   func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) {

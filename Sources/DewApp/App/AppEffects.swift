@@ -604,6 +604,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
   var undoChangeCount: Int? { app.undoStack.changeCount }
   func removeLastUndo() { app.undoStack.removeLast() }
+  func forgetUndo(where matches: (UndoScope) -> Bool) { app.forgetUndoSteps(where: matches) }
 
   func present(confirmation: ConfirmationRequest) { app.modals.present(.confirmation(confirmation)) }
   func dismissModal() { app.modals.dismiss() }

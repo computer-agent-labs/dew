@@ -575,7 +575,6 @@ final class WorkspaceOverviewTests: XCTestCase {
   func testAWorkspaceEmptiedByAMoveStaysAndItsUndoBringsThePageBack() {
     let emptied = Fixture.workspace("Emptied", in: library)
     let only = tab("only", in: emptied)
-    actions.noteNavigation(in: emptied)
     actions.moveTab(only, to: work, inPlace: true)
     XCTAssertTrue(library.workspaces.contains(emptied))
     XCTAssertTrue(WorkspaceOverview.workspaces(in: library).contains(emptied), "its card stays, empty")

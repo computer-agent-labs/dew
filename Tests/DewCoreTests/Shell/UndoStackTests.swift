@@ -231,4 +231,48 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.undo(), "kept 1")
     XCTAssertEqual(log.entries, ["undo kept 1", "undo kept 0"], "the batch left still undoes whole")
   }
+
+  /// `forget` takes single steps out, not their batch: what's left of it still undoes as one, and a batch that went whole
+  /// from the top doesn't let the next step join the one under it.
+  func testForgettingStepsKeepsTheRestOfTheirBatch() {
+    let gone = UUID(), other = UUID()
+    let stack = UndoStack()
+    let log = ShellCallLog()
+    func push(_ title: String, stackUndo: Bool = false, _ workspace: UUID) {
+      stack.push(title: title, stackUndo: stackUndo, scope: UndoScope(workspaces: [workspace]), undo: { log.record(title) })
+    }
+    push("old", other)
+    push("gone base", gone)
+    push("kept 1", stackUndo: true, other)
+    push("gone middle", stackUndo: true, gone)
+    push("kept 2", stackUndo: true, other)
+    push("gone top", gone)
+    let count = stack.changeCount
+    XCTAssertEqual(stack.forget { $0.workspaces.contains(gone) }.map(\.title), ["gone base", "gone middle", "gone top"])
+    XCTAssertEqual(stack.changeCount, count, "a batch being made goes on as it was")
+    push("next", stackUndo: true, other)
+    stack.undo()
+    XCTAssertEqual(log.entries, ["next"], "its batch went: it starts one")
+    stack.undo()
+    XCTAssertEqual(log.entries, ["next", "kept 2", "kept 1"])
+    stack.undo()
+    XCTAssertEqual(log.entries, ["next", "kept 2", "kept 1", "old"])
+  }
+
+  /// An undo that takes steps off the stack while its batch runs: the steps left in the batch run, and no other.
+  func testAStepForgottenWhileItsBatchIsUndoneIsSkipped() {
+    let gone = UUID()
+    let stack = UndoStack()
+    let log = ShellCallLog()
+    stack.push(title: "old", scope: .none, undo: { log.record("old") })
+    stack.push(title: "base", scope: UndoScope(workspaces: [gone]), undo: { log.record("base") })
+    stack.push(title: "top", stackUndo: true, scope: .none, undo: {
+      log.record("top")
+      stack.forget { $0.workspaces.contains(gone) }
+    })
+    stack.push(title: "newer", scope: UndoScope(workspaces: [gone]), undo: { log.record("newer") })
+    XCTAssertEqual(stack.undoLast { $0.title == "top" }, "top")
+    XCTAssertEqual(log.entries, ["top"])
+    XCTAssertEqual(stack.actions.map(\.title), ["old"])
+  }
 }

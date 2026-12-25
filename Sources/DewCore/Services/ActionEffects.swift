@@ -194,6 +194,8 @@ public protocol ActionEffects: AnyObject {
   /// Takes the step on top off the undo stack, running neither its undo nor its cleanup: a keyboard move that put
   /// everything back where that step started (`BrowserActions.keyboardMove`).
   func removeLastUndo()
+  /// An incognito workspace is gone: the undo steps whose scope `matches` go with it, and their toasts (`UndoStack.forget`).
+  func forgetUndo(where matches: (UndoScope) -> Bool)
   /// Before the person's action leaves `pages` (closes them, opens them again in other cookies): a page with unsaved
   /// changes asks first, all of them in one question (`TabRuntime.askBeforeLeaving`). `go` runs at once when none would
   /// ask, after Leave otherwise, and never after Stay.
@@ -241,6 +243,7 @@ public extension ActionEffects {
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
   var undoChangeCount: Int? { nil }
   func removeLastUndo() {}
+  func forgetUndo(where matches: (UndoScope) -> Bool) {}
   func askBeforeLeaving(_ pages: [BrowserTab], _ action: LeaveAction, go: @escaping @MainActor () -> Void) { go() }
 }
 
@@ -288,6 +291,7 @@ final class UndoMutedEffects: ActionEffects {
   }
   var undoChangeCount: Int? { base.undoChangeCount }
   func removeLastUndo() {}
+  func forgetUndo(where matches: (UndoScope) -> Bool) { base.forgetUndo(where: matches) }
 }
 
 /// What a window's right panel shows (`ActionEffects.rightPanelShown`).
