@@ -245,7 +245,7 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
     account-migration)
       PHASES=("account-migration-seed:1" "account-migration-verify:0")
       PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
-    sync-cookie-signout*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
+    sync-cookie-signout*|dew-agent-mcp-accounts*)   # each account's data in its own folder, as for its users (automated runs keep one by default)
       PHASES=("$spec:1"); PHASE_EXTRA=("$spec" "--account-data") ;;
     engine-guard)
       PHASES=("engine-guard-write:1" "engine-guard-kill:1" "engine-guard-refuse:0")
