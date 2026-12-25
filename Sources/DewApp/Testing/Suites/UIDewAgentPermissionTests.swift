@@ -798,6 +798,7 @@ final class DewShell {
   private let profile: String
   private let folder: URL
   private var count = 0
+  var pid: pid_t { process.processIdentifier }
 
   /// `shell`: the shell to run (`scriptShell`: a script named `claude` makes the caller Claude Code, as the parent walk
   /// sees it).

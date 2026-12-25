@@ -65,6 +65,9 @@
 #                   chat on its card, an allowed "Place order" whose step is still going; then the SIGKILL), then
 #                   dew-agent-restart-verify (the run carries on by itself, the card waits, the order asks the person to
 #                   check first and carries on on their "I checked. Carry on", placed once)
+#                   dew-agent-quit = three launches on one profile, that setting on: dew-agent-quit-write (a run mid-step when Dew
+#                   quits), dew-agent-quit-verify (it carries on by itself; then more are mid-step at the SIGKILL), then
+#                   dew-agent-quit-crashed (those carry on too, but for one whose step may have gone out)
 #                   setup-kept = five launches on one profile, Tips on: onboarding's Set Up with Dew kept across a quit
 #                   (setup-kept-ready: its plan written; setup-kept-restore: back as Ready at the tour's step, quit there;
 #                   setup-kept-at-step: Ready there at once, then a run left going; setup-kept-fresh: the run starts
@@ -250,6 +253,8 @@ phases_of() {   # SPEC → PHASES, PHASE_EXTRA (one spec, no ";;": a single ";" 
                    engine-guard-refuse "--engine-data-guard") ;;
     dew-agent-crash) PHASES=("dew-agent-crash-write:1" "dew-agent-crash-verify:0"); PHASE_KILL=(dew-agent-crash-write 1) ;;
     dew-agent-restart) PHASES=("dew-agent-restart-write:1" "dew-agent-restart-verify:0"); PHASE_KILL=(dew-agent-restart-write 1) ;;
+    dew-agent-quit)
+      PHASES=("dew-agent-quit-write:1" "dew-agent-quit-verify:0" "dew-agent-quit-crashed:0"); PHASE_KILL=(dew-agent-quit-verify 1) ;;
     setup-kept)   # Set Up with Dew's plan kept across a relaunch, with Tips on
       PHASES=("setup-kept-ready:1" "setup-kept-restore:0" "setup-kept-at-step:0" "setup-kept-fresh:0" "setup-kept-stopped:0")
       PHASE_EXTRA=(setup-kept-ready "--hints" setup-kept-restore "--hints" setup-kept-at-step "--hints" setup-kept-fresh "--hints"
