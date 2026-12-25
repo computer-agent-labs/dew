@@ -111,6 +111,8 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :DewPrivateExpected' "$APP/Contents/I
   ditto "$PASSWORDS_HELPER" "$APP/Contents/Library/PasswordsExport.app"
   # The copy kept its own signature (ditto preserves it); fail loudly if not.
   codesign --verify --strict "$APP/Contents/Library/PasswordsExport.app" >/dev/null
+  # The parts of the app only Dew's own build has.
+  "$ROOT/Private/scripts/embed-parts.sh" "${APP:A}" "$IDENTITY" $WANT_ARCHS
 fi
 rmdir "$APP/Contents/Library" 2>/dev/null || true
 # Embedded universal frameworks keep only the build's slices (ARCHS): an arm64 build drops their x86_64 slices, an
