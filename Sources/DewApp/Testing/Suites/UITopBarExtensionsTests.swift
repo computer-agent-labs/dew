@@ -1749,6 +1749,43 @@ extension UISuites {
       ctx.onCleanup { Motion.reduceMotionOverride = savedReduce }
       let marker = try ctx.unwrap(mainPill().flatMap { field("focusIndicator", of: $0) as? CALayer }, "the main row's marker")
       try ctx.require(!marker.isHidden, "the page's marker shows in the main row with the side page open")
+      // Back coming on its spring with the errors count going and the row sliding over, then the new page's title arriving
+      // in a layout of its own, its words a little wider and its end where the move takes it: the marker after the title
+      // rides that end at its resting gap, never over the words nor ahead of the end, Reduce Motion or not.
+      let titleBefore = mainTab.title
+      for (forced, reduce) in [("Back comes, its title after, reduce motion", true), ("Back comes, its title after", false)] {
+        Motion.reduceMotionOverride = reduce
+        try ctx.require(mainPill().flatMap { field("focusIndicator", of: $0) as? CALayer }.map { !$0.isHidden } ?? false,
+                        "\(forced): the page's marker shows in the main row")
+        let samples = try await sampled(forced) {
+          app.localProjects.errors.clear(mainTab)
+          mainTab.liveState.canGoBack = true
+          // 8 ms later, as on a real navigation: any later and the marker is past the words by the time the screen draws the
+          // title's new width.
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.008) { mainTab.title = "Notes" }
+        }
+        // Each sample with the title's end and the marker drawn, from before the move (its gap at rest) to after it; the
+        // move has to carry the marker for the check to mean anything.
+        let drawn = samples.compactMap { sample -> (time: TimeInterval, end: CGFloat, mark: CGFloat)? in
+          guard let end = sample.titleMaxX, let mark = sample.items["marker"], mark.opacity > 0.05,
+                mark.shownMaxX - mark.shownMinX > 0.5 else { return nil }
+          return (sample.time, end, mark.shownMinX)
+        }
+        let rest = try ctx.unwrap(drawn.first, "\(forced): samples with the title's end and the marker drawn")
+        let gap = rest.mark - rest.end
+        let travel = (drawn.map(\.mark).max() ?? 0) - (drawn.map(\.mark).min() ?? 0)
+        try ctx.require(travel > 1, "\(forced): the marker moves with the title's end", String(format: "%.1f pt", travel))
+        let apart = drawn.filter { abs($0.mark - $0.end - gap) > 1 }.map {
+          String(format: "at %.3f s: marker drawn from %.1f, the title to %.1f (%.1f apart at rest)", $0.time, $0.mark, $0.end, gap)
+        }
+        ctx.expect(apart.isEmpty, "\(forced): the marker stays its gap after the title's end", apart.prefix(4).joined(separator: "; "))
+        mainTab.title = titleBefore
+        mainTab.liveState.canGoBack = false
+        app.runtime.reload(mainTab)
+        try await ctx.waitUntil("\(forced): the page's error counted again", timeout: 10) { app.localProjects.errors.count(for: mainTab) > 0 }
+        try await waitRowStill("\(forced) undone")
+      }
+      Motion.reduceMotionOverride = true
       let notes = try ctx.unwrap(URL(string: "http://localhost:\(port)/notes.html"), "url")
       let reduced = "reduce motion, Back comes"
       let backComing = try await sampled(reduced) { app.runtime.navigate(mainTab, to: notes) }

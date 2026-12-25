@@ -2597,7 +2597,15 @@ final class TitlePill: NSView {
     // The title's end where it shows now, a gap after it: the edge that cuts what stands after it on the move.
     let titleDrawn = titleGroup.isHidden || titleGroup.frame.isEmpty || laidAgain ? nil : shown
     let titleEndShown = titleGroup.isHidden || titleGroup.frame.isEmpty ? nil : shown.maxX + Self.titleCutGap
+    // A layout with no motion while the title still slides to the end it keeps (its words arriving after Back's spring
+    // began, wider or narrower): it takes its new width, the change at its start, and its slide goes on, as the marker's
+    // after it does, rather than stopping there with the marker still on its way over the words.
+    let titleKeepsSliding = layoutMotion == nil && abs(titleGroup.frame.maxX - groupFrame.maxX) <= 0.5
+      && (titleGroup.layer?.animationKeys() ?? []).contains { $0.hasPrefix("dew.") }
+    let leftRunning = LayerMotion.leavesMotionsRunning
+    LayerMotion.leavesMotionsRunning = leftRunning || titleKeepsSliding
     put(titleGroup, groupFrame)
+    LayerMotion.leavesMotionsRunning = leftRunning
     // Moving together, the title is pushed by the last button that stays, as they are by each other.
     if let push, let drawn = titleDrawn, !titleGroup.isHidden, let layer = titleGroup.layer {
       let trailDistance = drawn.maxX - snappedGroup.maxX, leadDistance = drawn.minX - snappedGroup.minX
