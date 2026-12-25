@@ -2602,6 +2602,67 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.heldChromeMadeTabs.isEmpty)
   }
 
+  func testAnExtensionsCommandClickOpensASeparatePageBehindAndItsShiftClickTheOtherPane() async throws {
+    let main = openTab("https://a.com"), web = try XCTUnwrap(URL(string: "https://link.example.com"))
+    let side = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://side.com")!, switchToTab: true, displayInSideView: true))
+    let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true)
+    let privateTab = try XCTUnwrap(actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: false))
+    for tab in [main, side, privateTab] { runtime.ensureBrowser(for: tab) }
+    let rows: [(String, BrowserTab, OpenDisposition, inSide: Bool, front: Bool)] = [
+      ("⌘ over a main page", main, .newBackgroundTab, false, false), ("⇧ over a main page", main, .newWindow, true, true),
+      ("⌘ over a side page", side, .newBackgroundTab, false, false), ("⇧ over a side page", side, .newWindow, false, true),
+      ("⌘ over a private page", privateTab, .newBackgroundTab, false, false),
+    ]
+    var hinted = 0
+    actions.hints.sink = { if case .signal(.linkOpenedPage) = $0 { hinted += 1 } }
+    for (name, page, disposition, inSide, front) in rows {
+      actions.goToTab(main)
+      let workspace = try XCTUnwrap(page.workspace)
+      let before = Set(workspace.tabs.map(\.id))
+      runtime.openExtensionLink(web, disposition: disposition, over: runtime.browser(for: page))
+      XCTAssertEqual(Set(workspace.tabs.map(\.id)), before, "\(name): not inside the engine's callback")
+      await nextTurn()
+      let opened = workspace.tabs.filter { !before.contains($0.id) }
+      XCTAssertEqual(opened.count, 1, name)
+      let tab = try XCTUnwrap(opened.first, name)
+      XCTAssertEqual(tab.displayInSideView, inSide, name)
+      XCTAssertEqual(tab === workspace.primaryTab || tab === workspace.secondaryTab, front, name)
+      XCTAssertNil(tab.parent, "\(name): not a subpage")
+      if disposition == .newBackgroundTab, workspace === ws {
+        let tabs = workspace.tabsArray
+        XCTAssertEqual(tabs.firstIndex(of: tab), tabs.firstIndex(of: main).map { $0 + 1 }, "\(name): below the main page shown")
+      }
+      XCTAssertEqual(tab.isPrivatePage, workspace.isPrivate, name)
+      XCTAssertNotNil(runtime.browser(for: tab), "\(name): it loads")
+    }
+    XCTAssertEqual(hinted, 0, "none offers Peek, which an extension's link can't open in")
+    for (address, disposition, opens) in [("https://a.com", OpenDisposition.newBackgroundTab, true), ("https://a.com", .newForegroundTab, false),
+                                          ("chrome-extension://abc/a.html", .newWindow, true), ("mailto:a@example.com", .newBackgroundTab, false),
+                                          ("dew://settings", .newWindow, false)] {
+      XCTAssertEqual(TabRuntime.opensExtensionLink(URL(string: address)!, disposition: disposition), opens, address)
+    }
+  }
+
+  /// The page is the extension's, not the one it was over: it stays as that one closes, and a popped-out page isn't asked
+  /// about a subpage. It opens in that page's profile.
+  func testAnExtensionsCommandClickedPageStaysAsThePageInFrontCloses() async throws {
+    library.perPageProfiles = true
+    let source = openTab("https://a.com"), work = actions.createProfile(name: "Work")
+    actions.setPageProfile(work.id, for: [source])
+    runtime.ensureBrowser(for: source)
+    source.liveState.miniWindowID = UUID()
+    runtime.openExtensionLink(URL(string: "https://link.example.com")!, disposition: .newBackgroundTab, over: runtime.browser(for: source))
+    await nextTurn()
+    XCTAssertTrue(host.subpageAsks.isEmpty, "no \"Open subpage?\"")
+    XCTAssertEqual(ws.tabs.map { $0.url?.host() }, ["a.com", "link.example.com"], "right below the page")
+    let opened = try XCTUnwrap(ws.tabs.last)
+    XCTAssertEqual(opened.profileID, work.id)
+    source.liveState.miniWindowID = nil
+    actions.removeTab(source, userInitiated: true)
+    XCTAssertTrue(ws.tabs.contains { $0 === opened } && !opened.liveState.pendingDeletion, "it stays")
+    XCTAssertFalse(ws.tabs.contains { $0 === source })
+  }
+
   func testAPagesOwnPopupHasNoRequestedSize() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,

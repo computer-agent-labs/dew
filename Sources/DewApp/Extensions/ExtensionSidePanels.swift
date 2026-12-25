@@ -393,6 +393,10 @@ final class SidePanelPageDelegate: BrowserHandleDelegate {
       return .allow
     }
     guard let url else { return .block }
+    if let runtime = system.runtime, TabRuntime.opensExtensionLink(url, disposition: disposition) {
+      runtime.openExtensionLink(url, disposition: disposition, over: system.activeBrowser() ?? session?.page)
+      return .handled
+    }
     system.context.createTab(url: url, options: TabOpenOptions())
     return .handled
   }

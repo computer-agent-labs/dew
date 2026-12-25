@@ -73,8 +73,13 @@ extension UISuites {
       let links: [(what: String, link: String, modifiers: NSEvent.ModifierFlags, opener: Bool)] = [
         ("a link with rel=opener", "#opener", [], true), ("a link to a named window", "#named", [], true),
         ("a plain link", "#plain", [], false), ("a ⌘-clicked link", "#opener", .command, false),
-        ("a ⇧-clicked link", "#opener", .shift, false),
       ]
+      /// The page a ⇧-click opened is in the right panel, in front there, beside the first page.
+      @MainActor func expectBeside(_ page: any BrowserHandle, _ what: String) {
+        ctx.expect(ws.secondaryTab.map { d.e2eBrowser(tabID: $0.id.uuidString) === page } ?? false, "\(what): the side page")
+        ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView, "\(what): in the right panel")
+        ctx.expectEqual(d.e2eActiveTabID(), t["a"], "\(what): the main page stays")
+      }
 
       try await ctx.step("the popup: a sized window is a card, and the popup closes") {
         try await open(from: try await popup(), "{sized: true}")
@@ -154,13 +159,47 @@ extension UISuites {
 
       try await ctx.step("the popup: a clicked link is a page, and the popup closes") {
         // Its page's opener isn't checked: with the popup closed, the page reads none either way.
-        for (what, link, modifiers, _) in links {
-          try await click(link, in: try await popup(), modifiers)
-          _ = try await opened(what, anywhere: modifiers == .command)
+        for (what, link, modifiers, _) in links where modifiers.isEmpty {
+          try await click(link, in: try await popup())
+          _ = try await opened(what)
           try await ctx.waitUntil("\(what): the popup closed", timeout: 5) { extensions.popup == nil }
           if link == "#named" { ctx.capture(w, "popup-link") }
           try await closeOpened()
         }
+      }
+
+      /// The page a ⌘-click opened has a row of its own in the sidebar, behind the first page.
+      @MainActor func expectBehind(_ what: String) async throws {
+        let tab = try ctx.unwrap(ws.tabs.first { $0.url?.absoluteString == provider }, what)
+        ctx.expect(tab.parent == nil && !tab.displayInSideView, "\(what): a page of its own")
+        ctx.expectEqual(d.e2eActiveTabID(), t["a"], "\(what): the page in front stays")
+        try await ctx.waitUntil("\(what): its row", timeout: 5) { d.e2eSidebarRowFrame(tabID: tab.id.uuidString) != nil }
+        try await ctx.waitForFrames(try ctx.unwrap(d.e2eBrowser(tabID: t["a"]), "the page in front"))
+      }
+
+      try await ctx.step("the popup: ⌘-clicked links open behind and it stays; a ⇧-clicked one is the side page, and it closes") {
+        let page = try await popup()
+        try await click("#opener", in: page, .command)
+        _ = try await opened("a ⌘-clicked link", anywhere: true)
+        try await ctx.waitForFrames(page)
+        try await expectBehind("a ⌘-clicked link")
+        ctx.capture(w, "popup-command-click")
+        ctx.expect(extensions.popup?.handle === page, "the popup stays")
+        try await click("#opener", to: provider + "?second", in: page, .command)
+        try await ctx.waitUntil("a second page", timeout: 10) { ws.tabs.contains { $0.url?.absoluteString == provider + "?second" } }
+        ctx.expectEqual(ws.tabs.count, 3, "two pages, one for each")
+        ctx.expectEqual(d.e2eActiveTabID(), t["a"], "the page in front stays, again")
+        ctx.expect(extensions.popup?.handle === page, "the popup stays, again")
+        extensions.closePopup()
+        try await closeOpened()
+
+        try await click("#opener", in: try await popup(), .shift)
+        let side = try await opened("a ⇧-clicked link", anywhere: true)
+        try await ctx.waitForFrames(side)
+        ctx.capture(w, "popup-shift-click")
+        expectBeside(side, "a ⇧-clicked link")
+        try await ctx.waitUntil("the popup closed", timeout: 5) { extensions.popup == nil }
+        try await closeOpened()
       }
 
       let setUp = try await popup()
@@ -200,6 +239,10 @@ extension UISuites {
           ctx.expectEqual(try await ctx.js(page, "window.opener !== null").bool, opener, "\(what): its opener")
           ctx.expect(extensions.sidePanels.shown?.handle === panel, "\(what): the panel stays")
           if link == "#named" { ctx.capture(w, "panel-link") }
+          if modifiers == .command {
+            try await expectBehind(what)
+            ctx.capture(w, "panel-command-click")
+          }
           if opener {
             _ = try? await ctx.js(page, "(finish(), true)", userGesture: true, timeout: 3)
             _ = try await ctx.waitForJS(panel, "seen.answer === 'code-42'", timeout: 5)
@@ -221,6 +264,16 @@ extension UISuites {
         ctx.capture(w, "panel-named-again")
         _ = try? await ctx.js(page, "(finish(), true)", userGesture: true, timeout: 3)
         _ = try await ctx.waitForJS(panel, "seen.answer === 'code-42'", timeout: 5)
+        try await closeOpened()
+      }
+      try await ctx.step("the side panel: a ⇧-clicked link is the side page, in the panel's place") {
+        try await click("#opener", in: panel, .shift)
+        let side = try await opened("a ⇧-clicked link", anywhere: true)
+        try await ctx.waitForFrames(side)
+        ctx.capture(w, "panel-shift-click")
+        ctx.expectEqual(try await ctx.js(side, "window.opener !== null").bool, false, "a ⇧-clicked link: its opener")
+        expectBeside(side, "a ⇧-clicked link")
+        try await ctx.waitUntil("the panel closed", timeout: 5) { extensions.sidePanels.shown == nil }
         try await closeOpened()
       }
     }

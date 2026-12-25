@@ -1383,8 +1383,17 @@ final class ExtensionPopupDelegate: BrowserHandleDelegate {
       keptForWindows = self
       return .allow
     }
-    // Other links from a popup open as a Dew tab in the current workspace and the popup closes.
     guard let url else { return .block }
+    if let runtime = system.runtime, TabRuntime.opensExtensionLink(url, disposition: disposition) {
+      let over = system.activeBrowser() ?? page
+      // Pointer action: link-command-click
+      // A page behind leaves the popup open, for more links, as Chrome's does. A ⇧-clicked one may go where the popup is
+      // (the right panel) or under it (a centered one is its window's modal): gone first.
+      if disposition != .newBackgroundTab { system.closePopup() }
+      runtime.openExtensionLink(url, disposition: disposition, over: over)
+      return .handled
+    }
+    // Other links from a popup open as a Dew tab in the current workspace and the popup closes.
     system.context.createTab(url: url, options: TabOpenOptions())
     system.closePopup()
     return .handled

@@ -5008,10 +5008,10 @@ public final class TabRuntime {
     return true
   }
 
-  /// `openLinkInNewPage`'s page, opened.
-  private func openLink(_ url: URL, disposition: OpenDisposition, from source: BrowserTab, peek: Bool, clicked: Bool) {
+  /// `openLinkInNewPage`'s page, opened (or `openExtensionLink`'s, whose `source` is the page in front, if any).
+  private func openLink(_ url: URL, disposition: OpenDisposition, from source: BrowserTab?, peek: Bool, clicked: Bool) {
     // Asked a turn ago: a Peek that opened over the page meanwhile stays, and this link opens as a page.
-    if peek, livePeek(of: source) == nil {
+    if peek, let source, livePeek(of: source) == nil {
       showInPeek(url, over: source, pageEngine: webKitRouting.engine(forPageOpening: url, from: source))
       if clicked, disposition == .newWindow || disposition == .newBackgroundTab { actions.hints.signal(.peekOpened) }
       return
@@ -5021,7 +5021,7 @@ public final class TabRuntime {
     case .newWindow:
       guard let workspace = destination(forPagesOf: source) else { return }
       if let tab = actions.createTab(in: workspace, url: url, switchToTab: workspace === library.currentWorkspace,
-                                     displayInSideView: !source.displayInSideView,
+                                     displayInSideView: !(source?.displayInSideView ?? false),
                                      placement: linkEdgePlacement(from: source, into: workspace)) {
         actions.inheritAgentThread(tab, from: source)
         actions.inheritPageProfile(tab, from: source)
@@ -5032,7 +5032,7 @@ public final class TabRuntime {
       }
     // Pointer action: link-command-click
     default:
-      if source.liveState.miniWindowID != nil, let host {
+      if let source, source.liveState.miniWindowID != nil, let host {
         // "Open subpage?" in the mini-window; yes opens it in the main window, switched to.
         if host.confirmSubpage(from: source, decide: { [weak self, weak source] open in
           guard let self, open, let source else { return }
@@ -5876,16 +5876,58 @@ public final class TabRuntime {
   /// Whether the window an extension's popup or side panel (`browser`, over `page`) opens is Chromium's own, handed over
   /// in `extensionPageOpened`: the extension then keeps hold of it, as in Chrome (what `window.open` returned, an address
   /// it sets later, the answer a sign-in posts to its opener). False: the caller opens `url` as a page of its own: a
-  /// ⌘- or ⇧-clicked link, an address for another engine or another app, one of Dew's pages, or a popup in another
-  /// cookie jar than the page it's over (a private page's links stay private).
+  /// ⌘- or ⇧-clicked link (`openExtensionLink`), an address for another engine or another app, one of Dew's pages, or a
+  /// popup in another cookie jar than the page it's over (a private page's links stay private).
   public func keepsWindow(openedBy browser: any BrowserHandle, over page: (any BrowserHandle)?, url: URL?,
                           disposition: OpenDisposition) -> Bool {
     guard disposition == .newPopup || disposition == .newForegroundTab,
           let page, browser.profile.isSameJar(as: page.profile) else { return false }
     guard let url, url.scheme != "about" else { return true }  // blank: its address comes later
-    guard ["http", "https", "chrome-extension"].contains(url.scheme?.lowercased() ?? "") else { return false }
+    guard Self.isPageAddress(url) else { return false }
     // Sized or not: a child keeps its opener's Chromium. A sign-in or payment page never routes to WebKit.
     return !webKitRouting.wouldRouteToWebKit(url: url, profile: browser.profile)
+  }
+
+  /// A web page's or an extension's page's address: not another app's (`mailto:`), nor one of Dew's own pages.
+  private static func isPageAddress(_ url: URL) -> Bool {
+    ["http", "https", "chrome-extension"].contains(url.scheme?.lowercased() ?? "")
+  }
+
+  /// Whether `openExtensionLink` opens a link clicked in an extension's popup or side panel: a ⌘-, ⇧- or middle-click on
+  /// one to a page.
+  public static func opensExtensionLink(_ url: URL, disposition: OpenDisposition) -> Bool {
+    (disposition == .newBackgroundTab || disposition == .newWindow) && isPageAddress(url)
+  }
+
+  /// Opens that link in the workspace and profile of the page in front (`page`): a ⇧-clicked one in the other pane, as the
+  /// same click on that page would; any other as a main page of its own behind it, below it and its subpages (from a side
+  /// page, below the main page shown), or where new pages go when that one is pinned. Never its subpage: the link is the
+  /// extension's, so closing that page leaves it. Neither counts toward the Peek hint: a link here can't open in Peek. On
+  /// the next turn, never in the middle of the engine's callback.
+  public func openExtensionLink(_ url: URL, disposition: OpenDisposition, over page: (any BrowserHandle)?) {
+    let source = page.flatMap(askingTab(for:))
+    let hadSource = source != nil
+    DispatchQueue.main.async { [weak self, weak source] in
+      guard let self, !hadSource || source != nil else { return }
+      self.lastActivatedHandle = nil
+      if disposition == .newWindow {
+        self.openLink(url, disposition: disposition, from: source, peek: false, clicked: false)
+      } else {
+        self.openSeparatePage(url, from: source)
+      }
+    }
+  }
+
+  /// `openExtensionLink`'s page behind.
+  private func openSeparatePage(_ url: URL, from source: BrowserTab?) {
+    guard let workspace = destination(forPagesOf: source) else { return }
+    let below = source.flatMap { $0.workspace === workspace && !$0.displayInSideView ? $0 : nil }
+    guard let tab = actions.createTab(in: workspace, url: url, belowTab: below, placement: linkEdgePlacement(from: source, into: workspace))
+    else { return }
+    actions.inheritAgentThread(tab, from: source)
+    actions.inheritPageProfile(tab, from: source)
+    ensureBrowser(for: tab, startsHidden: true)
+    didOpenPage(tab, from: source, foreground: false)
   }
 
   /// The window `keepsWindow` let Chromium make: a sized one is a card over the page in front, as a window made with
