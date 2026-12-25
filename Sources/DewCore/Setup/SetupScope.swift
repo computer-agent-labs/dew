@@ -153,10 +153,11 @@ public struct SetupScope {
     !workspace.isBuiltIn && !workspace.isPrivate && workspace.archivedTimestamp == nil
   }
 
-  /// The pages of `workspace` setup can place: its Main pages, top-level, not New Pages or tour practice pages.
+  /// The pages of `workspace` setup can place: its Main pages, top-level, not New Pages, tour practice pages or
+  /// agents' chats and pages (they're Dew's, and stay in the workspace they were opened in).
   public static func movablePages(in workspace: Workspace) -> [BrowserTab] {
     FolderLayout.shownOrder(of: workspace, hidden: false).filter {
-      $0.parent == nil && !$0.isNewPage && !$0.isPlaygroundPractice && FolderLayout.isMain($0)
+      $0.parent == nil && !$0.isNewPage && !$0.isPlaygroundPractice && !$0.pointsAtAgents && FolderLayout.isMain($0)
     }
   }
 

@@ -719,47 +719,6 @@ extension UISuites {
       ctx.expect(s1.displayInSideView, "Side as it was")
     }
 
-    // In Agents a thread's chat stays where it is: its row in ☰'s list is a press, never a drag, and the list stays.
-    s.test("sidebar at the top, All Pages in Agents: a chat's row dragged lifts nothing and the list stays as it was",
-           timeout: 90, requires: req) { ctx in
-      let t = try await self.topStrip(ctx, tree: ["a"].map { ($0, []) }, folder: [])
-      let (app, w, workspace) = (t.app, t.w, t.workspace)
-      let content = try ctx.unwrap(w.contentView, "content")
-      @MainActor func views<V: NSView>(_ type: V.Type, in root: NSView) -> [V] {
-        (root as? V).map { [$0] } ?? root.subviews.flatMap { views(type, in: $0) }
-      }
-      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
-      guard let agents = app.library.workspaces.first(where: \.isAgents) else { try ctx.skip("no Agents workspace here") }
-      ctx.onCleanup {
-        app.sidebar.stripDropDown = nil
-        app.actions.goToWorkspace(workspace)
-      }
-      let oldPillID = workspace.tabs.first.map { "strip.pill.\($0.id.uuidString)" }
-      app.actions.goToWorkspace(agents)
-      try await ctx.waitUntil("agents current", timeout: 3) {
-        app.currentWorkspace === agents && oldPillID.map { frame($0) == nil } ?? true
-      }
-      try await self.sidebarAtRest(ctx, "agents strip", in: w)
-      guard let chat = agents.tabs.first(where: { $0.dewPage == .agentThread }) else { try ctx.skip("Agents has no chat here") }
-      ctx.expect(!StripPickup.lifts(.page(chat), app: app), "a thread's chat is not picked up in Agents")
-      app.sidebar.stripDropDown = SidebarUIState.stripAllPagesID
-      try await ctx.waitUntil("☰'s list", timeout: 3) { frame("strip.allPages.list") != nil }
-      try await self.taggedAtRest(ctx, "strip.allPages.list", "agents list", in: w)
-      try await ctx.waitUntilSteady("agents list frame", timeout: 3) { frame("strip.allPages.list") }
-      guard let row = frame("strip.allPages.row.\(chat.id.uuidString)") else { try ctx.skip("☰'s list has no row for the chat here") }
-      let holds = StripFeedbackProbe.listHolds
-      let gesture = await E2EDragGesture.begin(at: NSPoint(x: row.minX + 60, y: row.midY), in: w)
-      await gesture.move(to: NSPoint(x: row.minX + 60, y: row.midY - 16), duration: 0.12)
-      await ctx.sleep(0.5)
-      ctx.expect(frame("strip.draggedPill") == nil && app.sidebar.tabDrag == nil && !StripFeedbackProbe.closedHand
-                   && StripFeedbackProbe.listHolds == holds, "the chat's row lifts nothing")
-      ctx.expect(views(StripListPanel.self, in: content).first?.alphaValue == 1, "and the list stays as it was",
-                 "alpha \(views(StripListPanel.self, in: content).first?.alphaValue ?? -1)")
-      await gesture.move(to: NSPoint(x: row.minX + 60, y: row.midY), duration: 0.08)
-      await gesture.release()
-      try await self.windowAtRest(ctx, "after agents release", in: w)
-    }
-
     // Review 3 (2026-12-07): what a release costs, landings of both owners, and the slot under a lit + once more.
     s.test("sidebar at the top, release cost: a release reads the workspace's layout once for its landing, and not at all when no landing can play",
            timeout: 90, requires: req) { ctx in
@@ -2196,64 +2155,6 @@ extension UISuites {
         ctx.expect(!StripFeedbackProbe.closedHand && frame("strip.draggedPill") == nil, "the closed hand and the carried pill are gone")
       }
       try ctx.require(proved, "one Esc came within the pickup's moment")
-    }
-
-    s.test("sidebar at the top, All Pages in Agents, review 6: a thread's page held at its place in the list and let go in the gutter stays in its thread, and takes no depth there",
-           timeout: 150, requires: req) { ctx in
-      let t = try await self.topStrip(ctx, tree: ["a"].map { ($0, []) }, folder: [])
-      let (app, w, workspace) = (t.app, t.w, t.workspace)
-      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
-      @MainActor func row(_ page: BrowserTab) -> NSRect? { frame("strip.allPages.row.\(page.id.uuidString)") }
-      let thread = AgentThread(title: "Review six", sourceWorkspaceID: workspace.id, sourceProfileID: BrowserProfile.personalID, surface: .panel)
-      ctx.onCleanup {
-        app.sidebar.stripDropDown = nil
-        app.actions.goToWorkspace(workspace)
-        app.actions.deleteAgentThread(thread.id)
-      }
-      guard app.actions.openAgentThread(thread) != nil,
-            let one = app.actions.openInAgentThread(try ctx.fixture("/nav/a.html"), thread: thread.id),
-            let two = app.actions.openInAgentThread(try ctx.fixture("/nav/b.html"), thread: thread.id) else {
-        try ctx.skip("no Agents thread with pages could be made here")
-      }
-      let hub = app.actions.ensureAgents()
-      let oldPillID = t.workspace.tabs.first.map { "strip.pill.\($0.id.uuidString)" }
-      app.actions.goToWorkspace(hub)
-      try await ctx.waitUntil("Agents workspace current", timeout: 3) {
-        app.currentWorkspace === hub && oldPillID.map { frame($0) == nil } ?? true
-      }
-      try await waitPagesLoaded(ctx, in: hub, window: w)
-      let folder = try ctx.unwrap(FolderLayout.folder(of: two), "the thread's folder")
-      try ctx.require(FolderLayout.folder(of: one) === folder && hub.isAgents, "both pages in the thread, in Agents")
-      let order = FolderLayout.pages(in: folder).map(\.id)
-      app.sidebar.stripDropDown = SidebarUIState.stripAllPagesID
-      try await ctx.waitUntil("☰'s list with the thread's pages", timeout: 3) { row(one) != nil && row(two) != nil }
-      try await waitAllPagesReady(ctx, rowID: "strip.allPages.row.\(two.id.uuidString)", in: w)
-      let list = try ctx.unwrap(frame("strip.allPages.list"), "the list")
-
-      // 1. Into the gutter and let go within the moment: still in its thread, in its place.
-      var holds = StripFeedbackProbe.listHolds
-      var at = try ctx.unwrap(row(two), "the page's row")
-      var gesture = await E2EDragGesture.begin(at: NSPoint(x: at.minX + 40, y: at.midY), in: w, hold: 0.02)
-      await gesture.move(to: NSPoint(x: list.minX + 12, y: at.midY), duration: 0.06)
-      ctx.expect(StripFeedbackProbe.listHolds == holds + 1 && frame("strip.draggedPill") == nil, "the page is held at its own place, in the gutter")
-      await gesture.release(hold: 0.02)
-      try await ctx.waitUntil("held row released", timeout: 3) { frame("strip.allPages.carried") == nil }
-      try await self.windowAtRest(ctx, "list settled", in: w)
-      ctx.expect(FolderLayout.folder(of: two) === folder && FolderLayout.pages(in: folder).map(\.id) == order,
-                 "let go in the gutter, the page is still in its thread, in its place")
-
-      // 2. Past the row's middle and let go: no subpage in a thread.
-      try await waitAllPagesReady(ctx, rowID: "strip.allPages.row.\(two.id.uuidString)", in: w)
-      holds = StripFeedbackProbe.listHolds
-      at = try ctx.unwrap(row(two), "the page's row")
-      gesture = await E2EDragGesture.begin(at: NSPoint(x: at.minX + at.width * 0.3, y: at.midY), in: w, hold: 0.02)
-      await gesture.move(to: NSPoint(x: at.minX + at.width * 0.8, y: at.midY), duration: 0.06)
-      ctx.expect(StripFeedbackProbe.listHolds == holds + 1, "held at its own place again")
-      await gesture.release(hold: 0.02)
-      try await ctx.waitUntil("held row released", timeout: 3) { frame("strip.allPages.carried") == nil }
-      try await self.windowAtRest(ctx, "list settled", in: w)
-      ctx.expect(two.parent == nil && FolderLayout.folder(of: two) === folder && FolderLayout.pages(in: folder).map(\.id) == order,
-                 "let go past its middle, the page is no subpage: flat in its thread, as it was")
     }
 
     s.test("sidebar at the top, landing over the column's flight, review 6: a strip landing begun while the column's preview is still flying into the folder ends that preview at once",

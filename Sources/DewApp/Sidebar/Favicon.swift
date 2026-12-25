@@ -131,13 +131,14 @@ final class Favicon: NSView {
     init() {}
 
     @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState, lit: Bool = false, ownAccent: NSColor? = nil) {
-      guard let tab else { return }
+      // A row for an agent's page wears that page's icon (`BrowserLibrary.shownPage`).
+      guard let tab = tab.map(app.library.shownPage) else { return }
       if tab.liveState.takenByRaccoon {
         trash = RaccoonTrash.bits(for: tab.id).first ?? "🍌"
         return
       }
       if BrowserTab.isInternal(tab.url), DewPage.page(tab.url) == .agentThread {
-        thread = AgentThreadIconLook(tab.workspace?.library?.agentThread(tab: tab.id), lit: lit)
+        thread = AgentThreadIconLook(tab.workspace?.library?.chat(shownBy: tab), lit: lit)
         accent = ownAccent ?? app.palette.accent
         return
       }

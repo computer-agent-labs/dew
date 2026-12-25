@@ -21,7 +21,7 @@ protocol ShellExtras: AnyObject {
   func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool, look: MarkerLook) -> (any AgentQuestionNoticeView)?
   /// The hub's middle: a setup started there over a chat with words draws its own chat (that chat's id) for now.
   func hubLiveChat(_ app: AppState, over tabID: UUID?) -> UUID?
-  /// The Agents hub's page for `tab` (an agent thread's chat, Agents at work, `dew://agents`), or `liveChat`'s chat over
+  /// The Agents hub's page for `tab` (an agent thread's chat, `dew://agents`), or `liveChat`'s chat over
   /// whatever the page is; nil for every other page.
   func agentPage(app: AppState, tab: BrowserTab?, page: DewPage?, liveChat: UUID?) -> AgentPageMaker?
   /// What else names an agent page beyond its `DewPage` (the thread, or which agents page), compared by the card: an
@@ -104,6 +104,28 @@ protocol AgentQuestionNoticeView: NSView {
   var look: MarkerLook { get set }
   /// Hugs its words, cut at `maxWidth`.
   func fittingSize(maxWidth: CGFloat) -> NSSize
+}
+
+/// A right-panel view whose header is the side card's row in the top bar's band (Ask Dew's): one row over the card, as a
+/// page has, never the band and a header of its own under it.
+@MainActor
+protocol SidePanelBandHeader: NSView {
+  /// The band over the view, which starts at the card's top then; nil with no band there: the header has the same row at
+  /// the view's own top (`SidePanelBand.own`).
+  var band: SidePanelBand? { get set }
+  /// The header's controls, for the clicks the top bar lets through to them (`TopBar.panelControl`).
+  var bandControls: [NSView] { get }
+}
+
+/// The side card's band as a view under it sees it, from the card's top left.
+struct SidePanelBand: Equatable {
+  var height: CGFloat
+  /// The middle of the top bar's row.
+  var middle: CGFloat
+  /// What the bar's own buttons take at its trailing end (a hidden right sidebar's toggle and Ask Dew).
+  var trailing: CGFloat = 0
+  /// With no band (the address in the sidebar, the top bar hidden): the same row, on top of the panel.
+  static let own = SidePanelBand(height: 44, middle: 22)
 }
 
 /// A right-panel view that keeps things for one showing (Dew Agent's chat: its preferences and tips), closed when the

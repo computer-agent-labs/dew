@@ -170,9 +170,10 @@ public protocol ActionEffects: AnyObject {
   func willSwitchWorkspace(from: Workspace?, to: Workspace)
   /// The current workspace changed.
   func didSwitchWorkspace(from: Workspace?, to: Workspace)
-  /// The person is going into the Agents hub after a while away (`AgentHub.wantsNewChat`), just before the switch: its New
-  /// chat is put in its middle, and takes the keyboard once shown.
-  func hubEnteredAfterAway(_ hub: Workspace)
+  /// Every chat, asked for by name: Ask Dew opens on its list.
+  func showAllChats()
+  /// Chat `id` on the side: Ask Dew opens on it.
+  func showChat(_ id: UUID)
   /// Open these tabs as mini-windows (pop-outs), cascaded.
   func openMiniWindows(for tabs: [BrowserTab])
   /// A browser window on `workspace`: the one showing it brought forward, else a new one at `frame` (Undo of ⌘W's close).
@@ -232,7 +233,8 @@ public extension ActionEffects {
   func didActivate(_ tab: BrowserTab) {}
   func willSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
-  func hubEnteredAfterAway(_ hub: Workspace) {}
+  func showAllChats() {}
+  func showChat(_ id: UUID) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
   func showWindow(on workspace: Workspace, frame: CGRect?) {}
   func openNewWindow(on workspace: Workspace, frame: CGRect?) {}
@@ -276,7 +278,8 @@ final class UndoMutedEffects: ActionEffects {
   func didActivate(_ tab: BrowserTab) { base.didActivate(tab) }
   func willSwitchWorkspace(from: Workspace?, to: Workspace) { base.willSwitchWorkspace(from: from, to: to) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
-  func hubEnteredAfterAway(_ hub: Workspace) { base.hubEnteredAfterAway(hub) }
+  func showAllChats() { base.showAllChats() }
+  func showChat(_ id: UUID) { base.showChat(id) }
   func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
   func showWindow(on workspace: Workspace, frame: CGRect?) { base.showWindow(on: workspace, frame: frame) }
   func openNewWindow(on workspace: Workspace, frame: CGRect?) { base.openNewWindow(on: workspace, frame: frame) }
@@ -328,19 +331,18 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var newPageCommandBarRequests: [Bool] = []
   public private(set) var linkRuleMoveOffers: [Workspace] = []
   public private(set) var reopenRequests: [[BrowserTab]] = []
-  /// Each `hubEnteredAfterAway`: the hub its New chat was asked for in.
-  public private(set) var hubNewChats: [Workspace] = []
+  /// How many times Ask Dew's list was asked for (`showAllChats`).
+  public private(set) var allChatsShown = 0
   /// What `reopenInWorkspaceProfile` answers: whether a page was in another cookie jar and opened again.
   public var reopensPages = false
   /// Per page instead, when set: whether that page's browser opens again (a loaded page in another jar, not a suspended one).
   public var reopensPage: ((BrowserTab) -> Bool)?
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
-  public var onHubEnteredAfterAway: (@MainActor (Workspace) -> Void)?
-  public func hubEnteredAfterAway(_ hub: Workspace) {
-    hubNewChats.append(hub)
-    onHubEnteredAfterAway?(hub)
-  }
+  public func showAllChats() { allChatsShown += 1 }
+  /// The chats opened on the side, in order (`showChat`).
+  public private(set) var chatsShown: [UUID] = []
+  public func showChat(_ id: UUID) { chatsShown.append(id) }
   public func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
                            cleanup: (@MainActor () -> Void)?) {
     undoStack.append((title, stack, undo))

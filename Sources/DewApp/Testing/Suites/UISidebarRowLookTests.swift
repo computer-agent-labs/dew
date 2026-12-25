@@ -188,7 +188,7 @@ extension UISuites {
       await expect(false, false, "nothing picked: both a step quieter again")
     }
 
-    s.test("sidebar at the top: an agent thread that isn't shown keeps its icon's strength, its title a step quieter",
+    s.test("sidebar at the top: a chat that isn't shown keeps its icon's strength, its title a step quieter",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -203,12 +203,13 @@ extension UISuites {
         app.actions.goToWorkspace(workspace)
         for thread in threads { app.actions.deleteAgentThread(thread.id) }
       }
-      guard let one = app.actions.openAgentThread(threads[0]), let two = app.actions.openAgentThread(threads[1]) else {
-        try ctx.skip("no Agents thread could be made here")
+      for thread in threads {
+        guard app.actions.openAgentThread(thread) != nil else { try ctx.skip("no chat could be made here") }
+        try ctx.require(app.actions.openChatInMain(thread.id), "the chat opened in Main")
       }
+      let one = try ctx.unwrap(workspace.chatRow(of: threads[0].id), "the first chat's row")
       app.sidebarPlacement = .top
-      app.actions.goToWorkspace(app.actions.ensureAgents())
-      app.actions.goToTab(two)
+      app.actions.goToTab(try ctx.unwrap(workspace.chatRow(of: threads[1].id), "the second chat's row"))
       var last = "not drawn"
       ctx.expect(await ctx.poll(timeout: 5, interval: 0.1) {
         guard let look = Self.firstDescendant(of: StripPill.self, in: content, where: { !$0.isHiddenOrHasHiddenAncestor && $0.entry?.id == one.id })?

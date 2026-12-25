@@ -833,8 +833,8 @@ final class DewSyncSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("sync-agents") { s in
-      s.summary = "Agents' threads on the account's other Macs: another Mac's thread in Agents, its reply back (mock server)"
-      s.test("another Mac's thread shows in Agents as a chat 'On <Mac>', drawn from its events; a reply typed here goes to that Mac",
+      s.summary = "Agents' threads on the account's other Macs: another Mac's thread in Main, its reply back (mock server)"
+      s.test("another Mac's thread shows in Main as a chat 'On <Mac>', drawn from its events; a reply typed here goes to that Mac",
              timeout: 120, requires: [.shellDriver, .captures]) { ctx in try await Self.agentThreadFromAnotherMac(ctx) }
     },
     E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
@@ -1355,7 +1355,7 @@ final class DewSyncSuites: E2ESuiteProvider {
   }
 
   /// Another Mac ("Studio Mac", the mock's `other-mac`) runs Claude Code in a thread that needs the person: it comes here
-  /// as a chat row in Agents with no folder, "On Studio Mac", its middle drawn from its events with the question's card;
+  /// as a chat with no folder, "On Studio Mac", drawn in Main from its events with the question's card;
   /// a reply typed here goes up for that Mac (`sending`, from this Mac), and shows what that Mac made of it.
   @MainActor
   static func agentThreadFromAnotherMac(_ ctx: E2EContext) async throws {
@@ -1412,12 +1412,11 @@ final class DewSyncSuites: E2ESuiteProvider {
     ctx.expectEqual(thread.state, .needsYou, "its Mac's state")
     let hub = try ctx.unwrap(app.library.workspace(withID: Workspace.agentsWorkspaceId), "Agents")
     let chat = try ctx.unwrap(thread.tabID.flatMap(app.library.tab(withID:)), "its chat's tab")
-    ctx.expect(chat.workspace === hub, "a chat row in Agents")
+    ctx.expect(chat.workspace === hub, "kept with the agents' chats")
 
-    await d.e2eSelectWorkspace(id: Workspace.agentsWorkspaceId.uuidString)
-    ctx.expect(app.actions.openAgentThreadChat(threadID), "its chat opens")
+    ctx.expect(app.actions.openChatInMain(threadID), "its chat opens")
     app.refreshDisplayedTabs()
-    try await ctx.waitUntil("its row says which Mac, and its middle is drawn from its events", timeout: 10) {
+    try await ctx.waitUntil("it says which Mac, and is drawn from its events", timeout: 10) {
       E2EViewFrames.frame("agents.remote.\(threadID.uuidString)", in: w) != nil && E2EViewFrames.frame("agents.outside.thread", in: w) != nil
         && E2EViewFrames.frame("agents.outside.ask", in: w) != nil
     }

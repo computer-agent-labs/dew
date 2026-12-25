@@ -26,9 +26,16 @@ public final class RecentPagesSwitcher {
         && (!tab.isPrivate || privateMode)
     }
     let pinned = favorites.filter { !$0.isPendingDeletion }
+    // An agent's page in front is listed as its row here: the one shown last, when it has one in Main and one beside its
+    // chat.
+    let row = activeTabID.flatMap { active in
+      pages.filter { $0.workspaceID == currentWorkspaceID && DewPage.agentPageID($0.url) == active }
+        .max { ($0.lastAccessed ?? .distantPast) < ($1.lastAccessed ?? .distantPast) }?.id
+    }
+    let activeID = row ?? activeTabID
     return Array((pages + pinned).enumerated().sorted { lhs, rhs in
-      if lhs.element.id == activeTabID { return rhs.element.id != activeTabID }
-      if rhs.element.id == activeTabID { return false }
+      if lhs.element.id == activeID { return rhs.element.id != activeID }
+      if rhs.element.id == activeID { return false }
       let left = lhs.element.lastAccessed ?? .distantPast, right = rhs.element.lastAccessed ?? .distantPast
       return left == right ? lhs.offset < rhs.offset : left > right
     }.prefix(max(0, limit)).map(\.element))

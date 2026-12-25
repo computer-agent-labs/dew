@@ -27,9 +27,8 @@ struct PreviewLook: Equatable {
     } else {
       // Reads panel state only through `RowInputs` so divider drags don't wake previews on every width step.
       let extActive = inputs?.extensionSidePanelActive ?? RowInputs.extensionSidePanelActive(app)
-      let isPaired = !workspace.isAgents && workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
-      let agentsNewChat = workspace.isAgents && AgentHub.wantsNewChat(workspace, now: app.actions.clock())
-      let landedSecondary = RightPanelState.previewLandedSecondary(in: workspace, agentsNewChat: agentsNewChat)
+      let isPaired = !workspace.isAgents && workspace.primaryTab.flatMap { workspace.drawnSide(of: $0) } != nil
+      let landedSecondary = RightPanelState.previewLandedSecondary(in: workspace)
       let targetTab = RightPanelState.previewFocusedTab(
         primary: workspace.primaryTab,
         landedSecondary: landedSecondary,
@@ -43,7 +42,6 @@ struct PreviewLook: Equatable {
         : (inputs?.nonSplitPanelStays ?? RowInputs.nonSplitPanelStays(app, inAgents: false))
       let prediction = RightPanelState.previewDestination(
         in: workspace,
-        agentsNewChat: agentsNewChat,
         looseSideRememberedOpen: app.preferences.rememberSidePagePerWorkspace && app.actions.sidePageMemory.isOpen(workspace),
         nonSplitPanelStays: nonSplitStays,
         extensionSidePanelShowsOnDestination: extShowsOnDestination

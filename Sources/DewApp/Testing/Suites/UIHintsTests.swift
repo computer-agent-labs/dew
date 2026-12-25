@@ -106,10 +106,11 @@ extension UISuites {
       try await wait(ctx, hints, "Next went on from \(step.rawValue)") { hints.tourStep != step || !hints.isTourRunning }
     }
 
-    /// After Show me on `step`'s card: its result card's Next, or nothing (the sidebar's and Workspaces' Next, Turn on AI).
+    /// After Show me on `step`'s card: its result card's Next, or nothing (the sidebar's and Workspaces' Next, Turn on AI,
+    /// Ask Dew's, whose panel shows with no card over it and goes on by itself).
     @MainActor func onFromShowMe(_ ctx: E2EContext, _ hints: HintSystem, _ w: NSWindow, _ step: TourStep) async throws {
       try await wait(ctx, hints, "Show me did the \(step.rawValue) step") {
-        hints.tourCard.map { $0.step != step || $0.result != nil } == true || !hints.isTourRunning
+        hints.tourCard.map { $0.step != step || $0.result != nil && !$0.hidden } == true || !hints.isTourRunning
       }
       if hints.tourCard?.step == step, hints.tourCard?.result != nil { try await pastResult(ctx, hints, w, step) }
     }
@@ -1667,8 +1668,8 @@ extension UISuites {
     // The tour, from Help's "Restart walkthrough", through its four playable steps directly inside the person's real
     // workspace (no Playground created): Lazy Search finds "Page two" (advances directly, no Next gate), Done marks the
     // practice page done (shortcut only advertised when clearable practice page is in front), Workspaces is done by a hop to
-    // another workspace and back, Ask Dew opens Dew Agent (Return in Dew Agent's field does not dismiss Finale),
-    // and "Start browsing" leaves zero practice pages, zero Playground, and nothing in History/sync/Undo.
+    // another workspace and back, Ask Dew opens Dew Agent and says so until Next, then a New Page with its switch to Ask
+    // and its cards, gone again after it (Return in Dew Agent's field does not dismiss Finale), and "Start browsing" leaves zero practice pages, zero Playground, and nothing in History/sync/Undo.
     s.test("tips: the tour runs its four playable steps in the person's workspace from Help and cleans up without a trace",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -1711,7 +1712,7 @@ extension UISuites {
       // Capture totals once the tour is live (opening Help before the tour intentionally emits `.helpOpened`).
       let learnedBefore = hints.ledger.totals
       let sidebarParts = TourStep.sidebarParts(pinned: PinnedSection.isEnabled)
-      let totalDots = 4 + sidebarParts
+      let totalDots = 5 + sidebarParts
       ctx.expect(app.actions.playground == nil, "no Playground workspace is created")
       ctx.expectEqual(app.library.workspaces.count, workspacesBefore, "workspace count unchanged")
       ctx.expect(home.liveState.showsSections, "Sidebar step shows the section drop zones non-destructively")
@@ -1929,22 +1930,54 @@ extension UISuites {
         ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces recorded as practiced")
       }
 
-      try await ctx.step("step 4: Ask Dew opens Dew Agent and advances straight to Finale") {
+      try await ctx.step("step 4: Ask Dew opens Dew Agent, there to see for a moment, and the tour goes on by itself") {
         ctx.expect(app.currentWorkspace === home, "still in the person's own workspace")
         ctx.expectEqual(hints.tourCard?.anchor, .dewAgentButton, "points at Dew Agent's button")
         ctx.expectEqual(hints.tourCard?.title, "Ask Dew", "its title")
-        ctx.expectEqual([hints.tourCard?.stepIndex ?? 0, hints.tourCard?.stepCount ?? 0], [totalDots, totalDots], "step \(totalDots) of \(totalDots)")
+        ctx.expectEqual([hints.tourCard?.stepIndex ?? 0, hints.tourCard?.stepCount ?? 0], [totalDots - 1, totalDots], "step \(totalDots - 1) of \(totalDots)")
         try await wait(ctx, hints, "Ask Dew card on screen") { onCard(w, "tour.card.skip") != nil }
         ctx.expect(!app.rightPanel.showing || app.rightPanel.sideViewType != .assistant, "Dew Agent isn't open yet")
         env.run(.toggleAssistant, keyboardShortcut: true)
-        try await wait(ctx, hints, "Dew Agent opened: advances straight to Finale") {
-          hints.tourCard?.step == .finale && hints.tourCard?.hidden == false
+        try await wait(ctx, hints, "Dew Agent opened, no card over it") {
+          hints.tourCard?.step == .askDew && hints.tourCard?.hidden == true
         }
         // (The panel opens in two steps: `showing` follows its width, set once the frame with its content is committed,
         // and the tour moves on as Dew Agent is asked to open.)
         try await ctx.waitUntil("Dew Agent is open", timeout: 3) { app.rightPanel.showing && app.rightPanel.sideViewType == .assistant }
-        ctx.expect(hints.ledger.tour.practiced.contains(.askDew), "Ask Dew recorded as practiced")
         ctx.expectEqual(hints.ledger.totals["dewAgentAsked"], nil, "nothing was asked for them")
+        await ctx.sleep(0.7)  // (the panel slides in)
+        ctx.capture(w, "tour-ask-dew-open")
+        try await wait(ctx, hints, "on by itself", timeout: 6) { hints.tourStep == .newPageAsk }
+      }
+
+      try await ctx.step("step 5: Ask Dew on New Page: a click on its switch does it, the tour goes on by itself, and the New Page goes again") {
+        try await wait(ctx, hints, "the card at New Page's Ask", timeout: 8) {
+          hints.tourCard?.step == .newPageAsk && hints.tourCard?.hidden == false && hints.tourCard?.anchor == .newPageAskMode
+            && onCard(w, "tour.card.showMe") != nil
+        }
+        ctx.expect(hints.ledger.tour.practiced.contains(.askDew), "Ask Dew recorded as practiced")
+        let page = try ctx.unwrap(home.primaryTab, "the tour's New Page")
+        ctx.expect(page.isFreshNewPage && app.currentWorkspace === home, "a New Page in the person's own workspace")
+        ctx.expect(!app.rightPanel.showing || app.rightPanel.sideViewType != .assistant, "the panel the last step opened is closed")
+        ctx.expectEqual([hints.tourCard?.stepIndex ?? 0, hints.tourCard?.stepCount ?? 0], [totalDots, totalDots], "step \(totalDots) of \(totalDots)")
+        ctx.expect(hints.tourCard?.usesNextButton != true, "Show me, not Next")
+        try await cardAtRest(ctx, w, "the New Page card settled")
+        keepWithCard(ctx, w, "tour-new-page-ask")
+        let ask = try await ctx.visibleControl("newPageSearch.mode.ask", in: w, "New Page's Ask", timeout: 3)
+        await E2EInput.click(at: NSPoint(x: ask.midX, y: ask.midY), in: w)
+        try await wait(ctx, hints, "in Ask, the card is gone") { hints.tourCard?.step == .newPageAsk && hints.tourCard?.hidden == true }
+        ctx.expect(home.primaryTab === page && env.currentLazySearchModel()?.newPageMode == .ask, "what the click opened is there to see")
+        try await wait(ctx, hints, "on to the last card") { hints.tourCard?.step == .finale && hints.tourCard?.hidden == false }
+        try await ctx.waitUntil("the tour's New Page is gone, and the page before it back", timeout: 3) {
+          !home.tabs.contains { $0 === page } && home.primaryTab === mine && env.modals.modal == nil
+        }
+        ctx.expect(app.chatInMain == nil, "no chat was started for them")
+      }
+
+      try await ctx.step("the last card") {
+        // Their own Dew Agent, opened over the last card.
+        env.run(.toggleAssistant, keyboardShortcut: true)
+        try await ctx.waitUntil("Dew Agent is open again", timeout: 3) { app.rightPanel.showing && app.rightPanel.sideViewType == .assistant }
         ctx.expect(hints.tourCard?.anchor == nil, "the finale points at nothing")
         ctx.expectEqual(hints.tourCard?.title, "You're all set!", "the finale")
         try await wait(ctx, hints, "the last card is on screen with Start browsing") { onCard(w, "tour.card.finish") != nil }
@@ -2383,6 +2416,13 @@ extension UISuites {
           ctx.expect(hints.tourCard?.usesNextButton == true, "with the row open its button says Next")
           try await clickOnCard(ctx, hints, w, "tour.card.showMe")
         }
+        if step == .askDew {
+          try await wait(ctx, hints, "it opened Dew Agent, no card over it") {
+            app.rightPanel.showing && app.rightPanel.sideViewType == .assistant && hints.tourCard?.hidden == true
+          }
+          // Closed before the moment is over: the tour goes on at once.
+          env.run(.toggleAssistant, keyboardShortcut: true)
+        }
         if step == .sidebar {
           try await wait(ctx, hints, "Next moved sidebar forward") {
             hints.tourCard?.step != .sidebar || hints.tourCard?.title != beforeTitle
@@ -2395,13 +2435,14 @@ extension UISuites {
         case .lazySearch: ctx.expectEqual(home.primaryTab?.title, "Page two", "it went to Page two")
         case .done: ctx.expect(!home.tabs.contains(where: \.isPlaygroundPractice), "it marked the practice page done")
         case .workspaces: ctx.expect(app.currentWorkspace === home, "Next left them in their workspace", app.currentWorkspace?.displayTitle ?? "none")
-        case .askDew:
-          ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "it opened Dew Agent")
-          ctx.expect(app.currentWorkspace === home, "in the person's own workspace")
+        case .askDew: ctx.expect(app.currentWorkspace === home, "in the person's own workspace")
+        case .newPageAsk:
+          ctx.expect(app.chatInMain == nil, "it started no chat")
+          ctx.expect(home.primaryTab?.isFreshNewPage != true, "its New Page is gone again")
         case .sidebar, .workspaceRow, .split, .dewAgentSetup, .finale: break
         }
       }
-      ctx.expectEqual(seen, [.sidebar, .lazySearch, .done, .workspaces, .askDew], "Sidebar plus all four playable steps ran")
+      ctx.expectEqual(seen, [.sidebar, .lazySearch, .done, .workspaces, .askDew, .newPageAsk], "Sidebar plus all five playable steps ran")
       ctx.expectEqual(hints.ledger.tour.practiced.filter { $0 != .sidebar }, [], "Show me on every playable step grants no mastery credit")
       ctx.expectEqual(hints.tourCard?.step, .finale, "the last card")
       try await wait(ctx, hints, "the last card is on screen with Start browsing") { hints.tourCard?.hidden == false && onCard(w, "tour.card.finish") != nil }
@@ -3015,6 +3056,19 @@ extension UISuites {
             await filmCard(ctx, film, app, hints, w, next: "Show me")
             try await showMe(moments: [0.15, 0.5, 1.0, 2.0])
           }
+        case .newPageAsk:
+          _ = await ctx.poll(timeout: 6) { hints.tourCard?.hidden == false }
+          if way == .own, let f = E2EViewFrames.frame("newPageSearch.mode.ask", in: w) {
+            await filmCard(ctx, film, app, hints, w, next: "a click on New Page's Ask")
+            try await filmPress(ctx, film, app, hints, w, "click-ask", moments: [0.15, 0.5, 1.0, 2.0]) {
+              film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
+              await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+            }
+          } else {
+            await filmCard(ctx, film, app, hints, w, next: "Show me")
+            try await showMe("showMe-ask", moments: [0.15, 0.5, 1.0, 2.0])
+          }
+          _ = await ctx.poll(timeout: 6) { hints.tourStep != .newPageAsk || !hints.isTourRunning }
         case .lazySearch where way == .own:
           await filmCard(ctx, film, app, hints, w, next: "Lazy Search's key, type “page two”, Return")
           try await filmPress(ctx, film, app, hints, w, "key-lazySearch", moments: [0.15, 0.5]) { try await pressKey(ctx, env, w, .lazySearch, film: film.video) }
@@ -3211,6 +3265,30 @@ extension UISuites {
       hints.launched(ordinary: true)
       try await wait(ctx, hints, "the card says it picked up where it was", timeout: 8) { hints.tourCard?.resumed == true && hints.tourCard?.hidden == false }
       try await driveTour(ctx, film, app, hints, w, env, way: .showMe, skipAt: .workspaces)
+    }
+
+    s.test("tips-variants: v8 Ask Dew and Ask Dew on New Page, light with the person's own keys and clicks, dark with Show me",
+           timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
+      let (w, app, hints, env, film) = try await tourVariant(ctx, "v8", rowAndPinned: true, aiOn: true)
+      let look = app.colorScheme
+      ctx.onCleanup { app.colorScheme = look }
+      for (scheme, way) in [(ColorSchemeSetting.light, TourWay.own), (.dark, .showMe)] {
+        app.colorScheme = scheme
+        env.run(.restartWalkthrough)
+        try await wait(ctx, hints, "\(scheme.rawValue): the first card", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+        try await cardAtRest(ctx, w, "\(scheme.rawValue): the first card settled")
+        await jumpTo(ctx, hints, .askDew)
+        try await wait(ctx, hints, "\(scheme.rawValue): Ask Dew's card", timeout: 8) { hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false }
+        // (Drawn there too, its circle round the button: the card before it can still be up.)
+        try await ctx.waitUntil("\(scheme.rawValue): it's at Ask Dew's button", timeout: 5) {
+          guard let ring = HintPresenter.lastShown?.placement?.target, let button = HintAnchors.visibleFrame(.dewAgentButton, in: w),
+                let height = w.contentView?.bounds.height else { return false }
+          return ring.contains(CGPoint(x: button.midX, y: height - button.midY)) && HintPresenter.lastShown?.gliding == false
+        }
+        try await driveTour(ctx, film, app, hints, w, env, way: way)
+        ctx.expect(!hints.isTourRunning, "\(scheme.rawValue): it ran to its end")
+        app.rightPanel.showing = false
+      }
     }
 
     // With Dew's animations off (and so with Reduce Motion), a step change is a fade: out where the card is, in at the
@@ -3729,11 +3807,10 @@ extension UISuites {
         for (tab, title) in zip(primaryTabs, pageNames) { app.actions.renameTab(tab, as: title) }
         if let first = primaryTabs.first { app.actions.goToTab(first, userInitiated: false) }
       }
-      _ = app.actions.ensureAgents()
       app.refreshDisplayedTabs(immediately: true)
       try await self.windowAtRest(ctx, "gallery workspace settled", in: w)
 
-      let skipInRegularWorkspace: Set<HintID> = [.siteSearch, .hindsight, .mediaPlayer, .agentsNewChat]
+      let skipInRegularWorkspace: Set<HintID> = [.siteSearch, .hindsight, .mediaPlayer]
       var tok = 8000
       for dark in [false, true] {
         let mode = dark ? "dark" : "light"
@@ -4005,80 +4082,6 @@ extension UISuites {
         }
       }
     }
-
-    #if DEBUG
-    s.test("tips-agents-hub-preview: inside-Agents-hub tips in light and dark", timeout: 180, requires: [.shellDriver, .fixtures]) { ctx in
-      let (d, w) = try await ctx.shell()
-      let (app, hints) = try tips(ctx)
-      let wasClassic = app.preferences.classicSidebar
-      let wasScheme = app.preferences.colorScheme
-      let wasAppearance = NSApp.appearance
-      let frame = w.frame
-      let previousWorkspace = app.currentWorkspace
-      ctx.onCleanup {
-        hints.showForScenario(card: nil)
-        hints.showForScenario(compact: nil, in: app)
-        if let previousWorkspace, app.library.workspaces.contains(previousWorkspace) {
-          app.actions.hints.automated { app.actions.goToWorkspace(previousWorkspace, userInitiated: false) }
-        }
-        app.setBoolPreference(.classicSidebar, wasClassic)
-        app.preferences.colorScheme = wasScheme
-        NSApp.appearance = wasAppearance
-        app.updatePalette()
-        w.setFrame(frame, display: true)
-      }
-      app.setBoolPreference(.classicSidebar, false)
-      let screen = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-      let wide = max(frame.width, min(1240, screen.width - 20))
-      w.setFrame(NSRect(x: max(screen.minX, min(frame.minX, screen.maxX - wide)), y: frame.minY, width: wide, height: max(frame.height, 760)), display: true)
-
-      let hub = app.actions.ensureAgents()
-      app.actions.hints.automated { app.actions.goToWorkspace(hub, userInitiated: false) }
-      app.refreshDisplayedTabs(immediately: true)
-      try await ctx.waitUntil("Agents hub + New chat button is visible", timeout: 6) {
-        HintAnchors.visibleFrame(.agentsNewChatButton, in: w) != nil
-      }
-      try await self.windowAtRest(ctx, "agents hub settled", in: w)
-
-      var tok = 9500
-      for dark in [false, true] {
-        let mode = dark ? "dark" : "light"
-        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        app.preferences.colorScheme = dark ? .dark : .light
-        app.updatePalette()
-        try await self.waitAppearance(ctx, in: w, dark: dark)
-
-        // A: Start any agent here (anchored right beside + New chat)
-        tok += 1
-        if let model = hints.cardModel(.agentsNewChat, token: tok, window: w.windowNumber) {
-          hints.showForScenario(card: model)
-          let shown = await ctx.poll(timeout: 3) { cardPanel(w) != nil }
-          ctx.expect(shown, "agentsNewChat card appeared in \(mode)")
-          try await cardAtRest(ctx, w, "agentsNewChat \(mode) settled")
-          filmCapture(ctx, w, "agents-hub-A-new-chat-\(mode)")
-          hints.showForScenario(card: nil)
-          _ = await ctx.poll(timeout: 2) { cardPanel(w) == nil }
-          try await self.windowAtRest(ctx, "agentsNewChat \(mode) dismissed", in: w)
-        }
-
-        // B, C, D: Sidebar Footer Strip tips inside Agents hub
-        for (slug, id) in [
-          ("agents-hub-B-send-to-agent", HintID.agentsSendToAgent),
-          ("agents-hub-C-side-by-side", HintID.agentsSideBySide),
-          ("agents-hub-D-reply-anywhere", HintID.agentsReplyAnywhere),
-        ] {
-          hints.showForScenario(compact: id, in: app)
-          let shown = await ctx.poll(timeout: 3) { hints.footerCard?.hint == id }
-          ctx.expect(shown, "\(slug) footer strip appeared in \(mode)")
-          try await self.sidebarAtRest(ctx, "\(slug) \(mode) settled", in: w)
-          filmCapture(ctx, w, "\(slug)-\(mode)")
-          hints.showForScenario(compact: nil, in: app)
-          _ = await ctx.poll(timeout: 2) { hints.footerCard == nil }
-          try await self.sidebarAtRest(ctx, "\(slug) \(mode) dismissed", in: w)
-        }
-      }
-    }
-    #endif
   }
 }
 

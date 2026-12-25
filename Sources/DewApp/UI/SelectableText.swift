@@ -54,6 +54,22 @@ final class SelectableText: NSTextView, NSTextViewDelegate {
     return rect.minY + font.ascender
   }
 
+  /// The character at `point` (its own coordinates), nil off the words.
+  func character(at point: NSPoint) -> Int? {
+    guard let container = textContainer, let layout = layoutManager, layout.numberOfGlyphs > 0 else { return nil }
+    let glyph = layout.glyphIndex(for: point, in: container)
+    guard layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(point) else { return nil }
+    return layout.characterIndexForGlyph(at: glyph)
+  }
+
+  /// A line under `range` while the pointer is on it, and none anywhere else; its words don't move.
+  func underline(_ range: NSRange?) {
+    guard let layout = layoutManager, let storage = textStorage else { return }
+    layout.removeTemporaryAttribute(.underlineStyle, forCharacterRange: NSRange(location: 0, length: storage.length))
+    guard let range, range.upperBound <= storage.length else { return }
+    layout.addTemporaryAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, forCharacterRange: range)
+  }
+
   func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
     if let url = link as? URL { openLink(url) } else if let s = link as? String, let url = URL(string: s) { openLink(url) }
     return true

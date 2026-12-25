@@ -88,7 +88,12 @@ final class PageSuggestions: NSView {
 /// its icon while the panel slides shut (`ExtensionsSystem.leavingSide`); without extensions, the puzzle piece (large
 /// title, secondary) over "Extensions" (headline), centered.
 @MainActor
-final class ExtensionsSideSlot: NSView {
+final class ExtensionsSideSlot: NSView, SidePanelBandHeader {
+  /// The list, whose header can sit in the band (a docked popup keeps the band over it).
+  private var list: ExtensionsManager? { shown as? ExtensionsManager }
+  var band: SidePanelBand? { didSet { list?.band = band } }
+  var bandControls: [NSView] { list?.bandControls ?? [] }
+  var showsList: Bool { list != nil }
   private let app: AppState
   private let showsPopup: Bool
   private var shown: NSView?
@@ -134,7 +139,9 @@ final class ExtensionsSideSlot: NSView {
       let view: NSView = popup ? ExtensionSidePopup(app: app, system: extensions) : ExtensionsManager(app: app, system: extensions)
       addSubview(view, positioned: .below, relativeTo: backList)
       shown = view
+      list?.band = band
       needsLayout = true
+      superview?.superview?.needsLayout = true
     }
     (shown as? ExtensionSidePopup)?.retiring = closing
     shown?.alphaValue = closing ? 0 : 1

@@ -86,7 +86,9 @@ extension Commands {
 
       CommandDefinition(.moveMainPage, row: { env in
         CommandRow(title: "Move page", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("arrow.up.arrow.down"),
-                   disabled: noTarget(env, secondary: false), category: .pages, keywords: "tab", priority: .high)
+                   disabled: noTarget(env, secondary: false) || (!env.context.isSelectMode && env.context.miniWindowTabID == nil
+                     && env.context.primaryTab?.isChatOrAgentsPage == true),
+                   category: .pages, keywords: "tab", priority: .high)
       }) { inv in
         // In a mini-window: its header's workspace list (a link from another app; nothing for a popped-out page).
         if let tabID = inv.context.miniWindowTabID {
@@ -143,7 +145,8 @@ extension Commands {
 
       CommandDefinition(.moveSidePage, row: { env in
         CommandRow(title: "Move side page", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("arrow.up.arrow.down"),
-                   disabled: noTarget(env, secondary: true), shiftOption: true, category: .pages, keywords: "tab", priority: .low)
+                   disabled: noTarget(env, secondary: true) || (!env.context.isSelectMode && env.context.secondaryTab?.isChatOrAgentsPage == true),
+                   shiftOption: true, category: .pages, keywords: "tab", priority: .low)
       }) { inv in
         inv.withSelectionTarget(.secondaryTab) { target in inv.modals.present(.workspaceMoveView(target), keyboardShortcut: inv.keyboardShortcut) }
       },

@@ -25,7 +25,7 @@ import DewCore
 /// that way, and the page back in the side pane grows it again. A divider drag meanwhile withdraws it for good (the
 /// person's width stands). A side page at the usual width already holds the chooser whole and isn't asked about.
 ///
-/// An agent's page beside its chat in the Agents hub grows it too, to the window's whole share for side pages
+/// An agent's page beside its chat grows it too, to the window's whole share for side pages
 /// (`RightPanelState.maxWidth`, 45%) while it shows there, so websites stay usable for the agent (`agentPageNeed`). The
 /// open goes straight to that width.
 /// The divider dragged meanwhile: the person's width stands for that page until the panel closes or shows another.
@@ -37,7 +37,7 @@ extension AppState {
     // The side page held at its size before the panel moves for its cards (a page that became the side page with one up).
     if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
     if let declined = agentPageFitDeclined, !rightPanel.dividerDragging,
-       !rightPanel.isShowingOrOpening || currentWorkspace?.secondaryTab?.id != declined {
+       !rightPanel.isShowingOrOpening || sidePaneTab?.id != declined {
       agentPageFitDeclined = nil
     }
     if let room = fedcmChooserRoom, !canGiveFedCmRoom(room.tabID, room.width) { withdrawFedCmRoom(forGood: false) }
@@ -51,12 +51,12 @@ extension AppState {
     if let need = agentPageNeed() { rightPanel.setTemporaryWidth(need) }
   }
 
-  /// An agent's page beside its chat in the Agents hub (`BrowserActions.showBesideThread`): the panel at the window's
+  /// An agent's page beside its chat (`BrowserActions.showBesideThread`): the panel at the window's
   /// whole share for side pages (`.infinity`, capped at `maxWidth` as the window resizes), opening or open. nil: not one,
   /// or the person dragged the divider while it showed (`agentPageFitDeclined`).
   private func agentPageNeed() -> CGFloat? {
     guard !isClosed, rightPanel.isShowingOrOpening, !rightPanel.showHover, rightPanel.sideViewType == .sideWebView,
-          let hub = currentWorkspace, hub.isAgents, let side = hub.secondaryTab, !side.isNativePage,
+          let side = sidePaneTab, side.workspace?.isAgents == true, !side.isNativePage,
           side.liveState.miniWindowID == nil, !side.liveState.inFullscreenWindow, agentPageFitDeclined != side.id
     else { return nil }
     return .infinity
@@ -76,7 +76,7 @@ extension AppState {
     // A chooser waiting for room shows at once at the person's width, and isn't grown for again.
     withdrawFedCmRoom(forGood: true)
     sideCardFitDeclined = displayedSecondaryTab?.id
-    if currentWorkspace?.isAgents == true { agentPageFitDeclined = currentWorkspace?.secondaryTab?.id }
+    if let side = sidePaneTab, side.workspace?.isAgents == true { agentPageFitDeclined = side.id }
     // Its page lays out at the person's width again, no longer held for the grow.
     if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
   }

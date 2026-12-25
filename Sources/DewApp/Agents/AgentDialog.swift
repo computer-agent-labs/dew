@@ -484,7 +484,7 @@ final class AgentDialogCard: SizedModal {
     if let extra { addSubview(extra) }
     self.extra = extra
     if let spec = buttons.first(where: { $0.role == .mainAction }) {
-      let view = PromptCard.makeButton(app: app, spec: spec, raised: !inline)
+      let view = PromptCard.makeButton(app: app, spec: spec, raised: true)
       view.showsKeys = false
       view.inRow = !inline
       addSubview(view)
@@ -707,16 +707,17 @@ final class AgentDialogCard: SizedModal {
 }
 
 /// The way out (`AgentDialogDecline`): as quiet as the main choice is loud but never looking switched off: its title
-/// (13 pt medium, the label's color) and "esc" 8 pt after it (12 pt medium, gray: no key cap on a button) only when Esc
-/// answers it (an agent's own prompt's Deny takes clicks only), 12 pt in, on Background 2 see-through (4 pressed), r8, at
-/// least 28 pt tall (as tall as the main answer in its row). Compact (Edit's card in Dew Agent's chat: small enough for a
-/// title's line): 9 pt in, at least 24 pt tall, never stretched taller.
+/// (13 pt semibold, the way out's gray) and "esc" 8 pt after it (12 pt medium, half as strong: no key cap on a button) only
+/// when Esc answers it (an agent's own prompt's Deny takes clicks only), 12 pt in, on Dew's raised key (`ModalKeyFace`) in
+/// the way out's colors (`ActionColors`), flat while pressed, at least 28 pt tall (as tall as the main answer in its row).
+/// Compact (Edit's card in Dew Agent's chat: small enough for a title's line): 9 pt in, at least 24 pt tall, never
+/// stretched taller.
 @MainActor
 final class AgentDialogDecline: NSView {
   private let app: AppState
   private let spec: PromptCard.Button
   private let compact: Bool
-  private let fill = StillLayer()
+  private let face = ModalKeyFace()
   private let label = Label(labelWithString: "")
   private let esc = Label(labelWithString: "esc")
   private var hovering = false
@@ -729,11 +730,9 @@ final class AgentDialogDecline: NSView {
     self.compact = compact
     super.init(frame: .zero)
     wantsLayer = true
-    fill.cornerRadius = 8
-    fill.cornerCurve = .continuous
-    fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-    layer?.addSublayer(fill)
-    DewType.track(label, 13, weight: .medium)
+    face.neutral = true
+    addSubview(face)
+    DewType.track(label, 13, weight: .semibold)
     label.stringValue = spec.title
     addSubview(label)
     DewType.track(esc, 12, weight: .medium)
@@ -814,12 +813,18 @@ final class AgentDialogDecline: NSView {
 
   override func layout() {
     super.layout()
-    let appearance = effectiveAppearance
-    fill.frame = bounds
-    // (`.buttonStyle(.dewPlain)`: its press dims it a touch.)
-    fill.backgroundColor = (pressed ? app.palette.levels.background4Glass : app.palette.levels.background2Glass).cgColor(in: appearance)
-    label.textColor = .textPrimary
-    esc.textColor = .textSecondary
+    // Unclipped: the key's shadow and side show under it.
+    layer?.masksToBounds = false
+    let palette = PaletteColors(app.palette)
+    let colors = ActionColors.colors(for: .cancelAction, background: palette.background, accent: palette.accent)
+    face.frame = bounds
+    face.fill = pressed ? colors.pressed : hovering ? colors.hovered : colors.fill
+    face.levels = ThemeLevels.of(palette.background)
+    face.pressed = pressed
+    let ink = hovering ? colors.hoveredInk : colors.ink
+    label.textColor = ink
+    esc.textColor = ink
+    esc.alphaValue = hovering ? 1 : 0.5
     if stacked, wrapsTitle(bounds.width) {
       // Two lines, centered on each other and on the room left of "esc"; "esc" where a stacked button's goes, at its
       // padding (the title takes the room it needs).

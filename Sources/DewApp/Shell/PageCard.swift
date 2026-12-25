@@ -848,6 +848,9 @@ final class PageCard: NSView {
   /// ever hiding the cover. Keep the last landing through the fade, then drop it with the cover.
   private var coverBackdrop: NewPage?
 
+  /// A chat in Main lies on the panels' glass, as it does on the side.
+  private var chatGlass: PanelGlass?
+
   private func showCoverBackdrop(_ kind: NewPage.Backdrop?) {
     // The band is just the old page's fill and divider. The controls stay above the card.
     if band.isHidden != (kind != nil) { band.isHidden = kind != nil }
@@ -1421,7 +1424,22 @@ final class PageCard: NSView {
         view.place(CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: nil)
       }
       view.showSearch(for: searchTab, inSide: pane == .side)
+      let onGlass = page.dewPage == .agentThread || page.hubLiveChat != nil
+      if onGlass {
+        let glass = chatGlass ?? PanelGlass(app: app)
+        chatGlass = glass
+        glass.isHidden = false
+        addSubview(glass, positioned: .above, relativeTo: view)
+        glass.cornerRadius = contentRadius
+        glass.frame = CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset)
+        glass.autoresizingMask = [.width, .height]
+      } else {
+        chatGlass?.isHidden = true
+      }
+      // Shown to nobody under the glass, but still counted as the pane's backdrop.
+      view.alphaValue = onGlass ? 0 : 1
     } else if let view = newPage, !view.isHidden {
+      chatGlass?.isHidden = true
       // Keep the warm NewPage + search host hidden with zero active observations for fast subsequent ⌘T opens.
       view.showSearch(for: nil, inSide: pane == .side)
       view.isHidden = true
@@ -1438,7 +1456,7 @@ final class PageCard: NSView {
     }
   }
 
-  /// The thread an agent-thread page names, or whether an agents page is the wall (`dew://agents/live`) or `dew://agents`:
+  /// The thread an agent-thread page names, or whether it's an agents page (`dew://agents`):
   /// an address edited in place from one to another keeps the same `DewPage`, so the pane compares this too.
   /// A thread's record coming or changing kind counts as well (`ShellExtras.agentPageRoute`).
   private func dewRoute(_ tab: BrowserTab) -> String? {
@@ -1454,7 +1472,7 @@ final class PageCard: NSView {
     let app = self.app
     var made: (() -> any DewPageView)?
     let raccoon = self.page.raccoon, tab = self.page.tab
-    // The Agents hub's pages: an agent thread's chat, Agents at work, `dew://agents`, and a setup's live chat in the hub's
+    // The Agents hub's pages: an agent thread's chat, `dew://agents`, and a setup's live chat in the hub's
     // middle (`ShellExtras.agentPage`); nil for every other page.
     let agent = AppExtras.shell?.agentPage(app: app, tab: tab, page: page, liveChat: self.page.hubLiveChat)
     if self.page.hubLiveChat != nil, let agent {

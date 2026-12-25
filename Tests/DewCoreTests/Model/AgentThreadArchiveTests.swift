@@ -61,7 +61,6 @@ final class AgentThreadArchiveTests: XCTestCase {
     XCTAssertEqual(actions.sweepAgentThreads(announce: true), [thread.id])
     let archived = try XCTUnwrap(library.agentThread(thread.id))
     XCTAssertEqual(archived.archivedAt, t0.addingTimeInterval(day + 1), "on the sweep's clock")
-    XCTAssertEqual(archived.hubSection, .archived)
     XCTAssertEqual(fx.toasts.last?.title, "Chat archived")
     XCTAssertEqual(fx.toasts.last?.subtitle, "Untouched for 24 hours")
     XCTAssertEqual(fx.toasts.last?.showsUndo, true, "with Undo")
@@ -185,7 +184,6 @@ final class AgentThreadArchiveTests: XCTestCase {
     actions.removeTab(chat)
     let archived = try XCTUnwrap(library.agentThread(thread.id))
     XCTAssertEqual(archived.archivedAt, t0.addingTimeInterval(day), "archived")
-    XCTAssertEqual(archived.hubSection, .archived)
     XCTAssertEqual(seen.stopped, [thread.id], "its run stopped")
     XCTAssertTrue(chat.workspace === hub && !chat.liveState.pendingDeletion, "its chat's tab kept, not closed")
     XCTAssertFalse(actions.recentlyClosed.contains { $0 === chat }, "not in Recent Pages")
@@ -247,28 +245,23 @@ final class AgentThreadArchiveTests: XCTestCase {
     XCTAssertEqual(fx.toasts.dropFirst(before).map(\.title), ["4 chats archived"], "only the archived ones announced")
   }
 
-  /// The hub showing the archived thread moves off it: its page beside the chat goes back to its folder, the next
-  /// thread's chat takes the main pane (not marked read, not stamped as used).
-  func testArchivingTheSelectedThreadMovesTheHubOff() throws {
-    let (other, otherChat) = try kept("Other")
+  /// Archived, a chat keeps its row and pages in the store of chats, and isn't left as that store's main page; no other
+  /// chat is marked used.
+  func testArchivingAChatLeavesTheOthersAlone() throws {
+    let (other, _) = try kept("Other")
     let (thread, chat) = try kept("Shown")
     let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://hotels.example")!, thread: thread.id))
-    XCTAssertTrue(actions.showBesideThread(page))
-    XCTAssertTrue(hub.primaryTab === chat && hub.secondaryTab === page)
+    actions.setPrimary(chat, in: hub)
     let otherUse = library.agentThread(other.id)?.usedAt
 
     actions.archiveAgentThreads([thread.id])
-    XCTAssertTrue(hub.primaryTab === otherChat, "the next thread's chat")
-    XCTAssertFalse(page.displayInSideView, "its page back in its folder")
-    XCTAssertNil(hub.secondaryTab)
-    XCTAssertEqual(library.agentThread(other.id)?.usedAt, otherUse, "not a use of the next one")
-
-    actions.archiveAgentThreads([other.id])
-    XCTAssertNil(hub.primaryTab, "nothing left in Chats: nothing shown")
+    XCTAssertNil(hub.primaryTab)
+    XCTAssertTrue(page.workspace === hub && !page.liveState.pendingDeletion, "its page kept")
+    XCTAssertEqual(library.agentThread(other.id)?.usedAt, otherUse, "not a use of another one")
+    XCTAssertNil(library.agentThread(other.id)?.archivedAt)
   }
 
-  /// Unarchive (its menu, a click on its row) brings it back to Chats; ↑ / ↓ reaching it in an open Archived don't. The
-  /// Archived section lists the latest archived first.
+  /// Unarchive (its menu, a click on its row) brings it back to Chats; opening it by name doesn't.
   func testUnarchiveBringsItBackToChats() throws {
     let (a, chatA) = try kept("A")
     let (b, _) = try kept("B")
@@ -276,17 +269,14 @@ final class AgentThreadArchiveTests: XCTestCase {
     actions.archiveAgentThreads([a.id])
     at(2 * day)
     actions.archiveAgentThreads([b.id])
-    XCTAssertEqual(SidebarRowsBuilder.hubBase(for: hub).archived.map(\.id), [b.id, a.id], "the latest archived first")
-
     actions.openInHub(chatA)
-    XCTAssertNotNil(library.agentThread(a.id)?.archivedAt, "looked at by its keys: still archived")
+    XCTAssertNotNil(library.agentThread(a.id)?.archivedAt, "looked at: still archived")
     actions.openInHub(chatA, click: true)
     XCTAssertNil(library.agentThread(a.id)?.archivedAt, "clicked: back")
-    XCTAssertEqual(library.agentThread(a.id)?.hubSection, .chats)
     XCTAssertEqual(library.agentThread(a.id)?.usedAt, t0.addingTimeInterval(2 * day))
 
     actions.unarchiveAgentThreads([b.id])
-    XCTAssertEqual(library.agentThread(b.id)?.hubSection, .chats, "Unarchive from its menu")
+    XCTAssertNil(library.agentThread(b.id)?.archivedAt, "Unarchive from its menu")
   }
 
   // MARK: Delete
@@ -294,7 +284,7 @@ final class AgentThreadArchiveTests: XCTestCase {
   /// Asked first; then the thread, its chat's tab, its folder and its pages go, its work stopped first, without Undo and
   /// without a place in Recent Pages; every panel showing it goes to its list.
   func testDeleteRemovesThreadTabFolderAndPages() throws {
-    let (other, otherChat) = try kept("Other")
+    let (other, _) = try kept("Other")
     let (thread, chat) = try kept(state: .working)
     let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://hotels.example")!, thread: thread.id))
     let folderID = try XCTUnwrap(library.agentThread(thread.id)?.folderID)
@@ -316,7 +306,6 @@ final class AgentThreadArchiveTests: XCTestCase {
     XCTAssertEqual(seen.stopped, [thread.id], "its work stopped first")
     XCTAssertEqual(seen.left, [thread.id], "panels showing it go to their list")
     XCTAssertFalse(actions.recentlyClosed.contains { $0 === chat || $0 === page }, "not in Recent Pages")
-    XCTAssertTrue(hub.primaryTab === otherChat, "the hub moved to the next chat")
     XCTAssertNotNil(library.agentThread(other.id))
   }
 

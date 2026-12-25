@@ -82,7 +82,7 @@ final class DewSkillTests: XCTestCase {
     XCTAssertTrue(DewAgentGuide.agentsSnippet(catalog).contains("`dew snapshot`"))
     XCTAssertTrue(DewAgentGuide.mcpInstructions(catalog.commands).contains("→ snapshot"))
     // A Dew with sessions opens an agent's pages in its chat in Agents, never switching the person's window.
-    XCTAssertTrue(skill.contains("opens a page in your chat in Dew's Agents, never switching the person's window"), skill)
+    XCTAssertTrue(skill.contains("opens a page in your chat in Ask Dew, never switching the person's window"), skill)
     XCTAssertFalse(skill.contains("switches to it"))
     // `dew go` on its own page takes the person there, only when they asked; ask-human stays the way
     // to have them act on a page.

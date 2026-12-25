@@ -36,6 +36,8 @@ protocol HintsExtras: AnyObject {
   func setBackgroundSetupAside(_ services: AppServices)
   /// Onboarding's setup's chat shows in Dew Agent's panel (opened, or only chosen): the window it shows in.
   @discardableResult func showBackgroundSetup(open: Bool, in app: AppState?, services: AppServices) -> AppState?
+  /// What's written in the field of Dew Agent's panel in `app`, or of its New Page's Ask Dew (`onNewPage`), not sent.
+  func askFieldText(in app: AppState, onNewPage: Bool) -> String
   /// Ask Dew's field has the keyboard in `app`.
   func askFieldFocused(in app: AppState) -> Bool
   /// Ask Dew's field stops wanting the keyboard in `app`.

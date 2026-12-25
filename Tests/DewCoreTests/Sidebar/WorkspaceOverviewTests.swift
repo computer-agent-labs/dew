@@ -103,7 +103,6 @@ final class WorkspaceOverviewTests: XCTestCase {
     let target = try XCTUnwrap(actions.promoteAgentThread(active.id))
 
     actions.archiveAgentThreads([old.id, solo.id])
-    hub.liveState.archivedThreadsOpen = true
     // A page can be shown beside its archived chat without bringing the chat back.
     side.displayInSideView = true
     XCTAssertEqual(WorkspaceOverview.header(for: hub, current: home).pageCount, 1)

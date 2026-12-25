@@ -725,7 +725,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// A page the user went to shows on the next main-loop turn (not after the 100 ms debounce of background refreshes).
   func didActivate(_ tab: BrowserTab) {
     // The window went to this page: a Peek over another page here closes on the refresh (`closePeekIfWindowMovedOn`).
-    app.pageActivatedSinceRefresh = tab.id
+    app.pageActivatedSinceRefresh = app.library.shownPage(tab).id
     app.refreshDisplayedTabs(nextTurn: true)
   }
 
@@ -777,8 +777,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     AppExtras.appChat?.workspaceSwitched(in: app)
   }
 
-  /// Into the hub after a while away, before the switch: New chat in its middle (`selectHubNewChat`).
-  func hubEnteredAfterAway(_ hub: Workspace) { AppExtras.appChat?.hubEnteredAfterAway(hub, in: app) }
+  /// Ask Dew on its list of every chat.
+  func showAllChats() { AppExtras.appChat?.showAllChats(in: app) }
+  func showChat(_ id: UUID) { AppExtras.appChat?.showChat(id, in: app) }
 
   /// `ActionEffects` requirement (sidebar drops outside the window): a method with an extra defaulted parameter would not
   /// witness it, and the protocol's no-op default would run instead.
@@ -1558,7 +1559,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     guard let destination = entry.destination else { return }
     if isPDF, let ws = app.currentWorkspace {
       entry.openedInDew = true
-      app.actions.createTab(in: ws, url: destination, switchToTab: true, parent: ws.primaryTab)
+      app.actions.createTab(in: ws, url: destination, switchToTab: true,
+                            parent: ws.primaryTab.flatMap { $0.pointsAtAgents ? nil : $0 })
     } else {
       openFileInApp(destination)
     }

@@ -296,7 +296,7 @@ final class HintSpotlightView: NSView {
                              appearance: appearance, keepsProgress: keepsProgress)
         } else if let line = placement.line, let target = placement.target {
           // The open workspace list is a tall block: the circle hugs it.
-          let hug: Bool = { if case .tour(let model) = content { return model.anchor == .workspaceName || model.anchor == .workspaceRow && model.rowOpen && WorkspaceRowLayout.shared.isList }; return false }()
+          let hug: Bool = { if case .tour(let model) = content { return model.anchor == .workspaceName || model.anchor == .newPageSetupCard || model.anchor == .workspaceRow && model.rowOpen && WorkspaceRowLayout.shared.isList }; return false }()
           buildConnector(line: line, target: target, color: color, appearance: appearance, dark: dark, hug: hug, keepsProgress: keepsProgress)
         }
       }

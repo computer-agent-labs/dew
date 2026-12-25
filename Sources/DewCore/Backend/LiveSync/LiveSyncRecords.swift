@@ -813,8 +813,10 @@ public enum LiveSyncRecords {
   /// A page's address for its record: `urlString`, or one too long for a record (a sign-in page carrying its whole
   /// request in `next=`) without its query and fragment, so the page still syncs, to its site and path. With no record,
   /// the page would go up as one that went, and that close would come back and close it here.
+  /// Nil for a row pointing at a chat or an agent's page (`BrowserActions+ChatRows`): what it points at is this Mac's.
   static func pageURLString(_ tab: BrowserTab) -> String? {
-    urlString(tab) ?? syncedURLString(tab.url)
+    if tab.dewPage == .agentThread || tab.dewPage == .agentPage { return nil }
+    return urlString(tab) ?? syncedURLString(tab.url)
   }
 
   /// What a record says for `url` (a page's or favorite's, a pinned address): `urlString`, or a web address too long for

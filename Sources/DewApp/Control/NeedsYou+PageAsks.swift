@@ -55,7 +55,9 @@ extension NeedsYou {
   /// A page question's Go to it: the chat in Agents that can answer it (by its id), else its page selected in its
   /// window, or its mini-window brought forward with its banner (`showPage`). A notice opens its chat.
   private func revealPageAsk(_ question: AgentPresence.Question, in app: AppState) {
-    if let thread = answeringThread(question, in: app), app.actions.openAgentThreadChat(thread) {
+    if let thread = answeringThread(question, in: app), app.library.agentThread(thread) != nil {
+      if let tab = services?.library.tab(withID: question.tabID), tab.workspace?.isAgents == true { app.visitAgentPage(tab) }
+      app.actions.openAgentThreadChat(thread)
       services?.windows?.showActiveWindow()
       NSApp.activate()
       return

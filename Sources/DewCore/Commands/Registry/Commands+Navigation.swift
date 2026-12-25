@@ -71,7 +71,8 @@ extension Commands {
       },
 
       CommandDefinition(.duplicateMainPage, row: { env in
-        CommandRow(title: "Duplicate page", icon: .symbol("doc.on.doc"), disabled: env.context.primaryTabID == nil, category: .customization,
+        CommandRow(title: "Duplicate page", icon: .symbol("doc.on.doc"),
+                   disabled: env.context.primaryTabID == nil || env.context.primaryTab?.isChatOrAgentsPage == true, category: .customization,
                    keywords: "copy tab", priority: .high)
       }) { inv in
         guard let tabID = inv.tabID(.primaryTab) else { return }
@@ -82,9 +83,8 @@ extension Commands {
 
       CommandDefinition(.makeSubpage, row: { env in
         let ctx = env.context
-        // Old (always-false) disabled condition kept: `!selectMode && primary == nil && primary?.parent != nil`.
         return CommandRow(title: "Make main subpage", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("chevron.right"),
-                          disabled: !ctx.isSelectMode && ctx.primaryTab == nil && ctx.primaryTab?.parentID != nil,
+                          disabled: !ctx.isSelectMode && ctx.primaryTab?.isChatOrAgentsPage == true,
                           category: .customization, keywords: "indent tab page subtab", priority: .low)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in target.tabIDs.forEach(inv.context.makeSubtab) }
@@ -93,7 +93,7 @@ extension Commands {
       CommandDefinition(.removeSubpage, row: { env in
         let ctx = env.context
         return CommandRow(title: "Remove main subpage", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("chevron.left"),
-                          disabled: !ctx.isSelectMode && ctx.primaryTab == nil && ctx.primaryTab?.parentID == nil,
+                          disabled: !ctx.isSelectMode && ctx.primaryTab?.isChatOrAgentsPage == true,
                           category: .customization, keywords: "indent tab page subtab", priority: .low)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in target.tabIDs.forEach(inv.context.removeSubtab) }
@@ -148,7 +148,8 @@ extension Commands {
       },
 
       CommandDefinition(.duplicateSidePage, row: { env in
-        CommandRow(title: "Duplicate side page", icon: .symbol("doc.on.doc"), disabled: env.context.secondaryTabID == nil, shiftOption: true,
+        CommandRow(title: "Duplicate side page", icon: .symbol("doc.on.doc"),
+                   disabled: env.context.secondaryTabID == nil || env.context.secondaryTab?.isChatOrAgentsPage == true, shiftOption: true,
                    category: .customization, keywords: "copy tab", priority: .medium)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
@@ -158,7 +159,7 @@ extension Commands {
       CommandDefinition(.makeSideSubpage, row: { env in
         let ctx = env.context
         return CommandRow(title: "Make side subpage", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("chevron.right"),
-                          disabled: !ctx.isSelectMode && ctx.secondaryTab == nil && ctx.secondaryTab?.parentID != nil,
+                          disabled: !ctx.isSelectMode && ctx.secondaryTab?.isChatOrAgentsPage == true,
                           category: .customization, keywords: "indent tab page subtab", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
@@ -168,7 +169,7 @@ extension Commands {
       CommandDefinition(.removeSideSubpage, row: { env in
         let ctx = env.context
         return CommandRow(title: "Remove side subpage", subtitle: pageSubtitle(env, secondary: true), icon: .symbol("chevron.left"),
-                          disabled: !ctx.isSelectMode && ctx.secondaryTab == nil && ctx.secondaryTab?.parentID == nil,
+                          disabled: !ctx.isSelectMode && (ctx.secondaryTab == nil || ctx.secondaryTab?.isChatOrAgentsPage == true),
                           category: .customization, keywords: "indent tab page subtab", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.secondaryTab) else { return }
@@ -554,7 +555,8 @@ extension Commands {
       }) { inv in inv.context.sidebarPlacement = .bottom },
 
       CommandDefinition(.sendToSideView, row: { env in
-        CommandRow(title: "Send page to side", icon: .symbol("rectangle.split.2x1"), disabled: env.context.primaryTabID == nil,
+        CommandRow(title: "Send page to side", icon: .symbol("rectangle.split.2x1"),
+                   disabled: env.context.primaryTabID == nil || DewPage.page(env.context.primaryTab?.url) == .agentThread,
                    shiftOption: true, category: .splitScreen, keywords: "move tab", priority: .high)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in

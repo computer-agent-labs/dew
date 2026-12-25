@@ -186,6 +186,8 @@ final class AppState {
   var privateWindowWorkspaceID: UUID?
   /// The favorite this window shows in its main pane (the active window's is the library's `activeFavorite`).
   var activeFavorite: BrowserTab?
+  /// The chat this window shows in Main: none while a favorite covers it.
+  var chatInMain: UUID? { activeFavorite == nil ? currentWorkspace?.chatInMain : nil }
   /// The browser window the user works in now (the last one made key): commands, the command bar, extension popups
   /// and model side effects are its.
   var isActiveWindow = false
@@ -515,15 +517,21 @@ final class AppState {
   /// Page shown in the focused pane (top bar title, shortcuts).
   var focusedTab: BrowserTab? {
     guard let ws = currentWorkspace else { return nil }
-    if ws.liveState.focusedOn == .secondary, rightPanel.showing, !rightPanel.showHover, let s = ws.secondaryTab { return s }
+    if ws.liveState.focusedOn == .secondary, rightPanel.showing, !rightPanel.showHover, let s = sidePaneTab { return s }
     return mainPaneTab
   }
 
   /// The page of the main pane: the open favorite, else the current workspace's main page.
   var mainPaneTab: BrowserTab? {
     if let favorite = activeFavorite, favorite.favoriteScope != nil, favorite.favoriteScope == currentWorkspace?.favoriteScope { return favorite }
-    return currentWorkspace?.primaryTab
+    return currentWorkspace?.primaryTab.map(library.shownPage)
   }
+
+  /// A page of an agent's visited because it waits on the person (`visitAgentPage`).
+  @ObservationIgnored var agentPageVisit: AgentPageVisit?
+
+  /// The page of the side pane: the workspace's side page, or the agent's page its row points at (`BrowserLibrary.shownPage`).
+  var sidePaneTab: BrowserTab? { currentWorkspace?.secondaryTab.map(library.shownPage) }
 
   /// The split screen shows the workspace's side page. Not in drag "hover mode" (the panel opened as a drop target
   /// while a main page is dragged): the side content is kept at opacity 0 there, so the side page is neither
@@ -544,14 +552,14 @@ final class AppState {
     guard !isClosed else { return false }
     // As `refreshDisplayedTabs`: while the main pane waits for a link from another app, no side page shows either.
     if deferMainPaneUntilExternalLink { return mainPaneTab === tab && tab.liveState.cameFromOtherApp }
-    return mainPaneTab === tab || (splitScreenShowsSideTab && currentWorkspace?.secondaryTab === tab)
+    return mainPaneTab === tab || (splitScreenShowsSideTab && sidePaneTab === tab)
   }
 
   /// No page shows in the window: no main page or favorite, and no side page in the split screen (an unload of the shown
   /// page left it so, `AppEffects.showSidebarAfterUnload`).
   var showsNoPage: Bool {
     guard let workspace = currentWorkspace else { return true }
-    return workspace.primaryTab == nil && activeFavorite == nil && !(workspace.secondaryTab.map(panesWouldShow) ?? false)
+    return workspace.primaryTab == nil && activeFavorite == nil && !(sidePaneTab.map(panesWouldShow) ?? false)
   }
 
   // MARK: Swipe chain: the panes wait
@@ -617,7 +625,7 @@ final class AppState {
   /// a page's cards are its own, `PageCards`.)
   func holdLanded() {
     guard var hold = presentationHold, let ws = currentWorkspace else { return }
-    let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0?.id })
+    let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0.map { library.shownPage($0).id } })
     let left = hold.landed.union([displayedPrimaryTab, displayedSecondaryTab].compactMap { $0?.id }).subtracting(here)
     // A running job's page's held kind goes back to the needs-you list unanswered; the page's other cards
     // stay with it (`PageCards`).
@@ -648,7 +656,7 @@ final class AppState {
 
   private func holdCover() -> RGBA? {
     guard let ws = currentWorkspace, !ws.isPrivate else { return nil }
-    let tab = ws.liveState.focusedOn == .secondary ? (ws.secondaryTab ?? ws.primaryTab) : ws.primaryTab
+    let tab = ws.liveState.focusedOn == .secondary ? (sidePaneTab ?? mainPaneTab) : mainPaneTab
     guard let tab, !tab.isNewPage else { return nil }
     let live = tab.liveState
     return live.pageTopColor ?? live.themeColor ?? live.pageBackgroundColor
@@ -660,7 +668,7 @@ final class AppState {
     let main = mainPaneTab
     let live = ws.isAgents && AppExtras.shell?.hubLiveChat(self, over: main?.id) != nil
     return (NewPage.backdrop(for: main, incognito: false, liveChat: live),
-            ws.secondaryTab.flatMap { NewPage.backdrop(for: $0, incognito: false) })
+            sidePaneTab.flatMap { NewPage.backdrop(for: $0, incognito: false) })
   }
 
   // MARK: Displayed tabs (debounced) + engine visibility
@@ -708,7 +716,6 @@ final class AppState {
         self.services.windows.syncVisibility()
         return
       }
-      let ws = self.currentWorkspace
       // Observation notifies on every write: re-writing the same tabs re-rendered the panes on every refresh
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
       // The side card sliding out (⌘→ closing, `SideCardHost`) keeps the page it shows until it has gone past the window's
@@ -717,7 +724,7 @@ final class AppState {
       let primary = (self.deferMainPaneUntilExternalLink && rawPrimary?.liveState.cameFromOtherApp != true) ? nil : rawPrimary
       let secondary = self.deferMainPaneUntilExternalLink
         ? nil
-        : (self.splitScreenShowsSideTab ? ws?.secondaryTab : self.sideCardSlidingOut ? self.displayedSecondaryTab : nil)
+        : (self.splitScreenShowsSideTab ? self.sidePaneTab : self.sideCardSlidingOut ? self.displayedSecondaryTab : nil)
       let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
         .subtracting([primary, secondary].compactMap { $0?.id })
       let primaryChanged = self.displayedPrimaryTab !== primary
@@ -928,7 +935,7 @@ final class AppState {
     // nothing left to show.
     if sidePageShownAtOpenStep {
       sidePageShownAtOpenStep = false
-      if !nearHover, rightPanel.showing, displayedSecondaryTab != nil, displayedSecondaryTab === currentWorkspace?.secondaryTab,
+      if !nearHover, rightPanel.showing, displayedSecondaryTab != nil, displayedSecondaryTab === sidePaneTab,
          splitScreenShowsSideTab { return }
     }
     refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
@@ -943,9 +950,9 @@ final class AppState {
   /// opening, it waits for the open's step, where both panes change together (`showSidePageAtOpenStep`): changed before,
   /// the page was in neither pane until then, hidden from the engine on its way.
   var paneShowsPageSentAcross: Bool {
-    guard !isClosed, let ws = currentWorkspace else { return false }
-    if let shown = displayedPrimaryTab, shown !== mainPaneTab, shown === ws.secondaryTab, splitScreenShowsSideTab { return true }
-    if let shown = displayedSecondaryTab, shown !== ws.secondaryTab, shown === mainPaneTab { return true }
+    guard !isClosed, currentWorkspace != nil else { return false }
+    if let shown = displayedPrimaryTab, shown !== mainPaneTab, shown === sidePaneTab, splitScreenShowsSideTab { return true }
+    if let shown = displayedSecondaryTab, shown !== sidePaneTab, shown === mainPaneTab { return true }
     return false
   }
 
@@ -965,7 +972,7 @@ final class AppState {
   func showSidePageAtOpenStep() {
     sidePageShownAtOpenStep = false
     guard !Self.splitOpensOld, !isClosed, presentationHold == nil, splitScreenShowsSideTab,
-          let side = currentWorkspace?.secondaryTab, displayedSecondaryTab !== side else { return }
+          let side = sidePaneTab, displayedSecondaryTab !== side else { return }
     refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
     sidePageShownAtOpenStep = displayedSecondaryTab === side
   }

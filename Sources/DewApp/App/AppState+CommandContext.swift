@@ -26,7 +26,7 @@ extension AppState: CommandContext {
 
   // MARK: State: workspaces & tabs
 
-  var workspaces: [WorkspaceSummary] { library.workspaces.map(summary(of:)) }
+  var workspaces: [WorkspaceSummary] { library.visibleWorkspaces.map(summary(of:)) }
 
   var numberedWorkspaceIDs: [UUID] { drawnWorkspaces.map(\.id) }
 
@@ -94,7 +94,8 @@ extension AppState: CommandContext {
         var s = TabSummary(
           id: tab.id,
           workspaceID: live.pendingDeletion ? nil : wsID,
-          title: tab.title ?? "",
+          // (A chat's or an agent's page's row has no title of its own.)
+          title: (tab.pointsAtAgents ? tab.userFacingTitle : tab.title) ?? "",
           overriddenTitle: tab.overriddenTitle,
           url: tab.url,
           faviconURL: tab.faviconURL,
@@ -162,7 +163,7 @@ extension AppState: CommandContext {
   }
 
   var primaryTabID: UUID? { mainPaneTab?.id }
-  var secondaryTabID: UUID? { currentWorkspace?.secondaryTab?.id }
+  var secondaryTabID: UUID? { sidePaneTab?.id }
 
   /// The mini-window the person is acting in, which wins over the main window for ⌥O, ⇧⌥O and every mini-window target:
   /// the key window's, the mini-window itself or a window of its own (its sheet, a popover or panel shown from it);
@@ -309,8 +310,16 @@ extension AppState: CommandContext {
     actions.goToTab(tab)
   }
 
+  /// The page the person's organizing commands work on: an agent's page shown here is its row in this sidebar, never the
+  /// page in its chat.
+  private func sidebarPage(_ tabID: UUID) -> BrowserTab? {
+    guard let tab = findTab(tabID), tab.workspace?.isAgents == true, let workspace = currentWorkspace else { return findTab(tabID) }
+    if let side = workspace.secondaryTab, DewPage.agentPageID(side.url) == tabID { return side }
+    return workspace.agentPageRow(of: tabID) ?? tab
+  }
+
   func duplicateTab(_ tabID: UUID, inSide: Bool, switchToTab: Bool) {
-    guard let tab = findTab(tabID) else { return }
+    guard let tab = sidebarPage(tabID) else { return }
     // A favorite is in no workspace: its copy is a page in the one in front, so Duplicate still makes one.
     if tab.isFavorite {
       actions.duplicateTab(tab, in: currentWorkspace, switchToTab: switchToTab, openInSide: inSide)
@@ -344,6 +353,15 @@ extension AppState: CommandContext {
 
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool) {
     guard let tab = findTab(tabID) else { return }
+    // An agent's page shown by a row here, closed by the person: the row goes, the page stays its chat's (beside the chat,
+    // back to the chat alone). An agent closing its own page does close it.
+    if tab.workspace?.isAgents == true, !AgentInput.isActive, source != .commandLine, let workspace = currentWorkspace {
+      if let side = workspace.secondaryTab, DewPage.agentPageID(side.url) == tab.id { return actions.closeAgentPageBeside(in: workspace) }
+      if let row = workspace.agentPageRow(of: tab.id) {
+        actions.removeTab(row, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+        return
+      }
+    }
     // Mark as done on a favorite leaves it (back to the workspace's page); it stays pinned and loaded.
     if tab.isFavorite {
       if activeFavorite === tab { actions.leaveFavorite() }
@@ -386,9 +404,9 @@ extension AppState: CommandContext {
   func favoriteRowsRaised(from: Int, to: Int) { revealFavoriteRows(upTo: to) }
   func isFavorite(_ tabID: UUID) -> Bool { library.allFavorites.contains { $0.id == tabID } }
   func previewsAlreadyOpenPage(_ tabID: UUID) -> Bool { findTab(tabID).map(effects.miniWindows.showsAlreadyOpenPage) ?? false }
-  func canMakeFavorite(_ tabID: UUID) -> Bool { findTab(tabID).map(actions.canMakeFavorite) ?? false }
+  func canMakeFavorite(_ tabID: UUID) -> Bool { sidebarPage(tabID).map(actions.canMakeFavorite) ?? false }
   func makeFavorite(_ tabID: UUID) {
-    guard let tab = findTab(tabID) else { return }
+    guard let tab = sidebarPage(tabID) else { return }
     actions.makeFavorite(tab)
   }
   func unfavorite(_ tabID: UUID) {
@@ -411,7 +429,7 @@ extension AppState: CommandContext {
   }
 
   func setTabPinned(_ tabIDs: [UUID], pinned: Bool) {
-    let tabs = tabIDs.compactMap(findTab)
+    let tabs = tabIDs.compactMap(sidebarPage)
     if tabs.count == 1, let tab = tabs.first {
       if tab.pinned != pinned { actions.togglePin(tab) }
     } else {
@@ -447,18 +465,18 @@ extension AppState: CommandContext {
     }
   }
 
-  func freePages(_ tabIDs: [UUID], stackUndo: Bool) { actions.unloadByHand(tabIDs.compactMap(findTab), stackUndo: stackUndo) }
+  func freePages(_ tabIDs: [UUID], stackUndo: Bool) { actions.unloadByHand(tabIDs.compactMap(sidebarPage), stackUndo: stackUndo) }
 
   func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     guard let tab = findTab(tabID), let ws = library.workspace(withID: workspaceID) else { return }
     actions.moveTab(tab, to: ws, stackUndo: stackUndo)
   }
 
-  func movePages(_ tabIDs: [UUID], up: Bool) { actions.movePages(tabIDs.compactMap(findTab), up: up) }
+  func movePages(_ tabIDs: [UUID], up: Bool) { actions.movePages(tabIDs.compactMap(sidebarPage), up: up) }
   func sendPagesAcross(_ tabIDs: [UUID], toSide: Bool) {
     actions.sendPagesAcross(tabIDs.compactMap(findTab), toSide: toSide)
   }
-  func makeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.makeSubtab($0) } }
+  func makeSubtab(_ tabID: UUID) { sidebarPage(tabID).map { actions.makeSubtab($0) } }
 
   var canMakeNewFolder: Bool { currentWorkspace.map(actions.canMakeNewFolder(in:)) ?? false }
   func newFolder() {
@@ -471,11 +489,11 @@ extension AppState: CommandContext {
     case nil: break
     }
   }
-  func removeSubtab(_ tabID: UUID) { findTab(tabID).map { actions.removeSubtab($0) } }
+  func removeSubtab(_ tabID: UUID) { sidebarPage(tabID).map { actions.removeSubtab($0) } }
   func goToNextTab(primary: Bool) { actions.goToNextTab(primary: primary) }
   func goToPreviousTab(primary: Bool) { actions.goToPreviousTab(primary: primary) }
-  func goToPreviousLastAccessedTab(from tabID: UUID) { findTab(tabID).map { actions.goToPreviousLastAccessedTab(from: $0) } }
-  func goToNextLastAccessedTab(from tabID: UUID) { findTab(tabID).map { actions.goToNextLastAccessedTab(from: $0) } }
+  func goToPreviousLastAccessedTab(from tabID: UUID) { sidebarPage(tabID).map { actions.goToPreviousLastAccessedTab(from: $0) } }
+  func goToNextLastAccessedTab(from tabID: UUID) { sidebarPage(tabID).map { actions.goToNextLastAccessedTab(from: $0) } }
 
   func freeTabs(inWorkspaces workspaceIDs: [UUID]) {
     for ws in workspaceIDs.compactMap({ library.workspace(withID: $0) }) {
@@ -683,8 +701,8 @@ extension AppState: CommandContext {
       if !runtime.defersFocus(of: tab, explicit: true, in: window) { browser.focusContent() }
       reconcileParkedPeek()
     case .secondary:
-      if let tab = ws.secondaryTab, splitScreenShowsSideTab, focusGame(of: tab, area: .secondary, in: ws) { return true }
-      guard let tab = ws.secondaryTab, splitScreenShowsSideTab, let browser = runtime.browser(for: tab) else { return false }
+      if let tab = sidePaneTab, splitScreenShowsSideTab, focusGame(of: tab, area: .secondary, in: ws) { return true }
+      guard let tab = sidePaneTab, splitScreenShowsSideTab, let browser = runtime.browser(for: tab) else { return false }
       peekFollowsFocus(to: tab)
       ws.liveState.focusedOn = .secondary
       runtime.activate(tab)
@@ -1617,7 +1635,7 @@ extension AppState: CommandContext {
       ?? library.archivedWorkspaces.lazy.flatMap(\.tabs).first { $0.id == id }
   }
 
-  private func summary(of ws: Workspace) -> WorkspaceSummary {
+  func summary(of ws: Workspace) -> WorkspaceSummary {
     let iconName: String
     switch ws.workspaceIcon {
     case .symbolOrEmoji(let s): iconName = s
@@ -1652,6 +1670,7 @@ extension AppState: CommandContext {
                       historyEntryID: entry,
                       isPrivate: isPrivate, privateWorkspaceID: tab.privateWorkspaceID)
     snapshot.pageName = tab.pageName
+    if tab.workspace?.isAgents == true, let row = sidebarPage(tab.id) { snapshot.isPinned = row.pinned }
     snapshot.canPin = PinnedSection.canPin(tab)
     snapshot.keepLoaded = tab.keepLoaded
     snapshot.canKeepLoaded = BrowserActions.canKeepLoaded(tab)

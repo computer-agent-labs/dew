@@ -1080,7 +1080,7 @@ public final class SessionStore {
     }
     // Regular workspaces before Dew's own.
     active = active.filter { !$0.isSpecial } + active.filter(\.isSpecial)
-    let current = active.first { $0.id == prepared.currentWorkspaceID } ?? active.first { !$0.isSpecial } ?? active.first
+    let current = active.first { $0.id == prepared.currentWorkspaceID && !$0.isAgents } ?? active.first { !$0.isSpecial } ?? active.first
 
     var prefs: [PagePreference] = []
     prefs.reserveCapacity(prepared.sites.count)

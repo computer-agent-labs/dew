@@ -108,11 +108,11 @@ public final class BrowserLibrary {
   /// by the automatic sweep or deleted (`BrowserActions.archiveAgentThreads`, `deleteAgentThread`).
   @ObservationIgnored public var onAgentThreadsLeft: (@MainActor ([UUID]) -> Void)?
   /// Something lives in a thread's chat in memory that its saved thread doesn't show yet: words, a run, or a setup in it
-  /// (a first send still waiting isn't). The hub's New chat keeps its row while it is
+  /// (a first send still waiting isn't): it isn't an empty chat to use again
   /// (`AgentHub.isNewChat`). Nil without Dew Agent.
   @ObservationIgnored public var agentThreadIsLive: (@MainActor (UUID) -> Bool)?
-  /// An outside agent's thread is a run of it that no conversation of the agent's was found for (yet): listed under the
-  /// hub's Activity, not among its chats (`AgentHub.isActivity`). Read where the hub's rows are built, so what it reads
+  /// An outside agent's thread is a run of it that no conversation of the agent's was found for (yet): Activity,
+  /// not a chat (`AgentHub.isActivity`). Read where the chats are listed, so what it reads
   /// is observed with them. Nil without outside agents: every thread is a chat.
   @ObservationIgnored public var agentThreadIsActivity: (@MainActor (AgentThread) -> Bool)?
   /// Others told about the same threads leaving, by owner (`DewCommands`: an outside agent's session ends with its thread).
@@ -667,9 +667,10 @@ public final class BrowserLibrary {
     return (rule, ws)
   }
 
-  /// A rule counts while its workspace is open (not archived, not gone).
+  /// A rule counts while its workspace is open (not archived, not gone). One that names Agents, from when it was shown,
+  /// doesn't: a link opened there would be nowhere to see.
   public func isLinkRuleActive(_ rule: LinkRule) -> Bool {
-    workspaces.contains { $0.id == rule.workspaceID }
+    workspaces.contains { $0.id == rule.workspaceID && !$0.isAgents }
   }
 
   /// Adds a rule, or puts it in the place of the one with the same match and text (a site has one rule; a new one
@@ -882,8 +883,9 @@ public final class BrowserLibrary {
 
   // MARK: Derived lists
 
-  /// The sidebar's workspaces: every open one (none hides).
-  public var visibleWorkspaces: [Workspace] { workspaces }
+  /// The sidebar's workspaces: every open one but Dew's store of agents' chats and pages, which no window shows (what's in
+  /// it opens in any workspace, `BrowserActions+ChatRows`).
+  public var visibleWorkspaces: [Workspace] { workspaces.filter { !$0.isAgents } }
 
   /// Shown in another browser window than the active one.
   public func isShownInOtherWindow(_ workspace: Workspace) -> Bool {

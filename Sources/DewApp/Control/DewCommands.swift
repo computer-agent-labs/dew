@@ -105,7 +105,7 @@ final class DewCommands {
   /// Set round Dew Agent's `ask-human` while its chat is closed: the question is a notice on the page that opens the chat
   /// (`AgentPresence.Question.opensChat`), not the card with Done and Skip. Never from the socket.
   @TaskLocal static var opensChat: (@MainActor @Sendable (AppState?) -> Void)?
-  /// Set round a Dew Agent thread's commands: `open` without a workspace opens in its folder in Agents
+  /// Set round a Dew Agent thread's commands: `open` without a workspace opens in its folder in Ask Dew
   /// wherever the chat was started. Never from the socket.
   @TaskLocal static var threadPages: ThreadPages?
 
@@ -113,10 +113,10 @@ final class DewCommands {
   /// the page is made, before its browser is: it starts in the thread's sign-ins). `refusal`: why none may open (the
   /// sign-ins it browses with are gone).
   /// `--workspace Agents`: the hub's pages are its threads'.
-  static let agentsNotAWorkspace = Failure("Agents holds agents' threads, not pages of its own: open without --workspace, in your session "
-                                           + "(dew session start makes one), and the page goes in its thread's folder there", code: 2)
+  static let agentsNotAWorkspace = Failure("Ask Dew holds agents' chats, not pages of its own: open without --workspace, in your session "
+                                           + "(dew session start makes one), and the page goes in its chat's folder", code: 2)
   /// `dew workspaces go Agents` from a hub session: the hub as it was, not its page (`dew go` takes the person to that).
-  static let sessionShowsItsPageWithGo = Failure("a session doesn't take the person to Agents: to show them one of your pages they asked "
+  static let sessionShowsItsPageWithGo = Failure("a session doesn't take the person to Ask Dew: to show them one of your pages they asked "
                                                   + "to see, dew go <page>; when a page needs them to do something, dew ask-human", code: 2)
 
   struct ThreadPages: Sendable {
@@ -128,13 +128,13 @@ final class DewCommands {
     /// A Dew Agent chat's `navigate`, `back` or `forward`: only on a page of this thread's
     /// folder, after any wait as before it (`refuseOtherThreadsPage`).
     var navigatesOnlyIn: UUID? = nil
-    /// A Dew Agent chat's own thread in Agents: Task Manager's list (`dew tasks`) names its folder's pages there, never
+    /// A Dew Agent chat's own thread in Ask Dew: Task Manager's list (`dew tasks`) names its folder's pages there, never
     /// another thread's.
     var chatThread: UUID? = nil
     var place: @MainActor @Sendable (UUID) -> Void
   }
 
-  /// A job's worker's own pages (`ThreadPages.ownThread`): its folder's web pages in Agents, never its chat. Nil for
+  /// A job's worker's own pages (`ThreadPages.ownThread`): its folder's web pages in Ask Dew, never its chat. Nil for
   /// every other caller.
   func ownThreadPages() -> [BrowserTab]? {
     guard let id = Self.threadPages?.ownThread, let app = delegate?.appState else { return nil }
@@ -439,7 +439,8 @@ final class DewCommands {
   /// a title will do only with `partialTitles`.
   func workspace(_ ref: String?, partialTitles: Bool = true) throws -> WorkspaceSummary {
     let app = try app
-    if ref == nil, let ws = sessionWorkspace, let own = app.workspaces.first(where: { $0.id == ws.id }) { return own }
+    // A session's own, the agents' store too, which no list of workspaces has: never the person's in its place.
+    if ref == nil, let ws = sessionWorkspace, ws.isAgents || app.workspaces.contains(where: { $0.id == ws.id }) { return app.summary(of: ws) }
     guard let ref, ref != "current" else {
       guard let id = app.currentWorkspaceID, let current = app.workspaces.first(where: { $0.id == id }) else { throw Failure("no workspace is open") }
       return current
@@ -475,7 +476,7 @@ final class DewCommands {
 
   /// A page: "active" (default), "main", "side", a number from `dew tabs`, or an id (at least its first 4 characters).
   /// In an agent session, "active", "main", "side" and numbers are the session's pages. An agent's command that changes
-  /// one of the person's pages gets its copy in the agent's chat in Agents instead (`ownCopy`; `at`: the address it
+  /// one of the person's pages gets its copy in the agent's chat in Ask Dew instead (`ownCopy`; `at`: the address it
   /// loads there, `navigate --tab`). The page gets the agent marker (`touchPage`).
   /// `popup-<id>` names a pop-up or Peek over a page (`dew tabs` lists them under it): only for a command that says it
   /// works in one (`popups`), which then reaches its browser (`browser(_:)`); it's the opener's otherwise for its thread,
@@ -484,6 +485,8 @@ final class DewCommands {
     let page = try resolvePage(ref, popups: popups)
     // A private page is the person's alone (`refusePrivatePage`).
     try refusePrivatePage(page)
+    // Another agent's page open in a workspace, by its row there: counted in `dew tabs`, nothing else.
+    if let shown = DewPage.agentPageID(page.url), isAnotherAgentsPage(shown, app: try app) { throw Failure("that is \(Self.anotherPageName)") }
     let summary = try ownCopy(of: page, at: address)
     try touchPage(summary)
     return summary
@@ -806,7 +809,7 @@ extension DewCommands {
             summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title), or with --folder renames that folder; move sends it to another workspace, into a folder of its own workspace (at the folder's end), or out of its folder (right under it), each with Undo.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
             summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
-    Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace). In a session in Agents, one of your own pages takes the person to it in your chat: only when they asked to see it.") { dew, args in try await dew.go(args) },
+    Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace). In a session in Ask Dew, one of your own pages takes the person to it in your chat: only when they asked to see it.") { dew, args in try await dew.go(args) },
     Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
     Command(name: "back", usage: "back [--tab <page>] [--in-place] [--wait] [--settled] [--timeout s]", summary: "Goes back in a page's history.") { dew, args in try await dew.history(args, forward: false) },
@@ -943,13 +946,16 @@ extension DewCommands {
       let pages = "\(ws.tabs.count) \("page".pluralize(count: ws.tabs.count))"
       return hidesWorkspace ? "\(Self.privateWorkspaceName) (\(pages))" : "\(ws.displayTitle) (\(Self.shortID(ws.id)), \(pages))"
     } ?? "none"))
-    // A private page is counted, never named (`refusePrivatePage`).
-    let hides: (TabSummary) -> Bool = { Self.holdsPrivatePages && Self.isPrivatePage($0, app: app) }
+    // A private page, or another agent's, is counted, never named (`hiddenPageName`).
+    let hidden: (TabSummary) -> String? = { self.hiddenPageName($0, app: app) }
+    let hiddenData: (TabSummary) -> [String: Any]? = { page in
+      hidden(page).map { $0 == Self.privatePageName ? ["private": true] : ["anotherAgent": true] }
+    }
     let active = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab)
-    lines.append("page        " + (active.map { hides($0) ? Self.privatePageName : $0.isFreshNewPage ? "New Page"
-      : "\(Self.clip($0.overriddenTitle ?? $0.title)) — \($0.url?.absoluteString ?? "")" } ?? "none"))
+    lines.append("page        " + (active.map { hidden($0) ?? ($0.isFreshNewPage ? "New Page"
+      : "\(Self.clip($0.overriddenTitle ?? $0.title)) — \($0.url?.absoluteString ?? "")") } ?? "none"))
     if let side = app.secondaryTabID.flatMap(app.tab) {
-      lines.append("side page   " + (hides(side) ? Self.privatePageName : "\(Self.clip(side.overriddenTitle ?? side.title)) — \(side.url?.absoluteString ?? "New Page")"))
+      lines.append("side page   " + (hidden(side) ?? "\(Self.clip(side.overriddenTitle ?? side.title)) — \(side.url?.absoluteString ?? "New Page")"))
     }
     let overlays = overlayDescriptions(app)
     lines.append("open over   " + (overlays.isEmpty ? "nothing" : overlays.joined(separator: ", ")))
@@ -965,9 +971,12 @@ extension DewCommands {
       hidesWorkspace ? ["private": true] : ["id": ws.id.uuidString, "title": ws.displayTitle]
     })
     data["activeTab"] = orNull(active.map { page -> [String: Any] in
-      hides(page) ? ["private": true] : ["id": page.id.uuidString, "title": page.overriddenTitle ?? page.title, "url": orNull(page.url?.absoluteString)]
+      hiddenData(page) ?? ["id": page.id.uuidString, "title": page.overriddenTitle ?? page.title, "url": orNull(page.url?.absoluteString)]
     })
-    data["sideTab"] = orNull(app.secondaryTabID.flatMap(app.tab).map { side -> Any in hides(side) ? ["private": true] : side.id.uuidString })
+    data["sideTab"] = orNull(app.secondaryTabID.flatMap(app.tab).map { side -> Any in
+      if let hidden = hiddenData(side) { return hidden }
+      return side.id.uuidString
+    })
     data["overlays"] = overlays
     data["active"] = NSApp.isActive
     data["focusedArea"] = app.focusedArea.rawValue
@@ -1215,8 +1224,9 @@ extension DewCommands {
       // A page's rows: its own and its pop-ups'.
       func pageRows(_ t: TabSummary, _ i: Int) -> (rows: [[String]], data: [String: Any]) {
         // A private page: counted, its number kept so the others' stay as `tab` resolves them, never named.
-        if Self.holdsPrivatePages, Self.isPrivatePage(t, app: app) {
-          var (row, entry) = Self.privateTabRow(number: numbered ? i + 1 : nil)
+        let anothers = DewPage.agentPageID(t.url).map { isAnotherAgentsPage($0, app: app) } ?? false
+        if anothers || (Self.holdsPrivatePages && Self.isPrivatePage(t, app: app)) {
+          var (row, entry) = Self.privateTabRow(number: numbered ? i + 1 : nil, anotherAgents: anothers)
           entry["kind"] = "page"
           return ([row], entry)
         }
@@ -1300,8 +1310,8 @@ extension DewCommands {
     guard w.archivedAt == nil else { throw Failure("\(w.title) is archived: dew workspaces unarchive brings it back first") }
     // Pages don't cross between incognito and other workspaces (`BrowserActions.canMove`).
     guard t.isPrivate == w.isPrivate else { throw Failure("pages don't move between incognito and other workspaces") }
-    // Nor into Agents, whose pages come with its threads (`Workspace.isMoveTarget`).
-    guard w.isMoveTarget else { throw Failure("pages don't move into Agents") }
+    // Nor into Ask Dew, whose pages come with its threads (`Workspace.isMoveTarget`).
+    guard w.isMoveTarget else { throw Failure("pages don't move into Ask Dew") }
     app.moveTab(t.id, toWorkspace: w.id, stackUndo: false)
     guard app.tab(t.id)?.workspaceID == w.id else { throw Failure("Dew didn't move it") }
     return Output("moved to \(w.title)", data: ["id": t.id.uuidString, "workspace": w.id.uuidString])
@@ -1314,7 +1324,7 @@ extension DewCommands {
     let url = try url(from: text)
     if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     let asked = Date()
-    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named. An outside agent's session's
+    // A Dew Agent thread's page: in its folder in Ask Dew, unless another workspace is named. An outside agent's session's
     // page: in its thread's folder there.
     if args[option: "workspace"] == nil, Self.threadPages == nil { try ensureAutomaticSession() }
     let thread = args[option: "workspace"] == nil ? Self.threadPages ?? sessionThreadPlacement : nil
@@ -1344,7 +1354,7 @@ extension DewCommands {
     let began = Date()
     try requireBrowser()
     var t = try tab(args.positionals.first)
-    // A hub session's own page: the person taken to it, in its thread in Agents, as Needs-you's Go to it does
+    // A hub session's own page: the person taken to it, in its thread in Ask Dew, as Needs-you's Go to it does
     // (`AgentPresence.showPage`), so an agent can show them a page they asked to see. Not a way to ask them for
     // something: that's `dew ask-human`. Any other page: the plain `goToTab`.
     if AppExtras.commandLine?.goToSessionPage(self, t.id) != true {
@@ -1386,7 +1396,7 @@ extension DewCommands {
       try touchPage(created)
       summary = created
     } else {
-      // An agent naming one of the person's pages: a page of its own at the address, in its chat in Agents (`ownCopy`). A
+      // An agent naming one of the person's pages: a page of its own at the address, in its chat in Ask Dew (`ownCopy`). A
       // javascript: address runs in a copy of the page that's there.
       let script = url.scheme?.lowercased() == "javascript"
       summary = try tab(args[option: "tab"], at: script ? nil : url, popups: true)

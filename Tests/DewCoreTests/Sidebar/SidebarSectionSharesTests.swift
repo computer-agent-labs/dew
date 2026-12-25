@@ -99,8 +99,7 @@ final class SidebarSectionSharesTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(h[3], 70 + 2 * pitch)
   }
 
-  /// Which of a section's rows are its label rows, not its pages: in Agents the live wall and New chat too, and Classic
-  /// sidebar's New Page row after its pages.
+  /// Which of a section's rows are its label rows, not its pages: Classic sidebar's New Page row after its pages too.
   func testASectionsLabelRowsArentItsPages() {
     let library = Fixture.library()
     let ws = Fixture.workspace("W", in: library)
@@ -108,8 +107,6 @@ final class SidebarSectionSharesTests: XCTestCase {
     func section(_ rows: [SidebarRow]) -> SidebarSectionShares.Section {
       .init(rows: rows, ends: rows.indices.map { CGFloat($0 + 1) * pitch })
     }
-    let hub = section([.init(kind: .liveWall), .init(kind: .newChat), .init(kind: .hubHeader(.chats, count: 3))] + pages)
-    XCTAssertEqual(hub.floor, 5 * pitch, "the wall, New chat, the label and two chats")
     let classic = section([.init(kind: .header(.main))] + pages + [.init(kind: .createPage(.main))])
     XCTAssertEqual(classic.floor, 4 * pitch, "the label, two pages and New Page's room")
   }

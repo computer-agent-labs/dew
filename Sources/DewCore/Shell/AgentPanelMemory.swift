@@ -128,6 +128,24 @@ public final class AgentPanelMemory {
     }
   }
 
+  /// Every other chat there is, for the list's Show all: coding agents' and another Mac's too, archived ones as well, but no
+  /// job's worker and none nothing was asked in; newest first.
+  public nonisolated static func all(_ threads: [AgentThread]) -> [AgentThread] {
+    threads.filter { $0.leadID == nil && !$0.isEmpty && !$0.needsYou && !$0.isWorking }.sorted { a, b in
+      if a.latestAt != b.latestAt { return a.latestAt > b.latestAt }
+      return a.id.uuidString < b.id.uuidString
+    }
+  }
+
+  /// What a new chat lists when no chat is of the last hours: the newest of `all`, but none the person put away. One Dew
+  /// archived itself, untouched for a day, is listed; one archived sooner after its last use was archived by hand.
+  public nonisolated static func latest(_ threads: [AgentThread]) -> [AgentThread] {
+    Array(all(threads).filter { thread in
+      guard let archivedAt = thread.archivedAt else { return true }
+      return archivedAt.timeIntervalSince(thread.lastTouchedAt) >= AgentThread.autoArchiveAge
+    }.prefix(3))
+  }
+
   /// When an earlier chat last moved, in a few letters for its row: "Now", "12m", "3h" (today, or under 6 hours),
   /// "Yesterday", a weekday within the week ("Tue"), then the date ("Dec 2").
   public nonisolated static func age(_ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {

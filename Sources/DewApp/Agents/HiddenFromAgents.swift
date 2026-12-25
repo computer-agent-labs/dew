@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// Dew's agents pages (`dew://agents`, `dew://agents/live`) and the coding agents' threads in the Agents hub
+/// Dew's agents pages (`dew://agents…`) and the coding agents' threads in the Agents hub
 /// (`dew://agent-thread/…`: their transcripts, permission cards and Stop) are the person's:
 /// they show coding agents' threads and answer agents' questions, so what comes in through `dew` doesn't see or drive
 /// them. So is the recovery code page (`dew://recovery-code`): the code is a
@@ -21,7 +21,7 @@ enum HiddenFromAgents {
 
   /// Why a `dew` command can't do `what` here.
   static func refusal(_ what: String) -> String {
-    "\(what): Dew's agents pages (dew://agents), the agents' chats in Agents and the recovery code page are hidden from agents. Only the person sees and uses them, in Dew"
+    "\(what): Dew's agents pages (dew://agents), the agents' chats in Ask Dew and the recovery code page are hidden from agents. Only the person sees and uses them, in Dew"
   }
 
   /// A page whose content is hidden: every native `dew://` page (the agents pages for now), an agent's thread's chat
