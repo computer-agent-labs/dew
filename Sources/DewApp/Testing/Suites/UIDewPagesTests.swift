@@ -76,6 +76,153 @@ extension UISuites {
       ctx.expect(b.state.url == own, "and shows its own page", "\(b.state.url?.absoluteString ?? "nil")")
     }
 
+    // Chromium opens it in a normal window whatever profile asks, so the person's goes to the normal workspace used last,
+    // whichever way they open it, and the private page they were on stays as it was.
+    s.test("dew pages: dew://extensions opened in an incognito workspace opens in the last normal one", timeout: 120,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      ctx.onCleanup { system.env.modals.dismiss() }
+      _ = try await ctx.workspace(d, "Used before", tree: [("a", [])])
+      let last = try await ctx.workspace(d, "Used last", tree: [("b", [])])
+      try await ctx.clickRow(d, w, last["b"])
+      let normal = try ctx.unwrap(app.currentWorkspace, "the normal workspace")
+      try ctx.require(normal.id.uuidString == last.ws, "the last one made is in front")
+      let incognito = app.actions.createPrivateWorkspace()
+      ctx.onCleanup {
+        app.actions.goToWorkspace(normal)
+        if app.library.contains(incognito) { app.actions.deleteWorkspace(incognito, undoable: false) }
+      }
+      let site = try ctx.fixture("/tab", ["n": "private"])
+      let tab = try ctx.unwrap(app.actions.createTab(in: incognito, url: site, switchToTab: true), "a private page")
+      try await ctx.waitUntil("the private page loads", timeout: 10) {
+        d.e2eBrowser(tabID: tab.id.uuidString).map { $0.state.url == site && !$0.state.isLoading } == true
+      }
+      let extensions = try ctx.unwrap(URL(string: "dew://extensions"), "the address")
+
+      /// Picks what the bar highlights for `text`, as Enter does.
+      @MainActor func enter(_ text: String, in model: LazySearchModel) throws {
+        model.searchText = text
+        model.perform(try ctx.unwrap(model.selectedOption, "a row for \(text)"))
+      }
+      /// Opens it with `open`, from the incognito workspace: one page, in the normal workspace, in its profile.
+      @MainActor func check(_ way: String, _ open: @MainActor () async throws -> Void) async throws {
+        app.actions.goToWorkspace(incognito, opensNewPage: false)
+        app.actions.goToTab(tab)
+        let before = Set(app.library.allTabs.map(\.id))
+        @MainActor func made() -> [BrowserTab] { app.library.allTabs.filter { !before.contains($0.id) } }
+        try await open()
+        try await ctx.waitUntil("\(way): the page opens in the normal workspace", timeout: 10) {
+          app.currentWorkspace === normal && normal.primaryTab.map { made().contains($0) && $0.url == extensions } == true
+        }
+        let page = try ctx.unwrap(normal.primaryTab, "\(way): its page")
+        try await ctx.waitUntil("\(way): its browser", timeout: 10) { d.e2eBrowser(tabID: page.id.uuidString) != nil }
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: page.id.uuidString), "\(way): its browser")
+        let loaded = try await ctx.waitForJS(b, "!!document.querySelector('extensions-manager')", timeout: 10)
+        ctx.expect(loaded == .bool(true), "\(way): Chromium's extensions page", "\(loaded)")
+        ctx.expect(!b.profile.isIncognito, "\(way): in the normal workspace's profile")
+        await ctx.sleep(1)   // a second page, from Chromium's own hand-off, would come after the load
+        ctx.expect(made().map(\.id) == [page.id], "\(way): the only new page, and no empty one left behind",
+                   made().map { "\($0.url?.absoluteString ?? "nil") private: \($0.isPrivatePage)" }.joined(separator: ", "))
+        ctx.expect(incognito.tabs.map(\.id) == [tab.id] && tab.url == site, "\(way): the private page keeps its address",
+                   tab.url?.absoluteString ?? "nil")
+        ctx.expect(d.e2eBrowser(tabID: tab.id.uuidString)?.state.url == site, "\(way): and shows its site")
+        app.actions.removeTab(page, canUndo: false)
+      }
+
+      try await check("typed over a website") {
+        try enter("dew://extensions", in: LazySearchModel(env: system.env, request: LazySearchRequest(
+          text: site.absoluteString, modifiers: .here, isPrivate: true, tabID: tab.id, workspaceID: incognito.id)))
+      }
+      try await check("typed in Lazy Search") {
+        try enter("chrome://extensions", in: LazySearchModel(env: system.env))
+      }
+      for keepsEmptyPages in [false, true] {
+        let saved = app.preferences.multipleEmptyPages
+        defer { app.preferences.multipleEmptyPages = saved }
+        app.preferences.multipleEmptyPages = keepsEmptyPages
+        try await check("typed in a New Page\(keepsEmptyPages ? ", with empty pages kept" : "")") {
+          system.env.modals.dismiss()
+          _ = try ctx.unwrap(app.actions.newPage(), "a New Page")
+          try await ctx.waitUntil("its search", timeout: 5) { system.currentLazySearchModel != nil }
+          try enter("dew://extensions", in: try ctx.unwrap(system.currentLazySearchModel, "its search"))
+        }
+      }
+      // What Dew's own buttons, menus and commands open pages with.
+      try await check("a button's or a command's") { app.createTab(url: extensions, options: TabOpenOptions()) }
+
+      // From an incognito workspace with nothing but a New Page: it closes, as leaving it does.
+      let empty = app.actions.createPrivateWorkspace()
+      ctx.onCleanup { if app.library.contains(empty) { app.actions.deleteWorkspace(empty, undoable: false) } }
+      let newPage = try ctx.unwrap(app.actions.newPage(in: empty, openCommandBar: false), "its New Page")
+      app.navigate(tabID: newPage.id, to: extensions)
+      ctx.expect(app.currentWorkspace === normal && normal.primaryTab?.url == extensions, "from an empty one: opened in the normal workspace")
+      ctx.expect(!app.library.contains(empty), "and the empty incognito workspace closes")
+      if let page = normal.primaryTab, page.url == extensions { app.actions.removeTab(page, canUndo: false) }
+    }
+
+    // The pages Chromium never opens in incognito (`DewPageNeverOffTheRecord`): a private page made on one was left with no
+    // tab, and Dew quit. It fails with Dew's card at its address, and so does one already on a website, with nothing
+    // opened in a normal workspace. `dew://extensions` does when it isn't the person's (a page restored, an agent's).
+    s.test("dew pages: a new private page on dew://extensions or another page Chromium keeps out of incognito shows Dew's card",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+      let incognito = app.actions.createPrivateWorkspace()
+      ctx.onCleanup {
+        app.actions.goToWorkspace(from)
+        for t in incognito.tabs { app.actions.removeTab(t, canUndo: false) }
+      }
+      let code = Int(DewBlockedPageNetError)
+      for address in ["dew://extensions", "dew://extensions/?id=abc", "view-source:chrome://extensions", "chrome://settings", "about:settings",
+                      "chrome://history", "chrome://help", "chrome://apps", "chrome://password-manager", "chrome://chrome-signin"] {
+        let url = try ctx.unwrap(SearchNavigation.url(for: address, engine: .google, forceSearch: false), "address for \(address)")
+        // As a restore makes one: not through the person's `createTab`.
+        let tab = try ctx.unwrap(app.actions.createTab(in: incognito, url: url, switchToTab: true), "private page on \(address)")
+        let id = tab.id
+        try await ctx.waitUntil("\(address): Dew's card", timeout: 10) {
+          guard let b = d.e2eBrowser(tabID: id.uuidString) else { return false }
+          return b.state.lastError?.code == code && !b.state.isLoading && tab.liveState.loadState.error?.code == code
+        }
+        ctx.expect(tab.isPrivatePage, "\(address): still a private page")
+        ctx.expect(tab.url == url, "\(address): the page keeps its address", "\(tab.url?.absoluteString ?? "nil")")
+        let b = try ctx.unwrap(d.e2eBrowser(tabID: id.uuidString), "browser")
+        if ["dew", "chrome"].contains(url.scheme) {
+          ctx.expect(b.state.title == url.absoluteString, "\(address): titled with it", b.state.title)
+          let card = ErrorPageContent.make(code: code, url: b.state.lastError?.failedURL, canGoBack: false, seed: 1)?.text ?? "nil"
+          ctx.expect(card.contains("\"\(url.scheme ?? "")://\""), "\(address): and its card says how it starts", card)
+        }
+        if address == "dew://extensions" {
+          let site = try ctx.fixture("/tab", ["n": "private"])
+          app.runtime.navigate(tab, to: site)
+          try await ctx.waitUntil("a website typed there opens in the private page", timeout: 10) {
+            b.state.url == site && b.state.lastError == nil && !b.state.isLoading && tab.isPrivatePage
+          }
+          let pages = Set(app.library.allTabs.map(\.id))
+          for sent in ["dew://extensions", "chrome://settings", "chrome://history"] {
+            let to = try ctx.unwrap(URL(string: sent), "address")
+            if sent == address {
+              // As every `dew` command runs (`DewCommands.markedRun`).
+              DewCaller.$current.withValue(DewCaller(command: "navigate", identity: nil)) { app.navigate(tabID: id, to: to) }
+            } else {
+              app.navigate(tabID: id, to: to)
+            }
+            try await ctx.waitUntil("\(sent), sent from the website: Dew's card", timeout: 10) {
+              b.state.lastError?.code == code && !b.state.isLoading && b.state.url == to && tab.url == to
+            }
+            await ctx.sleep(1)   // Chromium's own page in a normal workspace would come after
+            ctx.expect(app.currentWorkspace === incognito, "\(sent): the incognito workspace stays in front")
+            ctx.expect(Set(app.library.allTabs.map(\.id)) == pages, "\(sent): no page opens elsewhere")
+            ctx.expect(b.state.canGoBack, "\(sent): Back goes to the website")
+            app.runtime.goBack(tab)
+            try await ctx.waitUntil("\(sent): the website again", timeout: 10) { b.state.url == site && b.state.lastError == nil && !b.state.isLoading }
+          }
+        }
+      }
+    }
+
     // Chromium pages that abort the browser process (`DewBlockedPages.h`) fail like a page that doesn't exist: Chromium's
     // URL blocklist turns them away, its error page is a history entry at their address with Dew's "can't open this
     // page" card over it, and the page before it unloads. Every spelling Chromium reads as one, every way to one: typed,
@@ -512,6 +659,13 @@ extension UISuites {
           try await self.windowAtRest(ctx, "the card settled", in: w)
           ctx.capture(w, "blocked page card devtools")
         }
+      }
+
+      // A stand-in typed for a page that opens itself here (only a private page can't have it) stays what was typed.
+      let typedStandIn = try ctx.unwrap(URL(string: "chrome://dew-blocked/?chrome%3A%2F%2Fextensions"), "stand-in address")
+      app.runtime.navigate(tab, to: typedStandIn)
+      try await ctx.waitUntil("a typed stand-in: Dew's card at its own address", timeout: 8) {
+        b.state.lastError?.code == code && !b.state.isLoading && b.state.url == typedStandIn && tab.url == typedStandIn
       }
 
       // Chromium's commands, from a web page: Dew's card and a history entry, where Chromium alone would refuse them

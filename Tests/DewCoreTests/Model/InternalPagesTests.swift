@@ -44,6 +44,15 @@ final class InternalPagesTests: XCTestCase {
       XCTAssertEqual(app(engine(s)), s, "round trip \(s)")
     }
 
+    // An error page's title is its address: Dew's one for these, never for a website that takes it as its title.
+    for (title, url, shown) in [("chrome://extensions", "chrome://extensions", "dew://extensions"),
+                                ("chrome://extensions/?id=abc", "chrome://extensions/?id=abc", "dew://extensions/?id=abc"),
+                                ("chrome://settings", "chrome://settings", "chrome://settings"),
+                                ("Extensions", "chrome://extensions/", "Extensions"),
+                                ("chrome://extensions", "https://example.com/", "chrome://extensions")] {
+      XCTAssertEqual(EnginePages.appTitle(title, at: URL(string: url)), shown, "\(title) at \(url)")
+    }
+
     XCTAssertTrue(EnginePages.isEnginePage(URL(string: "dew://extensions/?id=abc")))
     XCTAssertFalse(EnginePages.isEnginePage(URL(string: "other://extensions")))
     XCTAssertFalse(EnginePages.isEnginePage(URL(string: "chrome://extensions")))

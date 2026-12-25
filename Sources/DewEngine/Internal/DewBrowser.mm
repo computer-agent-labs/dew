@@ -1880,13 +1880,13 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
 
 // A stand-in reports the address it stands in for (`DewBlockedPages.h`), here and in the other addresses below.
 - (NSURL*)url {
-  return DewBlockedPageShownURL(_url);
+  return DewBlockedPageShownURL(_url, _profileKind == DewProfileKindIncognito);
 }
 - (NSString*)title {
-  return DewBlockedPageShownTitle(_title);
+  return DewBlockedPageShownTitle(_title, _profileKind == DewProfileKindIncognito);
 }
 - (NSURL*)titleURL {
-  return DewBlockedPageShownURL(_titleURL);
+  return DewBlockedPageShownURL(_titleURL, _profileKind == DewProfileKindIncognito);
 }
 - (BOOL)isLoading {
   return _isLoading;
@@ -1927,7 +1927,7 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
   return _topEdgeSampled;
 }
 - (NSURL*)documentURL {
-  return DewBlockedPageShownURL(_documentURL);
+  return DewBlockedPageShownURL(_documentURL, _profileKind == DewProfileKindIncognito);
 }
 - (NSURL*)focusedFrameURL {
   if (_closed || _discarded || !_cefBrowser) {
@@ -1992,7 +1992,7 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
   return _errorDescription;
 }
 - (NSURL*)failedURL {
-  return DewBlockedPageShownURL(_failedURL);
+  return DewBlockedPageShownURL(_failedURL, _profileKind == DewProfileKindIncognito);
 }
 - (NSDate*)mainContentLoadedAt {
   return _mainContentLoadedAt;
@@ -2001,7 +2001,7 @@ static cef_color_t CefColorFromSRGB(NSColor* color) {
   return _navigationPendingSince;
 }
 - (NSURL*)pendingNavigationURL {
-  return _navigationPendingSince ? DewBlockedPageShownURL(_pendingNavigationURL) : nil;
+  return _navigationPendingSince ? DewBlockedPageShownURL(_pendingNavigationURL, _profileKind == DewProfileKindIncognito) : nil;
 }
 - (BOOL)failedLoadWasPost {
   return _errorCode != 0 && _failedLoadWasPost;
@@ -2270,6 +2270,17 @@ static NSURL* WithStandIn(NSURL* url) {
   return standIn;
 }
 
+// The same for a private page's address, for the pages Chromium never opens off the record.
+static NSURL* WithPrivateStandIn(NSURL* url) {
+  NSString *scheme, *host, *path;
+  if (!url || !ParsedAddress(url, &scheme, &host, &path) || !DewPageNeverOffTheRecord(scheme, host, path)) {
+    return url;
+  }
+  Log("blocked page: %s opened as its stand-in, never opened off the record",
+      LogAddress(true, ToStd(url.absoluteString)).c_str());
+  return [NSURL URLWithString:DewBlockedPageStandInAddress(url.absoluteString)];
+}
+
 - (void)setDeferredCreate:(void (^)(void))create {
   _deferredCreate = [create copy];
 }
@@ -2497,6 +2508,9 @@ static NSString* DewSiteOfURL(NSURL* url) {
     _pendingInitialURL = nil;
   } else {
     url = url ? WithStandIn(url) : nil;
+  }
+  if (_profileKind == DewProfileKindIncognito) {
+    url = WithPrivateStandIn(url);
   }
   std::string u = (_emptySpare && !url) ? std::string() : (url ? ToStd(url.absoluteString) : std::string("about:blank"));
   if (url) {
@@ -4974,6 +4988,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     DewPumpNotePendingNavigation();
   }
   url = WithStandIn(url);
+  if (_profileKind == DewProfileKindIncognito) {
+    url = WithPrivateStandIn(url);
+  }
   _url = url;
   _chromeMadeFirstPage = NO;
   // The error stays (its card with it) until this load's document commits or it fails too (`keepsErrorUntilCommit`).
@@ -5884,7 +5901,8 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
   }
   class Visitor : public CefNavigationEntryVisitor {
    public:
-    explicit Visitor(void (^done)(NSArray<DewNavigationEntry*>*)) : done_(done), list_([NSMutableArray array]) {}
+    Visitor(void (^done)(NSArray<DewNavigationEntry*>*), BOOL offTheRecord)
+        : done_(done), offTheRecord_(offTheRecord), list_([NSMutableArray array]) {}
     ~Visitor() override {
       NSMutableArray* list = list_;
       NSInteger cur = current_;
@@ -5898,8 +5916,8 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
     }
     bool Visit(CefRefPtr<CefNavigationEntry> entry, bool current, int index, int total) override {
       DewNavigationEntry* e = [DewNavigationEntry new];
-      e.url = DewBlockedPageShownURL(ToURL(entry->GetURL()));
-      e.title = DewBlockedPageShownTitle(ToNS(entry->GetTitle()));
+      e.url = DewBlockedPageShownURL(ToURL(entry->GetURL()), offTheRecord_);
+      e.title = DewBlockedPageShownTitle(ToNS(entry->GetTitle()), offTheRecord_);
       [list_ addObject:e];
       if (current) {
         current_ = index;
@@ -5909,11 +5927,13 @@ static NSString* DewOriginStringForFrame(CefRefPtr<CefFrame> frame) {
 
    private:
     void (^done_)(NSArray<DewNavigationEntry*>*);
+    const BOOL offTheRecord_;
     NSMutableArray* list_;
     NSInteger current_ = 0;
     IMPLEMENT_REFCOUNTING(Visitor);
   };
-  _cefBrowser->GetHost()->GetNavigationEntries(new Visitor(completion), false);
+  _cefBrowser->GetHost()->GetNavigationEntries(new Visitor(completion, _profileKind == DewProfileKindIncognito),
+                                               false);
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
@@ -7330,7 +7350,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   _policyHasBody = hasBody;
   _policyIsBackForward = backForward;
   return [d browser:self
-      decidePolicyForURL:DewBlockedPageShownURL(url) ?: url
+      decidePolicyForURL:DewBlockedPageShownURL(url, _profileKind == DewProfileKindIncognito) ?: url
              isMainFrame:main
              userGesture:gesture
               isRedirect:redirect

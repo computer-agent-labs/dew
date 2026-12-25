@@ -14,7 +14,9 @@
 // - Chromium's commands (crash, kill, hang, quit…): Chromium refuses them itself once they're blocked, but silently,
 //   with the address over the page before; through the stand-in they fail like a page;
 // - `chrome://print` as a page (it's allowed only for print preview's sheet), and `devtools://` (Dew's DevTools opens
-//   its own way).
+//   its own way);
+// - on a private page, the pages Chromium never opens off the record (`DewPageNeverOffTheRecord`). `dew://extensions`
+//   opened by the person goes to a normal workspace before it gets here (`AppState.workspaceOutsideIncognito`).
 //
 // Header-only and Foundation-only, so DewEngineTests checks it without CEF, and Swift (E2E) reads the same lists.
 #import <Foundation/Foundation.h>
@@ -132,10 +134,32 @@ static inline BOOL DewBlockedPageNeedsStandIn(NSString* scheme, NSString* host, 
   return NO;
 }
 
-/// `DewBlockedPageNeedsStandIn` for an address as text, without CEF: view-source: off, the scheme before the first
-/// colon, the host after it as Chromium reads a standard address (its query and fragment off). The engine decides with
-/// Chromium's own parse (`dew::BlockedPageStandIn`); this one decides which stand-ins report their address back.
-static inline BOOL DewBlockedAddressNeedsStandIn(NSString* address) {
+/// Whether Chromium keeps an address out of every off-the-record profile (158: `IsURLAllowedInIncognito`): asked for a
+/// tab on one, it opens the page in a normal window instead. A private page made on it is left with no tab, which CEF
+/// stops the app for (`ChromeBrowserHostImpl::Create`), before any blocklist is asked; one already open keeps its document
+/// under the new address. So a private page opens the stand-in.
+/// Read as `DewBlockedPageNeedsStandIn` reads an address.
+static inline BOOL DewPageNeverOffTheRecord(NSString* scheme, NSString* host, NSString* path) {
+  static NSSet<NSString*>* hosts;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    hosts = [NSSet setWithArray:@[
+      @"apps", @"chrome-signin", @"extensions", @"help", @"history", @"password-manager", @"settings",
+    ]];
+  });
+  if ([scheme isEqualToString:@"about"]) {
+    host = DewBlockedPageHostAfterColon(host.length ? [NSString stringWithFormat:@"//%@%@", host, path] : path);
+  } else if (![scheme isEqualToString:@"chrome"]) {
+    return NO;
+  }
+  return [hosts containsObject:host];
+}
+
+/// `reads` (`DewBlockedPageNeedsStandIn` or `DewPageNeverOffTheRecord`) for an address as text, without CEF:
+/// view-source: off, the scheme before the first colon, the host after it as Chromium reads a standard address (its
+/// query and fragment off). The engine decides with Chromium's own parse (`dew::BlockedPageStandIn`); this one decides
+/// which stand-ins report their address back.
+static inline BOOL DewBlockedAddressIs(NSString* address, BOOL (*reads)(NSString*, NSString*, NSString*)) {
   NSString* a = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   while ([a.lowercaseString hasPrefix:@"view-source:"]) {
     a = [a substringFromIndex:12];
@@ -151,9 +175,13 @@ static inline BOOL DewBlockedAddressNeedsStandIn(NSString* address) {
     rest = [rest substringToIndex:end.location];
   }
   if ([scheme isEqualToString:@"about"]) {
-    return DewBlockedPageNeedsStandIn(scheme, @"", rest);
+    return reads(scheme, @"", rest);
   }
-  return DewBlockedPageNeedsStandIn(scheme, DewBlockedPageHostAfterColon(rest), @"/");
+  return reads(scheme, DewBlockedPageHostAfterColon(rest), @"/");
+}
+
+static inline BOOL DewBlockedAddressNeedsStandIn(NSString* address) {
+  return DewBlockedAddressIs(address, DewBlockedPageNeedsStandIn);
 }
 
 /// A New Tab page (Chrome's blank tab), read as `DewBlockedPageNeedsStandIn` reads an address: a tab Chrome makes on one
@@ -183,26 +211,31 @@ static inline NSString* DewBlockedPageStandInAddress(NSString* address) {
 /// What a browser reports for `url`: the address a stand-in stands in for, or `url` as it is. Only an address that
 /// opens the stand-in itself: anyone can type or open `chrome://dew-blocked/?https%3A%2F%2F…`, and that stays what it
 /// is rather than a website the page never loaded (which a restore, sync or Dew's navigation policy would act on).
-static inline NSURL* _Nullable DewBlockedPageShownURL(NSURL* _Nullable url) {
+/// `offTheRecord`: the page is private, where `DewPageNeverOffTheRecord`'s pages open the stand-in too; in any other
+/// page they open themselves, so a stand-in for one was typed.
+static inline NSURL* _Nullable DewBlockedPageShownURL(NSURL* _Nullable url, BOOL offTheRecord) {
   if (!url || ![url.scheme.lowercaseString isEqualToString:@"chrome"] ||
       ![url.host.lowercaseString isEqualToString:DewBlockedPageStandInHost]) {
     return url;
   }
   NSURLComponents* parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
   NSString* address = parts.percentEncodedQuery.stringByRemovingPercentEncoding;
-  NSURL* shown = address.length && DewBlockedAddressNeedsStandIn(address) ? [NSURL URLWithString:address] : nil;
+  const BOOL opensStandIn =
+      address.length && (DewBlockedAddressNeedsStandIn(address) ||
+                         (offTheRecord && DewBlockedAddressIs(address, DewPageNeverOffTheRecord)));
+  NSURL* shown = opensStandIn ? [NSURL URLWithString:address] : nil;
   return shown ?: url;
 }
 
 /// What a browser reports for a page's `title`: a stand-in's error page is titled with its own address, so that's the
 /// address it stands in for; any other title as it is.
-static inline NSString* _Nullable DewBlockedPageShownTitle(NSString* _Nullable title) {
+static inline NSString* _Nullable DewBlockedPageShownTitle(NSString* _Nullable title, BOOL offTheRecord) {
   NSString* prefix = [NSString stringWithFormat:@"chrome://%@/", DewBlockedPageStandInHost];
   if (![title.lowercaseString hasPrefix:prefix]) {
     return title;
   }
   NSURL* url = [NSURL URLWithString:title];
-  NSURL* shown = DewBlockedPageShownURL(url);
+  NSURL* shown = DewBlockedPageShownURL(url, offTheRecord);
   return shown && shown != url ? shown.absoluteString : title;
 }
 

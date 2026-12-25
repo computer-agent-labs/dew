@@ -256,7 +256,8 @@ extension AppState: CommandContext {
   func createTab(url: URL, options: TabOpenOptions) -> UUID? {
     // An address typed in Lazy Search opens here, even one with an "always open in" rule: those are for links from other
     // apps (typed addresses are Lazy Search's to decide).
-    let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
+    var ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
+    if ws?.isPrivate == true, let normal = workspaceOutsideIncognito(for: url) { ws = normal }
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, placement: options.createLast ? .sectionEdge : .nextToOpener) else { return nil }
@@ -273,6 +274,10 @@ extension AppState: CommandContext {
 
   func navigate(tabID: UUID, to url: URL, commandBarPreloadUpgrade: Bool?) {
     guard let tab = findTab(tabID) else { return }
+    if tab.isPrivatePage, let normal = workspaceOutsideIncognito(for: url) {
+      openOutsideIncognito(url, in: normal, from: tab)
+      return
+    }
     let hadBrowser = runtime.browser(for: tab) != nil
     if !hadBrowser, let allowHTTPSUpgrade = commandBarPreloadUpgrade {
       runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
@@ -284,6 +289,28 @@ extension AppState: CommandContext {
       attachPrimaryBrowserImmediately?(tab)
       runtime.activate(tab)
     }
+  }
+
+  /// Where `dew://extensions` goes when the person opens it in incognito, where Chromium never does: the normal workspace
+  /// used last. Nil for any other address (the others Chromium keeps out of incognito, `DewPageNeverOffTheRecord`, open in
+  /// no workspace), with no normal workspace, and for an agent's command or a script, which mustn't switch the person's
+  /// workspace: the page stays private and shows the engine's card, as one a restore opens does.
+  private func workspaceOutsideIncognito(for url: URL) -> Workspace? {
+    guard DewCaller.current == nil, NSScriptCommand.current() == nil,
+          EnginePages.isEnginePage(EnginePages.appURL(url)) else { return nil }
+    return library.loosePagesWorkspace
+  }
+
+  /// The private page `tab` was sent to `url`, which opens in `workspace` instead: `tab` stays as it is, but a New Page
+  /// with nothing on it goes. The only page of an incognito workspace another window still shows stays: that window would
+  /// have nothing to show.
+  private func openOutsideIncognito(_ url: URL, in workspace: Workspace, from tab: BrowserTab) {
+    actions.createTab(in: workspace, url: url, switchToTab: true)
+    if tab.isFreshNewPage, let left = tab.workspace, !library.isShownInOtherWindow(left) || !left.onlyContainsFreshNewPage {
+      actions.discardNewPage(tab)
+    }
+    refreshDisplayedTabs(immediately: true)
+    if tab.liveState.miniWindowID != nil { services.windows?.showActiveWindow() }
   }
 
   @discardableResult

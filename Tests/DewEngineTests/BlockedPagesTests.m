@@ -89,6 +89,19 @@
   }
 }
 
+- (void)testWhatAPrivatePageIsNeverMadeOn {
+  for (NSString* host in @[ @"apps", @"chrome-signin", @"extensions", @"help", @"history", @"password-manager", @"settings" ]) {
+    XCTAssertTrue(DewPageNeverOffTheRecord(@"chrome", host, @"/"), @"%@", host);
+    XCTAssertTrue(DewPageNeverOffTheRecord(@"about", @"", host), @"about:%@ is chrome://%@", host, host);
+  }
+  XCTAssertTrue(DewPageNeverOffTheRecord(@"about", @"", @"//settings/passwords"));
+  XCTAssertFalse(DewPageNeverOffTheRecord(@"chrome", @"version", @"/"));
+  XCTAssertFalse(DewPageNeverOffTheRecord(@"chrome", DewBlockedPageStandInHost, @"/"), @"the stand-in itself");
+  XCTAssertFalse(DewPageNeverOffTheRecord(@"about", @"", @"blank"));
+  XCTAssertFalse(DewPageNeverOffTheRecord(@"https", @"settings", @"/"));
+  XCTAssertFalse(DewPageNeverOffTheRecord(@"chrome-extension", @"extensions", @"/"));
+}
+
 - (void)testNewTabPages {
   XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"newtab", @"/"));
   XCTAssertTrue(DewIsEngineNewTabPage(@"chrome", @"new-tab-page", @"/"));
@@ -103,42 +116,50 @@
 }
 
 - (void)testTheStandInReportsTheAddressItStandsIn {
-  for (NSString* address in @[ @"chrome://crash", @"chrome-untrusted://print/", @"devtools://devtools/bundled/inspector.html?a=1&b=%20#x",
-                               @"view-source:chrome://kill", @"about:crash", @"about://kill", @"view-source:about://kill",
-                               @"chrome://u:p@quit/" ]) {
+  NSArray* anywhere = @[ @"chrome://crash", @"chrome-untrusted://print/", @"devtools://devtools/bundled/inspector.html?a=1&b=%20#x",
+                         @"view-source:chrome://kill", @"about:crash", @"about://kill", @"view-source:about://kill",
+                         @"chrome://u:p@quit/" ];
+  // In a private page only: any other page opens these themselves.
+  NSArray* privateOnly = @[ @"chrome://extensions/?id=abc", @"view-source:chrome://extensions", @"about:settings", @"chrome://history" ];
+  for (NSString* address in [anywhere arrayByAddingObjectsFromArray:privateOnly]) {
     NSString* standIn = DewBlockedPageStandInAddress(address);
     XCTAssertTrue([standIn hasPrefix:@"chrome://dew-blocked/?"], @"%@", standIn);
     NSURL* standInURL = [NSURL URLWithString:standIn];
     XCTAssertNotNil(standInURL, @"%@", standIn);
     XCTAssertNil(standInURL.fragment, @"%@: the address is all in the query", standIn);
-    XCTAssertEqualObjects(DewBlockedPageShownURL(standInURL).absoluteString, address);
-    XCTAssertEqualObjects(DewBlockedPageShownTitle(standIn), address, @"its error page's title");
+    XCTAssertEqualObjects(DewBlockedPageShownURL(standInURL, YES).absoluteString, address);
+    XCTAssertEqualObjects(DewBlockedPageShownTitle(standIn, YES), address, @"its error page's title");
+    NSString* shown = [privateOnly containsObject:address] ? standIn : address;
+    XCTAssertEqualObjects(DewBlockedPageShownURL(standInURL, NO).absoluteString, shown, @"%@: not private", address);
+    XCTAssertEqualObjects(DewBlockedPageShownTitle(standIn, NO), shown, @"%@: its title, not private", address);
   }
 }
 
 - (void)testAStandInForAnythingElseIsReportedAsItIs {
   // Anyone can type or open chrome://dew-blocked/?<x>: only an address that opens the stand-in itself is reported back,
   // never a website, a Dew page or a script the page never loaded.
-  for (NSString* address in @[ @"https://bank.example/login", @"dew://newpage", @"javascript:alert(1)", @"chrome://settings",
-                               @"chrome://extensions", @"about:blank", @"file:///etc/hosts" ]) {
+  for (NSString* address in @[ @"https://bank.example/login", @"dew://newpage", @"javascript:alert(1)", @"chrome://version",
+                               @"about:blank", @"file:///etc/hosts" ]) {
     NSString* standIn = DewBlockedPageStandInAddress(address);
     NSURL* standInURL = [NSURL URLWithString:standIn];
     XCTAssertNotNil(standInURL, @"%@", standIn);
-    XCTAssertEqualObjects(DewBlockedPageShownURL(standInURL), standInURL, @"%@", address);
-    XCTAssertEqualObjects(DewBlockedPageShownTitle(standIn), standIn, @"%@: its title too", address);
+    for (NSNumber* offTheRecord in @[ @NO, @YES ]) {
+      XCTAssertEqualObjects(DewBlockedPageShownURL(standInURL, offTheRecord.boolValue), standInURL, @"%@", address);
+      XCTAssertEqualObjects(DewBlockedPageShownTitle(standIn, offTheRecord.boolValue), standIn, @"%@: its title too", address);
+    }
   }
 }
 
 - (void)testAnythingElseIsReportedAsItIs {
   NSURL* site = [NSURL URLWithString:@"https://example.com/?chrome://crash"];
-  XCTAssertEqualObjects(DewBlockedPageShownURL(site), site);
+  XCTAssertEqualObjects(DewBlockedPageShownURL(site, YES), site);
   NSURL* settings = [NSURL URLWithString:@"chrome://settings/"];
-  XCTAssertEqualObjects(DewBlockedPageShownURL(settings), settings);
+  XCTAssertEqualObjects(DewBlockedPageShownURL(settings, YES), settings);
   NSURL* empty = [NSURL URLWithString:@"chrome://dew-blocked/"];
-  XCTAssertEqualObjects(DewBlockedPageShownURL(empty), empty, @"nothing to stand in for");
-  XCTAssertNil(DewBlockedPageShownURL(nil));
-  XCTAssertEqualObjects(DewBlockedPageShownTitle(@"Extensions"), @"Extensions");
-  XCTAssertNil(DewBlockedPageShownTitle(nil));
+  XCTAssertEqualObjects(DewBlockedPageShownURL(empty, YES), empty, @"nothing to stand in for");
+  XCTAssertNil(DewBlockedPageShownURL(nil, YES));
+  XCTAssertEqualObjects(DewBlockedPageShownTitle(@"Extensions", YES), @"Extensions");
+  XCTAssertNil(DewBlockedPageShownTitle(nil, YES));
 }
 
 @end

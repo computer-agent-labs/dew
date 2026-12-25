@@ -82,7 +82,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     // canceled): one it names is a page's attempt (`window.open`, a `target=_blank` link, a child it hasn't committed),
     // reported as the document it shows, if any, so no page keeps an address a web page chose.
     s.url = EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url)
-    s.title = core.title
+    s.title = EnginePages.appTitle(core.title, at: core.url)
     s.titleURL = core.titleURL.flatMap { EnginePages.appURL($0) }
     s.isLoading = core.isLoading
     s.progress = core.progress
@@ -222,7 +222,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func navigationHistory() async -> [NavigationEntry] {
     await withCheckedContinuation { c in
       core.navigationHistory { entries in
-        c.resume(returning: entries.map { NavigationEntry(offset: $0.offset, url: EnginePages.appURL($0.url), title: $0.title) })
+        c.resume(returning: entries.map {
+          NavigationEntry(offset: $0.offset, url: EnginePages.appURL($0.url), title: EnginePages.appTitle($0.title, at: $0.url))
+        })
       }
     }
   }

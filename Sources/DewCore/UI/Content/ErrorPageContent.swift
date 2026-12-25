@@ -132,8 +132,10 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: slow, title: "This website is sloooow!",
                    text: "Something seems to be wrong with the server at \(site).", action: .reload)
     case NetError.unknownURLScheme, NetError.disallowedURLScheme, NetError.blockedPage:
+      // `dew://extensions` loads and fails as `chrome://extensions`: the card says the address Dew shows for it.
+      let scheme = EnginePages.appURL(url)?.scheme?.appending("://") ?? "scheme"
       return .init(icon: "🙈", title: "Dew can't open this page…",
-                   text: "It's probably related to the \"\(url?.scheme?.appending("://") ?? "scheme")\" at the start of the link.",
+                   text: "It's probably related to the \"\(scheme)\" at the start of the link.",
                    action: .editURL)
     case NetError.nameNotResolved:
       return .init(icon: mythical, title: "Is this website \(myth)?",

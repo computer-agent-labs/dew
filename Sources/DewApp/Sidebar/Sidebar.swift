@@ -438,7 +438,7 @@ final class Sidebar: NSView {
     // Agents' pages are its threads': a link dropped there opens nothing.
     guard workspace?.isAgents != true else { return false }
     let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
-    for url in urls { app.actions.createTab(in: workspace, url: url, switchToTab: true) }
+    for url in urls { app.createTab(url: url, options: TabOpenOptions(workspaceID: workspace?.id)) }
     return true
   }
 

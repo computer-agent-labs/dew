@@ -36,6 +36,13 @@ public enum EnginePages {
 
   public nonisolated static func appURL(_ url: URL?) -> URL? { url.map(appURL) }
 
+  /// The title Dew shows for a page at `url` (as the engine has it): a title that's only the page's own address, as an
+  /// error page's is, is the address Dew shows for it; any other as it is.
+  public nonisolated static func appTitle(_ title: String, at url: URL?) -> String {
+    guard let url, title == url.absoluteString else { return title }
+    return appURL(url).absoluteString
+  }
+
   private nonisolated static func replacingScheme(of url: URL, with scheme: String) -> URL {
     guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
     c.scheme = scheme

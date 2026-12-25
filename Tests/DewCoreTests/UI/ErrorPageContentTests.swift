@@ -58,6 +58,9 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(p.title, "Dew can't open this page…")
     XCTAssertEqual(p.text, "It's probably related to the \"chrome://\" at the start of the link.")
     XCTAssertEqual(p.action, .editURL)
+    // dew://extensions loads, and fails, as chrome://extensions.
+    XCTAssertEqual(try XCTUnwrap(page(-22, url: URL(string: "chrome://extensions"))).text,
+                   "It's probably related to the \"dew://\" at the start of the link.")
   }
 
   func testWebsiteDown() throws {
