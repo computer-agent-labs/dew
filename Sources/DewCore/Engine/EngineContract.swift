@@ -1056,6 +1056,10 @@ public struct PageSiteSettings: Equatable, Sendable {
   /// its "don't translate") for the translator's offer, without attaching a DevTools session / V8 Inspector. Default
   /// implementation falls back to `evaluateJavaScript(PageLanguageSample.script)`.
   func sampleLanguage() async -> PageLanguageSample?
+  /// Answers once the main frame's document drew something (`TabRuntime.whenDrawnSomething`); false when it can't say, or
+  /// hasn't within a couple of seconds. Asked of every new page, so the engine does it without a DevTools session. Default
+  /// implementation falls back to `evaluateJavaScript(TabRuntime.drawnSomething)`.
+  func drewSomething() async -> Bool
   /// Installs a field script (with its optional prelude) in the main frame so native reset callbacks stay helper-owned.
   /// Default implementation falls back to `evaluateJavaScript(script.fullSource + "\n0")`.
   func installPasswordScript(_ script: UserScript) async
@@ -1250,6 +1254,8 @@ public struct PasskeySuggestion: Equatable, Sendable {
 }
 
 public extension BrowserHandle {
+  func drewSomething() async -> Bool { (try? await evaluateJavaScript(TabRuntime.drawnSomething)) == "1" }
+
   func sampleLanguage() async -> PageLanguageSample? {
     guard let json = try? await evaluateJavaScript(PageLanguageSample.script),
           let data = json.data(using: .utf8),

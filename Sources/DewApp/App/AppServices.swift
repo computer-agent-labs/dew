@@ -340,7 +340,7 @@ final class AppServices {
         break
       }
     }
-    runtime.onFirstLoadStarted = { [weak windows = self.windows] tabID in
+    runtime.onPrePaintCoverEnded = { [weak windows = self.windows] tabID in
       guard let windows else { return }
       for app in windows.open {
         (app.mainBrowserContainer as? any PreFirstLoadCoverHiding)?.hidePreFirstLoadCover(for: tabID)
@@ -698,7 +698,7 @@ final class AppServices {
     runtime.onVisitRecorded = nil
     runtime.onHistoryTitleUpdated = nil
     runtime.onFavicon = nil
-    runtime.onFirstLoadStarted = nil
+    runtime.onPrePaintCoverEnded = nil
     runtime.onBrowserBeforeLoad = nil
     developer.stop()
     runtime.discardSpareBrowser()

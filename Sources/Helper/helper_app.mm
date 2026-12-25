@@ -68,6 +68,7 @@ constexpr char kMsgSpeculativePreload[] = "dew.speculative";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
+constexpr char kMsgDrew[] = "dew.drew";
 constexpr char kMsgInstallFieldScript[] = "dew.installFieldScript";
 constexpr char kMsgPasswordStream[] = "dew.pwStream";
 constexpr char kMsgPasswordDispatch[] = "dew.pwDispatch";
@@ -6130,6 +6131,41 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         return true;
       }
       HandleWidthFit(frame, message->GetArgumentList());
+      return true;
+    }
+    if (name == kMsgDrew && frame) {
+      // The engine asks to hear once this document drew something: its script calls back then. False at once where it
+      // can't run (no script in the page, or without Dew).
+      const int query = message->GetArgumentList()->GetInt(0);
+      auto answer = [query](CefRefPtr<CefFrame> f, bool drew) {
+        CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgDrew);
+        reply->GetArgumentList()->SetInt(0, query);
+        reply->GetArgumentList()->SetBool(1, drew);
+        f->SendProcessMessage(PID_BROWSER, reply);
+      };
+      bool asked = false;
+      if (frame->IsValid() && frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && ctx->Enter()) {
+          CefRefPtr<CefV8Value> ask;
+          CefRefPtr<CefV8Exception> exc;
+          if (ctx->Eval(message->GetArgumentList()->GetString(1), "dew-internal://drew", 1, ask, exc) && ask && ask->IsFunction()) {
+            CefRefPtr<PrintHoldNative> drew = new PrintHoldNative([answer](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+              CefRefPtr<CefV8Context> cur = CefV8Context::GetCurrentContext();
+              CefRefPtr<CefFrame> f = cur ? cur->GetFrame() : nullptr;
+              if (f && f->IsValid()) {
+                answer(f, true);
+              }
+              return nullptr;
+            });
+            asked = ask->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("dewDrew", drew)}) != nullptr;
+          }
+          ctx->Exit();
+        }
+      }
+      if (!asked) {
+        answer(frame, false);
+      }
       return true;
     }
     if (name == kMsgLangSample && frame) {

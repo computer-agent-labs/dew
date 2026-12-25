@@ -213,9 +213,9 @@ public final class TabRuntime {
   public var onUserAgentChoicesChanged: (@MainActor () -> Void)?
   /// A tab's page started loading a new document (main frame).
   public var onDocumentLoadStarted: (@MainActor (UUID, URL?) -> Void)?
-  /// A tab's first real document started loading (`startedFirstLoad` flipped false -> true), used to dismiss the
-  /// AppKit pre-first-load cover synchronously without waiting for a SwiftUI pass.
-  public var onFirstLoadStarted: (@MainActor (UUID) -> Void)?
+  /// A tab's pre-paint cover ended (`TabLiveState.showsPrePaintCover` went true -> false), used to dismiss it
+  /// synchronously without waiting for the next observation pass.
+  public var onPrePaintCoverEnded: (@MainActor (UUID) -> Void)?
   /// A tab's browser went away (unloaded, closed by the page or the engine), or its page was freed in place
   /// (`discard`): what belonged to its document is gone.
   public var onBrowserGone: (@MainActor (UUID) -> Void)?
@@ -957,6 +957,7 @@ public final class TabRuntime {
     // preload, suppress only stale `mainContentLoadedAt` (e.g. from the spare's earlier `about:blank`) while still
     // applying `navigationPendingSince` so stalled loads keep the slow-page UI.
     let preloadedCommitted = alreadyPreloaded && CommandBarPreloadPolicy.isCommittedWebDocument(handle.state.documentURL)
+    if preloadedCommitted { startFirstLoad(of: tab, untilDrawn: true) }  // hidden until now, it has drawn nothing
     attach(handle, to: tab, applyLoading: false, suppressMainContentLoaded: alreadyPreloaded && !preloadedCommitted)
     if adoptedSpare, tab.liveState.isMuted != wantedMuted {
       tab.liveState.isMuted = wantedMuted
@@ -980,10 +981,7 @@ public final class TabRuntime {
       if hasCommittedDocument {
         // Replay start-of-document bookkeeping that `browserDidStartMainDocument` skipped while `tab(for:)` was nil.
         tab.liveState.documentGeneration &+= 1
-        if !tab.liveState.startedFirstLoad {
-          tab.liveState.startedFirstLoad = true
-          onFirstLoadStarted?(tab.id)
-        }
+        askPrePaintDrawn(tab)
         host?.pageQuestionsEnded(of: tab)
         if tab.liveState.mediaDismissed { tab.liveState.mediaDismissed = false }
         if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }
@@ -1447,6 +1445,7 @@ public final class TabRuntime {
     live.fullscreenExitPending = false
     leaveEngineFullscreenWindow(live)
     live.startedFirstLoad = false
+    dropPrePaintHold(of: tab)
     live.findResult = nil
     live.findOpensBackward = false
     live.isFinding = false
@@ -1572,6 +1571,7 @@ public final class TabRuntime {
     live.fullscreenExitPending = false
     leaveEngineFullscreenWindow(live)
     live.startedFirstLoad = false
+    dropPrePaintHold(of: tab)
     live.findResult = nil
     live.findOpensBackward = false
     live.isFinding = false
@@ -3837,6 +3837,7 @@ public final class TabRuntime {
   /// the keyboard if the old page had it.
   func finishEngineSwitch(of tab: BrowserTab) {
     guard let old = retiringBrowsers.removeValue(forKey: tab.id) else { return }
+    defer { endPrePaintHold(tab) }  // the new page drew, or the switch gave up waiting for it
     retiringCovers.removeValue(forKey: tab.id)?.removeFromSuperview()
     old.view.removeFromSuperview()
     webKitRouting.browserClosed(old)  // its delegate went at the switch: no close reaches routing by itself
@@ -3943,15 +3944,114 @@ public final class TabRuntime {
     apply(browser.state, to: tab, changed: .loading)
   }
 
-  /// Resolves once the document has something to show and two frames drew after it: its HTML parsed (DOMContentLoaded),
-  /// or its first contentful paint if that comes first (a script holding up DOMContentLoaded).
-  static let drawnSomething = """
-    new Promise(r => { let done = false; const drawn = () => { if (done) return; done = true;
-        requestAnimationFrame(() => requestAnimationFrame(() => r(1))); };
-      if (document.readyState !== 'loading') return drawn();
-      addEventListener('DOMContentLoaded', drawn, { once: true });
-      try { new PerformanceObserver(l => { if (l.getEntries().some(e => e.name === 'first-contentful-paint')) drawn(); })
-        .observe({ type: 'paint', buffered: true }); } catch (e) {} })
+  /// A first document the pre-paint cover stays over until it draws: the hold's own token, the last document asked
+  /// whether it drew, and the one whose answer failed.
+  private struct PrePaintHold {
+    var token: Int
+    var asked: Int?
+    var failedDocument: Int?
+  }
+  private var prePaintHolds: [UUID: PrePaintHold] = [:]
+  private var prePaintTokens = 0
+  /// Ends a pre-paint hold at its cap (tests set a `ManualScheduler`).
+  var prePaintScheduler: any ShellScheduler = ClockScheduler()
+  /// The longest the pre-paint cover stays from the first document's commit: a page that draws nothing by then (its stylesheet
+  /// or a script slower than that, or hidden) shows anyway.
+  static let prePaintCap: Duration = .milliseconds(1500)
+
+  /// `tab`'s first load started. `untilDrawn`: its document just committed, or is about to, and has drawn nothing, so the
+  /// pre-paint cover stays until it has: between the two the engine shows its own white, a flash in Dark mode.
+  private func startFirstLoad(of tab: BrowserTab, untilDrawn: Bool = false) {
+    guard !tab.liveState.startedFirstLoad else { return }
+    if untilDrawn { holdPrePaint(tab) }  // first: no reader sees the cover gone between the two
+    tab.liveState.startedFirstLoad = true
+    if !tab.liveState.prePaintHeld { onPrePaintCoverEnded?(tab.id) }
+  }
+
+  private func holdPrePaint(_ tab: BrowserTab) {
+    prePaintTokens &+= 1
+    prePaintHolds[tab.id] = PrePaintHold(token: prePaintTokens)
+    tab.liveState.prePaintHeld = true
+  }
+
+  /// Asks the covered page's document, once, at its commit, whether it drew (`drawnSomething`). Only a yes from the
+  /// document showing now ends the hold: one that went first (a redirect from its script) leaves it to the next. A
+  /// WebKit page isn't asked: it tells its first draw itself (`awaitsFirstDraw`).
+  private func askPrePaintDrawn(_ tab: BrowserTab) {
+    let document = tab.liveState.documentGeneration
+    guard let hold = prePaintHolds[tab.id], hold.asked != document, let browser = browsers[tab.id] else { return }
+    prePaintHolds[tab.id]?.asked = document
+    if hold.asked == nil {
+      prePaintScheduler.schedule(after: Self.prePaintCap) { [weak self, weak tab] in
+        guard let self, let tab, self.prePaintHolds[tab.id]?.token == hold.token else { return }
+        self.endPrePaintHold(tab)
+      }
+    }
+    guard retiringBrowsers[tab.id] == nil else { return }  // the engine switch's own check says when it drew
+    guard browser.pageEngine != .webkit else { return checkPrePaintHold(tab, state: browser.state) }
+    Task { @MainActor [weak self, weak tab, weak browser] in
+      // Only asks whether the page drew: let through on a page that runs without Dew (developer mode).
+      let drew = await DeveloperMode.$bypassesNoDewGate.withValue(true) { await browser?.drewSomething() }
+      guard let self, let tab, self.prePaintHolds[tab.id]?.token == hold.token, self.browsers[tab.id] === browser,
+            tab.liveState.documentGeneration == document else { return }
+      if drew == true { return self.endPrePaintHold(tab) }
+      self.prePaintHolds[tab.id]?.failedDocument = document
+      if let browser { self.checkPrePaintHold(tab, state: browser.state) }
+    }
+  }
+
+  /// Ends a hold whose WebKit page drew, or that nothing more is coming for: the load failed (its error card shows) or
+  /// ended with no document (a download), or the document can't say whether it drew (a page without script) and its main
+  /// content is in. During an engine switch only an error does: the new browser is blank until it loads, and the page
+  /// under the switch's cover hasn't drawn. The switch's end ends the hold (`finishEngineSwitch`).
+  private func checkPrePaintHold(_ tab: BrowserTab, state: BrowserState) {
+    guard let hold = prePaintHolds[tab.id] else { return }
+    let ended: Bool = if tab.liveState.loadState.hasError {
+      true
+    } else if retiringBrowsers[tab.id] != nil {
+      false
+    } else if hold.asked == nil {
+      !state.isLoading && !Self.hasDocument(state)
+    } else if tab.liveState.pageEngine == .webkit {
+      !state.awaitsFirstDraw
+    } else {
+      hold.failedDocument == tab.liveState.documentGeneration && (state.mainContentLoadedAt != nil || !state.isLoading)
+    }
+    if ended { endPrePaintHold(tab) }
+  }
+
+  /// A document other than a new browser's first blank one has committed.
+  private static func hasDocument(_ state: BrowserState) -> Bool {
+    state.documentURL?.absoluteString.lowercased().hasPrefix("about:blank") == false
+  }
+
+  private func endPrePaintHold(_ tab: BrowserTab) {
+    guard prePaintHolds[tab.id] != nil else { return }
+    dropPrePaintHold(of: tab)
+    onPrePaintCoverEnded?(tab.id)
+  }
+
+  /// The hold goes with its page's browser or document (closed, freed), telling nobody.
+  private func dropPrePaintHold(of tab: BrowserTab) {
+    prePaintHolds[tab.id] = nil
+    if tab.liveState.prePaintHeld { tab.liveState.prePaintHeld = false }
+  }
+
+  /// Resolves once the document has something to show and it's on screen. Something to show: its HTML parsed
+  /// (DOMContentLoaded), or its first contentful paint if that comes first (a script holding up DOMContentLoaded). On
+  /// screen: two frames after that (a page painted out of the window draws again there), and a paint shown, since the
+  /// first frame can reach the screen after the second began. A page that paints nothing has 100 ms more.
+  public static let drawnSomething = "new Promise(\(whenDrawnSomething))"
+
+  /// The same as a function of what it calls then (`BrowserHandle.drewSomething`).
+  public static let whenDrawnSomething = """
+    r => { let drawn = false, framed = false, done = false; const end = () => { if (!done) { done = true; r(1); } };
+      const check = () => { const paints = performance.getEntriesByType('paint'); if (framed && paints.length) return end();
+        if (paints.some(e => e.name === 'first-contentful-paint')) ready(); };
+      const ready = () => { if (drawn) return; drawn = true;
+        requestAnimationFrame(() => requestAnimationFrame(() => { framed = true; check(); setTimeout(end, 100); })); };
+      if (document.readyState !== 'loading') ready(); else addEventListener('DOMContentLoaded', ready, { once: true });
+      try { new PerformanceObserver(check).observe({ type: 'paint', buffered: true }); } catch (e) {} }
     """
 
   /// Resolves once the document's HTML is parsed (its own background known) and two frames drew after it.
@@ -4142,15 +4242,16 @@ public final class TabRuntime {
       } else if state.isLoading {
         live.setLoadState(.loading(state.progress))
         if !live.startedFirstLoad, state.progress > 0.1 || state.mainContentLoadedAt != nil {
-          live.startedFirstLoad = true
-          onFirstLoadStarted?(tab.id)
+          // Its document not committed yet (WebKit tells the progress first), or known not to have drawn: covered until
+          // it has.
+          startFirstLoad(of: tab, untilDrawn: !Self.hasDocument(state) || state.awaitsFirstDraw)
         }
       } else {
         live.setLoadState(.loaded(nil))
-        if !live.startedFirstLoad, let loadedURL = state.documentURL ?? state.url,
+        // Not a page its opener's script or link just opened: it has its address before its load starts.
+        if !live.startedFirstLoad, wasLoading || Self.hasDocument(state), let loadedURL = state.documentURL ?? state.url,
            !loadedURL.absoluteString.lowercased().hasPrefix("about:blank") {
-          live.startedFirstLoad = true
-          onFirstLoadStarted?(tab.id)
+          startFirstLoad(of: tab)
         }
         if state.url != nil {
           let loadedKey = (gen: live.documentGeneration, url: state.url)
@@ -4228,8 +4329,7 @@ public final class TabRuntime {
         endReloadingCover(of: tab, state: state)
         if !live.startedFirstLoad, !state.isDiscarded,
            (state.documentURL ?? state.url)?.absoluteString.lowercased().hasPrefix("about:blank") != true {
-          live.startedFirstLoad = true
-          onFirstLoadStarted?(tab.id)
+          startFirstLoad(of: tab)
         }
       }
       if live.navigationPendingSince != state.navigationPendingSince {
@@ -4237,6 +4337,7 @@ public final class TabRuntime {
         scheduleSlowPageCheck(for: tab, pendingSince: state.navigationPendingSince)
       }
     }
+    if changed.contains(.loading) || changed.contains(.content) { checkPrePaintHold(tab, state: state) }
     if changed.contains(.loading) || changed.contains(.content), live.loadState.hasError || errorRetry.tracks(tab.id) {
       errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
     }
@@ -5163,6 +5264,7 @@ public final class TabRuntime {
     // it loads again when shown, with its history. The engine doesn't report it either (`DewBrowser`).
     guard !tab.liveState.isDiscarded else { return }
     tab.liveState.isCrashed = true
+    endPrePaintHold(tab)
     // Its questions went with its document: a card left up over the crash card would answer nothing.
     host?.pageQuestionsEnded(of: tab)
     hangSpells[tab.id] = nil
@@ -6192,16 +6294,15 @@ public final class TabRuntime {
         return
       }
       tab.liveState.documentGeneration &+= 1
-      // Drop the pre-paint title-bar cover as soon as a real main document commits instead of waiting up to ~100 ms
-      // for Chromium's throttled `OnLoadingProgressChange` (`progress > 0.1`) or `OnLoadEnd`. Skip `about:blank` and
-      // `chrome-error://` so pre-commit waits (`SlowPage`) and error cards stay intact.
+      // The first load starts as soon as a real main document commits instead of up to ~100 ms later at Chromium's
+      // throttled `OnLoadingProgressChange` (`progress > 0.1`) or `OnLoadEnd`; the pre-paint cover stays until that
+      // document draws. Skip `about:blank` and `chrome-error://` so pre-commit waits (`SlowPage`) and error cards stay
+      // intact.
       let committedURL = browser.addresses.document
-      if !tab.liveState.startedFirstLoad,
-         let committedURL,
-         committedURL.scheme?.lowercased() != "chrome-error",
+      if let committedURL, committedURL.scheme?.lowercased() != "chrome-error",
          !committedURL.absoluteString.lowercased().hasPrefix("about:blank") {
-        tab.liveState.startedFirstLoad = true
-        runtime.onFirstLoadStarted?(tab.id)
+        runtime.startFirstLoad(of: tab, untilDrawn: true)
+        runtime.askPrePaintDrawn(tab)  // while it's covered: the first document, or the one after a document that never drew
       }
       runtime.host?.pageQuestionsEnded(of: tab)  // the last document's: Chromium dropped them (its card's Allow did nothing)
       if tab.liveState.mediaDismissed { tab.liveState.mediaDismissed = false }  // another document: its media is something else

@@ -192,8 +192,12 @@ public final class TabLiveState {
   public var isSecure = false
   /// Its https page was let through past a certificate error (`BrowserState.passedCertificateError`).
   public var passedCertificateError = false
-  /// First navigation committed (hides the pre-paint color overlay).
+  /// First navigation committed.
   public var startedFirstLoad = false
+  /// The first document committed and hasn't drawn yet: the pre-paint cover stays over it (`TabRuntime.holdPrePaint`).
+  public var prePaintHeld = false
+  /// The page has nothing to show yet: its card shows the theme's color over it (`PrePaintCover`).
+  public var showsPrePaintCover: Bool { !startedFirstLoad || prePaintHeld }
 
   // Page theming inputs (Magic theme)
   public var themeColor: RGBA?

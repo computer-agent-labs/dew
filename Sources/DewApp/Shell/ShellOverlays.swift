@@ -102,9 +102,9 @@ final class OverrideDimView: NSView {
   override func otherMouseDown(with event: NSEvent) {}
 }
 
-/// A page's cover until its first load starts (PaneCards.swift's `pageOverlays`: `if !tab.liveState.startedFirstLoad {
-/// palette.titleBar }`): the theme's title-bar color over the whole card, under the band, so a page that hasn't painted
-/// yet isn't a white flash. It comes and goes at once. Never hit. The card sets its color (`color`).
+/// A page's cover until its first document draws (`TabLiveState.showsPrePaintCover`): the theme's title-bar color over
+/// the whole card, under the band, so a page that hasn't painted yet isn't a white flash. It comes and goes at once.
+/// Never hit. The card sets its color (`color`).
 @MainActor
 final class PrePaintCover: NSView {
   var color: NSColor? { didSet { if color != oldValue { needsDisplay = true } } }

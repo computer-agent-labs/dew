@@ -1651,6 +1651,177 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertFalse(tab.liveState.openingFromExternalLink, "its first page loaded")
   }
 
+  /// A new page's first document stays covered until it draws, not from its commit (the engine shows white until then);
+  /// the first load has started all the same, and a later load isn't covered.
+  func testTheFirstDocumentStaysCoveredUntilItDraws() async {
+    runtime.prePaintScheduler = ManualScheduler()
+    var ended = 0
+    runtime.onPrePaintCoverEnded = { _ in ended += 1 }
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    let tab = openTab("https://a.test")
+    var draw: CheckedContinuation<String?, Never>?
+    mock(tab).errorCardDrawReply = { await withCheckedContinuation { draw = $0 } }
+    XCTAssertTrue(tab.liveState.startedFirstLoad, "committed: what waits for the first load goes on")
+    mock(tab).simulateMainContent()
+    await drainDrawCheck()
+    XCTAssertTrue(tab.liveState.showsPrePaintCover, "its main content is in but not drawn yet")
+    XCTAssertEqual(ended, 0)
+    draw?.resume(returning: "1")
+    await drainDrawCheck()
+    XCTAssertFalse(tab.liveState.showsPrePaintCover, "drawn: the page shows")
+    XCTAssertEqual(ended, 1)
+    mock(tab).load(URL(string: "https://a.test/next")!)
+    XCTAssertFalse(tab.liveState.showsPrePaintCover, "a later load in the page")
+  }
+
+  /// Every way out for a page that never says it drew.
+  func testACoveredPageThatNeverSaysItDrewIsUncovered() async {
+    let failed = URL(string: "https://a.test")!
+    let ways: [(name: String, failsToAnswer: Bool, act: (BrowserTab, ManualScheduler) -> Void)] = [
+      ("the limit", false, { _, clock in clock.advance(by: TabRuntime.prePaintCap) }),
+      ("a failed load", false, { tab, _ in self.mock(tab).simulateLoadError(code: -105, url: failed) }),
+      ("a crash", false, { tab, _ in self.mock(tab).simulateCrash() }),
+      ("no answer, its main content in", true, { tab, _ in self.mock(tab).simulateMainContent() }),
+    ]
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    for way in ways {
+      let clock = ManualScheduler()
+      runtime.prePaintScheduler = clock
+      let tab = openTab("https://a.test")
+      var draw: CheckedContinuation<String?, Never>?
+      mock(tab).errorCardDrawReply = {
+        if way.failsToAnswer { return nil }
+        return await withCheckedContinuation { draw = $0 }
+      }
+      await drainDrawCheck()
+      clock.advance(by: TabRuntime.prePaintCap - .milliseconds(1))
+      XCTAssertTrue(tab.liveState.showsPrePaintCover, "\(way.name): covered before it")
+      way.act(tab, clock)
+      XCTAssertFalse(tab.liveState.showsPrePaintCover, way.name)
+      draw?.resume(returning: nil)
+    }
+  }
+
+  /// A load whose progress comes before its document (WebKit's): covered until that document draws, or until the load ends
+  /// with none (a download). The limit counts from the commit, not from the progress.
+  func testALoadThatStartsBeforeItsDocumentIsCoveredUntilThatDraws() async {
+    let clock = ManualScheduler()
+    runtime.prePaintScheduler = clock
+    let tab = openTab("https://pending.test/slow")
+    mock(tab).simulateLoading(true, progress: 0.3)
+    XCTAssertTrue(tab.liveState.startedFirstLoad)
+    clock.advance(by: TabRuntime.prePaintCap)
+    XCTAssertTrue(tab.liveState.showsPrePaintCover, "no document yet")
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    mock(tab).load(URL(string: "https://a.test")!)
+    XCTAssertTrue(tab.liveState.showsPrePaintCover, "committed, not drawn")
+    await drainDrawCheck()
+    XCTAssertFalse(tab.liveState.showsPrePaintCover, "drawn")
+
+    let download = openTab("https://pending.test/file")
+    mock(download).simulateLoading(true, progress: 0.3)
+    XCTAssertTrue(download.liveState.showsPrePaintCover)
+    mock(download).simulateLoading(false, progress: 1)
+    XCTAssertFalse(download.liveState.showsPrePaintCover, "it ended with no document")
+  }
+
+  /// A document that went before it drew (a redirect from its script) leaves the cover to the next one, asked in turn; a
+  /// page freed while covered keeps no hold for the document it loads next.
+  func testTheCoverWaitsForTheDocumentThatFollows() async {
+    let clock = ManualScheduler()
+    runtime.prePaintScheduler = clock
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    let tab = openTab("https://a.test")
+    mock(tab).errorCardDrawReply = { throw CancellationError() }
+    await drainDrawCheck()
+    XCTAssertTrue(tab.liveState.showsPrePaintCover, "no answer, nothing in: covered")
+    mock(tab).errorCardDrawReply = { "1" }
+    mock(tab).load(URL(string: "https://a.test/home")!)
+    await drainDrawCheck()
+    XCTAssertFalse(tab.liveState.showsPrePaintCover, "the next document drew")
+
+    let other = openTab("https://b.test")
+    var draws: [CheckedContinuation<String?, Never>] = []
+    mock(other).errorCardDrawReply = { await withCheckedContinuation { draws.append($0) } }
+    await drainDrawCheck()
+    clock.advance(by: .milliseconds(1000))
+    runtime.unload(other)
+    XCTAssertFalse(other.liveState.prePaintHeld, "its browser went")
+    runtime.ensureBrowser(for: other)
+    mock(other).errorCardDrawReply = { await withCheckedContinuation { draws.append($0) } }
+    await drainDrawCheck()
+    clock.advance(by: .milliseconds(1000))
+    XCTAssertTrue(other.liveState.showsPrePaintCover, "the last one's limit doesn't end this one's")
+    draws.forEach { $0.resume(returning: "1") }
+    await drainDrawCheck()
+    XCTAssertFalse(other.liveState.showsPrePaintCover)
+  }
+
+  /// A page that goes to the other engine before it drew (a WebKit site's first page) is covered until the switch ends,
+  /// however it ends: under the switch's cover is a page that hasn't drawn, and the new browser is blank at first.
+  func testAPageThatSwitchesEngineBeforeItDrewIsCoveredUntilTheSwitchEnds() async {
+    let next = URL(string: "https://pending.test/b")!
+    var giveUp: (@MainActor () -> Void)?
+    runtime.scheduleEngineSwitchCoverDeadline = { giveUp = $0 }
+    runtime.prePaintScheduler = ManualScheduler()
+    engine.holdsLoads = true
+    defer { engine.holdsLoads = false }
+    let ends: [(name: String, act: (BrowserTab) -> Void)] = [
+      ("the new page drew", { self.mock($0).simulateNavigation(to: URL(string: "https://b.test")!, userGesture: false, isRedirect: false) }),
+      ("its load failed", { self.mock($0).simulateLoadError(code: -105, url: next) }),
+      ("it loads nothing", { _ in giveUp?() }),
+    ]
+    for committed in [true, false] {
+      for end in ends {
+        let name = "\(end.name), \(committed ? "after a document" : "before one")"
+        let tab = openTab(committed ? "https://a.test" : "https://pending.test/a")
+        var oldDraw: CheckedContinuation<String?, Never>?
+        mock(tab).errorCardDrawReply = { await withCheckedContinuation { oldDraw = $0 } }
+        if !committed { mock(tab).simulateLoading(true, progress: 0.3) }
+        await drainDrawCheck()
+        XCTAssertTrue(tab.liveState.prePaintHeld, "\(name): covered before the switch")
+        var heldAtAttach: Bool?
+        runtime.onBrowserAttached = { attached, _ in heldAtAttach = attached.liveState.prePaintHeld }
+        runtime.switchEngine(tab, to: .webkit, url: next)
+        XCTAssertEqual(heldAtAttach, true, "\(name): the new browser is blank")
+        XCTAssertEqual(oldDraw != nil, committed, "\(name): the old document was asked")
+        oldDraw?.resume(returning: "1")  // the old page draws now, under the switch's cover
+        await drainDrawCheck()
+        XCTAssertTrue(tab.liveState.showsPrePaintCover, "\(name): nothing drawn yet")
+        end.act(tab)
+        await drainDrawCheck()
+        XCTAssertFalse(tab.liveState.showsPrePaintCover, name)
+      }
+    }
+  }
+
+  /// A page opened with its opener kept (`window.open`) comes with its address before its load starts: that's no load
+  /// that ended, so it's covered as any new page is.
+  func testAPageOpenedByAnotherIsCoveredFromItsStartUntilItDraws() async throws {
+    let source = openTab("https://a.com")
+    var child: BrowserTab?
+    var draw: CheckedContinuation<String?, Never>?
+    runtime.onBrowserAttached = { tab, _ in
+      child = tab
+      XCTAssertFalse(tab.liveState.startedFirstLoad, "nothing loaded yet")
+      self.mock(tab).errorCardDrawReply = { await withCheckedContinuation { draw = $0 } }
+    }
+    let handle = engine.makeChild(of: mock(source), url: URL(string: "https://b.com")!)
+    handle.simulateAddressBeforeStart()
+    mock(source).delegate?.browser(mock(source), didOpenChild: handle, disposition: .newForegroundTab, features: PopupFeatures())
+    let opened = try XCTUnwrap(child)
+    handle.start()
+    await drainDrawCheck()
+    XCTAssertTrue(opened.liveState.showsPrePaintCover, "not drawn yet")
+    try XCTUnwrap(draw).resume(returning: "1")
+    await drainDrawCheck()
+    XCTAssertFalse(opened.liveState.showsPrePaintCover)
+  }
+
   func testBackOnOpenedTabReturnsToOpener() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)

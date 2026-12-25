@@ -158,7 +158,7 @@ final class PageCard: NSView {
   private var magicPreview: (any PageOverlay)?
   /// The hovered link's address (`PageLinkPreview`), under the report and Magic Previews.
   private var linkPreview: PageLinkPreview?
-  /// The title bar's color over a page until its first load starts (`pageOverlays`' `!startedFirstLoad` fill), over the
+  /// The title bar's color over a page until its first document draws (`TabLiveState.showsPrePaintCover`), over the
   /// page view and under the comeback picture.
   private var prePaint: PrePaintCover?
   private var prePaintObservation: StateObservation?
@@ -287,7 +287,7 @@ final class PageCard: NSView {
     var error: LoadError?
     /// The error's card is held over the next document (`TabLiveState.loadErrorHeld`): the page's view is under it.
     var errorHeld = false
-    var startedFirstLoad = true
+    var showsPrePaint = false
     var hasTrouble = false
     var hasComeback = false
     var wantsSlowPage = false
@@ -419,7 +419,7 @@ final class PageCard: NSView {
       self.updateBand(pageID: next.pageID)
     })
     tint = readTint()
-    if prePaint != nil || (page.tab != nil && !page.startedFirstLoad) {
+    if prePaint != nil || (page.tab != nil && page.showsPrePaint) {
       page.titleBar = app.palette.titleBar
       startPrePaintObservation()
     }
@@ -462,7 +462,7 @@ final class PageCard: NSView {
   private func resumeVisualObservations() {
     guard visualObservationsPaused else { return }
     visualObservationsPaused = false
-    if prePaint != nil || (page.tab != nil && !page.startedFirstLoad) {
+    if prePaint != nil || (page.tab != nil && page.showsPrePaint) {
       let titleBar = app.palette.titleBar
       page.titleBar = titleBar
       prePaint?.color = titleBar
@@ -626,7 +626,7 @@ final class PageCard: NSView {
     p.pendingDeletion = live.pendingDeletion
     p.error = live.loadError
     p.errorHeld = live.loadErrorHeld
-    p.startedFirstLoad = live.startedFirstLoad
+    p.showsPrePaint = live.showsPrePaintCover
     p.hasTrouble = live.trouble != nil
     p.hasComeback = live.comeback != nil
     p.wantsSlowPage = live.currentSlowPage != nil
@@ -666,9 +666,9 @@ final class PageCard: NSView {
           tab.liveState.loadError == nil,
           app.runtime.browser(for: tab) != nil else { return }
     if container.isHidden { container.isHidden = false }
-    if !tab.liveState.startedFirstLoad {
+    if tab.liveState.showsPrePaintCover {
       page.tab = tab
-      page.startedFirstLoad = false
+      page.showsPrePaint = true
       page.titleBar = app.palette.titleBar
       startPrePaintObservation()
       showPrePaint(tab)
@@ -1026,7 +1026,7 @@ final class PageCard: NSView {
     let passwords = app.passwords
     r.add(passwords?.controller.suggestions[tab.id] != nil || passwords?.autofill?.controller.suggestions[tab.id] != nil)
     r.add(AgentOverlays.kinds(tab).union(AppExtras.shell?.pageOverlays(app: app, tab: tab) ?? []).rawValue)
-    r.add(tab.liveState.startedFirstLoad)
+    r.add(tab.liveState.showsPrePaintCover)
     return r
   }
 
@@ -1325,11 +1325,11 @@ final class PageCard: NSView {
     linkPreview?.frame = contentInClip
   }
 
-  /// Dismisses the pre-paint cover synchronously on `TabRuntime.onFirstLoadStarted` without waiting for the next
+  /// Dismisses the pre-paint cover synchronously on `TabRuntime.onPrePaintCoverEnded` without waiting for the next
   /// `StateObservation` flush.
   private func hidePrePaintImmediately(for tabID: UUID) {
     guard page.tab?.id == tabID, !holdsChange() else { return }
-    page.startedFirstLoad = true
+    page.showsPrePaint = false
     if let view = prePaint {
       view.removeFromSuperview()
       prePaint = nil
@@ -1337,10 +1337,11 @@ final class PageCard: NSView {
     }
   }
 
-  /// PaneContent's cover before the first load (`if !tab.liveState.startedFirstLoad { palette.titleBar }`): the whole
-  /// card (`pageOverlays` fills it; the band is over it), cut back behind a Peek with the rest; at once both ways.
+  /// PaneContent's cover until the first document draws (`TabLiveState.showsPrePaintCover`, in the title bar's color):
+  /// the whole card (`pageOverlays` fills it; the band is over it), cut back behind a Peek with the rest; at once both
+  /// ways.
   private func showPrePaint(_ tab: BrowserTab?) {
-    guard tab != nil, !page.startedFirstLoad else {
+    guard tab != nil, page.showsPrePaint else {
       prePaint?.removeFromSuperview()
       prePaint = nil
       stopPrePaintObservation()
@@ -1589,7 +1590,7 @@ final class PageCard: NSView {
     guard !holdsChange() else {
       let heldPage = readPageInputs()
       held.page = heldPage
-      if heldPage.tab != nil, !heldPage.startedFirstLoad { startPrePaintObservation() }
+      if heldPage.tab != nil, heldPage.showsPrePaint { startPrePaintObservation() }
       return
     }
     let incoming = readPageInputs()
@@ -1599,7 +1600,7 @@ final class PageCard: NSView {
       visualObserveLater.cancel()
       resumeVisualObservations()
     }
-    if incoming.tab != nil, !incoming.startedFirstLoad {
+    if incoming.tab != nil, incoming.showsPrePaint {
       startPrePaintObservation()
     } else {
       stopPrePaintObservation()

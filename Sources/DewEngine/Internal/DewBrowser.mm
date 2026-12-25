@@ -1483,6 +1483,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   std::map<std::string, int> _framePIDs;
   int _nextLangSampleQuery;
   std::map<int, void (^)(NSString* _Nullable)> _langSampleQueries;
+  int _drewQuery;
+  void (^_drewReply)(NSNumber* _Nullable);  // the last question's
   int _nextFieldScriptQuery;
   std::map<int, void (^)(void)> _fieldScriptQueries;
   struct PasswordQuery {
@@ -5214,6 +5216,31 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+- (void)askDrew:(NSString*)script completion:(void (^)(NSNumber* _Nullable))completion {
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && _cefBrowser) ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid()) {
+    completion(nil);
+    return;
+  }
+  __block void (^pending)(NSNumber*) = [completion copy];
+  void (^reply)(NSNumber*) = ^(NSNumber* drew) {
+    void (^once)(NSNumber*) = pending;
+    pending = nil;
+    if (once) {
+      once(drew);
+    }
+  };
+  _drewReply = reply;
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_DREW);
+  msg->GetArgumentList()->SetInt(0, ++_drewQuery);
+  msg->GetArgumentList()->SetString(1, ToStd(script));
+  main->SendProcessMessage(PID_RENDERER, msg);
+  // Without `self`: a document or browser that went never answers.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    reply(nil);
+  });
+}
+
 - (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable))completion {
   if (!completion) {
     return;
@@ -7721,6 +7748,10 @@ static NSColor* ParseCSSColor(NSString* s) {
         frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
       const bool ok = args->GetBool(1);
       [self finishLangSampleQuery:args->GetInt(0) text:ok ? ToNS(args->GetString(2)) : nil];
+    }
+  } else if (name == DEW_MSG_DREW) {
+    if (args && args->GetSize() >= 2 && args->GetInt(0) == _drewQuery && _drewReply) {
+      _drewReply(@(args->GetBool(1)));
     }
   } else if (name == DEW_MSG_INSTALL_FIELD_SCRIPT) {
     CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;

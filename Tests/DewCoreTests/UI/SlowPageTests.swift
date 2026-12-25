@@ -161,9 +161,9 @@ final class SlowPageTests: XCTestCase {
     XCTAssertNil(live.navigationPendingSince)
     XCTAssertNil(runtime.browser(for: tab)?.state.pendingNavigationURL)
     if case .stopped(let r) = live.slowPagePhase { XCTAssertEqual(r.url, url) } else { XCTFail("stopped: \(live.slowPagePhase)") }
-    // Another page that commits: gone, and startedFirstLoad lifts immediately on commit.
+    // Another page that commits: gone, and startedFirstLoad set at its commit.
     runtime.navigate(tab, to: URL(string: "https://github.com/dewbrowser")!)
-    XCTAssertTrue(live.startedFirstLoad, "real main document commit clears pre-paint cover immediately")
+    XCTAssertTrue(live.startedFirstLoad, "a real main document commit starts the first load")
     XCTAssertEqual(live.slowPagePhase, .none)
     XCTAssertFalse(live.slowPageKeepsAreaEmpty)
   }

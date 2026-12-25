@@ -349,6 +349,8 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   func start() {
     if let initialURL { load(initialURL) }
   }
+  /// A page another opened has its address before its load starts, as the engine's do.
+  func simulateAddressBeforeStart() { state.url = initialURL }
 
   // MARK: Navigation
 
@@ -778,14 +780,18 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public var engineSwitchDrawReply: (@MainActor () async throws -> String?)?
   /// A controlled reply to a comeback's wait for two frames (`PageComebacks.twoFrames`).
   public var comebackDrawReply: (@MainActor () async throws -> String?)?
-  /// A controlled reply to a held error card's draw check (`TabRuntime.drawnSomething`).
+  /// A controlled reply to the draw check of a new page's cover and a held error card (`TabRuntime.drawnSomething`).
   public var errorCardDrawReply: (@MainActor () async throws -> String?)?
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
+    // Dew's own question on every new page, which reads nothing of it: neither listed nor given to the script hooks.
+    if script == TabRuntime.drawnSomething {
+      if let errorCardDrawReply { return try await errorCardDrawReply() }
+      return state.isDiscarded || isClosed ? nil : "1"
+    }
     evaluatedScripts.append(script)
     if script == TabRuntime.drawnAfterContent, let engineSwitchDrawReply { return try await engineSwitchDrawReply() }
     if script == PageComebacks.twoFrames, let comebackDrawReply { return try await comebackDrawReply() }
-    if script == TabRuntime.drawnSomething, let errorCardDrawReply { return try await errorCardDrawReply() }
     if scriptBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile
@@ -797,9 +803,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       while Date() < busyUntil {}
     }
     if let scriptResult, let result = scriptResult(script) { return result }
-    // A comeback's wait for two frames (`PageComebacks.twoFrames`), an engine switch's (`TabRuntime.drawnAfterContent`), a
-    // held error card's (`TabRuntime.drawnSomething`): drawn, unless the page has no document.
-    if script == PageComebacks.twoFrames || script == TabRuntime.drawnAfterContent || script == TabRuntime.drawnSomething {
+    // A comeback's wait for two frames (`PageComebacks.twoFrames`), an engine switch's (`TabRuntime.drawnAfterContent`):
+    // drawn, unless the page has no document.
+    if script == PageComebacks.twoFrames || script == TabRuntime.drawnAfterContent {
       return state.isDiscarded || isClosed ? nil : "1"
     }
     if script.contains("document.title") { return "\"\(state.title)\"" }

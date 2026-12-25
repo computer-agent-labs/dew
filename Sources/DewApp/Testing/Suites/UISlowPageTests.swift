@@ -12,6 +12,65 @@ extension UISuites {
   func addSlowPageTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .fixtures, .realEngine]
 
+    for webKit in [false, true] {
+      s.test("new page: its card keeps the theme's color until the page has drawn, a late stylesheet waited for; a page that draws nothing shows after the limit; the next load in the page isn't covered\(webKit ? " (WebKit)" : "")",
+             timeout: 60, requires: web) { ctx in
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        if webKit { _ = try await WebKitRoutingE2ESuites.setUp(ctx, on: true) }
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let url = try ctx.fixture("/paint/late.html")
+        ctx.onCleanup { _ = await f.get("/__next", ["path": "/paint/late.css"]) }
+        let tree = try await ctx.workspace(d, "New page cover", tree: [("other", []), ("late", []), ("never", [])],
+                                           urls: [try ctx.fixture("/nav/c.html"), url, url])
+        @MainActor func cover() -> Bool {
+          var views = w.contentView.map { [$0] } ?? []
+          while let view = views.popLast() {
+            if view is PrePaintCover, !view.isHiddenOrHasHiddenAncestor { return true }
+            views += view.subviews
+          }
+          return false
+        }
+        /// Shows `id` with its stylesheet `delay` ms late: when its document committed and when its cover went.
+        @MainActor func open(_ id: String, delay: Int) async throws -> (tab: BrowserTab, committed: Date, uncovered: Date) {
+          try await ctx.clickRow(d, w, tree["other"])
+          _ = try await ctx.readyBrowser(d, w, tree["other"])
+          _ = await f.get("/__next", ["path": "/paint/late.css", "delay": "\(delay)"])
+          let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page")
+          try await ctx.clickRow(d, w, id)
+          try await ctx.waitUntil("its document committed", timeout: 10, poll: 0.002) { tab.liveState.startedFirstLoad }
+          let committed = Date()
+          ctx.expect(cover(), "covered at its commit: it has drawn nothing")
+          try await ctx.waitUntil("its cover went", timeout: 5, poll: 0.002) { !cover() }
+          return (tab, committed, Date())
+        }
+
+        let late = try await open(tree["late"], delay: 700)
+        let page = try ctx.unwrap(app.runtime.browser(for: late.tab), "its browser")
+        ctx.expectEqual(page.pageEngine, webKit ? .webkit : .chromium, "the page's engine")
+        let paint = try await ctx.waitForJS(page, "(() => { const p = performance.getEntriesByType('paint')[0]; return p && performance.timeOrigin + p.startTime; })()")
+        let after = late.uncovered.timeIntervalSince1970 * 1000 - (try ctx.unwrap(paint.double, "first paint"))
+        ctx.log("uncovered \(Int(after)) ms after the first paint")
+        ctx.expect(after > -20, "it went no earlier than the page's first paint", "\(Int(after)) ms")
+        ctx.expect(after < 400, "and soon after it", "\(Int(after)) ms")
+
+        // The next load in the page: the page before it stays until it draws, never the cover.
+        _ = await f.get("/__next", ["path": "/paint/late.css", "delay": "300"])
+        let documents = late.tab.liveState.documentGeneration
+        page.load(url)
+        var covered = false
+        try await ctx.waitUntil("another document drew", timeout: 10, poll: 0.002) {
+          covered = covered || cover()
+          return late.tab.liveState.documentGeneration > documents && !late.tab.liveState.isLoading
+        }
+        ctx.expect(!covered, "no cover on a later load")
+
+        let never = try await open(tree["never"], delay: 6000)
+        let held = never.uncovered.timeIntervalSince(never.committed)
+        ctx.expect(held > 1.2 && held < 2.2, "a page with nothing drawn shows at the limit", String(format: "%.2f s", held))
+      }
+    }
+
     s.test("slow page: a server that sends nothing for 20 s: the empty page says it's still waiting, with Try Again and Stop; Stop, then Try Again loads it",
            timeout: 120, requires: web) { ctx in
       let (d, w) = try await ctx.shell()

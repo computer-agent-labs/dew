@@ -419,6 +419,10 @@ NS_SWIFT_UI_ACTOR
 /// Reads the main frame's `PageLanguageSample` (its JSON) directly via renderer IPC (no DevTools session / V8 Inspector
 /// attach) for the translator's offer. Completion receives nil if the browser/frame is unavailable.
 - (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable text))completion;
+/// Runs `script`, a function of the callback to call once the page drew, in the main frame's document via renderer IPC
+/// (no DevTools session). Completion, always once: YES at that call, NO if the renderer couldn't run it, nil when there's
+/// no frame to ask or nothing came within 2 s.
+- (void)askDrew:(NSString*)script completion:(void (^)(NSNumber* _Nullable drew))completion;
 /// Installs a field script (with its optional prelude) in the main frame via renderer IPC so the helper retains
 /// native-owned rebind callback handles and honors "Run without Dew".
 - (void)installFieldScript:(NSString*)name

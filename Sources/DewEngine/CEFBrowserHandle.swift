@@ -371,6 +371,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
 
+  func drewSomething() async -> Bool {
+    let answer: Bool? = await withCheckedContinuation { c in
+      core.askDrew(TabRuntime.whenDrawnSomething) { c.resume(returning: $0?.boolValue) }
+    }
+    // Asked through DevTools only where the renderer couldn't run it (site JS disabled, a page without Dew).
+    return answer == false ? (try? await evaluateJavaScript(TabRuntime.drawnSomething)) == "1" : answer == true
+  }
+
   func sampleLanguage() async -> PageLanguageSample? {
     let sampled: String? = await withCheckedContinuation { c in
       core.sampleLanguageText { text in c.resume(returning: text) }
