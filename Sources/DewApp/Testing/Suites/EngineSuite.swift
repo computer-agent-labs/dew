@@ -643,7 +643,8 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.inPip === true", timeout: 8)
         var found: NSWindow?
         try await ctx.waitUntil("Chrome's PiP window is on screen", timeout: 5) {
-          found = NSApp.windows.first { $0.isVisible && $0.level == .floating && $0.className.contains("NativeWidgetMacFramelessNSWindow") }
+          // A panel on engines with the floating video as one, a frameless window before.
+          found = NSApp.windows.first { $0.isVisible && AutoPictureInPictureController.isFloat($0) }
           return (found?.alphaValue ?? 0) > 0.99
         }
         let pip = try ctx.unwrap(found, "PiP window")
