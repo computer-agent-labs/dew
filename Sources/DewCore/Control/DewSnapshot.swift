@@ -51,6 +51,12 @@ public struct DewSnapshot: Equatable, Sendable {
     /// Text the page marks as a message (an alert, a status, a warning): first in what an action changed. Not part of the
     /// output.
     public var notice = false
+    /// Where it sits among rows of one shape, the outermost first; whether it follows the item before it on one line of the
+    /// page; and how many characters of its words were cut. None is
+    /// part of the JSON: they shape the text (DewSnapshot+Rows.swift).
+    public var places: [Place] = []
+    public var glued = false
+    public var clipped = 0
 
     public init(kind: Kind, depth: Int = 0, ref: Int? = nil, role: String = "", name: String = "", value: String? = nil,
                 states: [String] = [], level: Int? = nil, url: String? = nil, seenInto: Bool? = nil, reason: String? = nil,
@@ -86,6 +92,11 @@ public struct DewSnapshot: Equatable, Sendable {
   /// engine's geometry into the page's.
   public var devicePixelRatio: Double = 1
   public var scrollX = 0
+  /// Rows of one shape, by `Place.group`; texts past the most one look takes.
+  public var groups: [RowGroup] = []
+  public var textsLost = 0
+  /// The one part of the page this is, as its line says it (`part(holding:)`).
+  public var part: String?
 
   public init(document: String, url: String = "", title: String = "", viewport: [Int] = [], scrollY: Int = 0, scrollHeight: Int = 0,
               all: Bool = false, items: [Item] = [], firstRef: Int = 1, nextRef: Int = 1, moreControls: Int = 0, alive: Set<Int> = [],
@@ -107,6 +118,9 @@ public struct DewSnapshot: Equatable, Sendable {
                      level: int(item["lvl"]), url: item["url"] as? String, seenInto: item["in"] as? Bool, reason: item["why"] as? String,
                      onScreen: item["off"] as? Bool != true)
       out.notice = item["n"] as? Bool == true
+      out.places = (item["g"] as? [[NSNumber]] ?? []).compactMap { $0.count == 3 ? Place(group: $0[0].intValue, row: $0[1].intValue, column: $0[2].intValue) : nil }
+      out.glued = int(item["j"]) == 1
+      out.clipped = int(item["x"]) ?? 0
       out.box = (item["box"] as? [NSNumber])?.map(\.intValue)
       if let raw = item["opts"] as? [[String: Any]] {
         let options = raw.map { Option($0["t"] as? String ?? "", disabled: $0["x"] as? Bool == true) }
@@ -122,6 +136,11 @@ public struct DewSnapshot: Equatable, Sendable {
               milliseconds: (json["ms"] as? NSNumber)?.doubleValue ?? 0, visited: int(json["visited"]) ?? 0)
     devicePixelRatio = (json["dpr"] as? NSNumber)?.doubleValue ?? 1
     scrollX = int(json["scrollX"]) ?? 0
+    textsLost = int(json["lost"]) ?? 0
+    groups = (json["groups"] as? [[String: Any]] ?? []).map { group in
+      let heads = (group["heads"] as? [[Any]] ?? []).compactMap { pair in int(pair.first).flatMap { column in (pair.last as? String).map { (column, $0) } } }
+      return RowGroup(total: int(group["of"]) ?? 0, headings: Dictionary(heads, uniquingKeysWith: { first, _ in first }))
+    }
   }
 
   /// A list's options as said: the first `optionsShown`, while they fit in `optionsChars` (always the first one); `more`
@@ -201,40 +220,6 @@ public struct DewSnapshot: Equatable, Sendable {
     }
   }
 
-  /// The items that fit in `maxChars` as lines, and how many were left out. Landmarks with nothing left under them go too.
-  public static func fit(_ items: [Item], maxChars: Int) -> (kept: [Item], dropped: Int) {
-    var keep = [Bool](repeating: true, count: items.count)
-    var lengths = items.map { $0.depth * 2 + line($0).count + 1 }
-    var total = lengths.reduce(0, +)
-    if total > maxChars {
-      func rank(_ i: Int) -> (Int, Int, Int) { (items[i].onScreen ? 1 : 0, dropOrder(items[i].kind), -i) }
-      let order = items.indices.filter { dropOrder(items[$0].kind) < 3 }.sorted { rank($0) < rank($1) }
-      for index in order where total > maxChars {
-        keep[index] = false
-        total -= lengths[index]
-        lengths[index] = 0
-      }
-    }
-    // A landmark or frame line with nothing kept under it (that had something) says nothing.
-    for index in items.indices.reversed() where keep[index] && (items[index].kind == .landmark) {
-      let depth = items[index].depth
-      var hasChild = false, hadChild = false
-      var next = index + 1
-      while next < items.count, items[next].depth > depth {
-        hadChild = true
-        if keep[next] { hasChild = true; break }
-        next += 1
-      }
-      if hadChild && !hasChild { keep[index] = false }
-    }
-    let kept = items.indices.filter { keep[$0] }.map { items[$0] }
-    return (kept, items.count - kept.count)
-  }
-
-  public static func render(_ items: [Item]) -> String {
-    items.map { String(repeating: "  ", count: $0.depth) + line($0) }.joined(separator: "\n")
-  }
-
   /// The lowest and highest ref of what's shown (nil when none has one): `refs @52-@65 shown`, so an agent uses the
   /// numbers printed beside the controls instead of guessing from @1 (refs count up across pages, `DewRefBook`).
   public static func refRange(_ shown: [Item]) -> ClosedRange<Int>? {
@@ -252,7 +237,7 @@ public struct DewSnapshot: Equatable, Sendable {
   public func header(shown: [Item], cut: Bool = false) -> String {
     var lines = ["\(title) — \(url)"]
     let size = viewport.count == 2 ? "\(viewport[0])×\(viewport[1])" : "?"
-    var where_ = all ? "the whole page (\(scrollHeight)px), viewport \(size) at \(scrollY)" : "viewport \(size), scrolled \(scrollY) of \(scrollHeight)px"
+    var where_ = part.map { "one part of the page, \($0)" } ?? (all ? "the whole page (\(scrollHeight)px), viewport \(size) at \(scrollY)" : "viewport \(size), scrolled \(scrollY) of \(scrollHeight)px")
     if let range = Self.refRange(shown) { where_ += "; " + Self.rangeText(range) }
     if cut { where_ += " (cut to fit: see the end)" }
     lines.append(where_)
@@ -272,11 +257,14 @@ public struct DewSnapshot: Equatable, Sendable {
 
   /// The whole snapshot as text, at most about `maxChars` (the header and footer aren't counted). `more`: what reads all of
   /// it when it's cut, given the characters that takes.
-  public func text(maxChars: Int, more: (Int) -> String = { "--max-chars raises it (\($0) for all of it)" }) -> (text: String, kept: [Item], dropped: Int) {
-    let (kept, dropped) = Self.fit(items, maxChars: maxChars)
-    var parts = [header(shown: kept, cut: dropped > 0), ""]
-    parts.append(kept.isEmpty ? (all ? "nothing on the page" : "nothing on screen (dew snapshot --all, or dew scroll)") : Self.render(kept))
-    let length = dropped == 0 ? 0 : items.reduce(0) { $0 + $1.depth * 2 + Self.line($1).count + 1 }
+  /// `folding`: a menu's many links on one line, or not; a look at the whole page folds them, one at what's on screen doesn't.
+  public func text(maxChars: Int, folding: Folding? = nil, more: (Int) -> String = { "--max-chars raises it (\($0) for all of it)" }) -> (text: String, kept: [Item], dropped: Int) {
+    let (lines, legend) = lines(items, folding: folding ?? (all && part == nil ? .menus : .nothing))
+    let (shown, dropped) = Self.fit(lines, maxChars: maxChars)
+    let kept = dropped == 0 ? items : shown.flatMap(\.items)
+    var parts = [header(shown: kept, cut: dropped > 0)] + (legend.map { [$0] } ?? []) + [""]
+    parts.append(kept.isEmpty ? (all ? "nothing on the page" : "nothing on screen (dew snapshot --all, or dew scroll)") : Self.joined(shown))
+    let length = dropped == 0 ? 0 : lines.reduce(0) { $0 + $1.text.count + 1 }
     parts += footer(dropped: dropped, maxChars: maxChars, more: more((length + 999) / 1_000 * 1_000))
     return (parts.joined(separator: "\n"), kept, dropped)
   }
@@ -285,6 +273,12 @@ public struct DewSnapshot: Equatable, Sendable {
     var lines: [String] = []
     if !all && moreControls > 0 {
       lines.append("about \(moreControls) more links, buttons and fields are off screen or hidden (dew snapshot --all, or dew scroll)")
+    }
+    let cut = items.filter { $0.clipped > 0 }
+    if !cut.isEmpty || textsLost > 0 {
+      let words = (cut.isEmpty ? [] : ["\(cut.count) \(cut.count == 1 ? "text ends" : "texts end") in … (\(cut.reduce(0) { $0 + $1.clipped }) more characters)"])
+        + (textsLost > 0 ? ["\(textsLost) more texts aren't listed"] : [])
+      lines.append(words.joined(separator: " and ") + ": dew text has all the words")
     }
     if dropped > 0 {
       lines.append("left out \(dropped) lines past \(maxChars) characters (off screen first, then text, headings, controls, from the end): \(more)")

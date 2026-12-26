@@ -125,14 +125,14 @@ final class DewSnapshotTests: XCTestCase {
       Item(kind: .landmark, role: "navigation"),
       text("only text here", depth: 1),
     ]
-    let all = DewSnapshot.fit(items, maxChars: 10_000)
+    let all = snapshot(items).text(maxChars: 10_000)
     XCTAssertEqual(all.dropped, 0)
     // Room for the landmark, the heading and the control, not the text.
     let budget = ["main", "  h2 \"Heading\"", "  @1 button \"Save\"", "navigation"].map { $0.count + 1 }.reduce(0, +)
-    let fitted = DewSnapshot.fit(items, maxChars: budget)
+    let fitted = snapshot(items).text(maxChars: budget)
     XCTAssertEqual(fitted.kept.map(\.kind), [.landmark, .heading, .control])
     XCTAssertEqual(fitted.dropped, 4, "three text lines, and the navigation landmark left with nothing in it")
-    let tight = DewSnapshot.fit(items, maxChars: 40)
+    let tight = snapshot(items).text(maxChars: 40)
     XCTAssertEqual(tight.kept.map(\.kind), [.landmark, .control], "headings go before controls")
   }
 
@@ -143,7 +143,7 @@ final class DewSnapshotTests: XCTestCase {
       control(1, "Here"),
       Item(kind: .heading, name: "Far below", level: 2, onScreen: false),
     ]
-    let fitted = DewSnapshot.fit(items, maxChars: ["\"on screen now\"", "@1 button \"Here\""].map { $0.count + 1 }.reduce(0, +))
+    let fitted = snapshot(items).text(maxChars: ["\"on screen now\"", "@1 button \"Here\""].map { $0.count + 1 }.reduce(0, +))
     XCTAssertEqual(fitted.kept.map(\.name), ["on screen now", "Here"], "headings off screen go before text on screen")
   }
 
@@ -491,7 +491,8 @@ final class DewSnapshotTests: XCTestCase {
   }
 
   func testSnapshotAndSettledOptions() throws {
-    let args = try DewArguments(parsing: ["--diff", "--max-chars", "500", "--settled", "--all"])
+    let args = try DewArguments(parsing: ["--diff", "--max-chars", "500", "--settled", "--all", "--part", "@7"])
+    XCTAssertEqual(args[option: "part"], "@7")
     XCTAssertTrue(args.has("diff") && args.has("settled") && args.has("all"))
     XCTAssertEqual(args[option: "max-chars"], "500")
   }

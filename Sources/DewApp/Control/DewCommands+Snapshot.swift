@@ -668,11 +668,17 @@ extension DewCommands {
         return { role, name: named ? nameOf(el, role) : '' };
       };
       let pending = '', pendingDepth = 0, pendingNotice = false;
-      const addText = (name, d, n) => { if (texts < MAX_TEXTS) { texts++; items.push({ k: 't', d, name, n: n || undefined }); } };
+      let pendingAt = null, lost = 0;
+      \#(Self.rowPlaces)
+      const addText = (name, d, n, el, rows, cut) => {
+        if (texts >= MAX_TEXTS) { lost++; return; }
+        texts++;
+        push({ k: 't', d, name, n: n || undefined, x: cut || undefined }, el, rows);
+      };
       const flush = () => {
-        const t = clip(pending, 200);
+        const whole = pending.replace(/\s+/g, ' ').trim(), t = clip(whole, 200);
         pending = '';
-        if (t) addText(t, pendingDepth, pendingNotice);
+        if (t) addText(t, pendingDepth, pendingNotice, pendingAt, pendingRows, whole.length > 200 ? whole.length - 199 : 0);
       };
       const kids = node => {
         const root = node.nodeType === 1 ? shadowOf(node) : null;
@@ -683,13 +689,16 @@ extension DewCommands {
       // c: depth, clip box (viewport coordinates), frame offset, mode (0 all, 1 inside a control: no text or headings,
       // 2 inside a heading: no text), whether the parent's text shows, whether the parent has a pointer cursor.
       const walkKids = (node, c) => {
-        for (const k of kids(node)) {
-          if (k.nodeType === 1) visit(k, c);
+        const all = kids(node), rowOf = c.mode === 0 ? rowsIn(node, all, c) : null;
+        for (const k of all) {
+          const row = rowOf && k.nodeType === 1 ? rowOf(k) : null;
+          if (row) { flush(); visit(k, { ...c, rows: [...c.rows.slice(-3), row] }); flush(); }
+          else if (k.nodeType === 1) visit(k, c);
           else if (k.nodeType === 3 && c.mode === 0 && c.textShows) {
             const data = c.masked && /\S/.test(k.data) ? '••••' : k.data;
             if (/^\s*$/.test(data)) { if (pending) pending += ' '; }
             else {
-              if (!pending) { pendingDepth = c.depth; pendingNotice = false; }
+              if (!pending) { pendingDepth = c.depth; pendingNotice = false; pendingAt = k.parentElement || node; pendingRows = c.rows; }
               pending += data;
               if (c.notice) pendingNotice = true;
             }
@@ -724,7 +733,7 @@ extension DewCommands {
         const role = roleOf(el);
         const item = { k: 'c', d: c.depth, ref: refOf(el), role, name: nameOf(el, role), st: statesOf(el, active) };
         if (!inView) item.off = true;
-        items.push(item);
+        push(item, el, c.rows);
         listed.set(el, item);
       };
       // Controls listed in this walk, with their items.
@@ -753,7 +762,7 @@ extension DewCommands {
         const offPage = x1 + scrollX <= 0 || y1 + scrollY <= 0;
         const shows = style.visibility === 'visible' && r.width > 1 && r.height > 1 && !offPage && (all || inView);
         const block = !display.startsWith('inline');
-        if (block || tag === 'BR') flush();
+        if (block || tag === 'BR') { flush(); apart = true; }
         const pointer = style.cursor === 'pointer';
         if (tag === 'IFRAME' || tag === 'FRAME') {
           if (!shows) return;
@@ -766,22 +775,23 @@ extension DewCommands {
             try { origin = new URL(src, location.href).origin; } catch (e) {}
             // Where it is, so the engine's model of it can be told from another frame of the same site.
             const box = [Math.round(x0), Math.round(y0), Math.round(r.width), Math.round(r.height)];
-            items.push({ k: 'f', d: c.depth, url: origin, in: false, why: 'cross-origin', off: !inView || undefined, box });
+            push({ k: 'f', d: c.depth, url: origin, in: false, why: 'cross-origin', off: !inView || undefined, box }, el, c.rows);
             return;
           }
-          items.push({ k: 'f', d: c.depth, url: shortURL(src), in: true, off: !inView || undefined });
+          push({ k: 'f', d: c.depth, url: shortURL(src), in: true, off: !inView || undefined }, el, c.rows);
           const o = contentOrigin(el);
           const fx = c.ox + o.x, fy = c.oy + o.y;
           const clipBox = { l: Math.max(c.clip.l, fx), t: Math.max(c.clip.t, fy), r: Math.min(c.clip.r, fx + el.clientWidth), b: Math.min(c.clip.b, fy + el.clientHeight) };
-          visit(doc.body || doc.documentElement, { depth: c.depth + 1, clip: clipBox, ox: fx, oy: fy, mode: c.mode, textShows: false, pointer: false });
+          visit(doc.body || doc.documentElement, { depth: c.depth + 1, clip: clipBox, ox: fx, oy: fy, mode: c.mode, textShows: false, pointer: false, rows: [] });
           flush();
+          apart = true;
           return;
         }
         const role = roleOf(el);
         const generic = !role && tag !== 'LABEL' && tag !== 'BODY' && tag !== 'HTML' &&
           (el.hasAttribute('onclick') || (el.tabIndex >= 0 && el.hasAttribute('tabindex')) || (pointer && !c.pointer));
         const control = !(tag === 'INPUT' && el.type === 'hidden') && (CONTROL_ROLES.has(role) || generic);
-        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, textShows: shows, pointer, masked: maskedStyle(style), notice: c.notice || noticeOf(el) };
+        const next = { depth: c.depth, clip: c.clip, ox: c.ox, oy: c.oy, mode: c.mode, rows: c.rows, textShows: shows, pointer, masked: maskedStyle(style), notice: c.notice || noticeOf(el) };
         if (shows && c.mode === 0) noteHost(el, r);
         if (control) {
           // Listed already by its label (a checkbox after it that a click at its own box doesn't reach): not twice.
@@ -795,34 +805,39 @@ extension DewCommands {
             if (options) { item.opts = options.opts; if (options.more) item.om = options.more; }
             if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
             if (!inView) item.off = true;
-            items.push(item);
+            push(item, el, c.rows);
             listed.set(el, item);
           }
           // What's in a button or link is its name; what's in a big clickable box still shows.
           if (!generic || clip(textOf(el), 81).length <= 80) next.mode = 1;
           walkKids(el, next);
           flush();
+          if (block) apart = true;
           return;
         }
         if (c.mode === 0 && (/^H[1-6]$/.test(tag) || role === 'heading')) {
           if (shows) {
             flush();
             const level = tag[0] === 'H' && tag.length === 2 ? +tag[1] : (+el.getAttribute('aria-level') || 2);
-            items.push({ k: 'h', d: c.depth, lvl: level, name: clip(textOf(el), 120), off: !inView || undefined });
+            apart = true;
+            push({ k: 'h', d: c.depth, lvl: level, name: clip(textOf(el), 120), off: !inView || undefined }, el, c.rows);
           }
           next.mode = 2;
           walkKids(el, next);
           flush();
+          apart = true;
           return;
         }
         const landmark = c.mode === 0 ? landmarkOf(el) : null;
         if (landmark) {
           flush();
           const at = items.length;
-          items.push({ k: 'l', d: c.depth, role: landmark.role, name: landmark.name });
+          push({ k: 'l', d: c.depth, role: landmark.role, name: landmark.name }, el, c.rows);
+          apart = true;
           next.depth = c.depth + 1;
           walkKids(el, next);
           flush();
+          apart = true;
           if (items.length === at + 1) items.pop();
           return;
         }
@@ -856,11 +871,12 @@ extension DewCommands {
         }
         walkKids(el, next);
         if (block || next.mode !== c.mode) flush();
+        if (block) apart = true;
         if (inside && !listed.has(ctl)) visitHiddenCheckable(ctl, c, true);
         // Its control wasn't listed after all (nothing of it takes a click): the label's text is said.
-        if (next.mode !== c.mode && !listed.has(ctl)) addText(said, c.depth, next.notice);
+        if (next.mode !== c.mode && !listed.has(ctl)) addText(said, c.depth, next.notice, el, c.rows);
       };
-      const top = { depth: 0, clip: { l: 0, t: 0, r: vw, b: vh }, ox: 0, oy: 0, mode: 0, textShows: false, pointer: false };
+      const top = { depth: 0, clip: { l: 0, t: 0, r: vw, b: vh }, ox: 0, oy: 0, mode: 0, textShows: false, pointer: false, rows: [] };
       visit(document.body || document.documentElement, top);
       flush();
       // Something on screen inside a skipped box (a fixed banner in an off-screen footer): its outermost box on screen
@@ -891,7 +907,8 @@ extension DewCommands {
       // Nodes the page has let go of: their numbers stay this document's (`spans`), their entries go.
       for (const [n, r] of R.refs) if (!r.deref()) R.refs.delete(n);
       return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh], dpr: devicePixelRatio,
-               scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive,
+               scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive, lost,
+               groups: groups.map(saidGroup),
                hosts: askShadows(\#(Self.shadowHostsAsked)), visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
     })(\#(all), \#(previous))
     """#
@@ -1021,10 +1038,15 @@ extension DewCommands {
       }
       maxChars = Int(number)
     }
+    let part = try args[option: "part"].map { text in
+      guard let ref = Int(text.drop { $0 == "@" }), ref > 0 else { throw Failure("--part needs a ref on the page, like @3", code: 2) }
+      return ref
+    }
+    if args.has("diff"), part != nil || args.has("full") { throw Failure("--diff says what changed anywhere: it doesn't go with --part or --full", code: 2) }
     let key = Self.snapshotKey(page)
     let previous = lastSnapshots[key]
     // Changes since a look at the whole page are the whole page's, and since one at what showed, what shows.
-    let all = args.has("all") || (args.has("diff") && previous?.all == true)
+    let all = args.has("all") || args.has("full") || part != nil || (args.has("diff") && previous?.all == true)
     // The pop-ups open over the page are said after it: they're pages of their own (`--tab popup-<id>`).
     return notingLookalike(notingOpenPopups(try await answering(page) { [self] in
       var snapshot = try await look(page, browser, all: all, asked: previous.map { $0.items.compactMap(\.ref) } ?? [])
@@ -1036,7 +1058,17 @@ extension DewCommands {
         engineFramesQuietUntil = engineFramesQuietUntil.filter { app.tab($0.key) != nil && $0.value.until > Date() }
       }
       @MainActor func giving(_ items: [DewSnapshot.Item]) -> Readings { Self.giving(Self.readings(items), page: page.id, document: snapshot.document) }
-      lastSnapshots[key] = snapshot
+      if let part {
+        // A closer look at one part: what `--diff` compares with stays the last look at the page.
+        guard let piece = snapshot.part(holding: part) else {
+          throw Failure(snapshot.items.contains { $0.ref == part }
+            ? "@\(part) is in no part of the page with a name of its own (a menu, a footer, the main part): dew snapshot --full lists the whole page with nothing folded"
+            : "@\(part) isn't on the page now: dew snapshot --all lists what is")
+        }
+        snapshot = piece
+      } else {
+        lastSnapshots[key] = snapshot
+      }
       if args.has("diff") {
         let (text, diff, shown) = snapshot.diffText(against: previous, maxChars: maxChars)
         if let diff {
@@ -1055,8 +1087,8 @@ extension DewCommands {
         output.readings = [giving(shown)]
         return output
       }
-      let full = snapshot.text(maxChars: maxChars)
-      var output = Output(full.text, data: snapshot.data(kept: full.kept, dropped: full.dropped))
+      let full = snapshot.text(maxChars: maxChars, folding: args.has("full") ? .nothing : nil)
+      var output = Output(full.text, data: snapshot.data(kept: full.kept, dropped: snapshot.items.count - full.kept.count))
       output.readings = [giving(full.kept)]
       return output
     }, on: page), on: page)

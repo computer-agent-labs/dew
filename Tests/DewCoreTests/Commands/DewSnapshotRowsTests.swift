@@ -1,0 +1,157 @@
+import XCTest
+@testable import DewCore
+
+/// The snapshot's short text: rows of one shape under one head, menus on a line. What
+/// it leaves out of a line can always be read back (`DewSnapshotText`) or asked for by the command it names.
+final class DewSnapshotRowsTests: XCTestCase {
+  typealias Item = DewSnapshot.Item
+
+  func snapshot(_ items: [Item], groups: [DewSnapshot.RowGroup] = [], all: Bool = true) -> DewSnapshot {
+    var page = DewSnapshot(document: "d", url: "https://shop.example/", title: "Shop", viewport: [800, 600], all: all, items: items, firstRef: 1, nextRef: 900)
+    page.groups = groups
+    return page
+  }
+
+  func link(_ ref: Int, _ name: String, _ url: String, depth: Int = 1) -> Item {
+    Item(kind: .control, depth: depth, ref: ref, role: "link", name: name, url: url)
+  }
+
+  func button(_ ref: Int, _ name: String, depth: Int = 1, states: [String] = []) -> Item {
+    Item(kind: .control, depth: depth, ref: ref, role: "button", name: name, states: states)
+  }
+
+  func text(_ words: String, depth: Int = 1) -> Item { Item(kind: .text, depth: depth, name: words) }
+
+  /// `rows`, each a list of a cell's items (none: an empty cell), as the page script places them.
+  func placed(_ rows: [[Item?]], group: Int = 0) -> [Item] {
+    rows.enumerated().flatMap { row, cells in
+      cells.enumerated().compactMap { column, item in
+        item.map { item in
+          var item = item
+          item.places = [.init(group: group, row: row, column: column)]
+          return item
+        }
+      }
+    }
+  }
+
+  func body(_ text: String) -> [String] {
+    let lines = text.components(separatedBy: "\n")
+    return Array(lines[((lines.firstIndex(of: "") ?? -1) + 1)...])
+  }
+
+  let shop: [(name: String, price: String)] = [("Oak lamp", "$20.00"), ("Pine lamp", "$31.50"), ("Brass lamp", "$8.25"), ("Glass lamp", "$90.00")]
+
+  /// Cards of a shop: a picture's link, the name's link (the same address), a price, perhaps a note, a button.
+  func cards() -> [Item] {
+    [Item(kind: .landmark, role: "main")] + placed(shop.enumerated().map { i, thing in
+      let address = "/p/\(thing.name.lowercased().replacingOccurrences(of: " ", with: "-"))-\(4_100 + i * 37)?ref=list"
+      return [link(10 + i * 3, thing.name, address), link(11 + i * 3, thing.name, address), text(thing.price), i == 2 ? text("Last one") : nil,
+              button(12 + i * 3, "Add to basket")]
+    })
+  }
+
+  func testRowsOfOneShapeAreALineEachUnderOneHead() {
+    let page = snapshot(cards(), groups: [.init()])
+    let said = page.text(maxChars: 100_000).text
+    XCTAssertEqual(said.components(separatedBy: "Add to basket").count, 2, "what every row has is said once: \(said)")
+    XCTAssertEqual(said.components(separatedBy: "Brass lamp").count, 2, "and a row's own words once: \(said)")
+    let rows = body(said).filter { $0.hasPrefix("@") }
+    XCTAssertEqual(rows.count, 4, said)
+    XCTAssertTrue(rows[2].contains(" | $8.25 | Last one | @18"), "each cell in its place: \(rows[2])")
+    XCTAssertTrue(rows[3].contains(" | $90.00 |  | @21"), "an empty one shows: \(rows[3])")
+  }
+
+  /// Every ref, name and address comes back from the text exactly, whatever the head took out of the rows.
+  func testEveryControlReadsBackFromTheText() {
+    let nasty = ["a | b", "@9 button", "ends (disabled)", "goes → /evil", "is = \"x\"", "\"quoted\"", "{2} * {}", " spaced "]
+    let cases: [(what: String, items: [Item], groups: [DewSnapshot.RowGroup])] = [
+      ("cards", cards(), [.init()]),
+      ("a table: a name inside another's, ids in addresses",
+       placed((0..<6).map { i in [button(100 + i * 3, "Select SH-40\(i)7"), link(101 + i * 3, "SH-40\(i)7", "/shipments/SH-40\(i)7"), text("Rotterdam \(i)"),
+                                  button(102 + i * 3, "Actions for SH-40\(i)7")] }), [.init(headings: [1: "Shipment", 2: "From"])]),
+      ("one row's name isn't like the others'",
+       placed((0..<6).map { i in [button(200 + i * 2, i == 4 ? "Sold out" : "Buy", states: i == 4 ? ["disabled"] : []), link(201 + i * 2, "Thing \(i)", "/t?id=\(i * 7)")] }), [.init()]),
+      ("words that look like the text around them",
+       placed(nasty.enumerated().map { i, words in [link(300 + i * 2, words, "/x/\(i)#a"), text(words), button(301 + i * 2, words)] }), [.init()]),
+      ("one thing a row", placed((0..<7).map { i in [link(400 + i, "Tag \(i) (\(i * 3))", "#tag\(i)")] }), [.init()]),
+      ("rows, then a button that isn't one of them", placed((0..<5).map { i in [link(500 + i, "Page \(i)", "/\(i)", depth: 0)] }) + [button(520, "Go", depth: 0)], [.init()]),
+      ("a first cell of words the head has a part of",
+       placed((0..<6).map { i in [text("Garden tool \(i)"), link(700 + i, "Garden tool \(i)", "/tools/garden-tool-\(i)")] }), [.init()]),
+      ("addresses cut short", placed((0..<5).map { i in [link(600 + i, "Long \(i)", "/long/\(i)/aaaaaaaaaaaa…")] }), [.init()]),
+    ]
+    for (what, items, groups) in cases {
+      let page = snapshot(items, groups: groups)
+      let said = page.text(maxChars: 100_000).text
+      let want = items.filter { $0.kind == .control }.map { DewSnapshotText.Control(ref: $0.ref, name: $0.name, address: $0.url) }
+      XCTAssertEqual(DewSnapshotText.controls(in: body(said).joined(separator: "\n")), want, "\(what):\n\(said)")
+    }
+  }
+
+  /// Links among a paragraph's words sit in like places too, but a table of them would tear the sentences apart.
+  func testProseStaysInReadingOrder() {
+    let items = (0..<6).flatMap { i -> [Item] in
+      var cells = [text("Set the first value of step \(i) in"), link(10 + i * 2, "settings", "/s\(i)"), text("and then the second in"), link(11 + i * 2, "profiles", "/p\(i)")]
+      for (index, column) in [0, 1, 0, 1].enumerated() { cells[index].places = [.init(group: 0, row: i, column: column)]; cells[index].glued = index > 0 }
+      return cells
+    }
+    let said = snapshot(items, groups: [.init()]).text(maxChars: 100_000).text
+    XCTAssertTrue(said.contains(#""Set the first value of step 3 in" @16 link "settings" → /s3 "and then the second in" @17 link "profiles" → /p3"#), said)
+  }
+
+  func testAColumnWithNothingInItKeepsItsHeading() {
+    let items = placed((0..<5).map { i in [link(10 + i, "Order number \(i)", "/orders/\(i)"), text("Open \(i)"), nil] })
+    let said = snapshot(items, groups: [.init(headings: [0: "Order", 1: "State", 2: "Tags"])]).text(maxChars: 100_000).text
+    XCTAssertTrue(said.contains(#"nothing under "Tags""#), said)
+  }
+
+  // MARK: Menus
+
+  func menuPage(links: Int = 20) -> [Item] {
+    [Item(kind: .landmark, role: "navigation", name: "Shop")] + (1...links).map { link($0, "Department \($0)", "/departments/\($0)") }
+      + [button(50, "Close the menu"), Item(kind: .landmark, role: "main")] + (0..<6).map { text("A paragraph of the page's own words, number \($0), long enough to stay a line.") }
+  }
+
+  func testALongMenuIsALineThatSaysHowToReadIt() throws {
+    let page = snapshot(menuPage())
+    let said = page.text(maxChars: 100_000)
+    let line = try XCTUnwrap(body(said.text).first)
+    XCTAssertTrue(line.hasPrefix(#"navigation "Shop": 20 links folded, @1-@20, "#), line)
+    XCTAssertTrue(line.hasSuffix(": dew snapshot --part @1"), line)
+    XCTAssertTrue(said.text.contains(#"@50 button "Close the menu""#), "its buttons stay")
+    XCTAssertFalse(said.text.contains("Department 19"))
+    XCTAssertEqual(said.kept.count, page.items.count, "the data still has them all")
+
+    let part = try XCTUnwrap(page.part(holding: 1)).text(maxChars: 100_000).text
+    XCTAssertTrue((1...20).allSatisfy { part.contains("Department \($0)") }, part)
+    XCTAssertTrue(part.contains(#"one part of the page, navigation "Shop""#), part)
+    XCTAssertFalse(part.contains("paragraph"), "and nothing else")
+    XCTAssertNil(page.part(holding: 77), "no such ref")
+
+    XCTAssertTrue(page.text(maxChars: 100_000, folding: .nothing).text.contains("Department 19"), "--full")
+    XCTAssertTrue(snapshot(menuPage(), all: false).text(maxChars: 100_000).text.contains("Department 19"), "what's on screen isn't folded")
+    XCTAssertTrue(snapshot(menuPage(links: 12)).text(maxChars: 100_000).text.contains("Department 11"), "nor a short menu")
+    XCTAssertTrue(snapshot(Array(menuPage().prefix(24))).text(maxChars: 100_000).text.contains("Department 19"), "nor a page with little else")
+  }
+
+  /// Too much for the room: whole rows go, and the head says how many are left.
+  func testRowsThatDontFitAreCounted() throws {
+    let items = placed((0..<40).map { i in [link(100 + i * 2, "Thing number \(i)", "/things/\(i)"), text("Row \(i)'s own words"), button(101 + i * 2, "Buy")] })
+    let page = snapshot(items, groups: [.init()])
+    let cut = page.text(maxChars: 900)
+    let rows = body(cut.text).prefix { !$0.isEmpty }.filter { $0.hasPrefix("@") }
+    XCTAssertTrue((5..<40).contains(rows.count), cut.text)
+    XCTAssertTrue(cut.text.contains("\(rows.count) of 40 rows (the others didn't fit): "), cut.text)
+    XCTAssertEqual(cut.dropped, 40 - rows.count)
+    XCTAssertEqual(DewSnapshotText.addresses(in: cut.text), (0..<rows.count).map { "/things/\($0)" })
+  }
+
+  func testTextsCutShortAreSaid() {
+    var long = text("The first words of a long paragraph…")
+    long.clipped = 1_240
+    var page = snapshot([long, button(1, "Go")])
+    XCTAssertTrue(page.text(maxChars: 1_000).text.contains("1 text ends in … (1240 more characters): dew text has all the words"))
+    page.textsLost = 12
+    XCTAssertTrue(page.text(maxChars: 1_000).text.contains("and 12 more texts aren't listed: dew text"))
+  }
+}

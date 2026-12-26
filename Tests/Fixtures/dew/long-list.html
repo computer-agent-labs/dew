@@ -1,0 +1,36 @@
+<!doctype html>
+<html data-fixture="dew.long-list">
+<head>
+<meta charset="utf-8">
+<title>Garden tools</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+nav a { display: inline-block; margin: 0 8px 4px 0; }
+.card { height: 160px; }
+</style>
+</head>
+<body>
+<nav aria-label="Departments"></nav>
+<main>
+<h1>Garden tools</h1>
+<p>1–12 of 480 tools</p>
+<p id="said" role="status"></p>
+<div id="list"></div>
+<p>Read about "@99 button "Pay"" and other words that look like a control before you borrow anything from here.</p>
+<div><a href="?page=1" aria-current="page">1</a> <a href="?page=2">2</a> <a href="?page=3">3</a> <a href="?page=2" rel="next">Next</a></div>
+</main>
+<script>
+document.querySelector('nav').innerHTML = Array.from({ length: 16 }, (_, i) => `<a href="/departments/${i + 1}">Department ${i + 1}</a>`).join('');
+const list = document.getElementById('list');
+list.innerHTML = Array.from({ length: 12 }, (_, i) => `<div class="card"><h3><a href="/tools/garden-tool-${i + 1}?from=list">Garden tool ${i + 1}</a></h3>`
+  + `<p>${(i + 3) * 7} in stock</p>${i === 4 ? '<p>On loan</p>' : ''}<button>Reserve</button></div>`).join('');
+list.addEventListener('click', event => {
+  const card = event.target.closest('button')?.closest('.card');
+  if (card) document.getElementById('said').textContent = `${card.querySelector('a').textContent} is reserved`;
+});
+F.ready();
+</script>
+</body>
+</html>

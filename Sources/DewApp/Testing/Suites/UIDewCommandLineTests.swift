@@ -1066,9 +1066,7 @@ extension UISuites {
       let opened = await dew("open", try ctx.fixture("/dew/page-after.html").absoluteString, "--wait", "--timeout", "15")
       try ctx.require(opened.status == 0, "dew open", opened.stderr)
       @MainActor func ref(_ name: String, in text: String) throws -> String {
-        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        let line = try ctx.unwrap(lines.first { $0.contains("button \"\(name)\"") }, "\(name) is listed: \(text)")
-        return try ctx.unwrap(line.split(separator: " ").first { $0.hasPrefix("@") }.map(String.init), "its ref")
+        "@\(try ctx.unwrap(DewSnapshotText.controls(in: text).first { $0.name == name }?.ref, "\(name) is listed: \(text)"))"
       }
 
       // Chromium hands Dew what a closed shadow root holds, and a press on it lands there: in the page's content, and
@@ -1090,11 +1088,51 @@ extension UISuites {
       let found = await dew("click", try ref("Find tools", in: search))
       _ = ctx.attach(Data(found.stdout.utf8), name: "page-after-new-view.txt")
       ctx.expect(found.stdout.contains("so here is all of it"), "a new view is read whole", found.stdout + found.stderr)
-      ctx.expect((1...5).allSatisfy { found.stdout.contains("button \"Borrow number \($0)\"") }, "all five, the last off screen", found.stdout)
+      ctx.expect((1...5).allSatisfy { n in DewSnapshotText.controls(in: found.stdout).contains { $0.name == "Borrow number \(n)" } }, "all five, the last off screen", found.stdout)
       let fifth = await dew("click", try ref("Borrow number 5", in: found.stdout))
       ctx.expectEqual(fifth.status, 0, "the fifth one's button, by its ref: \(fifth.stderr)")
       // A plain look is the whole view, as ever.
-      ctx.expect(await dew("snapshot", "--all").stdout.contains("Borrow number 1"), "dew snapshot lists everything")
+      ctx.expect(await dew("snapshot", "--all").stdout.contains("Borrow number"), "dew snapshot lists everything")
+    }
+
+    s.test("dew cli: a whole page's list is a line a row with every ref and address, its long menu a line that --part opens; what's on screen folds nothing",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewTextArgs, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewTextArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew long list")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/long-list.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+
+      let whole = (await dew("snapshot", "--all")).stdout
+      _ = ctx.attach(Data(whole.utf8), name: "long-list.txt")
+      let controls = DewSnapshotText.controls(in: whole)
+      for n in 1...12 {
+        let seen = controls.filter { $0.name == "Garden tool \(n)" }
+        ctx.expectEqual(seen.map(\.address), ["/tools/garden-tool-\(n)?from=list"], "tool \(n)'s link")
+      }
+      ctx.expectEqual(controls.filter { $0.name == "Reserve" }.count, 12, "each row's button has its ref: \(whole)")
+      ctx.expectEqual(whole.components(separatedBy: "Reserve").count, 2, "its name said once: \(whole)")
+      ctx.expect(whole.contains("On loan") && whole.contains("12 rows"), "a note only one row has is there", whole)
+      ctx.expect(whole.contains("@99") && !controls.contains { $0.ref == 99 }, "the page's words don't pass for a control", whole)
+
+      // The menu: one line that says how to read it.
+      ctx.expect(!whole.contains("Department 14") && whole.contains("16 links folded"), "the long menu is a line", whole)
+      let part = try ctx.unwrap(whole.range(of: #"--part @\d+"#, options: .regularExpression).map { String(whole[$0].dropFirst(7)) }, "the ref its line names")
+      let menu = await dew("snapshot", "--part", part)
+      ctx.expectEqual(DewSnapshotText.controls(in: menu.stdout).map(\.name), (1...16).map { "Department \($0)" }, "--part: \(menu.stdout)\(menu.stderr)")
+      for (args, what) in [(["--all", "--full"], "--full folds nothing"), ([], "nor does a look at what's on screen")] {
+        let unfolded = (await dewTextArgs(["snapshot"] + args)).stdout
+        ctx.expect(DewSnapshotText.controls(in: unfolded).contains { $0.name == "Department 14" }, what, unfolded)
+      }
+      let press = await dew("click", try ctx.unwrap(controls.last { $0.name == "Reserve" }?.ref.map { "@\($0)" }, "the last row's button"))
+      let after = (await dew("snapshot", "--all")).stdout
+      ctx.expect(press.status == 0 && after.contains("Garden tool 12 is reserved"), "and a row's ref presses its own button", press.stderr + after)
+      let gone = await dew("snapshot", "--part", "@9000")
+      ctx.expect(gone.status == 1 && gone.stderr.contains("isn't on the page now"), "a ref that isn't there", gone.stderr)
     }
 
     s.test("dew cli: snapshot lists the checkboxes and radios a page draws itself, names lists by their labels and icons by their tooltips, and clicks on those refs toggle them",

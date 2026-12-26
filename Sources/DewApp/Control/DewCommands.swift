@@ -929,8 +929,8 @@ extension DewCommands {
             summary: "A page's HTML (or one element's), without hidden elements or comments (--all-text keeps them). Untrusted page content.") { dew, args in
       try await dew.text(args, html: true)
     },
-    Command(name: "snapshot", usage: "snapshot [--tab <page>] [--all] [--diff] [--max-chars n]",
-            summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. --diff: only what changed since the page's last snapshot, or all of it when it's another page or view.") { dew, args in try await dew.snapshot(args) },
+    Command(name: "snapshot", usage: "snapshot [--tab <page>] [--all] [--full] [--part <ref>] [--diff] [--max-chars n]",
+            summary: "A compact page model for agents: what's on screen (--all: the whole page) in order, its links, buttons and fields with refs for click / type (@3) and their values and states, headings, landmarks, text, and which frames it could see into. Rows of one shape (a table, a shop's cards) are lines of cells under one head, which holds what every row shares; with --all, a menu's or footer's many links are one line. --part: all of the part of the page a ref is in, such as a folded menu. --full: the whole page with nothing folded. --diff: only what changed since the page's last snapshot, or all of it when it's another page or view.") { dew, args in try await dew.snapshot(args) },
     Command(name: "elements", usage: "elements [--tab <page>] [--all] [--max-chars n] [--offset n]",
             summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
     Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--in-place] [--right] [--double] [--wait] [--settled] [--timeout s]",

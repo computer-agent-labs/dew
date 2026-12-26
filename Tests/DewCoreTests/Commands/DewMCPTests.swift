@@ -117,14 +117,15 @@ final class DewMCPTests: XCTestCase {
     XCTAssertThrowsError(try DewMCPServer.argv(for: Self.info("status"), arguments: ["offset": 1.5]))
     // A picture's JSON is short; a budget of its own has its own default, and no offset.
     XCTAssertEqual(try DewMCPServer.argv(for: Self.info("screenshot", image: true), arguments: [:]), ["screenshot"])
-    let usage = "snapshot [--tab <page>] [--all] [--diff] [--max-chars n]"
+    let usage = "snapshot [--tab <page>] [--all] [--full] [--part <ref>] [--diff] [--max-chars n]"
     let snapshot = DewCommandInfo(name: "snapshot", usage: usage, summary: "", options: DewCatalog.options(inUsage: usage), takesArguments: false,
                                   ownBudget: true)
     XCTAssertEqual(try DewMCPServer.argv(for: snapshot, arguments: [:]), ["snapshot"])
     XCTAssertEqual(try DewMCPServer.argv(for: snapshot, arguments: ["max_chars": 4000]), ["snapshot", "--max-chars", "4000"])
+    XCTAssertEqual(try DewMCPServer.argv(for: snapshot, arguments: ["part": "@3"]), ["snapshot", "--part", "@3"])
     XCTAssertThrowsError(try DewMCPServer.argv(for: snapshot, arguments: ["offset": 10]))
     let properties = try XCTUnwrap((DewMCPServer.tool(snapshot)["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
-    XCTAssertEqual(Set(properties.keys), ["tab", "all", "diff", "max_chars", "json"])
+    XCTAssertEqual(Set(properties.keys), ["tab", "all", "full", "part", "diff", "max_chars", "json"])
   }
 
   func testABatchTakesItsStepsAsData() throws {
