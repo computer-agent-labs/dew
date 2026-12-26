@@ -730,8 +730,8 @@ final class TabRow: NSView {
     // Hidden by the person (`ButtonLayout.BuiltIn.pageDone`): ⌘W and a middle click still close.
     guard shown.pageRow.shows(.pageDone) else { return false }
     // A pair's row: on its main page's half only (`PairHalfActions`).
-    if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) }
-    return (hovered || shown.tourDone) && !shown.renaming
+    if pairHalves { return (hovered || shown.fingerAtRest) && !(shown.pair?.hoveringSide ?? false) }
+    return (hovered || shown.tourDone || shown.fingerAtRest) && !shown.renaming
   }
 
   /// The row draws a pair's two halves: a side page attached, the main page not being renamed or dragged.
@@ -748,6 +748,7 @@ final class TabRow: NSView {
     // ✓ doesn't slide into its place to be clicked next.
     if hovered, orderPinned?.page == tab.id, orderPinned?.pinned == true, shown.pinned || shown.pinnable { return true }
     if isLongHovered && hovered, shown.pinned || shown.pinnable { return true }
+    if shown.fingerAtRest, shown.pinned || shown.pinnable { return true }
     guard shown.pinned else { return false }
     return hovered || shown.pinAtRest
   }
@@ -778,7 +779,8 @@ final class TabRow: NSView {
   private func layoutActions(pillRect: CGRect, end: CGFloat, titleStart: CGFloat) -> CGFloat {
     let shown = self.shown
     let renaming = shown.renaming
-    let long = isLongHovered
+    // The current row in finger mode shows them as a long hover does (`fingerAtRest`).
+    let long = isLongHovered || shown.fingerAtRest
     // A pair's row: the main page's half's own (`PairHalfActions`); ✓ and pinned pin stay immediate, ⋯ waits for row hover intent.
     let pair = pairHalves
     let mine = hovered && !(shown.pair?.hoveringSide ?? false)
@@ -799,7 +801,7 @@ final class TabRow: NSView {
     if orderPinned?.page != tab.id || !mainHovered { orderPinned = (tab.id, shown.pinned) }
     for item in layout.items(pinned: orderPinned?.pinned ?? shown.pinned) {
       switch item {
-      case .builtIn(.pageMenu): wanted.append((.action(.more), pair ? (hoverSettled && !renaming) : (long && !renaming)))
+      case .builtIn(.pageMenu): wanted.append((.action(.more), pair ? ((hoverSettled || shown.fingerAtRest) && !renaming) : (long && !renaming)))
       case .builtIn(.pagePin): wanted.append((.action(.pin), pair ? mine && (shown.pinned || orderPinned?.pinned == true) : showsPin && !renaming))
       case .builtIn(.pageDone): wanted.append((.action(.done), showsDone))
       case .command(let id) where drawnOwn.contains(id): wanted.append((.own(id), true))
@@ -1478,6 +1480,10 @@ final class TabRow: NSView {
     var renaming = false
     /// The tour's Done step or the Mark pages done tip points at this page's ✓ (`HintSystem.showsDoneForRow`).
     var tourDone = false
+    /// The current page's row while the last input was a finger (`TouchMode`): it shows at rest the actions hover shows
+    /// (✓, ⋯, the pin, the person's own), as a finger has no hover. Design rule S3: shown where they're needed, on the
+    /// row the finger is acting on.
+    var fingerAtRest = false
     var selectMode = false
     var selected = false
     var parentSelected = false
@@ -1614,6 +1620,8 @@ final class TabRow: NSView {
                           isDragPlaceholder: dragged, agentsHub: workspace?.isAgents == true)
         activeInList = active
       }
+      // Finger mode is read only by the current row: a change wakes that row alone.
+      fingerAtRest = activeInList && !preview && !row.drawOnly && TouchMode.shared.fingerMode
       highlighted = row.isHighlighted
       sideSection = row.section == .side
       self.dragged = dragged

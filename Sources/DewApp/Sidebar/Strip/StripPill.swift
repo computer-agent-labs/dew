@@ -684,7 +684,8 @@ final class StripPill: NSView, NSTextFieldDelegate {
     // The trailing part: the ▾ count, or (hovered, no count, not a pair) the close.
     var trailing = bounds.width - padding
     let showsCount = !iconOnly && l.hasCount
-    let showsClose = !iconOnly && !l.hasCount && !paired && hovering && closablePage != nil
+    // The current pill shows it at rest while the last input was a finger (`TouchMode`): a finger has no hover.
+    let showsClose = !iconOnly && !l.hasCount && !paired && (hovering || (selected && TouchChrome.fingerModeNow)) && closablePage != nil
     capsule.isHidden = !showsCount
     chevron.isHidden = !showsCount
     count.isHidden = !showsCount || l.renaming
@@ -877,8 +878,9 @@ final class StripPill: NSView, NSTextFieldDelegate {
     let wasPressed = pressed
     pressed = false
     if owner?.pressUp(self, event) == true { return }
-    guard wasPressed else { return }
     let point = convert(event.locationInWindow, from: nil)
+    // Let go off the pill, it's no click (a finger's hold lets its press go off every view: `TouchChrome`).
+    guard wasPressed, bounds.contains(point) else { return }
     if !countButton.isHidden, countButton.frame.contains(point) {
       toggleOpen()
     } else if !closeButton.isHidden, closeButton.frame.contains(point) {

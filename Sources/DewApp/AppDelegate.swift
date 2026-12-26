@@ -1431,12 +1431,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 #endif
   }
 
-  /// What every browser window gets once built: sidebar drags, the edge reveal, held-⌘ badges, its keys through the
+  /// What every browser window gets once built: sidebar drags, the edge reveal, a finger's touch (`TouchChrome`), held-⌘ badges, its keys through the
   /// keyboard pipeline, and the shortcut mode for its focus state.
   private func configure(_ app: AppState, _ controller: MainWindowController) {
     guard let window = controller.window as? MainWindow else { return }
     app.dragController.window = window
     app.edgeReveal.install(on: window)
+    TouchChrome.attach(window)
     app.commandHold.install()
     app.workspaceRow.install()
     app.nowPlaying.install()

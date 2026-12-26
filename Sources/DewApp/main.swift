@@ -51,7 +51,16 @@ final class DewApplication: DewEngineApplication {
   nonisolated(unsafe) static private(set) var eventInDispatch: NSEvent?
 
   // Pointer action: new-workspace-click-outside
-  override func sendEvent(_ event: NSEvent) {
+  override func sendEvent(_ incoming: NSEvent) {
+    // A touch display's finger on Dew's own views (`TouchChrome`): its emulated moves give no hover, a hold's own events
+    // stand in for the emulation's, a press beside a small target goes to it. A mouse's events pass as they came.
+    var routed = incoming
+    switch MainActor.assumeIsolated({ TouchChrome.route(incoming) }) {
+    case .drop: return
+    case .replace(let event): routed = event
+    case .pass: break
+    }
+    let event = routed
     let outer = Self.eventInDispatch
     Self.eventInDispatch = event
     defer { Self.eventInDispatch = outer }

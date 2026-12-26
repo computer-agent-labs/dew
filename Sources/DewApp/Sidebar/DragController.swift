@@ -48,10 +48,13 @@ final class DragController {
   var isDragging: Bool { app.sidebar.isDragging }
 
   // MARK: Start
+  //
+  // A plain finger drag on a touch display picks nothing up: the list scrolls by touch instead, and a finger's hold picks
+  // up (`TouchChrome.blocksPickUp`).
 
   func beginTabDrag(_ tab: BrowserTab, adoptingHoverSplit: Bool = false, existingSession: TabDragSession? = nil,
                     startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true, fromStrip: Bool = false) {
-    guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
+    guard !app.sidebar.isDragging, let window, tab.workspace != nil, !TouchChrome.blocksPickUp else { return }
     // A thread's chat stays first in its folder, in Agents: it isn't picked up.
     if tab.dewPage == .agentThread, tab.workspace?.isAgents == true { return }
     isStripOriginDrag = fromStrip
@@ -130,7 +133,7 @@ final class DragController {
 
   private func beginGroupDrag(_ session: TabDragSession, preview: PreviewSubject,
                               startedAt: CFTimeInterval? = nil, trackCurrentEvent: Bool = true) {
-    guard let window else { return }
+    guard let window, !TouchChrome.blocksPickUp else { return }
     tabDragStart = startedAt ?? clock()
     session.draggingTab?.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
@@ -141,7 +144,7 @@ final class DragController {
   }
 
   func beginWorkspaceDrag(_ workspace: Workspace) {
-    guard !app.sidebar.isDragging, let window, !workspace.isSpecial else { return }
+    guard !app.sidebar.isDragging, let window, !workspace.isSpecial, !TouchChrome.blocksPickUp else { return }
     let session = WorkspaceDragSession(draggingWorkspace: workspace, in: app.library, drawn: app.drawnWorkspaces)
     app.sidebar.workspaceDrag = session
     app.layout.isDraggingSidebarItem = true
@@ -152,7 +155,7 @@ final class DragController {
 
   /// A favorite tile to another place of its set.
   func beginFavoriteDrag(_ tab: BrowserTab) {
-    guard !app.sidebar.isDragging, let window, let session = FavoriteDragSession(draggingFavorite: tab) else { return }
+    guard !app.sidebar.isDragging, let window, !TouchChrome.blocksPickUp, let session = FavoriteDragSession(draggingFavorite: tab) else { return }
     app.sidebar.favoriteDrag = session
     app.layout.isDraggingSidebarItem = true
     strip?.row.drag.beginExternal(tab: tab, favorite: true, startedAt: clock(), app: app)
