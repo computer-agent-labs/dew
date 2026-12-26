@@ -1,0 +1,87 @@
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -38,6 +38,7 @@
+ #include "base/system/sys_info.h"
+ #include "build/branding_buildflags.h"
+ #include "build/build_config.h"
++#include "cef/libcef/features/features.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/app/vector_icons/vector_icons.h"
+ #include "chrome/browser/app_mode/app_mode_utils.h"
+@@ -6105,10 +6106,16 @@
+   }
+ 
+   // Lens preparation
++#if !BUILDFLAG(ENABLE_CEF)
+   if (lens::features::GetShouldIssuePreconnectForLens()) {
+     IssuePreconnectionToUrl(lens::features::GetPreconnectKeyForLens(),
+                             lens::features::GetHomepageURLForLens());
+   }
++#else
++  // CEF embedders (such as Dew) build their own context menu; never let
++  // right-click preparation preconnect to Google ahead of time. Explicit
++  // Lens commands still work when kept.
++#endif
+   if (lens::features::GetShouldIssueProcessPrewarmingForLens() &&
+       !base::SysInfo::IsLowEndDevice()) {
+     content::SpareRenderProcessHostManager::Get().WarmupSpare(browser_context_);
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu_unittest.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu_unittest.cc
+@@ -1991,10 +1991,16 @@
+       menu.GetMenuModelAndItemIndex(IDC_CONTENT_CONTEXT_SEARCHLENSFORIMAGE);
+   ASSERT_TRUE(model_and_index);
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // CEF skips the right-click Lens preconnect before the embedder's menu.
++  base::RunLoop().RunUntilIdle();
++  EXPECT_TRUE(last_preresolved_url().is_empty());
++#else
+   base::RunLoop run_loop;
+   preresolved_finished_closure() = run_loop.QuitClosure();
+   run_loop.Run();
+   ASSERT_EQ(last_preresolved_url().spec(), "https://lens.google.com/");
++#endif
+ }
+ 
+ // Verify that the adding the Lens region search option to the menu
+@@ -2019,10 +2025,40 @@
+   ASSERT_TRUE(model_and_index);
+   EXPECT_TRUE(menu.IsItemPresent(IDC_CONTENT_CONTEXT_LENS_REGION_SEARCH));
+ 
++#if BUILDFLAG(ENABLE_CEF)
++  // CEF skips the right-click Lens preconnect before the embedder's menu.
++  base::RunLoop().RunUntilIdle();
++  EXPECT_TRUE(last_preresolved_url().is_empty());
++#else
+   base::RunLoop run_loop;
+   preresolved_finished_closure() = run_loop.QuitClosure();
+   run_loop.Run();
+   ASSERT_EQ(last_preresolved_url().spec(), "https://lens.google.com/");
++#endif
+ }
+ 
++#if BUILDFLAG(ENABLE_CEF)
++// Verify that disabling LensStandalone (Dew's shipped config, where the
++// preconnect param falls back to its default true) still issues no preconnect
++// to lens.google.com on right-click in CEF.
++TEST_F(RenderViewContextMenuPrefsTest,
++       LensImageSearchWithLensStandaloneDisabledDoesNotPreconnectOnCef) {
++  BeginPreresolveListening();
++  base::test::ScopedFeatureList features;
++  features.InitWithFeatures(
++      {}, {lens::features::kLensStandalone, lens::features::kLensOverlay});
++  SetUserSelectedDefaultSearchProvider("https://www.google.com",
++                                       /*supports_image_search=*/true);
++  content::ContextMenuParams params = CreateParams(MenuItem::IMAGE);
++  params.has_image_contents = true;
++  TestRenderViewContextMenu menu(*web_contents()->GetPrimaryMainFrame(),
++                                 params);
++  menu.SetBrowser(GetBrowser());
++  menu.Init();
++
++  base::RunLoop().RunUntilIdle();
++  EXPECT_TRUE(last_preresolved_url().is_empty());
++}
++#endif
++
+ TEST_F(RenderViewContextMenuPrefsTest, LensImageSearchIssuesProcessPrewarming) {

@@ -20,7 +20,13 @@ engine build: give an update the exact name, and a new patch a new number. Dev e
 Older release tooling refuses any pending patch named like a top-level one: it says to rename or remove the pending
 copy, and builds no official engine for the whole pending set, new patches included, until that patch goes.
 
-Nothing is waiting now. `0026-COVERAGE.md` stays here, which code links to.
+Waiting now (`0026-COVERAGE.md` stays here too, which code links to):
+
+- `0114-no-lens-preconnect-on-cef.patch` (one Chromium file and its unit tests): a right click on a picture or a video
+  no longer connects to `lens.google.com`. While Chromium prepares its context menu it opens a connection to Google Lens
+  ahead of time, before the embedder is asked for its own menu, and no feature switch stops it: with `LensStandalone`
+  off, the setting falls back to its default, which is on. With CEF the call is left out. A Lens search someone asks for
+  still works. No export: the app does nothing differently. Without it the connection is made, as before.
 
 On 2026-12-26: 0113 (an extension's offscreen document can open a window, as in Chrome) moved to the top level, with the
 official 158 engine that holds it (`4C4C440A-5555-3144-A1D6-72273C08834A`, and `4C4C44CA-5555-3144-A1FC-9AA7870DC6A9`
