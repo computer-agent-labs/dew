@@ -1153,6 +1153,34 @@ extension UISuites {
       ctx.expect(gone.status == 1 && gone.stderr.contains("isn't on the page now"), "a ref that isn't there", gone.stderr)
     }
 
+    s.test("dew cli: snapshot gives ordinary paragraphs, headings, links and notes to their last word, marks what it cuts and by how much, and --full has every word but the masked ones",
+           timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewTextArgs, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewTextArgs(args) }
+      let ws = await d.e2eCreateWorkspace(title: "Dew long words")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/dew/long-words.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+
+      let whole = (await dew("snapshot", "--all")).stdout
+      _ = ctx.attach(Data(whole.utf8), name: "long-words.txt")
+      for end in ["and the heading ends here", "except on the last Friday", "read the late rule", "signed by the keeper"] {
+        ctx.expect(whole.contains(end), "to its last word: \(end)", whole)
+      }
+      ctx.expect(!whole.contains("and so the history ends"), "one of 5,000 characters is cut", whole)
+      ctx.expectEqual(whole.components(separatedBy: "\n").filter { $0.hasSuffix(" characters: --full)") }.count, 1, "and says so on its line: \(whole)")
+      let full = (await dew("snapshot", "--full", "--max-chars", "40000")).stdout
+      ctx.expect(full.contains("and so the history ends") && !full.contains(" characters: --full)"), "--full has it all", full)
+      ctx.expect(!whole.contains("4417") && !full.contains("4417") && full.contains("your code is"), "masked text far into a name stays masked", full)
+      // The longer name is what's listed, and its ref still presses.
+      let card = try ctx.unwrap(DewSnapshotText.controls(in: whole).first { $0.name.hasSuffix("read the late rule") }?.ref, "the card's ref")
+      let pressed = await dew("click", "@\(card)")
+      ctx.expect(pressed.status == 0, "a ref with a long name is still itself", pressed.stderr)
+    }
+
     s.test("dew cli: snapshot lists the checkboxes and radios a page draws itself, names lists by their labels and icons by their tooltips, and clicks on those refs toggle them",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

@@ -198,7 +198,7 @@ extension DewCommands {
 
   /// The roles and names of snapshot items with refs.
   static func readings(_ items: [DewSnapshot.Item]) -> [Int: DewRefReading] {
-    Dictionary(items.compactMap { item in item.ref.map { ($0, DewRefReading(role: item.role, name: item.name)) } }, uniquingKeysWith: { _, last in last })
+    Dictionary(items.compactMap { item in item.ref.map { ($0, DewRefReading(role: item.role, name: item.reading ?? item.name)) } }, uniquingKeysWith: { _, last in last })
   }
 
   /// What a ref's node reads as now, the way the snapshot listed it (`roleOf(el) || 'clickable'`, `nameOf`): JS, `el`
@@ -285,7 +285,8 @@ extension DewCommands {
   /// enough), and points through frames and shadow roots.
   static let pageHelpers = #"""
     // Never half of an emoji: a lone surrogate doesn't survive the trip back as JSON.
-    const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); if (s.length <= n) return s; const t = s.slice(0, n - 1); return (/[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t) + '…'; };
+    const wordsOf = s => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    const clip = (s, n) => { s = wordsOf(s); if (s.length <= n) return s; const t = s.slice(0, n - 1); return (/[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t) + '…'; };
     const styleOf = el => el.ownerDocument.defaultView.getComputedStyle(el);
     \#(maskedText)
     const INPUT_ROLES = { button: 'button', submit: 'button', reset: 'button', image: 'button', file: 'button', color: 'button',
@@ -312,10 +313,10 @@ extension DewCommands {
     // every option a list has (innerText gives them all), and `self` says nothing (the accessible-name rule for controls
     // embedded in a label). A label holding no other control, and not a list it names, is its innerText, as before
     // (innerText leaves out what a field holds, not a list's options; and gives a hidden label's text).
-    const labelText = (l, self) => {
+    const labelText = (l, self, limit) => {
       const others = l.querySelectorAll ? [...l.querySelectorAll(EMBEDDED)].some(k => k !== self) : false;
       const list = !!self && (self.tagName === 'SELECT' || /^(listbox|combobox)$/.test(roleOf(self))) && composedContains(l, self) && self.tagName !== 'INPUT';
-      if (!others && !list) return textOf(l);
+      if (!others && !list) return textOf(l, limit);
       if (masked(l)) return '••••';
       const parts = [];
       const walk = n => {
@@ -336,7 +337,7 @@ extension DewCommands {
             if (masked(k)) parts.push('••••'); else walk(k);
             if (block) parts.push(' ');
           } else {
-            parts.push(block ? ' ' + textOf(k) + ' ' : textOf(k));
+            parts.push(block ? ' ' + textOf(k, limit) + ' ' : textOf(k, limit));
           }
         }
       };
@@ -345,20 +346,22 @@ extension DewCommands {
     };
     // Tooltip text a page keeps in an attribute once its tooltip script takes `title` away (Bootstrap's, Tippy's).
     const TOOLTIP_ATTRS = ['data-bs-original-title', 'data-original-title', 'data-tippy-content', 'data-tooltip'];
-    const nameOf = (el, role) => {
+    const nameOf = (el, role) => clip(wholeName(el, role), 80);
+    // `limit`: how much of what's in it is looked at for masked text (`textOf`): a name said longer needs more.
+    const wholeName = (el, role, limit) => {
       const doc = el.ownerDocument, tag = el.tagName;
       const by = el.getAttribute('aria-labelledby');
-      let n = by ? by.split(/\s+/).map(id => { const t = doc.getElementById(id); return !t ? '' : t === el ? textOf(t) : labelText(t, el); }).join(' ') : '';
+      let n = by ? by.split(/\s+/).map(id => { const t = doc.getElementById(id); return !t ? '' : t === el ? textOf(t, limit) : labelText(t, el, limit); }).join(' ') : '';
       n = n || el.getAttribute('aria-label') || '';
       const field = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
       if (!n.trim() && field && el.labels && el.labels.length) {
         // The labels that are drawn, when one is: a hidden one's words aren't on the page.
         const all = [...el.labels], shown = all.filter(drawn);
-        n = (shown.length ? shown : all).map(l => labelText(l, el)).join(' ');
+        n = (shown.length ? shown : all).map(l => labelText(l, el, limit)).join(' ');
       }
       if (!n.trim() && tag === 'INPUT' && ['button', 'submit', 'reset'].includes(el.type)) n = el.value || (el.type === 'submit' ? 'Submit' : el.type === 'reset' ? 'Reset' : '');
       if (!n.trim() && ((tag === 'INPUT' && el.type === 'image') || tag === 'IMG' || tag === 'AREA')) n = el.alt || '';
-      if (!n.trim() && !field && role !== 'textbox') n = textOf(el) || '';
+      if (!n.trim() && !field && role !== 'textbox') n = textOf(el, limit) || '';
       if (!n.trim() && !field) {
         const inner = el.querySelector && el.querySelector('img[alt], [aria-label], svg title');
         if (inner) n = inner.getAttribute('alt') || inner.getAttribute('aria-label') || inner.textContent || '';
@@ -367,10 +370,10 @@ extension DewCommands {
       if (!n.trim() && checkable(el)) {
         // A checkbox the page draws next to a label that names nothing (TodoMVC's): that label.
         for (const s of [el.nextElementSibling, el.previousElementSibling]) {
-          if (!n.trim() && s && s.tagName === 'LABEL' && !s.control) n = textOf(s);
+          if (!n.trim() && s && s.tagName === 'LABEL' && !s.control) n = textOf(s, limit);
         }
       }
-      if (n.trim() || field) return clip(n, 80);
+      if (n.trim() || field) return n;
       // Nothing else names a button or an icon: what the page shows on hover or says to describe it. Never a field's (a
       // hint or an error isn't its label), and never guessed from class names or file names.
       if (el.querySelector) {
@@ -379,13 +382,13 @@ extension DewCommands {
       }
       for (const a of TOOLTIP_ATTRS) if (!n.trim()) n = el.getAttribute(a) || '';
       const described = el.getAttribute('aria-describedby');
-      if (!n.trim() && described) n = described.split(/\s+/).map(id => { const t = doc.getElementById(id); return t && t !== el ? textOf(t) : ''; }).join(' ');
+      if (!n.trim() && described) n = described.split(/\s+/).map(id => { const t = doc.getElementById(id); return t && t !== el ? textOf(t, limit) : ''; }).join(' ');
       if (!n.trim()) {
         // A tooltip in it or right after it.
         const tip = (el.querySelector && el.querySelector('[role=tooltip]')) || (el.nextElementSibling && el.nextElementSibling.matches('[role=tooltip]') ? el.nextElementSibling : null);
-        if (tip) n = textOf(tip);
+        if (tip) n = textOf(tip, limit);
       }
-      return clip(n, 80);
+      return n;
     };
     // A checkbox or radio the page draws itself, its own input hidden: transparent over the page's drawing (GOV.UK's
     // radios, TodoMVC's toggles), clipped or 1px for screen readers, off the page, or display:none, with a label that
@@ -477,32 +480,34 @@ extension DewCommands {
       || /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/i.test(el.getAttribute('autocomplete') || '')
       || cardField(el)
       || masked(el);
-    const valueOf = (el, role) => {
+    // `most`: how much of it, when not the usual few words.
+    const valueOf = (el, role, most) => {
       const tag = el.tagName;
       if (tag === 'INPUT') {
         const t = (el.type || 'text').toLowerCase();
         if (['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'hidden'].includes(t)) return undefined;
         if (secretField(el)) return el.value ? '••••' : '';
-        if (t === 'file') return clip([...(el.files || [])].map(f => f.name).join(', '), 80);
-        return clip(el.value, 80);
+        if (t === 'file') return clip([...(el.files || [])].map(f => f.name).join(', '), most || 80);
+        return clip(el.value, most || 80);
       }
-      if (tag === 'TEXTAREA') return secretField(el) ? (el.value ? '••••' : '') : clip(el.value, 120);
-      if (tag === 'SELECT') return clip([...el.selectedOptions].map(o => o.label || o.text).join(', '), 80);
-      if (role === 'textbox' && el.isContentEditable) return secretField(el) ? (textOf(el).trim() ? '••••' : '') : clip(textOf(el), 120);
+      if (tag === 'TEXTAREA') return secretField(el) ? (el.value ? '••••' : '') : clip(el.value, most || 120);
+      if (tag === 'SELECT') return clip([...el.selectedOptions].map(o => o.label || o.text).join(', '), most || 80);
+      if (role === 'textbox' && el.isContentEditable) return secretField(el) ? (textOf(el).trim() ? '••••' : '') : clip(textOf(el, most), most || 120);
       const v = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow');
-      return v === null ? undefined : clip(v, 40);
+      return v === null ? undefined : clip(v, most || 40);
     };
     // A drop-down list's choices, as a person picks them (`dew select` takes their text): a <select>'s (in option groups
     // too; not the hidden ones), or a custom list's `role=option`s while it's closed, from the listbox it controls or
     // owns (aria-controls, aria-owns) or holds, when that is in the page. An open one's options are listed as controls
     // with refs of their own, so they aren't said twice. Nothing from a list drawn masked. At most 40 (`DewSnapshot.optionsShown`);
-    // `om` counts the rest.
-    const optionsOf = (el, role) => {
+    // `om` counts the rest. `c`: its text is cut short. `full`: all of each and of them.
+    const optionsOf = (el, role, full) => {
+      const said = s => { const t = clip(s, full ? Infinity : 80); return { t, c: t !== wordsOf(s) }; };
       if (masked(el)) return undefined;
       let found;
       if (el.tagName === 'SELECT') {
         found = [...el.options].filter(o => !o.hidden)
-          .map(o => ({ t: clip(o.label || o.text, 80), x: o.disabled || (o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) }));
+          .map(o => ({ ...said(o.label || o.text), x: o.disabled || (o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) }));
       } else if (role === 'combobox' || role === 'listbox') {
         const doc = el.ownerDocument, lists = [el];
         for (const attr of ['aria-controls', 'aria-owns']) {
@@ -511,9 +516,9 @@ extension DewCommands {
         const opts = [];
         for (const l of lists) for (const o of l.querySelectorAll('[role=option]')) if (!opts.includes(o)) opts.push(o);
         if (!opts.length || opts.some(o => drawn(o) && o.getBoundingClientRect().height > 1)) return undefined;
-        found = opts.map(o => ({ t: clip(o.getAttribute('aria-label') || o.textContent, 80), x: o.getAttribute('aria-disabled') === 'true' }));
+        found = opts.map(o => ({ ...said(o.getAttribute('aria-label') || o.textContent), x: o.getAttribute('aria-disabled') === 'true' }));
       } else return undefined;
-      const out = found.slice(0, 40).map(o => o.x ? o : { t: o.t });
+      const out = (full ? found : found.slice(0, 40)).map(o => ({ t: o.t, x: o.x || undefined, c: o.c || undefined }));
       return { opts: out, more: found.length - out.length };
     };
     const statesOf = (el, active) => {
@@ -620,10 +625,10 @@ extension DewCommands {
   /// The page model `DewSnapshot` reads: what's shown, in document order, with landmarks and frames holding what's in
   /// them. One walk over the DOM, flat tree (shadow roots, slots) and frames Dew can see into, reading each element's
   /// computed style and box once; hidden text (`display:none`, `visibility:hidden`, transparent, zero-size or clipped
-  /// away, off the page) is left out. `prev`: refs whose fate `--diff` asks about.
-  static func snapshotScript(start: Int, ceiling: Int, all: Bool, previous: [Int]) -> String {
+  /// away, off the page) is left out. `prev`: refs whose fate `--diff` asks about. `full`: every word (`DewSnapshot.wordsMost`).
+  static func snapshotScript(start: Int, ceiling: Int, all: Bool, full: Bool, previous: [Int]) -> String {
     #"""
-    ((all, prev) => {
+    ((all, full, prev) => {
       const t0 = performance.now();
       \#(refRegistry(start: start, ceiling: ceiling))
       \#(pageHelpers)
@@ -667,15 +672,29 @@ extension DewCommands {
       let pending = '', pendingDepth = 0, pendingNotice = false;
       let pendingAt = null, lost = 0;
       \#(Self.rowPlaces)
+      // The words said of `s`, and how many characters weren't.
+      const MOST = full ? Infinity : \#(DewSnapshot.wordsMost);
+      const saying = s => { const t = clip(s, MOST), whole = wordsOf(s).length; return { t, x: whole > MOST ? whole - t.length + 1 : undefined }; };
+      // A control's name, longer than the few words its ref is checked by (`readingOf`) when it has more. Where a clickable
+      // box's own words are listed under it (`inside`), they aren't its name too.
+      const naming = (el, role, inside) => {
+        const short = nameOf(el, role);
+        if (short.length < 80 || (inside && short === clip(textOf(el), 80))) return { name: short };
+        const whole = wordsOf(wholeName(el, role, Infinity));
+        // Looked at to its end, a hidden label with masked words in it says nothing: the few words are all there is.
+        if (!whole.startsWith(short.replace(/…$/, ''))) return { name: short };
+        const { t, x } = saying(whole);
+        return { name: t, x, rd: t === short ? undefined : short };
+      };
       const addText = (name, d, n, el, rows, cut) => {
         if (texts >= MAX_TEXTS) { lost++; return; }
         texts++;
         push({ k: 't', d, name, n: n || undefined, x: cut || undefined }, el, rows);
       };
       const flush = () => {
-        const whole = pending.replace(/\s+/g, ' ').trim(), t = clip(whole, 200);
+        const { t, x } = saying(pending);
         pending = '';
-        if (t) addText(t, pendingDepth, pendingNotice, pendingAt, pendingRows, whole.length > 200 ? whole.length - 199 : 0);
+        if (t) addText(t, pendingDepth, pendingNotice, pendingAt, pendingRows, x);
       };
       const kids = node => {
         const root = node.nodeType === 1 ? shadowOf(node) : null;
@@ -728,7 +747,7 @@ extension DewCommands {
         flush();
         if (el.ownerDocument === document) topControls++;
         const role = roleOf(el);
-        const item = { k: 'c', d: c.depth, ref: refOf(el), role, name: nameOf(el, role), st: statesOf(el, active) };
+        const item = { k: 'c', d: c.depth, ref: refOf(el), role, ...naming(el, role), st: statesOf(el, active) };
         if (!inView) item.off = true;
         push(item, el, c.rows);
         listed.set(el, item);
@@ -795,10 +814,10 @@ extension DewCommands {
           if (shows && !listed.has(el)) {
             flush();
             if (el.ownerDocument === document) topControls++;
-            const item = { k: 'c', d: c.depth, ref: refOf(el), role: role || 'clickable', name: nameOf(el, role), st: statesOf(el, active) };
-            const value = valueOf(el, role);
-            if (value !== undefined) item.value = value;
-            const options = optionsOf(el, role);
+            const item = { k: 'c', d: c.depth, ref: refOf(el), role: role || 'clickable', ...naming(el, role, generic), st: statesOf(el, active) };
+            const value = valueOf(el, role, Infinity);
+            if (value !== undefined) { const { t, x } = saying(value); item.value = t; item.vx = x; }
+            const options = optionsOf(el, role, full);
             if (options) { item.opts = options.opts; if (options.more) item.om = options.more; }
             if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
             if (!inView) item.off = true;
@@ -818,7 +837,8 @@ extension DewCommands {
             flush();
             const level = tag[0] === 'H' && tag.length === 2 ? +tag[1] : (+el.getAttribute('aria-level') || 2);
             apart = true;
-            push({ k: 'h', d: c.depth, lvl: level, name: clip(textOf(el), 120), off: !inView || undefined }, el, c.rows);
+            const { t, x } = saying(textOf(el, Infinity));
+            push({ k: 'h', d: c.depth, lvl: level, name: t, x, off: !inView || undefined }, el, c.rows);
           }
           next.mode = 2;
           walkKids(el, next);
@@ -905,10 +925,10 @@ extension DewCommands {
       // Nodes the page has let go of: their numbers stay this document's (`spans`), their entries go.
       for (const [n, r] of R.refs) if (!r.deref()) R.refs.delete(n);
       return { doc: R.doc, next: R.next, url: location.href, title: document.title, viewport: [vw, vh], dpr: devicePixelRatio,
-               scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, items, more, alive, lost,
+               scrollX: Math.round(scrollX), scrollY: Math.round(scrollY), scrollHeight: document.documentElement.scrollHeight, all, full, items, more, alive, lost,
                groups: groups.map(saidGroup),
                closed: mayHide.filter(el => unread && unread.has(el)).length, hosts: askShadows(\#(Self.shadowHostsAsked)), visited, ms: Math.round((performance.now() - t0) * 10) / 10 };
-    })(\#(all), \#(previous))
+    })(\#(all), \#(full), \#(previous))
     """#
   }
 
@@ -1045,11 +1065,12 @@ extension DewCommands {
     let previous = lastSnapshots[key]
     // Changes since a look at the whole page are the whole page's, and since one at what showed, what shows.
     let all = args.has("all") || args.has("full") || part != nil || (args.has("diff") && previous?.all == true)
+    let full = args.has("full") || (args.has("diff") && previous?.full == true)
     // The pop-ups open over the page are said after it: they're pages of their own (`--tab popup-<id>`).
     return notingLookalike(notingOpenPopups(try await answering(page) { [self] in
-      var snapshot = try await look(page, browser, all: all, asked: previous.map { $0.items.compactMap(\.ref) } ?? [])
+      var snapshot = try await look(page, browser, all: all, full: full, asked: previous.map { $0.items.compactMap(\.ref) } ?? [])
       // `--diff` on another page, or another view of this one, says all of it: what's off screen too.
-      if args.has("diff"), !snapshot.all, !(previous.map(snapshot.isView) ?? false) { snapshot = try await look(page, browser, all: true, asked: []) }
+      if args.has("diff"), !snapshot.all, !(previous.map(snapshot.isView) ?? false) { snapshot = try await look(page, browser, all: true, full: full, asked: []) }
       // What's kept for closed pages goes (a big page's snapshot isn't small).
       if let app = try? app {
         lastSnapshots = lastSnapshots.filter { UUID(uuidString: String($0.key.prefix(36))).flatMap { app.tab($0) } != nil }
@@ -1094,10 +1115,10 @@ extension DewCommands {
 
   /// One look at the page: Dew's walk of it, again with the closed shadow roots it asked about (one may hold another), then
   /// the frames only the engine can read.
-  private func look(_ page: TabSummary, _ browser: any BrowserHandle, all: Bool, asked: [Int]) async throws -> DewSnapshot {
+  private func look(_ page: TabSummary, _ browser: any BrowserHandle, all: Bool, full: Bool, asked: [Int]) async throws -> DewSnapshot {
     func walk() async throws -> (snapshot: DewSnapshot, hosts: Int) {
       let answer = try await givingRefs { [self] start, ceiling in
-        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, ceiling: ceiling, all: all, previous: asked))
+        try await evaluateInDewWorld(browser, Self.snapshotScript(start: start, ceiling: ceiling, all: all, full: full, previous: asked))
       }
       guard let json = answer as? [String: Any], let scripted = DewSnapshot(json: json) else { throw Failure("the page has no document yet") }
       return (scripted, (json["hosts"] as? NSNumber)?.intValue ?? 0)
@@ -1144,7 +1165,7 @@ extension DewCommands {
       }
       engineFramesQuietUntil[pageID] = nil
       let view = DewSnapshot.EngineView(devicePixelRatio: snapshot.devicePixelRatio, scrollX: snapshot.scrollX, scrollY: snapshot.scrollY)
-      var filled = snapshot.filling(DewSnapshot.engineFrames(read, all: snapshot.all, view: view))
+      var filled = snapshot.filling(DewSnapshot.engineFrames(read, all: snapshot.all, full: snapshot.full, view: view))
       filled.engineCost = ["callMs": (Date().timeIntervalSince(began) * 10_000).rounded() / 10]
       return filled
     }
@@ -1156,7 +1177,7 @@ extension DewCommands {
     guard let page = try? AnnotatedPage(proto: reply.proto) else { return snapshot }
     let mapping = Date()
     let view = DewSnapshot.EngineView(devicePixelRatio: snapshot.devicePixelRatio, scrollX: snapshot.scrollX, scrollY: snapshot.scrollY)
-    var filled = snapshot.filling(DewSnapshot.engineFrames(page, all: snapshot.all, view: view))
+    var filled = snapshot.filling(DewSnapshot.engineFrames(page, all: snapshot.all, full: snapshot.full, view: view))
     let done = Date()
     func ms(_ from: Date, _ to: Date) -> Double { (to.timeIntervalSince(from) * 10_000).rounded() / 10 }
     filled.engineCost = ["engineMs": (reply.engineMilliseconds * 10).rounded() / 10, "callMs": ms(began, mapping),

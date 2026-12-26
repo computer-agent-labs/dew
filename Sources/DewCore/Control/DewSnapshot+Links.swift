@@ -33,11 +33,12 @@ public enum DewSnapshotText {
 
   /// `@3 link "Pricing" → /pricing @4 button "Go"`: the controls of a line that isn't a row's.
   private static func plain(_ line: String) -> [Control] {
-    var found: [Control] = [], words = Words(line), current: Control?
+    var found: [Control] = [], words = Words(line), current: Control?, listed = false
     func close() { if let control = current { found.append(control) }; current = nil }
     while let word = words.next() {
       if word.hasPrefix("@"), let ref = Int(word.dropFirst()) {
         close()
+        listed = false
         current = Control(ref: ref, name: "")
         _ = words.next()
       } else if word == "→" {
@@ -46,8 +47,9 @@ public enum DewSnapshotText {
       } else if word == "=" {
         _ = words.next()
       } else if word == "options:" {
-        break
-      } else if word.hasPrefix("\""), current != nil, current!.name.isEmpty, current!.address == nil {
+        // Quoted, with bars between: none is a name. What's after them on the line starts with its ref.
+        listed = true
+      } else if word.hasPrefix("\""), !listed, current != nil, current!.name.isEmpty, current!.address == nil {
         current!.name = unquoted(word)
       }
     }
@@ -78,6 +80,12 @@ public enum DewSnapshotText {
     var at = start + 1
     while at < characters.count, characters[at] != "\"" { at += characters[at] == "\\" ? 2 : 1 }
     return min(at + 1, characters.count)
+  }
+
+  /// `words` without the mark that some were cut (`DewSnapshot.more`). A page's own that end like it are quoted.
+  static func unmarked(_ words: String) -> String {
+    guard words.hasSuffix(DewSnapshot.moreEnd), let open = words.range(of: " (+", options: .backwards) else { return words }
+    return String(words[..<open.lowerBound])
   }
 
   static func unquoted(_ words: String) -> String {
@@ -178,6 +186,7 @@ public enum DewSnapshotText {
       let states = words[open.upperBound...]
       if states.first?.isLetter == true { words = String(words[..<open.lowerBound]) }
     }
+    words = unmarked(words)
     if words.first == " " { words.removeFirst() }
     if !words.isEmpty { cell.words = unquoted(words) }
     return cell
@@ -191,7 +200,7 @@ public enum DewSnapshotText {
       guard columns.indices.contains(i), cells[i] != nil, depth < 3 else { return "" }
       let template = columns[i].name
       guard columns[i].kind == .control else {
-        let said = unquoted(cells[i]!)
+        let said = unquoted(unmarked(cells[i]!))
         return template.map { $0.replacingFirst("{}", with: said) } ?? said
       }
       let said = own[i]?.words

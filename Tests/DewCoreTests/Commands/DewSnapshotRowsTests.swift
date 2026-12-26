@@ -78,6 +78,14 @@ final class DewSnapshotRowsTests: XCTestCase {
       ("rows, then a button that isn't one of them", placed((0..<5).map { i in [link(500 + i, "Page \(i)", "/\(i)", depth: 0)] }) + [button(520, "Go", depth: 0)], [.init()]),
       ("a first cell of words the head has a part of",
        placed((0..<6).map { i in [text("Garden tool \(i)"), link(700 + i, "Garden tool \(i)", "/tools/garden-tool-\(i)")] }), [.init()]),
+      ("a list's options, then a link on its line", {
+        var list = Item(kind: .control, depth: 1, ref: 800, role: "combobox", name: "Show", value: "Any")
+        list.options = [.init("Any"), .init("Paid", disabled: true), .init("@9 button")]
+        list.moreOptions = 3
+        var sort = link(801, "Sort by paid", "/?sort=paid")
+        sort.glued = true
+        return [list, sort]
+      }(), []),
       ("addresses cut short", placed((0..<5).map { i in [link(600 + i, "Long \(i)", "/long/\(i)/aaaaaaaaaaaa…")] }), [.init()]),
     ]
     for (what, items, groups) in cases {
@@ -144,6 +152,11 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertTrue(cut.text.contains("\(rows.count) of 40 rows (the others didn't fit): "), cut.text)
     XCTAssertEqual(cut.dropped, 40 - rows.count)
     XCTAssertEqual(DewSnapshotText.addresses(in: cut.text), (0..<rows.count).map { "/things/\($0)" })
+    // The page says how many there are in all, too.
+    let part = snapshot(items, groups: [.init(total: 840)]).text(maxChars: 900).text
+    XCTAssertTrue(part.contains(" of 40 rows here of 840 (the others didn't fit): "), part)
+    XCTAssertEqual(DewSnapshotText.addresses(in: part).first, "/things/0", part)
+    XCTAssertFalse(DewSnapshotText.addresses(in: part).contains { !$0.hasPrefix("/things/") }, part)
   }
 
   /// Rows alike only in their boxes (a label, then a field, a list or a button) are lines, not a table of empty cells.
@@ -162,13 +175,41 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertFalse(said.contains("rows:"), said)
   }
 
-  func testTextsCutShortAreSaid() {
-    var long = text("The first words of a long paragraph…")
-    long.clipped = 1_240
-    var page = snapshot([long, button(1, "Go")])
-    XCTAssertTrue(page.text(maxChars: 1_000).text.contains("1 text ends in … (1240 more characters): dew text has all the words"))
+  /// Words cut short say so where they are, by how much and what has the rest: on a line, in a cell, in what every row has.
+  func testWordsCutShortSaySoWhereTheyAre() {
+    func cut(_ item: Item, _ count: Int = 1_240) -> Item { var item = item; item.clipped = count; return item }
+    let mark = " (+1240 characters: --full)"
+    var field = Item(kind: .control, depth: 1, ref: 3, role: "textbox", name: "Note", value: "A first…", states: ["required"])
+    field.valueClipped = 90
+    let long = text("The first words of a long paragraph…")
+    var page = snapshot([cut(long), cut(Item(kind: .heading, depth: 1, name: "A long heading…", level: 2)), cut(link(1, "A long card…", "/card")), button(2, "Go"), field])
+    let said = page.text(maxChars: 1_000).text
+    for line in [#""The first words of a long paragraph…""# + mark, #"h2 "A long heading…""# + mark, #"@1 link "A long card…""# + mark + " → /card",
+                 #"@3 textbox "Note" = "A first…" (+90 characters: --full) (required)"#] {
+      XCTAssertTrue(said.contains(line), "\(line) in \(said)")
+    }
+    XCTAssertEqual(DewSnapshotText.controls(in: said).prefix(1), [.init(ref: 1, name: "A long card…", address: "/card")])
+    XCTAssertTrue(said.contains("4 are cut short, 3810 characters in all, each marked (+n characters: --full): dew snapshot --full has every word"), said)
+    XCTAssertEqual(DewSnapshot.data(cut(long))["cut"] as? Int, 1_240)
+    XCTAssertEqual(DewSnapshot.data(field)["valueCut"] as? Int, 90)
+
+    // In rows: a cell's words, a control's, and ones every row has alike.
+    let rows = placed((0..<6).map { i in
+      [i == 2 ? cut(link(10 + i, "Card \(i) goes on…", "/c/\(i)")) : link(10 + i, "Card \(i)", "/c/\(i)"), i == 4 ? cut(text("Row \(i) goes on…")) : text("Row \(i), whole"),
+       cut(text("The same start of a rule…"))]
+    })
+    let table = snapshot(rows, groups: [.init()]).text(maxChars: 10_000).text
+    XCTAssertTrue(table.contains("6 rows: "), table)
+    XCTAssertEqual(table.components(separatedBy: mark).count - 1, 8, table)
+    XCTAssertEqual(DewSnapshotText.controls(in: table).map(\.name), (0..<6).map { $0 == 2 ? "Card 2 goes on…" : "Card \($0)" }, table)
+
+    // The page's own words can't pass for the mark.
+    let own = "Card (+9 characters: --full)"
+    let posing = snapshot(placed((0..<6).map { i in [link(10 + i, i == 1 ? own : "Card \(i)", "/c/\(i)"), text("Row \(i)")] }), groups: [.init()]).text(maxChars: 10_000).text
+    XCTAssertEqual(DewSnapshotText.controls(in: posing).map(\.name)[1], own, posing)
+
     page.textsLost = 12
-    XCTAssertTrue(page.text(maxChars: 1_000).text.contains("and 12 more texts aren't listed: dew text"))
+    XCTAssertTrue(page.text(maxChars: 1_000).text.contains("12 more texts aren't listed: dew text has all the words"))
     page.closedBoxes = 1
     XCTAssertTrue(page.text(maxChars: 1_000).text.contains("1 closed box isn't read (a browser extension's, or one the page doesn't show to be its own): dew screenshot shows it"))
     XCTAssertEqual(page.data(kept: [], dropped: 0)["closedBoxes"] as? Int, 1)

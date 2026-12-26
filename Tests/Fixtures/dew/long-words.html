@@ -1,0 +1,36 @@
+<!doctype html>
+<html data-fixture="dew.long-words">
+<head>
+<meta charset="utf-8">
+<title>Rules of the tool library</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+.masked { -webkit-text-security: disc; }
+a, button { display: block; text-align: left; }
+</style>
+</head>
+<body>
+<main>
+<h1 id="heading"></h1>
+<p id="rule"></p>
+<p id="history"></p>
+<a id="card" href="#late"></a>
+<button id="account"></button>
+<label>Note <textarea id="note"></textarea></label>
+</main>
+<script>
+// Words that end in ones nothing else on the page has, so a test sees whether the end is there.
+const words = (count, end) => 'A borrowed tool comes back clean and dry. '.repeat(Math.ceil(count / 42)).slice(0, count).trim() + ' ' + end;
+const put = (id, text) => { document.getElementById(id).textContent = text; };
+put('heading', words(180, 'and the heading ends here'));
+put('rule', words(900, 'except on the last Friday'));
+put('history', words(5000, 'and so the history ends'));
+put('card', words(500, 'read the late rule'));
+document.getElementById('account').innerHTML = `${words(600, 'your code is')} <span class="masked">4417 9023</span>`;
+document.getElementById('note').value = words(700, 'signed by the keeper');
+F.ready();
+</script>
+</body>
+</html>

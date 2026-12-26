@@ -130,6 +130,20 @@ final class DewSnapshotPageContentTests: XCTestCase {
 
   func lines(_ items: [DewSnapshot.Item]) -> [String] { items.map { String(repeating: "  ", count: $0.depth) + DewSnapshot.line($0) } }
 
+  /// A frame's words are as long as the page's own: to their end, or marked where they're cut, and `full` has them all.
+  func testAFramesLongWordsAreWholeOrSaidToBeCut() throws {
+    func words(_ count: Int, _ end: String) -> String { String(repeating: "Dry and clean. ", count: count / 15) + end }
+    let paragraph = words(900, "Except on Friday."), long = words(5_000, "The end.")
+    let inside = [Self.text(paragraph), Self.node(.container, children: [Self.text(long)])]
+    let page = try AnnotatedPage(proto: Self.page([Self.crossFrame(inside)]))
+    let said = try XCTUnwrap(DewSnapshot.engineFrames(page, all: true).first).items.filter { $0.kind == .text }
+    XCTAssertEqual(said.map(\.clipped), [0, long.count - DewSnapshot.wordsMost + 1])
+    XCTAssertEqual(said.first?.name, paragraph)
+    XCTAssertTrue(DewSnapshot.line(said[1]).hasSuffix("…\" (+\(said[1].clipped) characters: --full)"))
+    let full = try XCTUnwrap(DewSnapshot.engineFrames(page, all: true, full: true).first).items.filter { $0.kind == .text }
+    XCTAssertEqual(full.map(\.name), [paragraph, long])
+  }
+
   func testOnlyCrossOriginFramesAndInOrder() throws {
     let found = try frames([
       Self.text("Main text"),

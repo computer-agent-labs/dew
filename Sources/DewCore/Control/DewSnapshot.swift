@@ -19,6 +19,9 @@ public struct DewSnapshot: Equatable, Sendable {
   /// A list says at most this many of its options, and about this many characters of them; the rest are counted.
   public static let optionsShown = 40
   public static let optionsChars = 1_500
+  /// The most characters of one text, heading, name or value said, unless every word is asked for (`--full`). Long enough
+  /// for a paragraph; what's cut says so where it is (`more`).
+  public static let wordsMost = 2_000
 
   public struct Item: Equatable, Sendable {
     public var kind: Kind
@@ -52,12 +55,17 @@ public struct DewSnapshot: Equatable, Sendable {
     /// output.
     public var notice = false
     /// Where it sits among rows of one shape, the outermost first; whether it follows the item before it on one line of the
-    /// page; how many characters of its words were cut; and whether the page marks it as the way to the next page. None is
-    /// part of the JSON: they shape the text (DewSnapshot+Rows.swift).
+    /// page; and whether the page marks it as the way to the next page. None is part of the JSON: they shape the text
+    /// (DewSnapshot+Rows.swift).
     public var places: [Place] = []
     public var glued = false
-    public var clipped = 0
     public var leadsOn = false
+    /// How many characters of its words, and of its value, were cut (`wordsMost`), and how many of its options' texts were.
+    public var clipped = 0
+    public var valueClipped = 0
+    public var optionsClipped = 0
+    /// What its ref is checked against when it's used (`DewRefReading`), when that isn't its name: a long one's start.
+    public var reading: String?
 
     public init(kind: Kind, depth: Int = 0, ref: Int? = nil, role: String = "", name: String = "", value: String? = nil,
                 states: [String] = [], level: Int? = nil, url: String? = nil, seenInto: Bool? = nil, reason: String? = nil,
@@ -76,6 +84,8 @@ public struct DewSnapshot: Equatable, Sendable {
   public var scrollHeight: Int
   /// Past the viewport (`--all`).
   public var all: Bool
+  /// With every word (`--full`).
+  public var full = false
   public var items: [Item]
   /// The document's refs so far: `firstRef..<nextRef`.
   public var firstRef: Int
@@ -124,11 +134,14 @@ public struct DewSnapshot: Equatable, Sendable {
       out.places = (item["g"] as? [[NSNumber]] ?? []).compactMap { $0.count == 3 ? Place(group: $0[0].intValue, row: $0[1].intValue, column: $0[2].intValue) : nil }
       out.glued = int(item["j"]) == 1
       out.clipped = int(item["x"]) ?? 0
+      out.valueClipped = int(item["vx"]) ?? 0
+      out.reading = item["rd"] as? String
       out.leadsOn = item["nx"] as? Bool == true
       out.box = (item["box"] as? [NSNumber])?.map(\.intValue)
       if let raw = item["opts"] as? [[String: Any]] {
         let options = raw.map { Option($0["t"] as? String ?? "", disabled: $0["x"] as? Bool == true) }
-        (out.options, out.moreOptions) = Self.capped(options, more: int(item["om"]) ?? 0)
+        (out.options, out.moreOptions) = Self.capped(options, more: int(item["om"]) ?? 0, full: json["full"] as? Bool == true)
+        out.optionsClipped = raw.prefix(out.options?.count ?? 0).filter { $0["c"] as? Bool == true }.count
       }
       return out
     }
@@ -140,6 +153,7 @@ public struct DewSnapshot: Equatable, Sendable {
               milliseconds: (json["ms"] as? NSNumber)?.doubleValue ?? 0, visited: int(json["visited"]) ?? 0)
     devicePixelRatio = (json["dpr"] as? NSNumber)?.doubleValue ?? 1
     scrollX = int(json["scrollX"]) ?? 0
+    full = json["full"] as? Bool == true
     textsLost = int(json["lost"]) ?? 0
     closedBoxes = int(json["closed"]) ?? 0
     groups = (json["groups"] as? [[String: Any]] ?? []).map { group in
@@ -149,8 +163,9 @@ public struct DewSnapshot: Equatable, Sendable {
   }
 
   /// A list's options as said: the first `optionsShown`, while they fit in `optionsChars` (always the first one); `more`
-  /// (left out by the page already) and those past the limits are counted.
-  public static func capped(_ options: [Option], more: Int = 0) -> ([Option], Int) {
+  /// (left out by the page already) and those past the limits are counted. `full`: all of them.
+  public static func capped(_ options: [Option], more: Int = 0, full: Bool = false) -> ([Option], Int) {
+    if full { return (options, more) }
     var kept: [Option] = [], chars = 0
     for option in options {
       chars += option.text.count + 5
@@ -179,14 +194,18 @@ public struct DewSnapshot: Equatable, Sendable {
     return out + "\""
   }
 
+  /// What follows words that were cut: how much is missing, and what has it.
+  static func more(_ cut: Int) -> String { cut > 0 ? " (+\(cut)" + moreEnd : "" }
+  static let moreEnd = " characters: --full)"
+
   /// One item, without its indentation.
   public static func line(_ item: Item) -> String {
     switch item.kind {
     case .control:
       // No ref: in a frame Dew can read but not act in by ref (another site's, through the engine's page model).
       var line = item.ref.map { "@\($0) \(item.role)" } ?? item.role
-      if !item.name.isEmpty { line += " " + quote(item.name) }
-      if let value = item.value { line += " = " + quote(value) }
+      if !item.name.isEmpty { line += " " + quote(item.name) + more(item.clipped) }
+      if let value = item.value { line += " = " + quote(value) + more(item.valueClipped) }
       if let url = item.url, !url.isEmpty { line += " → " + url }
       if !item.states.isEmpty { line += " (" + item.states.joined(separator: ", ") + ")" }
       if item.ref == nil, let point = item.point, point.count == 2 { line += " at \(point[0]),\(point[1])" }
@@ -195,11 +214,11 @@ public struct DewSnapshot: Equatable, Sendable {
       }
       return line
     case .heading:
-      return "h\(item.level ?? 2) " + quote(item.name)
+      return "h\(item.level ?? 2) " + quote(item.name) + more(item.clipped)
     case .landmark:
       return item.role + (item.name.isEmpty ? "" : " " + quote(item.name))
     case .text:
-      return quote(item.name)
+      return quote(item.name) + more(item.clipped)
     case .frame:
       let address = quote(item.url ?? "")
       guard item.seenInto == true else { return "frame \(address), not seen into: \(item.reason ?? "cross-origin")" }
@@ -280,12 +299,14 @@ public struct DewSnapshot: Equatable, Sendable {
     if !all && moreControls > 0 {
       lines.append("about \(moreControls) more links, buttons and fields are off screen or hidden (dew snapshot --all, or dew scroll)")
     }
-    let cut = items.filter { $0.clipped > 0 }
-    if !cut.isEmpty || textsLost > 0 {
-      let words = (cut.isEmpty ? [] : ["\(cut.count) \(cut.count == 1 ? "text ends" : "texts end") in … (\(cut.reduce(0) { $0 + $1.clipped }) more characters)"])
-        + (textsLost > 0 ? ["\(textsLost) more texts aren't listed"] : [])
-      lines.append(words.joined(separator: " and ") + ": dew text has all the words")
+    let cuts = items.flatMap { [$0.clipped, $0.valueClipped] }.filter { $0 > 0 }, options = items.reduce(0) { $0 + $1.optionsClipped }
+    if !cuts.isEmpty {
+      lines.append("\(cuts.count) \(cuts.count == 1 ? "is" : "are") cut short, \(cuts.reduce(0, +)) characters in all, each marked (+n\(Self.moreEnd): dew snapshot --full has every word")
     }
+    if options > 0 {
+      lines.append("\(options) \(options == 1 ? "option ends" : "options end") in …, cut short: dew snapshot --full has every word (dew select takes one as it's said here)")
+    }
+    if textsLost > 0 { lines.append("\(textsLost) more texts aren't listed: dew text has all the words") }
     if closedBoxes > 0 {
       lines.append("\(closedBoxes) closed \(closedBoxes == 1 ? "box isn't" : "boxes aren't") read (a browser extension's, or one the page doesn't show to be its own): "
                    + "dew screenshot shows \(closedBoxes == 1 ? "it" : "them")")
@@ -580,6 +601,8 @@ public struct DewSnapshot: Equatable, Sendable {
     if let url = item.url { data["url"] = url }
     if let seenInto = item.seenInto { data["seenInto"] = seenInto }
     if let reason = item.reason { data["reason"] = reason }
+    if item.clipped > 0 { data["cut"] = item.clipped }
+    if item.valueClipped > 0 { data["valueCut"] = item.valueClipped }
     if !item.onScreen { data["onScreen"] = false }
     if let point = item.point { data["point"] = point }
     if let options = item.options {

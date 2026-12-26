@@ -90,7 +90,14 @@ public extension DewSnapshot {
   /// script walks a page (landmarks, headings, controls with their state and where to click them, a line of text per
   /// block), frames inside it included and tagged with their origin. Without `all`, what's entirely off screen is left
   /// out; hidden content (`hidden=until-found`) and what's placed off the page always are.
-  static func engineFrames(_ page: AnnotatedPage, all: Bool, view: EngineView = EngineView()) -> [EngineFrame] {
+  /// `full`: every word (`wordsMost`).
+  static func engineFrames(_ page: AnnotatedPage, all: Bool, full: Bool = false, view: EngineView = EngineView()) -> [EngineFrame] {
+    let most = full ? Int.max : wordsMost
+    /// The words said, and how many characters weren't.
+    func said(_ words: String) -> (words: String, cut: Int) {
+      let whole = clip(words, .max), said = clip(whole, most)
+      return (said, said == whole ? 0 : whole.count - said.count + 1)
+    }
     func key(_ frame: AnnotatedPage.Frame) -> String { frame.opaqueOrigin || frame.origin.isEmpty ? "null" : frame.origin }
     let mainOrigin = key(page.mainFrame)
     func where_(_ node: AnnotatedPage.Node) -> (shown: Bool, onScreen: Bool) {
@@ -122,9 +129,13 @@ public extension DewSnapshot {
       var labels: [Int: String] = [:]
       var itemNodes: [Int: Int] = [:]
       func flush() {
-        let t = clip(pending, 200)
+        let (t, cut) = said(pending)
         pending = ""
-        if !t.isEmpty && items.count < 3000 { items.append(Item(kind: .text, depth: pendingDepth, name: t)) }
+        if !t.isEmpty && items.count < 3000 {
+          var item = Item(kind: .text, depth: pendingDepth, name: t)
+          item.clipped = cut
+          items.append(item)
+        }
       }
       struct Context {
         var depth: Int
@@ -142,16 +153,16 @@ public extension DewSnapshot {
         return nil
       }
       func name(_ node: AnnotatedPage.Node, role: String) -> String {
-        if let label = node.label, !label.isEmpty { return clip(label, 80) }
+        if let label = node.label, !label.isEmpty { return label }
         if let control = node.control {
-          if role == "button", let value = control.value, !value.isEmpty { return clip(value, 80) }
+          if role == "button", let value = control.value, !value.isEmpty { return value }
           if !["textbox", "searchbox", "spinbutton", "combobox", "listbox"].contains(role) {
-            let inner = text(of: node, limit: 80)
+            let inner = text(of: node, limit: .max)
             if !inner.isEmpty { return inner }
           }
-          return clip(control.placeholder, 80)
+          return control.placeholder
         }
-        return text(of: node, limit: 80)
+        return text(of: node, limit: .max)
       }
       func value(_ node: AnnotatedPage.Node) -> String? {
         guard let control = node.control else { return nil }
@@ -179,7 +190,7 @@ public extension DewSnapshot {
       }
       func visit(_ node: AnnotatedPage.Node, _ c: Context) {
         if node.roles.contains(13) { return }
-        if let target = node.labelFor { labels[target] = text(of: node, limit: 80) }
+        if let target = node.labelFor { labels[target] = text(of: node, limit: .max) }
         let (shown, onScreen) = where_(node)
         switch node.kind {
         case .text:
@@ -215,12 +226,17 @@ public extension DewSnapshot {
           && node.clickable.contains(where: { [1, 3, 6, 10].contains($0) }) && !hasControl(node)
         if let role = role ?? (generic ? "clickable" : nil) {
           flush()
-          var item = Item(kind: .control, depth: c.depth, role: role, name: name(node, role: role), value: value(node),
+          // A clickable box's own words, when there are more than a few, are listed under it.
+          let inside = generic ? text(of: node, limit: .max) : "", listed = generic && inside.count > 80
+          let whole = name(node, role: role), called = listed && whole == inside ? (words: clip(whole, 80), cut: 0) : said(whole)
+          var item = Item(kind: .control, depth: c.depth, role: role, name: called.words, value: value(node),
                           states: states(node, focused: c.frame.focusedNode), onScreen: onScreen)
+          item.clipped = called.cut
           if role == "link", let url = node.url, !url.isEmpty { item.url = shortURL(url, in: c.frame.url) }
           // A drop-down list's choices, as the page script gives a <select>'s (the engine doesn't say which are disabled).
           if let control = node.control, [12, 13].contains(control.type), !control.options.isEmpty {
-            (item.options, item.moreOptions) = Self.capped(control.options.map { Option(clip($0.text, 80)) })
+            (item.options, item.moreOptions) = Self.capped(control.options.map { Option(clip($0.text, full ? .max : 80)) }, full: full)
+            item.optionsClipped = zip(item.options ?? [], control.options).filter { $0.text != clip($1.text, .max) }.count
           }
           if let device = node.visibleBox, !device.isEmpty {
             let box = view.css(device)
@@ -230,14 +246,17 @@ public extension DewSnapshot {
           items.append(item)
           var next = c
           next.insideControl = true
-          if !generic || text(of: node, limit: 81).count <= 80 { next.mode = 1 }
+          if !listed { next.mode = 1 }
           for child in node.children { visit(child, next) }
           flush()
           return
         }
         if c.mode == 0 && node.kind == .heading {
           flush()
-          items.append(Item(kind: .heading, depth: c.depth, name: text(of: node, limit: 120), level: max(1, 5 - node.textSize), onScreen: onScreen))
+          let (words, cut) = said(text(of: node, limit: .max))
+          var heading = Item(kind: .heading, depth: c.depth, name: words, level: max(1, 5 - node.textSize), onScreen: onScreen)
+          heading.clipped = cut
+          items.append(heading)
           var next = c
           next.mode = 2
           for child in node.children { visit(child, next) }
@@ -263,7 +282,7 @@ public extension DewSnapshot {
       flush()
       // Fields named by a <label for>: the label's text, as the page script has it.
       for (index, domNode) in itemNodes where items[index].name.isEmpty {
-        if let label = labels[domNode], !label.isEmpty { items[index].name = label }
+        if let label = labels[domNode], !label.isEmpty { (items[index].name, items[index].clipped) = said(label) }
       }
       return items
     }

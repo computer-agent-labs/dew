@@ -323,7 +323,9 @@ extension DewSnapshot {
         let rowLines = rows.filter { lines[$0].rows == lines[index].rows }
         let all = rowLines.reduce(0) { $0 + lines[$1].count }, left = rowLines.reduce(0) { $0 + (keep[$1] ? lines[$1].count : 0) }
         keep[index] = left > 0
-        if left < all { lines[index].text = lines[index].text.replacingFirst("\(all) rows", with: "\(left) of \(all) rows (the others didn't fit)") }
+        if left < all {
+          lines[index].text = lines[index].text.replacingFirst("\(all) rows", with: "\(left) of \(all) rows").replacingFirst(": ", with: " (the others didn't fit): ")
+        }
       } else if lines[index].items.first?.kind == .landmark, lines[index].items.count == 1 {
         let under = lines[(index + 1)...].prefix { $0.depth > lines[index].depth }
         if !under.isEmpty, !under.indices.contains(where: { keep[$0] }) { keep[index] = false }
@@ -410,7 +412,7 @@ extension DewSnapshot {
       for i in columns.indices where columns[i].isText {
         let cells = columns[i].cells.map(\.first), item = columns[i].item!
         // Words that run on from what's before them stay where they are.
-        if cells.allSatisfy({ $0?.name == item.name && $0?.glued == false }) {
+        if cells.allSatisfy({ $0?.name == item.name && $0?.glued == false && $0?.clipped == 0 }) {
           columns[i].everywhere = (item.kind == .heading ? "h\(item.level ?? 2) " : "") + DewSnapshot.quote(item.name)
         } else if let found = shared(cells.map { $0?.name }, breaks: { $0 == " " }), found.middle == .cell, found.before.count + found.after.count >= 8 {
           columns[i].name = found
@@ -419,7 +421,7 @@ extension DewSnapshot {
       let controls = columns.indices.filter { columns[$0].item != nil && !columns[$0].isText && columns[$0].cells.filter { !$0.isEmpty }.count > 1 }
       for i in controls {
         let item = columns[i].item!, here = columns[i].cells.compactMap(\.first)
-        columns[i].sameValue = here.allSatisfy { $0.value == item.value }
+        columns[i].sameValue = here.allSatisfy { $0.value == item.value && $0.valueClipped == 0 }
         columns[i].sameStates = here.allSatisfy { $0.states == item.states }
         columns[i].sameOptions = here.allSatisfy { $0.options == item.options && $0.moreOptions == item.moreOptions }
       }
@@ -520,7 +522,7 @@ extension DewSnapshot {
     func cell(_ row: Int, _ others: [Column]) -> String {
       let items = cells[row]
       guard item != nil, let item = items.first else { return items.map(Self.whole).joined(separator: " ") }
-      if isText { return Self.bare(name.map { String(item.name.dropFirst($0.before.count).dropLast($0.after.count)) } ?? item.name, states: false) }
+      if isText { return Self.bare(name.map { String(item.name.dropFirst($0.before.count).dropLast($0.after.count)) } ?? item.name, states: false) + DewSnapshot.more(item.clipped) }
       var text = item.ref.map { "@\($0)" } ?? item.role
       if let name {
         // What the head says is this one's, or it says its own.
@@ -532,7 +534,8 @@ extension DewSnapshot {
         if name.middle == .cell { text += " " + Self.bare(String(item.name.dropFirst(name.before.count).dropLast(name.after.count))) }
         else if whole != item.name { text += " " + (item.name.isEmpty ? "\"\"" : Self.bare(item.name)) }
       } else if !item.name.isEmpty { text += " " + Self.bare(item.name) }
-      if !sameValue, let value = item.value { text += " = " + DewSnapshot.quote(value) }
+      text += DewSnapshot.more(item.clipped)
+      if !sameValue, let value = item.value { text += " = " + DewSnapshot.quote(value) + DewSnapshot.more(item.valueClipped) }
       if let address = item.url, !address.isEmpty {
         if url == nil { text += " → " + address }
         else if url!.middle == .cell { text += " → " + middle(of: address, item.name) }
@@ -565,7 +568,7 @@ extension DewSnapshot {
     static func bare(_ words: String, states: Bool = true) -> String {
       guard let first = words.first, let last = words.last else { return "" }
       let plain = first != "@" && first != "\"" && first != "|" && first != "(" && first != "=" && first != "→" && !(states && last == ")" && endsLikeStates(words)) && last != "|" && last != "\\"
-        && first != " " && last != " "
+        && first != " " && last != " " && !words.hasSuffix(DewSnapshot.moreEnd)
         && !words.contains(" | ") && !words.contains(" → ") && !words.contains(" = \"") && !words.contains(" options: ")
         && !words.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x85 || $0.value == 0x2028 || $0.value == 0x2029 }
       return plain ? words : DewSnapshot.quote(words)
