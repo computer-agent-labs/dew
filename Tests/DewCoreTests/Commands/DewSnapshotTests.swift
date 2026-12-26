@@ -415,9 +415,9 @@ final class DewSnapshotTests: XCTestCase {
     XCTAssertEqual(DewSettle.pending(.init(at: 1, recentMutations: 1, lastMutation: 0.9, lastFrame: 0.8)), [.frame], "nothing drawn since the change")
     XCTAssertEqual(DewSettle.pending(.init(at: 1, lastMutation: 0.9, hidden: true)), [], "a hidden page draws nothing, so that isn't waited for")
     XCTAssertEqual(DewSettle.pending(.init(at: 1, lastFrame: 0.9, unresponsive: true)), [.unresponsive], "a page that doesn't answer isn't quiet")
-    // An address that was a file: its request is the download's, and there's no page to draw.
-    XCTAssertEqual(DewSettle.pending(.init(at: 1, requests: [0.2], lastNetwork: 0.2, downloadAt: 0.3)), [], "nothing more comes")
-    XCTAssertEqual(DewSettle.pending(.init(at: 1, requests: [0.2, 0.4], lastNetwork: 0.4, downloadAt: 0.3)), [.requests(1)], "what the page asks for since is its own")
+    // An address that was a file: there's no page to draw.
+    XCTAssertEqual(DewSettle.pending(.init(at: 1, lastNetwork: 0.2, downloadAt: 0.3)), [], "nothing more comes")
+    XCTAssertEqual(DewSettle.pending(.init(at: 1, requests: [0.2], lastNetwork: 0.2, downloadAt: 0.3)), [.requests(1)], "the page's own request is waited for")
     XCTAssertEqual(DewSettle.pending(.init(at: 1, loading: true, downloadAt: 0.3)), [.loading], "a page still coming is waited for")
   }
 
@@ -448,6 +448,27 @@ final class DewSnapshotTests: XCTestCase {
     XCTAssertEqual(requests.lastActivity, 0.6, "never goes back")
     requests.event("Network.requestWillBeSent", ["requestId": "4", "request": ["url": "https://x/poll"]], at: 1)
     XCTAssertEqual(requests.longRunning(at: 7), 1)
+  }
+
+  /// A file that comes down takes its own request with it, never the page's: an Export button that also reloads the list.
+  func testADownloadsOwnRequestIsntThePages() {
+    var requests = DewSettle.Requests()
+    func sent(_ id: String, _ url: String, _ type: String, _ at: TimeInterval) {
+      requests.event("Network.requestWillBeSent", ["requestId": id, "request": ["url": url], "type": type], at: at)
+    }
+    sent("list", "https://x/list", "Fetch", 0.1)
+    sent("file", "https://x/export", "Other", 0.2)
+    sent("file", "https://files.x/report.csv", "Other", 0.25)
+    sent("later", "https://x/more", "Fetch", 0.4)
+    XCTAssertEqual(requests.running(besides: []).sorted(), [0.1, 0.2, 0.4])
+    XCTAssertEqual(requests.running(besides: [(at: 0.3, address: "https://files.x/report.csv#top")]).sorted(), [0.1, 0.4], "where it went on to")
+    XCTAssertEqual(requests.running(besides: [(at: 0.3, address: "https://x/export")]).sorted(), [0.1, 0.2, 0.4], "another address")
+    XCTAssertEqual(requests.running(besides: [(at: 0.3, address: nil)]).sorted(), [0.1, 0.2, 0.4])
+    requests.event("Network.loadingFailed", ["requestId": "file"], at: 0.5)
+    // The address opened that was a file, and one opened since.
+    sent("page", "https://x/a.csv", "Document", 0.6)
+    XCTAssertEqual(requests.running(besides: [(at: 0.7, address: nil)]).sorted(), [0.1, 0.4], "a document that turned out to be a file")
+    XCTAssertEqual(requests.running(besides: [(at: 0.5, address: nil)]).sorted(), [0.1, 0.4, 0.6], "a document asked for since is the page's")
   }
 
   func testReportSaysWhatItWaitedFor() {

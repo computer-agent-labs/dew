@@ -26,7 +26,7 @@ public enum DewSettle {
   public struct Sample: Equatable, Sendable {
     public var at: TimeInterval
     public var loading = false
-    /// When each request still running began.
+    /// When each request still running began (a download's own isn't one: `Requests.running(besides:)`).
     public var requests: [TimeInterval] = []
     /// The last time a request began or ended (the wait's start counts as one).
     public var lastNetwork: TimeInterval = 0
@@ -85,8 +85,7 @@ public enum DewSettle {
     var pending: [Pending] = []
     if s.unresponsive { pending.append(.unresponsive) }
     if s.loading { pending.append(.loading) }
-    // The request a file came down for is the download's now, and never ends as a page's does.
-    let running = s.requests.filter { s.at - $0 < rules.longRequest && $0 > s.downloadAt ?? -.infinity }.count
+    let running = s.requests.filter { s.at - $0 < rules.longRequest }.count
     if running > 0 {
       pending.append(.requests(running))
     } else if s.at - s.lastNetwork < rules.networkQuiet {
@@ -110,8 +109,22 @@ public enum DewSettle {
     public private(set) var running: [String: TimeInterval] = [:]
     public private(set) var lastActivity: TimeInterval = 0
     public private(set) var seen = 0
+    /// Where each running request goes now (after its redirects), and which of them load a document.
+    private var addresses: [String: String] = [:]
+    private var documents: Set<String> = []
 
     public init() {}
+
+    /// When each request still running began, without those `downloads` (when each began, and from where) came of: they're
+    /// the download's now, and never end as a page's do. The page's other requests, begun before or since, are its own.
+    public func running(besides downloads: [(at: TimeInterval, address: String?)]) -> [TimeInterval] {
+      running.filter { id, began in
+        !downloads.contains { download in
+          let address = download.address?.split(separator: "#", maxSplits: 1).first.map(String.init)
+          return began <= download.at && (documents.contains(id) || addresses[id] == address)
+        }
+      }.map(\.value)
+    }
 
     public mutating func event(_ method: String, _ params: [String: Any], at time: TimeInterval) {
       guard let id = params["requestId"] as? String else { return }
@@ -122,9 +135,13 @@ public enum DewSettle {
         // A redirect is the same request going on.
         if running[id] == nil { seen += 1 }
         running[id] = running[id] ?? time
+        addresses[id] = url
+        if params["type"] as? String == "Document" { documents.insert(id) }
         lastActivity = time
       case "Network.loadingFinished", "Network.loadingFailed":
         guard running.removeValue(forKey: id) != nil else { return }
+        addresses[id] = nil
+        documents.remove(id)
         lastActivity = time
       default:
         return

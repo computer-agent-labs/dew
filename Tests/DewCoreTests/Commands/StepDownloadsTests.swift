@@ -7,8 +7,8 @@ final class StepDownloadsTests: XCTestCase {
     let page = UUID(), other = UUID(), new = UUID()
     let a = StepDownloads.Step(run: "a", pages: [page], openBefore: [page, other])
     let b = StepDownloads.Step(run: "b", pages: [other], openBefore: [page, other])
-    func step(_ on: UUID, opener: UUID? = nil, person: Bool = false, _ steps: [StepDownloads.Step]) -> Int? {
-      StepDownloads.step(for: on, opener: opener, personActs: person, among: steps)
+    func step(_ on: UUID, opener: UUID? = nil, agents: Bool = true, person: Bool = false, _ steps: [StepDownloads.Step]) -> Int? {
+      StepDownloads.step(for: on, opener: opener, agentsPage: agents, personActs: person, among: steps)
     }
     XCTAssertEqual(step(page, [b, a]), 1, "the step on that page")
     XCTAssertNil(step(UUID(), [a, b]), "a page no step is on")
@@ -18,6 +18,11 @@ final class StepDownloadsTests: XCTestCase {
     XCTAssertNil(step(other, opener: page, [a]), "a page it opened that was there before the step")
     XCTAssertNil(step(page, [a, StepDownloads.Step(run: "b", pages: [page])]), "two runs on one page")
     XCTAssertEqual(step(page, [a, StepDownloads.Step(run: "a", pages: [page])]), 1, "a step inside another of the same run")
+    let wait = StepDownloads.Step(run: "a", pages: [page], openBefore: [page], acts: false)
+    XCTAssertEqual(step(page, [wait]), 0, "a slow file on the agent's own page")
+    XCTAssertNil(step(page, agents: false, [wait]), "on the person's page a wait brings nothing down: it's theirs")
+    XCTAssertNil(step(new, opener: page, agents: false, [wait]), "nor does a page that opened there")
+    XCTAssertEqual(step(page, agents: false, [a]), 0, "a click there does")
   }
 
   func testAnAnswerSaysNameTypeSizeAndHowFarItIs() {

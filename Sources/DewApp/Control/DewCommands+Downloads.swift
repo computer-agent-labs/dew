@@ -8,7 +8,7 @@ extension DewCommands {
   /// The commands whose step can bring a file down.
   static let commandsThatFetch: Set<String> = ["open", "navigate", "back", "forward", "reload", "click", "type", "fill", "select", "drag", "key", "wait"]
   /// Those running now, oldest first.
-  private static var fetching: [(caller: DewCaller, dew: DewCommands)] = []
+  private static var fetching: [(caller: DewCaller, dew: DewCommands, acts: Bool)] = []
   /// How long an answer waits for a file that has begun: a small one is there by then, and a long one says how far it is.
   static let downloadWait: TimeInterval = 3
   /// A click of the person's on the page this recently makes a download theirs.
@@ -18,7 +18,7 @@ extension DewCommands {
   func notingDownloads(_ name: String, _ body: () async throws -> Output) async throws -> Output {
     guard Self.commandsThatFetch.contains(name), let caller = DewCaller.current else { return try await body() }
     caller.openBefore = Set((try? app)?.library.allTabs.map(\.id) ?? [])
-    Self.fetching.append((caller, self))
+    Self.fetching.append((caller, self, name != "wait"))
     defer { Self.fetching.removeAll { $0.caller === caller } }
     do {
       var output = try await body()
@@ -60,9 +60,10 @@ extension DewCommands {
       || views.contains { LinkClickModifiers.shared.clicked(in: $0, within: personClickWindow) }
     let steps = fetching.map { running in
       let popups = running.caller.touchedPopups.compactMap { app.runtime.agentPopup($0)?.opener.id }
-      return StepDownloads.Step(run: running.caller.process, pages: Set(running.caller.touched + popups), openBefore: running.caller.openBefore)
+      return StepDownloads.Step(run: running.caller.process, pages: Set(running.caller.touched + popups), openBefore: running.caller.openBefore, acts: running.acts)
     }
-    guard let step = StepDownloads.step(for: tab.id, opener: tab.liveState.opener?.id, personActs: personActs, among: steps) else { return }
+    guard let step = StepDownloads.step(for: tab.id, opener: tab.liveState.opener?.id, agentsPage: AgentHub.isAgentPage(tab), personActs: personActs,
+                                        among: steps) else { return }
     entry.broughtBy = steps[step].run
     entry.broughtFrom = (tab.id, tab.url, item.url)
     fetching[step].caller.downloads.append(entry)

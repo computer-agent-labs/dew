@@ -1328,27 +1328,11 @@ extension DewCommands {
   }
 
   /// How a page is looked at: over DevTools (a WebKit page's too, `WebKitDevTools`); nil when it has none.
-  /// Caches Dew's isolated world context for the watch so each sample is a single `Runtime.evaluate` round-trip,
-  /// refreshing the context if a navigation invalidates it.
+  /// Dew's world is asked for at every look, never kept: a context's number is only its own process's, so after a move to
+  /// another site an old one can name some other frame's world there, and answer.
   static func look(_ commands: DewCommands, _ browser: any BrowserHandle) -> (@MainActor (String) async throws -> Any?)? {
     guard browser.capabilities.hasDevTools else { return nil }
-    var cachedContext: Int?
-    return { [commands] script in
-      if let context = cachedContext {
-        do {
-          return try await commands.evaluate(browser, script, inContext: context)
-        } catch is CancellationError {
-          throw CancellationError()
-        } catch let failure as DewCommands.Failure where failure.pageMoved {
-          throw failure
-        } catch {
-          cachedContext = nil
-        }
-      }
-      let context = try await commands.dewWorld(browser)
-      cachedContext = context
-      return try await commands.evaluate(browser, script, inContext: context)
-    }
+    return { [commands] in try await commands.evaluateInDewWorld(browser, $0) }
   }
 
   static func begin(_ commands: DewCommands, _ browser: any BrowserHandle) async throws -> ScriptedSettling {
@@ -1423,9 +1407,12 @@ extension DewCommands {
         // Between documents: something is still happening.
         sample.lastMutation = now
       }
-      sample.requests = Array(requests.running.values)
+      let downloads = DewCaller.current?.downloads ?? []
+      sample.requests = requests.running(besides: downloads.map {
+        (at: max(0, $0.startedAt.timeIntervalSince(started)), address: $0.broughtFrom?.url?.absoluteString)
+      })
       sample.lastNetwork = requests.lastActivity
-      sample.downloadAt = DewCaller.current?.downloads.first.map { max(0, $0.startedAt.timeIntervalSince(started)) }
+      sample.downloadAt = downloads.first.map { max(0, $0.startedAt.timeIntervalSince(started)) }
       let pending = DewSettle.pending(sample, rules: rules)
       if pending.isEmpty || Date() >= deadline {
         let quietSince = max(sample.lastNetwork, sample.lastMutation ?? 0, sample.lastShift ?? 0)

@@ -6,22 +6,26 @@ import Foundation
 public enum StepDownloads {
   /// A command running now that may bring a file down: the run it's part of, the pages it has acted on, and the pages
   /// that were open when it began.
+  /// `acts`: it did something on its pages (a `wait` only watches).
   public struct Step: Equatable, Sendable {
     public var run: String?
     public var pages: Set<UUID>
     public var openBefore: Set<UUID>
-    public init(run: String?, pages: Set<UUID>, openBefore: Set<UUID> = []) {
-      self.run = run; self.pages = pages; self.openBefore = openBefore
+    public var acts: Bool
+    public init(run: String?, pages: Set<UUID>, openBefore: Set<UUID> = [], acts: Bool = true) {
+      self.run = run; self.pages = pages; self.openBefore = openBefore; self.acts = acts
     }
   }
 
   /// The step (its place in `steps`, oldest first) that brought down a file from `page`: one acting on that page, or on
   /// the page that opened it during the step. None when the person was acting on it themselves, or when steps of two runs
-  /// are: a file nobody can say is an agent's stays the person's.
-  public static func step(for page: UUID, opener: UUID?, personActs: Bool, among steps: [Step]) -> Int? {
+  /// are: a file nobody can say is an agent's stays the person's. So does one that comes while a step only waits on a
+  /// page of the person's (not `agentsPage`): a menu or a key of theirs, or a slow click, brings one that way too.
+  public static func step(for page: UUID, opener: UUID?, agentsPage: Bool, personActs: Bool, among steps: [Step]) -> Int? {
     guard !personActs else { return nil }
     let found = steps.indices.filter { i in
-      steps[i].pages.contains(page) || (opener.map(steps[i].pages.contains) == true && !steps[i].openBefore.contains(page))
+      guard agentsPage || steps[i].acts else { return false }
+      return steps[i].pages.contains(page) || (opener.map(steps[i].pages.contains) == true && !steps[i].openBefore.contains(page))
     }
     // A step inside another (a batch's) is of the same run: the inner one's answer says it.
     guard let last = found.last, found.allSatisfy({ steps[$0].run == steps[last].run }) else { return nil }

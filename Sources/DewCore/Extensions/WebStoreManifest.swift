@@ -112,7 +112,9 @@ public enum WebStoreManifest {
         guard start + compressed <= b.count else { throw Unreadable(reason: "truncated") }
         let raw = Array(b[start..<(start + compressed)])
         switch method {
-        case 0: return Data(raw)
+        case 0:
+          guard raw.count <= limit else { throw Unreadable(reason: "file of \(raw.count) bytes") }
+          return Data(raw)
         case 8: return try inflate(raw, size: size)
         default: throw Unreadable(reason: "compression method \(method)")
         }
