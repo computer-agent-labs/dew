@@ -19,6 +19,7 @@
 #import "DewPersonInput.h"
 #import "DewPumpActivity.h"
 #import "DewScrollInput.h"
+#import "DewTouchInput.h"
 #include "DewExtensionPromptMatch.h"
 #include "DewGhostBehavior.h"
 #include "DewGhostFrame.h"
@@ -1286,6 +1287,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   NSWindow* _parentWindow;  // window the ghost is currently a child of
   __weak NSWindow* _lastHostWindow;
   DewHostView* _hostView;
+  DewPageTouchRecognizer* _touchRecognizer;  // a touch display's fingers on the page, to the engine (DewTouchInput.h)
   NSView* _container;
   NSView* _compositorView;
   NSView* _webContentsView;
@@ -1691,6 +1693,7 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
     _container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _container.hidden = !active;
     [_hostView addSubview:_container];
+    [self installTouchRecognizer];
     _createdAtMs = NowMs();
     _scriptsVersionAtCreate = -1;
     _drmWatchVersionAtCreate = -1;
@@ -4123,6 +4126,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
     objc_setAssociatedObject(prevHost, &kHostWindowLastVisiblePageAt, @(DewUptime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
   _lastHostWindow = host;
+  if (prevHost != host) {
+    [_touchRecognizer cancelTouches];
+  }
   if (host) {
     InstallOcclusionCheckerHook();
   }
@@ -4225,6 +4231,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
 }
 
 - (void)hostViewVisibilityChanged {
+  if (_hostView.isHiddenOrHasHiddenAncestor) {
+    [_touchRecognizer cancelTouches];
+  }
   [self updateGhostVisibility];
 }
 
@@ -4233,6 +4242,9 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
     return;
   }
   _active = visible;
+  if (!visible) {
+    [_touchRecognizer cancelTouches];
+  }
   if (_active && _isLoading) {
     [self notify:DewStateFieldLoading];
   }
@@ -4620,6 +4632,65 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   }
 }
 
+// MARK: Touch
+
+// Every page's touch recognizer, on its host view: only a touch display's direct touches reach it (DewTouchInput.h).
+- (void)installTouchRecognizer {
+  __weak DewBrowser* weakSelf = self;
+  _touchRecognizer = [[DewPageTouchRecognizer alloc]
+       initWithSend:^(DewTouchContact contact, NSEventModifierFlags modifiers) {
+         [weakSelf sendTouchContact:contact modifiers:modifiers];
+       }
+      sequenceBegan:^{
+        [weakSelf touchSequenceBegan];
+      }];
+  [_hostView addGestureRecognizer:_touchRecognizer];
+}
+
+// A finger going down on the page counts as a click would: Dew's "not responding" watch, and the keyboard focus.
+- (void)touchSequenceBegan {
+  [self notePersonInput];
+  [self focusContent];
+}
+
+// CefTouchEvent's point is in DIPs from the top-left of the browser view, the reparented WebContentsViewCocoa.
+- (void)sendTouchContact:(DewTouchContact)contact modifiers:(NSEventModifierFlags)modifiers {
+  if (_closed || !_cefBrowser || !_webContentsView) {
+    return;
+  }
+  const NSPoint p = [_webContentsView convertPoint:contact.point fromView:_hostView];
+  CefTouchEvent e;
+  e.id = contact.contact;
+  e.x = (float)p.x;
+  e.y = (float)(_webContentsView.isFlipped ? p.y : NSHeight(_webContentsView.bounds) - p.y);
+  e.radius_x = 0;
+  e.radius_y = 0;
+  e.rotation_angle = 0;
+  e.pressure = 0;
+  switch (contact.phase) {
+    case DewTouchContactPressed:
+      e.type = CEF_TET_PRESSED;
+      break;
+    case DewTouchContactMoved:
+      e.type = CEF_TET_MOVED;
+      break;
+    case DewTouchContactReleased:
+      e.type = CEF_TET_RELEASED;
+      break;
+    case DewTouchContactCancelled:
+      e.type = CEF_TET_CANCELLED;
+      break;
+  }
+  uint32_t flags = 0;
+  if (modifiers & NSEventModifierFlagShift) flags |= EVENTFLAG_SHIFT_DOWN;
+  if (modifiers & NSEventModifierFlagControl) flags |= EVENTFLAG_CONTROL_DOWN;
+  if (modifiers & NSEventModifierFlagOption) flags |= EVENTFLAG_ALT_DOWN;
+  if (modifiers & NSEventModifierFlagCommand) flags |= EVENTFLAG_COMMAND_DOWN;
+  e.modifiers = flags;
+  e.pointer_type = CEF_POINTER_TYPE_TOUCH;
+  _cefBrowser->GetHost()->SendTouchEvent(e);
+}
+
 // MARK: Focus
 
 - (NSView*)renderWidgetView {
@@ -4838,6 +4909,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   [self endLoginPopupGrants];
   [self endLoadingHeldUntilCreated];  // closed while held: no report will end it
+  [_touchRecognizer cancelTouches];  // before _closed: the cancels still reach the page
   _closed = YES;
   [self updateLoadingPumpCount];
   _pendingInitialURL = nil;

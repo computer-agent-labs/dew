@@ -2652,6 +2652,8 @@ final class UISuites: E2ESuiteProvider {
       addSplitDividerTests(s)
       // MARK: A mouse's Back and Forward side buttons act on the page under the pointer (UIMouseSideButtonTests.swift)
       addMouseSideButtonTests(s)
+      // MARK: A touch display's fingers on a Chromium page (UITouchTests.swift)
+      addTouchTests(s)
 
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)
