@@ -545,9 +545,10 @@ enum TouchChrome {
 
   // MARK: The order log
 
-  /// One line per finger sequence, at the debug level (`log stream --level debug --predicate 'category == "touch"'`): in
-  /// what order AppKit sent the touches and the mouse events it emulated for them, in ms from the first touch, and what
-  /// the sequence did (a hold, an edge swipe, a snapped press). Counts and times only: no places, nothing of a page.
+  /// One line per finger sequence (`.keptOnTestBuilds`: in a test build's report log, else
+  /// `log stream --level debug --predicate 'category == "touch"'`): in what order AppKit sent the touches and the mouse
+  /// events it emulated for them, in ms from the first touch, and what the sequence did (a hold, an edge swipe, a
+  /// snapped press). Fixed event names, counts and times only: no places, nothing of a page.
   private static var order = Order()
 
   @MainActor
@@ -584,7 +585,7 @@ enum TouchChrome {
     mutating func flush(_ at: Int) {
       guard at == generation, start != nil else { return }
       let line = "touch order: \(steps.joined(separator: " ")) | hold=\(hold) edge=\(edge) snapped=\(snapped)"
-      TouchChrome.log.debug("\(line, privacy: .public)")
+      TouchChrome.log.log(level: .keptOnTestBuilds, "\(line, privacy: .public)")
       TouchChrome.lastOrder = line
       start = nil
     }

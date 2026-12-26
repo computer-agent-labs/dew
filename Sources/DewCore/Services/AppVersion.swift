@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// The version people see. Published builds carry an update feed and show the publisher's version, with the release
 /// process's label for the build when it wrote one (`DewReleaseLabel`, "0.0.158 (0.0.158.3)": the third build allocated
@@ -69,5 +70,21 @@ public enum AppVersion {
     guard let string = (info?[key] as? String)?.trimmingCharacters(in: .whitespaces), !string.isEmpty,
           !string.hasPrefix("$(") else { return nil }
     return string
+  }
+}
+
+public extension OSLogType {
+  /// The level for a line meant for diagnosing a fix someone is trying: `log.log(level: .keptOnTestBuilds, "…")`. On a
+  /// fix link's test build (`AppVersion.isTestBuild`) it's notice, which macOS keeps, so the log a problem report
+  /// attaches carries the line; on every other build it's debug, which macOS drops, as before.
+  ///
+  /// Such a line holds counts, timings and fixed event names only: never an address, a page's title or text, anything
+  /// typed, or account details. An interpolated string or object is private unless marked `privacy: .public` (macOS
+  /// keeps a private one as `<private>`), but numbers and booleans are kept as they are; the report redacts the whole
+  /// log as well (`ReportRedaction`).
+  static let keptOnTestBuilds = keptOnTestBuilds(info: Bundle.main.infoDictionary)
+
+  static func keptOnTestBuilds(info: [String: Any]?) -> OSLogType {
+    AppVersion.isTestBuild(info: info) ? .default : .debug
   }
 }
