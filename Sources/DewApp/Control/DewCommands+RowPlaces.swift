@@ -4,7 +4,7 @@
 extension DewCommands {
   /// For the snapshot's walk (`snapshotScript`): `rowsIn` finds the rows among an element's children, `push` keeps an
   /// item with its places (`g`: group, row, column, the outermost first) and whether it goes on the line of the one before
-  /// it (`j`: no block started between them).
+  /// it (`j`: no block started between them). `leadsOn`: controls the page itself marks as the way to the next page.
   static let rowPlaces = #"""
     const groups = [], tables = new WeakMap(), MIN_ROWS = 5;
     let apart = true, pendingRows = [];
@@ -70,5 +70,12 @@ extension DewCommands {
       if (el && rows && rows.length) item.g = rows.map(row => [row.g, row.r, columnIn(row, el)]);
       items.push(item);
     };
+    // The way to the next page, as the page marks it: rel=next, or the number after the current one.
+    const leadsOn = new Set(document.querySelectorAll('a[rel~=next], button[rel~=next]'));
+    for (const at of document.querySelectorAll('[aria-current=page], [aria-current=true]')) {
+      const n = /^\s*(\d{1,5})\s*$/.exec(at.textContent), list = n && at.closest('nav, ul, ol, [role=navigation], [role=list]');
+      const next = list && [...list.querySelectorAll('a, button')].find(e => e.textContent.trim() === String(+n[1] + 1));
+      if (next) leadsOn.add(next);
+    }
     """#
 }

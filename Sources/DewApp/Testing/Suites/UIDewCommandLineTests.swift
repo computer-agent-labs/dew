@@ -1095,7 +1095,7 @@ extension UISuites {
       ctx.expect(await dew("snapshot", "--all").stdout.contains("Borrow number"), "dew snapshot lists everything")
     }
 
-    s.test("dew cli: a whole page's list is a line a row with every ref and address, its long menu a line that --part opens; what's on screen folds nothing",
+    s.test("dew cli: a whole page's list is a line a row with every ref and address, its long menu a line that --part opens, and it says the list goes on; what's on screen folds nothing",
            timeout: 90, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
@@ -1117,6 +1117,7 @@ extension UISuites {
       ctx.expectEqual(controls.filter { $0.name == "Reserve" }.count, 12, "each row's button has its ref: \(whole)")
       ctx.expectEqual(whole.components(separatedBy: "Reserve").count, 2, "its name said once: \(whole)")
       ctx.expect(whole.contains("On loan") && whole.contains("12 rows"), "a note only one row has is there", whole)
+      ctx.expect(whole.contains(#"this isn't all of the list: 12 rows here; "1–12 of 480 tools"; next: @"#), "it says the list goes on, and what leads on", whole)
       ctx.expect(whole.contains("@99") && !controls.contains { $0.ref == 99 }, "the page's words don't pass for a control", whole)
 
       // The menu: one line that says how to read it.

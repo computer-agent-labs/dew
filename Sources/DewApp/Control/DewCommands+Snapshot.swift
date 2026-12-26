@@ -805,6 +805,7 @@ extension DewCommands {
             if (options) { item.opts = options.opts; if (options.more) item.om = options.more; }
             if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
             if (!inView) item.off = true;
+            if (leadsOn.has(el)) item.nx = true;
             push(item, el, c.rows);
             listed.set(el, item);
           }

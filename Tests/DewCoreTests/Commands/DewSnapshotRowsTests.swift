@@ -1,7 +1,7 @@
 import XCTest
 @testable import DewCore
 
-/// The snapshot's short text: rows of one shape under one head, menus on a line. What
+/// The snapshot's short text: rows of one shape under one head, menus on a line, a list that goes on past the page. What
 /// it leaves out of a line can always be read back (`DewSnapshotText`) or asked for by the command it names.
 final class DewSnapshotRowsTests: XCTestCase {
   typealias Item = DewSnapshot.Item
@@ -153,5 +153,41 @@ final class DewSnapshotRowsTests: XCTestCase {
     XCTAssertTrue(page.text(maxChars: 1_000).text.contains("1 text ends in … (1240 more characters): dew text has all the words"))
     page.textsLost = 12
     XCTAssertTrue(page.text(maxChars: 1_000).text.contains("and 12 more texts aren't listed: dew text"))
+  }
+
+  // MARK: Lists that go on
+
+  func testAListThatGoesOnSaysSo() {
+    func list(_ rows: Int, before: [Item] = [], after: [Item] = [], total: Int = 0) -> String? {
+      let items = before + placed((0..<rows).map { i in [link(100 + i, "Thing number \(i)", "/things/\(i)"), text("\(i) left")] }) + after
+      return snapshot(items, groups: [.init(total: total), .init()]).goesOn
+    }
+    var marked = link(9, "2", "/?page=2")
+    marked.leadsOn = true
+    let next = link(9, "Next", "/?page=2"), pages = [link(7, "1", "/?page=1"), link(8, "2", "/?page=2")]
+    let goesOn: [(what: String, said: String?, has: [String])] = [
+      ("a range and Next", list(12, before: [text("1–12 of 1,214 results")], after: [next]), ["12 rows here", #""1–12 of 1,214 results""#, #"next: @9 link "Next" → /?page=2"#]),
+      ("pages and a word for next", list(12, before: [text("Page 1 of 9")], after: [link(9, "Older", "/?page=2")]), ["isn't all", "@9"]),
+      ("another language", list(12, before: [text("1-12 von 340")], after: [link(9, "Nächste Seite", "/?s=2")]), ["1-12 von 340", "@9"]),
+      ("the page marks what's next", list(12, after: [marked]), ["isn't all", #"@9 link "2""#]),
+      ("Next among page numbers", list(12, after: pages + [next]), ["@9"]),
+      ("a button right after rows", list(12, after: [button(9, "Show more papers")]), [#"@9 button "Show more papers""#]),
+      ("a menu longer than the list", list(12, before: [Item(kind: .landmark, depth: 0, role: "navigation")]
+        + placed((0..<30).map { i in [link(i, "Place \(i)", "/\(i)")] }, group: 1) + [Item(kind: .landmark, depth: 0, role: "main"), text("1–12 of 480")], after: [next]), ["12 rows here"]),
+      ("the table's own count", list(12, total: 840), ["840 in all", "no control here"]),
+      ("a count, and nothing sure", list(12, before: [text("60 messages")]), ["may not be all", #""60 messages""#]),
+    ]
+    for (what, said, has) in goesOn { for part in has { XCTAssertTrue(said?.contains(part) ?? false, "\(what): \(part) in \(said ?? "nothing")") } }
+    var buy = link(9, "Buy now with one press", "/buy")
+    buy.leadsOn = true
+    let silent: [(what: String, said: String?)] = [
+      ("what the page marks as next, whose name isn't a way on", list(12, after: [buy])),
+      ("nothing says so", list(12)), ("the last page", list(12, before: [text("Page 9 of 9")], after: [link(9, "First", "/")])),
+      ("all of it", list(12, before: [text("12 results")])), ("the last rows", list(4, before: [text("1,211–1,214 of 1,214")])),
+      ("a calendar's or a wizard's Next", list(12, before: [button(5, "Next month")], after: [button(6, "Next step"), button(7, "Next")])),
+      ("Next that can't be pressed", list(12, after: pages + [button(9, "Next", states: ["disabled"])])),
+      ("a rating", list(12, before: [text("4.1 out of 5"), text("Step 1 of 4"), text("10-12/2025")])),
+    ]
+    for (what, said) in silent { XCTAssertNil(said, what) }
   }
 }

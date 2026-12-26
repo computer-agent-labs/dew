@@ -52,11 +52,12 @@ public struct DewSnapshot: Equatable, Sendable {
     /// output.
     public var notice = false
     /// Where it sits among rows of one shape, the outermost first; whether it follows the item before it on one line of the
-    /// page; and how many characters of its words were cut. None is
+    /// page; how many characters of its words were cut; and whether the page marks it as the way to the next page. None is
     /// part of the JSON: they shape the text (DewSnapshot+Rows.swift).
     public var places: [Place] = []
     public var glued = false
     public var clipped = 0
+    public var leadsOn = false
 
     public init(kind: Kind, depth: Int = 0, ref: Int? = nil, role: String = "", name: String = "", value: String? = nil,
                 states: [String] = [], level: Int? = nil, url: String? = nil, seenInto: Bool? = nil, reason: String? = nil,
@@ -121,6 +122,7 @@ public struct DewSnapshot: Equatable, Sendable {
       out.places = (item["g"] as? [[NSNumber]] ?? []).compactMap { $0.count == 3 ? Place(group: $0[0].intValue, row: $0[1].intValue, column: $0[2].intValue) : nil }
       out.glued = int(item["j"]) == 1
       out.clipped = int(item["x"]) ?? 0
+      out.leadsOn = item["nx"] as? Bool == true
       out.box = (item["box"] as? [NSNumber])?.map(\.intValue)
       if let raw = item["opts"] as? [[String: Any]] {
         let options = raw.map { Option($0["t"] as? String ?? "", disabled: $0["x"] as? Bool == true) }
@@ -252,6 +254,7 @@ public struct DewSnapshot: Equatable, Sendable {
         lines.append("frames: \(seen) seen into, \(frames.count - seen) not (dew can't see into another site's frame)")
       }
     }
+    if let goesOn { lines.append(goesOn) }
     return lines.joined(separator: "\n")
   }
 
