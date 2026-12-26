@@ -837,10 +837,34 @@ extension DewCommands {
     return output
   }
 
+  /// `listIsOpen(select)`: its list is showing, with the focus on the `<select>`. Not one the page draws itself
+  /// (`appearance: base-select`): the focus is on an option there, and keys go to the page. False where the browser can't
+  /// say (`:open`).
+  static let listIsOpen = """
+    const listIsOpen = s => {
+      if (s.ownerDocument.activeElement !== s) return false;
+      try { return s.matches(':open'); } catch (e) { return false; }
+    };
+    """
+
+  /// `closingList(select)`, before the Escape that closes an open list: were the list to close first, the page would hear
+  /// the key (a dialog closes on it), so its window takes it in until `closedList()`, or for 2 seconds. A page that listens
+  /// on its window ahead of Dew still hears it.
+  static let closingList = """
+    const closedList = () => { if (self.__dewClosingList) self.__dewClosingList(); };
+    const closingList = s => {
+      closedList();
+      const views = [], stop = e => { if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); } };
+      try { for (let w = s.ownerDocument.defaultView; w; w = w.parent) { w.addEventListener('keydown', stop, true); views.push(w); if (w === w.parent) break; } } catch (e) {}
+      self.__dewClosingList = () => { for (const w of views) w.removeEventListener('keydown', stop, true); self.__dewClosingList = null; };
+      setTimeout(closedList, 2000);
+    };
+    """
+
   /// Picks an option of a drop-down list as a person picking from its list does: the option selected, then `input` and
-  /// `change` on the list, focus left on it (its list closes if it was open). `option` nil: `target` is an option itself;
-  /// nil comes back when it isn't one of a drop-down list's (a list box's rows are on the page, to click). Otherwise
-  /// the option is found by value, then text, then part of its text.
+  /// `change` on the list, the focus on it all along (its list closes if it was open). `option` nil: `target` is an option
+  /// itself; nil comes back when it isn't one of a drop-down list's (a list box's rows are on the page, to click).
+  /// Otherwise the option is found by value, then text, then part of its text.
   func pickOption(of target: String, option: String?, in browser: any BrowserHandle, page: TabSummary,
                   progress: InputProgress) async throws -> Output? {
     let want = option.map(Self.jsString) ?? "null"
@@ -926,8 +950,12 @@ extension DewCommands {
         }
         if (select.matches(':disabled') || pick.matches(':disabled') || select.closest('[inert]') || pick.closest('[inert]')) return { error: 'disabled', label: pick.text.trim() };
         if (pick.hidden || getComputedStyle(pick).display === 'none' || (want === null && !shownBox(select))) return { error: 'hidden', label: pick.text.trim() };
-        // Focus leaving closes the list if it's open, as a person's pick does.
-        if (select.ownerDocument.activeElement === select) select.blur();
+        // The focus stays where it is, as in a person's pick: a list put in place of a cell's text goes away when it loses
+        // it. Only a list still open (one the key below couldn't close) is closed by the focus leaving.
+        \(Self.listIsOpen)
+        \(Self.closingList)
+        closedList();
+        if (listIsOpen(select)) select.blur();
         // A firm leave's hold (`PageFocusScripts.leaveField`) doesn't keep the pick out of the list.
         const fieldHold = (select.ownerDocument.defaultView || window).__dewFieldHold;
         if (fieldHold) fieldHold.endAll();
@@ -963,6 +991,14 @@ extension DewCommands {
     if option != nil { await show() }
     try await startSettleWatch(progress)
     try Task.checkCancellation()
+    // Its list open in the page is closed first, with the focus left on it: Escape goes to the open list, which takes it, so
+    // the page hears no key (nor its release, which isn't sent: the list is closed by then, and the page would get it).
+    if progress.popupsInPage,
+       try await evaluateInDewWorld(browser, "(() => { \(Self.pageHelpers) \(Self.listIsOpen) \(Self.closingList) const s = \(list), open = !!s && s.tagName === 'SELECT' && listIsOpen(s); if (open) closingList(s); return open; })()") as? Bool == true {
+      let escape: [String: any Sendable] = ["type": "rawKeyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27, "nativeVirtualKeyCode": 53]
+      _ = try await browser.devToolsMethod("Input.dispatchKeyEvent", params: escape)
+      try Task.checkCancellation()
+    }
     // Not counted as sent before: a page that doesn't answer still gets `answering`'s limit.
     // In Dew's isolated world, as `point(of:)` finds targets: the target and the option are Dew Agent's words, and the page's
     // scripts mustn't read them. The events it sends still reach the page's own listeners.

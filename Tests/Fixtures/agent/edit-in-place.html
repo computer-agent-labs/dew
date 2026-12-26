@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>Edit in place</title>
+<style>body{margin:20px;font:15px system-ui;background:#fff} td{height:40px;width:220px} select,input{width:200px;height:28px;font-size:15px}</style>
+<!-- A table whose cells turn into a field in place: the field has the focus, saves on change (the list) or Return (the
+     text), and goes away unsaved when it loses the focus. Under it, a list that's swapped for another as it's focused. -->
+<table>
+<tr><th>Plan</th><td id="plan-cell">Basic</td><td><button id="change">Change</button></td></tr>
+<tr><th>Owner</th><td id="owner-cell">Ann</td><td><button id="rename">Rename</button></td></tr>
+</table>
+<p id="swaps"><select id="swapped" aria-label="Region"><option>North</option><option>South</option></select></p>
+<script>
+window.__saved = [];   // "plan:Team": what was saved
+window.__left = 0;     // fields that went away unsaved, on losing the focus
+window.__keys = [];    // keys the page heard while a list was in place
+const at = id => document.getElementById(id);
+function edit(name, field) {
+  const cell = at(name + '-cell'), was = cell.textContent;
+  let done = false;
+  const end = saved => {
+    if (done) return;
+    done = true;
+    if (saved) __saved.push(name + ':' + field.value); else __left++;
+    cell.textContent = saved ? field.value : was;
+  };
+  field.id = name;
+  field.setAttribute('aria-label', name === 'plan' ? 'Plan' : 'Owner');
+  field.value = was;
+  cell.replaceChildren(field);
+  field.focus();
+  field.addEventListener('blur', () => end(false));
+  if (field.tagName === 'SELECT') {
+    field.addEventListener('change', () => end(true));
+    for (const type of ['keydown', 'keyup']) field.addEventListener(type, e => __keys.push(type + ':' + e.key));
+  } else field.addEventListener('keydown', e => { if (e.key === 'Enter') end(true); });
+}
+at('change').addEventListener('click', () => {
+  const list = document.createElement('select');
+  for (const plan of ['Basic', 'Pro', 'Team']) list.add(new Option(plan));
+  edit('plan', list);
+});
+at('rename').addEventListener('click', () => edit('owner', document.createElement('input')));
+at('swapped').addEventListener('focus', e => {
+  const twin = e.target.cloneNode(true);
+  twin.selectedIndex = 0;
+  e.target.replaceWith(twin);
+});
+</script>

@@ -10,7 +10,7 @@ import DewCore
 extension UISuites {
   func addDewAgentPageTests(_ s: E2ESuite) {
     s.test("dew cli: a drop-down list opened by dew click shows in the page's screenshot, and dew select picks an option",
-           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+           timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let (dewArgs, scratch) = try await dewTool(ctx, delegate)
@@ -108,6 +108,66 @@ extension UISuites {
       _ = await dew("js", "document.getElementById('size').insertAdjacentHTML('beforeend', '<optgroup disabled label=g><option value=g1>Grouped</option></optgroup><option value=h hidden>Hidden</option>'); 1")
       ctx.expect((await dew("select", "#size", "grouped")).stderr.contains("disabled"), "an option of a disabled group is refused")
       ctx.expect((await dew("select", "#size", "h")).stderr.contains("hides"), "a hidden option is refused")
+
+      // A list put in place of a cell's text, which goes away unsaved when it loses the focus (a table edited in place):
+      // picked from without the focus ever leaving it, by a selector, a ref and dew fill, closed or open.
+      _ = await dew("open", try ctx.fixture("/agent/edit-in-place.html").absoluteString, "--wait", "--timeout", "15")
+      @MainActor func saved() async -> [String]? { await dew("js", "window.__saved.splice(0)").json as? [String] }
+      @MainActor func left() async -> Int? { await dew("js", "window.__left").json as? Int }
+      _ = await dew("click", "#change")
+      let inPlace = await dew("select", "#plan", "Team")
+      ctx.expect(inPlace.status == 0, "a list in place is picked from", inPlace.stdout + inPlace.stderr)
+      ctx.expectEqual(await saved(), ["plan:Team"], "and the page saved it")
+      _ = await dew("click", "#change")
+      let shown = (await dew("snapshot").json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      let plan = shown.first { $0["kind"] as? String == "control" && $0["name"] as? String == "Plan" }?["ref"] as? Int ?? 0
+      let byRef = await dew("select", "@\(plan)", "Pro")
+      ctx.expect(byRef.status == 0, "by its ref", byRef.stdout + byRef.stderr)
+      _ = await dew("click", "#change")
+      let filled = await dew("fill", "#plan", "Basic")
+      ctx.expect(filled.status == 0, "by dew fill", filled.stdout + filled.stderr)
+      ctx.expectEqual(await saved(), ["plan:Pro", "plan:Basic"], "both saved")
+      if inPage {
+        _ = await dew("click", "#change")
+        ctx.expectEqual(await dew("click", "#plan").status, 0, "its list opened")
+        ctx.expectEqual(await dew("js", "document.getElementById('plan').matches(':open')").json as? Bool, true, "and is open")
+        let whileOpen = await dew("select", "#plan", "Team")
+        ctx.expect(whileOpen.status == 0, "picked from while it's open", whileOpen.stdout + whileOpen.stderr)
+        ctx.expectEqual(await saved(), ["plan:Team"], "and saved")
+        ctx.expectEqual(await dew("js", "window.__keys").json as? [String], [], "closing it sent the page no key")
+      }
+      // Were the list to close just before the key that closes it, the page wouldn't hear the key either.
+      let guarded = await dew("js", "(() => { \(DewCommands.closingList) document.body.insertAdjacentHTML('beforeend', '<select id=late><option>One</option></select>'); const late = document.getElementById('late'); window.__keys = []; late.addEventListener('keydown', e => __keys.push(e.key)); late.focus(); closingList(late); window.__closed = closedList; return 1 })()")
+      ctx.expectEqual(guarded.status, 0, "a closed list with the focus: \(guarded.stderr)")
+      _ = await dew("key", "escape")
+      ctx.expectEqual(await dew("js", "window.__keys").json as? [String], [], "Escape doesn't reach the page")
+      _ = await dew("js", "window.__closed(); 1")
+      _ = await dew("key", "escape")
+      ctx.expectEqual(await dew("js", "window.__keys").json as? [String], ["Escape"], "and does once the pick is over")
+      _ = await dew("js", "document.getElementById('late').remove(); window.__keys = []; 1")
+      // A text field in place, filled and typed into the same way.
+      _ = await dew("click", "#rename")
+      let renamed = await dew("fill", "#owner", "Bo")
+      ctx.expect(renamed.status == 0, "a text field in place is filled", renamed.stdout + renamed.stderr)
+      _ = await dew("key", "return")
+      _ = await dew("click", "#rename")
+      let typed = await dew("type", "Cy", "--into", "#owner")
+      ctx.expect(typed.status == 0, "and typed into", typed.stdout + typed.stderr)
+      _ = await dew("key", "return")
+      let owners = await saved() ?? []
+      ctx.expect(owners.first == "owner:Bo" && owners.count == 2 && owners[1].contains("Cy"), "both saved", owners.joined(separator: ", "))
+      ctx.expectEqual(await left(), 0, "no field lost the focus before it was saved")
+      // Really gone, or swapped for its twin as it takes the focus: nothing is picked, and it says so.
+      _ = await dew("click", "#change")
+      let goneItems = (await dew("snapshot").json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      let goneRef = goneItems.first { $0["kind"] as? String == "control" && $0["name"] as? String == "Plan" }?["ref"] as? Int ?? 0
+      _ = await dew("js", "document.getElementById('plan').blur(); 1")
+      let gone = await dew("select", "@\(goneRef)", "Pro")
+      ctx.expect(gone.status != 0 && gone.stderr.contains("@\(goneRef)"), "a list that went away isn't picked from", gone.stdout + gone.stderr)
+      let swapped = await dew("select", "#swapped", "South")
+      ctx.expect(swapped.status == 1 && swapped.stderr.contains("nothing was picked"), "nor one that took its place", swapped.stdout + swapped.stderr)
+      ctx.expectEqual(await dew("js", "document.getElementById('swapped').value").json as? String, "North", "which keeps its value")
+      ctx.expectEqual(await saved(), [], "and nothing was saved")
 
       // A page closed while dew holds its popups in the page, with its list open: no crash, Dew carries on.
       let second = await dew("open", try ctx.fixture("/agent/select.html").absoluteString, "--wait", "--timeout", "15")
