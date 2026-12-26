@@ -280,6 +280,10 @@ extension UISuites {
       var plus = try ctx.unwrap(frame("strip.newPage"), "the strip's +")
       var ticks = StripFeedbackProbe.haptics
       for _ in 0..<4 where !StripFeedbackProbe.createLit {
+        // Just short of + first: a place on the way (Side's cell) ticks there, before the count for + starts.
+        plus = try ctx.unwrap(frame("strip.newPage"), "the strip's +")
+        await drag.move(to: NSPoint(x: plus.minX - 10, y: plus.midY), duration: 0.3)
+        await ctx.sleep(0.3)
         plus = try ctx.unwrap(frame("strip.newPage"), "the strip's +")
         ticks = StripFeedbackProbe.haptics
         await drag.move(to: NSPoint(x: plus.midX, y: plus.midY), duration: 0.3)

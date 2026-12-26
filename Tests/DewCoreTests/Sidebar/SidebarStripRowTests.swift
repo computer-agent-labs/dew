@@ -252,6 +252,10 @@ final class SidebarStripRowTests: XCTestCase {
       XCTAssertEqual(row.target(x: x, frames: scrolled, slot: nil, current: nil, dragged: .page(q), sideLabelX: 110),
                      .gap(expected), "the Side label still bounds Main when the hairline scrolls away")
     }
+    // The slot's room kept from Side's top (where it stood before the row scrolled) is still Main's place there.
+    let sideTop = StripTarget.gap(entry(row, "s").gapBefore)
+    XCTAssertEqual(row.target(x: 100, frames: scrolled, slot: 94...106, current: sideTop, dragged: .page(q), sideLabelX: 110),
+                   .gap(row.pinnedGaps.upperBound), "a room kept from Side's top, left of the Side label, is Main's place")
     let original = ws.tabs.map(\.id)
     XCTAssertTrue(row.drop(.page(q), at: try XCTUnwrap(right), actions: actions))
     XCTAssertFalse(q.pinned, "let go right of the line: unpinned")
@@ -401,6 +405,32 @@ final class SidebarStripRowTests: XCTestCase {
     XCTAssertNil(pastEnd)
     let dead = row.target(x: 132, frames: frames, slot: nil, current: nil, dragged: .page(c), viewport: 0...150)
     XCTAssertNil(dead)
+  }
+
+  /// The row opens for the slot, so the pills next to the pointer move off as it shows: beside the slot's room is the
+  /// slot's place, as beside a pill is that pill's side, or the place went and came back at every move (and under a
+  /// still pointer), each time with a tick.
+  func testBesideTheSlotsRoomIsTheSlotsPlace() throws {
+    let a = tab("a"), b = tab("b"), c = tab("c")
+    let row = SidebarStripRow.strip(for: ws, dragged: .page(c))
+    let first = StripTarget.gap(entry(row, "a").gapBefore)
+    // The slot first in the row, the pills after it: just before it is still before a.
+    let opened = [a.id: CGFloat(50)...90, b.id: CGFloat(94)...134]
+    XCTAssertEqual(row.target(x: 5, frames: opened, slot: 10...46, current: first, dragged: .page(c), viewport: 0...300), first)
+    // Closed up (no slot), the same point is a's left side: the same place either way.
+    XCTAssertEqual(row.target(x: 5, frames: [a.id: CGFloat(10)...50, b.id: CGFloat(54)...94], slot: nil, current: nil,
+                              dragged: .page(c), viewport: 0...300), first)
+    // The slot last: its spacing is still its place; past that, blank, as past the last pill.
+    let last = StripTarget.gap(entry(row, "b").gapAfter)
+    let ends = [a.id: CGFloat(0)...40, b.id: CGFloat(44)...84]
+    XCTAssertEqual(row.target(x: 126, frames: ends, slot: 88...124, current: last, dragged: .page(c), viewport: 0...300), last)
+    XCTAssertNil(row.target(x: 130, frames: ends, slot: 88...124, current: last, dragged: .page(c), viewport: 0...300))
+    // Two pills far apart (a label between them): each point between is the nearer pill's side, never blank.
+    let apart = [a.id: CGFloat(0)...40, b.id: CGFloat(80)...120]
+    XCTAssertEqual(row.target(x: 59, frames: apart, slot: nil, current: nil, dragged: .page(c), viewport: 0...300),
+                   .gap(entry(row, "a").gapAfter))
+    XCTAssertEqual(row.target(x: 61, frames: apart, slot: nil, current: nil, dragged: .page(c), viewport: 0...300),
+                   .gap(entry(row, "b").gapBefore))
   }
 
   func testADropBetweenEmptyPinnedFoldersKeepsThemOnEachSideOfTheSlot() throws {
