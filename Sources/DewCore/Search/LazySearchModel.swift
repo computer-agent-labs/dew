@@ -972,7 +972,10 @@ public final class LazySearchModel {
 
   /// Settings whose words the text has (`LazySearchSettings`), in the default mode. Computed once per text; the values
   /// are read when the bar opens and as it's typed in.
-  public var settingRows: [LazySearchSettings.Row] {
+  public var settingRows: [LazySearchSettings.Row] { exactSettingRows }
+
+  /// The settings matching the text as typed.
+  var exactSettingRows: [LazySearchSettings.Row] {
     let text = self.text
     if let cached = settingsCache, cached.text == text { return cached.value }
     let value = filterValue == nil && omniboxExtension == nil ? LazySearchSettings.rows(for: text, env: env) : []
@@ -980,6 +983,17 @@ public final class LazySearchModel {
     return value
   }
   @ObservationIgnored private var settingsCache: (text: String, value: [LazySearchSettings.Row])?
+
+  /// The settings the text names with a typo or two (`LazySearchSettings.looseRows`): read only when asked, which the bar
+  /// does when nothing of Dew's matches as typed.
+  var looseSettingRows: [LazySearchSettings.Row] {
+    let text = self.text
+    if let cached = looseSettingsCache, cached.text == text { return cached.value }
+    let value = filterValue == nil && omniboxExtension == nil ? LazySearchSettings.looseRows(for: text, env: env) : []
+    looseSettingsCache = (text, value)
+    return value
+  }
+  @ObservationIgnored private var looseSettingsCache: (text: String, value: [LazySearchSettings.Row])?
 
   /// The Ask Dew row's "– about …": the page Dew Agent would be asked about (the one Replace would navigate, the split
   /// page with ⇧), when it's a web page with a title.

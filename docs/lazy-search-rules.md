@@ -109,6 +109,17 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 - An open page is one in an open workspace, hidden ones included ("– already open in …"). A page only in an archived
   workspace is closed here: its history row says Go and opens a new page, with no Jump or Duplicate.
 - Commands that can't run here aren't offered while typing (⌘K lists them).
+- **A typo or two** (`LazySearchFuzzy`, 2026-12-21). When no command or setting matches what's typed, the commands it
+  names with a typo still show ("spilt screen", "claer history", 440 or 460: under every exact match); so do settings
+  ("dakr mode" is Theme, ⏎ switching to Dark as "dark mode" would), and when nothing completes in gray, one word a typo
+  off a site the bar knows ("gihub" with github.com in your history, "yuotube") is a Go to row under Search. A word of 5
+  or 6 letters may be one letter off a title's word, 7 or more two; a word of 4 letters only through two neighbors
+  swapped ("dakr", "mtue"), as one letter changed there is too often another everyday word ("shop" for show, "meat" for
+  Meet). A command's keywords and a setting's other words are reached only through a swap, and never by an action word
+  ("made" isn't "mode"). Never its first letter ("redit" isn't "edit"); shorter words never match loosely, nor text of
+  more than 4 words (a pasted paragraph). Only when none of Dew's own rows matches as typed: "notion" lists the Notion
+  command, not Allow animations for "motion". British spellings read as typos too ("summarise page"). The text isn't
+  changed: Search still searches it as typed, and ⏎ still goes to the top row.
 - Words split on anything that isn't a letter or digit: "(543) David" matches "543" and "david".
 - A page's words are its title's and its site's, not its path's. So once what's typed reaches into a site's path
   (typed, or filled in by Tab a folder at a time), that site's pages whose address starts with it, ignoring case and

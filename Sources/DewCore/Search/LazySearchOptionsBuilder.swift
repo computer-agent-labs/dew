@@ -62,9 +62,14 @@ struct LazySearchOptionsBuilder {
     }
     let query = LazySearchScoring.Query(text)
     let pages = walkthroughPages ? [] : scoredPages()
-    do {
-      scored += scoredCommands(query: query).map { Scored(score: $0.score, kind: .command, option: commandOption($0.command, section: "Commands")) }
-    }
+    // Typos are read loosely only when none of Dew's own rows matches as typed: "notion" names the Notion command, so it
+    // doesn't also list Allow animations for "motion".
+    let settingsExact = !model.exactSettingRows.isEmpty
+    let commands = scoredCommands(query: query, settingsExact: settingsExact)
+    scored += commands.rows.map { Scored(score: $0.score, kind: .command, option: commandOption($0.command, section: "Commands")) }
+    let commandsExact = !commands.loose && !commands.rows.isEmpty
+    // Nothing of Dew's matching as typed: what's typed is read loosely, settings and the site below included.
+    let readLoosely = !commandsExact && !settingsExact
     if !walkthroughPages {
       for workspace in snapshot.visibleWorkspaces {
         let score = LazySearchScoring.workspaceScore(lowercasedTitle: workspace.lowercasedTitle, titleTokens: workspace.titleTokens, query: query)
@@ -158,6 +163,11 @@ struct LazySearchOptionsBuilder {
     if goTo != nil, !fullAddress, let first = search.first {
       more.append(first)
     }
+    // Nothing completing: a site the bar knows whose name is what's typed with a typo or two ("gihub" → github.com),
+    // under Search, which still searches the text as typed.
+    if goTo == nil, symbolMode == nil, !walkthroughPages, readLoosely, let site = looseSite() {
+      more.append(goToOption(site))
+    }
     if !fullAddress, symbolMode == nil {
       more += searchSuggestionOptions(excluding: goTo)
     }
@@ -223,7 +233,7 @@ struct LazySearchOptionsBuilder {
       let under = sections.lastIndex { $0.title == "Pages" } ?? sections.lastIndex { $0.title.isEmpty }
       sections.insert(read, at: under.map { $0 + 1 } ?? sections.count)
     }
-    let settings = model.settingRows
+    let settings = settingsExact ? model.exactSettingRows : readLoosely ? model.looseSettingRows : []
     if !settings.isEmpty {
       let commands = sections.firstIndex { $0.title == "Commands" }
       // An exact command match (e.g. "new page" → "New page") stays ahead of a setting whose title contains it.
@@ -415,16 +425,27 @@ struct LazySearchOptionsBuilder {
     return Array(out.filter { $0.hit.tab != nil || !openTitles.contains(normalized($0.hit.title)) }.prefix(12))
   }
 
-  private func scoredCommands(query: LazySearchScoring.Query) -> [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)] {
-    snapshot.commands.compactMap { command in
-      // A command that can't run here isn't offered while typing (a dimmed "Pin page as favorite" reads as broken); ⌘K's
-      // full list still shows it.
+  /// The commands matching what's typed; with none, and no setting matching it either (`settingsExact`), those a typo or
+  /// two off it (`loose`).
+  private func scoredCommands(query: LazySearchScoring.Query, settingsExact: Bool)
+    -> (rows: [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)], loose: Bool) {
+    // A command that can't run here isn't offered while typing (a dimmed "Pin page as favorite" reads as broken); ⌘K's
+    // full list still shows it.
+    let exact: [(command: LazySearchSnapshot.CommandRowSnapshot, score: Int)] = snapshot.commands.compactMap { command in
       guard !command.row.disabled else { return nil }
       let score = LazySearchScoring.commandScore(
         titleTokens: command.titleTokens, keywordTokens: command.tokens, query: query,
         disabled: command.row.disabled, priority: command.row.priority?.rawValue ?? 0)
       return score > 0 ? (command: command, score: score) : nil
     }
+    guard exact.isEmpty, !settingsExact else { return (exact, false) }
+    // None by what's typed: those a typo or two off it ("splt screen"), the text itself unchanged.
+    return (snapshot.commands.compactMap { command in
+      guard !command.row.disabled else { return nil }
+      let score = LazySearchScoring.looseCommandScore(titleTokens: command.titleTokens, keywordTokens: command.tokens, query: query,
+                                                      priority: command.row.priority?.rawValue ?? 0)
+      return score > 0 ? (command: command, score: score) : nil
+    }, true)
   }
 
   // MARK: Empty bar
@@ -798,6 +819,16 @@ struct LazySearchOptionsBuilder {
     if let suggestion = model.currentAutocompleteSuggestion, snapshot.domainSet.contains(suggestion) { return suggestion }
     if URL.isWebsite(addressText) || URL.isLocalPath(addressText) { return addressText }
     return nil
+  }
+
+  /// A site the bar completes to (`snapshot.siteNames`: the first 400 of its sites, best first) one of whose names, one
+  /// word typed, is a typo or two off ("yuotube" → youtube.com, "wikipeida" → en.wikipedia.org: `LazySearchFuzzy`).
+  private func looseSite() -> String? {
+    let word = addressText.lowercased()
+    guard LazySearchFuzzy.allowance(word.count) > 0, word.allSatisfy(\.isLetter) else { return nil }
+    let names = snapshot.siteNames
+    guard let name = LazySearchFuzzy.nearest(word, in: names.names), let index = names.names.firstIndex(of: name) else { return nil }
+    return names.sites[index]
   }
 
   /// What's typed as an address: without the spaces or line break around it ("example.com " pasted is Go to, not a
