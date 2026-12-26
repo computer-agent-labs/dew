@@ -248,7 +248,7 @@ final class DewCommands {
       if command.name == "batch" { return await batch(request, args) }
       // Checked before the command runs: a bad --max-chars mustn't come after a click has gone.
       let window = try ownBudget(command.name, args) ? nil : DewOutputWindow(args)
-      var output = notingPrompts(try await command.handler(self, args), command: command.name)
+      var output = notingPrompts(try await notingDownloads(command.name) { try await command.handler(self, args) }, command: command.name)
       // Acted on a copy of the person's page: which, as data too (`ownCopy`), so an agent keeps the copy's id.
       if let copied = DewCaller.current.flatMap(copyData), var data = output.data as? [String: Any] {
         data["copied"] = copied
@@ -756,6 +756,8 @@ final class DewCommands {
         began = state.isLoading || state.url != mark.url || contentCame
       }
       if began, !state.isLoading, state.url != nil { return app.tab(summary.id) ?? summary }
+      // The address was a file: no page comes.
+      if !state.isLoading, DewCaller.current?.downloads.isEmpty == false { return app.tab(summary.id) ?? summary }
       if !began, Date().timeIntervalSince(started) > startsWithin { return app.tab(summary.id) ?? summary }
       try? await Task.sleep(for: .milliseconds(began ? 100 : 50))
     }

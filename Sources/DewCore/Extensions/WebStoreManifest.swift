@@ -81,6 +81,9 @@ public enum WebStoreManifest {
   /// One file out of a zip, through its central directory (stored or deflated; no zip64, which a manifest never needs).
   struct ZipReader {
     let bytes: [UInt8]
+    /// The largest file it unpacks: a manifest is a few KB, so a directory claiming more is a broken package, not a
+    /// buffer to allocate. Another kind of package says its own.
+    var limit = 4 << 20
 
     func file(named name: String) throws -> Data {
       let b = bytes
@@ -120,8 +123,7 @@ public enum WebStoreManifest {
     /// Raw deflate (Compression's ZLIB is RFC 1951, no header), into the size the directory gives.
     private func inflate(_ raw: [UInt8], size: Int) throws -> Data {
       guard size > 0 else { return Data() }
-      // A manifest is a few KB: a directory claiming more is a broken package, not a buffer to allocate.
-      guard size <= 4 << 20 else { throw Unreadable(reason: "manifest of \(size) bytes") }
+      guard size <= limit, !raw.isEmpty else { throw Unreadable(reason: "file of \(size) bytes") }
       var out = [UInt8](repeating: 0, count: size)
       let written = raw.withUnsafeBufferPointer { src in
         out.withUnsafeMutableBufferPointer { dst in

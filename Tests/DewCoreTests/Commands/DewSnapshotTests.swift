@@ -415,6 +415,10 @@ final class DewSnapshotTests: XCTestCase {
     XCTAssertEqual(DewSettle.pending(.init(at: 1, recentMutations: 1, lastMutation: 0.9, lastFrame: 0.8)), [.frame], "nothing drawn since the change")
     XCTAssertEqual(DewSettle.pending(.init(at: 1, lastMutation: 0.9, hidden: true)), [], "a hidden page draws nothing, so that isn't waited for")
     XCTAssertEqual(DewSettle.pending(.init(at: 1, lastFrame: 0.9, unresponsive: true)), [.unresponsive], "a page that doesn't answer isn't quiet")
+    // An address that was a file: its request is the download's, and there's no page to draw.
+    XCTAssertEqual(DewSettle.pending(.init(at: 1, requests: [0.2], lastNetwork: 0.2, downloadAt: 0.3)), [], "nothing more comes")
+    XCTAssertEqual(DewSettle.pending(.init(at: 1, requests: [0.2, 0.4], lastNetwork: 0.4, downloadAt: 0.3)), [.requests(1)], "what the page asks for since is its own")
+    XCTAssertEqual(DewSettle.pending(.init(at: 1, loading: true, downloadAt: 0.3)), [.loading], "a page still coming is waited for")
   }
 
   func testATimeoutCoversTheWholeCommandOnce() {
@@ -452,6 +456,7 @@ final class DewSnapshotTests: XCTestCase {
     XCTAssertEqual(settled.data["ms"] as? Int, 1420)
     let not = DewSettle.Report(settled: false, waited: 10, pending: [.requests(1), .dom(30)])
     XCTAssertEqual(not.text, "the page hadn't settled after 10.0 s: 1 request still running, the page still changing (30 DOM changes in the last 500 ms)")
+    XCTAssertFalse(DewSettle.Report(settled: true, waited: 0.6, downloaded: true).text.contains("frame"), "a file came instead: no frame to claim")
     var rules = DewSettle.Rules()
     rules.domWindow = 0.25
     XCTAssertTrue(DewSettle.Report(settled: false, waited: 1, pending: [.dom(5)], rules: rules).text.contains("last 250 ms"), "says the rules in effect")

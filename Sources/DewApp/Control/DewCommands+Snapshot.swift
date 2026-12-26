@@ -1407,12 +1407,13 @@ extension DewCommands {
       }
       sample.requests = Array(requests.running.values)
       sample.lastNetwork = requests.lastActivity
+      sample.downloadAt = DewCaller.current?.downloads.first.map { max(0, $0.startedAt.timeIntervalSince(started)) }
       let pending = DewSettle.pending(sample, rules: rules)
       if pending.isEmpty || Date() >= deadline {
         // Without `Network` events, the requests are those that finished while it watched (still running: not seen).
         return DewSettle.Report(settled: pending.isEmpty, waited: now, requests: networkKnown ? requests.seen : resources, mutations: mutations, pending: pending,
                                 longRequests: requests.longRunning(at: now, rules: rules), hidden: sample.hidden,
-                                engine: browser.pageEngine, rules: rules)
+                                engine: browser.pageEngine, rules: rules, downloaded: sample.downloadAt != nil)
       }
       try await Task.sleep(for: .milliseconds(50))
     }

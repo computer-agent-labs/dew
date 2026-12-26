@@ -445,6 +445,14 @@ final class DownloadEntry: Identifiable {
   @ObservationIgnored var tidyAsked = false
   /// Opened in a Dew page (a PDF): the file keeps its name, so that page can load it again.
   @ObservationIgnored var openedInDew = false
+  /// The agent's run whose step brought it down (`DewCommands.downloadStarted`); nil for the person's own.
+  @ObservationIgnored var broughtBy: String?
+  /// The page and the address it came from, when a step brought it down.
+  @ObservationIgnored var broughtFrom: (page: UUID, pageURL: URL?, url: URL?)?
+  /// The type the site gave.
+  @ObservationIgnored private(set) var mimeType = ""
+  /// The file as it was when it finished, wherever it's moved since.
+  @ObservationIgnored private(set) var finished: FileStamp?
   /// Where the file is when Dew moved it (a rename, an undo); the engine keeps reporting where it finished.
   @ObservationIgnored private var movedTo: URL?
   @ObservationIgnored weak var item: (any DownloadItem)?
@@ -468,6 +476,8 @@ final class DownloadEntry: Identifiable {
     total = item.totalBytes
     state = item.state
     danger = item.danger
+    mimeType = item.mimeType
+    if state == .completed, finished == nil { finished = destination.flatMap { FileStamp($0) } }
     if danger != .none { wasFlagged = true }
   }
   /// Dew renamed the file (`tidied` set or cleared by the caller).
@@ -1437,6 +1447,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     // download no page is known for counts as private: nothing of it goes to Dew Agent.
     if let (tab, off) = source {
       entry.dewAgentIsOff = off
+      if !off { DewCommands.downloadStarted(entry, item, from: tab, in: app) }
       // A page that is the download itself (a new page that turned into it) says nothing more than the file's name.
       if tab.url != item.url {
         entry.source.pageTitle = tab.title

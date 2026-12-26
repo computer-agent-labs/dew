@@ -35,13 +35,17 @@ public enum DewSettle {
     public var hidden = false
     /// The page didn't answer in time (its main thread busy): not settled.
     public var unresponsive = false
+    /// When a file began to come down in place of what was asked for: there may be no page then.
+    public var downloadAt: TimeInterval?
 
     public init(at: TimeInterval, loading: Bool = false, requests: [TimeInterval] = [], lastNetwork: TimeInterval = 0,
                 recentMutations: Int = 0, lastMutation: TimeInterval? = nil, lastShift: TimeInterval? = nil,
-                lastFrame: TimeInterval? = nil, hidden: Bool = false, unresponsive: Bool = false) {
+                lastFrame: TimeInterval? = nil, hidden: Bool = false, unresponsive: Bool = false,
+                downloadAt: TimeInterval? = nil) {
       self.at = at; self.loading = loading; self.requests = requests; self.lastNetwork = lastNetwork
       self.recentMutations = recentMutations; self.lastMutation = lastMutation; self.lastShift = lastShift
       self.lastFrame = lastFrame; self.hidden = hidden; self.unresponsive = unresponsive
+      self.downloadAt = downloadAt
     }
   }
 
@@ -78,7 +82,8 @@ public enum DewSettle {
     var pending: [Pending] = []
     if s.unresponsive { pending.append(.unresponsive) }
     if s.loading { pending.append(.loading) }
-    let running = s.requests.filter { s.at - $0 < rules.longRequest }.count
+    // The request a file came down for is the download's now, and never ends as a page's does.
+    let running = s.requests.filter { s.at - $0 < rules.longRequest && $0 > s.downloadAt ?? -.infinity }.count
     if running > 0 {
       pending.append(.requests(running))
     } else if s.at - s.lastNetwork < rules.networkQuiet {
@@ -86,7 +91,8 @@ public enum DewSettle {
     }
     if s.recentMutations > rules.domAllowance { pending.append(.dom(s.recentMutations)) }
     if let shift = s.lastShift, s.at - shift < rules.shiftQuiet { pending.append(.layout) }
-    if !s.hidden {
+    // A page that is only a file draws nothing.
+    if !s.hidden, s.downloadAt == nil {
       let quietSince = max(s.lastNetwork, s.lastMutation ?? 0, s.lastShift ?? 0)
       if (s.lastFrame ?? -1) <= quietSince { pending.append(.frame) }
     }
@@ -158,11 +164,14 @@ public enum DewSettle {
     /// seen only as they finish (resource timing), and its layout shifts not at all (`unseen`).
     public var engine: PageEngine
     public var rules: Rules
+    /// A file came down meanwhile (`Sample.downloadAt`): no frame was waited for.
+    public var downloaded: Bool
 
     public init(settled: Bool, waited: TimeInterval, requests: Int = 0, mutations: Int = 0, pending: [Pending] = [],
-                longRequests: Int = 0, hidden: Bool = false, engine: PageEngine = .chromium, rules: Rules = Rules()) {
+                longRequests: Int = 0, hidden: Bool = false, engine: PageEngine = .chromium, rules: Rules = Rules(), downloaded: Bool = false) {
       self.settled = settled; self.waited = waited; self.requests = requests; self.mutations = mutations
       self.pending = pending; self.longRequests = longRequests; self.hidden = hidden; self.engine = engine; self.rules = rules
+      self.downloaded = downloaded
     }
 
     /// What the wait couldn't watch on this page.
@@ -179,7 +188,7 @@ public enum DewSettle {
         // Without the requests, "nothing happened" would claim more than was seen.
         let none = unseen.isEmpty ? "nothing happened" : "no DOM changes"
         var text = "settled after \(Self.seconds(waited)): " + (saw.isEmpty ? none : saw.joined(separator: ", ") + ", then quiet")
-        text += hidden ? " (the page is hidden: no frame to wait for, and its timers are slowed, so this may be early)" : ", and a frame drawn"
+        text += hidden ? " (the page is hidden: no frame to wait for, and its timers are slowed, so this may be early)" : downloaded ? "" : ", and a frame drawn"
         if longRequests > 0 { text += "; \(longRequests) long request\(longRequests == 1 ? "" : "s") (a stream or long poll) not waited for" }
         return text + unseenNote
       }

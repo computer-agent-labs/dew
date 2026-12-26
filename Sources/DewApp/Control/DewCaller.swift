@@ -109,6 +109,9 @@ final class DewCaller {
     guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return false }
     return abs(info.kp_proc.p_starttime.tv_sec - started) <= 1
   }
+  /// The files its step brought down so far, and the pages open when it began (`DewCommands.notingDownloads`).
+  var downloads: [DownloadEntry] = []
+  var openBefore: Set<UUID> = []
   private(set) var touched: [UUID] = []
   /// The pop-ups and Peeks it acted in (`--tab popup-<id>`), by their browser: their markers (`AgentPresence.popupMarks`).
   private(set) var touchedPopups: [BrowserID] = []
