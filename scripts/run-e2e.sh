@@ -571,14 +571,26 @@ run_app() {
     fi
     (( quit_marks )) && helpers=($(pgrep -P "$pid"))
     if [[ -s "$out/progress.json" ]]; then
-      local cur="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(`${p.index}/${p.total} ${p.current}`)' "$out/progress.json" 2>/dev/null)"
-      [[ "$cur" != "$last" ]] && { log "  $cur"; last="$cur"; }
+      local cur="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(`${Math.ceil(p.timeout||0)} ${p.index}/${p.total} ${p.current}`)' "$out/progress.json" 2>/dev/null)"
+      # The test's own timeout leads the line (0 from an app that doesn't give it).
+      local test_timeout="${cur%% *}"; cur="${cur#* }"
+      if [[ "$cur" != "$last" ]]; then
+        log "  $cur"; last="$cur"
+        # No --timeout given: a test starting late in the run still gets its own timeout and a minute more before the
+        # launch's limit (a run of long tests, such as relays left idle for minutes, outlasts 20 s a test). The app
+        # ends a test at its timeout, so a hung app still ends within that.
+        if (( ! DEW_E2E_TIMEOUT_GIVEN )) && [[ "$test_timeout" == <-> ]] && (( SECONDS - start + test_timeout + 60 > limit )); then
+          limit=$(( SECONDS - start + test_timeout + 60 ))
+          log "timeout: ${limit}s, for ${cur#* } (its own ${test_timeout}s)"
+        fi
+      fi
       # No --timeout given: once the runner says how many tests it has, the launch gets DEW_E2E_TIMEOUT_PER_TEST (20 s)
       # for each, never less than the 900 s default. A full ui run is ~10 s a test on a test Mac; a hung one still ends.
       if (( ! scaled )) && [[ "$cur" == <->/<->\ * ]]; then
         scaled=1
         local total="${${cur%% *}#*/}"
-        limit=$(e2e_timeout_for "$total")
+        local scaled_limit=$(e2e_timeout_for "$total")
+        (( scaled_limit > limit )) && limit=$scaled_limit
         log "timeout: ${limit}s for $total tests (${DEW_E2E_TIMEOUT_PER_TEST}s each, at least ${DEW_E2E_TIMEOUT}s)"
       fi
     fi

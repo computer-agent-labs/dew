@@ -167,7 +167,7 @@ final class E2ERunner {
       }
       for test in tests {
         index += 1
-        writeProgress(current: "\(suite.name)/\(test.name)", index: index, total: total)
+        writeProgress(current: "\(suite.name)/\(test.name)", index: index, total: total, timeout: test.timeout)
         var r: E2ETestResult
         if suiteBlock == nil, let reason = E2EBackground.skipReason(test) {
           r = E2ETestResult(suite: suite.name, name: test.name, status: .envBlocked, reason: reason, startedAt: Date(), durationMs: 0,
@@ -521,8 +521,11 @@ final class E2ERunner {
     }
   }
 
-  private func writeProgress(current: String, index: Int, total: Int) {
-    let obj: [String: Any] = ["current": current, "index": index, "total": total, "time": Date().timeIntervalSince1970]
+  /// `progress.json`, read by run-e2e.sh: the test now running, its place in the run, and its own timeout (so the launch's
+  /// limit can make room for a long test that starts late in the run).
+  private func writeProgress(current: String, index: Int, total: Int, timeout: TimeInterval? = nil) {
+    var obj: [String: Any] = ["current": current, "index": index, "total": total, "time": Date().timeIntervalSince1970]
+    if let timeout { obj["timeout"] = timeout }
     if let data = try? JSONSerialization.data(withJSONObject: obj) {
       try? data.write(to: outputDirectory.appendingPathComponent("progress.json"), options: .atomic)
     }
