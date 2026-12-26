@@ -84,8 +84,8 @@ final class LiveSyncStateTests: XCTestCase {
         try LiveMetaRecord(key: LiveMetaRecord.account, value: FakeLiveServer.accountID.uuidString).insert(db)
         try LiveMetaRecord(key: LiveMetaRecord.cursor, value: "5").insert(db)
         if let stamp = c.stamp { try LiveMetaRecord(key: LiveMetaRecord.learned, value: stamp).insert(db) }
-        for (key, base) in [(tweak, #"{"fields":{},"times":{}}"#), (command, #"{"fields":{},"times":{}}"#),
-                            (page, #"{"fields":{"profile":"p1"},"times":{}}"#)] {
+        for (key, base) in [(tweak, #"{"fields":{},"times":{},"device":"mac-b"}"#), (command, #"{"fields":{},"times":{},"device":"mac-b"}"#),
+                            (page, #"{"fields":{"profile":"p1"},"times":{},"device":"mac-b"}"#)] {
           try LiveRecordRow(key: key, base: base, pending: nil, held: nil, unapplied: false, shown: #"{"x":"y"}"#).insert(db)
         }
         if let failing = c.failing { try db.execute(sql: failing) }

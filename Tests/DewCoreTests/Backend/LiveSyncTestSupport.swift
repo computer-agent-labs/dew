@@ -987,7 +987,7 @@ final class LiveMac {
     live.keyRequests.reset()
     sync.setAutoSync([], showNotification: false)
     live.refresh()
-    library = try SessionStore.loadLibrary(from: database)
+    library = try SessionStore.loadLibrary(from: database, holdUnreadInLedger: true)
     // As the app does once it knows which Mac this is (`installBackend`).
     library.settleInterruptedReplies(thisMac: deviceID)
     session = SessionStore(database: database, library: library)

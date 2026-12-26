@@ -135,6 +135,7 @@ public struct LiveSyncApplier {
     func isKept(_ ws: Workspace?) -> Bool {
       guard let ws else { return false }
       return ws.isPrivate || ws.isAgents || ws.isPlayground || detached.contains(ws.id.uuidString)
+        || library.liveSyncUnreadPrivate.contains(ws.id.uuidString)
     }
 
     func upserts(_ collection: String) -> [(key: LiveRecordKey, fields: LiveFields)] {
@@ -204,7 +205,9 @@ public struct LiveSyncApplier {
       var gone: [Workspace] = []
       for key in deletes(LiveSyncRecords.workspace) {
         // (Not an earlier build's own inbox, whose id another workspace answers to: `Workspace.current(_:)`.)
-        guard let id = UUID(uuidString: key.id), Workspace.current(id) == id, let ws = library.workspace(withID: id),
+        guard let id = UUID(uuidString: key.id), Workspace.current(id) == id,
+              !library.liveSyncUnreadPrivate.contains(id.uuidString),
+              let ws = library.workspace(withID: id),
               !isKept(ws) else { continue }
         if applier.keepsJunkDrawersPages, id == Workspace.junkDrawerID, !ws.holdsNothing { continue }
         if !ws.isBuiltIn { gone.append(ws) }
@@ -229,6 +232,8 @@ public struct LiveSyncApplier {
               id != Workspace.playgroundWorkspaceID else {
           fail(key); continue
         }
+        // Never recreate an unreadable private workspace row as a public workspace.
+        if library.liveSyncUnreadPrivate.contains(id.uuidString) { fail(key); continue }
         var ws = library.workspace(withID: id)
         // Turned incognito on another Mac: this Mac keeps its copy as it is, unsynced; a new Mac has
         // nothing to make. Turned back: synced again.

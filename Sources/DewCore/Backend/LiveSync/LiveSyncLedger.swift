@@ -56,22 +56,31 @@ public struct LiveMetaRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   /// `"<sets> <cursor>"`: how many of `AppDatabase.learnedRecordSets` the build that last moved the cursor knew, and the
   /// cursor it left. Written with the cursor, so a cursor that moved without it was moved by a build from before it.
   public static let learned = "learned"
+  /// `LiveSyncState.baseUnread` ("1"): persisted so corrupt `liveRecord` rows stay fail-closed across relaunches
+  /// until a complete server redownload finishes.
+  public static let baseUnread = "baseUnread"
 }
 
 /// The live sync state a change batch writes, in its transaction (`ChangeBatch.live`).
 public struct LiveStateWrites: Sendable, Equatable {
   /// Every row goes first (a join, another account).
   public var replaceAll = false
+  /// Removes any `liveRecord` or `liveMeta` rows with NULL/non-text/malformed keys (after a successful `baseUnread` redownload).
+  public var dropCorruptKeys = false
   public var rows: [LiveRecordRow] = []
   public var deleteKeys: [String] = []
   public var meta: [LiveMetaRecord] = []
 
-  public var isEmpty: Bool { !replaceAll && rows.isEmpty && deleteKeys.isEmpty && meta.isEmpty }
+  public var isEmpty: Bool { !replaceAll && !dropCorruptKeys && rows.isEmpty && deleteKeys.isEmpty && meta.isEmpty }
 
   public func apply(_ db: Database) throws {
     if replaceAll {
       _ = try LiveRecordRow.deleteAll(db)
       _ = try LiveMetaRecord.deleteAll(db)
+    }
+    if dropCorruptKeys {
+      try db.execute(sql: "DELETE FROM liveRecord WHERE key IS NULL OR typeof(key) != 'text' OR key = '' OR instr(key, '/') = 0")
+      try db.execute(sql: "DELETE FROM liveMeta WHERE key IS NULL OR typeof(key) != 'text' OR key = '' OR (value IS NOT NULL AND typeof(value) != 'text')")
     }
     if !deleteKeys.isEmpty {
       let stmt = try db.makeStatement(sql: "DELETE FROM liveRecord WHERE key = ?")
@@ -110,6 +119,7 @@ public final class LiveSyncLedger {
   private var dirty = Set<String>()
   private var replaceAll = false
   private var metaDirty = false
+  private var dropCorruptKeys = false
 
   public init(accountID: UUID, state: LiveSyncState = LiveSyncState(), replaceAll: Bool = false,
               learned: Int = AppDatabase.learnedRecordSets.count) {
@@ -117,7 +127,7 @@ public final class LiveSyncLedger {
     self.learned = learned
     self.state = state
     self.replaceAll = replaceAll
-    metaDirty = replaceAll
+    metaDirty = replaceAll || state.baseUnread
   }
 
   /// The state saved for `accountID` (an empty one, replacing what's there, for another account's or none).
@@ -127,11 +137,13 @@ public final class LiveSyncLedger {
                                       learned: Int = AppDatabase.learnedRecordSets.count) async throws -> (state: LiveSyncState, fresh: Bool) {
     await applyLearnedAgain(accountID: accountID, in: database, learned: learned)
     return try await database.writer.read { db in
-      let meta = Dictionary(try LiveMetaRecord.fetchAll(db).map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+      let (meta, corruptMeta) = try Self.readMetaRows(db)
       guard meta[LiveMetaRecord.account] == accountID.uuidString else { return (LiveSyncState(), true) }
       var state = LiveSyncState()
-      state.epoch = (meta[LiveMetaRecord.epoch] ?? nil).flatMap { Int($0) }
-      state.cursor = (meta[LiveMetaRecord.cursor] ?? nil).flatMap { Int($0) } ?? 0
+      let rawEpoch = meta[LiveMetaRecord.epoch] ?? nil
+      state.epoch = rawEpoch.flatMap { Int($0) }
+      let rawCursor = meta[LiveMetaRecord.cursor] ?? nil
+      state.cursor = rawCursor.flatMap { Int($0) } ?? 0
       let joining = meta[LiveMetaRecord.joining] ?? nil
       state.joining = joining != nil
       state.joinedFresh = joining == "fresh"
@@ -145,23 +157,128 @@ public final class LiveSyncLedger {
       state.wireFormat = (meta[LiveMetaRecord.wireFormat] ?? nil).flatMap { Int($0) } ?? 0
       state.detached = Set(((meta[LiveMetaRecord.detached] ?? nil) ?? "").split(separator: ",").map(String.init))
       let decoder = JSONDecoder()
-      if let keys = (meta[LiveMetaRecord.historyKeys] ?? nil).flatMap({ try? decoder.decode(LiveSyncState.HistoryKeys.self, from: Data($0.utf8)) }) {
-        state.historyKeys = keys
-      }
+      let rawHistoryKeys = meta[LiveMetaRecord.historyKeys] ?? nil
+      let historyKeys = rawHistoryKeys.flatMap { try? decoder.decode(LiveSyncState.HistoryKeys.self, from: Data($0.utf8)) }
+      if let historyKeys { state.historyKeys = historyKeys }
       state.cookiesCleared = (meta[LiveMetaRecord.cookiesCleared] ?? nil).flatMap { Double($0) }
-      if let lost = (meta[LiveMetaRecord.cookiesLost] ?? nil).flatMap({ try? decoder.decode(Set<String>.self, from: Data($0.utf8)) }) {
+      let rawCookiesLost = meta[LiveMetaRecord.cookiesLost] ?? nil
+      if let rawCookiesLost, let lost = try? decoder.decode(Set<String>.self, from: Data(rawCookiesLost.utf8)) {
         state.cookiesLost = lost
       }
-      for row in try LiveRecordRow.fetchAll(db) {
-        if let base = row.base.flatMap({ try? decoder.decode(LiveSyncState.Base.self, from: Data($0.utf8)) }) { state.base[row.key] = base }
-        if let pending = row.pending.flatMap({ try? decoder.decode(LiveSyncState.Pending.self, from: Data($0.utf8)) }) {
-          state.pending[row.key] = pending
-        }
-        if let held = row.held.flatMap({ try? decoder.decode(LiveFields.self, from: Data($0.utf8)) }) { state.held[row.key] = held }
-        if row.unapplied { state.unapplied.insert(row.key) }
-        if let shown = row.shown.flatMap({ try? decoder.decode(LiveFields.self, from: Data($0.utf8)) }) { state.shown[row.key] = shown }
-      }
+      state.baseUnread = corruptMeta
+        || (meta[LiveMetaRecord.baseUnread] ?? nil) == "1"
+        || (rawEpoch != nil && state.epoch == nil)
+        || (rawCursor != nil && Int(rawCursor!) == nil)
+        || (rawHistoryKeys != nil && historyKeys == nil)
+      try Self.readRecordRows(db, into: &state)
       return (state, false)
+    }
+  }
+
+  /// Reads `liveMeta` rows fail-closed: non-text keys/values are skipped and flagged `corrupt = true` instead of
+  /// throwing out of `LiveMetaRecord.fetchAll` and dropping the whole ledger into a fresh join.
+  nonisolated static func readMetaRows(_ db: Database) throws -> (meta: [String: String?], corrupt: Bool) {
+    var meta: [String: String?] = [:]
+    var corrupt = false
+    let cursor = try Row.fetchCursor(db, sql: "SELECT key, value FROM liveMeta")
+    while let row = try cursor.next() {
+      let rawKey: DatabaseValue = row["key"]
+      guard !rawKey.isNull, let key = String.fromDatabaseValue(rawKey), !key.isEmpty else {
+        corrupt = true
+        continue
+      }
+      let rawValue: DatabaseValue = row["value"]
+      if rawValue.isNull {
+        meta[key] = nil
+      } else if let text = String.fromDatabaseValue(rawValue) {
+        meta[key] = text
+      } else {
+        corrupt = true
+      }
+    }
+    return (meta, corrupt)
+  }
+
+  /// Reads `liveRecord` rows fail-closed: corrupt `base` or `pending` parks the key in `unapplied` without trusting
+  /// `shown` and sets `state.baseUnread` (so sync redownloads before pushing); corrupt `held` parks the key in
+  /// `unapplied`; unreadable `unapplied` defaults to `true`.
+  nonisolated static func readRecordRows(_ db: Database, into state: inout LiveSyncState) throws {
+    let decoder = JSONDecoder()
+    let cursor = try Row.fetchCursor(db, sql: "SELECT key, base, pending, held, unapplied, shown FROM liveRecord")
+    while let row = try cursor.next() {
+      let rawKey: DatabaseValue = row["key"]
+      guard !rawKey.isNull, let key = String.fromDatabaseValue(rawKey), LiveRecordKey(string: key) != nil else {
+        state.baseUnread = true
+        continue
+      }
+      var corruptBase = false
+      let rawBase: DatabaseValue = row["base"]
+      if !rawBase.isNull {
+        if let text = String.fromDatabaseValue(rawBase),
+           let base = try? decoder.decode(LiveSyncState.Base.self, from: Data(text.utf8)) {
+          state.base[key] = base
+        } else {
+          state.unapplied.insert(key)
+          state.baseUnread = true
+          corruptBase = true
+        }
+      }
+      var corruptPending = false
+      let rawPending: DatabaseValue = row["pending"]
+      if !rawPending.isNull {
+        if let text = String.fromDatabaseValue(rawPending),
+           let pending = try? decoder.decode(LiveSyncState.Pending.self, from: Data(text.utf8)) {
+          state.pending[key] = pending
+        } else {
+          state.unapplied.insert(key)
+          corruptPending = true
+          if state.base[key] == nil { state.baseUnread = true }
+        }
+      }
+      let rawHeld: DatabaseValue = row["held"]
+      if !rawHeld.isNull {
+        if let text = String.fromDatabaseValue(rawHeld),
+           let held = try? decoder.decode(LiveFields.self, from: Data(text.utf8)) {
+          state.held[key] = held
+        } else {
+          state.unapplied.insert(key)
+        }
+      }
+      let rawUnapplied: DatabaseValue = row["unapplied"]
+      let rawWasUnapplied: Bool
+      if rawUnapplied.isNull {
+        state.unapplied.insert(key)
+        rawWasUnapplied = true
+      } else if let flag = Bool.fromDatabaseValue(rawUnapplied) {
+        if flag { state.unapplied.insert(key) }
+        rawWasUnapplied = flag
+      } else {
+        state.unapplied.insert(key)
+        rawWasUnapplied = true
+      }
+      let rawShown: DatabaseValue = row["shown"]
+      let parsedShown: LiveFields? = {
+        guard !rawShown.isNull, let text = String.fromDatabaseValue(rawShown) else { return nil }
+        return try? decoder.decode(LiveFields.self, from: Data(text.utf8))
+      }()
+      if corruptBase {
+        // Do not trust `shown` from a row whose `base` failed to decode.
+      } else if corruptPending {
+        if rawWasUnapplied {
+          // Already unapplied: keep its persisted `shown` (or nil) so stale local data never overwrites remote `base`.
+          if let parsedShown { state.shown[key] = parsedShown }
+        } else if let base = state.base[key], !base.isDeleted {
+          // Was applied with corrupt `pending`: seed `shown` from `base.fields` merged with `held` so genuine local
+          // edits still re-note against `base` while held open-tab fields aren't pushed over remote.
+          var seeded = base.fields
+          if let held = state.held[key] {
+            for (field, value) in held { seeded[field] = value }
+          }
+          state.shown[key] = seeded
+        }
+      } else if let parsedShown {
+        state.shown[key] = parsedShown
+      }
     }
   }
 
@@ -175,7 +292,7 @@ public final class LiveSyncLedger {
   nonisolated static func applyLearnedAgain(accountID: UUID, in database: AppDatabase, learned: Int) async {
     do {
       try await database.writer.write { db in
-        let meta = Dictionary(try LiveMetaRecord.fetchAll(db).map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+        let (meta, _) = try Self.readMetaRows(db)
         guard meta[LiveMetaRecord.account] == accountID.uuidString else { return }
         let cursor = (meta[LiveMetaRecord.cursor] ?? nil).flatMap { Int($0) } ?? 0
         let stored = meta[LiveMetaRecord.learned] ?? nil
@@ -209,11 +326,14 @@ public final class LiveSyncLedger {
     let epoch = state.epoch, cursor = state.cursor, joining = (state.joining, state.joinedFresh), detached = state.detached
     let reset = (state.resetHere, state.afterReset), joined = (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined)
     let historyKeys = state.historyKeys, wireFormat = state.wireFormat, cookies = (state.cookiesCleared, state.cookiesLost)
+    let baseUnread = state.baseUnread
     let (keys, result) = body(&state)
     dirty.formUnion(keys)
+    if baseUnread && !state.baseUnread { dropCorruptKeys = true }
     if state.epoch != epoch || state.cursor != cursor || (state.joining, state.joinedFresh) != joining || state.detached != detached
       || state.resetHere != reset.0 || state.afterReset != reset.1 || (state.commandsJoined, state.shelvesJoined, state.webextJoined, state.webextUnion, state.siteSearchJoined) != joined
-      || state.historyKeys != historyKeys || state.wireFormat != wireFormat || state.cookiesCleared != cookies.0 || state.cookiesLost != cookies.1 {
+      || state.historyKeys != historyKeys || state.wireFormat != wireFormat || state.cookiesCleared != cookies.0 || state.cookiesLost != cookies.1
+      || state.baseUnread != baseUnread {
       metaDirty = true
     }
     return result
@@ -231,7 +351,7 @@ public final class LiveSyncLedger {
     dirty = Set(state.base.keys).union(state.pending.keys).union(state.held.keys).union(state.unapplied)
   }
 
-  public var hasWrites: Bool { replaceAll || metaDirty || !dirty.isEmpty }
+  public var hasWrites: Bool { replaceAll || metaDirty || dropCorruptKeys || !dirty.isEmpty }
 
   /// `writes` (from `takeWrites`) weren't saved: their rows and meta are written again with the next batch, as the state
   /// is then.
@@ -240,6 +360,7 @@ public final class LiveSyncLedger {
       replaceAll = true
       dirty.formUnion(Set(state.base.keys).union(state.pending.keys).union(state.held.keys).union(state.unapplied))
     }
+    if writes.dropCorruptKeys { dropCorruptKeys = true }
     dirty.formUnion(writes.rows.map(\.key))
     dirty.formUnion(writes.deleteKeys)
     if writes.replaceAll || !writes.meta.isEmpty { metaDirty = true }
@@ -250,6 +371,7 @@ public final class LiveSyncLedger {
     guard hasWrites else { return nil }
     var writes = LiveStateWrites()
     writes.replaceAll = replaceAll
+    writes.dropCorruptKeys = dropCorruptKeys
     var jsonWriter = LiveLedgerJSON()
     writes.rows.reserveCapacity(dirty.count)
     for key in dirty.sorted() {
@@ -286,11 +408,13 @@ public final class LiveSyncLedger {
                      LiveMetaRecord(key: LiveMetaRecord.cookiesLost, value: state.cookiesLost.isEmpty ? nil : json(state.cookiesLost.sorted())),
                      LiveMetaRecord(key: LiveMetaRecord.historyKeys,
                                     value: state.historyKeys == LiveSyncState.HistoryKeys() ? nil : json(state.historyKeys)),
-                     LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(learned) \(state.cursor)")]
+                     LiveMetaRecord(key: LiveMetaRecord.learned, value: "\(learned) \(state.cursor)"),
+                     LiveMetaRecord(key: LiveMetaRecord.baseUnread, value: state.baseUnread ? "1" : nil)]
     }
     dirty.removeAll()
     replaceAll = false
     metaDirty = false
+    dropCorruptKeys = false
     return writes
   }
 }

@@ -557,18 +557,27 @@ public enum LiveSyncRecords {
     ]
   }
 
-  /// A rule, unless it's for an incognito workspace.
+  /// A rule, unless it's for an incognito workspace (including one whose row was unreadable on load, or an unknown
+  /// workspace while a workspace row had an unreadable id).
   static func ruleRecord(_ r: LinkRule, in library: BrowserLibrary) -> LiveFields? {
-    guard library.workspace(withID: r.workspaceID)?.isPrivate != true else { return nil }
+    let ws = library.workspace(withID: r.workspaceID)
+    guard ws?.isPrivate != true,
+          !library.liveSyncUnreadPrivate.contains(r.workspaceID.uuidString),
+          !(ws == nil && library.liveSyncHasUnreadWorkspaceID) else { return nil }
     return ["match": .string(r.match.rawValue), "text": .string(r.text), "workspace": .string(r.workspaceID.uuidString),
             "order": .number(r.sortKey)]
   }
 
-  /// A tweak, unless it's only for an incognito workspace. The recipe whole (`TweakRecipe.value`), so a rename and a new
-  /// step from two Macs give one recipe, not a mix; its switch is a field of its own, so turning it off on one Mac and
-  /// changing it on another both hold.
+  /// A tweak, unless it's only for an incognito workspace (including one whose row was unreadable on load, or an
+  /// unknown workspace while a workspace row had an unreadable id). The recipe whole (`TweakRecipe.value`), so a rename
+  /// and a new step from two Macs give one recipe, not a mix; its switch is a field of its own, so turning it off on
+  /// one Mac and changing it on another both hold.
   static func tweakRecord(_ t: Tweak, in library: BrowserLibrary) -> LiveFields? {
-    if let ws = t.recipe.scope.workspaceID, library.workspace(withID: ws)?.isPrivate == true { return nil }
+    if let wsID = t.recipe.scope.workspaceID {
+      let ws = library.workspace(withID: wsID)
+      if ws?.isPrivate == true || library.liveSyncUnreadPrivate.contains(wsID.uuidString)
+        || (ws == nil && library.liveSyncHasUnreadWorkspaceID) { return nil }
+    }
     return ["recipe": t.recipe.value, "on": .bool(t.isOn), "version": .number(Double(t.version)),
             "versions": .array(t.versions.map(\.value)), "source": t.source.value, "created": .number(t.createdAt.timeIntervalSince1970),
             "updated": .number(t.updatedAt.timeIntervalSince1970), "order": .number(t.sortKey)]

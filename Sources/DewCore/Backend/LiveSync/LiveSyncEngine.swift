@@ -122,6 +122,8 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   public var unapplied: Set<String> = []
   /// Workspaces another Mac turned incognito: kept here as they were, and not synced any more (`LiveSyncRecords`).
   public var detached: Set<String> = []
+  /// At least one `liveRecord.base` row was unreadable on load: triggers a full redownload before local diffs push.
+  public var baseUnread = false
   /// End-to-end encrypted history: what the account's `synckey` rows say, and
   /// what of them was made here and hasn't reached the server yet. Starts over with the epoch.
   public var historyKeys = HistoryKeys()
@@ -748,24 +750,47 @@ public enum LiveSyncEngine {
 
   /// What `unapplied` says to do to the model: each record as the server has it, but for the fields this Mac changed
   /// since (they go up), and its delete unless it was made again here.
-  public static func unappliedPlan(_ state: LiveSyncState) -> LiveApplyPlan {
+  /// When `local` is provided, for model records (not cookies or extensions, which `LiveSyncRecords.all` omits),
+  /// unsent `pending` fields whose value differs from `local` (or all `pending.fields` for missing rows and
+  /// `pending.create` rows without a live `base`) are overlaid so rebuilt or partly-unread rows recover local edits.
+  public static func unappliedPlan(_ state: LiveSyncState, local: [LiveRecordKey: LiveFields]? = nil) -> LiveApplyPlan {
     var plan = LiveApplyPlan()
     for k in state.unapplied {
-      guard let key = LiveRecordKey(string: k), let base = state.base[k] else { continue }
+      guard let key = LiveRecordKey(string: k) else { continue }
+      let pending = state.pending[k]
+      let canonicalCollection = LiveSyncNames.current(key).collection
+      let isModelOverlay = canonicalCollection != LiveSyncRecords.cookies
+        && !LiveSyncRecords.extensionCollections.contains(canonicalCollection)
+      guard let base = state.base[k] else {
+        if isModelOverlay, let pending, pending.create, pending.delete == nil, !pending.fields.isEmpty {
+          plan.upserts[key] = pending.fields.mapValues(\.value)
+        }
+        continue
+      }
       // A workspace whose colors an older build kept sealed waits for the key (`openLearned`): applied now, they'd be
       // lost, and the "no colors" left would go up over the other Mac's. A theme is JSON: sealed text is never one.
       if key.collection == LiveSyncRecords.workspace, base.fields["theme"].map(SyncKey.isSealed) == true { continue }
-      let pending = state.pending[k]
       if base.isDeleted {
-        if pending?.create != true { plan.deletes.insert(key) }
+        if pending?.create != true {
+          plan.deletes.insert(key)
+        } else if isModelOverlay, let pending, pending.delete == nil, !pending.fields.isEmpty {
+          plan.upserts[key] = pending.fields.mapValues(\.value)
+        }
       } else if pending?.delete == nil {
         // A field pending here with the server's own value (a reseal of a record not in the model yet) is applied too:
         // it's the same value, and skipping it would leave the model without it. A field under its name before waits
         // too while a change of it under its name now does.
         func waiting(_ name: String, _ value: LiveValue) -> Bool { pending?.fields[name].map { $0.value != value } ?? false }
-        plan.upserts[key] = base.fields.filter { field, value in
+        var fields = base.fields.filter { field, value in
           !waiting(field, value) && LiveSyncNames.fieldNow(field, in: key.collection).map { !waiting($0, value) } != false
         }
+        if let local, isModelOverlay, let pending {
+          let localFields = local[key] ?? local[LiveSyncNames.current(key)]
+          for (field, p) in pending.fields where localFields == nil || localFields?[field] != p.value {
+            fields[field] = p.value
+          }
+        }
+        plan.upserts[key] = fields
       }
     }
     return plan
@@ -833,10 +858,14 @@ public enum LiveSyncEngine {
     }
     if let detached = result.detached { state.detached = detached }
     // Nothing left to apply (no row, or this Mac's own change wins): not waiting.
-    for k in state.unapplied where state.base[k] == nil {
-      state.unapplied.remove(k)
-      state.shown[k] = nil
-      changed.insert(k)
+    // While `baseUnread` waits for a full redownload, keep keys with unreadable `base` parked in `unapplied`.
+    // Also keep offline-created (`pending.create`) rows waiting if they haven't been applied yet (e.g. failed parent).
+    if !state.baseUnread {
+      for k in state.unapplied where state.base[k] == nil && state.pending[k]?.create != true {
+        state.unapplied.remove(k)
+        state.shown[k] = nil
+        changed.insert(k)
+      }
     }
     return changed
   }

@@ -407,9 +407,10 @@ extension BrowserLibrary {
   /// - **Moved** (and logged, so the move is saved): a page with no folder, under a page, or whose folder is gone goes
   ///   to Unsorted (keeping when it was added), as does one deeper than `ShelfItem.maxDepth`; such a folder, one under
   ///   Unsorted, one in a loop or deeper than `ShelfItem.maxFolderDepth` becomes a shelf, with what's in it.
-  /// - **Held** (`held`: rows on disk this build can't read, such as a kind a newer Dew added): they stay on disk as they
-  ///   are, and so does everything inside them, for a build that reads them.
-  public func restoreShelves(_ restored: [ShelfItem], held: Set<String> = []) {
+  /// - **Held** (`held`: rows on disk this build can't read, such as a kind a newer Dew added, or any orphan row when
+  ///   `holdOrphans` is true because a bookmark row had an unreadable id): they stay on disk as they are, and so does
+  ///   everything inside them, for a build that reads them.
+  public func restoreShelves(_ restored: [ShelfItem], held: Set<String> = [], holdOrphans: Bool = false) {
     var byID: [String: ShelfItem] = [:]
     for item in restored where byID[item.id] == nil { byID[item.id] = item }
     var moved: [String] = []
@@ -477,7 +478,7 @@ extension BrowserLibrary {
         seen.insert(current)
         guard let parent = byID[current]?.parentID else { break }
         if depth[parent] != nil, byID[parent]?.kind == .folder { break }  // only reached when placing it moved it first
-        if isHeld.contains(parent) || (byID[parent] == nil && held.contains(parent)) { heldAbove = true; break }
+        if isHeld.contains(parent) || (byID[parent] == nil && (held.contains(parent) || holdOrphans)) { heldAbove = true; break }
         guard let parentRow = byID[parent], parentRow.kind == .folder, !seen.contains(parent) else { break }
         current = parent
       }

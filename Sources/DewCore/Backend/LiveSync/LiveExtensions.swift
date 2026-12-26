@@ -49,9 +49,12 @@ public extension LiveSyncRecords {
   }
 
   /// A workspace this Mac has and keeps unsynced (private, incognito here or on another Mac, Agents, the Playground): an
-  /// extension's place there is this Mac's own. One it doesn't have (yet) is the account's.
+  /// extension's place there is this Mac's own. One it doesn't have (yet) is the account's, unless a workspace row had
+  /// an unreadable id on load (when any unknown workspace id may be that private workspace).
   static func keepsExtensions(ofWorkspace id: String, in library: BrowserLibrary) -> Bool {
-    guard let uuid = UUID(uuidString: id), let ws = library.workspace(withID: uuid) else { return false }
+    guard let uuid = UUID(uuidString: id) else { return false }
+    if library.liveSyncUnreadPrivate.contains(uuid.uuidString) { return true }
+    guard let ws = library.workspace(withID: uuid) else { return library.liveSyncHasUnreadWorkspaceID }
     return !isSynced(ws, in: library)
   }
 

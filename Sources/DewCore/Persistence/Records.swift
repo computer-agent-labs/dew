@@ -496,24 +496,32 @@ public struct ChangeBatch: Sendable, Equatable {
     public var tweaks: [TweakRecord]
     public var drawnSymbols: [DrawnSymbolRecord]
     public var settings: [SettingRecord]
+    /// Tables with unreadable rows on load: upsert instead of `deleteAll` so unreadable disk rows are never wiped.
+    public var skipDeleteTables: Set<String> = []
+    /// Setting keys whose rows were unreadable on load: skipped during full library saves so defaults never overwrite disk.
+    public var skipSettingKeys: Set<String> = []
 
     public func replace(_ db: Database) throws {
-      _ = try FavoriteRecord.deleteAll(db)
-      _ = try ProfileRecord.deleteAll(db)
-      _ = try DeletedProfileRecord.deleteAll(db)
-      _ = try SiteRecord.deleteAll(db)
-      _ = try LinkRuleRecord.deleteAll(db)
-      _ = try TweakRecord.deleteAll(db)
-      _ = try DrawnSymbolRecord.deleteAll(db)
-      _ = try SettingRecord.deleteAll(db)
-      for row in favorites { try row.insert(db) }
-      for row in profiles { try row.insert(db) }
-      for row in deletedProfiles { try row.insert(db) }
-      for row in sites { try row.insert(db) }
-      for row in linkRules { try row.insert(db) }
-      for row in tweaks { try row.insert(db) }
-      for row in drawnSymbols { try row.insert(db) }
-      for row in settings { try row.insert(db) }
+      func writeTable<R: PersistableRecord & TableRecord>(_ rows: [R]) throws {
+        if skipDeleteTables.contains(R.databaseTableName) {
+          for row in rows { try row.save(db) }
+        } else {
+          _ = try R.deleteAll(db)
+          for row in rows { try row.insert(db) }
+        }
+      }
+      try writeTable(favorites)
+      try writeTable(profiles)
+      try writeTable(deletedProfiles)
+      try writeTable(sites)
+      try writeTable(linkRules)
+      try writeTable(tweaks)
+      try writeTable(drawnSymbols)
+      if skipDeleteTables.contains(SettingRecord.databaseTableName) || !skipSettingKeys.isEmpty {
+        for row in settings where !skipSettingKeys.contains(row.key) { try row.save(db) }
+      } else {
+        try writeTable(settings)
+      }
     }
   }
 

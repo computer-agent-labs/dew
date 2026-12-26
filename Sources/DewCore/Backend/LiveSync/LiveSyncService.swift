@@ -391,10 +391,30 @@ public final class LiveSyncService: LiveSyncTap {
       self.mirrorKeys()
       self.session?.liveTap = self
       self.observeSettings()
+      // Unreadable database rows parked in `unapplied` before anything is compared; when `baseUnread` is active, seed
+      // `shown` for local records with corrupt `base` so offline edits made before redownload survive.
+      if let ledger = self.ledger, (!self.library.unreadRows.isEmpty || ledger.state.baseUnread) {
+        let unread = self.library.unreadRows
+        let local = LiveSyncNames.wire(LiveSyncRecords.all(self.sources), format: ledger.state.wireFormat)
+        ledger.mutate { state -> Set<String> in
+          var changed = unread.isEmpty ? Set<String>() : LiveSyncUnread.hold(unread, local: local, library: self.library, state: &state)
+          if state.baseUnread {
+            for k in state.unapplied where state.base[k] == nil && state.shown[k] == nil && state.pending[k]?.create != true {
+              guard let wireKey = LiveRecordKey(string: k) else { continue }
+              if let localFields = local[wireKey] ?? local[LiveSyncNames.current(wireKey)] {
+                state.shown[k] = localFields
+                changed.insert(k)
+              }
+            }
+          }
+          return changed
+        }
+        self.writeState()
+      }
       // Agents' threads checked and stamped with this Mac before anything is compared.
       self.settleAgentThreads()
-      // What changed while live sync was off (after a join that stopped half-way: once it's done).
-      if self.ledger?.state.joining != true { self.noteEverything() }
+      // What changed while live sync was off (after a join that stopped half-way, or corrupt ledger `base`: once it's done).
+      if self.ledger?.state.joining != true, self.ledger?.state.baseUnread != true { self.noteEverything() }
       self.startPolling()
       let marks = self.resetMarks, answers = self.serverAnswers
       // The server's sets first: a cookie read before them would look like this Mac's change, and win.
@@ -511,11 +531,30 @@ public final class LiveSyncService: LiveSyncTap {
   /// `LiveSyncTap`: the items of a batch, compared with the server's rows; what's pending is pushed soon.
   public func liveWrites(for drained: ModelChangeLog.Drained) -> LiveStateWrites? {
     guard let ledger else { return nil }
+    if ledger.state.baseUnread {
+      // While waiting for a full redownload after corrupt `liveRecord` rows, never run `diffAll` or stamp
+      // unparked missing-base records as creates; diff healthy records (with a valid `base`) and parked records
+      // with a valid `shown` so offline edits keep their real timestamps.
+      if !drained.library {
+        let withheld = heldUnreadWorkspaceDependents(in: ledger.state)
+        let records = LiveSyncNames.wire(withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources)))),
+                                         format: wire)
+          .filter { key, value in
+            if value == nil && withheld.contains(key.string) { return false }
+            if ledger.state.base[key.string] != nil { return true }
+            return ledger.state.unapplied.contains(key.string) && ledger.state.shown[key.string] != nil
+          }
+        if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS, moves: movesReady) } }
+      }
+      return ledger.takeWrites()
+    }
     if drained.library {
       noteAll()
     } else {
+      let withheld = heldUnreadWorkspaceDependents(in: ledger.state)
       let records = LiveSyncNames.wire(withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources)))),
                                        format: wire)
+        .filter { key, value in !(value == nil && withheld.contains(key.string)) }
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS, moves: movesReady) } }
       // The keyboard settings as a whole: a remap reverted here is a record that goes.
       if drained.settings.contains(LiveSyncRecords.commandsSetting) { noteCommands() }
@@ -548,8 +587,10 @@ public final class LiveSyncService: LiveSyncTap {
         return before == state.pending ? [] : Set(before.keys).union(state.pending.keys)
       }
     }
+    let unreadPrivate = Set(library.liveSyncUnreadPrivate.map { LiveRecordKey(LiveSyncRecords.workspace, $0).string })
+      .union(heldUnreadWorkspaceDependents(in: ledger.state))
     let all = LiveSyncNames.wire(everything(), format: wire), held = LiveSyncRecords.heldAgentRecords(sources).union(LiveSyncRecords.heldPageRecords(sources))
-      .union(LiveSyncRecords.formerInboxRecords)
+      .union(LiveSyncRecords.formerInboxRecords).union(unreadPrivate)
     let extensions = outgoingExtensions()
     ledger.mutate { state in
       LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held, moves: movesReady)
@@ -1482,6 +1523,35 @@ public final class LiveSyncService: LiveSyncTap {
     pushDue = nil
     var pushed = false
     var pushes = 0
+    // Corrupt `liveRecord` row(s) on load: redownload the server's authoritative rows before pushing any local diff.
+    if ledger.state.baseUnread, !ledger.state.joining {
+      if needsHistoryKey {
+        await takeICloudKeyIfThere()
+        guard same() else { return }
+      }
+      if needsHistoryKey {
+        let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
+        ringable(pulled.doorbell, token: token)
+        guard same() else { return }
+      }
+      if needsHistoryKey {
+        try await askWhileJoining(token: token, same: same)
+        guard same() else { return }
+      }
+      if needsHistoryKey {
+        caughtUp = false
+        return
+      }
+      let completed = try await redownload(token: token, same: same)
+      guard same(), completed else { return }
+      // Take downloaded `agentretired` rows BEFORE `noteEverything()` so retired/private agent threads are never re-uploaded.
+      takeIncomingRetirements(Set(ledger.state.base.keys))
+      ledger.mutate { state -> Set<String> in
+        state.baseUnread = false
+        return []
+      }
+      noteEverything()
+    }
     // A key record refused goes again at the next sync, not at every pass of this one.
     var refusedThisSync = Set<String>()
     for _ in 0..<maxPushesPerSync {
@@ -2139,16 +2209,17 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// The cursor is older than a delete the server pruned: everything again, page by page, and what the server no longer
   /// has goes here (unless it was made here and never reached the server: that goes up). Not resumable: stopped half-way, the deletes it would have found wait for
-  /// the next floor the cursor falls under.
-  private func redownload(token: String, same: () -> Bool) async throws {
-    guard let ledger else { return }
+  /// the next floor the cursor falls under. Returns `true` only when the full redownload completed cleanly.
+  @discardableResult
+  private func redownload(token: String, same: () -> Bool) async throws -> Bool {
+    guard let ledger else { return false }
     var present = Set<String>()
     var cursor = 0
     while true {
-      guard same() else { return }
+      guard same() else { return false }
       let page = try await api.pullRecords(after: cursor, sealing: true, token: token)
       serverAnswers += 1
-      guard same(), page.reset != true else { return }
+      guard same(), page.reset != true else { return false }
       if page.epoch != ledger.state.epoch { throw LiveEpochChanged() }
       noteSealed(page)
       noteFormat(page)
@@ -2160,11 +2231,13 @@ public final class LiveSyncService: LiveSyncTap {
     // Without the account's key the sealed cookie sets can't be read: their absence here isn't a delete. Nor is a cookie
     // set the server says it deleted (`cookiesLost`): its row stays, and it goes up again with its own time
     // (`LiveSyncEngine.restoreLostCookies`), not as a new set made now over a delete.
-    let gone = ledger.state.base.keys.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true && !ledger.state.cookiesLost.contains($0) }
+    let known = Set(ledger.state.base.keys).union(ledger.state.unapplied)
+    let gone = known.filter { !present.contains($0) && ledger.state.pending[$0]?.create != true && !ledger.state.cookiesLost.contains($0) }
       .filter { key in !(needsHistoryKey && LiveSyncRecords.sealedFields.keys.contains { key.hasPrefix($0 + "/") }) }
       .compactMap(LiveRecordKey.init(string:))
     let missing = gone.map { LiveRow(collection: $0.collection, id: $0.id, seq: 0, device: "", deleted: true, deletedAt: 0) }
     try await take(missing, cursor: cursor)
+    return !needsHistoryKey
   }
 
   /// Takes the server's rows in: history visits and cleared ranges go to the history store now; the rest waits to be
@@ -2279,7 +2352,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// of a workspace this Mac doesn't have, cookies of a profile it doesn't have yet) is tried again after the next sync.
   /// `earlier`: what this sync changed already, told to the app with the rest.
   private func applyUnapplied(after earlier: LiveSyncApplySummary = LiveSyncApplySummary()) async {
-    guard let ledger, !ledger.state.joining else { return }
+    guard let ledger, !ledger.state.joining, !ledger.state.baseUnread else { return }
     // Edits still in the session store's write delay are noted first (`diff` against `shown`), so the rows below don't
     // overwrite them: a pull writes the state after each page, but a push's answer (its own echo included) came with
     // nothing written since, and a rename made while the push was on its way was put back.
@@ -2288,7 +2361,10 @@ public final class LiveSyncService: LiveSyncTap {
     reopenLearnedSiteSearch()
     var summary = earlier
     drainSyncedHistory(into: &summary)
-    var plan = LiveSyncEngine.unappliedPlan(ledger.state)
+    // This Mac's own values, read only to put back an edit of a waiting record: building every record isn't free.
+    let editsWaiting = ledger.state.unapplied.contains { ledger.state.pending[$0] != nil }
+    let localForUnapplied = editsWaiting ? LiveSyncNames.wire(LiveSyncRecords.all(sources), format: wire) : nil
+    var plan = LiveSyncEngine.unappliedPlan(ledger.state, local: localForUnapplied)
     let cookiePlan = plan.only(LiveSyncRecords.cookies)
     plan.drop([LiveSyncRecords.cookies, LiveSyncRecords.historyClear])
     // The account's Shelves wait for this Mac's to meet them (`meetShelves` applies them then), so a half-arrived upload
@@ -2300,6 +2376,7 @@ public final class LiveSyncService: LiveSyncTap {
     // (`applyCommands`): the copy goes up now, not with the next edit.
     let remaps = plan.upserts.keys.contains { $0.collection == LiveSyncRecords.remap }
     apply(plan, summary: &summary, keepsJunkDrawersPages: !movesReady)
+    pruneClearedUnreadCollections(in: ledger.state)
     noteSiteSearchJoined()
     if joiningCommands {
       ledger.mutate { state -> Set<String> in
@@ -2433,6 +2510,18 @@ public final class LiveSyncService: LiveSyncTap {
       var changed = LiveSyncEngine.applied(result, planned: planned, local: local, state: &state)
       changed.formUnion(touched.map(\.string))
       return changed
+    }
+    // Prune repaired keys from `library.unreadRows` so toggling sync off/on after repair never re-parks them.
+    if !library.unreadRows.isEmpty {
+      for key in planned {
+        let canonical = LiveSyncNames.current(key)
+        guard !result.failed.contains(key) && !applierResult.failed.contains(canonical) else { continue }
+        library.unreadRows.rows.remove(key)
+        library.unreadRows.rows.remove(canonical)
+        library.unreadRows.partly.removeValue(forKey: key)
+        library.unreadRows.partly.removeValue(forKey: canonical)
+      }
+      pruneClearedUnreadCollections(in: ledger.state)
     }
     // The model's changes are written now, with the state: compared with the rows just taken in, they're nothing new.
     writeState()
@@ -2880,7 +2969,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// (not while it waits for another Mac's Reset account, whose Mac may be making one), and sends its visits again,
   /// sealed; once they're all up, `migrated` lets the server drop the readable ones. True: something to push.
   private func sealHistoryIfDue() async -> Bool {
-    guard let ledger, !ledger.state.joining, let accountID else { return false }
+    // Not before the redownload an unreadable ledger waits for (`baseUnread`): what it says of the account's key may be gone.
+    guard let ledger, !ledger.state.joining, !ledger.state.baseUnread, let accountID else { return false }
     let keys = ledger.state.historyKeys
     // A key kept here for this epoch but never published (quit between the Keychain and the state): published now.
     let unpublished = keys.keyID == nil && historyKey != nil && keys.making == historyKey?.id
@@ -3199,7 +3289,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   /// Reads the cookies and notes how they differ from the server's.
   public func checkCookies() async {
-    guard isActive, syncsCookies, let cookies, let ledger else { return }
+    guard isActive, syncsCookies, let cookies, let ledger, !ledger.state.baseUnread else { return }
     let seen = ledger.state.base
     let version = cookiePreferenceVersion
     // Clears made before this read began: what it finds of their sites is after them.
@@ -3208,10 +3298,17 @@ public final class LiveSyncService: LiveSyncTap {
     // The person cleared website data during this read: it may be from before the clear, and would take back the empty
     // sets the clear's own check notes (that check, which follows every clear, reads it whole).
     guard isActive, syncsCookies, self.ledger === ledger, cookiePreferenceVersion == version, clears == clearedBefore else { return }
-    // A site the server has cookies for and this Mac has none: an empty set.
+    // A site the server has cookies for and this Mac has none: an empty set, unless the profile itself is unreadable
+    // or waiting to be applied from the account (`isAwayProfile`).
     var local: [LiveRecordKey: LiveFields?] = records.mapValues { .some($0) }
+    let loadedProfileKeys = Set(library.profiles.map(LiveCookies.profileKey))
     for k in ledger.state.base.keys where k.hasPrefix(LiveSyncRecords.cookies + "/") {
-      if let key = LiveRecordKey(string: k), local[key] == nil { local[key] = .some(LiveCookies.emptySet) }
+      guard let key = LiveRecordKey(string: k), local[key] == nil else { continue }
+      if let slash = key.id.firstIndex(of: "/") {
+        let profileKey = String(key.id[..<slash])
+        if !loadedProfileKeys.contains(profileKey), isAwayProfile(profileKey, state: ledger.state) { continue }
+      }
+      local[key] = .some(LiveCookies.emptySet)
     }
     // A site whose set changed while the cookies were read (another Mac's, applied meanwhile): read again next time.
     local = local.filter { key, _ in seen[key.string]?.times[LiveCookies.field] == ledger.state.base[key.string]?.times[LiveCookies.field] }
@@ -3221,6 +3318,66 @@ public final class LiveSyncService: LiveSyncTap {
     markCleared(read: Set(local.keys.map(\.string)), before: clearedBefore)
     if ledger.state.hasPending { schedulePush(urgent: false) }
     writeState()
+  }
+
+  /// Rule and workspace-scoped tweak keys whose workspace is unreadable-private (or unknown while workspace had an
+  /// unreadable id): held out of diffs so privacy is preserved without deleting existing server rows.
+  private func heldUnreadWorkspaceDependents(in state: LiveSyncState) -> Set<String> {
+    let unreadPriv = library.liveSyncUnreadPrivate
+    let unreadWSCollection = library.liveSyncHasUnreadWorkspaceID
+    guard !unreadPriv.isEmpty || unreadWSCollection else { return [] }
+    func isWithheldWorkspace(_ wsID: String) -> Bool {
+      if unreadPriv.contains(wsID) { return true }
+      guard unreadWSCollection, let uuid = UUID(uuidString: wsID) else { return false }
+      return library.workspace(withID: uuid) == nil
+    }
+    var out = Set<String>()
+    for r in library.linkRules where isWithheldWorkspace(r.workspaceID.uuidString) {
+      out.insert(LiveRecordKey(LiveSyncRecords.rule, r.id.uuidString).string)
+    }
+    for t in library.tweaks {
+      if let wsID = t.recipe.scope.workspaceID, isWithheldWorkspace(wsID.uuidString) {
+        out.insert(LiveRecordKey(LiveSyncRecords.tweak, t.id.uuidString).string)
+      }
+    }
+    for (k, base) in state.base where !base.isDeleted {
+      guard let key = LiveRecordKey(string: k) else { continue }
+      let canonical = LiveSyncNames.current(key)
+      if canonical.collection == LiveSyncRecords.rule, let ws = base.fields["workspace"]?.string, isWithheldWorkspace(ws) {
+        out.insert(k)
+      } else if canonical.collection == LiveSyncRecords.tweak,
+                let ws = base.fields["recipe"]?.object?["where"]?.object?["workspace"]?.string, isWithheldWorkspace(ws) {
+        out.insert(k)
+      }
+    }
+    return out
+  }
+
+  /// Clears each collection from `library.unreadRows.collections` once sync has caught up and no unapplied record of
+  /// that collection remains (so unrelated unapplied records like cookies never keep other collections stuck).
+  private func pruneClearedUnreadCollections(in state: LiveSyncState) {
+    guard !library.unreadRows.isEmpty, caughtUp, !state.baseUnread, !state.joining, !needsHistoryKey else { return }
+    let waitingCollections = Set(state.unapplied.compactMap { LiveRecordKey(string: $0).map(LiveSyncNames.current)?.collection })
+    library.unreadRows.collections.formIntersection(waitingCollections)
+    if !waitingCollections.contains(LiveSyncRecords.agentRetired) {
+      library.unreadRows.retiredAgentThreadsUnread = false
+    }
+  }
+
+  /// A profile whose cookies appear in `state.base` but which isn't loaded in `library.profiles`: true when the profile
+  /// is still live on the account (unreadable locally or waiting to be applied), never deleted here.
+  private func isAwayProfile(_ profileKey: String, state: LiveSyncState) -> Bool {
+    guard profileKey != "personal" else { return false }
+    if state.baseUnread { return true }
+    let profileRecordKey = LiveRecordKey(LiveSyncRecords.profile, profileKey).string
+    // Check explicit local/confirmed profile deletions FIRST so a garbage id on another row never blocks genuine removal.
+    if state.pending[profileRecordKey]?.delete != nil { return false }
+    if let uuid = UUID(uuidString: profileKey), library.deletedProfileIDs.contains(uuid) { return false }
+    if state.base[profileRecordKey]?.isDeleted == true { return false }
+    if library.unreadRows.rows.contains(LiveRecordKey(LiveSyncRecords.profile, profileKey)) { return true }
+    if library.unreadRows.collections.contains(LiveSyncRecords.profile) { return true }
+    if state.unapplied.contains(profileRecordKey) { return true }
+    return state.base[profileRecordKey]?.isDeleted == false
   }
 
   /// After a cookie check that read the sites cleared before it (`clearedHere`, number up to `before`): each one it found

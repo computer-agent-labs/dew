@@ -414,7 +414,19 @@ public final class SessionStore {
 
   /// Every row the library holds besides the workspaces' (a whole library written again, `ModelChangeLog.touchLibrary`).
   static func libraryRows(_ library: BrowserLibrary) -> ChangeBatch.LibraryRows {
-    ChangeBatch.LibraryRows(
+    var skipSettings = Set<String>()
+    let librarySettingsKey = LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID)
+    if let partly = library.unreadRows.partly[librarySettingsKey] {
+      if partly.contains("defaultProfile") { skipSettings.insert(SettingKey.defaultProfileId) }
+      if partly.contains("linkPreviewMode") { skipSettings.insert(SettingKey.linkPreviewMode) }
+    }
+    if library.unreadRows.rows.contains(LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID)) {
+      skipSettings.insert(SettingKey.tweaksOff)
+    }
+    if library.unreadRows.retiredAgentThreadsUnread {
+      skipSettings.insert(SettingKey.retiredAgentThreads)
+    }
+    return ChangeBatch.LibraryRows(
       favorites: library.favoriteSets.flatMap { scope, tabs in tabs.map { favoriteRecord(for: $0, in: scope) } },
       profiles: library.profiles.map(record(for:)),
       deletedProfiles: library.deletedProfileIDs.map { DeletedProfileRecord(id: $0.uuidString) },
@@ -422,7 +434,9 @@ public final class SessionStore {
       linkRules: library.linkRules.map(record(for:)),
       tweaks: library.tweaks.map(record(for:)),
       drawnSymbols: library.drawnSymbols.map(record(for:)),
-      settings: SettingKey.all.map { settingRecord($0, library) })
+      settings: SettingKey.all.map { settingRecord($0, library) },
+      skipDeleteTables: library.unreadTables,
+      skipSettingKeys: skipSettings)
   }
 
   /// The rows of the site settings, one per host (the first row of a host wins), the default's last.
@@ -676,27 +690,41 @@ public final class SessionStore {
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
     var skipped: Int
+    var unread: UnreadRows
 
     static func fetch(_ db: Database) throws -> StoredRows {
       var skipped = 0
-      let rows = StoredRows(workspaces: try readable(WorkspaceRecord.order(Column("sortKey")), db, skipped: &skipped),
-                            tabs: try readable(TabRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped),
-                            folders: try readable(FolderRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped),
-                            dividers: try readable(DividerRecord.order(Column("folderId"), Column("sortKey")), db, skipped: &skipped),
-                            favorites: try readable(FavoriteRecord.order(Column("scope"), Column("sortKey")), db, skipped: &skipped),
-                            profiles: try readable(ProfileRecord.order(Column("sortKey")), db, skipped: &skipped),
-                            deletedProfiles: try readable(DeletedProfileRecord.all(), db, skipped: &skipped),
-                            sites: try readable(SiteRecord.all(), db, skipped: &skipped),
-                            linkRules: try readable(LinkRuleRecord.order(Column("sortKey")), db, skipped: &skipped),
-                            tweaks: try readable(TweakRecord.order(Column("sortKey")), db, skipped: &skipped),
-                            drawnSymbols: try readable(DrawnSymbolRecord.order(Column("createdAt")), db, skipped: &skipped),
-                            bookmarks: try readable(BookmarkRecord.all(), db, skipped: &skipped),
-                            bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
-                            agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped),
-                            agentThreadEvents: try readable(AgentThreadEventRecord.order(Column("threadId"), Column("createdAt")), db, skipped: &skipped),
-                            settings: try readable(SettingRecord.all(), db, skipped: &skipped),
-                            appState: try readable(AppStateRecord.all(), db, skipped: &skipped),
-                            skipped: skipped)
+      var unread = UnreadRows()
+      let bookmarks = try readable(BookmarkRecord.all(), db, skipped: &skipped, unread: &unread)
+      var bookmarkIDs: [String] = []
+      let bmCursor = try Row.fetchCursor(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)")
+      while let row = try bmCursor.next() {
+        if let id = row["id"] as? String, !id.isEmpty {
+          bookmarkIDs.append(id)
+        } else {
+          unread.collections.insert(LiveSyncRecords.bookmark)
+          unread.tables.insert(BookmarkRecord.databaseTableName)
+        }
+      }
+      let rows = StoredRows(workspaces: try readable(WorkspaceRecord.order(Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            tabs: try readable(TabRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            folders: try readable(FolderRecord.order(Column("workspaceId"), Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            dividers: try readable(DividerRecord.order(Column("folderId"), Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            favorites: try readable(FavoriteRecord.order(Column("scope"), Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            profiles: try readable(ProfileRecord.order(Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            deletedProfiles: try readable(DeletedProfileRecord.all(), db, skipped: &skipped, unread: &unread),
+                            sites: try readable(SiteRecord.all(), db, skipped: &skipped, unread: &unread),
+                            linkRules: try readable(LinkRuleRecord.order(Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            tweaks: try readable(TweakRecord.order(Column("sortKey")), db, skipped: &skipped, unread: &unread),
+                            drawnSymbols: try readable(DrawnSymbolRecord.order(Column("createdAt")), db, skipped: &skipped, unread: &unread),
+                            bookmarks: bookmarks,
+                            bookmarkIDs: bookmarkIDs,
+                            agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped, unread: &unread),
+                            agentThreadEvents: try readable(AgentThreadEventRecord.order(Column("threadId"), Column("createdAt")), db, skipped: &skipped, unread: &unread),
+                            settings: try readable(SettingRecord.all(), db, skipped: &skipped, unread: &unread),
+                            appState: try readable(AppStateRecord.all(), db, skipped: &skipped, unread: &unread),
+                            skipped: skipped,
+                            unread: unread)
       if skipped > 0 {
         Logger(subsystem: "com.dewbrowser.macos", category: "persistence").error("load: \(skipped, privacy: .public) unreadable row(s) skipped")
       }
@@ -704,19 +732,124 @@ public final class SessionStore {
     }
 
     /// A table's rows. One that can't be read (a value of the wrong kind) is skipped rather than failing the whole load:
-    /// a single bad row would otherwise keep Dew from opening at all.
+    /// a single bad row would otherwise keep Dew from opening at all. Its key (or collection, if its id is unreadable)
+    /// is recorded in `unread` so live sync never treats it as deleted.
     static func readable<R: FetchableRecord & TableRecord>(_ request: QueryInterfaceRequest<R>, _ db: Database,
-                                                          skipped: inout Int) throws -> [R] {
+                                                          skipped: inout Int, unread: inout UnreadRows) throws -> [R] {
+      // Text or data in a Bool column decodes as false, with no error: a damaged private mark would load as public, and sync.
+      let privateMark = privateMarks[R.databaseTableName]
+      let damagedMark = try privateMark.map { mark in
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM \(R.databaseTableName) WHERE typeof(\(mark)) IN ('text', 'blob'))") ?? false
+      } ?? false
       do {
+        if damagedMark { throw DamagedPrivateMark() }
         return try request.fetchAll(db)
       } catch {
         // Read row by row: a database error (not a bad row) fails here too, and is thrown.
         var kept: [R] = []
         let cursor = try Row.fetchCursor(db, request)
         while let row = try cursor.next() {
-          if let record = try? R(row: row) { kept.append(record) } else { skipped += 1 }
+          if !(damagedMark && privateMark.map { isDamagedMark(row[$0]) } == true), let record = try? R(row: row) {
+            kept.append(record)
+          } else {
+            skipped += 1
+            noteUnreadableRow(row, table: R.databaseTableName, unread: &unread)
+          }
         }
         return kept
+      }
+    }
+
+    /// The columns that keep a row private, by table (`readable`).
+    private static let privateMarks = [WorkspaceRecord.databaseTableName: "isPrivate",
+                                       AgentThreadRecord.databaseTableName: "sourceIsPrivate"]
+
+    /// Sends `readable` to its row-by-row read.
+    private struct DamagedPrivateMark: Error {}
+
+    private static func isDamagedMark(_ value: DatabaseValue) -> Bool {
+      switch value.storage {
+      case .string, .blob: true
+      case .null, .int64, .double: false
+      }
+    }
+
+    private static func noteUnreadableRow(_ row: Row, table: String, unread: inout UnreadRows) {
+      unread.tables.insert(table)
+      func uuidID() -> String? {
+        guard let raw = row["id"] as? String, let uuid = UUID(uuidString: raw) else { return nil }
+        return uuid.uuidString
+      }
+      switch table {
+      case WorkspaceRecord.databaseTableName:
+        unread.tables.insert(LinkRuleRecord.databaseTableName)
+        if let id = uuidID() {
+          let rawPriv: DatabaseValue = row["isPrivate"]
+          // Treat unreadable or true `isPrivate` fail-closed as private so a private workspace can never turn public.
+          if Bool.fromDatabaseValue(rawPriv) != false {
+            unread.privateWorkspaces.insert(id)
+          } else {
+            unread.rows.insert(LiveRecordKey(LiveSyncRecords.workspace, id))
+          }
+        } else {
+          unread.collections.insert(LiveSyncRecords.workspace)
+        }
+      case TabRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.page, id)) } else { unread.collections.insert(LiveSyncRecords.page) }
+      case FolderRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.folder, id)) } else { unread.collections.insert(LiveSyncRecords.folder) }
+      case DividerRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.divider, id)) } else { unread.collections.insert(LiveSyncRecords.divider) }
+      case FavoriteRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.favorite, id)) } else { unread.collections.insert(LiveSyncRecords.favorite) }
+      case ProfileRecord.databaseTableName:
+        unread.tables.insert(FavoriteRecord.databaseTableName)
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.profile, id)) } else { unread.collections.insert(LiveSyncRecords.profile) }
+      case DeletedProfileRecord.databaseTableName:
+        unread.collections.insert(LiveSyncRecords.profile)
+        unread.tables.insert(FavoriteRecord.databaseTableName)
+      case LinkRuleRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.rule, id)) } else { unread.collections.insert(LiveSyncRecords.rule) }
+      case TweakRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.tweak, id)) } else { unread.collections.insert(LiveSyncRecords.tweak) }
+      case DrawnSymbolRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.symbol, id)) } else { unread.collections.insert(LiveSyncRecords.symbol) }
+      case BookmarkRecord.databaseTableName:
+        if let id = row["id"] as? String, !id.isEmpty { unread.rows.insert(LiveRecordKey(LiveSyncRecords.bookmark, id)) } else { unread.collections.insert(LiveSyncRecords.bookmark) }
+      case AgentThreadRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.agentThread, id)) } else { unread.collections.insert(LiveSyncRecords.agentThread) }
+      case AgentThreadEventRecord.databaseTableName:
+        if let id = uuidID() { unread.rows.insert(LiveRecordKey(LiveSyncRecords.agentEvent, id)) } else { unread.collections.insert(LiveSyncRecords.agentEvent) }
+      case SiteRecord.databaseTableName:
+        if let host = row["host"] as? String {
+          if host == SiteRecord.defaultHost {
+            unread.rows.insert(LiveRecordKey(LiveSyncRecords.site, LiveSyncRecords.defaultSiteID))
+          } else if let sid = LiveSyncRecords.siteID(host) {
+            unread.rows.insert(LiveRecordKey(LiveSyncRecords.site, sid))
+          } else {
+            unread.collections.insert(LiveSyncRecords.site)
+          }
+        } else {
+          unread.collections.insert(LiveSyncRecords.site)
+        }
+      case SettingRecord.databaseTableName:
+        let key = row["key"] as? String
+        switch key {
+        case SettingKey.defaultProfileId:
+          unread.markPartly(LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID), "defaultProfile")
+        case SettingKey.linkPreviewMode:
+          unread.markPartly(LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID), "linkPreviewMode")
+        case SettingKey.tweaksOff:
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID))
+        case SettingKey.retiredAgentThreads:
+          unread.retiredAgentThreadsUnread = true
+        default:
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID))
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID))
+          unread.retiredAgentThreadsUnread = true
+        }
+      default:
+        break
       }
     }
   }
@@ -832,6 +965,7 @@ public final class SessionStore {
     var heldBookmarkIDs: Set<String>
     var appState: [String: String?]
     var skipped: Int
+    var unread: UnreadRows
     var linkRuleIDs: [String]
     var favoriteIDs: [String]
     var profileIDs: [String]
@@ -839,6 +973,7 @@ public final class SessionStore {
     var drawnSymbolIDs: [String]
 
     init(rows: StoredRows) {
+      var unread = rows.unread
       let decoder = JSONDecoder()
       func decodeJSON<T: Decodable>(_ type: T.Type, from string: String?) -> T? {
         guard let string, let data = string.data(using: .utf8) else { return nil }
@@ -855,60 +990,128 @@ public final class SessionStore {
 
       var preparedWorkspaces: [PreparedWorkspace] = []
       preparedWorkspaces.reserveCapacity(rows.workspaces.count)
+      var loadedWorkspaceRawIDs = Set<String>()
+      var loadedFolderRawIDs = Set<String>()
       var pageIDs = Set<UUID>()
       let needsPageIDs = !rows.favorites.isEmpty
       if needsPageIDs { pageIDs.reserveCapacity(rows.tabs.count) }
 
       for r in rows.workspaces {
-        guard let id = UUID(uuidString: r.id) else { continue }
+        guard let id = UUID(uuidString: r.id) else {
+          unread.collections.insert(LiveSyncRecords.workspace)
+          unread.tables.insert(WorkspaceRecord.databaseTableName)
+          unread.tables.insert(LinkRuleRecord.databaseTableName)
+          continue
+        }
+        loadedWorkspaceRawIDs.insert(r.id)
+        let wsKey = LiveRecordKey(LiveSyncRecords.workspace, id.uuidString)
+        let parsedIconURL = r.iconURL.flatMap(URL.init(string:))
+        if r.iconURL != nil && parsedIconURL == nil { unread.markPartly(wsKey, "iconUrl") }
+        let parsedWsProfile = r.profileId.flatMap(UUID.init(uuidString:))
+        if r.profileId != nil && parsedWsProfile == nil { unread.markPartly(wsKey, "profile") }
+        let parsedTheme = r.theme.flatMap { decodeJSON(CustomTheme.self, from: $0) }
+        if r.theme != nil && parsedTheme == nil { unread.markPartly(wsKey, "theme") }
+
         let rawTabs = tabsByWorkspace[r.id] ?? []
         var preparedTabs: [PreparedTab] = []
         preparedTabs.reserveCapacity(rawTabs.count)
         var hasParentLinks = false
         for tr in rawTabs {
-          guard let tid = UUID(uuidString: tr.id) else { continue }
+          guard let tid = UUID(uuidString: tr.id) else {
+            unread.collections.insert(LiveSyncRecords.page)
+            unread.tables.insert(TabRecord.databaseTableName)
+            continue
+          }
+          let pageKey = LiveRecordKey(LiveSyncRecords.page, tid.uuidString)
+          let parsedURL = tr.url.flatMap(URL.init(string:))
+          if tr.url != nil && parsedURL == nil { unread.markPartly(pageKey, "url") }
+          let parsedFavicon = tr.faviconURL.flatMap(URL.init(string:))
+          if tr.faviconURL != nil && parsedFavicon == nil { unread.markPartly(pageKey, "favicon") }
+          let parsedPinnedURL = tr.pinnedURL.flatMap(URL.init(string:))
+          if tr.pinnedURL != nil && parsedPinnedURL == nil { unread.markPartly(pageKey, "pinnedUrl") }
+          let parsedFolder = tr.folderId.flatMap(UUID.init(uuidString:))
+          if tr.folderId != nil && parsedFolder == nil {
+            unread.markPartly(pageKey, "folder")
+            if tr.dividerId != nil { unread.markPartly(pageKey, "divider") }
+          }
+          let parsedDivider = tr.dividerId.flatMap(UUID.init(uuidString:))
+          if tr.dividerId != nil && parsedDivider == nil { unread.markPartly(pageKey, "divider") }
+          let parsedAttached = tr.attachedTo.flatMap(UUID.init(uuidString:))
+          if tr.attachedTo != nil && parsedAttached == nil { unread.markPartly(pageKey, "attachedTo") }
+          let parsedProfile = tr.profileId.flatMap(UUID.init(uuidString:))
+          if tr.profileId != nil && parsedProfile == nil { unread.markPartly(pageKey, "profile") }
+          if tr.parentId != nil && UUID(uuidString: tr.parentId!) == nil { unread.markPartly(pageKey, "parent") }
+
           if needsPageIDs { pageIDs.insert(tid) }
           if tr.parentId != nil { hasParentLinks = true }
-          let membership = tr.folderId.flatMap(UUID.init(uuidString:)).map {
-            FolderMembership(folderID: $0, dividerID: tr.dividerId.flatMap(UUID.init(uuidString:)))
-          }
+          let membership = parsedFolder.map { FolderMembership(folderID: $0, dividerID: parsedDivider) }
           let report: String? = r.isPrivate ? nil : tr.dewAgentReport
           preparedTabs.append(PreparedTab(
             id: tid, rawID: tr.id, parentRawID: tr.parentId,
-            storedURL: BrowserTab.storedURL(tr.url.flatMap(URL.init(string:))),
+            storedURL: BrowserTab.storedURL(parsedURL),
             title: tr.title, overriddenTitle: tr.overriddenTitle,
             overriddenTitleAddress: tr.overriddenTitleAddress, overriddenTitleFromVisit: tr.overriddenTitleFromVisit,
-            faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
-            pinned: tr.pinned, pinnedURL: tr.pinnedURL.flatMap(URL.init(string:)),
-            collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
-            profileID: tr.profileId.flatMap(UUID.init(uuidString:)), keepLoaded: tr.keepLoaded,
+            faviconURL: parsedFavicon, displayInSideView: tr.displayInSideView,
+            pinned: tr.pinned, pinnedURL: parsedPinnedURL,
+            collapseChildren: tr.collapseChildren, attachedTo: parsedAttached,
+            profileID: parsedProfile, keepLoaded: tr.keepLoaded,
             lastAccessed: tr.lastAccessed,
             createdAt: tr.createdAt, dewAgentReport: report, membership: membership, sortKey: tr.sortKey))
         }
 
         var seenFolderOrDivider = Set<UUID>()
         let preparedFolders: [PreparedFolder] = (foldersByWorkspace[r.id] ?? []).compactMap { f in
-          guard let fid = UUID(uuidString: f.id), seenFolderOrDivider.insert(fid).inserted else { return nil }
+          guard let fid = UUID(uuidString: f.id) else {
+            unread.collections.insert(LiveSyncRecords.folder)
+            unread.tables.insert(FolderRecord.databaseTableName)
+            return nil
+          }
+          guard seenFolderOrDivider.insert(fid).inserted else { return nil }
+          loadedFolderRawIDs.insert(f.id)
+          let folderKey = LiveRecordKey(LiveSyncRecords.folder, fid.uuidString)
+          let fBefore = f.anchorBefore.flatMap(UUID.init(uuidString:))
+          if f.anchorBefore != nil && fBefore == nil { unread.markPartly(folderKey, "before") }
+          let fAfter = f.anchorAfter.flatMap(UUID.init(uuidString:))
+          if f.anchorAfter != nil && fAfter == nil { unread.markPartly(folderKey, "after") }
           let divs: [PreparedDivider] = (dividersByFolder[f.id] ?? []).compactMap { d in
-            guard let did = UUID(uuidString: d.id), seenFolderOrDivider.insert(did).inserted else { return nil }
+            guard let did = UUID(uuidString: d.id) else {
+              unread.collections.insert(LiveSyncRecords.divider)
+              unread.tables.insert(DividerRecord.databaseTableName)
+              return nil
+            }
+            guard seenFolderOrDivider.insert(did).inserted else { return nil }
+            let divKey = LiveRecordKey(LiveSyncRecords.divider, did.uuidString)
+            let dBefore = d.anchorBefore.flatMap(UUID.init(uuidString:))
+            if d.anchorBefore != nil && dBefore == nil { unread.markPartly(divKey, "before") }
+            let dAfter = d.anchorAfter.flatMap(UUID.init(uuidString:))
+            if d.anchorAfter != nil && dAfter == nil { unread.markPartly(divKey, "after") }
             return PreparedDivider(id: did, sortKey: d.sortKey, name: d.name, icon: d.icon, collapsed: d.collapsed,
-                                   anchor: FolderAnchor(before: d.anchorBefore.flatMap(UUID.init(uuidString:)),
-                                                        after: d.anchorAfter.flatMap(UUID.init(uuidString:))))
+                                   anchor: FolderAnchor(before: dBefore, after: dAfter))
           }
           return PreparedFolder(id: fid, sortKey: f.sortKey, name: f.name, icon: f.icon, collapsed: f.collapsed,
                                 pinned: f.pinned,
-                                anchor: FolderAnchor(before: f.anchorBefore.flatMap(UUID.init(uuidString:)),
-                                                     after: f.anchorAfter.flatMap(UUID.init(uuidString:))),
+                                anchor: FolderAnchor(before: fBefore, after: fAfter),
                                 dividers: divs)
         }
 
         preparedWorkspaces.append(PreparedWorkspace(
-          id: id, title: r.title, icon: r.icon, iconURL: r.iconURL.flatMap(URL.init(string:)),
-          isPrivate: r.isPrivate, profileID: r.profileId.flatMap(UUID.init(uuidString:)),
-          theme: r.theme.flatMap { decodeJSON(CustomTheme.self, from: $0) },
+          id: id, title: r.title, icon: r.icon, iconURL: parsedIconURL,
+          isPrivate: r.isPrivate, profileID: parsedWsProfile,
+          theme: parsedTheme,
           autoClosing: r.autoClosing, archivedAt: r.archivedAt, showBadge: r.showBadge,
           sortKey: r.sortKey, primaryTabRawID: r.primaryTabId, secondaryTabRawID: r.secondaryTabId,
           createdAt: r.createdAt, tabs: preparedTabs, hasParentLinks: hasParentLinks, folders: preparedFolders))
+      }
+
+      // Tabs, folders, or dividers whose parent row didn't load (e.g. parent workspace/folder was unreadable):
+      for tr in rows.tabs where !loadedWorkspaceRawIDs.contains(tr.workspaceId) {
+        if let tid = UUID(uuidString: tr.id) { unread.rows.insert(LiveRecordKey(LiveSyncRecords.page, tid.uuidString)) } else { unread.collections.insert(LiveSyncRecords.page) }
+      }
+      for fr in rows.folders where !loadedWorkspaceRawIDs.contains(fr.workspaceId) {
+        if let fid = UUID(uuidString: fr.id) { unread.rows.insert(LiveRecordKey(LiveSyncRecords.folder, fid.uuidString)) } else { unread.collections.insert(LiveSyncRecords.folder) }
+      }
+      for dr in rows.dividers where !loadedFolderRawIDs.contains(dr.folderId) {
+        if let did = UUID(uuidString: dr.id) { unread.rows.insert(LiveRecordKey(LiveSyncRecords.divider, did.uuidString)) } else { unread.collections.insert(LiveSyncRecords.divider) }
       }
 
       let state = Dictionary(rows.appState.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
@@ -931,48 +1134,269 @@ public final class SessionStore {
       if !rows.favorites.isEmpty {
         preparedFavorites.reserveCapacity(rows.favorites.count)
         for r in rows.favorites {
-          guard let scope = FavoriteScope(storageKey: r.scope), let id = UUID(uuidString: r.id),
-                seenFavorites.insert(id).inserted else { continue }
-          let origin = r.originWorkspaceId.flatMap(UUID.init(uuidString:)).map {
-            FavoriteOrigin(workspaceID: $0, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),
-                         parentTabID: r.originParentTabId.flatMap(UUID.init(uuidString:)),
-                         previousSiblingID: r.originPreviousSiblingId.flatMap(UUID.init(uuidString:)))
+          guard let id = UUID(uuidString: r.id) else {
+            unread.collections.insert(LiveSyncRecords.favorite)
+            unread.tables.insert(FavoriteRecord.databaseTableName)
+            continue
+          }
+          guard let scope = FavoriteScope(storageKey: r.scope) else {
+            unread.rows.insert(LiveRecordKey(LiveSyncRecords.favorite, id.uuidString))
+            unread.tables.insert(FavoriteRecord.databaseTableName)
+            continue
+          }
+          guard seenFavorites.insert(id).inserted else { continue }
+          let favKey = LiveRecordKey(LiveSyncRecords.favorite, id.uuidString)
+          let parsedURL = r.url.flatMap(URL.init(string:))
+          if r.url != nil && parsedURL == nil { unread.markPartly(favKey, "url") }
+          let parsedFavicon = r.faviconURL.flatMap(URL.init(string:))
+          if r.faviconURL != nil && parsedFavicon == nil { unread.markPartly(favKey, "favicon") }
+          let parsedPinnedURL = r.pinnedURL.flatMap(URL.init(string:))
+          if r.pinnedURL != nil && parsedPinnedURL == nil { unread.markPartly(favKey, "pinnedUrl") }
+          let originWS = r.originWorkspaceId.flatMap(UUID.init(uuidString:))
+          if r.originWorkspaceId != nil && originWS == nil {
+            unread.markPartly(favKey, "originWorkspace")
+            if r.originPreviousTabId != nil { unread.markPartly(favKey, "originPreviousTab") }
+            if r.originParentTabId != nil { unread.markPartly(favKey, "originParentTab") }
+            if r.originPreviousSiblingId != nil { unread.markPartly(favKey, "originPreviousSibling") }
+          }
+          let originPrevTab = r.originPreviousTabId.flatMap(UUID.init(uuidString:))
+          if r.originPreviousTabId != nil && originPrevTab == nil { unread.markPartly(favKey, "originPreviousTab") }
+          let originParentTab = r.originParentTabId.flatMap(UUID.init(uuidString:))
+          if r.originParentTabId != nil && originParentTab == nil { unread.markPartly(favKey, "originParentTab") }
+          let originPrevSibling = r.originPreviousSiblingId.flatMap(UUID.init(uuidString:))
+          if r.originPreviousSiblingId != nil && originPrevSibling == nil { unread.markPartly(favKey, "originPreviousSibling") }
+          let origin = originWS.map {
+            FavoriteOrigin(workspaceID: $0, previousTabID: originPrevTab, parentTabID: originParentTab,
+                           previousSiblingID: originPrevSibling)
           }
           preparedFavorites.append(PreparedFavorite(
-            scope: scope, id: id, storedURL: BrowserTab.storedURL(r.url.flatMap(URL.init(string:))),
+            scope: scope, id: id, storedURL: BrowserTab.storedURL(parsedURL),
             title: r.title, overriddenTitle: r.overriddenTitle,
             overriddenTitleAddress: r.overriddenTitleAddress, overriddenTitleFromVisit: r.overriddenTitleFromVisit,
-            faviconURL: r.faviconURL.flatMap(URL.init(string:)), lastAccessed: r.lastAccessed,
-            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: r.pinnedURL.flatMap(URL.init(string:)),
+            faviconURL: parsedFavicon, lastAccessed: r.lastAccessed,
+            createdAt: r.createdAt, pinned: r.pinned, pinnedURL: parsedPinnedURL,
             dewAgentReport: r.dewAgentReport,
             sortKey: r.sortKey, origin: origin))
         }
       }
 
-      let shelfItems = rows.bookmarks.compactMap(SessionStore.shelfItem(from:))
+      var shelfItems: [ShelfItem] = []
+      for r in rows.bookmarks {
+        if let item = SessionStore.shelfItem(from: r) {
+          shelfItems.append(item)
+        } else if !r.id.isEmpty {
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.bookmark, r.id))
+          unread.tables.insert(BookmarkRecord.databaseTableName)
+        } else {
+          unread.collections.insert(LiveSyncRecords.bookmark)
+          unread.tables.insert(BookmarkRecord.databaseTableName)
+        }
+      }
       let heldBookmarkIDs = Set(rows.bookmarkIDs).subtracting(shelfItems.map(\.id))
+
+      var profiles: [BrowserProfile] = []
+      var hasPersonalProfile = false
+      for r in rows.profiles {
+        if let p = SessionStore.profile(from: r) {
+          if p.isPersonal { hasPersonalProfile = true }
+          if ProfileColor(rawValue: r.color) == nil {
+            unread.markPartly(LiveRecordKey(LiveSyncRecords.profile, p.id.uuidString), "color")
+          }
+          profiles.append(p)
+        } else {
+          unread.collections.insert(LiveSyncRecords.profile)
+          unread.tables.insert(ProfileRecord.databaseTableName)
+          unread.tables.insert(FavoriteRecord.databaseTableName)
+        }
+      }
+      for r in rows.deletedProfiles where UUID(uuidString: r.id) == nil {
+        unread.collections.insert(LiveSyncRecords.profile)
+        unread.tables.insert(DeletedProfileRecord.databaseTableName)
+        unread.tables.insert(FavoriteRecord.databaseTableName)
+      }
+      if unread.collections.contains(LiveSyncRecords.profile) && !hasPersonalProfile {
+        unread.rows.insert(LiveRecordKey(LiveSyncRecords.profile, BrowserProfile.personalID.uuidString))
+      }
+
+      var linkRules: [LinkRule] = []
+      for r in rows.linkRules {
+        if let rule = SessionStore.linkRule(from: r) {
+          if LinkRule.Match(rawValue: r.match) == nil {
+            unread.markPartly(LiveRecordKey(LiveSyncRecords.rule, rule.id.uuidString), "match")
+          }
+          linkRules.append(rule)
+        } else if let id = UUID(uuidString: r.id) {
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.rule, id.uuidString))
+          unread.tables.insert(LinkRuleRecord.databaseTableName)
+        } else {
+          unread.collections.insert(LiveSyncRecords.rule)
+          unread.tables.insert(LinkRuleRecord.databaseTableName)
+        }
+      }
+
+      var tweaks: [Tweak] = []
+      for r in rows.tweaks {
+        let recipeValid: Bool = {
+          guard let o = SessionStore.value(r.recipe)?.object, o["name"]?.string != nil, o["kind"]?.string != nil else { return false }
+          if let w = o["where"], w != .null {
+            guard let place = w.object else { return false }
+            if let ws = place["workspace"], ws != .null, ws.uuid == nil { return false }
+            if let site = place["site"], site != .null, site.string == nil { return false }
+          }
+          if let emoji = o["emoji"], emoji != .null, emoji.string == nil { return false }
+          if let steps = o["steps"], steps != .null, steps.array == nil { return false }
+          return true
+        }()
+        if recipeValid, let t = SessionStore.tweak(from: r) {
+          let tweakKey = LiveRecordKey(LiveSyncRecords.tweak, t.id.uuidString)
+          if let rawVersions = SessionStore.value(r.versions)?.array {
+            if t.versions.count != rawVersions.count { unread.markPartly(tweakKey, "versions") }
+          } else {
+            unread.markPartly(tweakKey, "versions")
+          }
+          if let srcObj = SessionStore.value(r.source)?.object {
+            let badBy = srcObj["by"]?.string == nil
+            let badWhile = srcObj["whileReading"] != nil && srcObj["whileReading"] != .null && srcObj["whileReading"]?.string == nil
+            if badBy || badWhile { unread.markPartly(tweakKey, "source") }
+          } else {
+            unread.markPartly(tweakKey, "source")
+          }
+          tweaks.append(t)
+        } else if let id = UUID(uuidString: r.id) {
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.tweak, id.uuidString))
+          unread.tables.insert(TweakRecord.databaseTableName)
+        } else {
+          unread.collections.insert(LiveSyncRecords.tweak)
+          unread.tables.insert(TweakRecord.databaseTableName)
+        }
+      }
+
+      var drawnSymbols: [DrawnSymbol] = []
+      for r in rows.drawnSymbols {
+        if let s = SessionStore.drawnSymbol(from: r) {
+          drawnSymbols.append(s)
+        } else if let id = UUID(uuidString: r.id) {
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.symbol, id.uuidString))
+          unread.tables.insert(DrawnSymbolRecord.databaseTableName)
+        } else {
+          unread.collections.insert(LiveSyncRecords.symbol)
+          unread.tables.insert(DrawnSymbolRecord.databaseTableName)
+        }
+      }
+
+      var agentThreads: [AgentThread] = []
+      for r in rows.agentThreads {
+        let immutableValid = AgentThread.Kind(rawValue: r.agentKind) != nil
+          && AgentThread.Surface(rawValue: r.surface) != nil
+          && (r.sourceWorkspaceId == nil || UUID(uuidString: r.sourceWorkspaceId!) != nil)
+          && (r.sourceProfileId == nil || UUID(uuidString: r.sourceProfileId!) != nil)
+        if immutableValid, let t = SessionStore.agentThread(from: r) {
+          let threadKey = LiveRecordKey(LiveSyncRecords.agentThread, t.id.uuidString)
+          if r.titleSource != nil && AgentThread.TitleSource(rawValue: r.titleSource!) == nil { unread.markPartly(threadKey, "titleSource") }
+          if t.isRemote {
+            let badState = AgentThread.State(rawValue: r.state) == nil
+            let badRunID = r.runId != nil && UUID(uuidString: r.runId!) == nil
+            let badPendingReq = r.pendingRequest != nil && t.pendingRequest == nil
+            if badState || badRunID || badPendingReq { unread.markPartly(threadKey, "execution") }
+          }
+          agentThreads.append(t)
+        } else if let id = UUID(uuidString: r.id) {
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.agentThread, id.uuidString))
+          unread.tables.insert(AgentThreadRecord.databaseTableName)
+        } else {
+          unread.collections.insert(LiveSyncRecords.agentThread)
+          unread.tables.insert(AgentThreadRecord.databaseTableName)
+        }
+      }
+
+      var agentThreadEvents: [AgentThreadEvent] = []
+      for r in rows.agentThreadEvents {
+        let immutableValid = r.requestId == nil || UUID(uuidString: r.requestId!) != nil
+        if immutableValid, let e = SessionStore.agentThreadEvent(from: r) {
+          let eventKey = LiveRecordKey(LiveSyncRecords.agentEvent, e.id.uuidString)
+          if r.delivery != nil && AgentThreadEvent.Delivery(rawValue: r.delivery!) == nil { unread.markPartly(eventKey, "delivery") }
+          agentThreadEvents.append(e)
+        } else if let id = UUID(uuidString: r.id) {
+          unread.rows.insert(LiveRecordKey(LiveSyncRecords.agentEvent, id.uuidString))
+          unread.tables.insert(AgentThreadEventRecord.databaseTableName)
+        } else {
+          unread.collections.insert(LiveSyncRecords.agentEvent)
+          unread.tables.insert(AgentThreadEventRecord.databaseTableName)
+        }
+      }
+
+      var hasDefaultSite = false
+      for r in rows.sites {
+        let siteKey: LiveRecordKey?
+        if r.host == SiteRecord.defaultHost {
+          hasDefaultSite = true
+          siteKey = LiveRecordKey(LiveSyncRecords.site, LiveSyncRecords.defaultSiteID)
+        } else if let sid = LiveSyncRecords.siteID(r.host) {
+          siteKey = LiveRecordKey(LiveSyncRecords.site, sid)
+        } else {
+          unread.collections.insert(LiveSyncRecords.site)
+          unread.tables.insert(SiteRecord.databaseTableName)
+          siteKey = nil
+        }
+        guard let siteKey else { continue }
+        if r.camera != nil && PagePreference.Permission(storageName: r.camera) == nil { unread.markPartly(siteKey, "camera") }
+        if r.microphone != nil && PagePreference.Permission(storageName: r.microphone) == nil { unread.markPartly(siteKey, "microphone") }
+        if r.location != nil && PagePreference.Permission(storageName: r.location) == nil { unread.markPartly(siteKey, "location") }
+        if r.notifications != nil && PagePreference.Permission(storageName: r.notifications) == nil { unread.markPartly(siteKey, "notifications") }
+        if r.autoPlay != nil && PagePreference.Permission(storageName: r.autoPlay) == nil { unread.markPartly(siteKey, "autoPlay") }
+        if r.adBlock != nil && r.adBlock != SiteRecord.on && r.adBlock != SiteRecord.off { unread.markPartly(siteKey, "adBlock") }
+        if r.popOuts != nil && r.popOuts != SiteRecord.on && r.popOuts != SiteRecord.off { unread.markPartly(siteKey, "popOuts") }
+        if r.zoomFactor != nil && !(r.zoomFactor!.isFinite && r.zoomFactor! > 0) { unread.markPartly(siteKey, "zoom") }
+        if r.openIn != nil && PagePreference.OpenInWorkspace(stringValue: r.openIn) == nil { unread.markPartly(siteKey, "openIn") }
+        if r.engine != nil && PageEngine(rawValue: r.engine!) == nil { unread.markPartly(siteKey, "engine") }
+      }
+      if unread.collections.contains(LiveSyncRecords.site) && !hasDefaultSite {
+        unread.rows.insert(LiveRecordKey(LiveSyncRecords.site, LiveSyncRecords.defaultSiteID))
+      }
+
+      let defaultProfileID = setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:))
+      if (settings[SettingKey.defaultProfileId] ?? nil) != nil, defaultProfileID == nil {
+        unread.markPartly(LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID), "defaultProfile")
+        unread.tables.insert(SettingRecord.databaseTableName)
+      }
+      let linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
+      if (settings[SettingKey.linkPreviewMode] ?? nil) != nil, linkPreviewMode == nil {
+        unread.markPartly(LiveRecordKey(LiveSyncRecords.settings, LiveSyncRecords.libraryID), "linkPreviewMode")
+        unread.tables.insert(SettingRecord.databaseTableName)
+      }
+      let decodedTweaksOff = setting(SettingKey.tweaksOff, as: Bool.self)
+      if (settings[SettingKey.tweaksOff] ?? nil) != nil, decodedTweaksOff == nil {
+        unread.rows.insert(LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID))
+        unread.tables.insert(SettingRecord.databaseTableName)
+      }
+      let retiredAgentThreads = setting(SettingKey.retiredAgentThreads, as: RetiredAgentThreadsSetting.self)
+      if (settings[SettingKey.retiredAgentThreads] ?? nil) != nil, retiredAgentThreads == nil {
+        unread.retiredAgentThreadsUnread = true
+        unread.tables.insert(SettingRecord.databaseTableName)
+      }
 
       self.workspaces = preparedWorkspaces
       self.sites = rows.sites
-      self.profiles = rows.profiles.compactMap(SessionStore.profile(from:))
+      self.profiles = profiles
       self.deletedProfileIDs = Set(rows.deletedProfiles.compactMap { UUID(uuidString: $0.id) })
-      self.defaultProfileID = setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:))
+      self.defaultProfileID = defaultProfileID
       self.currentWorkspaceID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
       self.legacyExternalLinksPrivateID = state[AppStateKey.legacyExternalLinksPrivateId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
-      self.linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
-      self.tweaksOff = setting(SettingKey.tweaksOff, as: Bool.self) ?? false
+      self.linkPreviewMode = linkPreviewMode
+      self.tweaksOff = decodedTweaksOff ?? false
       self.savedFolderKeys = savedKeys
       self.favorites = preparedFavorites
-      self.linkRules = rows.linkRules.compactMap(SessionStore.linkRule(from:))
-      self.tweaks = rows.tweaks.compactMap(SessionStore.tweak(from:))
-      self.drawnSymbols = rows.drawnSymbols.compactMap(SessionStore.drawnSymbol(from:))
-      self.agentThreads = rows.agentThreads.compactMap(SessionStore.agentThread(from:))
-      self.agentThreadEvents = rows.agentThreadEvents.compactMap(SessionStore.agentThreadEvent(from:))
-      self.retiredAgentThreads = setting(SettingKey.retiredAgentThreads, as: RetiredAgentThreadsSetting.self)
+      self.linkRules = linkRules
+      self.tweaks = tweaks
+      self.drawnSymbols = drawnSymbols
+      self.agentThreads = agentThreads
+      self.agentThreadEvents = agentThreadEvents
+      self.retiredAgentThreads = retiredAgentThreads
       self.shelfItems = shelfItems
       self.heldBookmarkIDs = heldBookmarkIDs
       self.appState = state
       self.skipped = rows.skipped
+      self.unread = unread
       self.linkRuleIDs = rows.linkRules.map(\.id)
       self.favoriteIDs = rows.favorites.map(\.id)
       self.profileIDs = rows.profiles.map(\.id)
@@ -997,10 +1421,13 @@ public final class SessionStore {
 
   /// Rebuilds the graph from the database (session restore), from `rows` when they were read already (`readLibraryRows`,
   /// from the same database with nothing written to it since). Repairs tree invariants (depth ≤ 1, children contiguous
-  /// after their parent, same area as the parent).
-  public static func loadLibrary(from database: AppDatabase, rows early: LibraryRows? = nil) throws -> BrowserLibrary {
+  /// after their parent, same area as the parent). Pass `holdUnreadInLedger: true` from the owning startup path so any
+  /// unreadable rows are immediately parked in `liveRecord` without making read-only probes write to SQLite.
+  public static func loadLibrary(from database: AppDatabase, rows early: LibraryRows? = nil,
+                                 holdUnreadInLedger: Bool = false) throws -> BrowserLibrary {
     let prepared = try early?.prepared ?? PreparedRows(rows: database.writer.read(StoredRows.fetch))
     let library = BrowserLibrary()
+    var unread = prepared.unread
 
     var active: [Workspace] = []
     var archived: [Workspace] = []
@@ -1051,6 +1478,23 @@ public final class SessionStore {
           if let parentRawID = tr.parentRawID { parentByTabID[tr.id] = parentRawID }
           tabs.append(tab)
         }
+        let trackRepair = !unread.isEmpty
+        var tabOrderBefore: [UUID: Double] = [:]
+        var tabParentBefore: [UUID: UUID] = [:]
+        var tabMembershipBefore: [UUID: FolderMembership] = [:]
+        var folderAnchorBefore: [UUID: FolderAnchor] = [:]
+        var dividerAnchorBefore: [UUID: FolderAnchor] = [:]
+        if trackRepair {
+          for tab in tabs {
+            tabOrderBefore[tab.id] = tab.sortKey
+            if let p = parentByTabID[tab.id].flatMap(UUID.init(uuidString:)) { tabParentBefore[tab.id] = p }
+            if let m = tab.membership { tabMembershipBefore[tab.id] = m }
+          }
+          for f in r.folders {
+            folderAnchorBefore[f.id] = f.anchor
+            for d in f.dividers { dividerAnchorBefore[d.id] = d.anchor }
+          }
+        }
         if r.hasParentLinks {
           TabTreeRepair.link(tabs, parentID: { parentByTabID[$0.id].flatMap { byID[$0] } })
         }
@@ -1071,6 +1515,29 @@ public final class SessionStore {
           })
         }
         FolderLayout.repair(ws, elsewhere: folderIDs)
+        if trackRepair {
+          for tab in ws.tabs {
+            let pageKey = LiveRecordKey(LiveSyncRecords.page, tab.id.uuidString)
+            if tabOrderBefore[tab.id] != tab.sortKey { unread.markPartly(pageKey, "order") }
+            if tabParentBefore[tab.id] != tab.parent?.id { unread.markPartly(pageKey, "parent") }
+            if tabMembershipBefore[tab.id]?.folderID != tab.membership?.folderID { unread.markPartly(pageKey, "folder") }
+            if tabMembershipBefore[tab.id]?.dividerID != tab.membership?.dividerID { unread.markPartly(pageKey, "divider") }
+          }
+          for folder in ws.folders {
+            let folderKey = LiveRecordKey(LiveSyncRecords.folder, folder.id.uuidString)
+            if let prev = folderAnchorBefore[folder.id] {
+              if prev.before != folder.anchor.before { unread.markPartly(folderKey, "before") }
+              if prev.after != folder.anchor.after { unread.markPartly(folderKey, "after") }
+            }
+            for divider in folder.dividers {
+              let dividerKey = LiveRecordKey(LiveSyncRecords.divider, divider.id.uuidString)
+              if let prev = dividerAnchorBefore[divider.id] {
+                if prev.before != divider.anchor.before { unread.markPartly(dividerKey, "before") }
+                if prev.after != divider.anchor.after { unread.markPartly(dividerKey, "after") }
+              }
+            }
+          }
+        }
         ws.primaryTab = r.primaryTabRawID.flatMap { byID[$0] }
         ws.secondaryTab = r.secondaryTabRawID.flatMap { byID[$0] }
         // A page attached to a main page shows only beside it (`Workspace.secondaryTabs`): not beside another one.
@@ -1089,9 +1556,17 @@ public final class SessionStore {
       let p = pagePreference(from: r)
       if p.isDefault { defaultPref = p } else { prefs.append(p) }
     }
+    let loadedProfileIDs = Set(prepared.profiles.map(\.id))
     library.restoreProfiles(prepared.profiles, defaultID: prepared.defaultProfileID, deleted: prepared.deletedProfileIDs)
     // Adopts the profiles of workspaces whose profile isn't in the list (recorded: written with the next flush).
     library.restore(workspaces: active, archived: archived, current: current, pagePreferences: prefs)
+    // If any profile row had an unreadable id, any stand-in profile created by `adoptProfiles()` (or synthesized
+    // Personal) must be treated as lost so its stand-in name/color never overwrites the real profile on the account.
+    if unread.collections.contains(LiveSyncRecords.profile) {
+      for profile in library.profiles where !loadedProfileIDs.contains(profile.id) {
+        unread.rows.insert(LiveRecordKey(LiveSyncRecords.profile, profile.id.uuidString))
+      }
+    }
     // Folders and dividers given new places on the way in (tied ones): recorded, so the order shown is the one saved.
     if !prepared.savedFolderKeys.isEmpty {
       for ws in active + archived where !ws.folders.isEmpty {
@@ -1144,11 +1619,23 @@ public final class SessionStore {
     // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).
     library.settleInterruptedAgentThreads()
     // Outside `withoutRecording`: what it moves is logged, so the move is saved.
-    library.restoreShelves(prepared.shelfItems, held: prepared.heldBookmarkIDs)
+    library.restoreShelves(prepared.shelfItems, held: prepared.heldBookmarkIDs,
+                           holdOrphans: unread.collections.contains(LiveSyncRecords.bookmark))
     library.legacyExternalLinksPrivateID = adoptFormerInboxes(in: library) ?? prepared.legacyExternalLinksPrivateID
+    // Set unread markers BEFORE `adoptLegacyLinkRules()` so rules pointing to unreadable workspaces are kept and
+    // `LibraryRows.replace` never wipes unreadable rows on disk.
+    library.liveSyncUnreadPrivate = unread.privateWorkspaces
+    library.liveSyncHasUnreadWorkspaceID = unread.collections.contains(LiveSyncRecords.workspace)
+    library.unreadRows = unread
+    library.unreadTables = unread.tables
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     // After the inboxes: a rule naming one of those is kept only once its workspace is there.
     library.adoptLegacyLinkRules()
+    // Park unreadable rows in `liveRecord` immediately when requested by the owning startup path so offline relaunches,
+    // sync-off boots, and startup tidy-ups never turn unreadable rows into deletes.
+    if holdUnreadInLedger, !unread.isEmpty {
+      LiveSyncUnread.holdInFile(library: library, unread: unread, in: database)
+    }
     return library
   }
 
@@ -1264,9 +1751,10 @@ public final class SessionStore {
   /// When `rows` came from `readLibraryRows` right before `loadLibrary` and already prove every row in all four tables
   /// is canonical, unique, and kept (with zero skipped rows), skips opening a SQLite write transaction at launch.
   public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase, rows early: LibraryRows? = nil) throws {
+    let unreadTables = library.unreadTables
     let kept = (rules: Set(library.linkRules.map(\.id)), favorites: Set(library.allFavorites.map(\.id)), profiles: Set(library.profiles.map(\.id)),
                 tweaks: Set(library.tweaks.map(\.id)), drawnSymbols: Set(library.drawnSymbols.map(\.id)))
-    if let early, early.prepared.skipped == 0,
+    if let early, early.prepared.skipped == 0, unreadTables.isEmpty,
        tableIsAlreadyTidy(early.prepared.linkRuleIDs, keeping: kept.rules),
        tableIsAlreadyTidy(early.prepared.favoriteIDs, keeping: kept.favorites),
        tableIsAlreadyTidy(early.prepared.profileIDs, keeping: kept.profiles),
@@ -1276,6 +1764,8 @@ public final class SessionStore {
     }
     try database.writer.write { db in
       func tidy(_ table: String, keeping ids: Set<UUID>) throws {
+        // Never tidy-delete rows from a table that had unreadable or unowned rows on load.
+        if unreadTables.contains(table) { return }
         var written = Set<UUID>()
         let rows = try String.fetchAll(db, sql: "SELECT id FROM \(table)")
         // Rows already written the way saving writes them first: they're the ones saving updates.

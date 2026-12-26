@@ -278,7 +278,7 @@ final class AppServices {
     }
     // Before the library loads: its tidy-up puts the Pinned section's pages first only with the section on.
     PinnedSection.isEnabled = Preferences.pinnedSectionEnabled(in: defaults)
-    let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
+    let library = try SessionStore.loadLibrary(from: database, rows: early?.rows, holdUnreadInLedger: true)
     initialAppState = early?.rows?.appStateValues
     normalizedPinnedSectionEnabled = PinnedSection.isEnabled
     LaunchMarks.mark("services.libraryLoaded")

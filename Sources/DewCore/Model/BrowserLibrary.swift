@@ -213,6 +213,17 @@ public final class BrowserLibrary {
   /// Live sync: the workspaces another Mac turned incognito, kept here as they were and not synced, by id. Read from live
   /// sync's saved state (`LiveSyncState.detached`, which live sync sets this to read); none without live sync.
   @ObservationIgnored public var liveSyncDetachedWorkspaces: @MainActor () -> Set<String> = { [] }
+  /// Database rows `SessionStore` could not read at launch: kept so live sync parks them in `unapplied`. Pruned as
+  /// sync repairs them.
+  @ObservationIgnored public internal(set) var unreadRows = UnreadRows()
+  /// Database table names that had unreadable or unowned rows at launch: kept for this load so `deleteRowsLeftOut`
+  /// and `LibraryRows.replace` never wipe unreadable rows on disk.
+  @ObservationIgnored public internal(set) var unreadTables: Set<String> = []
+  /// Private workspace ids whose database row could not be read at launch (kept out of sync, never turned public).
+  @ObservationIgnored public internal(set) var liveSyncUnreadPrivate: Set<String> = []
+  /// True when a workspace row had an unreadable id at launch: orphan rules/tweaks naming an unknown workspace are
+  /// withheld for the lifetime of this load so a private workspace with a damaged id never leaks them.
+  @ObservationIgnored public internal(set) var liveSyncHasUnreadWorkspaceID = false
 
   @ObservationIgnored public let changeLog: ModelChangeLog
 
@@ -788,8 +799,12 @@ public final class BrowserLibrary {
   /// to move (`adoptingLegacyLinkRules`).
   public func adoptLegacyLinkRules() {
     var adoptedProfiles = profiles
+    let keepAllOrphans = unreadRows.collections.contains(LiveSyncRecords.workspace)
+    let keptWorkspaceIDs = Set(unreadRows.rows.compactMap { $0.collection == LiveSyncRecords.workspace ? UUID(uuidString: $0.id) : nil })
+      .union(liveSyncUnreadPrivate.compactMap(UUID.init(uuidString:)))
     guard let adopted = Self.adoptingLegacyLinkRules(linkRules, rows: pagePreferences, profiles: &adoptedProfiles, open: workspaces,
-                                                     archived: archivedWorkspaces, current: currentWorkspace) else { return }
+                                                     archived: archivedWorkspaces, current: currentWorkspace,
+                                                     keepingWorkspaceIDs: keptWorkspaceIDs, keepAllOrphans: keepAllOrphans) else { return }
     linkRules = adopted
     profiles = adoptedProfiles
     changeLog.touchLibrary()
@@ -798,7 +813,8 @@ public final class BrowserLibrary {
   /// `adoptLegacyLinkRules` on a graph being built (a cloud session's, `SyncSessionReplacer`): clears the rows' "Add to
   /// workspace" and the profiles' sites, and returns `rules` with theirs added; nil when nothing changed.
   public static func adoptingLegacyLinkRules(_ rules: [LinkRule], rows: [PagePreference], profiles: inout [BrowserProfile],
-                                             open: [Workspace], archived: [Workspace], current: Workspace?) -> [LinkRule]? {
+                                             open: [Workspace], archived: [Workspace], current: Workspace?,
+                                             keepingWorkspaceIDs: Set<UUID> = [], keepAllOrphans: Bool = false) -> [LinkRule]? {
     var adopted: [LinkRule] = []
     var changed = false
     let known = Set((open + archived).map(\.id))
@@ -826,7 +842,10 @@ public final class BrowserLibrary {
       result.append(rule)
     }
     let before = result.count
-    result.removeAll { !known.contains($0.workspaceID) }
+    if !keepAllOrphans {
+      let kept = known.union(keepingWorkspaceIDs)
+      result.removeAll { !kept.contains($0.workspaceID) }
+    }
     return changed || result.count != before ? result : nil
   }
 
