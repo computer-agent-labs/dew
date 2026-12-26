@@ -7,7 +7,8 @@ import DewCore
 /// is found once and held, and pressed only once it's actionable: still in the page, shown, not disabled, on top where
 /// the press lands, and still. The page is watched for that in short slices (`readySliceMs`), each one call that comes
 /// back with what it saw: one call can't wait long (the engine ends a DevTools call after 20 s), and each answer shows
-/// the page is still answering (`InputProgress.answerBy`). A point (`x,y`) is pressed where it is.
+/// the page is still answering (`InputProgress.answerBy`). A point (`x,y`) is pressed where it is, unless a gate judged
+/// what's there: then that's held and looked at again as a named target is (`heldPoint`).
 extension DewCommands {
   /// `gateFacts(el)`: what a gate judges a target by (Dew Agent's, in Dew's own build), the same for the gate's look and
   /// the click's checks before it presses (`ClickExpectation`), so a page that swaps what's there meanwhile is caught by
@@ -76,6 +77,8 @@ extension DewCommands {
     var print: String
     var pin: String
     var sameNode: Bool
+    /// The gate also pinned the contents of this form. Run its check in the same world, after hover.
+    var checksForm = false
   }
 
   /// Set around a click Dew Agent's gate judged.
@@ -89,6 +92,10 @@ extension DewCommands {
   /// put the focus elsewhere (a box round a field, a label, one that names its field, a frame, a page's own handler).
   typealias TypingJudge = @MainActor @Sendable (_ browser: any BrowserHandle, _ find: String?) async -> String?
   @TaskLocal static var typingJudge: TypingJudge?
+
+  /// Set around a drag a gate judged: whether it may be let go on something that wasn't at its end when it began, by the
+  /// gate's own rule (nil: it may; else why not).
+  @TaskLocal static var dropJudge: TypingJudge?
 
   /// What a click did, for Dew Agent's step: filled by `click` while it runs.
   final class ClickReport: @unchecked Sendable {
@@ -178,6 +185,17 @@ extension DewCommands {
     }
   }
 
+  /// What's at a point (`x,y`) now, held as a named target is, for the same last look before a press (`pressCheck`).
+  /// `named`: the point was found by a name, and what a gate judged by that name is held.
+  func heldPoint(_ point: (x: Double, y: Double, label: String), named: ClickExpectation? = nil, in browser: any BrowserHandle,
+                 progress: InputProgress) async throws -> ReadyTarget {
+    let key = "c" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
+    progress.clickKey = key
+    _ = try await evaluateInDewWorld(browser, named.map { Self.holdJudgedScript(key: key, pin: $0.pin, x: point.x, y: point.y) }
+                                                ?? Self.holdAtPointScript(key: key, x: point.x, y: point.y))
+    return ReadyTarget(x: point.x, y: point.y, label: point.label, ariaDisabled: false, waited: 0, waitedFor: nil, key: key)
+  }
+
   /// What stopped a target that never became actionable. Exit 6 when the command's own `--timeout` ran out while the page
   /// was still loading (as `--settled` does), else 1.
   static func notReady(_ name: String, why: String?, cover: String?, waited: TimeInterval, stillLoading: Bool) -> Failure {
@@ -198,7 +216,8 @@ extension DewCommands {
   static let unreadRef = "unread ref"
 
   /// The last look before a press (after the pointer has moved, which can open a menu or draw a cover): the held node is
-  /// still there, not disabled, still what Dew Agent's gate judged, and a press at the point lands on it. Nil: press.
+  /// still there, not disabled, still what Dew Agent's gate judged, and a press at the point lands on it, not on a control
+  /// of its own that came inside it. Nil: press.
   /// `ref`: the target was `@ref`, which must still read as it did when it was given (`DewRefReadings`), else this throws
   /// saying `nothing` (what wasn't pressed).
   func pressCheck(_ ready: ReadyTarget, ref: Int?, page: TabSummary, nothing: String, in browser: any BrowserHandle) async throws -> String? {
@@ -246,6 +265,15 @@ extension DewCommands {
       const labels = el.labels ? [...el.labels].map(l => labelText(l, el)).join(' ') : '';
       return Array.from(String(el.getAttribute('aria-label') || (field ? labels : textOf(el) || el.value) || el.tagName)
         .replace(/\s+/g, ' ').trim()).slice(0, 60).join('');
+    };
+    // A control of its own inside `el` that a press at `hit` acts on (a Delete button in a row); not a text field, which a
+    // press only focuses.
+    const PRESSED = 'a[href], button, summary, option, input[type=submit], input[type=image], input[type=button], input[type=reset], '
+      + 'input[type=file], input[type=checkbox], input[type=radio], [role=button], [role=link], [role=checkbox], [role=radio], '
+      + '[role=switch], [role=tab], [role=menuitem], [role=option]';
+    const innerControl = (hit, el) => {
+      const c = hit && hit.closest ? hit.closest(PRESSED) : null;
+      return c && c !== el && composedContains(el, c) ? c : null;
     };
     // What a click on `found` reaches and where it may land: a label stands for its control when that's a checkbox, a
     // radio or drawn; a checkbox or radio the page draws itself is clicked where it shows (`standIns`).
@@ -365,6 +393,7 @@ extension DewCommands {
           if (b.final) return { final: b.final, next, name: name() };
           if (b.x !== undefined && b.box === a.box && P.el === held) {
             P.x = b.x; P.y = b.y;
+            P.inner = innerControl(deepHit(b.x, b.y), P.el);
             return { ok: true, x: b.x, y: b.y, name: name(), ariaDisabled: markedOff(P.el), waitedMs: Math.round(now() - P.since), waitedFor: P.why, next };
           }
           P.why = 'moving'; P.cover = null;
@@ -379,7 +408,7 @@ extension DewCommands {
   /// The last look before a press: `{why}` (why not), or `{doc, reading}`: what the held node reads as now, the way the
   /// snapshot lists it (`readingOf`), in the document that has it.
   static func pressCheckScript(key: String, x: Double, y: Double, expect: ClickExpectation?) -> String {
-    let expectJS = expect.map { "{ print: \(jsString($0.print)) }" } ?? "null"
+    let expectJS = expect.map { "{ print: \(jsString($0.print)), pin: \(jsString($0.pin)), sameNode: \($0.sameNode), checksForm: \($0.checksForm) }" } ?? "null"
     return #"""
     ((key, x, y, expect) => {
       \#(pageHelpers)
@@ -391,10 +420,76 @@ extension DewCommands {
       if (expect && JSON.stringify(gateFacts(P.el)) !== expect.print) return { why: 'it changed into something else' };
       const hit = deepHit(x, y);
       const { el } = reach(P.el);
-      if (!landsOn(hit, el)) return { why: 'covered by ' + describe(hit) };
+      if (!landsOn(hit, el) && !(P.over && P.over === hit)) return { why: 'covered by ' + describe(hit) };
+      if (expect) {
+        if (expect.checksForm && self.__dewGate?.get(expect.pin)?.matchesForm?.(P.el, hit) !== true) {
+          return { why: 'the form changed' };
+        }
+        // At a point, what was judged is what's there, not the box round it; and the very node, when the person was asked.
+        const pinned = P.point && self.__dewGate && self.__dewGate.get(expect.pin);
+        if (P.point && (!pinned || (expect.sameNode && pinned.deref() !== P.el) || JSON.stringify(gateFacts(hit)) !== expect.print)) {
+          return { why: 'it changed into something else' };
+        }
+        const inner = innerControl(hit, P.el);
+        if (inner && inner !== P.inner) return { why: describe(inner) + ' came under the pointer' };
+      }
       const held = P.el;
       return { doc: self.__dew ? self.__dew.doc : null, reading: ((el) => \#(readingOf))(held) };
     })(\#(jsString(key)), \#(x), \#(y), \#(expectJS))
+    """#
+  }
+
+  /// Holds what's at a point (`x,y`) as a ref or selector target is held (`self.__dewClick[key]`).
+  static func holdAtPointScript(key: String, x: Double, y: Double) -> String {
+    #"""
+    ((key, x, y) => {
+      \#(pageHelpers)
+      const el = deepHit(x, y);
+      if (!el) return false;
+      (self.__dewClick || (self.__dewClick = {}))[key] = { el, x, y, point: true, since: performance.now() };
+      return true;
+    })(\#(jsString(key)), \#(x), \#(y))
+    """#
+  }
+
+  /// Holds the node a gate judged for a press at a point found by its name. What lay over it there already (a hint a page
+  /// draws on its field) may stay, unless it's a control: the press may land on that, never on what comes after.
+  static func holdJudgedScript(key: String, pin: String, x: Double, y: Double) -> String {
+    #"""
+    ((key, pin, x, y) => {
+      \#(pageHelpers)
+      \#(readyHelpers)
+      const w = self.__dewGate && self.__dewGate.get(pin), el = w && w.deref(), hit = deepHit(x, y);
+      if (!el || !el.isConnected) return false;
+      const over = hit && !landsOn(hit, reach(el).el) && !(hit.closest && hit.closest(PRESSED)) ? hit : null;
+      (self.__dewClick || (self.__dewClick = {}))[key] = { el, inner: innerControl(hit, el), over, since: performance.now() };
+      return true;
+    })(\#(jsString(key)), \#(jsString(pin)), \#(x), \#(y))
+    """#
+  }
+
+  /// Why keys may not go to what has the focus: it isn't what a gate judged there any more. Null: they may. With nothing
+  /// focused (the page's body) only that is looked at: the body's name is the page's text, which changes as it lives.
+  static func focusCheckScript(_ expect: ClickExpectation) -> String {
+    #"""
+    ((pin, print) => {
+      \#(pageHelpers)
+      \#(gateFacts)
+      const w = self.__dewGate && self.__dewGate.get(pin);
+      if (!w) return 'the page is another page now';
+      // As the gate found it: into open shadow roots and frames Dew can read.
+      let now = document.activeElement;
+      for (let i = 0; now && i < 30; i++) {
+        let inner = now.shadowRoot && now.shadowRoot.activeElement;
+        if (!inner && (now.tagName === 'IFRAME' || now.tagName === 'FRAME')) { try { inner = now.contentDocument && now.contentDocument.activeElement; } catch (e) {} }
+        if (!inner) break;
+        now = inner;
+      }
+      if (!now || now !== w.deref()) return 'the focus moved to ' + describe(now);
+      const doc = now.ownerDocument;
+      if (now !== doc.body && now !== doc.documentElement && JSON.stringify(gateFacts(now)) !== print) return 'what has the focus changed into something else';
+      return null;
+    })(\#(jsString(expect.pin)), \#(jsString(expect.print)))
     """#
   }
 

@@ -119,22 +119,15 @@ extension DewCommands {
   /// Finds and presses a target as `dew click` does, and returns the key its node is held under in Dew's world
   /// (`self.__dewClick[key]`). A date or time field isn't pressed (`setTemporal` focuses it), nor a drop-down list (nil).
   private func pressInto(_ into: String, browser: any BrowserHandle, page: TabSummary, progress: InputProgress, typing: Typing) async throws -> String? {
-    let ready: ReadyTarget?
-    let point: (x: Double, y: Double, label: String)
-    let key: String
-    if DewArguments.coordinates(into) == .none {
-      let found = try await actionablePoint(of: into, in: browser, page: page, progress: progress)
-      ready = found
-      point = (found.x, found.y, found.label)
-      key = found.key
-    } else {
-      point = try await self.point(of: into, in: browser, page: page)
-      ready = nil
-      key = "c" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
-      progress.clickKey = key
-      _ = try await evaluate(browser, Self.holdAtPointScript(key: key, x: point.x, y: point.y), inContext: typing.context)
+    // Found and held: a named target once it's actionable, a point (`x,y`) as what's there now.
+    let ready = DewArguments.coordinates(into) == .none
+      ? try await actionablePoint(of: into, in: browser, page: page, progress: progress)
+      : try await heldPoint(try await self.point(of: into, in: browser, page: page), in: browser, progress: progress)
+    let point = (x: ready.x, y: ready.y, label: ready.label), key = ready.key
+    func kind() async throws -> String? {
+      try await evaluate(browser, Self.heldKindScript(key: key, x: point.x, y: point.y), inContext: typing.context) as? String
     }
-    switch try await evaluate(browser, Self.heldKindScript(key: key, x: point.x, y: point.y), inContext: typing.context) as? String {
+    switch try await kind() {
     case "list": return nil
     case "button": throw Failure("\(point.label) isn't a field that takes text, so it wasn't pressed (dew click presses it)")
     default: break
@@ -149,23 +142,23 @@ extension DewCommands {
     progress.started = true
     _ = try await browser.devToolsMethod("Input.dispatchMouseEvent", params: base.merging(["type": "mouseMoved", "button": "none"]) { $1 })
     try await startSettleWatch(progress)
-    // A point target: a press there still lands on what was held, before anything is taken from what's there now.
-    if ready == nil, try await evaluate(browser, Self.pointStillScript(key: key, x: point.x, y: point.y), inContext: typing.context) as? Bool != true {
-      throw Failure("something else came under \(point.label) as the pointer reached it. Nothing was typed in it.")
-    }
     let ref = into.hasPrefix("@") ? Int(into.dropFirst()) : nil
     try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
+    switch try await kind() {
+    // The pointer turned it into something a press acts on: filling never does that.
+    case "list", "button": throw Failure("\(point.label) changed as the pointer reached it (it isn't a field that takes text now). Nothing was typed in it.")
     // A press that would reach a date or time field (the target, its label, or one under a wrapper) isn't made: it would
     // open Chromium's chooser window. That field is set instead (`setTemporal`), after the same checks on the target.
-    if try await evaluate(browser, Self.heldTemporalScript(key: key, x: point.x, y: point.y), inContext: typing.context) as? Bool == true {
-      if let ready, let why = try await heldCheck(ready, in: browser, expect: Self.clickExpectation) {
+    case "temporal":
+      if let why = try await heldCheck(ready, in: browser, expect: Self.clickExpectation) {
         throw Failure("\(point.label) changed while waiting (\(why)). Nothing was typed in it.")
       }
       if let ref { try await checkRefReading(ref, at: point, page: page, browser: browser) }
       progress.pressing = false
       return key
+    default: break
     }
-    if let ready, let why = try await pressCheck(ready, ref: ref, page: page, nothing: "nothing was typed", in: browser) {
+    if let why = try await pressCheck(ready, ref: ref, page: page, nothing: "nothing was typed", in: browser) {
       if why == Self.unreadRef { throw Failure("Dew couldn't read \(into) to check it (\(DewRefCheck.again(tab: Self.tabArgument(page))))") }
       throw Failure("\(point.label) changed as the pointer reached it (\(why)). Nothing was typed in it.")
     }
@@ -375,21 +368,10 @@ extension DewCommands {
     };
     """#
 
-  /// Holds what's at a point (`x,y`) as a ref or selector target is held (`self.__dewClick[key]`).
-  static func holdAtPointScript(key: String, x: Double, y: Double) -> String {
-    #"""
-    ((key, x, y) => {
-      \#(pageHelpers)
-      const el = deepHit(x, y);
-      if (!el) return false;
-      (self.__dewClick || (self.__dewClick = {}))[key] = { el, since: performance.now() };
-      return true;
-    })(\#(jsString(key)), \#(x), \#(y))
-    """#
-  }
-
   /// What a press on the held target would reach: `list`, a drop-down list (or its label); `button`, something a press
-  /// acts on (a button, a link, a box to tick), which filling must never do; else null.
+  /// acts on (a button, a link, a box to tick), which filling must never do; `temporal`, a date or time field: the target,
+  /// its label's control, or what's at the point (a wrapper round one), kept as `P.temporal` for the binding (that field is
+  /// set, never pressed); else null. Asked before the pointer moves and again after, right before the press.
   static func heldKindScript(key: String, x: Double, y: Double) -> String {
     #"""
     ((key, x, y) => {
@@ -407,22 +389,6 @@ extension DewCommands {
         if (el.tagName === 'INPUT') { if (!TEXTY.test(typeOf(el)) && !TEMPORAL.test(typeOf(el))) return 'button'; continue; }
         if (el.closest(acts)) return 'button';
       }
-      return null;
-    })(\#(jsString(key)), \#(x), \#(y))
-    """#
-  }
-
-  /// Whether a press on the held target would reach a date or time field: the target, its label's control, or what's
-  /// at the point (a wrapper round one). Kept as `P.temporal` for the binding: that field is set, never pressed.
-  static func heldTemporalScript(key: String, x: Double, y: Double) -> String {
-    #"""
-    ((key, x, y) => {
-      \#(pageHelpers)
-      \#(typingKinds)
-      const P = self.__dewClick && self.__dewClick[key];
-      if (!P || !P.el) return false;
-      const own = P.el.tagName === 'LABEL' && P.el.control ? P.el.control : P.el;
-      const hit = deepHit(x, y);
       // What's at the point counts only as part of the target (a wrapper round a date field): something else drawn there
       // is for pressCheck to refuse as a cover.
       const label = hit && hit.closest ? hit.closest('label') : null;
@@ -431,20 +397,8 @@ extension DewCommands {
       // target or holds it.
       const viaLabel = belongs && label && temporal(label.control) && landsOn(hit, label.control)
         && (composedContains(P.el, label) || composedContains(label, P.el)) ? label.control : null;
-      const field = temporal(own) ? own : viaLabel ? viaLabel : belongs && temporal(hit) ? hit : null;
-      if (field) P.temporal = field;
-      return !!field;
-    })(\#(jsString(key)), \#(x), \#(y))
-    """#
-  }
-
-  /// A point target (`x,y`) after the pointer moved: a press there still lands on what was held.
-  static func pointStillScript(key: String, x: Double, y: Double) -> String {
-    #"""
-    ((key, x, y) => {
-      \#(pageHelpers)
-      const P = self.__dewClick && self.__dewClick[key];
-      return !!P && P.el.isConnected && landsOn(deepHit(x, y), P.el);
+      P.temporal = temporal(own) ? own : viaLabel ? viaLabel : belongs && temporal(hit) ? hit : null;
+      return P.temporal ? 'temporal' : null;
     })(\#(jsString(key)), \#(x), \#(y))
     """#
   }
@@ -459,6 +413,7 @@ extension DewCommands {
       const P = self.__dewClick && self.__dewClick[key];
       if (!P || !P.el.isConnected || !frameOffset(P.el)) return 'it went from the page';
       if (switchedOff(P.el)) return 'it was disabled';
+      if (P.point && !landsOn(deepHit(P.x, P.y), P.el)) return 'something else came over it';
       if (print !== null && JSON.stringify(gateFacts(P.el)) !== print) return 'it changed into something else';
       return null;
     })(\#(jsString(key)), \#(expect.map { jsString($0.print) } ?? "null"))

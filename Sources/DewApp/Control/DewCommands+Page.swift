@@ -767,6 +767,9 @@ extension DewCommands {
         data["list"] = list.data
         output.data = data
       }
+      // A point is pressed where it is, or, when a gate judged what's there, only while that's still there.
+      let held: ReadyTarget?
+      if let ready { held = ready } else { held = Self.clickExpectation == nil ? nil : try await heldPoint(point, in: browser, progress: progress) }
       await showTarget(.click, at: point, in: browser, page: page)
       let button = args.has("right") ? "right" : "left"
       let count = args.has("double") ? 2 : 1
@@ -785,7 +788,7 @@ extension DewCommands {
         // before the last look at the target (which comes right before the press).
         try await refuseExtensionFrame(atX: point.x, y: point.y, in: browser)
         let nothing = click == 1 ? "nothing was pressed" : "completed \(click - 1) of \(count) clicks; the rest were not pressed"
-        if let ready, let why = try await pressCheck(ready, ref: target.hasPrefix("@") ? Int(target.dropFirst()) : nil, page: page,
+        if let held, let why = try await pressCheck(held, ref: target.hasPrefix("@") ? Int(target.dropFirst()) : nil, page: page,
                                                      nothing: nothing, in: browser) {
           if why == Self.unreadRef { throw Failure("Dew couldn't read \(target) to check it, so \(nothing) (\(DewRefCheck.again(tab: Self.tabArgument(page))))") }
           throw Failure(click == 1 ? "\(point.label) changed as the pointer reached it (\(why)). Nothing was pressed."
@@ -865,8 +868,8 @@ extension DewCommands {
     // A click: is it an option of a closed drop-down list? Asked before anything is watched or sent (any other click goes
     // on to be pressed, with its own watch), and the option found is held, so the one checked is the one picked.
     var held = false
-    // What Dew Agent's gate judged (not for a point: that's pressed where it is).
-    let expect = DewArguments.coordinates(target) == .none ? Self.clickExpectation : nil
+    // What Dew Agent's gate judged.
+    let expect = Self.clickExpectation
     if option == nil, !pointed {
       let key = "p" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
       // What the gate judged is where a click Dew Agent was allowed starts: the node it looked at.
@@ -1154,6 +1157,16 @@ extension DewCommands {
           let point = try await point(of: into, in: browser, page: page)
           await showTarget(.type, at: point, in: browser, page: page)
           let base: [String: any Sendable] = ["x": point.x, "y": point.y, "button": "left", "clickCount": 1]
+          // What a gate judged is held, and looked at again with the pointer on it: a hover can turn it into something else.
+          if let expect = Self.clickExpectation {
+            let held = try await heldPoint(point, named: DewArguments.coordinates(into) == .none ? expect : nil, in: browser, progress: progress)
+            progress.pressing = true
+            try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseMoved", "button": "none", "clickCount": 0]) { $1 }, progress: progress)
+            if let why = try await pressCheck(held, ref: nil, page: page, nothing: "nothing was typed", in: browser) {
+              throw Failure("\(point.label) changed as the pointer reached it (\(why)). Nothing was typed in it.")
+            }
+            progress.presses += 1
+          }
           try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mousePressed"]) { $1 }, progress: progress)
           try await send(browser, "Input.dispatchMouseEvent", base.merging(["type": "mouseReleased"]) { $1 }, progress: progress)
           if try await leftDocument(browser) { throw Failure("the click on \(point.label) took the page to another page, so nothing was typed") }
@@ -1163,8 +1176,15 @@ extension DewCommands {
         // Where the focus really is now, by the rule that judged what was named.
         if let judge = Self.typingJudge, let why = await judge(browser, nil) { throw Failure(why) }
         if !args.has("submit") { progress.output = output }
+        // Return goes to the field the text went in: a page can move the focus as it takes the text.
+        let focus = "(() => { \(Self.pageHelpers) return deepActive(); })()"
+        if args.has("submit"), Self.typingJudge != nil { _ = try await evaluateInDewWorld(browser, "(self.__dewTyped = \(focus), 1)") }
         try await send(browser, "Input.insertText", ["text": text], progress: progress)
         if args.has("submit") {
+          if let judge = Self.typingJudge, try await evaluateInDewWorld(browser, "(self.__dewTyped === \(focus))") as? Bool != true,
+             let why = await judge(browser, nil) {
+            throw Failure("typed \(text.count) characters, then the focus moved, so Return wasn't pressed. \(why)")
+          }
           progress.output = output
           try await sendKey(DewKeys.parse("return")!, to: browser, progress: progress)
         }
@@ -1183,6 +1203,10 @@ extension DewCommands {
     let output = Output("pressed \(names.joined(separator: " ")) in the page", data: ["keys": names])
     return try await pageInput(args, command: "key") { [self] browser, page, progress in
       await showTarget(.keys, focus: true, in: browser, page: page)
+      // What a gate judged is what had the focus then: the first key goes only there (the ones after it may move it).
+      if let expect = Self.clickExpectation, let why = try await evaluateInDewWorld(browser, Self.focusCheckScript(expect)) as? String {
+        throw Failure("\(why), so nothing was pressed: look at the page again (\(DewRefCheck.again(tab: Self.tabArgument(page))))")
+      }
       for (index, shortcut) in shortcuts.enumerated() {
         if index == shortcuts.count - 1 { progress.output = output }
         try await sendKey(shortcut, to: browser, progress: progress)
