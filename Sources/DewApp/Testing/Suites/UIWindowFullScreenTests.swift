@@ -1112,7 +1112,7 @@ extension UISuites {
       ctx.expect(buttons.allSatisfy(\.isEnabled), "shown again, the buttons are on again")
     }
 
-    // A report (macOS 27.2.1): a hidden floating sidebar slides in at the left edge of a window, but not in full screen.
+    // A hidden floating sidebar slides in at a window's left edge; in full screen it must too, at the screen's edge.
     // The real pointer (through the window server) pushed against the screen's left edge, as a hand does.
     s.test("window full screen: the real pointer at the screen's left edge reveals a hidden floating sidebar",
            timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
@@ -1181,6 +1181,165 @@ extension UISuites {
       ctx.expect(revealed, "the pointer at the screen's left edge in full screen reveals the hidden floating sidebar",
                  "window \(NSStringFromRect(w.frame)), screen \(NSStringFromRect(screen.frame)), last move \(seen.last.map(NSStringFromPoint) ?? "none") in \(seen.window)")
     }
+
+    // Where macOS hands the moves at the screen's left edge to the Dock on that side, or the pointer goes on onto a
+    // display beyond that edge without stopping, Dew hears no move at the edge, and the hidden floating sidebar never
+    // comes in. The real cursor is moved there without a move (a warp), as the Dock or the other display leaves it.
+    s.test("window edge reveal: in full screen the pointer at the left edge with no move to say so reveals a hidden floating sidebar",
+           timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real moves needed") }
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      EdgeRevealController.usesLivePointer = true
+      ctx.onCleanup {
+        EdgeRevealController.usesLivePointer = !TestLaunch.isE2E()
+        if w.styleMask.contains(.fullScreen) {
+          w.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1)
+        }
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      if !w.styleMask.contains(.fullScreen) {
+        try await ctx.env.ensureForeground(w)
+        w.toggleFullScreen(nil)
+      }
+      try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+      await ctx.sleep(1.5)
+      try await ctx.env.ensureForeground(w)
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.8)
+      let screen = try ctx.unwrap(w.screen, "the window's screen")
+      let input = EdgeTestPointer(primaryTop: try ctx.unwrap(NSScreen.screens.first, "the main display").frame.maxY)
+      let f = screen.frame
+      await input.glide(ctx, from: NSPoint(x: f.midX, y: f.midY), to: NSPoint(x: f.minX + 40, y: f.midY))
+      input.warp(NSPoint(x: f.minX, y: f.midY))
+      let revealed = await ctx.poll(timeout: 1.5) { layout.showLeftPanel }
+      await ctx.sleep(0.3)
+      ctx.captureScreen(screen, "full screen, the pointer at the left edge with no move")
+      ctx.expect(revealed, "the pointer at the screen's left edge, with no move there, reveals the hidden floating sidebar",
+                 "pointer \(NSStringFromPoint(NSEvent.mouseLocation)), screen \(NSStringFromRect(f))")
+    }
+
+    // A window near the screen's left edge: past the window's edge, short of the screen's, the pointer can rest over the
+    // Dock's icons or another app's window, which reveal nothing (only real moves count there, as before). Pushed on to
+    // the screen's edge, where the Dock on that side takes the moves, the resting pointer reveals it, even arriving with no
+    // move on the way; it hides again beside the window.
+    s.test("window edge reveal: a window near the screen's left edge reveals a hidden floating sidebar for the resting pointer at the screen's edge, not short of it",
+           timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real moves needed") }
+      let (floating, shown, frame0) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel, w.frame)
+      EdgeRevealController.usesLivePointer = true
+      ctx.onCleanup {
+        EdgeRevealController.usesLivePointer = !TestLaunch.isE2E()
+        w.setFrame(frame0, display: true)
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      try await ctx.env.ensureForeground(w)
+      let main = try ctx.unwrap(NSScreen.screens.first, "the main display")
+      let visible = main.visibleFrame
+      w.setFrame(NSRect(x: main.frame.minX + 120, y: visible.minY + 40, width: min(1000, visible.width - 240),
+                        height: min(700, visible.height - 80)), display: true)
+      await ctx.sleep(0.5)
+      try await ctx.env.ensureForeground(w)
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.8)
+      let input = EdgeTestPointer(primaryTop: main.frame.maxY)
+      let wf = w.frame
+      let y = wf.midY
+      let screenEdge = main.frame.minX
+      await input.glide(ctx, from: NSPoint(x: wf.minX + 400, y: y), to: NSPoint(x: wf.minX + 60, y: y))
+      // Short of the window's edge: nothing, as before.
+      input.warp(NSPoint(x: wf.minX + 10, y: y))
+      await ctx.sleep(0.6)
+      ctx.expect(!layout.showLeftPanel, "the pointer 10 pt short of the window's left edge leaves the sidebar hidden")
+      // Past the window's edge, short of the screen's, at rest with no move there.
+      input.warp(NSPoint(x: wf.minX - 20, y: y))
+      await ctx.sleep(0.8)
+      ctx.expect(!layout.showLeftPanel,
+                 "the pointer resting 20 pt past the window's left edge, short of the screen's, with no move there, leaves the sidebar hidden",
+                 "pointer \(NSStringFromPoint(NSEvent.mouseLocation)), window \(NSStringFromRect(wf))")
+      // On to the screen's edge, 10 pt every 16 ms with no move: nothing on the way; at rest there, it comes in.
+      await input.glide(ctx, from: NSPoint(x: wf.minX + 300, y: y), to: NSPoint(x: wf.minX + 60, y: y))
+      await ctx.sleep(0.3)
+      var shownOnTheWay = false
+      var x = wf.minX + 60
+      while x > screenEdge {
+        input.warp(NSPoint(x: x, y: y))
+        await ctx.sleep(1.0 / 60)
+        shownOnTheWay = shownOnTheWay || layout.showLeftPanel
+        x -= 10
+      }
+      input.warp(NSPoint(x: screenEdge, y: y))
+      ctx.expect(!shownOnTheWay, "a pointer on its way to the screen's edge, with no move there, reveals nothing on the way")
+      let revealed = await ctx.poll(timeout: 1.5) { layout.showLeftPanel }
+      await ctx.sleep(0.3)
+      ctx.captureScreen(main, "the pointer at the screen's left edge, 120 pt past the window's, with no move")
+      ctx.expect(revealed, "the pointer resting at the screen's left edge, 120 pt past the window's, with no move there, reveals the hidden floating sidebar",
+                 "pointer \(NSStringFromPoint(NSEvent.mouseLocation)), window \(NSStringFromRect(wf))")
+      guard revealed else { return }
+      // Below the window, still with no move.
+      input.warp(NSPoint(x: screenEdge, y: wf.minY - 30))
+      let hidden = await ctx.poll(timeout: 1.5) { !layout.showLeftPanel }
+      ctx.expect(hidden, "the pointer below the window, with no move there, hides it again")
+    }
+
+    // A mouse button held is someone's drag (a text selection, a link dragged out), never a push onto the edge: at the
+    // screen's edge with no move, the hidden sidebar stays hidden until the button is let go there. The press comes
+    // inside the band where the pointer is read (the last move 60 pt in), so the reads are running.
+    s.test("window edge reveal: in full screen a held mouse button at the left edge with no move to say so leaves a hidden floating sidebar hidden",
+           timeout: 90, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: real moves needed") }
+      let (floating, shown) = (layout.leftPanelFloatingEnabled, layout.showLeftPanel)
+      let main = try ctx.unwrap(NSScreen.screens.first, "the main display")
+      let input = EdgeTestPointer(primaryTop: main.frame.maxY)
+      let held = HeldPoint()
+      EdgeRevealController.usesLivePointer = true
+      ctx.onCleanup {
+        if let at = held.point { input.button(.leftMouseUp, at: at) }
+        EdgeRevealController.usesLivePointer = !TestLaunch.isE2E()
+        if w.styleMask.contains(.fullScreen) {
+          w.toggleFullScreen(nil)
+          _ = await ctx.poll(timeout: 6) { !w.styleMask.contains(.fullScreen) }
+          await ctx.sleep(1)
+        }
+        app.setLeftPanel(showing: shown, floating: floating)
+      }
+      if !w.styleMask.contains(.fullScreen) {
+        try await ctx.env.ensureForeground(w)
+        w.toggleFullScreen(nil)
+      }
+      try await ctx.waitUntil("in full screen", timeout: 8) { w.styleMask.contains(.fullScreen) && app.isFullScreen }
+      await ctx.sleep(1.5)
+      try await ctx.env.ensureForeground(w)
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.8)
+      let f = try ctx.unwrap(w.screen, "the window's screen").frame
+      let start = NSPoint(x: f.minX + 60, y: f.midY)
+      await input.glide(ctx, from: NSPoint(x: f.midX, y: f.midY), to: start)
+      input.button(.leftMouseDown, at: start)
+      held.point = start
+      try await ctx.waitUntil("the button shows as held", timeout: 2) { NSEvent.pressedMouseButtons & 1 != 0 }
+      input.warp(NSPoint(x: f.minX, y: f.midY))
+      held.point = NSPoint(x: f.minX, y: f.midY)
+      await ctx.sleep(0.8)
+      ctx.expect(!layout.showLeftPanel, "with the button held, the pointer at the screen's left edge, with no move there, leaves the sidebar hidden",
+                 "pointer \(NSStringFromPoint(NSEvent.mouseLocation)), buttons \(NSEvent.pressedMouseButtons)")
+      // Let go there: the pointer at rest at the edge brings it in.
+      input.button(.leftMouseUp, at: NSPoint(x: f.minX, y: f.midY))
+      held.point = nil
+      let revealed = await ctx.poll(timeout: 1.5) { layout.showLeftPanel }
+      ctx.expect(revealed, "the button let go at the screen's left edge, the resting pointer there reveals the sidebar",
+                 "pointer \(NSStringFromPoint(NSEvent.mouseLocation)), buttons \(NSEvent.pressedMouseButtons)")
+    }
   }
 }
 
@@ -1196,6 +1355,32 @@ extension UISuites {
     still = rest ? still + 1 : 0
     frame = window.frame
     return still >= 12
+  }
+}
+
+/// Where a test's held button is, to let it go there in cleanup.
+@MainActor private final class HeldPoint { var point: NSPoint? }
+
+/// The real cursor, through the window server: posted moves (Dew hears them) and warps (it hears nothing).
+@MainActor private struct EdgeTestPointer {
+  /// The main display's top, to turn screen points (bottom-left origin) into the window server's (top-left).
+  let primaryTop: CGFloat
+  func move(_ p: NSPoint) {
+    E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: p.x, y: primaryTop - p.y),
+                              mouseButton: .left))
+  }
+  func warp(_ p: NSPoint) { E2ERealInput.warp(CGPoint(x: p.x, y: primaryTop - p.y)) }
+  func button(_ type: CGEventType, at p: NSPoint) {
+    E2ERealInput.post(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: primaryTop - p.y),
+                              mouseButton: .left))
+  }
+  func glide(_ ctx: E2EContext, from: NSPoint, to: NSPoint, steps: Int = 24) async {
+    for i in 1...steps {
+      let k = CGFloat(i) / CGFloat(steps)
+      move(NSPoint(x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k))
+      await ctx.sleep(1.0 / 60)
+    }
+    await ctx.sleep(0.05)
   }
 }
 
