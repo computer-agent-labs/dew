@@ -134,8 +134,16 @@ final class SavedSiteContentSettingsTests: XCTestCase {
     XCTAssertEqual(value(.geolocation, "https://maps.example", in: work), .allow, "the work profile wasn't used")
     // Run 3: the work profile again, where a prompt was answered for the shop meanwhile.
     engine.setContentSetting(.notifications, origin: URL(string: "https://www.shop.example")!, value: .allow, profile: work)
+    // The app quits before that profile is open: nothing was cleared, so nothing is noted as cleared.
+    engine.defersProfileReady = true
     launch = run()
     launch.profileWillLoad(work)
+    launch.refresh()
+    XCTAssertEqual(value(.geolocation, "https://maps.example", in: work), .allow, "still opening")
+    launch = run()
+    launch.profileWillLoad(work)
+    engine.makeProfileReady(work)
+    engine.defersProfileReady = false
     XCTAssertEqual(value(.geolocation, "https://maps.example", in: work), .default, "run 1's Allow is cleared")
     XCTAssertEqual(value(.notifications, "https://shop.example", in: work), .default, "the removed row's Never goes")
     XCTAssertEqual(value(.notifications, "https://www.shop.example", in: work), .allow, "a prompt's answer stays")
@@ -145,6 +153,18 @@ final class SavedSiteContentSettingsTests: XCTestCase {
     launch.profileWillLoad(.shared)
     launch.profileWillLoad(work)
     XCTAssertEqual(engine.profileContentSettings, before)
+  }
+
+  /// A row's Allow sent to a profile still opening, and taken away before it's open: gone once it is.
+  func testAChoiceTakenAwayWhileTheProfileOpensIsCleared() {
+    engine.defersProfileReady = true
+    rows = [row("maps.example", location: .always)]
+    saved.profileWillLoad(work)
+    XCTAssertEqual(value(.geolocation, "https://maps.example", in: work), .allow, "sent before its first page")
+    rows = []
+    saved.refresh()
+    engine.makeProfileReady(work)
+    XCTAssertEqual(value(.geolocation, "https://maps.example", in: work), .default)
   }
 
   // MARK: Camera and microphone, shared by every profile

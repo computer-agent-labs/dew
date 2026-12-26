@@ -72,6 +72,8 @@ public final class SavedSiteContentSettings {
   private var mediaFilled: [String: PagePreference.Permission]
   /// The profiles used in this run (their rows checked; they get every change).
   public private(set) var profiles: Set<ProfileKind> = []
+  /// The profiles about to be used, until they're open: the choices sent to each meanwhile (`profileOpened`).
+  private var opening: [ProfileKind: [String: Choices]] = [:]
   /// Per profile (`Self.key`), each host's choices as last written there.
   private var written: [String: [String: Choices]]
 
@@ -125,34 +127,67 @@ public final class SavedSiteContentSettings {
   /// A page is about to load in `profile`: the first time in this run, its rows are checked against Chromium (written
   /// only where it differs) and what no row holds any more is cleared. Private pages' profiles are left alone (they
   /// start from the settings changed on private pages, `TabRuntime`).
+  ///
+  /// A profile still opening (a separate-cookies workspace's first page) reads every setting as the default: a clear,
+  /// which looks first (`ifCurrently`), would do nothing. So the rows' choices go at once, which Chromium keeps until the
+  /// profile is open, and the clears, and the record of it all, once it is.
   public func profileWillLoad(_ profile: ProfileKind) {
-    guard let key = Self.key(profile), !profiles.contains(profile) else { return }
-    profiles.insert(profile)
+    guard let key = Self.key(profile), !profiles.contains(profile), opening[profile] == nil else { return }
+    opening[profile] = [:]
     // Its kept camera / microphone answers into rows, once, when it has loaded.
     if mergeMedia != nil, !mediaMerged.contains(key), !mediaMergeWaiting.contains(key) {
       mediaMergeWaiting.insert(key)
       engine.whenProfileReady(profile) { [weak self] in self?.mergeMedia(profile, key: key) }
     }
+    engine.whenProfileReady(profile) { [weak self] in self?.profileOpened(profile, key: key) }
+    guard opening[profile] != nil else { return }
+    let current = target(Self.current(rows()), for: key)
+    writeChoices(current, to: profile, key: key)
+    opening[profile] = current
+  }
+
+  /// `profile` is open: what no row holds any more is cleared, and what its rows hold now is written, but for what went
+  /// to it while it opened.
+  private func profileOpened(_ profile: ProfileKind, key: String) {
+    guard let sent = opening.removeValue(forKey: profile) else { return }
+    profiles.insert(profile)
     let current = target(Self.current(rows()), for: key)
     let before = written[key] ?? [:]
-    for host in Set(before.keys).union(current.keys) {
-      let now = current[host] ?? [:], was = before[host] ?? [:]
+    writeChoices(current, except: sent, to: profile, key: key)
+    for (host, was) in before {
       for origin in SitePreferenceRules.origins(host: host, pageURL: nil) {
-        for (kind, value) in now {
-          if was[kind] == value {
+        for (kind, value) in was where current[host]?[kind] == nil {
+          engine.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
+        }
+      }
+    }
+    // A choice sent while it opened that its row has let go of since.
+    for (host, was) in sent {
+      for origin in SitePreferenceRules.origins(host: host, pageURL: nil) {
+        for (kind, value) in was where current[host]?[kind] == nil && before[host]?[kind] != value {
+          engine.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
+        }
+      }
+    }
+    if before != current {
+      written[key] = current
+      save()
+    }
+  }
+
+  /// The rows' choices into `profile`: one the record holds is only checked.
+  private func writeChoices(_ current: [String: Choices], except sent: [String: Choices] = [:], to profile: ProfileKind, key: String) {
+    let before = written[key] ?? [:]
+    for (host, now) in current {
+      for origin in SitePreferenceRules.origins(host: host, pageURL: nil) {
+        for (kind, value) in now where sent[host]?[kind] != value {
+          if before[host]?[kind] == value {
             engine.reconcileContentSetting(kind, origin: origin, value: value, profile: profile)
           } else {
             engine.setContentSetting(kind, origin: origin, value: value, profile: profile)
           }
         }
-        for (kind, value) in was where now[kind] == nil {
-          engine.clearContentSetting(kind, origin: origin, ifCurrently: value, profile: profile)
-        }
       }
-    }
-    if written[key] != current {
-      written[key] = current
-      save()
     }
   }
 
@@ -225,6 +260,7 @@ public final class SavedSiteContentSettings {
   /// A deleted profile's record goes with its data.
   public func profileDeleted(_ profile: ProfileKind) {
     profiles.remove(profile)
+    opening[profile] = nil
     guard let key = Self.key(profile), written.removeValue(forKey: key) != nil else { return }
     save()
   }

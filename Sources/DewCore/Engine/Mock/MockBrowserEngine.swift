@@ -163,18 +163,22 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// As Chromium reads it: the site's own value, else the default (`setDefaultContentSetting`).
   public func contentSetting(_ kind: ContentSettingKind, origin: URL, profile: ProfileKind) -> ContentSettingValue {
+    // One still opening reads every setting as the default (CEF's `GetContentSetting`); a write to it is kept.
+    if defersProfileReady, !readyProfiles.contains(profile) { return .default }
     if let own = profileContentSettings[profile]?["\(kind.rawValue)|\(origin.absoluteString)"], own != .default { return own }
     return defaultContentSettings[kind] ?? .default
   }
   /// Tests: `whenProfileReady` waits for `makeProfileReady` (a profile Chromium hasn't loaded yet), else runs at once.
   public var defersProfileReady = false
   private var waitingForReady: [ProfileKind: [@MainActor () -> Void]] = [:]
+  private var readyProfiles: Set<ProfileKind> = []
   public func whenProfileReady(_ profile: ProfileKind, run block: @escaping @MainActor () -> Void) {
-    guard defersProfileReady else { block(); return }
+    guard defersProfileReady, !readyProfiles.contains(profile) else { block(); return }
     waitingForReady[profile, default: []].append(block)
   }
   /// `profile` has loaded: what waited for it runs.
   public func makeProfileReady(_ profile: ProfileKind) {
+    readyProfiles.insert(profile)
     for block in waitingForReady.removeValue(forKey: profile) ?? [] { block() }
   }
   /// The origins with a camera or microphone setting written in `profile`, as Chromium's side notes them.
